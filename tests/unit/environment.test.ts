@@ -67,12 +67,12 @@ describe("BM-006 environment and destructive-command boundaries", () => {
       MIGRATION_DATABASE_URL: local.MIGRATION_DATABASE_URL.replace("bm_dev:bm_dev", "bm_dev:custom")
     })).toThrow("must match");
   });
-  it.each(["seed-demo.mjs", "reset-test.mjs", "dev-infra.mjs"])("%s rejects production before connecting or starting anything", (script) => {
+  it.each(["seed-demo.mjs", "reset-test.mjs", "dev-infra.mjs", "dev.mjs"])("%s rejects production before connecting or starting anything", (script) => {
     const child = spawnSync(process.execPath, [`scripts/${script}`], {
       env: { ...process.env, ...local, CI: "", BM_ENV: "production", TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "" },
       encoding: "utf8", timeout: 5000
     });
     expect(child.status).toBe(1);
-    expect(child.stderr).toMatch(/Local infrastructure|Test reset/u);
+    expect(child.stderr).toMatch(/Local infrastructure|Test reset|Development server/u);
   });
 });

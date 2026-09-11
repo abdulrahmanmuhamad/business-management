@@ -1,11 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { loadEnvironment, requireLocalInfrastructure } from "./environment.mjs";
+import { loadEnvironment, validateEnvironment } from "./environment.mjs";
 import { pnpmCommand } from "./pnpm-command.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 loadEnvironment();
-requireLocalInfrastructure(process.env);
+const { mode } = validateEnvironment(process.env);
+if (!["development", "test"].includes(mode)) throw new Error("Development server requires development/test mode.");
 
 const pnpm = pnpmCommand();
 const packagesBuild = spawnSync(

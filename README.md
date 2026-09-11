@@ -2,6 +2,11 @@
 Prepared: September 10, 2026
 Status: PROPOSED IMPLEMENTATION PLAN — no application has been built by this pack.
 
+The planning-pack text below is historical. The approved BM-005 runnable foundation
+now has BM-006 [development/setup instructions](docs/runbooks/development.md) and
+[CI/release boundaries](docs/runbooks/ci-and-release.md). See the
+[BM-006 verification record](docs/acceptance/BM-006.md) for actual test evidence.
+
 The current conversation's latest requirements take precedence over the older owner report and PumpDesk audit. The old prototype/source is not available for continued development. Do not confuse this project with Prezence.
 
 ## Read in this order

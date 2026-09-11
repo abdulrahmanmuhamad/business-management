@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import pg from "pg";
+import { migrationChecksums } from "./migration-checksum.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const envFile = resolve(repoRoot, ".env");
@@ -32,23 +32,24 @@ try {
   `);
 
   for (const name of migrationFiles) {
-    const sql = await readFile(resolve(migrationsDirectory, name), "utf8");
-    const checksum = createHash("sha256").update(sql).digest("hex");
+    const source = await readFile(resolve(migrationsDirectory, name));
+    const { checksum, legacyCrlfChecksum } = migrationChecksums(source);
     const existing = await client.query(
       "SELECT checksum FROM bm_migrations.applied WHERE name = $1",
       [name]
     );
     if (existing.rowCount === 1) {
-      if (existing.rows[0].checksum !== checksum) {
+      const recorded = existing.rows[0].checksum;
+      if (recorded !== checksum && recorded !== legacyCrlfChecksum) {
         throw new Error(`Applied migration ${name} has changed.`);
       }
-      console.log(`unchanged ${name}`);
+      console.log(`unchanged ${name}${recorded !== checksum ? " (legacy CRLF checksum; history preserved)" : ""}`);
       continue;
     }
 
     await client.query("BEGIN");
     try {
-      await client.query(sql);
+      await client.query(source.toString("utf8"));
       await client.query(
         "INSERT INTO bm_migrations.applied (name, checksum) VALUES ($1, $2)",
         [name, checksum]

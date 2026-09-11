@@ -29,6 +29,30 @@ Docker Compose pins PostgreSQL 18.6 by image digest. On Windows, `pnpm dev:infra
 
 Migrations are ordered SQL files with recorded SHA-256 checksums. They create tenant, legal-entity, location/configuration, multiple-PNC-machine, employee-location identity, and retention-policy foundations. They also create the minimum counter, audit, immutable outbox, delivery, consumer-effect, and idempotency tables used to prove the write path. `bm_app` is a non-owner, non-`BYPASSRLS` role. Every application transaction sets a transaction-local tenant ID before accessing RLS-protected rows.
 
+### Checkout-independent migration identity (BM-005 R2-01)
+
+`.gitattributes` sets `packages/database/migrations/**/*.sql text eol=lf`,
+covering all existing SQL migrations and future SQL files at any depth even when
+`core.autocrlf=true`. The migrator independently hashes canonical bytes: remove
+only each CR immediately followed by LF. It does not trim whitespace, remove a
+BOM, transcode encoding, change lone CR bytes, SQL tokens or comments. SQL execution
+continues to read the original file as UTF-8. New history records always contain
+SHA-256 of the canonical bytes. No Git executable is required at runtime.
+
+Pre-R2 history may legitimately contain SHA-256 of raw LF or raw CRLF checkout
+content. Replay accepts only the canonical hash or the hash of the exact CRLF
+representation of those same canonical bytes. The latter logs
+`legacy CRLF checksum; history preserved`; neither checksum nor applied timestamp
+is rewritten. A substantive change fails both comparisons. Unknown hashes (including
+unverifiable historical mixed line endings) fail closed and require review against
+the original migration artifact; never reset or blindly update history to proceed.
+Migrations 001–004 themselves are unchanged and no new migration is needed.
+
+Tests cover byte preservation, actual clean Git clones with autocrlf enabled,
+future/nested SQL attributes, LF and CRLF historical databases, unchanged history
+and substantive-drift rejection. Clone tests reuse installed dependencies; they
+are checkout/migration tests, not separate clean dependency-install evidence.
+
 The harmless `foundation.counter.increment` command locks the current record, checks the expected version, writes the state change, audit event, immutable outbox event, delivery, and idempotency result in one PostgreSQL transaction. Reusing the same key and request returns the recorded result. Reusing the key with different input fails. A stale expected version fails without partial writes. The worker consumes the internal `internal.foundation.test.v1` event, records one deduplicated consumer effect, and changes only delivery state. This internal event is test scaffolding and does not add to the frozen external event catalog.
 
 ## Exact decimal decision
@@ -43,8 +67,8 @@ values and makes counter identity/location immutable. Runtime validation uses
 the same values. Existing counter writes lock the tenant-owned record, reject a
 different supplied location, and take audit/outbox attribution from the written
 record's `RETURNING location_id`. Rejected writes roll back the idempotency claim.
-The two new migrations are explicitly LF in `.gitattributes` so Windows checkout
-conversion cannot alter their recorded checksums; 001/002 are not renormalized.
+R2-01 extends LF checkout attributes to all migration SQL files and canonicalizes
+checksums as described above; no migration SQL content is edited or renormalized.
 
 Legacy `store`, `office`, `warehouse`, and `other` have no approved mapping.
 003 fails atomically if any exist; it does not guess or rewrite them. Before

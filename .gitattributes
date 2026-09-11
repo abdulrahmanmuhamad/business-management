@@ -1,4 +1,3 @@
-# Preserve checksums of corrective migrations on Windows checkouts.
-# Do not renormalize already-applied 001/002.
-packages/database/migrations/003_location_contract.sql text eol=lf
-packages/database/migrations/004_delivery_lifecycle.sql text eol=lf
+# All current and future SQL migrations check out as LF, including with autocrlf.
+# The migrator also canonicalizes CRLF only and preserves legitimate old history.
+packages/database/migrations/**/*.sql text eol=lf

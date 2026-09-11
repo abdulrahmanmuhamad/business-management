@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDatabasePool } from "@bm/database";
+import { canonicalMigrationBytes, migrationChecksums } from "../../packages/database/scripts/migration-checksum.mjs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
@@ -15,9 +16,10 @@ if (!["127.0.0.1", "localhost", "[::1]"].includes(baseUrl.hostname) || !baseUrl.
 const root = process.cwd();
 const directory = resolve(root, "packages/database/migrations");
 const originals = ["001_foundation_identity.sql", "002_mutation_primitives.sql"];
-function run(script: string, url: string) {
-  return spawnSync(process.execPath, [resolve(root, "packages/database/scripts", script)], {
-    cwd: root, encoding: "utf8",
+const allMigrations = [...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"];
+function run(script: string, url: string, checkout = root) {
+  return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
+    cwd: checkout, encoding: "utf8", timeout: 15_000,
     env: { ...process.env, MIGRATION_DATABASE_URL: url, TEST_MIGRATION_DATABASE_URL: url }
   });
 }
@@ -53,7 +55,7 @@ async function checkApplied(url: string) {
   try {
     const rows = (await pool.query("SELECT name, checksum FROM bm_migrations.applied ORDER BY name")).rows;
     expect(rows.map((row) => row.name)).toEqual([...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"]);
-    for (const row of rows) expect(row.checksum).toBe(createHash("sha256").update(readFileSync(resolve(directory, row.name), "utf8")).digest("hex"));
+    for (const row of rows) expect(row.checksum).toBe(migrationChecksums(readFileSync(resolve(directory, row.name))).checksum);
     expect((await pool.query("SELECT relforcerowsecurity FROM pg_class WHERE oid = 'bm.outbox_deliveries'::regclass")).rows[0]?.relforcerowsecurity).toBe(true);
   } finally { await pool.end(); }
 }
@@ -129,4 +131,86 @@ describe("forward migration discipline", () => {
     } finally { client.release(); await pool.end(); }
     await checkApplied(url);
   }));
+});
+
+describe("R2-01 clean checkout migration integrity", () => {
+  it("preserves every migration's canonical content from the approved starting SHA", () => {
+    for (const name of allMigrations) {
+      const blob = spawnSync("git", ["show", `25e6f2964a9aeec633fe522783d90e67734bc662:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(canonicalMigrationBytes(readFileSync(resolve(directory, name)))).toEqual(canonicalMigrationBytes(blob.stdout));
+    }
+  });
+  it.each(["LF", "CRLF"])("replays legitimate %s history from an autocrlf clean checkout and rejects real drift", (ending) => disposable(async (url) => {
+    mkdirSync(resolve(root, ".local"), { recursive: true });
+    const temporary = mkdtempSync(resolve(root, ".local/bm005-r2-checkout-"));
+    const seed = resolve(temporary, "seed"), checkout = resolve(temporary, "checkout");
+    const git = (cwd: string, args: string[]) => {
+      const result = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 15_000 });
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout;
+    };
+    const pool = createDatabasePool(url);
+    try {
+      // A real, freshly cloned Git checkout; only migration tooling is copied.
+      // Reuse the installed dependency directory; this is not an install test.
+      for (const file of [".gitattributes", "packages/database/scripts/migrate.mjs",
+        "packages/database/scripts/migration-checksum.mjs", ...allMigrations.map((name) => `packages/database/migrations/${name}`)]) {
+        const target = resolve(seed, file);
+        mkdirSync(resolve(target, ".."), { recursive: true });
+        writeFileSync(target, readFileSync(resolve(root, file)));
+      }
+      const future = "packages/database/migrations/future/999_policy_probe.sql";
+      mkdirSync(resolve(seed, "packages/database/migrations/future"));
+      writeFileSync(resolve(seed, future), "-- synthetic future migration policy probe\nSELECT 1;\n");
+      git(seed, ["init", "--quiet"]);
+      git(seed, ["-c", "core.autocrlf=false", "add", "."]);
+      git(seed, ["-c", "user.name=BM local test", "-c", "user.email=bm-test@example.invalid", "commit", "--quiet", "-m", "Synthetic checkout fixture"]);
+      git(temporary, ["clone", "--quiet", "--no-local", "-c", "core.autocrlf=true", seed, checkout]);
+      symlinkSync(resolve(root, "packages/database/node_modules"), resolve(checkout, "packages/database/node_modules"), "junction");
+      expect(git(checkout, ["config", "--get", "core.autocrlf"]).trim()).toBe("true");
+      for (const file of [...allMigrations.map((name) => `packages/database/migrations/${name}`), future,
+        "packages/database/migrations/005_future.sql"]) {
+        expect(git(checkout, ["check-attr", "text", "eol", "--", file])).toContain(`${file}: text: set`);
+        expect(git(checkout, ["check-attr", "eol", "--", file])).toContain(`${file}: eol: lf`);
+        if (existsSync(resolve(checkout, file))) expect(readFileSync(resolve(checkout, file)).includes(Buffer.from("\r\n"))).toBe(false);
+      }
+      // Create genuine pre-R2 history, using the previous raw hashing rule.
+      await pool.query("CREATE SCHEMA bm_migrations");
+      await pool.query("CREATE TABLE bm_migrations.applied (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz DEFAULT now())");
+      for (const name of allMigrations) {
+        const lf = readFileSync(resolve(checkout, "packages/database/migrations", name), "utf8");
+        const sql = ending === "CRLF" ? lf.replaceAll("\n", "\r\n") : lf;
+        await pool.query(sql);
+        await pool.query("INSERT INTO bm_migrations.applied (name, checksum) VALUES ($1, $2)",
+          [name, createHash("sha256").update(sql).digest("hex")]);
+      }
+      const history = async () => (await pool.query("SELECT * FROM bm_migrations.applied ORDER BY name")).rows;
+      const before = await history();
+      const replay = run("migrate.mjs", url, checkout);
+      expect(replay.status, replay.stderr).toBe(0);
+      for (const name of allMigrations) expect(replay.stdout).toContain(`unchanged ${name}`);
+      if (ending === "CRLF") expect(replay.stdout).toContain("legacy CRLF checksum; history preserved");
+      expect(await history()).toEqual(before);
+      // Tooling must also work on CRLF files outside Git's checkout policy.
+      for (const name of allMigrations) {
+        const path = resolve(checkout, "packages/database/migrations", name);
+        writeFileSync(path, readFileSync(path, "utf8").replaceAll("\n", "\r\n"));
+      }
+      const converted = run("migrate.mjs", url, checkout);
+      expect(converted.status, converted.stderr).toBe(0);
+      expect(await history()).toEqual(before);
+      const changed = resolve(checkout, "packages/database/migrations", originals[0]);
+      writeFileSync(changed, readFileSync(changed, "utf8").replace("NOLOGIN", "LOGIN"));
+      const rejected = run("migrate.mjs", url, checkout);
+      expect(rejected.status).not.toBe(0);
+      expect(rejected.stderr).toContain("Applied migration 001_foundation_identity.sql has changed.");
+      expect(await history()).toEqual(before);
+    } finally {
+      await pool.end();
+      // mkdtemp under this workspace is the only filesystem cleanup target.
+      if (!temporary.startsWith(resolve(root, ".local/bm005-r2-checkout-"))) throw new Error("Unsafe checkout cleanup target");
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  }), 45_000);
 });

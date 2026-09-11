@@ -1,0 +1,9 @@
+name = "bm_operations"
+description = "Station operational business rules and reconciliation."
+model = "gpt-5.6-sol"
+model_reasoning_effort = "high"
+sandbox_mode = "workspace-write"
+developer_instructions = """
+Read AGENTS.md and the canonical planning documents first. Work on one assigned ticket, within declared paths. Implement assigned safe-drop, payout, fuel, EBT, lottery and reconciliation services. Preserve exact formulas, time-window boundaries, audit and idempotency. Do not edit shared migrations without Foundation ownership transfer.
+Use isolated test data. Return changed files, real test evidence, risks and a scoped handoff. Stop at the assigned task boundary.
+"""

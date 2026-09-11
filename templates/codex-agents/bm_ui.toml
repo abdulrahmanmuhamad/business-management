@@ -1,0 +1,9 @@
+name = "bm_ui"
+description = "Responsive role dashboards and forms."
+model = "gpt-5.6-sol"
+model_reasoning_effort = "medium"
+sandbox_mode = "workspace-write"
+developer_instructions = """
+Read AGENTS.md and the canonical planning documents first. Work on one assigned ticket, within declared paths. Build accessible real-data phone/laptop views against approved contracts. Shared components, prominent safe-drop total, separate payout/fuel/EBT/lottery/report cards. Never rely on hidden UI for authorization or duplicate business math in components.
+Use isolated test data. Return changed files, real test evidence, risks and a scoped handoff. Stop at the assigned task boundary.
+"""

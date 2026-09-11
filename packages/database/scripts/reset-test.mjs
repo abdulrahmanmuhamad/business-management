@@ -16,6 +16,7 @@ if (!["127.0.0.1", "localhost", "::1"].includes(parsed.hostname) || !databaseNam
 const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
 try {
   await pool.query("DROP SCHEMA IF EXISTS bm CASCADE");
+  await pool.query("DROP SCHEMA IF EXISTS bm_auth CASCADE");
   await pool.query("DROP SCHEMA IF EXISTS bm_migrations CASCADE");
 } finally {
   await pool.end();

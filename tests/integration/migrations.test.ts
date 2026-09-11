@@ -16,7 +16,8 @@ if (!["127.0.0.1", "localhost", "[::1]"].includes(baseUrl.hostname) || !baseUrl.
 const root = process.cwd();
 const directory = resolve(root, "packages/database/migrations");
 const originals = ["001_foundation_identity.sql", "002_mutation_primitives.sql"];
-const allMigrations = [...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"];
+const approvedBaseline = [...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"];
+const allMigrations = [...approvedBaseline, "005_identity_sessions.sql", "006_access_policy.sql", "007_support_grants.sql"];
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
     cwd: checkout, encoding: "utf8", timeout: 15_000,
@@ -54,7 +55,7 @@ async function checkApplied(url: string) {
   const pool = createDatabasePool(url);
   try {
     const rows = (await pool.query("SELECT name, checksum FROM bm_migrations.applied ORDER BY name")).rows;
-    expect(rows.map((row) => row.name)).toEqual([...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"]);
+    expect(rows.map((row) => row.name)).toEqual(allMigrations);
     for (const row of rows) expect(row.checksum).toBe(migrationChecksums(readFileSync(resolve(directory, row.name))).checksum);
     expect((await pool.query("SELECT relforcerowsecurity FROM pg_class WHERE oid = 'bm.outbox_deliveries'::regclass")).rows[0]?.relforcerowsecurity).toBe(true);
   } finally { await pool.end(); }
@@ -135,7 +136,7 @@ describe("forward migration discipline", () => {
 
 describe("R2-01 clean checkout migration integrity", () => {
   it("preserves every migration's canonical content from the approved starting SHA", () => {
-    for (const name of allMigrations) {
+    for (const name of approvedBaseline) {
       const blob = spawnSync("git", ["show", `25e6f2964a9aeec633fe522783d90e67734bc662:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(canonicalMigrationBytes(readFileSync(resolve(directory, name)))).toEqual(canonicalMigrationBytes(blob.stdout));

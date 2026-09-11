@@ -52,8 +52,16 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   it("refuses CI running in a mislabeled development environment", () => {
     expect(() => validateEnvironment({ ...ci, BM_ENV: "development" })).toThrow("CI requires");
   });
+  it("validates auth origin, RP binding, secrets and test-only OTP capture", () => {
+    expect(validateEnvironment(ci).auth).toMatchObject({ rpID: "localhost", mailMode: "capture" });
+    expect(() => validateEnvironment({ ...ci, BETTER_AUTH_SECRET: "short" })).toThrow("32 characters");
+    expect(() => validateEnvironment({ ...ci, AUTH_RP_ID: "example.invalid" })).toThrow("must match");
+    expect(() => validateEnvironment({ ...ci, AUTH_RP_ORIGIN: "http://example.invalid" })).toThrow("must match");
+  });
   it.each(["staging", "production"])("supports %s configuration shape while excluding test credentials and local tooling", (mode) => {
-    const deployed = { ...local, BM_ENV: mode, TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "" };
+    const deployed = { ...local, BM_ENV: mode, TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "",
+      BETTER_AUTH_URL: "https://example.invalid", AUTH_RP_ID: "example.invalid",
+      AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external", AUTH_TEST_CAPTURE_TOKEN: "" };
     expect(validateEnvironment(deployed).mode).toBe(mode);
     expect(() => validateEnvironment({ ...deployed, TEST_DATABASE_URL: local.TEST_DATABASE_URL })).toThrow("must not contain test");
     expect(() => requireLocalInfrastructure(deployed)).toThrow("Local infrastructure");
@@ -69,7 +77,9 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   });
   it.each(["seed-demo.mjs", "reset-test.mjs", "dev-infra.mjs", "dev.mjs"])("%s rejects production before connecting or starting anything", (script) => {
     const child = spawnSync(process.execPath, [`scripts/${script}`], {
-      env: { ...process.env, ...local, CI: "", BM_ENV: "production", TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "" },
+      env: { ...process.env, ...local, CI: "", BM_ENV: "production", TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "",
+        BETTER_AUTH_URL: "https://example.invalid", AUTH_RP_ID: "example.invalid",
+        AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external", AUTH_TEST_CAPTURE_TOKEN: "" },
       encoding: "utf8", timeout: 5000
     });
     expect(child.status).toBe(1);

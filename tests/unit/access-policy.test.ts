@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { authorize, canDelegateGrant, type EffectiveGrant } from "@bm/domain";
+
+const locationA = "00000000-0000-4000-8000-00000000000a";
+const locationB = "00000000-0000-4000-8000-00000000000b";
+
+const managerGrant: EffectiveGrant = {
+  locationId: locationA,
+  feature: "location_assignments",
+  actions: ["view", "manage_assignments"],
+  fields: ["name", "role"],
+  canDelegate: true
+};
+
+describe("BM-007 deny-by-default authorization", () => {
+  it("requires an explicit matching action, feature, location and field", () => {
+    const subject = { grants: [managerGrant] };
+    expect(authorize(subject, { feature: "location_assignments", action: "view", locationId: locationA, fields: ["name"] }).allowed).toBe(true);
+    expect(authorize(subject, { feature: "location_assignments", action: "approve", locationId: locationA }).allowed).toBe(false);
+    expect(authorize(subject, { feature: "payroll", action: "view", locationId: locationA }).allowed).toBe(false);
+    expect(authorize(subject, { feature: "location_assignments", action: "view", locationId: locationB }).allowed).toBe(false);
+    expect(authorize(subject, { feature: "location_assignments", action: "view", locationId: locationA, fields: ["employee_rate"] }).allowed).toBe(false);
+  });
+
+  it("keeps READ_ONLY support technically read-only and FULL explicitly scoped", () => {
+    const readOnly = { grants: [], support: { mode: "READ_ONLY" as const, locations: [locationA], features: ["about"], actions: ["view" as const], fields: ["name"] } };
+    expect(authorize(readOnly, { feature: "about", action: "view", locationId: locationA, fields: ["name"] }).allowed).toBe(true);
+    expect(authorize(readOnly, { feature: "about", action: "edit", locationId: locationA, mutation: true }).reason).toBe("read_only");
+    const full = { grants: [], support: { ...readOnly.support, mode: "FULL" as const, actions: ["view" as const, "edit" as const] } };
+    expect(authorize(full, { feature: "about", action: "edit", locationId: locationA, mutation: true }).allowed).toBe(true);
+    expect(authorize(full, { feature: "about", action: "edit", locationId: locationB, mutation: true }).allowed).toBe(false);
+    expect(authorize(full, { feature: "payroll", action: "view", locationId: locationA }).allowed).toBe(false);
+  });
+
+  it("never permits protected-owner mutation and constrains delegation", () => {
+    expect(authorize({ grants: [managerGrant] }, {
+      feature: "location_assignments", action: "manage_assignments", locationId: locationA,
+      mutation: true, protectedOwnerMutation: true
+    }).reason).toBe("protected_owner");
+    expect(canDelegateGrant("actor", "subject", [managerGrant], { ...managerGrant, actions: ["view"] })).toBe(true);
+    expect(canDelegateGrant("actor", "actor", [managerGrant], managerGrant)).toBe(false);
+    expect(canDelegateGrant("actor", "subject", [managerGrant], { ...managerGrant, locationId: locationB })).toBe(false);
+    expect(canDelegateGrant("actor", "subject", [managerGrant], { ...managerGrant, actions: ["approve"] })).toBe(false);
+  });
+});

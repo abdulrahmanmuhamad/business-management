@@ -110,16 +110,21 @@ export async function resolvePolicyContext(
   }
 
   return withPolicyTransaction(pool, { actorId: userId, tenantId: membership.tenantId }, async (client) => {
-    const locations = await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
-      `SELECT assignment.location_id, location.name, assignment.location_role
-       FROM bm.employee_location_assignments assignment
-       JOIN bm.locations location ON location.tenant_id = assignment.tenant_id AND location.id = assignment.location_id
-       WHERE assignment.employee_membership_id = $1 AND assignment.status = 'active'
-         AND assignment.active_from <= CURRENT_DATE
-         AND (assignment.active_until IS NULL OR assignment.active_until >= CURRENT_DATE)
-       ORDER BY location.name, location.id`,
-      [membership.membershipId]
-    );
+    const locations = membership.role === "primary_owner" || membership.role === "partner"
+      ? await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
+        `SELECT id AS location_id, name, $1::text AS location_role FROM bm.locations ORDER BY name, id`,
+        [membership.role]
+      )
+      : await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
+        `SELECT assignment.location_id, location.name, assignment.location_role
+         FROM bm.employee_location_assignments assignment
+         JOIN bm.locations location ON location.tenant_id = assignment.tenant_id AND location.id = assignment.location_id
+         WHERE assignment.employee_membership_id = $1 AND assignment.status = 'active'
+           AND assignment.active_from <= CURRENT_DATE
+           AND (assignment.active_until IS NULL OR assignment.active_until >= CURRENT_DATE)
+         ORDER BY location.name, location.id`,
+        [membership.membershipId]
+      );
     const grants = await loadEffectiveGrants(client, membership.membershipId);
     return {
       userId,
@@ -275,10 +280,13 @@ export async function assignLocation(pool: DatabasePool, input: AssignLocationIn
   }
   const assignmentId = randomUUID();
   await withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
-    const subject = await client.query<{ protected_primary: boolean }>(
-      "SELECT protected_primary FROM bm.tenant_memberships WHERE id = $1 AND status = 'active'", [input.membershipId]
+    const subject = await client.query<{ protected_primary: boolean; role: TenantRole }>(
+      "SELECT protected_primary, role FROM bm.tenant_memberships WHERE id = $1 AND status = 'active'", [input.membershipId]
     );
     if (subject.rows[0] === undefined || subject.rows[0].protected_primary) throw new Error("Protected owner assignments cannot be changed here.");
+    if (actorMembership.role === "manager" && subject.rows[0].role !== "employee") {
+      throw new Error("Managers can assign only employee memberships.");
+    }
     await client.query(
       `INSERT INTO bm.employee_location_assignments
        (tenant_id, id, employee_membership_id, location_id, location_role, status, active_from, active_until)

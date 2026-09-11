@@ -1,4 +1,4 @@
-import { requirePermission } from "@bm/database";
+import { requirePermission, withPolicyTransaction } from "@bm/database";
 import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
 
 export async function GET(_request: Request, context: { params: Promise<{ locationId: string }> }) {
@@ -11,20 +11,16 @@ export async function GET(_request: Request, context: { params: Promise<{ locati
   } catch {
     return Response.json({ error: "not_found" }, { status: 404 });
   }
-  const location = await policyPool().connect();
   try {
-    await location.query("BEGIN");
-    await location.query("SET LOCAL ROLE bm_app");
-    await location.query("SELECT set_config('app.tenant_id', $1, true)", [current.policy.tenantId]);
-    const result = await location.query(
+    const result = await withPolicyTransaction(policyPool(), {
+      actorId: current.session.user.id,
+      tenantId: current.policy.tenantId,
+      ...(current.policy.supportGrantId === undefined ? {} : { supportGrantId: current.policy.supportGrantId })
+    }, (client) => client.query(
       "SELECT id, name, location_type, timezone, currency FROM bm.locations WHERE id = $1", [locationId]
-    );
-    await location.query("COMMIT");
+    ));
     return result.rows[0] === undefined ? Response.json({ error: "not_found" }, { status: 404 }) : Response.json(result.rows[0]);
-  } catch (error) {
-    await location.query("ROLLBACK");
-    throw error;
-  } finally {
-    location.release();
+  } catch {
+    return Response.json({ error: "not_found" }, { status: 404 });
   }
 }

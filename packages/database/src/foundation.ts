@@ -214,4 +214,3 @@ async function insertAuditAndOutbox(
     [command.tenantId, result.outboxEventId]
   );
 }
-

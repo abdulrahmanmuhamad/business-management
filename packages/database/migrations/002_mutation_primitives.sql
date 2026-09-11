@@ -126,4 +126,3 @@ GRANT SELECT, INSERT ON bm.outbox_events TO bm_app;
 GRANT SELECT, INSERT, UPDATE ON bm.outbox_deliveries TO bm_app;
 GRANT SELECT, INSERT ON bm.consumer_effects TO bm_app;
 GRANT SELECT, INSERT, UPDATE ON bm.idempotency_records TO bm_app;
-

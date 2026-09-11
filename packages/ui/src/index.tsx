@@ -10,4 +10,3 @@ export function HealthBadge({ label, ready }: HealthBadgeProps) {
     </span>
   );
 }
-

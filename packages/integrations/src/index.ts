@@ -15,4 +15,3 @@ export class LocalNoopHealthProbe implements IntegrationHealthProbe {
     return { ok: true, detail: "No external provider configured." };
   }
 }
-

@@ -9,7 +9,6 @@ export class OptimisticConflictError extends Error {
     this.name = "OptimisticConflictError";
   }
 }
-
 export class IdempotencyConflictError extends Error {
   public readonly code = "IDEMPOTENCY_CONFLICT";
 
@@ -18,4 +17,3 @@ export class IdempotencyConflictError extends Error {
     this.name = "IdempotencyConflictError";
   }
 }
-

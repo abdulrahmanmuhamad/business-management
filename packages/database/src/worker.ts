@@ -67,4 +67,3 @@ export async function processOneFoundationDelivery(
     return { status: "processed", eventId: event.event_id };
   });
 }
-

@@ -13,4 +13,3 @@ for (const file of files) {
 }
 
 console.log(`Synchronized ${files.length} frozen M0 contract files.`);
-

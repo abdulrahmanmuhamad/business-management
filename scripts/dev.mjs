@@ -1,48 +1,52 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { loadEnvironment, requireLocalInfrastructure } from "./environment.mjs";
+import { pnpmCommand } from "./pnpm-command.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const envFile = resolve(root, ".env");
-if (existsSync(envFile)) process.loadEnvFile(envFile);
+loadEnvironment();
+requireLocalInfrastructure(process.env);
 
-const pnpmCli = process.env.npm_execpath;
-if (pnpmCli === undefined) throw new Error("Run development with pnpm dev.");
-const pnpmCommand = pnpmCli.endsWith(".exe") ? pnpmCli : process.execPath;
-const pnpmArguments = pnpmCli.endsWith(".exe") ? [] : [pnpmCli];
+const pnpm = pnpmCommand();
 const packagesBuild = spawnSync(
-  pnpmCommand,
-  [...pnpmArguments, "-r", "--filter", "@bm/worker...", "--if-present", "build"],
-  { stdio: "inherit" }
+  pnpm.command,
+  [...pnpm.args, "-r", "--filter", "@bm/worker...", "--if-present", "build"],
+  { stdio: "inherit", windowsHide: true }
 );
 if (packagesBuild.status !== 0) process.exit(packagesBuild.status ?? 1);
 
 const children = [
-  spawn(process.execPath, [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "dev"], {
+  spawn(process.execPath, [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "dev", "--hostname", "127.0.0.1", "--port", process.env.WEB_PORT], {
     cwd: resolve(root, "apps/web"),
     env: process.env,
-    stdio: "inherit"
+    stdio: "inherit", windowsHide: true
   }),
   spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
     cwd: resolve(root, "apps/worker"),
     env: process.env,
-    stdio: "inherit"
+    stdio: "inherit", windowsHide: true
   })
 ];
 
 function waitForExit(child) {
-  if (child.exitCode !== null) return Promise.resolve(child.exitCode);
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(child.exitCode ?? 1);
   return new Promise((resolveExit) => child.once("exit", (code) => resolveExit(code ?? 1)));
 }
 
 async function stop() {
-  for (const child of children) child.kill("SIGTERM");
+  for (const child of children) {
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    if (process.platform === "win32") {
+      // Next dev creates a descendant; terminate only this exact child's tree.
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    } else child.kill("SIGTERM");
+  }
   await Promise.race([
     Promise.all(children.map(waitForExit)),
     new Promise((resolveDelay) => setTimeout(resolveDelay, 5_000))
   ]);
   for (const child of children) {
-    if (child.exitCode === null) child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }
 }
 

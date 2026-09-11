@@ -20,3 +20,27 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'bm_dev')\gexec
 
 SELECT 'CREATE DATABASE bm_test OWNER bm_test'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'bm_test')\gexec
+
+-- Development/isolated CI only. Refuse unexpected privileges or ownership;
+-- never silently rotate passwords, demote roles, or transfer database ownership.
+DO $bootstrap$
+DECLARE
+  role_name text;
+BEGIN
+  FOREACH role_name IN ARRAY ARRAY['bm_app', 'bm_runtime', 'bm_test_runtime'] LOOP
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = role_name AND
+      (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls OR rolinherit OR rolreplication)) THEN
+      RAISE EXCEPTION 'Unsafe existing local runtime role; inspect privileges before continuing';
+    END IF;
+    IF pg_has_role(role_name, 'bm_dev', 'MEMBER') OR pg_has_role(role_name, 'bm_test', 'MEMBER') OR
+       pg_has_role(role_name, 'bm_local_admin', 'MEMBER') THEN
+      RAISE EXCEPTION 'Runtime must not inherit or assume a local administrative role';
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT FROM pg_database WHERE
+    (datname = 'bm_dev' AND datdba <> 'bm_dev'::regrole) OR
+    (datname = 'bm_test' AND datdba <> 'bm_test'::regrole)) THEN
+    RAISE EXCEPTION 'Unexpected local database owner; no automatic ownership transfer';
+  END IF;
+END
+$bootstrap$;

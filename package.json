@@ -10,9 +10,12 @@
   },
   "scripts": {
     "dev:infra": "node scripts/dev-infra.mjs",
+    "dev:infra:stop": "node scripts/dev-infra.mjs stop",
+    "db:init:local": "node scripts/dev-infra.mjs init",
+    "db:seed:demo": "node scripts/seed-demo.mjs",
     "db:migrate": "pnpm --filter @bm/database migrate",
     "db:migrate:test": "node scripts/run-test-migrations.mjs",
-    "db:reset:test": "pnpm --filter @bm/database reset:test",
+    "db:reset:test": "node scripts/reset-test.mjs",
     "dev": "node scripts/dev.mjs",
     "env:check": "node scripts/validate-env.mjs",
     "lint": "node scripts/verify-lint-config.mjs && eslint . --max-warnings=0",

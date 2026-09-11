@@ -1,8 +1,7 @@
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { loadEnvironment, requireTestReset } from "./environment.mjs";
 
-const envFile = resolve(import.meta.dirname, "../.env");
-if (existsSync(envFile)) process.loadEnvFile(envFile);
+loadEnvironment();
+requireTestReset(process.env);
 if (process.env.TEST_MIGRATION_DATABASE_URL === undefined) {
   throw new Error(
     "TEST_MIGRATION_DATABASE_URL is required; tests never fall back to development credentials."

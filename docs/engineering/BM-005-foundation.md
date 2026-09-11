@@ -35,6 +35,88 @@ The harmless `foundation.counter.increment` command locks the current record, ch
 
 Money enters domain code as a plain base-10 string and remains a string; binary floating point is never used for amounts. Each location/config supplies currency precision. USD fixtures configure precision 2. Rounding uses `ROUND_HALF_UP` on magnitude, so ties move away from zero for both positive values and refunds: `1.005` becomes `1.01`, and `-1.005` becomes `-1.01`. The original source string is retained beside the rounded amount. This BM-005 decision resolves the tie-breaking choice explicitly authorized after M0.
 
+## BM-005 remediation: forward migrations and configuration
+
+QA-01/03: migrations 001/002 remain byte-for-byte unchanged. Migration 003
+replaces the location constraint with the frozen `gas_station` / `restaurant`
+values and makes counter identity/location immutable. Runtime validation uses
+the same values. Existing counter writes lock the tenant-owned record, reject a
+different supplied location, and take audit/outbox attribution from the written
+record's `RETURNING location_id`. Rejected writes roll back the idempotency claim.
+The two new migrations are explicitly LF in `.gitattributes` so Windows checkout
+conversion cannot alter their recorded checksums; 001/002 are not renormalized.
+
+Legacy `store`, `office`, `warehouse`, and `other` have no approved mapping.
+003 fails atomically if any exist; it does not guess or rewrite them. Before
+applying, stop local writers and inspect all rows with migration-owner privileges
+under appropriate RLS scope. Owner queries without tenant context are filtered by
+FORCE RLS and are not an all-tenant inventory. The remediation found eight
+synthetic `store` rows in local `bm_test`; development migrated successfully.
+
+For disposable pre-release test fixtures, run `pnpm db:reset:test`, then
+`pnpm db:migrate:test` and regenerate fixtures with the corrected types. The reset
+deletes BM schemas and all test fixture history, validates a loopback `*_test`
+database, and reapplies every migration with checksums. Never reset customer data
+or infer a business mapping. A development database with legacy values must be
+explicitly recreated as disposable local data or receive a separately reviewed
+data correction; there is no automatic development/production reset command.
+Migration regressions create randomly named loopback `bm005_*_test` databases,
+exercise 001/002 upgrade rejection, the actual reset script, clean apply, checksum
+replay and existing failed delivery conversion, then remove only those databases.
+
+QA-05: migration 004 adds `max_attempts` (default 3, allowed 1–10), `failed_at`,
+`quarantined_at`, retryable/quarantined states, and an available-work index.
+Historical `failed` meant unsupported events and becomes quarantined with its
+error and attempt count preserved. The migration holds a DDL lock, temporarily
+removes FORCE RLS for the migration owner to update all tenants, and restores it
+before commit. Runtime roles retain tenant RLS throughout normal operation.
+Claims use `FOR UPDATE SKIP LOCKED` in the same transaction as the consumer
+effect; crashes roll back the claim/effect together. Unsupported type/schema
+versions quarantine immediately. Handler failures roll back to a savepoint,
+preserve a bounded error, and retry after 1, 2, 4… seconds (capped at 60), becoming
+terminal on the configured maximum attempt. Other available events can progress.
+Consumer uniqueness still deduplicates replay. The injectable handler is a trusted
+transactional dependency for local fault tests, never an event-controlled handler
+or a mechanism for external effects. Connection/commit failures cannot record an
+attempt while PostgreSQL is unavailable; worker status exposes poll failure.
+
+QA-06: `WORKER_ENABLED` must explicitly be `true` or `false`. Enabled mode requires
+a valid tenant UUID and PostgreSQL `DATABASE_URL`; ports must be 1–65535 and poll
+intervals 1–60000 ms. Invalid configuration exits before listening. Readiness
+also verifies the configured tenant exists through runtime RLS. Disabled mode
+creates no processing pool or timer and cannot consume jobs even through direct
+polling. It returns `/health` 200 and `/ready` 503 with `status` and `processing`
+both `disabled`. `.env.example` deliberately selects this local idle mode; set
+`WORKER_ENABLED=true` and an existing synthetic `WORKER_TENANT_ID` to process.
+Successful processing clears the last worker failure; idle polls retain it until
+successful work or restart. Delivery failure details remain in the database.
+E2E starts enabled and disabled workers against a synthetic tenant in the local
+test database and checks missing-scope startup failure.
+
+QA-04: both public rounding helpers reject non-string amounts at runtime. Money
+source is read once, validated, and retained as a string, including exact values
+above the JavaScript safe-integer boundary. No authoritative money helper uses
+Number or parseFloat for amount arithmetic; BigInt operates only on validated
+decimal digits. Numeric precision settings are not monetary values.
+
+QA-02: the root config loads Next core-web-vitals (including React, hooks, import
+and accessibility rules) for web/UI files plus the existing strict TypeScript
+rules. ESLint is pinned to 9.39.1 and eslint-config-next to 16.3.4 at root.
+`scripts/verify-lint-config.mjs` executes intentionally invalid in-memory TSX
+through that actual config and requires diagnostics from all six rule families
+before linting repository files. Strict peer checks remain enabled. Installed
+peer ranges: Next >=9; React 7.37.5 through ^9.7; import 2.32.0 through ^9;
+jsx-a11y 6.10.2 through ^9; hooks 7.1.1 includes ^9 and ^10; typescript-eslint
+8.70.0 includes ^9 and TypeScript >=4.8.4 <6.1.0. TypeScript remains 6.0.3.
+The registry marks ESLint 9.39.1 deprecated; this compatible pinned maintenance
+line needs review when the intended plugins support a newer ESLint major.
+
+Rollback: do not deploy old worker code after 004 or old location fixtures after
+003. Revert application code only with a compatible reviewed schema plan. For
+disposable local test data, reset/reapply the selected reviewed branch; this
+deletes fixture history. No production migration, external API or frozen event
+catalog changes are included.
+
 ## Checks
 
 `pnpm check` validates the runtime and environment, lints, type-checks, validates contracts, runs unit and real-PostgreSQL integration tests, builds every application/package, and runs API-level browser tests against built web and worker processes. `pnpm db:reset:test` only accepts a loopback-hosted database whose name ends in `_test`, drops its BM schemas, and reapplies all migrations for clean-apply verification.

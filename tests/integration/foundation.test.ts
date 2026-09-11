@@ -37,7 +37,7 @@ async function createFixture(label: string): Promise<Fixture> {
     tenantName: `Synthetic ${label} tenant`,
     legalEntityName: `Synthetic ${label} legal entity`,
     locationName: `Synthetic ${label} location`,
-    locationType: "store",
+    locationType: "gas_station",
     timezone: "America/New_York",
     currency: "USD",
     currencyPrecision: 2,

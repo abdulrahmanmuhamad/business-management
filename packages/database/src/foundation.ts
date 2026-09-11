@@ -10,7 +10,7 @@ export interface TenantFoundationInput {
   readonly legalEntityName: string;
   readonly locationId: string;
   readonly locationName: string;
-  readonly locationType: "store" | "office" | "warehouse" | "other";
+  readonly locationType: "gas_station" | "restaurant";
   readonly timezone: string;
   readonly currency: string;
   readonly currencyPrecision: number;
@@ -22,6 +22,9 @@ export async function createTenantFoundation(
   pool: DatabasePool,
   input: TenantFoundationInput
 ): Promise<void> {
+  if (input.locationType !== "gas_station" && input.locationType !== "restaurant") {
+    throw new TypeError("Location type must be gas_station or restaurant.");
+  }
   await withTenantTransaction(pool, input.tenantId, async (client) => {
     await client.query("INSERT INTO bm.tenants (id, name) VALUES ($1, $2)", [
       input.tenantId,
@@ -121,12 +124,15 @@ export async function executeFoundationCounterCommand(
       return record.response;
     }
 
-    const current = await client.query<{ value: string; version: number }>(
-      `SELECT value::text, version FROM bm.foundation_counters
+    const current = await client.query<{ value: string; version: number; location_id: string }>(
+      `SELECT value::text, version, location_id FROM bm.foundation_counters
         WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
       [command.tenantId, command.counterId]
     );
     const row = current.rows[0];
+    if (row !== undefined && row.location_id !== command.locationId) {
+      throw new Error("Foundation counter not found in the requested location.");
+    }
     const actualVersion = row?.version ?? 0;
     if (actualVersion !== command.expectedVersion) {
       throw new OptimisticConflictError(command.expectedVersion, actualVersion);
@@ -134,21 +140,22 @@ export async function executeFoundationCounterCommand(
 
     const nextValue = (BigInt(row?.value ?? "0") + BigInt(command.delta)).toString();
     const nextVersion = actualVersion + 1;
-    if (row === undefined) {
-      await client.query(
+    const persisted = row === undefined
+      ? await client.query<{ location_id: string }>(
         `INSERT INTO bm.foundation_counters
           (tenant_id, id, location_id, name, value, version)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING location_id`,
         [command.tenantId, command.counterId, command.locationId, command.name, nextValue, nextVersion]
-      );
-    } else {
-      await client.query(
+      )
+      : await client.query<{ location_id: string }>(
         `UPDATE bm.foundation_counters
             SET value = $3, version = $4, updated_at = transaction_timestamp()
-          WHERE tenant_id = $1 AND id = $2`,
-        [command.tenantId, command.counterId, nextValue, nextVersion]
+          WHERE tenant_id = $1 AND id = $2 AND location_id = $5
+          RETURNING location_id`,
+        [command.tenantId, command.counterId, nextValue, nextVersion, row.location_id]
       );
-    }
+    const locationId = persisted.rows[0]?.location_id;
+    if (locationId === undefined) throw new Error("Foundation counter mutation did not persist.");
 
     const auditId = randomUUID();
     const outboxEventId = randomUUID();
@@ -159,7 +166,7 @@ export async function executeFoundationCounterCommand(
       auditId,
       outboxEventId
     };
-    await insertAuditAndOutbox(client, command, response);
+    await insertAuditAndOutbox(client, command, response, locationId);
     await client.query(
       `UPDATE bm.idempotency_records
           SET status = 'completed', response = $5::jsonb, completed_at = transaction_timestamp()
@@ -173,7 +180,8 @@ export async function executeFoundationCounterCommand(
 async function insertAuditAndOutbox(
   client: TenantClient,
   command: FoundationCounterCommand,
-  result: FoundationCounterResult
+  result: FoundationCounterResult,
+  locationId: string
 ): Promise<void> {
   const details = {
     source: "bm-005-foundation-test",
@@ -187,7 +195,7 @@ async function insertAuditAndOutbox(
     [
       command.tenantId,
       result.auditId,
-      command.locationId,
+      locationId,
       command.actorId,
       command.counterId,
       result.version,
@@ -202,7 +210,7 @@ async function insertAuditAndOutbox(
     [
       command.tenantId,
       result.outboxEventId,
-      command.locationId,
+      locationId,
       command.counterId,
       result.version,
       JSON.stringify({ ...details, counter_id: command.counterId, version: result.version })

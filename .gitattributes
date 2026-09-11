@@ -1,0 +1,4 @@
+# Preserve checksums of corrective migrations on Windows checkouts.
+# Do not renormalize already-applied 001/002.
+packages/database/migrations/003_location_contract.sql text eol=lf
+packages/database/migrations/004_delivery_lifecycle.sql text eol=lf

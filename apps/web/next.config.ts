@@ -1,4 +1,9 @@
 import type { NextConfig } from "next";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+
+const rootEnvironment = resolve(import.meta.dirname, "../..", ".env");
+if (!process.env.CI && existsSync(rootEnvironment)) process.loadEnvFile(rootEnvironment);
 
 const nextConfig: NextConfig = {
   agentRules: false,

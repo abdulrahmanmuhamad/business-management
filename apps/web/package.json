@@ -9,8 +9,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.4",
     "@bm/database": "workspace:*",
+    "@bm/domain": "workspace:*",
     "@bm/ui": "workspace:*",
+    "better-auth": "1.7.4",
     "next": "16.3.4",
     "react": "19.3.0",
     "react-dom": "19.3.0"

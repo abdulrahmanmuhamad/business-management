@@ -360,14 +360,14 @@ describe("foundation worker", () => {
     });
 
     const result = await processOneFoundationDelivery(pool, fixture.tenantId);
-    expect(result).toMatchObject({ status: "failed", eventId });
+    expect(result).toMatchObject({ status: "quarantined", eventId });
     expect(result.error).toContain("Unsupported foundation event type");
     await withTenantTransaction(pool, fixture.tenantId, async (client) => {
       const delivery = await client.query<{ status: string; last_error: string }>(
         "SELECT status, last_error FROM bm.outbox_deliveries WHERE event_id = $1",
         [eventId]
       );
-      expect(delivery.rows[0]?.status).toBe("failed");
+      expect(delivery.rows[0]?.status).toBe("quarantined");
       expect(delivery.rows[0]?.last_error).toContain("Unsupported foundation event type");
     });
   });

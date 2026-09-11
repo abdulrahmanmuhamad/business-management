@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 
 test("foundation page renders in a browser", async ({ page }) => {
   await page.goto("/");
@@ -31,6 +33,23 @@ test("worker liveness and readiness are observable", async ({ request }) => {
     service: "worker",
     status: "ready",
     database: "ready",
+    processing: "ready",
     lastFailure: null
   });
+});
+
+test("disabled worker is alive but explicitly not processing-ready", async ({ request }) => {
+  expect((await request.get("http://127.0.0.1:3102/health")).status()).toBe(200);
+  const ready = await request.get("http://127.0.0.1:3102/ready");
+  expect(ready.status()).toBe(503);
+  expect(await ready.json()).toMatchObject({ status: "disabled", processing: "disabled", database: "not_checked" });
+});
+
+test("enabled worker without tenant configuration fails before starting HTTP", () => {
+  const child = spawnSync(process.execPath, [resolve("apps/worker/dist/server.js")], {
+    env: { ...process.env, WORKER_ENABLED: "true", WORKER_TENANT_ID: "", WORKER_PORT: "3103" },
+    encoding: "utf8", timeout: 5000
+  });
+  expect(child.status).toBe(1);
+  expect(child.stderr).toContain("WORKER_TENANT_ID must be a valid UUID");
 });

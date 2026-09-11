@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { parseWorkerConfig } from "../apps/worker/src/config.ts";
 
 const expectedNode = "v24.21.0";
 const expectedPnpm = "12.3.4";
@@ -36,4 +37,5 @@ for (const variable of requiredDatabaseVariables) {
 if (process.env.DATABASE_URL === process.env.TEST_DATABASE_URL) {
   throw new Error("Development and test databases must be separate.");
 }
-console.log(`Environment is valid for Node ${expectedNode} and pnpm ${expectedPnpm}.`);
+const worker = parseWorkerConfig(process.env);
+console.log(`Environment is valid for Node ${expectedNode} and pnpm ${expectedPnpm}; worker ${worker.enabled ? "enabled" : "explicitly disabled"}.`);

@@ -1,0 +1,132 @@
+import { createHash, randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createDatabasePool } from "@bm/database";
+
+if (existsSync(".env")) process.loadEnvFile(".env");
+const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+if (!migrationUrl) throw new Error("TEST_MIGRATION_DATABASE_URL is required");
+const baseUrl = new URL(migrationUrl);
+if (!["127.0.0.1", "localhost", "[::1]"].includes(baseUrl.hostname) || !baseUrl.pathname.endsWith("_test")) {
+  throw new Error("Migration regression tests require a loopback *_test database");
+}
+const root = process.cwd();
+const directory = resolve(root, "packages/database/migrations");
+const originals = ["001_foundation_identity.sql", "002_mutation_primitives.sql"];
+function run(script: string, url: string) {
+  return spawnSync(process.execPath, [resolve(root, "packages/database/scripts", script)], {
+    cwd: root, encoding: "utf8",
+    env: { ...process.env, MIGRATION_DATABASE_URL: url, TEST_MIGRATION_DATABASE_URL: url }
+  });
+}
+async function disposable(check: (url: string) => Promise<void>) {
+  const name = "bm005_" + randomUUID().replaceAll("-", "") + "_test";
+  if (!/^bm005_[a-f0-9]{32}_test$/u.test(name)) throw new Error("Unsafe disposable name");
+  const admin = createDatabasePool(baseUrl.toString());
+  const url = new URL(baseUrl);
+  url.pathname = "/" + name;
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+    await check(url.toString());
+  } finally {
+    await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await admin.end();
+  }
+}
+async function historical(url: string) {
+  const pool = createDatabasePool(url);
+  try {
+    await pool.query("CREATE SCHEMA bm_migrations");
+    await pool.query("CREATE TABLE bm_migrations.applied (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz DEFAULT now())");
+    for (const name of originals) {
+      const sql = readFileSync(resolve(directory, name), "utf8");
+      await pool.query(sql);
+      await pool.query("INSERT INTO bm_migrations.applied (name, checksum) VALUES ($1, $2)",
+        [name, createHash("sha256").update(sql).digest("hex")]);
+    }
+  } finally { await pool.end(); }
+}
+async function checkApplied(url: string) {
+  const pool = createDatabasePool(url);
+  try {
+    const rows = (await pool.query("SELECT name, checksum FROM bm_migrations.applied ORDER BY name")).rows;
+    expect(rows.map((row) => row.name)).toEqual([...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"]);
+    for (const row of rows) expect(row.checksum).toBe(createHash("sha256").update(readFileSync(resolve(directory, row.name), "utf8")).digest("hex"));
+    expect((await pool.query("SELECT relforcerowsecurity FROM pg_class WHERE oid = 'bm.outbox_deliveries'::regclass")).rows[0]?.relforcerowsecurity).toBe(true);
+  } finally { await pool.end(); }
+}
+
+describe("forward migration discipline", () => {
+  it("applies all migrations to a clean database and replays checksums unchanged", () => disposable(async (url) => {
+    const first = run("migrate.mjs", url);
+    expect(first.status, first.stderr).toBe(0);
+    expect(first.stdout).toContain("applied 003_location_contract.sql");
+    const replay = run("migrate.mjs", url);
+    expect(replay.status, replay.stderr).toBe(0);
+    expect(replay.stdout).toContain("unchanged 004_delivery_lifecycle.sql");
+    await checkApplied(url);
+  }));
+  it("rejects ambiguous legacy fixtures atomically and executes the documented local test reset", () => disposable(async (url) => {
+    await historical(url);
+    const pool = createDatabasePool(url);
+    const tenantId = randomUUID(), legalId = randomUUID();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      await client.query("INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic legacy tenant')", [tenantId]);
+      await client.query("INSERT INTO bm.legal_entities (tenant_id, id, name) VALUES ($1, $2, 'Synthetic legacy entity')", [tenantId, legalId]);
+      for (const type of ["store", "office", "warehouse", "other"]) {
+        await client.query(`INSERT INTO bm.locations
+          (tenant_id, id, legal_entity_id, name, location_type, timezone, currency, currency_precision, pnc_window_cutoff, business_day_cutoff)
+          VALUES ($1, $2, $3, 'Synthetic legacy fixture', $4, 'America/New_York', 'USD', 2, '22:00', '04:00')`,
+        [tenantId, randomUUID(), legalId, type]);
+      }
+      await client.query("COMMIT");
+      const rejected = run("migrate.mjs", url);
+      expect(rejected.status).not.toBe(0);
+      expect(rejected.stderr).toContain("legacy location types require an explicit pre-release local fixture reset");
+      expect((await client.query("SELECT name FROM bm_migrations.applied ORDER BY name")).rows.map((row) => row.name)).toEqual(originals);
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+      expect((await client.query("SELECT location_type FROM bm.locations ORDER BY location_type")).rows.map((row) => row.location_type))
+        .toEqual(["office", "other", "store", "warehouse"]);
+      await client.query("COMMIT");
+    } finally { client.release(); await pool.end(); }
+    const reset = run("reset-test.mjs", url);
+    expect(reset.status, reset.stderr).toBe(0);
+    await checkApplied(url);
+  }));
+  it("quarantines existing failed deliveries across tenants while preserving evidence and FORCE RLS", () => disposable(async (url) => {
+    await historical(url);
+    const pool = createDatabasePool(url);
+    const tenants = [randomUUID(), randomUUID()];
+    const client = await pool.connect();
+    try {
+      for (const tenantId of tenants) {
+        const eventId = randomUUID();
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+        await client.query("INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic legacy queue tenant')", [tenantId]);
+        await client.query(`INSERT INTO bm.outbox_events
+          (tenant_id, id, aggregate_type, aggregate_id, aggregate_version, event_type, payload)
+          VALUES ($1, $2, 'foundation_counter', $3, 1, 'internal.unsupported.v1', '{}')`, [tenantId, eventId, randomUUID()]);
+        await client.query(`INSERT INTO bm.outbox_deliveries (tenant_id, event_id, consumer, status, attempt_count, last_error)
+          VALUES ($1, $2, 'foundation-worker', 'failed', 2, 'Synthetic old unsupported error')`, [tenantId, eventId]);
+        await client.query("COMMIT");
+      }
+      const migrated = run("migrate.mjs", url);
+      expect(migrated.status, migrated.stderr).toBe(0);
+      for (const tenantId of tenants) {
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+        const result = await client.query("SELECT status, attempt_count, last_error FROM bm.outbox_deliveries");
+        expect(result.rows).toEqual([{ status: "quarantined", attempt_count: 2, last_error: "Synthetic old unsupported error" }]);
+        await client.query("COMMIT");
+      }
+    } finally { client.release(); await pool.end(); }
+    await checkApplied(url);
+  }));
+});

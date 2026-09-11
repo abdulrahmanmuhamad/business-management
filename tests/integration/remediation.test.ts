@@ -1,0 +1,286 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  createDatabasePool, createTenantFoundation, executeFoundationCounterCommand,
+  processOneFoundationDelivery, withTenantTransaction
+} from "@bm/database";
+import type { TenantFoundationInput, FoundationDeliveryHandler } from "@bm/database";
+import { OptimisticConflictError } from "@bm/domain";
+import { parseWorkerConfig } from "../../apps/worker/src/config.js";
+import { createWorkerRuntime } from "../../apps/worker/src/runtime.js";
+
+if (existsSync(".env")) process.loadEnvFile(".env");
+const databaseUrl = process.env.TEST_DATABASE_URL;
+if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required.");
+const pool = createDatabasePool(databaseUrl);
+afterAll(() => pool.end());
+
+async function fixture(locationType: TenantFoundationInput["locationType"] = "gas_station") {
+  const input = {
+    tenantId: randomUUID(), tenantName: "Synthetic remediation tenant",
+    actorId: randomUUID(), legalEntityId: randomUUID(), legalEntityName: "Synthetic remediation entity",
+    locationId: randomUUID(), locationName: "Synthetic remediation location",
+    locationType, timezone: "America/New_York", currency: "USD", currencyPrecision: 2,
+    pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
+  };
+  await createTenantFoundation(pool, input);
+  return input;
+}
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+function command(f: Fixture) {
+  return { ...f, counterId: randomUUID(), name: "Synthetic remediation counter",
+    delta: "1", expectedVersion: 0, idempotencyKey: randomUUID() };
+}
+async function secondLocation(f: Fixture) {
+  const id = randomUUID();
+  await withTenantTransaction(pool, f.tenantId, (client) => client.query(
+    `INSERT INTO bm.locations
+       (tenant_id, id, legal_entity_id, name, location_type, timezone, currency,
+        currency_precision, pnc_window_cutoff, business_day_cutoff)
+     SELECT tenant_id, $2, legal_entity_id, 'Synthetic A2 restaurant', 'restaurant', timezone,
+            currency, currency_precision, pnc_window_cutoff, business_day_cutoff
+       FROM bm.locations WHERE id = $1`, [f.locationId, id]
+  ));
+  return id;
+}
+async function delivery(f: Fixture, eventId: string) {
+  return withTenantTransaction(pool, f.tenantId, async (client) => {
+    const result = await client.query(
+      `SELECT status, attempt_count, last_error, locked_at, failed_at, quarantined_at,
+              extract(epoch FROM available_at - failed_at)::int AS retry_seconds,
+              (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $1) AS effects
+         FROM bm.outbox_deliveries WHERE event_id = $1`, [eventId]
+    );
+    return result.rows[0];
+  });
+}
+
+describe("QA-01 and QA-03 authoritative locations", () => {
+  it.each(["gas_station", "restaurant"] as const)("stores frozen location type %s", async (type) => {
+    const f = await fixture(type);
+    const result = await withTenantTransaction(pool, f.tenantId, (client) =>
+      client.query("SELECT location_type FROM bm.locations WHERE id = $1", [f.locationId]));
+    expect(result.rows[0]?.location_type).toBe(type);
+  });
+  it.each(["store", "office", "warehouse", "other"])("rejects legacy location type %s in SQL and runtime input", async (type) => {
+    const f = await fixture();
+    await expect(withTenantTransaction(pool, f.tenantId, (client) =>
+      client.query("UPDATE bm.locations SET location_type = $1 WHERE id = $2", [type, f.locationId])
+    )).rejects.toThrow(/locations_location_type_check/u);
+    await expect(createTenantFoundation(pool, {
+      ...f, locationType: type as TenantFoundationInput["locationType"]
+    })).rejects.toThrow("Location type must be gas_station or restaurant");
+  });
+  it("rejects mismatched location without changing state, audit, outbox or idempotency; accepts authoritative location", async () => {
+    const f = await fixture();
+    const a2 = await secondLocation(f);
+    const initial = command(f);
+    await executeFoundationCounterCommand(pool, initial);
+    const correction = { ...initial, expectedVersion: 1, delta: "2", idempotencyKey: randomUUID() };
+    await expect(executeFoundationCounterCommand(pool, { ...correction, locationId: a2 }))
+      .rejects.toThrow("not found in the requested location");
+    await withTenantTransaction(pool, f.tenantId, async (client) => {
+      expect((await client.query("SELECT location_id, value::text, version FROM bm.foundation_counters WHERE id = $1",
+        [initial.counterId])).rows).toEqual([{ location_id: f.locationId, value: "1", version: 1 }]);
+      expect((await client.query("SELECT location_id FROM bm.audit_events")).rows).toEqual([{ location_id: f.locationId }]);
+      expect((await client.query("SELECT location_id FROM bm.outbox_events")).rows).toEqual([{ location_id: f.locationId }]);
+      expect((await client.query("SELECT count(*)::int AS count FROM bm.outbox_deliveries")).rows[0]?.count).toBe(1);
+      expect((await client.query("SELECT idempotency_key FROM bm.idempotency_records")).rows)
+        .toEqual([{ idempotency_key: initial.idempotencyKey }]);
+    });
+    // The rejected key is available for a legitimate command because it rolled back.
+    const valid = await executeFoundationCounterCommand(pool, correction);
+    expect(valid).toMatchObject({ value: "3", version: 2 });
+    expect(await executeFoundationCounterCommand(pool, correction)).toEqual(valid);
+    await withTenantTransaction(pool, f.tenantId, async (client) => {
+      for (const table of ["audit_events", "outbox_events"]) {
+        expect((await client.query(`SELECT location_id FROM bm.${table}`)).rows)
+          .toEqual([{ location_id: f.locationId }, { location_id: f.locationId }]);
+      }
+    });
+    await expect(withTenantTransaction(pool, f.tenantId, (client) =>
+      client.query("UPDATE bm.foundation_counters SET location_id = $1 WHERE id = $2", [a2, initial.counterId])
+    )).rejects.toThrow("identity and location are immutable");
+  });
+});
+
+describe("tenant and transaction regression", () => {
+  it("permits only one concurrent correction at the expected version", async () => {
+    const f = await fixture();
+    const initial = command(f);
+    await executeFoundationCounterCommand(pool, initial);
+    const corrections = ["2", "3"].map((delta) => ({
+      ...initial, delta, expectedVersion: 1, idempotencyKey: randomUUID()
+    }));
+    const outcomes = await Promise.allSettled(corrections.map((item) => executeFoundationCounterCommand(pool, item)));
+    expect(outcomes.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+    const rejected = outcomes.find((item) => item.status === "rejected");
+    expect(rejected?.status === "rejected" && rejected.reason).toBeInstanceOf(OptimisticConflictError);
+    await withTenantTransaction(pool, f.tenantId, async (client) => {
+      expect((await client.query("SELECT version FROM bm.foundation_counters WHERE id = $1", [initial.counterId])).rows)
+        .toEqual([{ version: 2 }]);
+      for (const table of ["audit_events", "outbox_events", "outbox_deliveries", "idempotency_records"]) {
+        expect((await client.query(`SELECT count(*)::int AS count FROM bm.${table}`)).rows[0]?.count).toBe(2);
+      }
+    });
+  });
+  it("cleans transaction-local context on the same pooled connection after commit and rollback", async () => {
+    const f = await fixture();
+    const single = createDatabasePool(databaseUrl);
+    single.options.max = 1;
+    try {
+      const baseline = (await single.query("SELECT pg_backend_pid() AS pid, current_user AS role")).rows[0];
+      for (const rollback of [false, true]) {
+        const transaction = withTenantTransaction(single, f.tenantId, async (client) => {
+          expect((await client.query("SELECT pg_backend_pid() AS pid, bm.current_tenant_id() AS tenant")).rows[0])
+            .toEqual({ pid: baseline.pid, tenant: f.tenantId });
+          if (rollback) throw new Error("Synthetic rollback");
+        });
+        if (rollback) await expect(transaction).rejects.toThrow("Synthetic rollback"); else await transaction;
+        expect((await single.query("SELECT pg_backend_pid() AS pid, current_user AS role, NULLIF(current_setting('app.tenant_id', true), '') AS tenant")).rows[0])
+          .toEqual({ ...baseline, tenant: null });
+        const next = await single.connect();
+        try {
+          await next.query("BEGIN");
+          await next.query("SET LOCAL ROLE bm_app");
+          expect((await next.query("SELECT id FROM bm.locations")).rowCount).toBe(0);
+        } finally { await next.query("ROLLBACK"); next.release(); }
+      }
+    } finally { await single.end(); }
+  });
+  it("keeps runtime credentials separate from schema and migration privileges", async () => {
+    const runtime = (await pool.query(
+      "SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls FROM pg_roles WHERE rolname = current_user"
+    )).rows[0];
+    expect(runtime).toEqual({ rolsuper: false, rolcreatedb: false, rolcreaterole: false, rolbypassrls: false });
+    await expect(pool.query("SELECT * FROM bm_migrations.applied")).rejects.toThrow(/permission denied/u);
+    const f = await fixture();
+    await expect(withTenantTransaction(pool, f.tenantId, (client) =>
+      client.query("ALTER TABLE bm.locations DISABLE ROW LEVEL SECURITY")
+    )).rejects.toThrow(/must be owner/u);
+  });
+  it("separates identical actor and idempotency keys between tenants", async () => {
+    const a = await fixture(), b = await fixture();
+    const actorId = randomUUID(), idempotencyKey = randomUUID();
+    const first = { ...command(a), actorId, idempotencyKey };
+    const second = { ...command(b), actorId, idempotencyKey, delta: "2" };
+    const [x, y] = await Promise.all([
+      executeFoundationCounterCommand(pool, first), executeFoundationCounterCommand(pool, second)
+    ]);
+    expect(x.value).toBe("1"); expect(y.value).toBe("2");
+    expect(await executeFoundationCounterCommand(pool, first)).toEqual(x);
+    expect(await executeFoundationCounterCommand(pool, second)).toEqual(y);
+  });
+});
+
+describe("QA-05 delivery lifecycle", () => {
+  it("quarantines poison work, processes the following valid event, and never reselects terminal work", async () => {
+    const f = await fixture();
+    const poisonId = randomUUID();
+    await withTenantTransaction(pool, f.tenantId, async (client) => {
+      await client.query(`INSERT INTO bm.outbox_events
+        (tenant_id, id, location_id, aggregate_type, aggregate_id, aggregate_version, event_type, payload)
+        VALUES ($1, $2, $3, 'foundation_counter', $4, 1, 'internal.unsupported.v1', '{}')`,
+      [f.tenantId, poisonId, f.locationId, randomUUID()]);
+      await client.query("INSERT INTO bm.outbox_deliveries (tenant_id, event_id, consumer) VALUES ($1, $2, 'foundation-worker')",
+        [f.tenantId, poisonId]);
+    });
+    const valid = await executeFoundationCounterCommand(pool, command(f));
+    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "quarantined", eventId: poisonId });
+    expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "processed", eventId: valid.outboxEventId });
+    for (let i = 0; i < 3; i += 1) expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "idle" });
+    expect(await delivery(f, poisonId)).toMatchObject({ status: "quarantined", attempt_count: 1, effects: 0, locked_at: null });
+    expect((await delivery(f, poisonId)).quarantined_at).not.toBeNull();
+    expect(await delivery(f, valid.outboxEventId)).toMatchObject({ status: "processed", effects: 1 });
+  });
+  it("rolls back partial SQL effects, schedules retries, permits later work and stops at max attempts", async () => {
+    const f = await fixture();
+    const retry = await executeFoundationCounterCommand(pool, command(f));
+    const next = await executeFoundationCounterCommand(pool, command(f));
+    const fail: FoundationDeliveryHandler = async (client, tenantId, event) => {
+      await client.query(`INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect)
+        VALUES ($1, 'foundation-worker', $2, '{}')`, [tenantId, event.event_id]);
+      await client.query("SELECT 1 / 0"); // Deterministic local SQL fault after a partial effect.
+    };
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      if (attempt > 1) await withTenantTransaction(pool, f.tenantId, (client) =>
+        client.query("UPDATE bm.outbox_deliveries SET available_at = transaction_timestamp() - interval '1 second' WHERE event_id = $1",
+          [retry.outboxEventId]));
+      const result = await processOneFoundationDelivery(pool, f.tenantId, fail);
+      expect(result).toMatchObject({ status: attempt < 3 ? "retryable" : "quarantined", eventId: retry.outboxEventId });
+      expect(await delivery(f, retry.outboxEventId)).toMatchObject({
+        attempt_count: attempt, effects: 0, locked_at: null, retry_seconds: 2 ** (attempt - 1),
+        last_error: "division by zero"
+      });
+      if (attempt === 1) expect(await processOneFoundationDelivery(pool, f.tenantId))
+        .toEqual({ status: "processed", eventId: next.outboxEventId });
+      expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "idle" });
+    }
+  });
+  it("recovers a retryable event and preserves failure evidence and consumer deduplication on replay", async () => {
+    const f = await fixture();
+    const event = await executeFoundationCounterCommand(pool, command(f));
+    await processOneFoundationDelivery(pool, f.tenantId, async () => { throw new Error("Synthetic transient failure"); });
+    await withTenantTransaction(pool, f.tenantId, (client) =>
+      client.query("UPDATE bm.outbox_deliveries SET available_at = transaction_timestamp() WHERE event_id = $1", [event.outboxEventId]));
+    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "processed" });
+    expect(await delivery(f, event.outboxEventId)).toMatchObject({ effects: 1, last_error: "Synthetic transient failure" });
+    // Simulate replay of the same committed event; the effect unique key is authoritative.
+    await withTenantTransaction(pool, f.tenantId, (client) => client.query(
+      "UPDATE bm.outbox_deliveries SET status = 'pending', processed_at = NULL WHERE event_id = $1", [event.outboxEventId]));
+    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "processed" });
+    expect((await delivery(f, event.outboxEventId)).effects).toBe(1);
+  });
+});
+
+describe("QA-06 actual worker HTTP readiness", () => {
+  async function listen(runtime: ReturnType<typeof createWorkerRuntime>) {
+    await new Promise<void>((resolve) => runtime.server.listen(0, "127.0.0.1", resolve));
+    const address = runtime.server.address();
+    if (address === null || typeof address === "string") throw new Error("No worker port");
+    return `http://127.0.0.1:${address.port}`;
+  }
+  it("reports enabled ready and processes a real job", async () => {
+    const f = await fixture();
+    const event = await executeFoundationCounterCommand(pool, command(f));
+    const runtime = createWorkerRuntime(parseWorkerConfig({
+      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: databaseUrl,
+      WORKER_POLL_INTERVAL_MS: "10"
+    }));
+    try {
+      const url = await listen(runtime);
+      const ready = await fetch(url + "/ready");
+      expect(ready.status).toBe(200);
+      expect(await ready.json()).toMatchObject({ status: "ready", processing: "ready" });
+      await expect.poll(async () => (await delivery(f, event.outboxEventId)).status).toBe("processed");
+    } finally { await runtime.close(); }
+  });
+  it("reports disabled explicitly and consumes no queued jobs even on direct polling", async () => {
+    const f = await fixture();
+    const event = await executeFoundationCounterCommand(pool, command(f));
+    const runtime = createWorkerRuntime(parseWorkerConfig({
+      WORKER_ENABLED: "false", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: databaseUrl,
+      WORKER_POLL_INTERVAL_MS: "10"
+    }));
+    try {
+      const url = await listen(runtime);
+      expect((await fetch(url + "/health")).status).toBe(200);
+      const ready = await fetch(url + "/ready");
+      expect(ready.status).toBe(503);
+      expect(await ready.json()).toMatchObject({ status: "disabled", processing: "disabled", database: "not_checked" });
+      for (let i = 0; i < 3; i += 1) await runtime.poll();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(await delivery(f, event.outboxEventId)).toMatchObject({ status: "pending", attempt_count: 0, effects: 0 });
+    } finally { await runtime.close(); }
+  });
+  it("does not report ready for a configured tenant that does not exist", async () => {
+    const runtime = createWorkerRuntime(parseWorkerConfig({
+      WORKER_ENABLED: "true", WORKER_TENANT_ID: randomUUID(), DATABASE_URL: databaseUrl
+    }));
+    try {
+      const url = await listen(runtime);
+      expect((await fetch(url + "/ready")).status).toBe(503);
+    } finally { await runtime.close(); }
+  });
+});

@@ -1,13 +1,28 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { createDatabasePool, withTenantTransaction } from "../packages/database/dist/index.js";
 
 const root = resolve(import.meta.dirname, "..");
 const envFile = resolve(root, ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
-if (process.env.DATABASE_URL === undefined) throw new Error("DATABASE_URL is required for e2e readiness.");
+if (process.env.TEST_DATABASE_URL === undefined) throw new Error("TEST_DATABASE_URL is required for e2e readiness.");
+const testUrl = new URL(process.env.TEST_DATABASE_URL);
+if (!["127.0.0.1", "localhost", "[::1]"].includes(testUrl.hostname) || !testUrl.pathname.endsWith("_test")) {
+  throw new Error("E2E requires a loopback *_test database.");
+}
+const tenantId = randomUUID();
+const pool = createDatabasePool(testUrl.toString());
+try {
+  await withTenantTransaction(pool, tenantId, (client) => client.query(
+    "INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic browser worker tenant')", [tenantId]
+  ));
+} finally { await pool.end(); }
 
-const environment = { ...process.env, DATABASE_URL: process.env.DATABASE_URL };
+const environment = {
+  ...process.env, DATABASE_URL: testUrl.toString(), WORKER_ENABLED: "true", WORKER_TENANT_ID: tenantId
+};
 const web = spawn(
   process.execPath,
   [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--port", "3100"],
@@ -16,6 +31,11 @@ const web = spawn(
 const worker = spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
   cwd: resolve(root, "apps/worker"),
   env: { ...environment, WORKER_PORT: "3101" },
+  stdio: "inherit"
+});
+const disabledWorker = spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
+  cwd: resolve(root, "apps/worker"),
+  env: { ...environment, WORKER_PORT: "3102", WORKER_ENABLED: "false" },
   stdio: "inherit"
 });
 
@@ -49,7 +69,8 @@ async function stop(child) {
 try {
   await Promise.all([
     waitFor("http://127.0.0.1:3100/api/ready"),
-    waitFor("http://127.0.0.1:3101/ready")
+    waitFor("http://127.0.0.1:3101/ready"),
+    waitFor("http://127.0.0.1:3102/health")
   ]);
   const playwright = spawn(
     process.execPath,
@@ -58,5 +79,5 @@ try {
   );
   process.exitCode = await waitForExit(playwright);
 } finally {
-  await Promise.all([stop(web), stop(worker)]);
+  await Promise.all([stop(web), stop(worker), stop(disabledWorker)]);
 }

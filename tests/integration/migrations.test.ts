@@ -64,10 +64,10 @@ describe("forward migration discipline", () => {
   it("applies all migrations to a clean database and replays checksums unchanged", () => disposable(async (url) => {
     const first = run("migrate.mjs", url);
     expect(first.status, first.stderr).toBe(0);
-    expect(first.stdout).toContain("applied 003_location_contract.sql");
+    expect(first.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `applied ${name}`));
     const replay = run("migrate.mjs", url);
     expect(replay.status, replay.stderr).toBe(0);
-    expect(replay.stdout).toContain("unchanged 004_delivery_lifecycle.sql");
+    expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
   }));
   it("rejects ambiguous legacy fixtures atomically and executes the documented local test reset", () => disposable(async (url) => {

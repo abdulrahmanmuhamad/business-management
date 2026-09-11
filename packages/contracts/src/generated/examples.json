@@ -1,0 +1,1997 @@
+{
+  "status": "0.2.0-amended synthetic contract examples only; shape checks are not authorization, real evidence or application tests",
+  "cases": [
+    {
+      "name": "positive safe drop integer string",
+      "schema": "SafeDropCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "category": "PNC Safe",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "90000"
+        },
+        "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+      }
+    },
+    {
+      "name": "unknown client author rejected",
+      "schema": "SafeDropCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "category": "PNC Safe",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "90000"
+        },
+        "created_by": "00000000-0000-4000-8000-000000000001",
+        "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+      }
+    },
+    {
+      "name": "binary numeric money rejected",
+      "schema": "Money",
+      "valid": false,
+      "value": {
+        "currency": "USD",
+        "minor_units": 90000
+      }
+    },
+    {
+      "name": "negative PNC comparison",
+      "schema": "Money",
+      "valid": true,
+      "value": {
+        "currency": "USD",
+        "minor_units": "-5000"
+      }
+    },
+    {
+      "name": "zero EBT allowed",
+      "schema": "EbtCreate",
+      "valid": true,
+      "value": {
+        "business_date": "2026-09-10",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "0"
+        }
+      }
+    },
+    {
+      "name": "vendor missing invoice rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "method": "Cash",
+        "purpose": "Vendor",
+        "vendor": {
+          "other_name": "Synthetic Vendor"
+        },
+        "amount": {
+          "currency": "USD",
+          "minor_units": "12000"
+        }
+      }
+    },
+    {
+      "name": "vendor invoice accepted",
+      "schema": "PayoutCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "method": "Cash",
+        "purpose": "Vendor",
+        "vendor": {
+          "other_name": "Synthetic Vendor"
+        },
+        "invoice_number": "FIXTURE-001",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "12000"
+        }
+      }
+    },
+    {
+      "name": "restricted payout lacks amount",
+      "schema": "PayoutRestricted",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "business_date": "2026-09-10",
+        "status": "active",
+        "purpose": "Payroll",
+        "projection": "restricted"
+      }
+    },
+    {
+      "name": "lottery three incomplete rows",
+      "schema": "LotteryDay",
+      "valid": true,
+      "value": {
+        "business_date": "2026-09-10",
+        "lottery_sales": {
+          "actual": null,
+          "registered": null,
+          "difference": null,
+          "status": "incomplete"
+        },
+        "lottery_payouts": {
+          "actual": null,
+          "registered": null,
+          "difference": null,
+          "status": "incomplete"
+        },
+        "scratch_off_sales": {
+          "actual": null,
+          "registered": null,
+          "difference": null,
+          "status": "incomplete"
+        }
+      }
+    },
+    {
+      "name": "quantity exponent rejected",
+      "schema": "Quantity",
+      "valid": false,
+      "value": "1e3"
+    },
+    {
+      "name": "precise quantity",
+      "schema": "Quantity",
+      "valid": true,
+      "value": "9250.000001"
+    },
+    {
+      "name": "independent day states",
+      "schema": "DailyStates",
+      "valid": true,
+      "value": {
+        "pos_receipt": "received",
+        "completeness": "incomplete",
+        "reconciliation": "mismatch",
+        "review": "acknowledged",
+        "publication": "published"
+      }
+    },
+    {
+      "name": "restricted payroll amount field rejected",
+      "schema": "PayoutRestricted",
+      "valid": false,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "business_date": "2026-09-10",
+        "status": "active",
+        "purpose": "Payroll",
+        "projection": "restricted",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "10000"
+        }
+      }
+    },
+    {
+      "name": "creator payroll without hidden subject",
+      "schema": "OwnEntry",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "updated_at": "2026-09-10T21:00:00Z",
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "business_date": "2026-09-10",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "source_kind": "manual",
+        "status": "active",
+        "economic_event_id": "00000000-0000-4000-8000-000000000001",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "10000"
+        },
+        "purpose": "Payroll",
+        "projection": "creator_amount"
+      }
+    },
+    {
+      "name": "own payroll amount correction keeps hidden fields",
+      "schema": "OwnCorrection",
+      "valid": true,
+      "value": {
+        "kind": "own_payroll_amount",
+        "command": {
+          "expected_version": 1,
+          "occurred_at": "2026-09-10T21:00:00Z",
+          "amount": {
+            "currency": "USD",
+            "minor_units": "10000"
+          }
+        }
+      }
+    },
+    {
+      "name": "replacement must specify prior version",
+      "schema": "PncSubmission",
+      "valid": false,
+      "value": {
+        "evidence_id": "00000000-0000-4000-8000-000000000001",
+        "evidence_version": 1,
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "replaces_report_id": "00000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "name": "replacement with prior version",
+      "schema": "PncSubmission",
+      "valid": true,
+      "value": {
+        "evidence_id": "00000000-0000-4000-8000-000000000001",
+        "evidence_version": 1,
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "replaces_report_id": "00000000-0000-4000-8000-000000000001",
+        "expected_replaced_version": 2
+      }
+    },
+    {
+      "name": "async result is discoverable",
+      "schema": "OperationStatus",
+      "valid": true,
+      "value": {
+        "operation_id": "00000000-0000-4000-8000-000000000001",
+        "state": "succeeded",
+        "result": {
+          "resource_type": "report_revision",
+          "resource_id": "00000000-0000-4000-8000-000000000001"
+        },
+        "error_code": null,
+        "updated_at": "2026-09-10T21:00:00Z"
+      }
+    },
+    {
+      "name": "zero delivery confirmation",
+      "schema": "FuelCoverageCommand",
+      "valid": true,
+      "value": {
+        "expected_version": 1,
+        "business_date": "2026-09-10",
+        "grade_id": "00000000-0000-4000-8000-000000000001",
+        "tank_id": "00000000-0000-4000-8000-000000000001",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "mode": "no_deliveries",
+        "confirmed_delivery_ids": []
+      }
+    },
+    {
+      "name": "zero delivery cannot include deliveries",
+      "schema": "FuelCoverageCommand",
+      "valid": false,
+      "value": {
+        "expected_version": 1,
+        "business_date": "2026-09-10",
+        "grade_id": "00000000-0000-4000-8000-000000000001",
+        "tank_id": "00000000-0000-4000-8000-000000000001",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "mode": "no_deliveries",
+        "confirmed_delivery_ids": [
+          "00000000-0000-4000-8000-000000000001"
+        ]
+      }
+    },
+    {
+      "name": "regular pay allocation",
+      "schema": "PayAllocationCreate",
+      "valid": true,
+      "value": {
+        "payment_event_id": "00000000-0000-4000-8000-000000000001",
+        "expected_payment_version": 1,
+        "pay_period_id": "00000000-0000-4000-8000-000000000001",
+        "advance_id": null,
+        "amount": {
+          "currency": "USD",
+          "minor_units": "10000"
+        },
+        "employee_location_id": "00000000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "name": "allocation cannot target two purposes",
+      "schema": "PayAllocationCreate",
+      "valid": false,
+      "value": {
+        "payment_event_id": "00000000-0000-4000-8000-000000000001",
+        "expected_payment_version": 1,
+        "pay_period_id": "00000000-0000-4000-8000-000000000001",
+        "advance_id": "00000000-0000-4000-8000-000000000001",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "10000"
+        },
+        "employee_location_id": "00000000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "name": "excess fuel fractional precision rejected",
+      "schema": "Quantity",
+      "valid": false,
+      "value": "100.1234567"
+    },
+    {
+      "name": "pay change event",
+      "schema": "OutboxEvent",
+      "valid": true,
+      "value": {
+        "event_id": "00000000-0000-4000-8000-000000000001",
+        "type": "workforce.pay.changed.v1",
+        "schema_version": 1,
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "aggregate_id": "00000000-0000-4000-8000-000000000001",
+        "aggregate_version": 2,
+        "recorded_at": "2026-09-10T21:00:00Z",
+        "actor": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "kind": "user",
+          "support_grant_id": null
+        },
+        "causation_id": "00000000-0000-4000-8000-000000000001",
+        "payload": {
+          "record_id": "00000000-0000-4000-8000-000000000001",
+          "record_kind": "pay_allocation",
+          "previous_version": 1,
+          "new_version": 2,
+          "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+          "affected_pay_period_ids": [
+            "00000000-0000-4000-8000-000000000001"
+          ],
+          "payment_event_id": "00000000-0000-4000-8000-000000000001",
+          "affected_periods": [],
+          "employee_location_id": "00000000-0000-4000-8000-000000000004",
+          "location_id": "00000000-0000-4000-8000-000000000002"
+        }
+      }
+    },
+    {
+      "name": "explicit Maryland setup",
+      "schema": "LocationInput",
+      "valid": true,
+      "value": {
+        "legal_entity_id": "00000000-0000-4000-8000-000000000001",
+        "name": "Synthetic Maryland A",
+        "type": "gas_station",
+        "timezone": "America/New_York",
+        "business_day_cutoff": "00:00",
+        "currency": "USD",
+        "pnc_reporting_policy": {
+          "cutoff_local_time": "22:00",
+          "tolerance_minor_units": "0",
+          "effective_from": "2026-09-10"
+        }
+      }
+    },
+    {
+      "name": "non-global timezone currency and PNC cutoff",
+      "schema": "LocationInput",
+      "valid": true,
+      "value": {
+        "legal_entity_id": "00000000-0000-4000-8000-000000000001",
+        "name": "Synthetic future location",
+        "type": "gas_station",
+        "timezone": "Europe/London",
+        "business_day_cutoff": "00:00",
+        "currency": "GBP",
+        "pnc_reporting_policy": {
+          "cutoff_local_time": "21:30",
+          "tolerance_minor_units": "0",
+          "effective_from": "2026-09-10"
+        }
+      }
+    },
+    {
+      "name": "location requires timezone",
+      "schema": "LocationInput",
+      "valid": false,
+      "value": {
+        "legal_entity_id": "00000000-0000-4000-8000-000000000001",
+        "name": "Synthetic Maryland A",
+        "type": "gas_station",
+        "business_day_cutoff": "00:00",
+        "currency": "USD",
+        "pnc_reporting_policy": {
+          "cutoff_local_time": "22:00",
+          "tolerance_minor_units": "0",
+          "effective_from": "2026-09-10"
+        }
+      }
+    },
+    {
+      "name": "location requires currency",
+      "schema": "LocationInput",
+      "valid": false,
+      "value": {
+        "legal_entity_id": "00000000-0000-4000-8000-000000000001",
+        "name": "Synthetic Maryland A",
+        "type": "gas_station",
+        "timezone": "America/New_York",
+        "business_day_cutoff": "00:00",
+        "pnc_reporting_policy": {
+          "cutoff_local_time": "22:00",
+          "tolerance_minor_units": "0",
+          "effective_from": "2026-09-10"
+        }
+      }
+    },
+    {
+      "name": "future nonzero tolerance not activated in P1",
+      "schema": "PncReportingPolicy",
+      "valid": false,
+      "value": {
+        "cutoff_local_time": "22:00",
+        "tolerance_minor_units": "1",
+        "effective_from": "2026-09-10"
+      }
+    },
+    {
+      "name": "Synthetic A stable machine",
+      "schema": "PncMachine",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "version": 1,
+        "label": "Synthetic A",
+        "external_identifier": "Synthetic A",
+        "active_from": "2026-09-10T00:00:00Z",
+        "active_until": null
+      }
+    },
+    {
+      "name": "Synthetic B stable machine",
+      "schema": "PncMachine",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000007",
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "version": 1,
+        "label": "Synthetic B",
+        "external_identifier": "Synthetic B",
+        "active_from": "2026-09-10T00:00:00Z",
+        "active_until": null
+      }
+    },
+    {
+      "name": "one machine evidence",
+      "schema": "PncCoverage",
+      "valid": true,
+      "value": {
+        "mode": "ONE_MACHINE",
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "evidence_field_refs": [
+          "fixture-page-1-machine"
+        ]
+      }
+    },
+    {
+      "name": "one machine cannot claim two",
+      "schema": "PncCoverage",
+      "valid": false,
+      "value": {
+        "mode": "ONE_MACHINE",
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "evidence_field_refs": [
+          "fixture-page-1-machine"
+        ]
+      }
+    },
+    {
+      "name": "explicit all applicable evidence",
+      "schema": "PncCoverage",
+      "valid": true,
+      "value": {
+        "mode": "ALL_APPLICABLE",
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "evidence_field_refs": [
+          "fixture-page-1-machine"
+        ]
+      }
+    },
+    {
+      "name": "partial coverage cannot be validated report",
+      "schema": "PncCoverage",
+      "valid": false,
+      "value": {
+        "mode": "PARTIAL",
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "evidence_field_refs": [
+          "fixture-page-1-machine"
+        ]
+      }
+    },
+    {
+      "name": "partial extractor evidence remains untrusted",
+      "schema": "PncCoverageEvidence",
+      "valid": true,
+      "value": {
+        "claim": "PARTIAL",
+        "source_machine_identifiers": [
+          "Synthetic A"
+        ],
+        "source_statement": "Only device A included"
+      }
+    },
+    {
+      "name": "PNC drop requires configured machine",
+      "schema": "SafeDropCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "category": "PNC Safe",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "90000"
+        },
+        "pnc_machine_id": null
+      }
+    },
+    {
+      "name": "liquid cash without PNC attribution",
+      "schema": "SafeDropCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "category": "Liquid Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "90000"
+        },
+        "pnc_machine_id": null
+      }
+    },
+    {
+      "name": "liquid cash cannot retain PNC attribution",
+      "schema": "SafeDropCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "category": "Liquid Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "90000"
+        },
+        "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+      }
+    },
+    {
+      "name": "PNC exactly zero success",
+      "schema": "PncScopeResult",
+      "valid": true,
+      "value": {
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "report_id": "00000000-0000-4000-8000-000000000008",
+        "report_version": 1,
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "status": "matched"
+      }
+    },
+    {
+      "name": "PNC nonzero cannot match -1",
+      "schema": "PncScopeResult",
+      "valid": false,
+      "value": {
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "report_id": "00000000-0000-4000-8000-000000000008",
+        "report_version": 1,
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "259999"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "-1"
+        },
+        "status": "matched"
+      }
+    },
+    {
+      "name": "PNC nonzero mismatch -1",
+      "schema": "PncScopeResult",
+      "valid": true,
+      "value": {
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "report_id": "00000000-0000-4000-8000-000000000008",
+        "report_version": 1,
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "259999"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "-1"
+        },
+        "status": "mismatch"
+      }
+    },
+    {
+      "name": "PNC nonzero cannot match 1",
+      "schema": "PncScopeResult",
+      "valid": false,
+      "value": {
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "report_id": "00000000-0000-4000-8000-000000000008",
+        "report_version": 1,
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "260001"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "1"
+        },
+        "status": "matched"
+      }
+    },
+    {
+      "name": "PNC nonzero mismatch 1",
+      "schema": "PncScopeResult",
+      "valid": true,
+      "value": {
+        "machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "report_id": "00000000-0000-4000-8000-000000000008",
+        "report_version": 1,
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "260001"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "1"
+        },
+        "status": "mismatch"
+      }
+    },
+    {
+      "name": "one machine matched but location missing second",
+      "schema": "PncReconciliation",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "version": 1,
+        "window_id": "00000000-0000-4000-8000-000000000010",
+        "scope": "ONE_MACHINE",
+        "selected_machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "applicable_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "missing_machine_ids": [
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "scope_results": [
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000006"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000008",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "status": "matched"
+          }
+        ],
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "tolerance": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "drop_revisions": [
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+          }
+        ],
+        "status": "matched",
+        "location_coverage_status": "needs_attention",
+        "supersedes_id": null
+      }
+    },
+    {
+      "name": "partial location cannot be matched",
+      "schema": "PncReconciliation",
+      "valid": false,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "version": 1,
+        "window_id": "00000000-0000-4000-8000-000000000010",
+        "scope": "ALL_APPLICABLE",
+        "selected_machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "applicable_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "missing_machine_ids": [
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "scope_results": [
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000006"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000008",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "status": "matched"
+          }
+        ],
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "tolerance": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "drop_revisions": [
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+          }
+        ],
+        "status": "matched",
+        "location_coverage_status": "needs_attention",
+        "supersedes_id": null
+      }
+    },
+    {
+      "name": "partial location needs attention",
+      "schema": "PncReconciliation",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "version": 1,
+        "window_id": "00000000-0000-4000-8000-000000000010",
+        "scope": "ALL_APPLICABLE",
+        "selected_machine_ids": [
+          "00000000-0000-4000-8000-000000000006"
+        ],
+        "applicable_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "missing_machine_ids": [
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "scope_results": [
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000006"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000008",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "status": "matched"
+          }
+        ],
+        "recorded_total": null,
+        "machine_total": null,
+        "difference": null,
+        "tolerance": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "drop_revisions": [
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+          }
+        ],
+        "status": "needs_attention",
+        "location_coverage_status": "needs_attention",
+        "supersedes_id": null
+      }
+    },
+    {
+      "name": "opposite device discrepancies remain mismatch",
+      "schema": "PncReconciliation",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "version": 1,
+        "window_id": "00000000-0000-4000-8000-000000000010",
+        "scope": "ALL_APPLICABLE",
+        "selected_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "applicable_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "missing_machine_ids": [],
+        "scope_results": [
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000006"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000008",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "265000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "5000"
+            },
+            "status": "mismatch"
+          },
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000007"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000012",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "255000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "-5000"
+            },
+            "status": "mismatch"
+          }
+        ],
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "520000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "520000"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "tolerance": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "drop_revisions": [
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000026",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000007"
+          }
+        ],
+        "status": "mismatch",
+        "location_coverage_status": "complete",
+        "supersedes_id": null
+      }
+    },
+    {
+      "name": "opposite device discrepancies cannot match",
+      "schema": "PncReconciliation",
+      "valid": false,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "version": 1,
+        "window_id": "00000000-0000-4000-8000-000000000010",
+        "scope": "ALL_APPLICABLE",
+        "selected_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "applicable_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "missing_machine_ids": [],
+        "scope_results": [
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000006"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000008",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "265000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "5000"
+            },
+            "status": "mismatch"
+          },
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000007"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000012",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "255000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "-5000"
+            },
+            "status": "mismatch"
+          }
+        ],
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "520000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "520000"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "tolerance": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "drop_revisions": [
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000026",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000007"
+          }
+        ],
+        "status": "matched",
+        "location_coverage_status": "complete",
+        "supersedes_id": null
+      }
+    },
+    {
+      "name": "time create covering assignment shape",
+      "schema": "TimeLogCreate",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000013"
+      }
+    },
+    {
+      "name": "history alone cannot create normal time",
+      "schema": "TimeLogCreate",
+      "valid": false,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "shift_assignment_id": null
+      }
+    },
+    {
+      "name": "normal time requires assignment",
+      "schema": "TimeLogCreate",
+      "valid": false,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": []
+      }
+    },
+    {
+      "name": "explicit unscheduled submission",
+      "schema": "UnscheduledWorkCreate",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request"
+      }
+    },
+    {
+      "name": "pending exception has no approved log or live access",
+      "schema": "UnscheduledWork",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request",
+        "id": "00000000-0000-4000-8000-000000000014",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "state": "pending",
+        "reviewed_by": null,
+        "reviewed_at": null,
+        "approved_time_log_id": null,
+        "grants_live_access": false
+      }
+    },
+    {
+      "name": "exception cannot grant live access",
+      "schema": "UnscheduledWork",
+      "valid": false,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request",
+        "id": "00000000-0000-4000-8000-000000000014",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "state": "pending",
+        "reviewed_by": null,
+        "reviewed_at": null,
+        "approved_time_log_id": null,
+        "grants_live_access": true
+      }
+    },
+    {
+      "name": "exception approval requires reviewer and linked log",
+      "schema": "UnscheduledWork",
+      "valid": false,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request",
+        "id": "00000000-0000-4000-8000-000000000014",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "state": "approved",
+        "reviewed_by": null,
+        "reviewed_at": null,
+        "approved_time_log_id": null,
+        "grants_live_access": false
+      }
+    },
+    {
+      "name": "approved exception retains original save and author",
+      "schema": "UnscheduledWork",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "reason": "Synthetic unscheduled coverage request",
+        "id": "00000000-0000-4000-8000-000000000014",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "editable_until": "2026-09-12T09:00:00Z",
+        "state": "approved",
+        "reviewed_by": "00000000-0000-4000-8000-000000000015",
+        "reviewed_at": "2026-09-10T22:00:00Z",
+        "approved_time_log_id": "00000000-0000-4000-8000-000000000016",
+        "grants_live_access": false
+      }
+    },
+    {
+      "name": "exact approved exception time",
+      "schema": "TimeLog",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "starts_at": "2026-09-10T18:00:00Z",
+        "ends_at": "2026-09-10T19:00:30Z",
+        "breaks": [],
+        "shift_assignment_id": null,
+        "id": "00000000-0000-4000-8000-000000000016",
+        "version": 1,
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "original_author_id": "00000000-0000-4000-8000-000000000001",
+        "created_at": "2026-09-10T21:00:00Z",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "planned_start": null,
+        "planned_end": null,
+        "worked_seconds": "3630",
+        "flags": [
+          "unscheduled"
+        ],
+        "unscheduled_work_id": "00000000-0000-4000-8000-000000000014",
+        "authorization_basis": "approved_exception",
+        "worked_minutes_exact": {
+          "whole_minutes": 60,
+          "remaining_seconds": "30"
+        },
+        "editable_until": "2026-09-12T09:00:00Z"
+      }
+    },
+    {
+      "name": "Friday employee location",
+      "schema": "EmployeeLocation",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "status": "active",
+        "payroll_state": "configured",
+        "employer_workweek_group_id": null
+      }
+    },
+    {
+      "name": "Friday location rate",
+      "schema": "RateInput",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "hourly_rate": "18",
+        "currency": "USD",
+        "effective_from": "2026-09-10T21:00:00Z",
+        "effective_until": null,
+        "calculation_policy_id": "00000000-0000-4000-8000-000000000017"
+      }
+    },
+    {
+      "name": "Friday location payday without future workweek group",
+      "schema": "PaydayInput",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000004",
+        "period_start": "2026-09-07",
+        "period_end": "2026-09-13",
+        "pay_date": "2026-09-18",
+        "workweek_policy_id": null,
+        "schedule_label": "Friday"
+      }
+    },
+    {
+      "name": "Monday employee location",
+      "schema": "EmployeeLocation",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000003",
+        "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "status": "active",
+        "payroll_state": "configured",
+        "employer_workweek_group_id": null
+      }
+    },
+    {
+      "name": "Monday location rate",
+      "schema": "RateInput",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000005",
+        "hourly_rate": "22",
+        "currency": "USD",
+        "effective_from": "2026-09-10T21:00:00Z",
+        "effective_until": null,
+        "calculation_policy_id": "00000000-0000-4000-8000-000000000017"
+      }
+    },
+    {
+      "name": "Monday location payday without future workweek group",
+      "schema": "PaydayInput",
+      "valid": true,
+      "value": {
+        "employee_location_id": "00000000-0000-4000-8000-000000000005",
+        "period_start": "2026-09-07",
+        "period_end": "2026-09-13",
+        "pay_date": "2026-09-21",
+        "workweek_policy_id": null,
+        "schedule_label": "Monday"
+      }
+    },
+    {
+      "name": "separate location pay with exact earning operands",
+      "schema": "OwnPayPage",
+      "valid": true,
+      "value": {
+        "items": [
+          {
+            "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+            "period_start": "2026-09-07",
+            "period_end": "2026-09-13",
+            "status": "estimated",
+            "earned": {
+              "currency": "USD",
+              "minor_units": "1815"
+            },
+            "paid": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "due": {
+              "currency": "USD",
+              "minor_units": "1815"
+            },
+            "next_pay_date": "2026-09-18",
+            "calculation_version": "00000000-0000-4000-8000-000000000017",
+            "payment_event_ids": [],
+            "rates": [
+              {
+                "employee_location_id": "00000000-0000-4000-8000-000000000004",
+                "location_id": "00000000-0000-4000-8000-000000000002",
+                "hourly_rate": "18",
+                "currency": "USD",
+                "effective_from": "2026-09-01T00:00:00Z",
+                "effective_until": null
+              }
+            ],
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "location_id": "00000000-0000-4000-8000-000000000002",
+            "payroll_state": "configured",
+            "pay_schedule_id": "00000000-0000-4000-8000-000000000020",
+            "worked_seconds": "3630",
+            "earning_segments": [
+              {
+                "rate_revision_id": "00000000-0000-4000-8000-000000000018",
+                "hourly_rate": "18",
+                "worked_seconds": "3630",
+                "divisor_seconds_per_hour": "3600"
+              }
+            ],
+            "pending_exception_ids": [],
+            "monetary_precision": 2,
+            "monetary_rounding_policy_id": null
+          },
+          {
+            "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+            "period_start": "2026-09-07",
+            "period_end": "2026-09-13",
+            "status": "estimated",
+            "earned": {
+              "currency": "USD",
+              "minor_units": "2218"
+            },
+            "paid": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "due": {
+              "currency": "USD",
+              "minor_units": "2218"
+            },
+            "next_pay_date": "2026-09-21",
+            "calculation_version": "00000000-0000-4000-8000-000000000017",
+            "payment_event_ids": [],
+            "rates": [
+              {
+                "employee_location_id": "00000000-0000-4000-8000-000000000005",
+                "location_id": "00000000-0000-4000-8000-000000000003",
+                "hourly_rate": "22",
+                "currency": "USD",
+                "effective_from": "2026-09-01T00:00:00Z",
+                "effective_until": null
+              }
+            ],
+            "employee_location_id": "00000000-0000-4000-8000-000000000005",
+            "location_id": "00000000-0000-4000-8000-000000000003",
+            "payroll_state": "configured",
+            "pay_schedule_id": "00000000-0000-4000-8000-000000000021",
+            "worked_seconds": "3630",
+            "earning_segments": [
+              {
+                "rate_revision_id": "00000000-0000-4000-8000-000000000019",
+                "hourly_rate": "22",
+                "worked_seconds": "3630",
+                "divisor_seconds_per_hour": "3600"
+              }
+            ],
+            "pending_exception_ids": [],
+            "monetary_precision": 2,
+            "monetary_rounding_policy_id": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "personal pay has no combined total",
+      "schema": "OwnPayPage",
+      "valid": false,
+      "value": {
+        "items": [
+          {
+            "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+            "period_start": "2026-09-07",
+            "period_end": "2026-09-13",
+            "status": "estimated",
+            "earned": {
+              "currency": "USD",
+              "minor_units": "1815"
+            },
+            "paid": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "due": {
+              "currency": "USD",
+              "minor_units": "1815"
+            },
+            "next_pay_date": "2026-09-18",
+            "calculation_version": "00000000-0000-4000-8000-000000000017",
+            "payment_event_ids": [],
+            "rates": [
+              {
+                "employee_location_id": "00000000-0000-4000-8000-000000000004",
+                "location_id": "00000000-0000-4000-8000-000000000002",
+                "hourly_rate": "18",
+                "currency": "USD",
+                "effective_from": "2026-09-01T00:00:00Z",
+                "effective_until": null
+              }
+            ],
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "location_id": "00000000-0000-4000-8000-000000000002",
+            "payroll_state": "configured",
+            "pay_schedule_id": "00000000-0000-4000-8000-000000000020",
+            "worked_seconds": "3630",
+            "earning_segments": [
+              {
+                "rate_revision_id": "00000000-0000-4000-8000-000000000018",
+                "hourly_rate": "18",
+                "worked_seconds": "3630",
+                "divisor_seconds_per_hour": "3600"
+              }
+            ],
+            "pending_exception_ids": [],
+            "monetary_precision": 2,
+            "monetary_rounding_policy_id": null
+          },
+          {
+            "subject_membership_id": "00000000-0000-4000-8000-000000000001",
+            "period_start": "2026-09-07",
+            "period_end": "2026-09-13",
+            "status": "estimated",
+            "earned": {
+              "currency": "USD",
+              "minor_units": "2218"
+            },
+            "paid": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "due": {
+              "currency": "USD",
+              "minor_units": "2218"
+            },
+            "next_pay_date": "2026-09-21",
+            "calculation_version": "00000000-0000-4000-8000-000000000017",
+            "payment_event_ids": [],
+            "rates": [
+              {
+                "employee_location_id": "00000000-0000-4000-8000-000000000005",
+                "location_id": "00000000-0000-4000-8000-000000000003",
+                "hourly_rate": "22",
+                "currency": "USD",
+                "effective_from": "2026-09-01T00:00:00Z",
+                "effective_until": null
+              }
+            ],
+            "employee_location_id": "00000000-0000-4000-8000-000000000005",
+            "location_id": "00000000-0000-4000-8000-000000000003",
+            "payroll_state": "configured",
+            "pay_schedule_id": "00000000-0000-4000-8000-000000000021",
+            "worked_seconds": "3630",
+            "earning_segments": [
+              {
+                "rate_revision_id": "00000000-0000-4000-8000-000000000019",
+                "hourly_rate": "22",
+                "worked_seconds": "3630",
+                "divisor_seconds_per_hour": "3600"
+              }
+            ],
+            "pending_exception_ids": [],
+            "monetary_precision": 2,
+            "monetary_rounding_policy_id": null
+          }
+        ],
+        "combined_total": {
+          "currency": "USD",
+          "minor_units": "4033"
+        }
+      }
+    },
+    {
+      "name": "owner approved scoped full support",
+      "schema": "SupportGrant",
+      "valid": true,
+      "value": {
+        "administrator_id": "00000000-0000-4000-8000-000000000022",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000002"
+        ],
+        "actions": [
+          "view",
+          "edit",
+          "cancel"
+        ],
+        "fields": [
+          "operations.*"
+        ],
+        "starts_at": "2026-09-10T14:00:00Z",
+        "ends_at": "2026-09-10T15:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000023",
+        "version": 1,
+        "state": "approved",
+        "approved_by": "00000000-0000-4000-8000-000000000024",
+        "mode": "FULL",
+        "record_types": [
+          "operations"
+        ]
+      }
+    },
+    {
+      "name": "read only support cannot carry writes",
+      "schema": "SupportGrant",
+      "valid": false,
+      "value": {
+        "administrator_id": "00000000-0000-4000-8000-000000000022",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000002"
+        ],
+        "actions": [
+          "view",
+          "edit",
+          "cancel"
+        ],
+        "fields": [
+          "operations.*"
+        ],
+        "starts_at": "2026-09-10T14:00:00Z",
+        "ends_at": "2026-09-10T15:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000023",
+        "version": 1,
+        "state": "approved",
+        "approved_by": "00000000-0000-4000-8000-000000000024",
+        "mode": "READ_ONLY",
+        "record_types": [
+          "operations"
+        ]
+      }
+    },
+    {
+      "name": "read only support explicit",
+      "schema": "SupportGrant",
+      "valid": true,
+      "value": {
+        "administrator_id": "00000000-0000-4000-8000-000000000022",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000002"
+        ],
+        "actions": [
+          "view",
+          "export"
+        ],
+        "fields": [
+          "operations.*"
+        ],
+        "starts_at": "2026-09-10T14:00:00Z",
+        "ends_at": "2026-09-10T15:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000023",
+        "version": 1,
+        "state": "approved",
+        "approved_by": "00000000-0000-4000-8000-000000000024",
+        "mode": "READ_ONLY",
+        "record_types": [
+          "operations"
+        ]
+      }
+    },
+    {
+      "name": "support mode must be explicit",
+      "schema": "SupportGrant",
+      "valid": false,
+      "value": {
+        "administrator_id": "00000000-0000-4000-8000-000000000022",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000002"
+        ],
+        "actions": [
+          "view",
+          "export"
+        ],
+        "fields": [
+          "operations.*"
+        ],
+        "starts_at": "2026-09-10T14:00:00Z",
+        "ends_at": "2026-09-10T15:00:00Z",
+        "id": "00000000-0000-4000-8000-000000000023",
+        "version": 1,
+        "state": "approved",
+        "approved_by": "00000000-0000-4000-8000-000000000024",
+        "record_types": [
+          "operations"
+        ]
+      }
+    },
+    {
+      "name": "check number optional vendor invoice present",
+      "schema": "PayoutCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "method": "Check",
+        "purpose": "Vendor",
+        "vendor": {
+          "other_name": "Synthetic Vendor"
+        },
+        "invoice_number": "FIXTURE-001",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "12000"
+        }
+      }
+    },
+    {
+      "name": "whitespace vendor invoice rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
+        "method": "Check",
+        "purpose": "Vendor",
+        "vendor": {
+          "other_name": "Synthetic Vendor"
+        },
+        "invoice_number": "   ",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "12000"
+        }
+      }
+    },
+    {
+      "name": "archive with longer type retention",
+      "schema": "RetentionPolicy",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000025",
+        "version": 1,
+        "record_type": "payroll",
+        "active_years": 3,
+        "archive_after_active_window": true,
+        "automatic_delete_at_archive": false,
+        "minimum_retention_years": 7,
+        "deletion_policy": "retain",
+        "legal_hold": false
+      }
+    },
+    {
+      "name": "archive is never automatic deletion",
+      "schema": "RetentionPolicy",
+      "valid": false,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000025",
+        "version": 1,
+        "record_type": "payroll",
+        "active_years": 3,
+        "archive_after_active_window": true,
+        "automatic_delete_at_archive": true,
+        "minimum_retention_years": 7,
+        "deletion_policy": "retain",
+        "legal_hold": false
+      }
+    },
+    {
+      "name": "own relationship discovery before payroll configuration",
+      "schema": "OwnEmployeeLocationPage",
+      "valid": true,
+      "value": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "location_id": "00000000-0000-4000-8000-000000000002",
+            "location_name": "Synthetic Maryland A",
+            "timezone": "America/New_York",
+            "status": "active"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "complete disjoint two machine zero match",
+      "schema": "PncReconciliation",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "version": 1,
+        "window_id": "00000000-0000-4000-8000-000000000010",
+        "scope": "ALL_APPLICABLE",
+        "selected_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "applicable_machine_ids": [
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007"
+        ],
+        "missing_machine_ids": [],
+        "scope_results": [
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000006"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000008",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "status": "matched"
+          },
+          {
+            "machine_ids": [
+              "00000000-0000-4000-8000-000000000007"
+            ],
+            "report_id": "00000000-0000-4000-8000-000000000012",
+            "report_version": 1,
+            "recorded_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "machine_total": {
+              "currency": "USD",
+              "minor_units": "260000"
+            },
+            "difference": {
+              "currency": "USD",
+              "minor_units": "0"
+            },
+            "status": "matched"
+          }
+        ],
+        "recorded_total": {
+          "currency": "USD",
+          "minor_units": "520000"
+        },
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "520000"
+        },
+        "difference": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "tolerance": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "drop_revisions": [
+          {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000006"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000026",
+            "version": 1,
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000007"
+          }
+        ],
+        "status": "matched",
+        "location_coverage_status": "complete",
+        "supersedes_id": null
+      }
+    },
+    {
+      "name": "specific machine validated report",
+      "schema": "PncReport",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "version": 1,
+        "window_id": "00000000-0000-4000-8000-000000000010",
+        "evidence_id": "00000000-0000-4000-8000-000000000027",
+        "candidate_id": "00000000-0000-4000-8000-000000000028",
+        "report_identifier": "SYNTHETIC-REPORT-001",
+        "machine_identifier": "Synthetic A",
+        "source_starts_at": "2026-09-11T02:00:00Z",
+        "source_ends_at": "2026-09-12T02:00:00Z",
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "260000"
+        },
+        "supersedes_id": null,
+        "coverage": {
+          "mode": "ONE_MACHINE",
+          "machine_ids": [
+            "00000000-0000-4000-8000-000000000006"
+          ],
+          "evidence_field_refs": [
+            "fixture-page-1-machine"
+          ]
+        },
+        "location_id": "00000000-0000-4000-8000-000000000002"
+      }
+    },
+    {
+      "name": "explicit all applicable validated report",
+      "schema": "PncReport",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "version": 1,
+        "window_id": "00000000-0000-4000-8000-000000000010",
+        "evidence_id": "00000000-0000-4000-8000-000000000027",
+        "candidate_id": "00000000-0000-4000-8000-000000000028",
+        "report_identifier": "SYNTHETIC-REPORT-001",
+        "machine_identifier": null,
+        "source_starts_at": "2026-09-11T02:00:00Z",
+        "source_ends_at": "2026-09-12T02:00:00Z",
+        "machine_total": {
+          "currency": "USD",
+          "minor_units": "520000"
+        },
+        "supersedes_id": null,
+        "coverage": {
+          "mode": "ALL_APPLICABLE",
+          "machine_ids": [
+            "00000000-0000-4000-8000-000000000006",
+            "00000000-0000-4000-8000-000000000007"
+          ],
+          "evidence_field_refs": [
+            "fixture-page-1-machine"
+          ]
+        },
+        "location_id": "00000000-0000-4000-8000-000000000002"
+      }
+    },
+    {
+      "name": "workforce.unscheduled_work.changed.v1 shape",
+      "schema": "OutboxEvent",
+      "valid": true,
+      "value": {
+        "event_id": "00000000-0000-4000-8000-000000000001",
+        "type": "workforce.unscheduled_work.changed.v1",
+        "schema_version": 1,
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "aggregate_id": "00000000-0000-4000-8000-000000000001",
+        "aggregate_version": 2,
+        "recorded_at": "2026-09-10T21:00:00Z",
+        "actor": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "kind": "user",
+          "support_grant_id": null
+        },
+        "causation_id": "00000000-0000-4000-8000-000000000001",
+        "payload": {
+          "exception_id": "00000000-0000-4000-8000-000000000014",
+          "version": 1,
+          "employee_location_id": "00000000-0000-4000-8000-000000000004",
+          "state": "pending",
+          "approved_time_log_id": null
+        }
+      }
+    },
+    {
+      "name": "support.grant.changed.v1 shape",
+      "schema": "OutboxEvent",
+      "valid": true,
+      "value": {
+        "event_id": "00000000-0000-4000-8000-000000000001",
+        "type": "support.grant.changed.v1",
+        "schema_version": 1,
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "aggregate_id": "00000000-0000-4000-8000-000000000001",
+        "aggregate_version": 2,
+        "recorded_at": "2026-09-10T21:00:00Z",
+        "actor": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "kind": "user",
+          "support_grant_id": null
+        },
+        "causation_id": "00000000-0000-4000-8000-000000000001",
+        "payload": {
+          "grant_id": "00000000-0000-4000-8000-000000000023",
+          "version": 1,
+          "state": "approved",
+          "mode": "FULL",
+          "administrator_id": "00000000-0000-4000-8000-000000000022",
+          "starts_at": "2026-09-10T14:00:00Z",
+          "ends_at": "2026-09-10T15:00:00Z"
+        }
+      }
+    }
+  ],
+  "scenario_index": {
+    "AM-01": "07_ACCEPTANCE scheduled window oracle",
+    "AM-02": "07_ACCEPTANCE immutable correction/history oracle",
+    "AM-03": "explicit exception examples and review oracle",
+    "AM-04": "multi-machine coverage and opposite discrepancies",
+    "AM-05": "07_ACCEPTANCE configurable 22:00 boundary and DST oracle",
+    "AM-06": "zero and +/-1 minor unit comparison examples",
+    "AM-07": "support mode examples plus expiry oracle",
+    "AM-08": "two employee-location rate/payday and separate exact pay examples",
+    "AM-09": "Vendor invoice negatives and Check optional positive"
+  }
+}

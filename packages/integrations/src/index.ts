@@ -1,0 +1,18 @@
+export interface HealthProbeResult {
+  readonly ok: boolean;
+  readonly detail: string;
+}
+
+export interface IntegrationHealthProbe {
+  readonly name: string;
+  check(): Promise<HealthProbeResult>;
+}
+
+export class LocalNoopHealthProbe implements IntegrationHealthProbe {
+  public readonly name = "local-noop";
+
+  public async check(): Promise<HealthProbeResult> {
+    return { ok: true, detail: "No external provider configured." };
+  }
+}
+

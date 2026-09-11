@@ -1,0 +1,132 @@
+{
+  "contract_version": "0.2.0-amended",
+  "delivery": "at-least-once",
+  "ordering": "aggregate versions may arrive out of order",
+  "deduplication_key": [
+    "tenant_id",
+    "consumer",
+    "event_id"
+  ],
+  "events": [
+    {
+      "type": "operation.changed.v1",
+      "schema": "schemas.json#/$defs/Event1",
+      "producer": "Operations",
+      "consumers": "Reconciliation, Reporting, Notifications",
+      "payload_schema": "schemas.json#/$defs/ChangedPayload"
+    },
+    {
+      "type": "workforce.time_log.changed.v1",
+      "schema": "schemas.json#/$defs/Event2",
+      "producer": "Workforce",
+      "consumers": "Payroll, Reporting",
+      "payload_schema": "schemas.json#/$defs/ChangedPayload"
+    },
+    {
+      "type": "schedule.published.v1",
+      "schema": "schemas.json#/$defs/Event3",
+      "producer": "Workforce",
+      "consumers": "Access, Notifications",
+      "payload_schema": "schemas.json#/$defs/ChangedPayload"
+    },
+    {
+      "type": "access.changed.v1",
+      "schema": "schemas.json#/$defs/Event4",
+      "producer": "Foundation",
+      "consumers": "Access cache invalidation",
+      "payload_schema": "schemas.json#/$defs/ChangedPayload"
+    },
+    {
+      "type": "location.config.changed.v1",
+      "schema": "schemas.json#/$defs/Event5",
+      "producer": "Foundation/Lead",
+      "consumers": "Scheduling, Operations, Reporting",
+      "payload_schema": "schemas.json#/$defs/ChangedPayload"
+    },
+    {
+      "type": "evidence.accepted.v1",
+      "schema": "schemas.json#/$defs/Event6",
+      "producer": "Ingestion",
+      "consumers": "Extraction",
+      "payload_schema": "schemas.json#/$defs/EvidencePayload"
+    },
+    {
+      "type": "candidate.validated.v1",
+      "schema": "schemas.json#/$defs/Event7",
+      "producer": "Ingestion",
+      "consumers": "Deterministic posting",
+      "payload_schema": "schemas.json#/$defs/EvidencePayload"
+    },
+    {
+      "type": "candidate.attention.v1",
+      "schema": "schemas.json#/$defs/Event8",
+      "producer": "Ingestion",
+      "consumers": "Notifications",
+      "payload_schema": "schemas.json#/$defs/EvidencePayload"
+    },
+    {
+      "type": "pos.report.submitted.v1",
+      "schema": "schemas.json#/$defs/Event9",
+      "producer": "Ingestion",
+      "consumers": "Completeness, Reporting",
+      "payload_schema": "schemas.json#/$defs/ReportPayload"
+    },
+    {
+      "type": "pnc.report.posted.v1",
+      "schema": "schemas.json#/$defs/Event10",
+      "producer": "Ingestion",
+      "consumers": "Reconciliation",
+      "payload_schema": "schemas.json#/$defs/PncReportPayload"
+    },
+    {
+      "type": "pnc.reconciliation.completed.v1",
+      "schema": "schemas.json#/$defs/Event11",
+      "producer": "Operations",
+      "consumers": "Reporting, Notifications",
+      "payload_schema": "schemas.json#/$defs/PncRunPayload"
+    },
+    {
+      "type": "report.revision.published.v1",
+      "schema": "schemas.json#/$defs/Event12",
+      "producer": "Reporting",
+      "consumers": "Notifications",
+      "payload_schema": "schemas.json#/$defs/ReportPayload"
+    },
+    {
+      "type": "advance.changed.v1",
+      "schema": "schemas.json#/$defs/Event13",
+      "producer": "Workforce",
+      "consumers": "Private Notifications, Payroll",
+      "payload_schema": "schemas.json#/$defs/AdvancePayload"
+    },
+    {
+      "type": "workforce.pay.changed.v1",
+      "schema": "schemas.json#/$defs/Event14",
+      "producer": "Workforce",
+      "consumers": "Payroll snapshots, Reporting, Private Notifications",
+      "payload_schema": "schemas.json#/$defs/PayChangedPayload"
+    },
+    {
+      "type": "workforce.unscheduled_work.changed.v1",
+      "schema": "schemas.json#/$defs/Event15",
+      "payload_schema": "schemas.json#/$defs/UnscheduledWorkPayload",
+      "producer": "Workforce",
+      "consumers": "Workforce review, private notifications, location pay after approval"
+    },
+    {
+      "type": "support.grant.changed.v1",
+      "schema": "schemas.json#/$defs/Event16",
+      "payload_schema": "schemas.json#/$defs/SupportChangedPayload",
+      "producer": "Foundation",
+      "consumers": "Access expiry/cache/subscriptions, audit"
+    },
+    {
+      "type": "pnc.machine.changed.v1",
+      "schema": "schemas.json#/$defs/Event17",
+      "payload_schema": "schemas.json#/$defs/ChangedPayload",
+      "producer": "Foundation",
+      "consumers": "PNC scope validation and affected report invalidation"
+    }
+  ],
+  "status": "Amended unpublished event v1 proposals; no deployed consumers."
+}

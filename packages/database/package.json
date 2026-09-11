@@ -1,0 +1,25 @@
+{
+  "name": "@bm/database",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "migrate": "node scripts/migrate.mjs",
+    "reset:test": "node scripts/reset-test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@bm/domain": "workspace:*",
+    "kysely": "0.29.5",
+    "pg": "8.23.0",
+    "pg-boss": "12.31.0"
+  }
+}

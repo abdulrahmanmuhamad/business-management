@@ -1,30 +1,66 @@
 import { createServer } from "node:http";
-import { createDatabasePool, processOneFoundationDelivery, withTenantTransaction } from "@bm/database";
+import { createDatabasePool, databaseErrorCode, processOneFoundationDelivery, withTenantTransaction } from "@bm/database";
 import type { WorkerConfig } from "./config.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
-  const pool = config.enabled ? createDatabasePool(config.databaseUrl) : undefined;
+  // Delivery failures retain QA-06 semantics; database recovery cannot clear them.
   let lastFailure: string | undefined;
+  let databaseFailure: string | undefined;
+  let failureRevision = 0;
+  let consecutiveFailures = 0;
+  let retryAt = 0;
   let polling: Promise<void> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
+
+  function failDatabase(reason: string, error?: unknown): void {
+    databaseFailure = reason;
+    failureRevision += 1;
+    consecutiveFailures += 1;
+    const delay = Math.min(60_000, Math.max(1000, config.pollInterval) * 2 ** Math.min(consecutiveFailures - 1, 6));
+    retryAt = Date.now() + delay;
+    // Idle errors are already logged at the pool; query failures need their own log.
+    if (error !== undefined) console.error(`BM worker ${reason}`, { code: databaseErrorCode(error), retryInMs: delay });
+  }
+  function recoverDatabase(revision: number): void {
+    // An older successful query cannot erase a newer asynchronous pool error.
+    if (revision !== failureRevision) return;
+    const recovered = databaseFailure !== undefined;
+    if (recovered) console.info("BM worker database recovered");
+    databaseFailure = undefined;
+    consecutiveFailures = 0;
+    retryAt = 0;
+    if (recovered && polling === undefined) schedule();
+  }
+  function schedule(): void {
+    clearTimeout(timer);
+    if (stopped || !config.enabled) return;
+    timer = setTimeout(() => void poll(), Math.max(config.pollInterval, retryAt - Date.now()));
+    timer.unref();
+  }
 
   async function consume(): Promise<void> {
     if (!config.enabled || pool === undefined) return;
+    const revision = failureRevision;
     try {
       const result = await processOneFoundationDelivery(pool, config.tenantId);
+      recoverDatabase(revision);
       if (result.status === "retryable" || result.status === "quarantined") lastFailure = result.status;
       else if (result.status === "processed") lastFailure = undefined;
-    } catch {
-      lastFailure = "poll_failed";
+    } catch (error) {
+      failDatabase("poll_failed", error);
     }
   }
   function poll(): Promise<void> {
     if (stopped || !config.enabled) return Promise.resolve();
-    polling ??= consume().finally(() => { polling = undefined; });
+    if (polling !== undefined) return polling;
+    if (Date.now() < retryAt) { schedule(); return Promise.resolve(); }
+    clearTimeout(timer);
+    polling = consume().finally(() => { polling = undefined; schedule(); });
     return polling;
   }
-  const interval = config.enabled ? setInterval(() => void poll(), config.pollInterval) : undefined;
-  interval?.unref();
+  schedule();
 
   const server = createServer(async (request, response) => {
     response.setHeader("content-type", "application/json; charset=utf-8");
@@ -36,20 +72,22 @@ export function createWorkerRuntime(config: WorkerConfig) {
     if (request.url === "/ready") {
       let scopeReady = false;
       if (config.enabled && pool !== undefined) {
+        const revision = failureRevision;
         try {
           scopeReady = await withTenantTransaction(pool, config.tenantId, async (client) =>
             (await client.query("SELECT id FROM bm.tenants WHERE id = $1", [config.tenantId])).rowCount === 1
           );
-        } catch { /* Database or configured scope unavailable. */ }
+          recoverDatabase(revision);
+        } catch (error) { failDatabase("readiness_failed", error); }
       }
-      const ready = config.enabled && scopeReady && lastFailure === undefined;
+      const ready = config.enabled && !stopped && scopeReady && databaseFailure === undefined && lastFailure === undefined;
       response.statusCode = ready ? 200 : 503;
       response.end(JSON.stringify({
         service: "worker",
         status: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         processing: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         database: !config.enabled ? "not_checked" : scopeReady ? "ready" : "unavailable",
-        lastFailure: lastFailure ?? null
+        lastFailure: databaseFailure ?? lastFailure ?? null
       }));
       return;
     }
@@ -59,7 +97,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
 
   async function close(): Promise<void> {
     stopped = true;
-    clearInterval(interval);
+    clearTimeout(timer);
     await polling;
     if (server.listening) {
       await new Promise<void>((resolveClose, rejectClose) => {

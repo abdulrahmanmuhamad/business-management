@@ -9,6 +9,7 @@ import type { TenantFoundationInput, FoundationDeliveryHandler } from "@bm/datab
 import { OptimisticConflictError } from "@bm/domain";
 import { parseWorkerConfig } from "../../apps/worker/src/config.js";
 import { createWorkerRuntime } from "../../apps/worker/src/runtime.js";
+import { databaseProxy } from "../support/database-proxy.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -160,6 +161,23 @@ describe("tenant and transaction regression", () => {
       client.query("ALTER TABLE bm.locations DISABLE ROW LEVEL SECURITY")
     )).rejects.toThrow(/must be owner/u);
   });
+  it("rejects and discards an interrupted checked-out transaction without committing partial work", async () => {
+    const f = await fixture();
+    const proxy = await databaseProxy(databaseUrl);
+    const interruptedPool = createDatabasePool(proxy.url);
+    try {
+      await expect(withTenantTransaction(interruptedPool, f.tenantId, async (client) => {
+        await client.query("INSERT INTO bm.tenant_settings (tenant_id, key, value) VALUES ($1, 'r2_interrupted', '{}')", [f.tenantId]);
+        proxy.interrupt();
+        await client.query("SELECT pg_sleep(1)");
+      })).rejects.toThrow(/Connection terminated|not queryable|ECONNRESET/iu);
+      proxy.restore();
+      await withTenantTransaction(interruptedPool, f.tenantId, async (client) => {
+        expect((await client.query("SELECT key FROM bm.tenant_settings WHERE key = 'r2_interrupted'")).rowCount).toBe(0);
+      });
+      expect((await interruptedPool.query("SELECT NULLIF(current_setting('app.tenant_id', true), '') AS tenant")).rows[0]?.tenant).toBeNull();
+    } finally { await interruptedPool.end(); await proxy.close(); }
+  });
   it("separates identical actor and idempotency keys between tenants", async () => {
     const a = await fixture(), b = await fixture();
     const actorId = randomUUID(), idempotencyKey = randomUUID();
@@ -282,5 +300,53 @@ describe("QA-06 actual worker HTTP readiness", () => {
       const url = await listen(runtime);
       expect((await fetch(url + "/ready")).status).toBe(503);
     } finally { await runtime.close(); }
+  });
+  it("keeps a delivery failure visible across successful database readiness checks", async () => {
+    const f = await fixture();
+    const runtime = createWorkerRuntime(parseWorkerConfig({
+      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: databaseUrl,
+      WORKER_POLL_INTERVAL_MS: "60000"
+    }));
+    try {
+      await withTenantTransaction(pool, f.tenantId, async (client) => {
+        const id = randomUUID();
+        await client.query(`INSERT INTO bm.outbox_events
+          (tenant_id, id, aggregate_type, aggregate_id, aggregate_version, event_type, payload)
+          VALUES ($1, $2, 'foundation_counter', $3, 1, 'internal.unsupported.v1', '{}')`, [f.tenantId, id, randomUUID()]);
+        await client.query("INSERT INTO bm.outbox_deliveries (tenant_id, event_id, consumer) VALUES ($1, $2, 'foundation-worker')", [f.tenantId, id]);
+      });
+      const url = await listen(runtime);
+      await runtime.poll();
+      await runtime.poll(); // Idle success also must retain delivery failure.
+      const ready = await fetch(url + "/ready");
+      expect(ready.status).toBe(503);
+      expect(await ready.json()).toMatchObject({ database: "ready", processing: "unavailable", lastFailure: "quarantined" });
+      await executeFoundationCounterCommand(pool, command(f));
+      await runtime.poll();
+      expect((await fetch(url + "/ready")).status).toBe(200);
+    } finally { await runtime.close(); }
+  });
+  it("closes the pool and cancels automatic retries during an outage", async () => {
+    const f = await fixture();
+    const proxy = await databaseProxy(databaseUrl);
+    const runtime = createWorkerRuntime(parseWorkerConfig({
+      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: proxy.url,
+      WORKER_POLL_INTERVAL_MS: "10"
+    }));
+    let closed = false;
+    try {
+      const url = await listen(runtime);
+      expect((await fetch(url + "/ready")).status).toBe(200);
+      expect(proxy.connections).toBeGreaterThan(0);
+      proxy.interrupt();
+      expect((await fetch(url + "/ready")).status).toBe(503);
+      await runtime.close(); closed = true;
+      expect(runtime.server.listening).toBe(false);
+      await expect.poll(() => proxy.connections).toBe(0);
+      const attempts = proxy.blockedConnections;
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await runtime.poll();
+      expect(proxy.blockedConnections).toBe(attempts);
+    } finally { if (!closed) await runtime.close(); await proxy.close(); }
   });
 });

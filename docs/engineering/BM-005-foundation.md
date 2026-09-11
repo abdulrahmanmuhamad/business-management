@@ -112,10 +112,57 @@ creates no processing pool or timer and cannot consume jobs even through direct
 polling. It returns `/health` 200 and `/ready` 503 with `status` and `processing`
 both `disabled`. `.env.example` deliberately selects this local idle mode; set
 `WORKER_ENABLED=true` and an existing synthetic `WORKER_TENANT_ID` to process.
-Successful processing clears the last worker failure; idle polls retain it until
-successful work or restart. Delivery failure details remain in the database.
+Successful processing clears the last delivery failure; idle polls and successful
+readiness probes retain it until successful work or restart. Database connectivity
+failures use separate recoverable state as described below. Delivery failure details remain in the database.
 E2E starts enabled and disabled workers against a synthetic tenant in the local
 test database and checks missing-scope startup failure.
+
+### Database interruption and recovery (BM-005 R2-02)
+
+The shared pool explicitly handles and logs idle `error` events. pg removes the
+failed idle client automatically; throwing from this event previously terminated
+the worker outside the polling catch. The installed pg 8.23.0 / pg-pool 3.14.0
+implementation was inspected alongside the [official pool documentation](https://node-postgres.com/apis/pool#error).
+Checked-out transaction clients also have an error listener because pg removes
+its idle listener during checkout. A connection error rejects the transaction;
+a broken connection or failed rollback discards that client at release. The
+transaction listener is removed after release restores pool ownership.
+
+Pools use a 2-second connection/acquisition timeout and 5-second query timeout.
+These are per-operation bounds, not a total HTTP/transaction deadline. Log entries
+contain fixed context and a bounded PostgreSQL/transport error code, never raw
+connection URLs, credentials or SQL values. Worker diagnostics distinguish pool,
+poll and readiness failures; delivery errors remain independently recorded.
+
+Polling schedules one timeout after completion and prevents overlapping polls.
+Database failures retry with exponential delay starting at the larger of 1 second
+or the configured polling interval, capped at 60 seconds. Direct poll calls also
+respect this delay. Idle pool events immediately mark database state degraded.
+Every readiness request performs a current tenant-scoped database query. A
+successful probe or poll clears database degradation and resets the retry delay;
+recovery through readiness schedules the next poll at the configured interval.
+A failure revision prevents an older successful query from erasing a newer pool
+error. Database recovery never clears a quarantined/retryable delivery failure.
+
+Health remains 200/alive through a runtime outage. Readiness is 503/unavailable
+until both the current database/scope check and processing state are ready.
+Configuration-shape errors still fail before listening. Valid-looking but rejected
+credentials remain unavailable with a diagnostic code; retrying them does not
+assert that they are transient or repair the configuration. Disabled mode still
+creates no pool or timer. Shutdown cancels scheduling, waits for an in-flight poll,
+closes the HTTP listener and ends the pool.
+
+The automated outage harness forwards only loopback `*_test` PostgreSQL traffic.
+It observes an idle worker backend, closes existing real TCP connections, rejects
+new connections, and then restores forwarding. Real worker and built web processes
+are used; PostgreSQL itself remains running so an independent connection can prove
+that pending deliveries have no attempts, processing timestamp or effects during
+the outage. The same worker PID recovers and processes the queued event once.
+This is a controlled network interruption, not evidence of a full PostgreSQL
+server restart, host failure, production orchestration or external delivery.
+Separate integration tests cover interrupted transactions, clean shutdown during
+outage, and preservation of delivery failures across healthy database checks.
 
 QA-04: both public rounding helpers reject non-string amounts at runtime. Money
 source is read once, validated, and retained as a string, including exact values
@@ -140,6 +187,12 @@ Rollback: do not deploy old worker code after 004 or old location fixtures after
 disposable local test data, reset/reapply the selected reviewed branch; this
 deletes fixture history. No production migration, external API or frozen event
 catalog changes are included.
+
+R2 adds no schema migration, dependency, required environment variable, business
+API or event change. Reverting R2 pool/runtime changes restores the outage-crash
+risk; reverting checksum tooling restores checkout-sensitive replay. Reverting
+the canonical checksum writer also requires checking history against the old raw
+file representation; never rewrite applied history as a rollback shortcut.
 
 ## Checks
 

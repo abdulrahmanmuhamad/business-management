@@ -1,0 +1,133 @@
+name: BM quality
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bm-quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Full repository validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+      BM_ENV: ci
+      NEXT_TELEMETRY_DISABLED: '1'
+      MIGRATION_DATABASE_URL: postgresql://bm_dev:bm_dev@127.0.0.1:55432/bm_dev
+      DATABASE_URL: postgresql://bm_runtime:bm_runtime@127.0.0.1:55432/bm_dev
+      TEST_MIGRATION_DATABASE_URL: postgresql://bm_test:bm_test@127.0.0.1:55432/bm_test
+      TEST_DATABASE_URL: postgresql://bm_test_runtime:bm_test_runtime@127.0.0.1:55432/bm_test
+      WEB_PORT: '3000'
+      WORKER_PORT: '3001'
+      WORKER_POLL_INTERVAL_MS: '250'
+      # E2E explicitly enables its worker against a newly created synthetic tenant.
+      WORKER_ENABLED: 'false'
+      WORKER_TENANT_ID: ''
+    services:
+      postgres:
+        image: postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: bm_local_admin
+          POSTGRES_PASSWORD: bm_ci_admin_synthetic
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U bm_local_admin -d postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - name: Checkout with migration baseline history
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set pinned Node
+        id: node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - name: Install pinned pnpm
+        id: pnpm
+        run: npm install --global pnpm@12.3.4 --ignore-scripts
+      - name: Locate dependency store
+        id: store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Cache dependency store only
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.store.outputs.path }}
+          key: bm-pnpm-${{ runner.os }}-${{ runner.arch }}-node24.21.0-pnpm12.3.4-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc') }}
+      - name: Frozen dependency installation
+        id: install
+        run: pnpm install --frozen-lockfile
+      - name: Validate synthetic CI configuration
+        id: environment
+        run: pnpm env:check
+      - name: Initialize isolated PostgreSQL roles (idempotent replay)
+        id: postgres_roles
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U bm_local_admin -d postgres -v ON_ERROR_STOP=1 < infra/postgres/init/001_local_roles.sql
+          docker exec -i "$POSTGRES_CONTAINER" psql -X -U bm_local_admin -d postgres -v ON_ERROR_STOP=1 < infra/postgres/init/001_local_roles.sql
+      - name: Clean application and test migrations, then replay
+        id: migrations
+        run: |
+          pnpm db:migrate
+          pnpm db:migrate:test
+          pnpm db:migrate
+          pnpm db:migrate:test
+      - name: Install Playwright Chromium and system libraries
+        id: browser
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Complete quality gate
+        id: check
+        # Includes env, lint, types, all frozen contracts, all units, all real DB
+        # regressions (including checksum/CRLF/drift), production build and E2E.
+        run: pnpm check
+      - name: Check tracked file drift
+        id: drift
+        run: |
+          git diff --check
+          git diff --exit-code
+      - name: Publish step outcomes
+        if: always()
+        env:
+          BM_CI_STEPS_JSON: ${{ toJSON(steps) }}
+        run: node scripts/ci-summary.mjs
+      - name: Preserve synthetic test failure evidence
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bm-test-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            test-results/
+            playwright-report/
+          include-hidden-files: false
+          if-no-files-found: ignore
+          retention-days: 7
+
+  quality-gate:
+    name: BM required quality gate
+    needs: [quality]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every validation job to succeed
+        env:
+          QUALITY_RESULT: ${{ needs.quality.result }}
+        run: test "$QUALITY_RESULT" = success

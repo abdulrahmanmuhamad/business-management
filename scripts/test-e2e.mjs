@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { createDatabasePool, withTenantTransaction } from "../packages/database/dist/index.js";
+import { loadEnvironment, requireTestReset } from "./environment.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const envFile = resolve(root, ".env");
-if (existsSync(envFile)) process.loadEnvFile(envFile);
+loadEnvironment();
+requireTestReset(process.env);
 if (process.env.TEST_DATABASE_URL === undefined) throw new Error("TEST_DATABASE_URL is required for e2e readiness.");
 const testUrl = new URL(process.env.TEST_DATABASE_URL);
 if (!["127.0.0.1", "localhost", "[::1]"].includes(testUrl.hostname) || !testUrl.pathname.endsWith("_test")) {
@@ -53,17 +53,18 @@ async function waitFor(url) {
 }
 
 function waitForExit(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(child.exitCode ?? 1);
   return new Promise((resolveExit) => child.once("exit", (code) => resolveExit(code ?? 1)));
 }
 
 async function stop(child) {
-  if (child.exitCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
   child.kill("SIGTERM");
   await Promise.race([
     waitForExit(child),
     new Promise((resolveDelay) => setTimeout(resolveDelay, 5_000))
   ]);
-  if (child.exitCode === null) child.kill("SIGKILL");
+  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
 }
 
 try {
@@ -74,7 +75,7 @@ try {
   ]);
   const playwright = spawn(
     process.execPath,
-    [resolve(root, "node_modules/@playwright/test/cli.js"), "test"],
+    [resolve(root, "node_modules/@playwright/test/cli.js"), "test", ...process.argv.slice(2).filter((arg) => arg !== "--")],
     { cwd: root, env: environment, stdio: "inherit" }
   );
   process.exitCode = await waitForExit(playwright);

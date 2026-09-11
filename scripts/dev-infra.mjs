@@ -43,8 +43,20 @@ if (mode === "docker" || (mode === "auto" && dockerAvailable)) {
       if (!existsSync(resolve(data, "PG_VERSION"))) {
         run(resolve(bin, "initdb.exe"), ["-D", data, "-U", "bm_local_admin", "-A", "trust", "--encoding=UTF8", "--locale=C"]);
       }
-      run(pgCtl, ["-D", data, "-l", resolve(root, ".local/postgres.log"), "-w", "-t", "30",
-        "-o", `-p ${port} -h 127.0.0.1`, "start"]);
+      // ShellExecute isolates the background server from inherited pnpm output
+      // handles. WaitForExit waits for pg_ctl only, not its long-lived server.
+      // All arguments arrive through child-only environment values, never code.
+      run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", String.raw`
+        $ErrorActionPreference = 'Stop'
+        $bmArguments = @('-D', ('"{0}"' -f $env:BM_NATIVE_PG_DATA),
+          '-l', ('"{0}"' -f $env:BM_NATIVE_PG_LOG), '-w', '-t', '30',
+          '-o', ('"-p {0} -h 127.0.0.1"' -f $env:BM_NATIVE_PG_PORT), 'start')
+        $bmProcess = Start-Process -FilePath $env:BM_NATIVE_PG_CTL -ArgumentList $bmArguments -WindowStyle Hidden -PassThru
+        if (-not $bmProcess.WaitForExit(40000)) { throw 'Timed out starting local PostgreSQL; inspect .local/postgres.log' }
+        if ($null -eq $bmProcess.ExitCode) { throw 'PostgreSQL startup exit code unavailable' }
+        exit $bmProcess.ExitCode
+      `], { env: { ...process.env, BM_NATIVE_PG_CTL: pgCtl, BM_NATIVE_PG_DATA: data,
+        BM_NATIVE_PG_LOG: resolve(root, ".local/postgres.log"), BM_NATIVE_PG_PORT: String(port) } });
     }
     if (!running()) throw new Error("Start this worktree's PostgreSQL with pnpm dev:infra first.");
     run(resolve(bin, "psql.exe"), ["-X", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", String(port),

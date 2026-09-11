@@ -1,0 +1,60 @@
+"use client";
+
+import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { authClient } from "../../lib/auth-client";
+
+export function SignInForm() {
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [otp, setOtp] = useState("");
+  const [sent, setSent] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function passkeySignIn() {
+    setMessage("");
+    const result = await authClient.signIn.passkey();
+    if (result.error !== null) setMessage(result.error.message ?? "Passkey sign-in failed.");
+    else { router.push("/"); router.refresh(); }
+  }
+
+  async function sendCode(event: FormEvent) {
+    event.preventDefault();
+    setMessage("");
+    const result = await authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
+    if (result.error !== null) setMessage(result.error.message ?? "Unable to send a code.");
+    else { setSent(true); setMessage("A one-time code was sent if this account is eligible."); }
+  }
+
+  async function verifyCode(event: FormEvent) {
+    event.preventDefault();
+    setMessage("");
+    const result = await authClient.signIn.emailOtp({ email, otp });
+    if (result.error !== null) setMessage(result.error.message ?? "The code was not accepted.");
+    else { router.push("/"); router.refresh(); }
+  }
+
+  return (
+    <div className="auth-actions">
+      <button type="button" className="primary" onClick={() => void passkeySignIn()}>Continue with a passkey</button>
+      <div className="divider"><span>or use an email code</span></div>
+      {!sent ? (
+        <form onSubmit={(event) => void sendCode(event)}>
+          <label htmlFor="email">Email address</label>
+          <input id="email" name="email" type="email" autoComplete="email webauthn" required value={email}
+            onChange={(event) => setEmail(event.target.value)} />
+          <button type="submit">Send one-time code</button>
+        </form>
+      ) : (
+        <form onSubmit={(event) => void verifyCode(event)}>
+          <label htmlFor="otp">One-time code</label>
+          <input id="otp" name="otp" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6}
+            required value={otp} onChange={(event) => setOtp(event.target.value)} />
+          <button type="submit">Verify and sign in</button>
+          <button type="button" className="text-button" onClick={() => { setSent(false); setOtp(""); }}>Use another email</button>
+        </form>
+      )}
+      <p className="form-message" role="status" aria-live="polite">{message}</p>
+    </div>
+  );
+}

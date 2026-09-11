@@ -16,6 +16,9 @@ export interface ExactMoney {
 const decimalPattern = /^([+-]?)(\d+)(?:\.(\d+))?$/u;
 
 export function roundDecimalHalfUp(source: string, precision: number): string {
+  if (typeof source !== "string") {
+    throw new TypeError("Amount must be a plain base-10 decimal string.");
+  }
   if (!Number.isSafeInteger(precision) || precision < 0 || precision > 18) {
     throw new RangeError("Decimal precision must be an integer between 0 and 18.");
   }
@@ -42,14 +45,17 @@ export function roundMoney(
   input: ExactMoneyInput,
   currencyPrecisions: CurrencyPrecision
 ): ExactMoney {
+  // Read once so a JavaScript accessor cannot substitute a different source
+  // between validation and the returned provenance field.
+  const source = input.source;
   const precision = currencyPrecisions[input.currency];
   if (precision === undefined) {
     throw new RangeError(`No precision configured for currency ${input.currency}.`);
   }
   return {
     currency: input.currency,
-    source: input.source,
-    amount: roundDecimalHalfUp(input.source, precision),
+    source,
+    amount: roundDecimalHalfUp(source, precision),
     precision,
     rounding: "ROUND_HALF_UP"
   };

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseWorkerConfig } from "../apps/worker/src/config.ts";
+import { resolveAuthEnvironment } from "../apps/web/lib/auth-environment.ts";
 
 export const root = resolve(import.meta.dirname, "..");
 export const databaseVariables = ["MIGRATION_DATABASE_URL", "DATABASE_URL", "TEST_MIGRATION_DATABASE_URL", "TEST_DATABASE_URL"];
@@ -47,35 +48,11 @@ export function validateEnvironment(env) {
   const worker = parseWorkerConfig(env);
   const webPort = port(env.WEB_PORT, "WEB_PORT");
   if (webPort === worker.port) throw new Error("WEB_PORT and WORKER_PORT must be separate.");
-  const auth = validateAuthEnvironment(env, deployed);
-  return { mode, worker, webPort, auth };
-}
-
-function authenticationOrigin(value, label) {
-  try {
-    const url = new URL(value);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
-        url.pathname !== "/" || url.search || url.hash) throw new Error();
-    return url;
-  } catch { throw new Error(`${label} must be an HTTP(S) origin without credentials, path, query or fragment.`); }
-}
-
-function validateAuthEnvironment(env, deployed) {
-  if (typeof env.BETTER_AUTH_SECRET !== "string" || env.BETTER_AUTH_SECRET.length < 32) {
-    throw new Error("BETTER_AUTH_SECRET must contain at least 32 characters.");
-  }
-  const base = authenticationOrigin(env.BETTER_AUTH_URL, "BETTER_AUTH_URL");
-  const rpOrigin = authenticationOrigin(env.AUTH_RP_ORIGIN, "AUTH_RP_ORIGIN");
-  if (base.origin !== rpOrigin.origin) throw new Error("AUTH_RP_ORIGIN must match BETTER_AUTH_URL.");
-  if (env.AUTH_RP_ID !== base.hostname) throw new Error("AUTH_RP_ID must match the authentication origin hostname.");
-  if (deployed && base.protocol !== "https:") throw new Error("Deployed authentication requires HTTPS.");
-  if (!['capture', 'external'].includes(env.AUTH_MAIL_MODE)) throw new Error("AUTH_MAIL_MODE must be capture or external.");
-  if (deployed && env.AUTH_MAIL_MODE !== "external") throw new Error("Deployed authentication cannot use OTP capture.");
+  const auth = resolveAuthEnvironment(env);
   if (!deployed && (typeof env.AUTH_TEST_CAPTURE_TOKEN !== "string" || env.AUTH_TEST_CAPTURE_TOKEN.length < 24)) {
     throw new Error("AUTH_TEST_CAPTURE_TOKEN must contain at least 24 characters outside deployed environments.");
   }
-  if (deployed && env.AUTH_TEST_CAPTURE_TOKEN) throw new Error("Deployed configuration must not contain AUTH_TEST_CAPTURE_TOKEN.");
-  return { baseURL: base.origin, rpID: env.AUTH_RP_ID, mailMode: env.AUTH_MAIL_MODE };
+  return { mode, worker, webPort, auth };
 }
 export function requireLocalInfrastructure(env) {
   validateEnvironment(env);

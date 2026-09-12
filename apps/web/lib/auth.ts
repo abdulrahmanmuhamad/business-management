@@ -1,8 +1,9 @@
 import { passkey } from "@better-auth/passkey";
-import { createAuthDatabasePool } from "@bm/database";
+import { createAuthDatabasePool, type DatabasePool } from "@bm/database";
 import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins";
 import { sendAuthenticationOtp } from "./otp-transport";
+import { resolveAuthEnvironment } from "./auth-environment";
 
 const globalAuth = globalThis as typeof globalThis & {
   bmAuthPool?: ReturnType<typeof createAuthDatabasePool>;
@@ -15,16 +16,15 @@ export function authPool() {
   return globalAuth.bmAuthPool;
 }
 
-const baseURL = process.env.BETTER_AUTH_URL ?? "http://127.0.0.1:3000";
-const rpID = process.env.AUTH_RP_ID ?? "127.0.0.1";
-const rpOrigin = process.env.AUTH_RP_ORIGIN ?? baseURL;
+const environment = resolveAuthEnvironment(process.env);
 
-export const auth = betterAuth({
+export function createBusinessAuth(database: DatabasePool = authPool()) {
+  return betterAuth({
   appName: "Business Management",
-  baseURL,
-  secret: process.env.BETTER_AUTH_SECRET,
-  trustedOrigins: [rpOrigin],
-  database: authPool(),
+  baseURL: environment.baseURL,
+  secret: environment.secret,
+  trustedOrigins: [environment.rpOrigin],
+  database,
   emailAndPassword: { enabled: false },
   user: {
     modelName: "users",
@@ -41,6 +41,7 @@ export const auth = betterAuth({
     modelName: "sessions",
     expiresIn: 60 * 60 * 12,
     updateAge: 60 * 60,
+    disableSessionRefresh: true,
     cookieCache: { enabled: false },
     fields: {
       userId: "user_id",
@@ -80,7 +81,7 @@ export const auth = betterAuth({
     session: {
       create: {
         before: async (session, context) => {
-          const result = await authPool().query<{ status: string }>(
+          const result = await database.query<{ status: string }>(
             "SELECT status FROM bm_auth.users WHERE id = $1", [session.userId]
           );
           if (result.rows[0]?.status !== "active") return false;
@@ -90,7 +91,7 @@ export const auth = betterAuth({
       },
       delete: {
         after: async (session) => {
-          await authPool().query(
+          await database.query(
             `INSERT INTO bm_auth.security_events (id, actor_user_id, subject_user_id, action)
              VALUES (gen_random_uuid(), $1, $1, 'session.revoked')`,
             [session.userId]
@@ -101,10 +102,17 @@ export const auth = betterAuth({
   },
   advanced: {
     cookiePrefix: "bm",
-    useSecureCookies: ["staging", "production"].includes(process.env.BM_ENV ?? ""),
+    useSecureCookies: environment.deployed,
     database: { generateId: "uuid" }
   },
-  rateLimit: { enabled: true, window: 60, max: 100 },
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 100,
+    storage: "database",
+    modelName: "rate_limits",
+    fields: { key: "key", count: "count", lastRequest: "last_request" }
+  },
   plugins: [
     emailOTP({
       sendVerificationOTP: sendAuthenticationOtp,
@@ -116,9 +124,9 @@ export const auth = betterAuth({
       rateLimit: { window: 60, max: 3 }
     }),
     passkey({
-      rpID,
+      rpID: environment.rpID,
       rpName: "Business Management",
-      origin: rpOrigin,
+      origin: environment.rpOrigin,
       authenticatorSelection: {
         residentKey: "preferred",
         userVerification: "required"
@@ -126,7 +134,7 @@ export const auth = betterAuth({
       registration: {
         requireSession: true,
         afterVerification: async ({ user }) => {
-          await authPool().query(
+          await database.query(
             `INSERT INTO bm_auth.security_events (id, actor_user_id, subject_user_id, action)
              VALUES (gen_random_uuid(), $1, $1, 'passkey.registered')`,
             [user.id]
@@ -148,4 +156,7 @@ export const auth = betterAuth({
       }
     })
   ]
-});
+  });
+}
+
+export const auth = createBusinessAuth();

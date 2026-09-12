@@ -29,6 +29,7 @@
     "check": "pnpm env:check && pnpm lint && pnpm typecheck && pnpm contracts:check && pnpm test:unit && pnpm test:integration && pnpm build && pnpm test:e2e"
   },
   "devDependencies": {
+    "@levischuck/tiny-cbor": "0.2.11",
     "@playwright/test": "1.63.0",
     "@types/node": "24.13.4",
     "@types/pg": "8.23.1",

@@ -46,3 +46,14 @@ in-transaction authorization, expected versions for changes to existing records,
 and one transaction for authoritative state, audit history, outbox events, and the
 idempotency response. Replays re-run authorization before returning the stored
 response; the same key with a different canonical payload is rejected.
+
+Forward migration order for this remediation is:
+
+1. `008_auth_security_remediation.sql` — shared authentication rate limits,
+   absolute session lifetime, primary-owner grant protection, and the scoped
+   platform-administrator predicate.
+2. `009_support_scope_policy.sql` — support-aware FORCE RLS policies and the
+   active tenant/location/feature/action scope predicate.
+3. `010_authority_reconciliation.sql` — database-triggered revocation of grants
+   when membership or assignment authority changes, preventing direct-SQL
+   suspension/reactivation from resurrecting stale grants.

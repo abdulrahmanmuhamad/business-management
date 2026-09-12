@@ -124,6 +124,28 @@ describe("BM-007 current authority and command remediation", () => {
     expect(context.grants).toEqual([]);
   });
 
+  it("prevents direct-SQL suspension/reactivation from resurrecting grants", async () => {
+    const fixture = await tenant("direct-reactivation");
+    const partnerUserId = await identity("direct-partner");
+    const membershipId = await addTenantMembership(pool, {
+      tenantId: fixture.tenantId, actorUserId: fixture.ownerUserId, subjectUserId: partnerUserId,
+      role: "partner", idempotencyKey: randomUUID()
+    });
+    await withPolicyTransaction(pool, { actorId: fixture.ownerUserId, tenantId: fixture.tenantId }, async (client) => {
+      await client.query("UPDATE bm.tenant_memberships SET status = 'suspended' WHERE id = $1", [membershipId]);
+      await client.query("UPDATE bm.tenant_memberships SET status = 'active' WHERE id = $1", [membershipId]);
+    });
+    const context = await resolvePolicyContext(pool, partnerUserId, { selectedTenantId: fixture.tenantId });
+    expect(context.grants).toEqual([]);
+    const remaining = await withPolicyTransaction(pool, {
+      actorId: fixture.ownerUserId, tenantId: fixture.tenantId
+    }, (client) => client.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM bm.permission_grants WHERE membership_id = $1 AND revoked_at IS NULL",
+      [membershipId]
+    ));
+    expect(remaining.rows[0]?.count).toBe(0);
+  });
+
   it("protects primary-owner grants from update and delete through direct SQL", async () => {
     const fixture = await tenant("owner-grant-protection");
     const lookup = await migrator.connect();

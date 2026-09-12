@@ -21,7 +21,8 @@ const protectedBm007Baseline = [
   ...approvedBaseline, "005_identity_sessions.sql", "006_access_policy.sql", "007_support_grants.sql"
 ];
 const allMigrations = [
-  ...protectedBm007Baseline, "008_auth_security_remediation.sql", "009_support_scope_policy.sql"
+  ...protectedBm007Baseline, "008_auth_security_remediation.sql", "009_support_scope_policy.sql",
+  "010_authority_reconciliation.sql"
 ];
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  OptimisticConflictError,
   authorize,
   canDelegateGrant,
   permissionActions,
@@ -10,6 +11,7 @@ import {
   type PermissionFeature,
   type PermissionRequest
 } from "@bm/domain";
+import { executeIdempotentCommand } from "./command.js";
 import type { DatabasePool, TenantClient } from "./pool.js";
 import { withPolicyTransaction } from "./pool.js";
 
@@ -71,12 +73,7 @@ export async function listAccessibleMemberships(
        WHERE user_id = $1 AND status = 'active' ORDER BY created_at, id`,
       [userId]
     );
-    return result.rows.map((row) => ({
-      tenantId: row.tenant_id,
-      membershipId: row.id,
-      role: row.role,
-      protectedPrimary: row.protected_primary
-    }));
+    return result.rows.map(mapMembership);
   });
 }
 
@@ -99,17 +96,27 @@ export async function resolvePolicyContext(
   }
 
   const memberships = await listAccessibleMemberships(pool, userId);
-  const membership = options.selectedTenantId === undefined
+  const selected = options.selectedTenantId === undefined
     ? (memberships.length === 1 ? memberships[0] : undefined)
     : memberships.find((item) => item.tenantId === options.selectedTenantId);
-  if (options.selectedTenantId !== undefined && membership === undefined) {
+  if (options.selectedTenantId !== undefined && selected === undefined) {
     throw new Error("Selected tenant is not authorized for this identity.");
   }
-  if (membership === undefined) {
+  if (selected === undefined) {
     return { userId, platformAdministrator, pending: true, locations: [], grants: [], extensionPoints };
   }
 
-  return withPolicyTransaction(pool, { actorId: userId, tenantId: membership.tenantId }, async (client) => {
+  return withPolicyTransaction(pool, { actorId: userId, tenantId: selected.tenantId }, async (client) => {
+    const current = await client.query<{
+      tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+    }>(
+      `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+       WHERE id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
+      [selected.membershipId, userId]
+    );
+    const row = current.rows[0];
+    if (row === undefined) throw new Error("Selected tenant authority is no longer active.");
+    const membership = mapMembership(row);
     const locations = membership.role === "primary_owner" || membership.role === "partner"
       ? await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
         `SELECT id AS location_id, name, $1::text AS location_role FROM bm.locations ORDER BY name, id`,
@@ -127,16 +134,22 @@ export async function resolvePolicyContext(
       );
     const grants = await loadEffectiveGrants(client, membership.membershipId);
     return {
-      userId,
-      platformAdministrator,
-      pending: false,
-      tenantId: membership.tenantId,
-      membership,
-      locations: locations.rows.map((row) => ({ locationId: row.location_id, name: row.name, role: row.location_role })),
-      grants,
-      extensionPoints
+      userId, platformAdministrator, pending: false, tenantId: membership.tenantId, membership,
+      locations: locations.rows.map((item) => ({
+        locationId: item.location_id, name: item.name, role: item.location_role
+      })),
+      grants, extensionPoints
     };
   });
+}
+
+function mapMembership(row: {
+  tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+}): TenantMembershipSummary {
+  return {
+    tenantId: row.tenant_id, membershipId: row.id, role: row.role,
+    protectedPrimary: row.protected_primary
+  };
 }
 
 async function resolveSupportContext(
@@ -146,17 +159,7 @@ async function resolveSupportContext(
   grantId: string
 ): Promise<AuthenticatedPolicyContext> {
   return withPolicyTransaction(pool, { actorId: userId, tenantId, supportGrantId: grantId }, async (client) => {
-    const result = await client.query<{
-      mode: "READ_ONLY" | "FULL"; locations: string[]; features: string[]; actions: PermissionAction[]; fields: string[];
-    }>(
-      `SELECT mode, locations, features, actions, fields FROM bm.support_grants
-       WHERE id = $1 AND administrator_user_id = $2 AND status = 'approved'
-         AND starts_at <= statement_timestamp() AND statement_timestamp() < ends_at`,
-      [grantId, userId]
-    );
-    const row = result.rows[0];
-    if (row === undefined) throw new Error("Support grant is not active.");
-    const support: ActiveSupportAccess = row;
+    const support = await loadCurrentSupportAccess(client, userId, grantId);
     return {
       userId, platformAdministrator: true, pending: false, tenantId, locations: [], grants: [],
       supportGrantId: grantId, support, extensionPoints
@@ -164,49 +167,162 @@ async function resolveSupportContext(
   });
 }
 
-async function loadEffectiveGrants(client: TenantClient, membershipId: string): Promise<readonly EffectiveGrant[]> {
+export async function loadCurrentSupportAccess(
+  client: TenantClient,
+  userId: string,
+  grantId: string
+): Promise<ActiveSupportAccess> {
   const result = await client.query<{
-    location_id: string | null; feature: PermissionFeature; actions: PermissionAction[]; fields: string[]; can_delegate: boolean;
+    mode: "READ_ONLY" | "FULL"; locations: string[]; features: string[];
+    actions: PermissionAction[]; fields: string[];
   }>(
-    `SELECT location_id, feature, actions, fields, can_delegate FROM bm.permission_grants
-     WHERE membership_id = $1 AND revoked_at IS NULL AND starts_at <= statement_timestamp()
-       AND (ends_at IS NULL OR statement_timestamp() < ends_at)`,
+    `SELECT mode, locations, features, actions, fields FROM bm.support_grants
+     WHERE id = $1 AND administrator_user_id = $2 AND status = 'approved'
+       AND starts_at <= statement_timestamp() AND statement_timestamp() < ends_at`,
+    [grantId, userId]
+  );
+  const row = result.rows[0];
+  if (row === undefined) throw new Error("Support grant is not active.");
+  return row;
+}
+
+export async function loadEffectiveGrants(
+  client: TenantClient,
+  membershipId: string
+): Promise<readonly EffectiveGrant[]> {
+  const result = await client.query<{
+    location_id: string | null; feature: PermissionFeature; actions: PermissionAction[];
+    fields: string[]; can_delegate: boolean;
+  }>(
+    `WITH RECURSIVE candidate AS (
+       SELECT grant_row.*, membership.role AS membership_role, membership.protected_primary
+       FROM bm.permission_grants grant_row
+       JOIN bm.tenant_memberships membership
+         ON membership.tenant_id = grant_row.tenant_id AND membership.id = grant_row.membership_id
+       WHERE membership.status = 'active' AND grant_row.revoked_at IS NULL
+         AND grant_row.starts_at <= statement_timestamp()
+         AND (grant_row.ends_at IS NULL OR statement_timestamp() < grant_row.ends_at)
+     ), role_valid AS (
+       SELECT grant_row.* FROM candidate grant_row
+       WHERE grant_row.grant_source = 'role_template' AND (
+         (grant_row.protected_primary AND grant_row.membership_role = 'primary_owner' AND grant_row.location_id IS NULL) OR
+         (grant_row.membership_role = 'partner' AND grant_row.location_id IS NULL) OR
+         EXISTS (
+           SELECT 1 FROM bm.employee_location_assignments assignment
+           WHERE assignment.tenant_id = grant_row.tenant_id
+             AND assignment.employee_membership_id = grant_row.membership_id
+             AND assignment.location_id = grant_row.location_id
+             AND assignment.status = 'active' AND assignment.active_from <= CURRENT_DATE
+             AND (assignment.active_until IS NULL OR assignment.active_until >= CURRENT_DATE)
+             AND (
+               (assignment.location_role = 'manager' AND grant_row.membership_role = 'manager' AND (
+                 (grant_row.feature = 'about' AND grant_row.actions <@ ARRAY['view']::text[] AND NOT grant_row.can_delegate) OR
+                 (grant_row.feature = 'location_assignments' AND
+                   grant_row.actions <@ ARRAY['view','manage_assignments']::text[])
+               )) OR
+               (assignment.location_role = 'employee' AND grant_row.membership_role IN ('manager','employee') AND
+                 grant_row.feature = 'about' AND grant_row.actions <@ ARRAY['view']::text[] AND
+                 grant_row.fields <@ ARRAY['name','location_type','timezone','currency']::text[] AND
+                 NOT grant_row.can_delegate)
+             )
+         )
+       )
+     ), effective AS (
+       SELECT * FROM role_valid
+       UNION
+       SELECT child.* FROM candidate child
+       JOIN effective parent ON parent.membership_id = child.granted_by_membership_id
+       WHERE child.grant_source = 'owner_delegation'
+         AND parent.can_delegate AND parent.feature = child.feature
+         AND parent.location_id IS NOT DISTINCT FROM child.location_id
+         AND child.actions <@ parent.actions
+         AND (ARRAY['*']::text[] <@ parent.fields OR child.fields <@ parent.fields)
+         AND (
+           (child.location_id IS NULL AND child.membership_role IN ('primary_owner','partner')) OR
+           EXISTS (
+             SELECT 1 FROM bm.employee_location_assignments assignment
+             WHERE assignment.tenant_id = child.tenant_id
+               AND assignment.employee_membership_id = child.membership_id
+               AND assignment.location_id = child.location_id
+               AND assignment.status = 'active' AND assignment.active_from <= CURRENT_DATE
+               AND (assignment.active_until IS NULL OR assignment.active_until >= CURRENT_DATE)
+           )
+         )
+     )
+     SELECT DISTINCT location_id, feature, actions, fields, can_delegate
+     FROM effective WHERE membership_id = $1`,
     [membershipId]
   );
   return result.rows.map((row) => ({
-    locationId: row.location_id,
-    feature: row.feature,
-    actions: row.actions,
-    fields: row.fields,
-    canDelegate: row.can_delegate
+    locationId: row.location_id, feature: row.feature, actions: row.actions,
+    fields: row.fields, canDelegate: row.can_delegate
   }));
 }
 
 export function requirePermission(context: AuthenticatedPolicyContext, request: PermissionRequest): void {
-  const decision = authorize({ grants: context.grants, ...(context.support === undefined ? {} : { support: context.support }) }, request);
+  requireGrants(context.grants, request, context.support);
+}
+
+function requireGrants(
+  grants: readonly EffectiveGrant[],
+  request: PermissionRequest,
+  support?: ActiveSupportAccess
+): void {
+  const decision = authorize({ grants, ...(support === undefined ? {} : { support }) }, request);
   if (!decision.allowed) throw new Error(`Permission denied: ${decision.reason}.`);
+}
+
+async function lockAndLoadActor(
+  client: TenantClient,
+  userId: string,
+  serializeMutation = true
+): Promise<{ membership: TenantMembershipSummary; grants: readonly EffectiveGrant[] }> {
+  // Mutations in this boundary share a tenant-scoped lock. Row locks below also
+  // coordinate with direct SQL revocation, while this lock prevents lock-upgrade
+  // deadlocks between two compliant access commands.
+  if (serializeMutation) {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended(bm.current_tenant_id()::text, 0))");
+  }
+  const current = await client.query<{
+    tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+  }>(
+    `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+     WHERE user_id = $1 AND status = 'active' FOR SHARE`,
+    [userId]
+  );
+  const row = current.rows[0];
+  if (row === undefined) throw new Error("Active tenant membership is required.");
+  await client.query("SELECT id FROM bm.permission_grants ORDER BY id FOR SHARE");
+  await client.query(
+    "SELECT id FROM bm.employee_location_assignments WHERE employee_membership_id = $1 ORDER BY id FOR SHARE",
+    [row.id]
+  );
+  return { membership: mapMembership(row), grants: await loadEffectiveGrants(client, row.id) };
 }
 
 const allActions = [...permissionActions];
 const allFields = ["*"];
 
 function roleTemplate(role: TenantRole, locationId: string | null): readonly EffectiveGrant[] {
-  if (role === "primary_owner") {
-    return permissionFeatures.map((feature) => ({ locationId: null, feature, actions: allActions, fields: allFields, canDelegate: true }));
-  }
-  if (role === "partner") {
-    return permissionFeatures.map((feature) => ({ locationId: null, feature, actions: allActions, fields: allFields, canDelegate: true }));
+  if (role === "primary_owner" || role === "partner") {
+    return permissionFeatures.map((feature) => ({
+      locationId: null, feature, actions: allActions, fields: allFields, canDelegate: true
+    }));
   }
   if (role === "manager") {
     if (locationId === null) return [];
     return [
       { locationId, feature: "about", actions: ["view"], fields: allFields, canDelegate: false },
-      { locationId, feature: "location_assignments", actions: ["view", "manage_assignments"], fields: allFields, canDelegate: true }
+      {
+        locationId, feature: "location_assignments", actions: ["view", "manage_assignments"],
+        fields: allFields, canDelegate: true
+      }
     ];
   }
-  return locationId === null ? [] : [
-    { locationId, feature: "about", actions: ["view"], fields: ["name", "location_type", "timezone", "currency"], canDelegate: false }
-  ];
+  return locationId === null ? [] : [{
+    locationId, feature: "about", actions: ["view"],
+    fields: ["name", "location_type", "timezone", "currency"], canDelegate: false
+  }];
 }
 
 export async function provisionTenantPrimaryOwner(
@@ -233,27 +349,33 @@ export interface AddMembershipInput {
   readonly actorUserId: string;
   readonly subjectUserId: string;
   readonly role: Exclude<TenantRole, "primary_owner">;
+  readonly idempotencyKey: string;
 }
 
 export async function addTenantMembership(pool: DatabasePool, input: AddMembershipInput): Promise<string> {
-  const actor = await resolvePolicyContext(pool, input.actorUserId, { selectedTenantId: input.tenantId });
-  requirePermission(actor, { feature: "memberships", action: "manage_assignments", mutation: true });
-  const actorMembership = actor.membership;
-  if (actorMembership === undefined) throw new Error("Tenant membership is required.");
-  const membershipId = randomUUID();
-  await withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
-    await client.query(
-      `INSERT INTO bm.tenant_memberships
-       (tenant_id, id, user_id, role, status, protected_primary, activated_at)
-       VALUES ($1, $2, $3, $4, 'active', false, transaction_timestamp())`,
-      [input.tenantId, membershipId, input.subjectUserId, input.role]
-    );
-    if (input.role === "partner") {
-      await insertGrantRows(client, input.tenantId, membershipId, actorMembership.membershipId, roleTemplate("partner", null), "role_template");
-    }
-    await recordAccessChange(client, input.tenantId, input.actorUserId, membershipId, 1, "created", "membership.created", null);
+  return withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
+    const actor = await lockAndLoadActor(client, input.actorUserId);
+    requireGrants(actor.grants, { feature: "memberships", action: "manage_assignments", mutation: true });
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.actorUserId, operation: "membership.create",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      const membershipId = randomUUID();
+      await client.query(
+        `INSERT INTO bm.tenant_memberships
+         (tenant_id, id, user_id, role, status, protected_primary, activated_at)
+         VALUES ($1, $2, $3, $4, 'active', false, transaction_timestamp())`,
+        [input.tenantId, membershipId, input.subjectUserId, input.role]
+      );
+      if (input.role === "partner") {
+        await insertGrantRows(client, input.tenantId, membershipId, actor.membership.membershipId,
+          roleTemplate("partner", null), "role_template");
+      }
+      await recordAccessChange(client, input.tenantId, input.actorUserId, membershipId, 1,
+        "created", "membership.created", null);
+      return membershipId;
+    });
   });
-  return membershipId;
 }
 
 export interface AssignLocationInput {
@@ -264,40 +386,58 @@ export interface AssignLocationInput {
   readonly role: "manager" | "employee";
   readonly activeFrom: string;
   readonly activeUntil?: string;
+  readonly idempotencyKey: string;
 }
 
 export async function assignLocation(pool: DatabasePool, input: AssignLocationInput): Promise<string> {
-  const actor = await resolvePolicyContext(pool, input.actorUserId, { selectedTenantId: input.tenantId });
-  const actorMembership = actor.membership;
-  if (actorMembership === undefined) throw new Error("Tenant membership is required.");
-  requirePermission(actor, {
-    feature: "location_assignments", action: "manage_assignments", locationId: input.locationId, mutation: true,
-    protectedOwnerMutation: actor.membership?.membershipId === input.membershipId
-  });
-  if (actorMembership.membershipId === input.membershipId) throw new Error("Managers cannot assign themselves.");
-  if (actorMembership.role === "manager" && input.role !== "employee") {
-    throw new Error("Manager delegation cannot create another manager.");
-  }
-  const assignmentId = randomUUID();
-  await withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
-    const subject = await client.query<{ protected_primary: boolean; role: TenantRole }>(
-      "SELECT protected_primary, role FROM bm.tenant_memberships WHERE id = $1 AND status = 'active'", [input.membershipId]
-    );
-    if (subject.rows[0] === undefined || subject.rows[0].protected_primary) throw new Error("Protected owner assignments cannot be changed here.");
-    if (actorMembership.role === "manager" && subject.rows[0].role !== "employee") {
-      throw new Error("Managers can assign only employee memberships.");
+  return withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
+    const actor = await lockAndLoadActor(client, input.actorUserId);
+    requireGrants(actor.grants, {
+      feature: "location_assignments", action: "manage_assignments", locationId: input.locationId,
+      mutation: true, protectedOwnerMutation: actor.membership.membershipId === input.membershipId
+    });
+    if (actor.membership.membershipId === input.membershipId) throw new Error("Managers cannot assign themselves.");
+    if (actor.membership.role === "manager" && input.role !== "employee") {
+      throw new Error("Manager delegation cannot create another manager.");
     }
-    await client.query(
-      `INSERT INTO bm.employee_location_assignments
-       (tenant_id, id, employee_membership_id, location_id, location_role, status, active_from, active_until)
-       VALUES ($1, $2, $3, $4, $5, 'active', $6::date, $7::date)`,
-      [input.tenantId, assignmentId, input.membershipId, input.locationId, input.role, input.activeFrom, input.activeUntil ?? null]
-    );
-    await insertGrantRows(client, input.tenantId, input.membershipId, actorMembership.membershipId,
-      roleTemplate(input.role, input.locationId), "role_template");
-    await recordAccessChange(client, input.tenantId, input.actorUserId, assignmentId, 1, "created", "location_assignment.created", input.locationId);
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.actorUserId, operation: "location_assignment.create",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      const subject = await client.query<{ protected_primary: boolean; role: TenantRole }>(
+        "SELECT protected_primary, role FROM bm.tenant_memberships WHERE id = $1 AND status = 'active' FOR SHARE",
+        [input.membershipId]
+      );
+      const subjectRow = subject.rows[0];
+      if (subjectRow === undefined || subjectRow.protected_primary) {
+        throw new Error("Protected owner assignments cannot be changed here.");
+      }
+      if (input.role === "manager" && subjectRow.role !== "manager") {
+        throw new Error("Only manager memberships can receive manager assignments.");
+      }
+      if (actor.membership.role === "manager" && subjectRow.role !== "employee") {
+        throw new Error("Managers can assign only employee memberships.");
+      }
+      const assignmentId = randomUUID();
+      await client.query(
+        `INSERT INTO bm.employee_location_assignments
+         (tenant_id, id, employee_membership_id, location_id, location_role, status, active_from, active_until)
+         VALUES ($1, $2, $3, $4, $5, 'active', $6::date, $7::date)`,
+        [input.tenantId, assignmentId, input.membershipId, input.locationId, input.role,
+          input.activeFrom, input.activeUntil ?? null]
+      );
+      await insertGrantRows(client, input.tenantId, input.membershipId, actor.membership.membershipId,
+        roleTemplate(input.role, input.locationId), "role_template");
+      await recordAccessChange(client, input.tenantId, input.actorUserId, assignmentId, 1,
+        "created", "location_assignment.created", input.locationId);
+      return assignmentId;
+    });
   });
-  return assignmentId;
+}
+
+export interface AccessMutationResult {
+  readonly id: string;
+  readonly version: number;
 }
 
 export async function changeMembership(
@@ -308,23 +448,132 @@ export async function changeMembership(
     readonly membershipId: string;
     readonly role: Exclude<TenantRole, "primary_owner">;
     readonly status: "active" | "suspended" | "revoked";
+    readonly expectedVersion: number;
+    readonly idempotencyKey: string;
   }
-): Promise<void> {
-  const actor = await resolvePolicyContext(pool, input.actorUserId, { selectedTenantId: input.tenantId });
-  requirePermission(actor, { feature: "memberships", action: "manage_assignments", mutation: true });
-  if (actor.membership?.membershipId === input.membershipId) throw new Error("Self-service privilege changes are forbidden.");
-  await withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
-    const result = await client.query<{ version: number }>(
-      `UPDATE bm.tenant_memberships SET role = $2, status = $3,
-         revoked_at = CASE WHEN $3 = 'revoked' THEN transaction_timestamp() ELSE NULL END,
-         version = version + 1, updated_at = transaction_timestamp()
-       WHERE id = $1 RETURNING version`,
-      [input.membershipId, input.role, input.status]
+): Promise<AccessMutationResult> {
+  return withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
+    const actor = await lockAndLoadActor(client, input.actorUserId);
+    requireGrants(actor.grants, { feature: "memberships", action: "manage_assignments", mutation: true });
+    if (actor.membership.membershipId === input.membershipId) {
+      throw new Error("Self-service privilege changes are forbidden.");
+    }
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.actorUserId, operation: "membership.change",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      const current = await client.query<{ version: number; role: TenantRole; protected_primary: boolean }>(
+        "SELECT version, role, protected_primary FROM bm.tenant_memberships WHERE id = $1 FOR UPDATE",
+        [input.membershipId]
+      );
+      const row = current.rows[0];
+      if (row === undefined) throw new Error("Membership was not found.");
+      if (row.protected_primary) throw new Error("protected primary owner authority cannot be changed.");
+      if (row.version !== input.expectedVersion) {
+        throw new OptimisticConflictError(input.expectedVersion, row.version);
+      }
+      const result = await client.query<{ version: number }>(
+        `UPDATE bm.tenant_memberships SET role = $2, status = $3,
+           revoked_at = CASE WHEN $3 = 'revoked' THEN transaction_timestamp() ELSE NULL END,
+           version = version + 1, updated_at = transaction_timestamp()
+         WHERE id = $1 RETURNING version`,
+        [input.membershipId, input.role, input.status]
+      );
+      const version = result.rows[0]?.version;
+      if (version === undefined) throw new Error("Membership mutation did not persist.");
+      if (row.role !== input.role || input.status !== "active") {
+        await client.query(
+          `UPDATE bm.permission_grants SET revoked_at = transaction_timestamp(), version = version + 1
+           WHERE membership_id = $1 AND revoked_at IS NULL`,
+          [input.membershipId]
+        );
+        await client.query(
+          `UPDATE bm.employee_location_assignments SET status = 'inactive', version = version + 1,
+             updated_at = transaction_timestamp()
+           WHERE employee_membership_id = $1 AND status = 'active'`,
+          [input.membershipId]
+        );
+        if (input.status === "active" && input.role === "partner") {
+          await insertGrantRows(client, input.tenantId, input.membershipId, actor.membership.membershipId,
+            roleTemplate("partner", null), "role_template");
+        }
+      }
+      await recordAccessChange(client, input.tenantId, input.actorUserId, input.membershipId, version,
+        input.status === "revoked" ? "revoked" : "corrected", "membership.changed", null);
+      return { id: input.membershipId, version };
+    });
+  });
+}
+
+export async function changeLocationAssignment(
+  pool: DatabasePool,
+  input: {
+    readonly tenantId: string;
+    readonly actorUserId: string;
+    readonly assignmentId: string;
+    readonly role: "manager" | "employee";
+    readonly status: "active" | "inactive";
+    readonly activeFrom: string;
+    readonly activeUntil?: string;
+    readonly expectedVersion: number;
+    readonly idempotencyKey: string;
+  }
+): Promise<AccessMutationResult> {
+  return withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
+    const actor = await lockAndLoadActor(client, input.actorUserId);
+    const current = await client.query<{
+      version: number; location_id: string; employee_membership_id: string; protected_primary: boolean;
+      membership_role: TenantRole;
+    }>(
+      `SELECT assignment.version, assignment.location_id, assignment.employee_membership_id,
+         membership.protected_primary, membership.role AS membership_role
+       FROM bm.employee_location_assignments assignment
+       JOIN bm.tenant_memberships membership
+         ON membership.tenant_id = assignment.tenant_id AND membership.id = assignment.employee_membership_id
+       WHERE assignment.id = $1 FOR UPDATE OF assignment, membership`,
+      [input.assignmentId]
     );
-    const row = result.rows[0];
-    if (row === undefined) throw new Error("Membership was not found.");
-    await recordAccessChange(client, input.tenantId, input.actorUserId, input.membershipId, row.version,
-      input.status === "revoked" ? "revoked" : "corrected", "membership.changed", null);
+    const row = current.rows[0];
+    if (row === undefined) throw new Error("Location assignment was not found.");
+    requireGrants(actor.grants, {
+      feature: "location_assignments", action: "manage_assignments", locationId: row.location_id,
+      mutation: true, protectedOwnerMutation: row.protected_primary
+    });
+    if (actor.membership.membershipId === row.employee_membership_id) {
+      throw new Error("Managers cannot change their own assignment.");
+    }
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.actorUserId, operation: "location_assignment.change",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      if (row.version !== input.expectedVersion) {
+        throw new OptimisticConflictError(input.expectedVersion, row.version);
+      }
+      if (input.role === "manager" && row.membership_role !== "manager") {
+        throw new Error("Only manager memberships can receive manager assignments.");
+      }
+      const result = await client.query<{ version: number }>(
+        `UPDATE bm.employee_location_assignments SET location_role = $2, status = $3,
+           active_from = $4::date, active_until = $5::date, version = version + 1,
+           updated_at = transaction_timestamp()
+         WHERE id = $1 RETURNING version`,
+        [input.assignmentId, input.role, input.status, input.activeFrom, input.activeUntil ?? null]
+      );
+      const version = result.rows[0]?.version;
+      if (version === undefined) throw new Error("Assignment mutation did not persist.");
+      await client.query(
+        `UPDATE bm.permission_grants SET revoked_at = transaction_timestamp(), version = version + 1
+         WHERE membership_id = $1 AND location_id = $2 AND revoked_at IS NULL`,
+        [row.employee_membership_id, row.location_id]
+      );
+      if (input.status === "active") {
+        await insertGrantRows(client, input.tenantId, row.employee_membership_id,
+          actor.membership.membershipId, roleTemplate(input.role, row.location_id), "role_template");
+      }
+      await recordAccessChange(client, input.tenantId, input.actorUserId, input.assignmentId, version,
+        input.status === "inactive" ? "revoked" : "corrected", "location_assignment.changed", row.location_id);
+      return { id: input.assignmentId, version };
+    });
   });
 }
 
@@ -333,25 +582,132 @@ export interface DelegatePermissionInput {
   readonly actorUserId: string;
   readonly subjectMembershipId: string;
   readonly grant: EffectiveGrant;
+  readonly idempotencyKey: string;
 }
 
 export async function delegatePermission(pool: DatabasePool, input: DelegatePermissionInput): Promise<string> {
-  const actor = await resolvePolicyContext(pool, input.actorUserId, { selectedTenantId: input.tenantId });
-  const actorMembership = actor.membership;
-  if (actorMembership === undefined || !canDelegateGrant(actorMembership.membershipId, input.subjectMembershipId, actor.grants, input.grant)) {
-    throw new Error("Delegation exceeds the actor's authority.");
-  }
-  const id = randomUUID();
-  await withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
-    const subject = await client.query<{ protected_primary: boolean }>(
-      "SELECT protected_primary FROM bm.tenant_memberships WHERE id = $1 AND status = 'active'", [input.subjectMembershipId]
-    );
-    if (subject.rows[0] === undefined || subject.rows[0].protected_primary) throw new Error("Protected owner permissions cannot be changed here.");
-    await insertGrantRows(client, input.tenantId, input.subjectMembershipId, actorMembership.membershipId,
-      [input.grant], "owner_delegation", [id]);
-    await recordAccessChange(client, input.tenantId, input.actorUserId, id, 1, "created", "permission.delegated", input.grant.locationId);
+  return withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
+    const actor = await lockAndLoadActor(client, input.actorUserId);
+    if (!canDelegateGrant(actor.membership.membershipId, input.subjectMembershipId, actor.grants, input.grant)) {
+      throw new Error("Delegation exceeds the actor's current authority.");
+    }
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.actorUserId, operation: "permission.delegate",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      const subject = await client.query<{ protected_primary: boolean }>(
+        "SELECT protected_primary FROM bm.tenant_memberships WHERE id = $1 AND status = 'active' FOR SHARE",
+        [input.subjectMembershipId]
+      );
+      if (subject.rows[0] === undefined || subject.rows[0].protected_primary) {
+        throw new Error("Protected owner permissions cannot be changed here.");
+      }
+      const id = randomUUID();
+      await insertGrantRows(client, input.tenantId, input.subjectMembershipId,
+        actor.membership.membershipId, [input.grant], "owner_delegation", [id]);
+      await recordAccessChange(client, input.tenantId, input.actorUserId, id, 1,
+        "created", "permission.delegated", input.grant.locationId);
+      return id;
+    });
   });
-  return id;
+}
+
+export async function revokePermission(
+  pool: DatabasePool,
+  input: {
+    readonly tenantId: string;
+    readonly actorUserId: string;
+    readonly grantId: string;
+    readonly expectedVersion: number;
+    readonly idempotencyKey: string;
+  }
+): Promise<AccessMutationResult> {
+  return withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
+    const actor = await lockAndLoadActor(client, input.actorUserId);
+    const current = await client.query<{
+      version: number; membership_id: string; location_id: string | null; feature: PermissionFeature;
+      actions: PermissionAction[]; fields: string[]; can_delegate: boolean; protected_primary: boolean;
+    }>(
+      `SELECT grant_row.version, grant_row.membership_id, grant_row.location_id, grant_row.feature,
+         grant_row.actions, grant_row.fields, grant_row.can_delegate, membership.protected_primary
+       FROM bm.permission_grants grant_row
+       JOIN bm.tenant_memberships membership
+         ON membership.tenant_id = grant_row.tenant_id AND membership.id = grant_row.membership_id
+       WHERE grant_row.id = $1 AND grant_row.revoked_at IS NULL FOR UPDATE OF grant_row`,
+      [input.grantId]
+    );
+    const row = current.rows[0];
+    if (row === undefined) throw new Error("Permission grant was not found.");
+    const grant: EffectiveGrant = {
+      locationId: row.location_id, feature: row.feature, actions: row.actions,
+      fields: row.fields, canDelegate: row.can_delegate
+    };
+    if (row.protected_primary ||
+        !canDelegateGrant(actor.membership.membershipId, row.membership_id, actor.grants, grant)) {
+      throw new Error("Permission revocation exceeds the actor's current authority.");
+    }
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.actorUserId, operation: "permission.revoke",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      if (row.version !== input.expectedVersion) {
+        throw new OptimisticConflictError(input.expectedVersion, row.version);
+      }
+      const result = await client.query<{ version: number }>(
+        `UPDATE bm.permission_grants SET revoked_at = transaction_timestamp(), version = version + 1
+         WHERE id = $1 RETURNING version`,
+        [input.grantId]
+      );
+      const version = result.rows[0]?.version;
+      if (version === undefined) throw new Error("Permission revocation did not persist.");
+      await recordAccessChange(client, input.tenantId, input.actorUserId, input.grantId, version,
+        "revoked", "permission.revoked", row.location_id);
+      return { id: input.grantId, version };
+    });
+  });
+}
+
+export interface LocationAboutRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly location_type: string;
+  readonly timezone: string;
+  readonly currency: string;
+}
+
+export async function readAuthorizedLocationAbout(
+  pool: DatabasePool,
+  input: {
+    readonly tenantId: string;
+    readonly actorUserId: string;
+    readonly locationId: string;
+    readonly supportGrantId?: string;
+  }
+): Promise<LocationAboutRecord | undefined> {
+  return withPolicyTransaction(pool, {
+    actorId: input.actorUserId,
+    tenantId: input.tenantId,
+    ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId })
+  }, async (client) => {
+    const request: PermissionRequest = {
+      locationId: input.locationId,
+      feature: "about",
+      action: "view",
+      fields: ["name", "location_type", "timezone", "currency"]
+    };
+    if (input.supportGrantId === undefined) {
+      const actor = await lockAndLoadActor(client, input.actorUserId, false);
+      requireGrants(actor.grants, request);
+    } else {
+      const support = await loadCurrentSupportAccess(client, input.actorUserId, input.supportGrantId);
+      requireGrants([], request, support);
+    }
+    const result = await client.query<LocationAboutRecord>(
+      "SELECT id, name, location_type, timezone, currency FROM bm.locations WHERE id = $1",
+      [input.locationId]
+    );
+    return result.rows[0];
+  });
 }
 
 async function insertGrantRows(
@@ -366,7 +722,8 @@ async function insertGrantRows(
   for (const [index, grant] of grants.entries()) {
     await client.query(
       `INSERT INTO bm.permission_grants
-       (tenant_id, id, membership_id, location_id, feature, actions, fields, can_delegate, granted_by_membership_id, grant_source)
+       (tenant_id, id, membership_id, location_id, feature, actions, fields, can_delegate,
+        granted_by_membership_id, grant_source)
        VALUES ($1, $2, $3, $4, $5, $6::text[], $7::text[], $8, $9, $10)`,
       [tenantId, ids?.[index] ?? randomUUID(), membershipId, grant.locationId, grant.feature,
         [...grant.actions], [...grant.fields], grant.canDelegate, grantedByMembershipId, source]
@@ -384,7 +741,6 @@ export async function recordAccessChange(
   action: string,
   locationId: string | null
 ): Promise<void> {
-  const eventId = randomUUID();
   await client.query(
     `INSERT INTO bm.audit_events
      (tenant_id, id, location_id, actor_id, action, record_type, record_id, record_version, details)
@@ -396,7 +752,7 @@ export async function recordAccessChange(
     `INSERT INTO bm.outbox_events
      (tenant_id, id, location_id, aggregate_type, aggregate_id, aggregate_version, event_type, payload)
      VALUES ($1, $2, $3, 'access', $4, $5, 'access.changed.v1', $6::jsonb)`,
-    [tenantId, eventId, locationId, recordId, version, JSON.stringify({
+    [tenantId, randomUUID(), locationId, recordId, version, JSON.stringify({
       record_id: recordId, record_kind: "access", previous_version: version === 1 ? null : version - 1,
       new_version: version, affected_periods: [], change
     })]

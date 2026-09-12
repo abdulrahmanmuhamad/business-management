@@ -1,4 +1,5 @@
 export * from "./access.js";
+export * from "./command.js";
 export * from "./foundation.js";
 export * from "./identity.js";
 export * from "./pool.js";

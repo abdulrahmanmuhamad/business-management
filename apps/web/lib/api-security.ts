@@ -10,6 +10,37 @@ export function objectBody(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+export function strictObjectBody(value: unknown, allowedKeys: readonly string[]): Record<string, unknown> | null {
+  const body = objectBody(value);
+  if (body === null || Object.keys(body).some((key) => !allowedKeys.includes(key))) return null;
+  return body;
+}
+
+export function idempotencyKey(request: Request): string | null {
+  const key = request.headers.get("idempotency-key");
+  return key !== null && /^[A-Za-z0-9._:-]{8,200}$/u.test(key) ? key : null;
+}
+
 export function stringArray(value: unknown): string[] | null {
   return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : null;
 }
+
+export function uuidString(value: unknown): string | null {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value)
+    ? value : null;
+}
+
+export function commandErrorResponse(error: unknown, defaultError: "forbidden" | "invalid_request" = "forbidden") {
+  if (error instanceof OptimisticConflictError) {
+    return Response.json({
+      error: "optimistic_conflict", expectedVersion: error.expectedVersion, actualVersion: error.actualVersion
+    }, { status: 409 });
+  }
+  if (error instanceof IdempotencyConflictError) {
+    return Response.json({ error: "idempotency_conflict" }, { status: 409 });
+  }
+  if (error instanceof TypeError) return Response.json({ error: "invalid_request" }, { status: 400 });
+  return Response.json({ error: defaultError }, { status: defaultError === "forbidden" ? 403 : 400 });
+}
+import { IdempotencyConflictError, OptimisticConflictError } from "@bm/domain";

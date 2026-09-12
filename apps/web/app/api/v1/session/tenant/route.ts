@@ -1,14 +1,13 @@
 import { listAccessibleMemberships } from "@bm/database";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
-import { requireSameOrigin } from "../../../../../lib/api-security";
+import { requireSameOrigin, strictObjectBody, uuidString } from "../../../../../lib/api-security";
 
 export async function POST(request: Request) {
   if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403 });
   const current = await authenticatedContext();
   if (current === null) return Response.json({ error: "unauthenticated" }, { status: 401 });
-  const body: unknown = await request.json().catch(() => null);
-  const tenantId = body !== null && typeof body === "object" && "tenantId" in body && typeof body.tenantId === "string"
-    ? body.tenantId : undefined;
+  const body = strictObjectBody(await request.json().catch(() => null), ["tenantId"]);
+  const tenantId = uuidString(body?.tenantId) ?? undefined;
   if (tenantId === undefined) return Response.json({ error: "invalid_request" }, { status: 400 });
   const memberships = await listAccessibleMemberships(policyPool(), current.session.user.id);
   if (!memberships.some((membership) => membership.tenantId === tenantId)) {

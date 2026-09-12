@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { PermissionAction } from "@bm/domain";
+import { OptimisticConflictError, type PermissionAction } from "@bm/domain";
+import { executeIdempotentCommand } from "./command.js";
 import type { DatabasePool, TenantClient } from "./pool.js";
 import { withPolicyTransaction } from "./pool.js";
 
@@ -25,6 +26,13 @@ export interface RequestSupportGrantInput {
   readonly startsAt: Date;
   readonly endsAt: Date;
   readonly supersedesGrantId?: string;
+  readonly supersedesExpectedVersion?: number;
+  readonly idempotencyKey: string;
+}
+
+export interface SupportMutationResult {
+  readonly id: string;
+  readonly version: number;
 }
 
 export async function requestSupportGrant(
@@ -35,95 +43,159 @@ export async function requestSupportGrant(
   if (input.mode === "READ_ONLY" && input.actions.some((action) => !["view", "export"].includes(action))) {
     throw new TypeError("READ_ONLY support grants can contain only view/export actions.");
   }
-  const admin = await pool.query(
-    "SELECT 1 FROM bm_auth.platform_administrators WHERE user_id = $1 AND status = 'active'",
-    [input.administratorUserId]
-  );
-  if (admin.rowCount !== 1) throw new Error("An active platform administrator is required.");
-  const id = randomUUID();
-  await withPolicyTransaction(pool, { actorId: input.administratorUserId, tenantId: input.tenantId }, async (client) => {
-    if (input.supersedesGrantId !== undefined) {
-      const previous = await client.query<{ administrator_user_id: string }>(
-        "SELECT administrator_user_id FROM bm.support_grants WHERE id = $1", [input.supersedesGrantId]
-      );
-      if (previous.rows[0]?.administrator_user_id !== input.administratorUserId) {
-        throw new Error("Extension must reference the administrator's existing tenant grant.");
-      }
-    }
-    await client.query(
-      `INSERT INTO bm.support_grants
-       (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
-        starts_at, ends_at, requested_by_user_id, supersedes_grant_id)
-       VALUES ($1, $2, $3, $4, $5::uuid[], $6::text[], $7::text[], $8::text[], $9, $10, $3, $11)`,
-      [input.tenantId, id, input.administratorUserId, input.mode, [...input.locations], [...input.features],
-        [...input.actions], [...input.fields], input.startsAt, input.endsAt, input.supersedesGrantId ?? null]
+  if ((input.supersedesGrantId === undefined) !== (input.supersedesExpectedVersion === undefined)) {
+    throw new TypeError("Support extensions require both a grant id and expected version.");
+  }
+
+  return withPolicyTransaction(pool, {
+    actorId: input.administratorUserId, tenantId: input.tenantId
+  }, async (client) => {
+    const administrator = await client.query<{ active: boolean }>(
+      "SELECT bm.is_active_platform_administrator($1) AS active",
+      [input.administratorUserId]
     );
-    await writeHistory(client, input.tenantId, id, input.administratorUserId, "requested");
-    await writeSupportAudit(client, input.tenantId, id, input.administratorUserId, input, "requested");
+    if (administrator.rows[0]?.active !== true) throw new Error("An active platform administrator is required.");
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.administratorUserId, operation: "support_grant.request",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      if (input.supersedesGrantId !== undefined) {
+        const previous = await client.query<{ administrator_user_id: string; version: number }>(
+          "SELECT administrator_user_id, version FROM bm.support_grants WHERE id = $1 FOR SHARE",
+          [input.supersedesGrantId]
+        );
+        const row = previous.rows[0];
+        if (row?.administrator_user_id !== input.administratorUserId) {
+          throw new Error("Extension must reference the administrator's existing tenant grant.");
+        }
+        if (row.version !== input.supersedesExpectedVersion) {
+          throw new OptimisticConflictError(input.supersedesExpectedVersion ?? 0, row.version);
+        }
+      }
+      const id = randomUUID();
+      await client.query(
+        `INSERT INTO bm.support_grants
+         (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
+          starts_at, ends_at, requested_by_user_id, supersedes_grant_id)
+         VALUES ($1, $2, $3, $4, $5::uuid[], $6::text[], $7::text[], $8::text[], $9, $10, $3, $11)`,
+        [input.tenantId, id, input.administratorUserId, input.mode, [...input.locations],
+          [...input.features], [...input.actions], [...input.fields], input.startsAt, input.endsAt,
+          input.supersedesGrantId ?? null]
+      );
+      await writeHistory(client, input.tenantId, id, input.administratorUserId, "requested");
+      await writeSupportAudit(client, input.tenantId, id, input.administratorUserId, input, "requested");
+      return id;
+    });
   });
-  return id;
 }
 
 export async function approveSupportGrant(
   pool: DatabasePool,
-  input: { readonly tenantId: string; readonly grantId: string; readonly ownerUserId: string; readonly authMethod: string }
-): Promise<void> {
+  input: {
+    readonly tenantId: string;
+    readonly grantId: string;
+    readonly ownerUserId: string;
+    readonly authMethod: string;
+    readonly expectedVersion: number;
+    readonly idempotencyKey: string;
+  }
+): Promise<SupportMutationResult> {
   if (input.authMethod !== "passkey") throw new Error("Passkey reauthentication is required for support approval.");
-  await withPolicyTransaction(pool, { actorId: input.ownerUserId, tenantId: input.tenantId }, async (client) => {
+  return withPolicyTransaction(pool, { actorId: input.ownerUserId, tenantId: input.tenantId }, async (client) => {
     const owner = await primaryOwner(client, input.ownerUserId);
-    const grant = await client.query<{
-      administrator_user_id: string; mode: "READ_ONLY" | "FULL"; locations: string[]; features: string[];
-      actions: PermissionAction[]; fields: string[]; starts_at: Date; ends_at: Date; version: number;
-    }>("SELECT * FROM bm.support_grants WHERE id = $1 AND status = 'requested' FOR UPDATE", [input.grantId]);
-    const row = grant.rows[0];
-    if (row === undefined) throw new Error("Requested support grant was not found.");
-    if (row.administrator_user_id === input.ownerUserId) throw new Error("Administrator cannot approve their own grant.");
-    await client.query(
-      `UPDATE bm.support_grants SET status = 'approved', approved_by_membership_id = $2,
-       approved_at = transaction_timestamp(), version = version + 1, updated_at = transaction_timestamp()
-       WHERE id = $1`,
-      [input.grantId, owner.membershipId]
-    );
-    await writeHistory(client, input.tenantId, input.grantId, input.ownerUserId, "approved");
-    await writeSupportAudit(client, input.tenantId, input.grantId, input.ownerUserId, {
-      tenantId: input.tenantId, administratorUserId: row.administrator_user_id, mode: row.mode,
-      locations: row.locations, features: row.features, actions: row.actions, fields: row.fields,
-      startsAt: row.starts_at, endsAt: row.ends_at
-    }, "approved", row.version + 1);
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.ownerUserId, operation: "support_grant.approve",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      const grant = await client.query<SupportRow>(
+        "SELECT * FROM bm.support_grants WHERE id = $1 AND status = 'requested' FOR UPDATE",
+        [input.grantId]
+      );
+      const row = grant.rows[0];
+      if (row === undefined) throw new Error("Requested support grant was not found.");
+      if (row.version !== input.expectedVersion) {
+        throw new OptimisticConflictError(input.expectedVersion, row.version);
+      }
+      if (row.administrator_user_id === input.ownerUserId) throw new Error("Administrator cannot approve their own grant.");
+      const version = row.version + 1;
+      await client.query(
+        `UPDATE bm.support_grants SET status = 'approved', approved_by_membership_id = $2,
+         approved_at = transaction_timestamp(), version = $3, updated_at = transaction_timestamp()
+         WHERE id = $1`,
+        [input.grantId, owner.membershipId, version]
+      );
+      await writeHistory(client, input.tenantId, input.grantId, input.ownerUserId, "approved");
+      await writeSupportAudit(client, input.tenantId, input.grantId, input.ownerUserId,
+        supportAuditInput(input.tenantId, row), "approved", version);
+      return { id: input.grantId, version };
+    });
   });
 }
 
 export async function revokeSupportGrant(
   pool: DatabasePool,
-  input: { readonly tenantId: string; readonly grantId: string; readonly ownerUserId: string }
-): Promise<void> {
-  await withPolicyTransaction(pool, { actorId: input.ownerUserId, tenantId: input.tenantId }, async (client) => {
+  input: {
+    readonly tenantId: string;
+    readonly grantId: string;
+    readonly ownerUserId: string;
+    readonly expectedVersion: number;
+    readonly idempotencyKey: string;
+  }
+): Promise<SupportMutationResult> {
+  return withPolicyTransaction(pool, { actorId: input.ownerUserId, tenantId: input.tenantId }, async (client) => {
     const owner = await primaryOwner(client, input.ownerUserId);
-    const grant = await client.query<{
-      administrator_user_id: string; mode: "READ_ONLY" | "FULL"; locations: string[]; features: string[];
-      actions: PermissionAction[]; fields: string[]; starts_at: Date; ends_at: Date; version: number;
-    }>("SELECT * FROM bm.support_grants WHERE id = $1 AND status = 'approved' FOR UPDATE", [input.grantId]);
-    const row = grant.rows[0];
-    if (row === undefined) throw new Error("Approved support grant was not found.");
-    await client.query(
-      `UPDATE bm.support_grants SET status = 'revoked', revoked_by_membership_id = $2,
-       revoked_at = transaction_timestamp(), version = version + 1, updated_at = transaction_timestamp()
-       WHERE id = $1`,
-      [input.grantId, owner.membershipId]
-    );
-    await writeHistory(client, input.tenantId, input.grantId, input.ownerUserId, "revoked");
-    await writeSupportAudit(client, input.tenantId, input.grantId, input.ownerUserId, {
-      tenantId: input.tenantId, administratorUserId: row.administrator_user_id, mode: row.mode,
-      locations: row.locations, features: row.features, actions: row.actions, fields: row.fields,
-      startsAt: row.starts_at, endsAt: row.ends_at
-    }, "revoked", row.version + 1);
+    return executeIdempotentCommand(client, {
+      tenantId: input.tenantId, actorId: input.ownerUserId, operation: "support_grant.revoke",
+      idempotencyKey: input.idempotencyKey, payload: input
+    }, async () => {
+      const grant = await client.query<SupportRow>(
+        "SELECT * FROM bm.support_grants WHERE id = $1 AND status = 'approved' FOR UPDATE",
+        [input.grantId]
+      );
+      const row = grant.rows[0];
+      if (row === undefined) throw new Error("Approved support grant was not found.");
+      if (row.version !== input.expectedVersion) {
+        throw new OptimisticConflictError(input.expectedVersion, row.version);
+      }
+      const version = row.version + 1;
+      await client.query(
+        `UPDATE bm.support_grants SET status = 'revoked', revoked_by_membership_id = $2,
+         revoked_at = transaction_timestamp(), version = $3, updated_at = transaction_timestamp()
+         WHERE id = $1`,
+        [input.grantId, owner.membershipId, version]
+      );
+      await writeHistory(client, input.tenantId, input.grantId, input.ownerUserId, "revoked");
+      await writeSupportAudit(client, input.tenantId, input.grantId, input.ownerUserId,
+        supportAuditInput(input.tenantId, row), "revoked", version);
+      return { id: input.grantId, version };
+    });
   });
+}
+
+interface SupportRow {
+  readonly administrator_user_id: string;
+  readonly mode: "READ_ONLY" | "FULL";
+  readonly locations: string[];
+  readonly features: string[];
+  readonly actions: PermissionAction[];
+  readonly fields: string[];
+  readonly starts_at: Date;
+  readonly ends_at: Date;
+  readonly version: number;
+}
+
+function supportAuditInput(tenantId: string, row: SupportRow): RequestSupportGrantInput {
+  return {
+    tenantId, administratorUserId: row.administrator_user_id, mode: row.mode,
+    locations: row.locations, features: row.features, actions: row.actions, fields: row.fields,
+    startsAt: row.starts_at, endsAt: row.ends_at, idempotencyKey: "history-snapshot"
+  };
 }
 
 async function primaryOwner(client: TenantClient, userId: string): Promise<{ membershipId: string }> {
   const result = await client.query<{ id: string }>(
     `SELECT id FROM bm.tenant_memberships
-     WHERE user_id = $1 AND role = 'primary_owner' AND protected_primary AND status = 'active'`,
+     WHERE user_id = $1 AND role = 'primary_owner' AND protected_primary AND status = 'active' FOR SHARE`,
     [userId]
   );
   const id = result.rows[0]?.id;
@@ -152,12 +224,11 @@ async function writeSupportAudit(
   state: "requested" | "approved" | "revoked",
   version = 1
 ): Promise<void> {
-  const auditId = randomUUID();
   await client.query(
     `INSERT INTO bm.audit_events
      (tenant_id, id, actor_id, action, record_type, record_id, record_version, details)
      VALUES ($1, $2, $3, $4, 'support_grant', $5, $6, $7::jsonb)`,
-    [tenantId, auditId, actorUserId, `support_grant.${state}`, grantId, version,
+    [tenantId, randomUUID(), actorUserId, `support_grant.${state}`, grantId, version,
       JSON.stringify({ actor_kind: "user", administrator_id: grant.administratorUserId, mode: grant.mode, source: "bm-007" })]
   );
   await client.query(

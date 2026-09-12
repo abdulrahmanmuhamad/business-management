@@ -15,12 +15,13 @@ Better Auth `1.7.4` and `@better-auth/passkey` `1.7.4` are exact dependencies. T
 ## Authentication and sessions
 
 - Passkeys are preferred, with a resident key preference and required user verification. Registration requires an authenticated session.
-- Email OTP is a controlled secondary sign-in/onboarding/recovery mechanism: pre-provisioned identities only, six digits, five-minute lifetime, three verification attempts, three send attempts per minute, rotated on resend, and hashed at rest.
+- Email OTP is a controlled secondary sign-in/onboarding/recovery mechanism: pre-provisioned identities only, six digits, five-minute lifetime, three verification attempts, three send attempts per minute, rotated on resend, and hashed at rest. Send and verification quotas are atomic PostgreSQL principal quotas, shared across processes/restarts and independent of source IP; their keys contain a user UUID or secret-keyed email digest, never an email or OTP.
 - Automated email is captured only in development/test/CI memory. The read endpoint exists only in test/CI and requires a bearer token. OTP values are never written to normal logs. Production mail delivery deliberately throws until an approved provider is configured.
-- Sessions expire after 12 hours and refresh at most hourly. Cookie caching is disabled so database revocation is immediately authoritative. Better Auth supplies HttpOnly and SameSite=Lax defaults; secure cookies are forced in staging/production.
+- Sessions expire after 12 hours and never refresh. Validity is exactly `now < expiresAt`, including at the Better Auth lookup and application policy boundary. Cookie caching is disabled so database revocation is immediately authoritative. Better Auth supplies HttpOnly and SameSite=Lax defaults; secure cookies are forced in staging/production.
 - Better Auth origin/CSRF checks stay enabled. Custom mutation APIs additionally require the configured same origin and reject cross-site Fetch Metadata.
 - A session stores only its opaque token plus server-maintained selected tenant/support-grant IDs. Role and permission claims are not stored in the cookie and are reloaded on each policy request.
 - Logout deletes the session. Suspension/disable deletes every session for the subject and subsequent policy resolution rechecks identity status.
+- Browser responses for stored passkey records expose only `id`, `name`, and `createdAt` (or `{ status: true }` for deletion). WebAuthn ceremony challenge/assertion fields remain intact.
 
 ## Recovery threat model
 
@@ -60,6 +61,11 @@ The administrator may request but cannot activate or extend access. A protected 
 
 Every access resolution checks database server time with `starts_at <= statement_timestamp()` and `statement_timestamp() < ends_at`. Revoked and expired grants fail closed. `READ_ONLY` rejects mutations both in the policy evaluator and with PostgreSQL `transaction_read_only`; `FULL` remains limited by the explicit scope. Support never impersonates the owner and the policy evaluator unconditionally rejects protected-owner mutation.
 
+`locations: []` means no locations and cannot activate a BM-007 business-data
+support grant. Creation and approval reject it; service authorization and FORCE
+RLS require an explicit location ID in the grant. `[A]` authorizes only A, and
+all-current-location access requires explicit enumeration such as `[A, B]`.
+
 ## Request and RLS flow
 
 The reusable order is:
@@ -98,9 +104,12 @@ The API set deliberately excludes every operational endpoint listed in BM-007 pr
 
 ## Configuration and rollout
 
-Required variables are `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `AUTH_RP_ID`, `AUTH_RP_ORIGIN`, `AUTH_MAIL_MODE`, plus `AUTH_TEST_CAPTURE_TOKEN` outside deployed environments. Deployed origins require HTTPS, OTP capture is forbidden, and the test token must be absent. The checked-in values are synthetic examples only.
+Required variables are `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `AUTH_RP_ID`, `AUTH_RP_ORIGIN`, `AUTH_MAIL_MODE`, plus `AUTH_TEST_CAPTURE_TOKEN` outside deployed environments. `AUTH_TRUSTED_PROXY_CIDRS` is optional and disabled by default. Set it only to explicit proxy addresses/CIDRs when the deployment edge replaces `X-Forwarded-For`; otherwise forwarding headers are ignored. Invalid entries fail startup. Deployed origins require HTTPS, OTP capture is forbidden, and the test token must be absent. The checked-in values are synthetic examples only.
 
-Apply migrations in order and do not alter 001-004. Rollback is forward-fix only: stop BM-007 traffic, revoke/delete sessions if required, and apply a reviewed compensating migration. Do not drop the auth or access schemas in a deployed database.
+Apply migrations in order and do not alter 001-010. Migration 011 makes explicit
+support locations canonical. Rollback is forward-fix only: stop BM-007 traffic,
+revoke/delete sessions if required, and apply a reviewed compensating migration.
+Do not drop the auth or access schemas in a deployed database.
 
 ## Known boundaries
 

@@ -261,7 +261,7 @@ describe("BM-007 support grants and account invalidation", () => {
     await pool.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [selfTenant.ownerUserId]);
     const grantId = await requestSupportGrant(pool, {
       tenantId: selfTenant.tenantId, administratorUserId: selfTenant.ownerUserId, mode: "READ_ONLY",
-      locations: [], features: ["about"], actions: ["view"], fields: ["name"],
+      locations: [selfTenant.locationA], features: ["about"], actions: ["view"], fields: ["name"],
       startsAt: new Date(Date.now() - 1000), endsAt: new Date(Date.now() + 60_000),
       idempotencyKey: randomUUID()
     });

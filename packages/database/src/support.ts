@@ -40,6 +40,9 @@ export async function requestSupportGrant(
   input: RequestSupportGrantInput
 ): Promise<string> {
   if (input.endsAt <= input.startsAt) throw new TypeError("Support grant end must be after start.");
+  if (input.locations.length === 0) {
+    throw new TypeError("Business support grants must enumerate at least one location.");
+  }
   if (input.mode === "READ_ONLY" && input.actions.some((action) => !["view", "export"].includes(action))) {
     throw new TypeError("READ_ONLY support grants can contain only view/export actions.");
   }
@@ -113,6 +116,9 @@ export async function approveSupportGrant(
       );
       const row = grant.rows[0];
       if (row === undefined) throw new Error("Requested support grant was not found.");
+      if (row.locations.length === 0) {
+        throw new TypeError("Business support grants must enumerate at least one location.");
+      }
       if (row.version !== input.expectedVersion) {
         throw new OptimisticConflictError(input.expectedVersion, row.version);
       }

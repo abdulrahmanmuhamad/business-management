@@ -60,7 +60,7 @@ export function authorize(
     if (subject.support.mode === "READ_ONLY" && (request.mutation === true || !["view", "export"].includes(request.action))) {
       return { allowed: false, reason: "read_only" };
     }
-    const locationAllowed = request.locationId === undefined || subject.support.locations.length === 0 ||
+    const locationAllowed = request.locationId !== undefined &&
       subject.support.locations.includes(request.locationId);
     const allowed = locationAllowed && subject.support.features.includes(request.feature) &&
       subject.support.actions.includes(request.action) && fieldsAllowed(subject.support.fields, request.fields ?? []);

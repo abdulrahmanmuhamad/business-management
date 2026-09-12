@@ -287,7 +287,7 @@ async function lockAndLoadActor(
     tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
   }>(
     `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
-     WHERE user_id = $1 AND status = 'active' FOR SHARE`,
+     WHERE tenant_id = bm.current_tenant_id() AND user_id = $1 AND status = 'active' FOR SHARE`,
     [userId]
   );
   const row = current.rows[0];
@@ -627,13 +627,15 @@ export async function revokePermission(
     const current = await client.query<{
       version: number; membership_id: string; location_id: string | null; feature: PermissionFeature;
       actions: PermissionAction[]; fields: string[]; can_delegate: boolean; protected_primary: boolean;
+      revoked_at: Date | null;
     }>(
       `SELECT grant_row.version, grant_row.membership_id, grant_row.location_id, grant_row.feature,
-         grant_row.actions, grant_row.fields, grant_row.can_delegate, membership.protected_primary
+         grant_row.actions, grant_row.fields, grant_row.can_delegate, grant_row.revoked_at,
+         membership.protected_primary
        FROM bm.permission_grants grant_row
        JOIN bm.tenant_memberships membership
          ON membership.tenant_id = grant_row.tenant_id AND membership.id = grant_row.membership_id
-       WHERE grant_row.id = $1 AND grant_row.revoked_at IS NULL FOR UPDATE OF grant_row`,
+       WHERE grant_row.id = $1 FOR UPDATE OF grant_row`,
       [input.grantId]
     );
     const row = current.rows[0];
@@ -650,6 +652,7 @@ export async function revokePermission(
       tenantId: input.tenantId, actorId: input.actorUserId, operation: "permission.revoke",
       idempotencyKey: input.idempotencyKey, payload: input
     }, async () => {
+      if (row.revoked_at !== null) throw new Error("Permission grant is no longer active.");
       if (row.version !== input.expectedVersion) {
         throw new OptimisticConflictError(input.expectedVersion, row.version);
       }

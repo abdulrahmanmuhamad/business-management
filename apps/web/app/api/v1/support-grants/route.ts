@@ -18,6 +18,8 @@ export async function POST(request: Request) {
   const tenantId = uuidString(body?.tenantId);
   if (commandKey === null || body === null || tenantId === null || !["READ_ONLY", "FULL"].includes(String(body.mode)) ||
       locations === null || features === null || actions === null || fields === null ||
+      locations.length === 0 || features.length === 0 || actions.length === 0 ||
+      new Set(locations).size !== locations.length ||
       locations.some((location) => uuidString(location) === null) ||
       !actions.every((action) => permissionActions.includes(action as PermissionAction)) ||
       typeof body.startsAt !== "string" || typeof body.endsAt !== "string" ||

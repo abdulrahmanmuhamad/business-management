@@ -32,6 +32,33 @@ describe("BM-007 deny-by-default authorization", () => {
     expect(authorize(full, { feature: "payroll", action: "view", locationId: locationA }).allowed).toBe(false);
   });
 
+  it.each(["READ_ONLY", "FULL"] as const)("treats an empty %s support location scope as no locations", (mode) => {
+    const support = {
+      mode, locations: [], features: ["about"],
+      actions: ["view" as const], fields: ["name"]
+    };
+    expect(authorize({ grants: [], support }, {
+      feature: "about", action: "view", locationId: locationA, fields: ["name"]
+    }).allowed).toBe(false);
+    expect(authorize({ grants: [], support }, {
+      feature: "about", action: "view", fields: ["name"]
+    }).allowed).toBe(false);
+  });
+
+  it.each(["READ_ONLY", "FULL"] as const)("requires explicit enumeration for %s support", (mode) => {
+    const subject = { grants: [], support: {
+      mode, locations: [locationA, locationB], features: ["about"],
+      actions: ["view" as const], fields: ["name"]
+    } };
+    expect(authorize(subject, { feature: "about", action: "view", locationId: locationA, fields: ["name"] }).allowed)
+      .toBe(true);
+    expect(authorize(subject, { feature: "about", action: "view", locationId: locationB, fields: ["name"] }).allowed)
+      .toBe(true);
+    expect(authorize({ ...subject, support: { ...subject.support, locations: [locationA] } }, {
+      feature: "about", action: "view", locationId: locationB, fields: ["name"]
+    }).allowed).toBe(false);
+  });
+
   it("never permits protected-owner mutation and constrains delegation", () => {
     expect(authorize({ grants: [managerGrant] }, {
       feature: "location_assignments", action: "manage_assignments", locationId: locationA,

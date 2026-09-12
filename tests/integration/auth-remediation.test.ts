@@ -17,6 +17,7 @@ import {
   requestSupportGrant,
   requirePermission,
   resolvePolicyContext,
+  revokePermission,
   revokeSupportGrant,
   withPolicyTransaction,
   withTenantTransaction
@@ -221,6 +222,86 @@ describe("BM-007 current authority and command remediation", () => {
     await expect(addTenantMembership(pool, delegated)).rejects.toThrow("Active tenant membership");
   });
 
+  it("replays permission revocation only after current reauthorization", async () => {
+    const fixture = await tenant("permission-revoke-replay");
+    const secondTenant = await tenant("permission-revoke-replay-second");
+    const actorUserId = await identity("permission-revoke-actor");
+    const subjectUserId = await identity("permission-revoke-subject");
+    const actorMembershipId = await addTenantMembership(pool, {
+      tenantId: fixture.tenantId, actorUserId: fixture.ownerUserId, subjectUserId: actorUserId,
+      role: "partner", idempotencyKey: randomUUID()
+    });
+    const subjectMembershipId = await addTenantMembership(pool, {
+      tenantId: fixture.tenantId, actorUserId: fixture.ownerUserId, subjectUserId,
+      role: "partner", idempotencyKey: randomUUID()
+    });
+    const grantInput = {
+      locationId: null, feature: "about" as const, actions: ["view" as const],
+      fields: ["name"], canDelegate: false
+    };
+    const grantId = await delegatePermission(pool, {
+      tenantId: fixture.tenantId, actorUserId, subjectMembershipId, grant: grantInput,
+      idempotencyKey: randomUUID()
+    });
+    const key = `permission-revoke-${randomUUID()}`;
+    const command = {
+      tenantId: fixture.tenantId, actorUserId, grantId, expectedVersion: 1, idempotencyKey: key
+    };
+    expect(await revokePermission(pool, command)).toEqual({ id: grantId, version: 2 });
+    expect(await revokePermission(pool, command)).toEqual({ id: grantId, version: 2 });
+    const evidence = await withPolicyTransaction(pool, {
+      actorId: fixture.ownerUserId, tenantId: fixture.tenantId
+    }, async (client) => ({
+      grant: (await client.query<{ version: number; revoked: boolean }>(
+        "SELECT version, revoked_at IS NOT NULL AS revoked FROM bm.permission_grants WHERE id = $1", [grantId]
+      )).rows[0],
+      audit: (await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM bm.audit_events WHERE record_id = $1 AND action = 'permission.revoked'",
+        [grantId]
+      )).rows[0]?.count,
+      outbox: (await client.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM bm.outbox_events WHERE aggregate_id = $1 AND aggregate_version = 2",
+        [grantId]
+      )).rows[0]?.count
+    }));
+    expect(evidence).toEqual({ grant: { version: 2, revoked: true }, audit: 1, outbox: 1 });
+    await expect(revokePermission(pool, { ...command, expectedVersion: 2 }))
+      .rejects.toThrow("different request");
+
+    const staleGrantId = await delegatePermission(pool, {
+      tenantId: fixture.tenantId, actorUserId, subjectMembershipId, grant: grantInput,
+      idempotencyKey: randomUUID()
+    });
+    await expect(revokePermission(pool, {
+      tenantId: fixture.tenantId, actorUserId, grantId: staleGrantId,
+      expectedVersion: 9, idempotencyKey: randomUUID()
+    })).rejects.toThrow("Expected version 9");
+
+    const secondActorMembershipId = await addTenantMembership(pool, {
+      tenantId: secondTenant.tenantId, actorUserId: secondTenant.ownerUserId,
+      subjectUserId: actorUserId, role: "partner", idempotencyKey: randomUUID()
+    });
+    expect(secondActorMembershipId).toBeDefined();
+    const secondSubjectMembershipId = await addTenantMembership(pool, {
+      tenantId: secondTenant.tenantId, actorUserId: secondTenant.ownerUserId,
+      subjectUserId, role: "partner", idempotencyKey: randomUUID()
+    });
+    const secondGrantId = await delegatePermission(pool, {
+      tenantId: secondTenant.tenantId, actorUserId, subjectMembershipId: secondSubjectMembershipId,
+      grant: grantInput, idempotencyKey: randomUUID()
+    });
+    expect(await revokePermission(pool, {
+      tenantId: secondTenant.tenantId, actorUserId, grantId: secondGrantId,
+      expectedVersion: 1, idempotencyKey: key
+    })).toEqual({ id: secondGrantId, version: 2 });
+
+    await changeMembership(pool, {
+      tenantId: fixture.tenantId, actorUserId: fixture.ownerUserId, membershipId: actorMembershipId,
+      role: "partner", status: "suspended", expectedVersion: 1, idempotencyKey: randomUUID()
+    });
+    await expect(revokePermission(pool, command)).rejects.toThrow("Active tenant membership");
+  });
+
   it("serializes source revocation against delegation and denies the stale mutation", async () => {
     const fixture = await tenant("delegation-race");
     const managerUserId = await identity("race-manager");
@@ -298,6 +379,77 @@ describe("BM-007 current authority and command remediation", () => {
 });
 
 describe("BM-007 support RLS and fresh service authorization", () => {
+  it.each(["READ_ONLY", "FULL"] as const)(
+    "keeps %s support service and RLS location scopes identical",
+    async (mode) => {
+      const fixture = await tenant(`support-location-scope-${mode}`);
+      const adminUserId = await identity(`support-location-scope-admin-${mode}`);
+      await pool.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [adminUserId]);
+      await expect(requestSupportGrant(pool, {
+        tenantId: fixture.tenantId, administratorUserId: adminUserId, mode,
+        locations: [], features: ["about"], actions: ["view"],
+        fields: ["name", "location_type", "timezone", "currency"],
+        startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 600_000),
+        idempotencyKey: randomUUID()
+      })).rejects.toThrow("enumerate at least one location");
+      const emptyRequestedId = randomUUID();
+      await withPolicyTransaction(pool, {
+        actorId: adminUserId, tenantId: fixture.tenantId
+      }, (client) => client.query(
+        `INSERT INTO bm.support_grants
+         (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
+          starts_at, ends_at, requested_by_user_id)
+         VALUES ($1, $2, $3, $4, ARRAY[]::uuid[], ARRAY['about']::text[], ARRAY['view']::text[],
+          ARRAY['name']::text[], transaction_timestamp() - interval '1 minute',
+          transaction_timestamp() + interval '10 minutes', $3)`,
+        [fixture.tenantId, emptyRequestedId, adminUserId, mode]
+      ));
+      await expect(approveSupportGrant(pool, {
+        tenantId: fixture.tenantId, grantId: emptyRequestedId, ownerUserId: fixture.ownerUserId,
+        authMethod: "passkey", expectedVersion: 1, idempotencyKey: randomUUID()
+      })).rejects.toThrow("enumerate at least one location");
+
+      const create = async (locations: string[]) => {
+        const id = await requestSupportGrant(pool, {
+          tenantId: fixture.tenantId, administratorUserId: adminUserId, mode,
+          locations, features: ["about"], actions: ["view"],
+          fields: ["name", "location_type", "timezone", "currency"],
+          startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 600_000),
+          idempotencyKey: randomUUID()
+        });
+        await approveSupportGrant(pool, {
+          tenantId: fixture.tenantId, grantId: id, ownerUserId: fixture.ownerUserId,
+          authMethod: "passkey", expectedVersion: 1, idempotencyKey: randomUUID()
+        });
+        return id;
+      };
+
+      const onlyA = await create([fixture.locationA]);
+      const rlsA = await withPolicyTransaction(pool, {
+        actorId: adminUserId, tenantId: fixture.tenantId, supportGrantId: onlyA
+      }, (client) => client.query<{ id: string }>("SELECT id FROM bm.locations ORDER BY id"));
+      expect(rlsA.rows.map((row) => row.id)).toEqual([fixture.locationA]);
+      expect(await readAuthorizedLocationAbout(pool, {
+        tenantId: fixture.tenantId, actorUserId: adminUserId,
+        locationId: fixture.locationA, supportGrantId: onlyA
+      })).toMatchObject({ id: fixture.locationA });
+      await expect(readAuthorizedLocationAbout(pool, {
+        tenantId: fixture.tenantId, actorUserId: adminUserId,
+        locationId: fixture.locationB, supportGrantId: onlyA
+      })).rejects.toThrow();
+
+      const allCurrent = await create([fixture.locationA, fixture.locationB]);
+      const rlsAll = await withPolicyTransaction(pool, {
+        actorId: adminUserId, tenantId: fixture.tenantId, supportGrantId: allCurrent
+      }, (client) => client.query<{ id: string }>("SELECT id FROM bm.locations ORDER BY id"));
+      expect(new Set(rlsAll.rows.map((row) => row.id))).toEqual(new Set([fixture.locationA, fixture.locationB]));
+      expect(await readAuthorizedLocationAbout(pool, {
+        tenantId: fixture.tenantId, actorUserId: adminUserId,
+        locationId: fixture.locationB, supportGrantId: allCurrent
+      })).toMatchObject({ id: fixture.locationB });
+    }
+  );
+
   it("blocks direct cross-location reads and stale narrowed, expired, revoked, or field-limited contexts", async () => {
     const fixture = await tenant("support-boundary");
     const otherTenant = await tenant("support-boundary-other");

@@ -17,7 +17,12 @@ const root = process.cwd();
 const directory = resolve(root, "packages/database/migrations");
 const originals = ["001_foundation_identity.sql", "002_mutation_primitives.sql"];
 const approvedBaseline = [...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"];
-const allMigrations = [...approvedBaseline, "005_identity_sessions.sql", "006_access_policy.sql", "007_support_grants.sql"];
+const protectedBm007Baseline = [
+  ...approvedBaseline, "005_identity_sessions.sql", "006_access_policy.sql", "007_support_grants.sql"
+];
+const allMigrations = [
+  ...protectedBm007Baseline, "008_auth_security_remediation.sql", "009_support_scope_policy.sql"
+];
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
     cwd: checkout, encoding: "utf8", timeout: 15_000,
@@ -140,6 +145,13 @@ describe("R2-01 clean checkout migration integrity", () => {
       const blob = spawnSync("git", ["show", `25e6f2964a9aeec633fe522783d90e67734bc662:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(canonicalMigrationBytes(readFileSync(resolve(directory, name)))).toEqual(canonicalMigrationBytes(blob.stdout));
+    }
+  });
+  it("preserves migrations 001-007 byte-for-byte from the authorized BM-007 starting SHA", () => {
+    for (const name of protectedBm007Baseline) {
+      const blob = spawnSync("git", ["show", `9938624dd086fb06c6a151957802004554d211a2:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it.each(["LF", "CRLF"])("replays legitimate %s history from an autocrlf clean checkout and rejects real drift", (ending) => disposable(async (url) => {

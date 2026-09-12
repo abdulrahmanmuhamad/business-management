@@ -89,11 +89,12 @@ describe("BM-007 authenticated identity and tenant policy", () => {
   it("denies employee elevation and hidden sensitive backend fields", async () => {
     const employeeUserId = await identity("employee");
     const employeeMembershipId = await addTenantMembership(pool, {
-      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: employeeUserId, role: "employee"
+      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: employeeUserId, role: "employee",
+      idempotencyKey: randomUUID()
     });
     await assignLocation(pool, {
       tenantId: first.tenantId, actorUserId: first.ownerUserId, membershipId: employeeMembershipId,
-      locationId: first.locationA, role: "employee", activeFrom: "2020-01-01"
+      locationId: first.locationA, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID()
     });
     const employee = await resolvePolicyContext(pool, employeeUserId, { selectedTenantId: first.tenantId });
     expect(() => requirePermission(employee, {
@@ -101,22 +102,23 @@ describe("BM-007 authenticated identity and tenant policy", () => {
     })).toThrow("denied_by_default");
     await expect(changeMembership(pool, {
       tenantId: first.tenantId, actorUserId: employeeUserId, membershipId: employeeMembershipId,
-      role: "manager", status: "active"
+      role: "manager", status: "active", expectedVersion: 1, idempotencyKey: randomUUID()
     })).rejects.toThrow("denied_by_default");
   });
 
   it("keeps location roles and permissions independent for the same global identity", async () => {
     const userId = await identity("multi-location");
     const membershipId = await addTenantMembership(pool, {
-      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: userId, role: "manager"
+      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: userId, role: "manager",
+      idempotencyKey: randomUUID()
     });
     await assignLocation(pool, {
       tenantId: first.tenantId, actorUserId: first.ownerUserId, membershipId,
-      locationId: first.locationA, role: "manager", activeFrom: "2020-01-01"
+      locationId: first.locationA, role: "manager", activeFrom: "2020-01-01", idempotencyKey: randomUUID()
     });
     await assignLocation(pool, {
       tenantId: first.tenantId, actorUserId: first.ownerUserId, membershipId,
-      locationId: first.locationB, role: "employee", activeFrom: "2020-01-01"
+      locationId: first.locationB, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID()
     });
     const context = await resolvePolicyContext(pool, userId, { selectedTenantId: first.tenantId });
     expect(context.locations.map((row) => [row.locationId, row.role])).toEqual([
@@ -133,37 +135,43 @@ describe("BM-007 authenticated identity and tenant policy", () => {
   it("constrains manager delegation, self-grants, and unrelated locations", async () => {
     const managerUserId = await identity("manager");
     const managerMembershipId = await addTenantMembership(pool, {
-      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: managerUserId, role: "manager"
+      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: managerUserId, role: "manager",
+      idempotencyKey: randomUUID()
     });
     await assignLocation(pool, {
       tenantId: first.tenantId, actorUserId: first.ownerUserId, membershipId: managerMembershipId,
-      locationId: first.locationA, role: "manager", activeFrom: "2020-01-01"
+      locationId: first.locationA, role: "manager", activeFrom: "2020-01-01", idempotencyKey: randomUUID()
     });
     const employeeMembershipId = await addTenantMembership(pool, {
-      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: await identity("managed-employee"), role: "employee"
+      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: await identity("managed-employee"), role: "employee",
+      idempotencyKey: randomUUID()
     });
     await expect(delegatePermission(pool, {
       tenantId: first.tenantId, actorUserId: managerUserId, subjectMembershipId: managerMembershipId,
-      grant: { locationId: first.locationA, feature: "location_assignments", actions: ["view"], fields: ["*"], canDelegate: false }
+      grant: { locationId: first.locationA, feature: "location_assignments", actions: ["view"], fields: ["*"], canDelegate: false },
+      idempotencyKey: randomUUID()
     })).rejects.toThrow("exceeds");
     await expect(delegatePermission(pool, {
       tenantId: first.tenantId, actorUserId: managerUserId, subjectMembershipId: employeeMembershipId,
-      grant: { locationId: first.locationB, feature: "location_assignments", actions: ["view"], fields: ["*"], canDelegate: false }
+      grant: { locationId: first.locationB, feature: "location_assignments", actions: ["view"], fields: ["*"], canDelegate: false },
+      idempotencyKey: randomUUID()
     })).rejects.toThrow("exceeds");
     await expect(delegatePermission(pool, {
       tenantId: first.tenantId, actorUserId: managerUserId, subjectMembershipId: employeeMembershipId,
-      grant: { locationId: first.locationA, feature: "payroll", actions: ["view"], fields: ["*"], canDelegate: false }
+      grant: { locationId: first.locationA, feature: "payroll", actions: ["view"], fields: ["*"], canDelegate: false },
+      idempotencyKey: randomUUID()
     })).rejects.toThrow("exceeds");
   });
 
   it("technically prevents a partner from removing or demoting the protected owner", async () => {
     const partnerUserId = await identity("partner");
     await addTenantMembership(pool, {
-      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: partnerUserId, role: "partner"
+      tenantId: first.tenantId, actorUserId: first.ownerUserId, subjectUserId: partnerUserId, role: "partner",
+      idempotencyKey: randomUUID()
     });
     await expect(changeMembership(pool, {
       tenantId: first.tenantId, actorUserId: partnerUserId, membershipId: first.ownerMembershipId,
-      role: "employee", status: "revoked"
+      role: "employee", status: "revoked", expectedVersion: 1, idempotencyKey: randomUUID()
     })).rejects.toThrow("protected primary owner");
     await expect(withPolicyTransaction(pool, { actorId: partnerUserId, tenantId: first.tenantId }, (client) =>
       client.query("DELETE FROM bm.tenant_memberships WHERE id = $1", [first.ownerMembershipId])
@@ -197,10 +205,11 @@ describe("BM-007 support grants and account invalidation", () => {
       tenantId: fixture.tenantId, administratorUserId: adminUserId, mode,
       locations: [fixture.locationA], features: ["about"],
       actions: mode === "READ_ONLY" ? ["view"] : ["view", "edit"], fields: ["name"],
-      startsAt: start, endsAt: end
+      startsAt: start, endsAt: end, idempotencyKey: randomUUID()
     });
     await approveSupportGrant(pool, {
-      tenantId: fixture.tenantId, grantId, ownerUserId: fixture.ownerUserId, authMethod: "passkey"
+      tenantId: fixture.tenantId, grantId, ownerUserId: fixture.ownerUserId, authMethod: "passkey",
+      expectedVersion: 1, idempotencyKey: randomUUID()
     });
     return grantId;
   }
@@ -239,7 +248,10 @@ describe("BM-007 support grants and account invalidation", () => {
     await expect(resolvePolicyContext(pool, adminUserId, { selectedTenantId: fixture.tenantId, supportGrantId: expiredId }))
       .rejects.toThrow("not active");
     const activeId = await grant("READ_ONLY", new Date(Date.now() - 60_000), new Date(Date.now() + 600_000));
-    await revokeSupportGrant(pool, { tenantId: fixture.tenantId, grantId: activeId, ownerUserId: fixture.ownerUserId });
+    await revokeSupportGrant(pool, {
+      tenantId: fixture.tenantId, grantId: activeId, ownerUserId: fixture.ownerUserId,
+      expectedVersion: 2, idempotencyKey: randomUUID()
+    });
     await expect(resolvePolicyContext(pool, adminUserId, { selectedTenantId: fixture.tenantId, supportGrantId: activeId }))
       .rejects.toThrow("not active");
   });
@@ -250,10 +262,12 @@ describe("BM-007 support grants and account invalidation", () => {
     const grantId = await requestSupportGrant(pool, {
       tenantId: selfTenant.tenantId, administratorUserId: selfTenant.ownerUserId, mode: "READ_ONLY",
       locations: [], features: ["about"], actions: ["view"], fields: ["name"],
-      startsAt: new Date(Date.now() - 1000), endsAt: new Date(Date.now() + 60_000)
+      startsAt: new Date(Date.now() - 1000), endsAt: new Date(Date.now() + 60_000),
+      idempotencyKey: randomUUID()
     });
     await expect(approveSupportGrant(pool, {
-      tenantId: selfTenant.tenantId, grantId, ownerUserId: selfTenant.ownerUserId, authMethod: "passkey"
+      tenantId: selfTenant.tenantId, grantId, ownerUserId: selfTenant.ownerUserId, authMethod: "passkey",
+      expectedVersion: 1, idempotencyKey: randomUUID()
     })).rejects.toThrow("own grant");
   });
 

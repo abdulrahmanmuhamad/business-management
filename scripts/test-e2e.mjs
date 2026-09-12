@@ -26,6 +26,23 @@ try {
   }).catch((error) => {
     if (error?.code !== "23505") throw error;
   });
+  await provisionIdentity(pool, {
+    id: "00000000-0000-4000-8000-000000000778",
+    email: "e2e-user-b@example.invalid",
+    name: "Synthetic browser user B",
+    emailVerified: true
+  }).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
+  await pool.query(
+    `DELETE FROM bm_auth.sessions WHERE user_id IN ($1, $2)`,
+    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778"]
+  );
+  await pool.query(
+    `DELETE FROM bm_auth.passkeys WHERE user_id IN ($1, $2)`,
+    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778"]
+  );
+  await pool.query("DELETE FROM bm_auth.rate_limits");
 } finally { await pool.end(); }
 
 const environment = {

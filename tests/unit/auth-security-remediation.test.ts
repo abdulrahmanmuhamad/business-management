@@ -1,0 +1,100 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import { idempotencyKey, requireSameOrigin, strictObjectBody, uuidString } from "../../apps/web/lib/api-security";
+import { resolveAuthEnvironment } from "../../apps/web/lib/auth-environment";
+
+describe("BM-007 authentication security remediation", () => {
+  it("pins server-side user verification for registration and authentication", () => {
+    const patch = readFileSync("patches/@better-auth__passkey@1.7.4.patch", "utf8");
+    const installed = readFileSync("apps/web/node_modules/@better-auth/passkey/dist/index.mjs", "utf8");
+    expect(patch.match(/\+\s*requireUserVerification: true/gu)).toHaveLength(2);
+    expect(installed.match(/requireUserVerification: true/gu)).toHaveLength(2);
+    expect(installed).not.toMatch(/requireUserVerification: false/u);
+  });
+
+  it("fails closed for missing deployed auth values and rejects low-entropy secrets", () => {
+    const secure = {
+      BM_ENV: "production",
+      BETTER_AUTH_SECRET: "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM",
+      BETTER_AUTH_URL: "https://auth.example.invalid",
+      AUTH_RP_ID: "auth.example.invalid",
+      AUTH_RP_ORIGIN: "https://auth.example.invalid",
+      AUTH_MAIL_MODE: "external"
+    } as NodeJS.ProcessEnv;
+    expect(resolveAuthEnvironment(secure)).toMatchObject({ deployed: true, rpID: "auth.example.invalid" });
+    expect(() => resolveAuthEnvironment({ ...secure, BETTER_AUTH_URL: undefined })).toThrow("BETTER_AUTH_URL");
+    expect(() => resolveAuthEnvironment({ ...secure, AUTH_RP_ID: undefined })).toThrow("AUTH_RP_ID");
+    expect(() => resolveAuthEnvironment({ ...secure,
+      BETTER_AUTH_SECRET: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    })).toThrow("high-entropy");
+    expect(() => resolveAuthEnvironment({ ...secure, AUTH_TEST_CAPTURE_TOKEN: "forbidden-test-token" }))
+      .toThrow("must not contain");
+  });
+
+  it("fails during authentication module load when deployed origins are absent", async () => {
+    const names = [
+      "BM_ENV", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "AUTH_RP_ID", "AUTH_RP_ORIGIN",
+      "AUTH_MAIL_MODE", "AUTH_TEST_CAPTURE_TOKEN", "DATABASE_URL"
+    ] as const;
+    const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    try {
+      process.env.BM_ENV = "production";
+      process.env.BETTER_AUTH_SECRET = "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM";
+      process.env.AUTH_MAIL_MODE = "external";
+      process.env.DATABASE_URL = "postgresql://unused:unused@example.invalid/unused";
+      delete process.env.BETTER_AUTH_URL;
+      delete process.env.AUTH_RP_ID;
+      delete process.env.AUTH_RP_ORIGIN;
+      delete process.env.AUTH_TEST_CAPTURE_TOKEN;
+      vi.resetModules();
+      await expect(import("../../apps/web/lib/auth?missing-deployed-origin")).rejects.toThrow("BETTER_AUTH_URL");
+    } finally {
+      for (const name of names) {
+        const value = previous[name];
+        if (value === undefined) Reflect.deleteProperty(process.env, name);
+        else process.env[name] = value;
+      }
+      vi.resetModules();
+    }
+  });
+
+  it("allows localhost defaults only for an explicit local mode", () => {
+    const local = {
+      BM_ENV: "test", BETTER_AUTH_SECRET: "bm-local-synthetic-secret-change-me-0000000000000000",
+      AUTH_MAIL_MODE: "capture"
+    } as NodeJS.ProcessEnv;
+    expect(resolveAuthEnvironment(local)).toMatchObject({ baseURL: "http://localhost:3000", rpID: "localhost" });
+    expect(() => resolveAuthEnvironment({ ...local, BM_ENV: undefined })).toThrow("BM_ENV");
+  });
+
+  it("rejects unknown command properties and malformed idempotency headers", () => {
+    expect(strictObjectBody({ userId: "value", role: "employee" }, ["userId", "role"]))
+      .toEqual({ userId: "value", role: "employee" });
+    expect(strictObjectBody({ userId: "value", role: "employee", admin: true }, ["userId", "role"]))
+      .toBeNull();
+    expect(idempotencyKey(new Request("https://example.invalid", {
+      headers: { "Idempotency-Key": "command-123" }
+    }))).toBe("command-123");
+    expect(idempotencyKey(new Request("https://example.invalid", {
+      headers: { "Idempotency-Key": "short" }
+    }))).toBeNull();
+    expect(uuidString("00000000-0000-4000-8000-000000000001")).not.toBeNull();
+    expect(uuidString("00000000000040008000000000000001")).toBeNull();
+  });
+
+  it("requires the configured same origin for mutation requests", () => {
+    const previous = process.env.BETTER_AUTH_URL;
+    process.env.BETTER_AUTH_URL = "https://app.example.invalid";
+    try {
+      expect(requireSameOrigin(new Request("https://app.example.invalid/api", {
+        headers: { origin: "https://app.example.invalid", "sec-fetch-site": "same-origin" }
+      }))).toBe(true);
+      expect(requireSameOrigin(new Request("https://app.example.invalid/api", {
+        headers: { origin: "https://evil.example.invalid", "sec-fetch-site": "cross-site" }
+      }))).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = previous;
+    }
+  });
+});

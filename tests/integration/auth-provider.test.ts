@@ -13,6 +13,7 @@ const origin = "http://127.0.0.1:3000";
 let handler: (request: Request) => Promise<Response>;
 let capturedOtp: (email: string) => { readonly otp: string } | undefined;
 let closeAuthPool: () => Promise<void>;
+let createBusinessAuth: () => { readonly handler: (request: Request) => Promise<Response> };
 const clientIps = new Map<string, string>();
 let nextClientIp = 10;
 
@@ -26,6 +27,7 @@ beforeAll(async () => {
   const authModule = await import("../../apps/web/lib/auth");
   const otpModule = await import("../../apps/web/lib/otp-transport");
   handler = authModule.auth.handler;
+  createBusinessAuth = authModule.createBusinessAuth;
   capturedOtp = otpModule.readCapturedOtp;
   closeAuthPool = () => authModule.authPool().end();
 }, 60_000);
@@ -38,7 +40,7 @@ async function user(label: string) {
   return { id, email };
 }
 
-function request(path: string, body?: unknown, cookie?: string): Promise<Response> {
+function requestThrough(selectedHandler: typeof handler, path: string, body?: unknown, cookie?: string): Promise<Response> {
   const email = body !== undefined && typeof body === "object" && body !== null && "email" in body && typeof body.email === "string"
     ? body.email : path;
   let clientIp = clientIps.get(email);
@@ -46,7 +48,7 @@ function request(path: string, body?: unknown, cookie?: string): Promise<Respons
     clientIp = `192.0.2.${nextClientIp++}`;
     clientIps.set(email, clientIp);
   }
-  return handler(new Request(`${origin}/api/auth${path}`, {
+  return selectedHandler(new Request(`${origin}/api/auth${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: {
       origin,
@@ -56,6 +58,10 @@ function request(path: string, body?: unknown, cookie?: string): Promise<Respons
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   }));
+}
+
+function request(path: string, body?: unknown, cookie?: string): Promise<Response> {
+  return requestThrough(handler, path, body, cookie);
 }
 
 async function send(email: string): Promise<string> {
@@ -85,6 +91,15 @@ describe("BM-007 Better Auth email OTP and session security", () => {
     expect(stored.rows.every((row) => !row.value.includes(otp))).toBe(true);
   });
 
+  it("atomically consumes one OTP under concurrent verification", async () => {
+    const account = await user("otp-concurrent");
+    const otp = await send(account.email);
+    const responses = await Promise.all([signIn(account.email, otp), signIn(account.email, otp)]);
+    const statuses = responses.map((response) => response.status);
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+    expect(statuses.filter((status) => status >= 400)).toHaveLength(1);
+  });
+
   it("rejects expired codes and locks a code after incorrect attempts", async () => {
     const expired = await user("otp-expired");
     const expiredOtp = await send(expired.email);
@@ -99,7 +114,9 @@ describe("BM-007 Better Auth email OTP and session security", () => {
     for (const wrong of ["000000", "000001", "000002"]) {
       expect((await signIn(attempts.email, wrong === correct ? "999999" : wrong)).status).toBeGreaterThanOrEqual(400);
     }
-    expect((await signIn(attempts.email, correct)).status).toBeGreaterThanOrEqual(400);
+    expect((await requestThrough(createBusinessAuth().handler, "/sign-in/email-otp", {
+      email: attempts.email, otp: correct
+    })).status).toBeGreaterThanOrEqual(400);
   });
 
   it("rate-limits repeated OTP sends without logging the OTP", async () => {
@@ -117,6 +134,83 @@ describe("BM-007 Better Auth email OTP and session security", () => {
     log.mockRestore(); error.mockRestore();
   });
 
+  it("shares OTP rate limits across instances and process replacements", async () => {
+    const account = await user("distributed-rate");
+    const second = createBusinessAuth().handler;
+    const replacement = createBusinessAuth().handler;
+    const body = { email: account.email, type: "sign-in" };
+    const statuses = [
+      (await requestThrough(handler, "/email-otp/send-verification-otp", body)).status,
+      (await requestThrough(second, "/email-otp/send-verification-otp", body)).status,
+      (await requestThrough(replacement, "/email-otp/send-verification-otp", body)).status,
+      (await requestThrough(replacement, "/email-otp/send-verification-otp", body)).status
+    ];
+    expect(statuses).toEqual([200, 200, 200, 429]);
+    expect((await pool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM bm_auth.rate_limits WHERE count >= 3"
+    )).rows[0]?.count).toBeGreaterThan(0);
+    await pool.query(
+      "UPDATE bm_auth.rate_limits SET last_request = $1 WHERE count >= 3",
+      [Date.now() - 61_000]
+    );
+    expect((await requestThrough(createBusinessAuth().handler,
+      "/email-otp/send-verification-otp", body)).status).toBe(200);
+  });
+
+  it("enforces the absolute session boundary and permits recovery login", async () => {
+    const account = await user("absolute-session");
+    const loggedIn = await signIn(account.email, await send(account.email));
+    const cookie = loggedIn.headers.get("set-cookie")?.split(";", 1)[0];
+    expect(cookie).toBeDefined();
+    const session = await pool.query<{ id: string; authenticated_at: Date; expires_at: Date }>(
+      "SELECT id, authenticated_at, expires_at FROM bm_auth.sessions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 1",
+      [account.id]
+    );
+    const row = session.rows[0];
+    expect(row).toBeDefined();
+    if (row === undefined || cookie === undefined) throw new Error("Session fixture was not created.");
+    expect(row.expires_at.getTime() - row.authenticated_at.getTime()).toBeLessThanOrEqual(12 * 60 * 60 * 1000);
+    await pool.query("UPDATE bm_auth.sessions SET expires_at = authenticated_at + interval '24 hours' WHERE id = $1", [row.id]);
+    const capped = await pool.query<{ capped: boolean }>(
+      "SELECT expires_at = authenticated_at + interval '12 hours' AS capped FROM bm_auth.sessions WHERE id = $1",
+      [row.id]
+    );
+    expect(capped.rows[0]?.capped).toBe(true);
+    await expect(pool.query(
+      "UPDATE bm_auth.sessions SET authenticated_at = authenticated_at + interval '1 second' WHERE id = $1", [row.id]
+    )).rejects.toThrow("immutable");
+    await pool.query("UPDATE bm_auth.sessions SET expires_at = transaction_timestamp() + interval '30 seconds' WHERE id = $1", [row.id]);
+    expect(await (await request("/get-session", undefined, cookie)).json()).not.toBeNull();
+    await pool.query("UPDATE bm_auth.sessions SET expires_at = transaction_timestamp() WHERE id = $1", [row.id]);
+    expect(await (await request("/get-session", undefined, cookie)).json()).toBeNull();
+    const recovered = await signIn(account.email, await send(account.email));
+    expect(recovered.status, await recovered.clone().text()).toBe(200);
+  });
+
+  it("projects passkey listings to display metadata only", async () => {
+    const account = await user("passkey-list");
+    const loggedIn = await signIn(account.email, await send(account.email));
+    const cookie = loggedIn.headers.get("set-cookie")?.split(";", 1)[0];
+    expect(cookie).toBeDefined();
+    const passkeyId = randomUUID();
+    await pool.query(
+      `INSERT INTO bm_auth.passkeys
+       (id, user_id, name, public_key, credential_id, device_type, backed_up, transports, aaguid)
+       VALUES ($1, $2, 'Security key', 'sensitive-public-key', $3, 'singleDevice', false, 'internal', $4)`,
+      [passkeyId, account.id, `credential-${randomUUID()}`, randomUUID()]
+    );
+    const route = await import("../../apps/web/app/api/auth/[...all]/route");
+    const response = await route.GET(new Request(`${origin}/api/auth/passkey/list-user-passkeys`, {
+      headers: { origin, cookie: cookie ?? "", "x-forwarded-for": "192.0.2.240" }
+    }));
+    expect(response.status, await response.clone().text()).toBe(200);
+    const payload = await response.json() as Record<string, unknown>[];
+    expect(payload).toHaveLength(1);
+    expect(Object.keys(payload[0] ?? {}).sort()).toEqual(["createdAt", "id", "name"]);
+    expect(payload[0]).toMatchObject({ id: passkeyId, name: "Security key" });
+    expect(JSON.stringify(payload)).not.toMatch(/publicKey|credentialID|userId|counter|backedUp|aaguid|transports/u);
+  });
+
   it("revokes on logout and disabled-account invalidation", async () => {
     const logoutAccount = await user("logout");
     const loggedIn = await signIn(logoutAccount.email, await send(logoutAccount.email));
@@ -132,5 +226,12 @@ describe("BM-007 Better Auth email OTP and session security", () => {
     expect(disabledCookie).toBeDefined();
     await setIdentityStatus(pool, disabled.id, disabled.id, "disabled");
     expect(await (await request("/get-session", undefined, disabledCookie)).json()).toBeNull();
+
+    const suspended = await user("suspended");
+    const suspendedLogin = await signIn(suspended.email, await send(suspended.email));
+    const suspendedCookie = suspendedLogin.headers.get("set-cookie")?.split(";", 1)[0];
+    expect(suspendedCookie).toBeDefined();
+    await setIdentityStatus(pool, suspended.id, suspended.id, "suspended");
+    expect(await (await request("/get-session", undefined, suspendedCookie)).json()).toBeNull();
   });
 });

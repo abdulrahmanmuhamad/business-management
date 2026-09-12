@@ -1,0 +1,13 @@
+diff --git a/dist/api/routes/session.mjs b/dist/api/routes/session.mjs
+index 3a79fb8..8e035d5 100644
+--- a/dist/api/routes/session.mjs
++++ b/dist/api/routes/session.mjs
+@@ -152,7 +152,7 @@ const getSession = () => createAuthEndpoint("/get-session", {
+ 		}
+ 		const session = await ctx.context.internalAdapter.findSession(sessionCookieToken);
+ 		ctx.context.session = session;
+-		if (!session || session.session.expiresAt < /* @__PURE__ */ new Date()) {
++		if (!session || session.session.expiresAt <= /* @__PURE__ */ new Date()) {
+ 			deleteSessionCookie(ctx);
+ 			if (session) {
+ 				/**

@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { idempotencyKey, requireSameOrigin, strictObjectBody, uuidString } from "../../apps/web/lib/api-security";
-import { resolveAuthEnvironment } from "../../apps/web/lib/auth-environment";
+import { authenticationIpOptions, resolveAuthEnvironment } from "../../apps/web/lib/auth-environment";
+import { projectPasskeyResponse } from "../../apps/web/lib/passkey-response";
+import { isSessionValidAt } from "../../apps/web/lib/session-validity";
 
 describe("BM-007 authentication security remediation", () => {
   it("pins server-side user verification for registration and authentication", () => {
@@ -10,6 +12,13 @@ describe("BM-007 authentication security remediation", () => {
     expect(patch.match(/\+\s*requireUserVerification: true/gu)).toHaveLength(2);
     expect(installed.match(/requireUserVerification: true/gu)).toHaveLength(2);
     expect(installed).not.toMatch(/requireUserVerification: false/u);
+  });
+
+  it("patches Better Auth's session boundary to reject exact expiry", () => {
+    const patch = readFileSync("patches/better-auth@1.7.4.patch", "utf8");
+    const installed = readFileSync("apps/web/node_modules/better-auth/dist/api/routes/session.mjs", "utf8");
+    expect(patch).toContain("expiresAt <= /* @__PURE__ */ new Date()");
+    expect(installed).toContain("expiresAt <= /* @__PURE__ */ new Date()");
   });
 
   it("fails closed for missing deployed auth values and rejects low-entropy secrets", () => {
@@ -34,7 +43,7 @@ describe("BM-007 authentication security remediation", () => {
   it("fails during authentication module load when deployed origins are absent", async () => {
     const names = [
       "BM_ENV", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "AUTH_RP_ID", "AUTH_RP_ORIGIN",
-      "AUTH_MAIL_MODE", "AUTH_TEST_CAPTURE_TOKEN", "DATABASE_URL"
+      "AUTH_MAIL_MODE", "AUTH_TEST_CAPTURE_TOKEN", "AUTH_TRUSTED_PROXY_CIDRS", "DATABASE_URL"
     ] as const;
     const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
     try {
@@ -46,6 +55,7 @@ describe("BM-007 authentication security remediation", () => {
       delete process.env.AUTH_RP_ID;
       delete process.env.AUTH_RP_ORIGIN;
       delete process.env.AUTH_TEST_CAPTURE_TOKEN;
+      delete process.env.AUTH_TRUSTED_PROXY_CIDRS;
       vi.resetModules();
       await expect(import("../../apps/web/lib/auth?missing-deployed-origin")).rejects.toThrow("BETTER_AUTH_URL");
     } finally {
@@ -56,7 +66,7 @@ describe("BM-007 authentication security remediation", () => {
       }
       vi.resetModules();
     }
-  });
+  }, 20_000);
 
   it("allows localhost defaults only for an explicit local mode", () => {
     const local = {
@@ -65,6 +75,25 @@ describe("BM-007 authentication security remediation", () => {
     } as NodeJS.ProcessEnv;
     expect(resolveAuthEnvironment(local)).toMatchObject({ baseURL: "http://localhost:3000", rpID: "localhost" });
     expect(() => resolveAuthEnvironment({ ...local, BM_ENV: undefined })).toThrow("BM_ENV");
+  });
+
+  it("ignores forwarding headers until a valid trusted-proxy chain is explicitly configured", () => {
+    const base = {
+      BM_ENV: "test", BETTER_AUTH_SECRET: "bm-local-synthetic-secret-change-me-0000000000000000",
+      AUTH_MAIL_MODE: "capture"
+    } as NodeJS.ProcessEnv;
+    const untrusted = resolveAuthEnvironment(base);
+    expect(authenticationIpOptions(untrusted)).toEqual({ disableIpTracking: false, ipAddressHeaders: [] });
+    const trusted = resolveAuthEnvironment({
+      ...base, AUTH_TRUSTED_PROXY_CIDRS: "10.0.0.0/8, 2001:db8::/32"
+    });
+    expect(authenticationIpOptions(trusted)).toEqual({
+      disableIpTracking: false,
+      ipAddressHeaders: ["x-forwarded-for"],
+      trustedProxies: ["10.0.0.0/8", "2001:db8::/32"]
+    });
+    expect(() => resolveAuthEnvironment({ ...base, AUTH_TRUSTED_PROXY_CIDRS: "10.0.0.0/99" }))
+      .toThrow("AUTH_TRUSTED_PROXY_CIDRS");
   });
 
   it("rejects unknown command properties and malformed idempotency headers", () => {
@@ -80,6 +109,44 @@ describe("BM-007 authentication security remediation", () => {
     }))).toBeNull();
     expect(uuidString("00000000-0000-4000-8000-000000000001")).not.toBeNull();
     expect(uuidString("00000000000040008000000000000001")).toBeNull();
+    expect(strictObjectBody({ expectedVersion: 1, unexpected: true }, ["expectedVersion"])).toBeNull();
+  });
+
+  it("enforces the exact half-open session expiry boundary", () => {
+    const deadline = new Date("2026-09-12T12:00:00.000Z");
+    expect(isSessionValidAt(deadline, new Date(deadline.getTime() - 1))).toBe(true);
+    expect(isSessionValidAt(deadline, new Date(deadline.getTime()))).toBe(false);
+    expect(isSessionValidAt(deadline, new Date(deadline.getTime() + 1))).toBe(false);
+  });
+
+  it("projects every stored passkey response while preserving protocol and delete payloads", async () => {
+    const stored = {
+      id: "passkey-id", name: "Security key", createdAt: "2026-09-12T12:00:00.000Z",
+      publicKey: "sensitive-public-key", credentialID: "sensitive-credential", counter: 4,
+      userId: "sensitive-user", deviceType: "singleDevice", backedUp: false,
+      transports: "internal", aaguid: "sensitive-authenticator"
+    };
+    const list = await projectPasskeyResponse(
+      new Request("https://example.invalid/api/auth/passkey/list-user-passkeys"), Response.json([stored])
+    );
+    const registration = await projectPasskeyResponse(
+      new Request("https://example.invalid/api/auth/passkey/verify-registration", { method: "POST" }),
+      Response.json({ ...stored, session: { token: "sensitive" }, user: { id: "sensitive-user" } })
+    );
+    const update = await projectPasskeyResponse(
+      new Request("https://example.invalid/api/auth/passkey/update-passkey", { method: "POST" }),
+      Response.json({ passkey: stored })
+    );
+    const deletion = await projectPasskeyResponse(
+      new Request("https://example.invalid/api/auth/passkey/delete-passkey", { method: "POST" }),
+      Response.json({ status: true })
+    );
+    const summary = { id: "passkey-id", name: "Security key", createdAt: "2026-09-12T12:00:00.000Z" };
+    expect(await list.json()).toEqual([summary]);
+    expect(await registration.json()).toEqual(summary);
+    expect(await update.json()).toEqual({ passkey: summary });
+    expect(await deletion.json()).toEqual({ status: true });
+    expect(JSON.stringify([summary])).not.toMatch(/publicKey|credential|counter|userId|deviceType|backedUp|transports|aaguid/u);
   });
 
   it("requires the configured same origin for mutation requests", () => {

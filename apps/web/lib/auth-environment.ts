@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 const deployedModes = new Set(["staging", "production"]);
 const localModes = new Set(["development", "test", "ci"]);
 
@@ -32,6 +34,41 @@ export interface AuthRuntimeEnvironment {
   readonly rpOrigin: string;
   readonly secret: string;
   readonly mailMode: "capture" | "external";
+  readonly trustedProxyCidrs: readonly string[];
+}
+
+function trustedProxyCidrs(value: string | undefined): readonly string[] {
+  if (value === undefined || value.trim() === "") return [];
+  const entries = value.split(",").map((entry) => entry.trim());
+  for (const entry of entries) {
+    const slash = entry.lastIndexOf("/");
+    const address = slash === -1 ? entry : entry.slice(0, slash);
+    const family = isIP(address);
+    const prefix = slash === -1 ? (family === 4 ? 32 : 128) : Number(entry.slice(slash + 1));
+    if (family === 0 || !Number.isInteger(prefix) || prefix < 0 ||
+        prefix > (family === 4 ? 32 : 128) ||
+        (slash !== -1 && !/^\d+$/u.test(entry.slice(slash + 1)))) {
+      throw new Error("AUTH_TRUSTED_PROXY_CIDRS must contain only valid IP addresses or CIDR ranges.");
+    }
+  }
+  return [...new Set(entries)];
+}
+
+export function authenticationIpOptions(environment: AuthRuntimeEnvironment): {
+  readonly disableIpTracking: false;
+  readonly ipAddressHeaders: string[];
+  readonly trustedProxies?: string[];
+} {
+  if (environment.trustedProxyCidrs.length === 0) {
+    // Do not let a client nominate its own address through a forwarding
+    // header. Better Auth consequently uses a shared path-level fallback.
+    return { disableIpTracking: false, ipAddressHeaders: [] };
+  }
+  return {
+    disableIpTracking: false,
+    ipAddressHeaders: ["x-forwarded-for"],
+    trustedProxies: [...environment.trustedProxyCidrs]
+  };
 }
 
 export function resolveAuthEnvironment(env: NodeJS.ProcessEnv): AuthRuntimeEnvironment {
@@ -62,6 +99,7 @@ export function resolveAuthEnvironment(env: NodeJS.ProcessEnv): AuthRuntimeEnvir
   }
   return {
     mode: mode as AuthRuntimeEnvironment["mode"], deployed, baseURL: base.origin,
-    rpID, rpOrigin: rpOrigin.origin, secret, mailMode: env.AUTH_MAIL_MODE
+    rpID, rpOrigin: rpOrigin.origin, secret, mailMode: env.AUTH_MAIL_MODE,
+    trustedProxyCidrs: trustedProxyCidrs(env.AUTH_TRUSTED_PROXY_CIDRS)
   };
 }

@@ -12,3 +12,4 @@ minimumReleaseAgeExclude:
 
 patchedDependencies:
   '@better-auth/passkey@1.7.4': patches/@better-auth__passkey@1.7.4.patch
+  better-auth@1.7.4: patches/better-auth@1.7.4.patch

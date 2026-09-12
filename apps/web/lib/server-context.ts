@@ -1,6 +1,7 @@
 import { createDatabasePool, resolvePolicyContext, type AuthenticatedPolicyContext } from "@bm/database";
 import { headers } from "next/headers";
 import { auth } from "./auth";
+import { isSessionValidAt } from "./session-validity";
 
 const globalPolicy = globalThis as typeof globalThis & {
   bmPolicyPool?: ReturnType<typeof createDatabasePool>;
@@ -18,7 +19,7 @@ export async function authenticatedContext(): Promise<{
   readonly policy: AuthenticatedPolicyContext;
 } | null> {
   const session = await auth.api.getSession({ headers: await headers() });
-  if (session === null) return null;
+  if (session === null || !isSessionValidAt(new Date(session.session.expiresAt), new Date())) return null;
   try {
     const selectedTenantId = typeof session.session.selectedTenantId === "string"
       ? session.session.selectedTenantId : undefined;

@@ -1,9 +1,14 @@
 import { passkey } from "@better-auth/passkey";
-import { createAuthDatabasePool, type DatabasePool } from "@bm/database";
+import {
+  consumeOtpPrincipalRateLimit,
+  createAuthDatabasePool,
+  type DatabasePool,
+  type OtpPrincipalOperation
+} from "@bm/database";
 import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins";
 import { sendAuthenticationOtp } from "./otp-transport";
-import { resolveAuthEnvironment } from "./auth-environment";
+import { authenticationIpOptions, resolveAuthEnvironment } from "./auth-environment";
 
 const globalAuth = globalThis as typeof globalThis & {
   bmAuthPool?: ReturnType<typeof createAuthDatabasePool>;
@@ -17,6 +22,27 @@ export function authPool() {
 }
 
 const environment = resolveAuthEnvironment(process.env);
+
+const otpPrincipalRules = new Map<string, {
+  readonly operation: OtpPrincipalOperation;
+  readonly windowSeconds: number;
+  readonly max: number;
+}>([
+  ["/email-otp/send-verification-otp", { operation: "send", windowSeconds: 60, max: 3 }],
+  ["/sign-in/email-otp", { operation: "verify", windowSeconds: 300, max: 3 }],
+  ["/email-otp/check-verification-otp", { operation: "verify", windowSeconds: 300, max: 3 }],
+  ["/email-otp/verify-email", { operation: "verify", windowSeconds: 300, max: 3 }],
+  ["/forget-password/email-otp", { operation: "verify", windowSeconds: 300, max: 3 }],
+  ["/email-otp/reset-password", { operation: "verify", windowSeconds: 300, max: 3 }]
+]);
+
+function authenticationPath(url: string): string | undefined {
+  const pathname = new URL(url).pathname;
+  for (const path of otpPrincipalRules.keys()) {
+    if (pathname === path || pathname.endsWith(`/api/auth${path}`)) return path;
+  }
+  return undefined;
+}
 
 export function createBusinessAuth(database: DatabasePool = authPool()) {
   return betterAuth({
@@ -103,7 +129,8 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
   advanced: {
     cookiePrefix: "bm",
     useSecureCookies: environment.deployed,
-    database: { generateId: "uuid" }
+    database: { generateId: "uuid" },
+    ipAddress: authenticationIpOptions(environment)
   },
   rateLimit: {
     enabled: true,
@@ -111,7 +138,14 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
     max: 100,
     storage: "database",
     modelName: "rate_limits",
-    fields: { key: "key", count: "count", lastRequest: "last_request" }
+    fields: { key: "key", count: "count", lastRequest: "last_request" },
+    ...(environment.trustedProxyCidrs.length === 0 ? {
+      // The application principal limiter below owns these paths when no
+      // trusted proxy chain is configured. Retain a generous shared path-level
+      // abuse ceiling without turning the three-attempt principal quota into
+      // one global bucket for every user.
+      customRules: Object.fromEntries([...otpPrincipalRules.keys()].map((path) => [path, { window: 60, max: 100 }]))
+    } : {})
   },
   plugins: [
     emailOTP({
@@ -160,3 +194,40 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
 }
 
 export const auth = createBusinessAuth();
+
+export function createBusinessAuthRequestHandler(
+  businessAuth: ReturnType<typeof createBusinessAuth>,
+  database: DatabasePool,
+  secret = environment.secret
+): (request: Request) => Promise<Response> {
+  return async (request) => {
+    if (request.method === "POST") {
+      const path = authenticationPath(request.url);
+      const rule = path === undefined ? undefined : otpPrincipalRules.get(path);
+      if (rule !== undefined) {
+        const body: unknown = await request.clone().json().catch(() => null);
+        const email = body !== null && typeof body === "object" && "email" in body &&
+          typeof body.email === "string" ? body.email : undefined;
+        if (email !== undefined) {
+          try {
+            const result = await consumeOtpPrincipalRateLimit(database, { email, secret, ...rule });
+            if (!result.allowed) {
+              return Response.json({ message: "Too many requests. Please try again later." }, {
+                status: 429,
+                headers: {
+                  "Retry-After": String(result.retryAfterSeconds),
+                  "X-Retry-After": String(result.retryAfterSeconds)
+                }
+              });
+            }
+          } catch {
+            return Response.json({ message: "Authentication is temporarily unavailable." }, { status: 503 });
+          }
+        }
+      }
+    }
+    return businessAuth.handler(request);
+  };
+}
+
+export const businessAuthHandler = createBusinessAuthRequestHandler(auth, authPool());

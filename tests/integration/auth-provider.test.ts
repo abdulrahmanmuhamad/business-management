@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createDatabasePool, provisionIdentity, setIdentityStatus } from "@bm/database";
+import { createAuthDatabasePool, createDatabasePool, provisionIdentity, setIdentityStatus } from "@bm/database";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -13,7 +13,8 @@ const origin = "http://127.0.0.1:3000";
 let handler: (request: Request) => Promise<Response>;
 let capturedOtp: (email: string) => { readonly otp: string } | undefined;
 let closeAuthPool: () => Promise<void>;
-let createBusinessAuth: () => { readonly handler: (request: Request) => Promise<Response> };
+let createProcessHandler: () => (request: Request) => Promise<Response>;
+const processPools: ReturnType<typeof createAuthDatabasePool>[] = [];
 const clientIps = new Map<string, string>();
 let nextClientIp = 10;
 
@@ -26,13 +27,21 @@ beforeAll(async () => {
   process.env.AUTH_MAIL_MODE = "capture";
   const authModule = await import("../../apps/web/lib/auth");
   const otpModule = await import("../../apps/web/lib/otp-transport");
-  handler = authModule.auth.handler;
-  createBusinessAuth = authModule.createBusinessAuth;
+  handler = authModule.businessAuthHandler;
+  createProcessHandler = () => {
+    const database = createAuthDatabasePool(databaseUrl);
+    processPools.push(database);
+    return authModule.createBusinessAuthRequestHandler(authModule.createBusinessAuth(database), database);
+  };
   capturedOtp = otpModule.readCapturedOtp;
   closeAuthPool = () => authModule.authPool().end();
 }, 60_000);
 
-afterAll(async () => { if (closeAuthPool !== undefined) await closeAuthPool(); await pool.end(); });
+afterAll(async () => {
+  if (closeAuthPool !== undefined) await closeAuthPool();
+  await Promise.all(processPools.map((database) => database.end()));
+  await pool.end();
+});
 
 async function user(label: string) {
   const email = `${label}-${randomUUID()}@example.invalid`;
@@ -40,13 +49,15 @@ async function user(label: string) {
   return { id, email };
 }
 
-function requestThrough(selectedHandler: typeof handler, path: string, body?: unknown, cookie?: string): Promise<Response> {
+function requestThrough(
+  selectedHandler: typeof handler, path: string, body?: unknown, cookie?: string, requestedIp?: string
+): Promise<Response> {
   const email = body !== undefined && typeof body === "object" && body !== null && "email" in body && typeof body.email === "string"
     ? body.email : path;
-  let clientIp = clientIps.get(email);
+  let clientIp = requestedIp ?? clientIps.get(email);
   if (clientIp === undefined) {
     clientIp = `192.0.2.${nextClientIp++}`;
-    clientIps.set(email, clientIp);
+    if (requestedIp === undefined) clientIps.set(email, clientIp);
   }
   return selectedHandler(new Request(`${origin}/api/auth${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -111,12 +122,22 @@ describe("BM-007 Better Auth email OTP and session security", () => {
 
     const attempts = await user("otp-attempts");
     const correct = await send(attempts.email);
-    for (const wrong of ["000000", "000001", "000002"]) {
-      expect((await signIn(attempts.email, wrong === correct ? "999999" : wrong)).status).toBeGreaterThanOrEqual(400);
+    const verificationProcesses = [handler, createProcessHandler(), createProcessHandler()];
+    for (const [index, wrong] of ["000000", "000001", "000002"].entries()) {
+      expect((await requestThrough(verificationProcesses[index] ?? handler, "/sign-in/email-otp", {
+        email: attempts.email, otp: wrong === correct ? "999999" : wrong
+      }, undefined, `198.51.100.${index + 40}`)).status).toBeGreaterThanOrEqual(400);
     }
-    expect((await requestThrough(createBusinessAuth().handler, "/sign-in/email-otp", {
+    expect((await requestThrough(createProcessHandler(), "/sign-in/email-otp", {
       email: attempts.email, otp: correct
-    })).status).toBeGreaterThanOrEqual(400);
+    }, undefined, "203.0.113.44")).status).toBeGreaterThanOrEqual(400);
+    const principalRecords = await pool.query<{ key: string; count: number }>(
+      "SELECT key, count FROM bm_auth.rate_limits WHERE key = $1",
+      [`otp-principal:verify:user:${attempts.id}`]
+    );
+    expect(principalRecords.rows).toEqual([{ key: `otp-principal:verify:user:${attempts.id}`, count: 3 }]);
+    expect(JSON.stringify(principalRecords.rows)).not.toContain(attempts.email);
+    expect(JSON.stringify(principalRecords.rows)).not.toContain(correct);
   });
 
   it("rate-limits repeated OTP sends without logging the OTP", async () => {
@@ -134,27 +155,57 @@ describe("BM-007 Better Auth email OTP and session security", () => {
     log.mockRestore(); error.mockRestore();
   });
 
-  it("shares OTP rate limits across instances and process replacements", async () => {
+  it("enforces normalized principal quotas across rotating IPs, processes, restarts, expiry, and concurrency", async () => {
     const account = await user("distributed-rate");
-    const second = createBusinessAuth().handler;
-    const replacement = createBusinessAuth().handler;
-    const body = { email: account.email, type: "sign-in" };
-    const statuses = [
-      (await requestThrough(handler, "/email-otp/send-verification-otp", body)).status,
-      (await requestThrough(second, "/email-otp/send-verification-otp", body)).status,
-      (await requestThrough(replacement, "/email-otp/send-verification-otp", body)).status,
-      (await requestThrough(replacement, "/email-otp/send-verification-otp", body)).status
+    const processes = [handler, createProcessHandler(), createProcessHandler(), createProcessHandler()];
+    const variants = [
+      account.email,
+      account.email.toUpperCase(),
+      account.email.replace("@example.invalid", "@EXAMPLE.INVALID"),
+      account.email.replace(/^./u, (value) => value.toUpperCase())
     ];
+    const rotatedIps = ["192.0.2.11", "192.0.2.12", "198.51.100.13", "203.0.113.14"];
+    const statuses: number[] = [];
+    for (const [index, variant] of variants.entries()) {
+      statuses.push((await requestThrough(processes[index] ?? handler,
+        "/email-otp/send-verification-otp", { email: variant, type: "sign-in" }, undefined,
+        rotatedIps[index] ?? "192.0.2.200")).status);
+    }
     expect(statuses).toEqual([200, 200, 200, 429]);
-    expect((await pool.query<{ count: number }>(
-      "SELECT count(*)::int AS count FROM bm_auth.rate_limits WHERE count >= 3"
-    )).rows[0]?.count).toBeGreaterThan(0);
-    await pool.query(
-      "UPDATE bm_auth.rate_limits SET last_request = $1 WHERE count >= 3",
-      [Date.now() - 61_000]
+    const untrustedIpKeys = rotatedIps.map((ip) => `${ip}|/email-otp/send-verification-otp`);
+    expect((await pool.query<{ key: string }>(
+      "SELECT key FROM bm_auth.rate_limits WHERE key = ANY($1::text[])", [untrustedIpKeys]
+    )).rows).toEqual([]);
+    expect((await requestThrough(createProcessHandler(), "/email-otp/send-verification-otp", {
+      email: (await user("independent-rate")).email, type: "sign-in"
+    }, undefined, "203.0.113.14")).status).toBe(200);
+    expect((await requestThrough(createProcessHandler(), "/email-otp/send-verification-otp", {
+      email: account.email, type: "sign-in"
+    }, undefined, "192.0.2.99")).status).toBe(429);
+
+    const records = await pool.query<{ key: string; count: number }>(
+      "SELECT key, count FROM bm_auth.rate_limits WHERE key = $1",
+      [`otp-principal:send:user:${account.id}`]
     );
-    expect((await requestThrough(createBusinessAuth().handler,
-      "/email-otp/send-verification-otp", body)).status).toBe(200);
+    expect(records.rows).toEqual([{ key: `otp-principal:send:user:${account.id}`, count: 3 }]);
+    expect(JSON.stringify(records.rows)).not.toContain(account.email);
+    expect(JSON.stringify(records.rows)).not.toContain(capturedOtp(account.email)?.otp);
+    await pool.query(
+      "UPDATE bm_auth.rate_limits SET last_request = $2 WHERE key = $1",
+      [`otp-principal:send:user:${account.id}`, Date.now() - 61_000]
+    );
+    expect((await requestThrough(createProcessHandler(), "/email-otp/send-verification-otp", {
+      email: account.email, type: "sign-in"
+    }, undefined, "198.51.100.200")).status).toBe(200);
+
+    const concurrent = await user("concurrent-principal-rate");
+    const concurrentStatuses = await Promise.all(Array.from({ length: 8 }, async (_unused, index) =>
+      (await requestThrough(processes[index % processes.length] ?? handler,
+        "/email-otp/send-verification-otp", { email: concurrent.email, type: "sign-in" }, undefined,
+        `198.51.100.${index + 20}`)).status
+    ));
+    expect(concurrentStatuses.filter((status) => status === 200)).toHaveLength(3);
+    expect(concurrentStatuses.filter((status) => status === 429)).toHaveLength(5);
   });
 
   it("enforces the absolute session boundary and permits recovery login", async () => {
@@ -187,7 +238,7 @@ describe("BM-007 Better Auth email OTP and session security", () => {
     expect(recovered.status, await recovered.clone().text()).toBe(200);
   });
 
-  it("projects passkey listings to display metadata only", async () => {
+  it("projects passkey list and mutation responses to display metadata only", async () => {
     const account = await user("passkey-list");
     const loggedIn = await signIn(account.email, await send(account.email));
     const cookie = loggedIn.headers.get("set-cookie")?.split(";", 1)[0];
@@ -209,6 +260,28 @@ describe("BM-007 Better Auth email OTP and session security", () => {
     expect(Object.keys(payload[0] ?? {}).sort()).toEqual(["createdAt", "id", "name"]);
     expect(payload[0]).toMatchObject({ id: passkeyId, name: "Security key" });
     expect(JSON.stringify(payload)).not.toMatch(/publicKey|credentialID|userId|counter|backedUp|aaguid|transports/u);
+
+    const updated = await route.POST(new Request(`${origin}/api/auth/passkey/update-passkey`, {
+      method: "POST",
+      headers: {
+        origin, cookie: cookie ?? "", "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.241"
+      },
+      body: JSON.stringify({ id: passkeyId, name: "Renamed key" })
+    }));
+    expect(updated.status, await updated.clone().text()).toBe(200);
+    const updatePayload = await updated.json() as { passkey: Record<string, unknown> };
+    expect(Object.keys(updatePayload.passkey).sort()).toEqual(["createdAt", "id", "name"]);
+    expect(updatePayload.passkey).toMatchObject({ id: passkeyId, name: "Renamed key" });
+    expect(JSON.stringify(updatePayload)).not.toMatch(/publicKey|credentialID|userId|counter|backedUp|aaguid|transports/u);
+
+    const deleted = await route.POST(new Request(`${origin}/api/auth/passkey/delete-passkey`, {
+      method: "POST",
+      headers: { origin, cookie: cookie ?? "", "content-type": "application/json" },
+      body: JSON.stringify({ id: passkeyId })
+    }));
+    expect(deleted.status, await deleted.clone().text()).toBe(200);
+    expect(await deleted.json()).toEqual({ status: true });
   });
 
   it("revokes on logout and disabled-account invalidation", async () => {

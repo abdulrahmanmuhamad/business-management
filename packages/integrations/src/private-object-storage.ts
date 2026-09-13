@@ -5,6 +5,9 @@ declare const privateObjectKeyBrand: unique symbol;
 export type PrivateObjectKey = string & { readonly [privateObjectKeyBrand]: true };
 
 export interface PrivateObjectWrite {
+  readonly tenantId: string;
+  readonly evidenceId: string;
+  readonly objectVersion: number;
   readonly key: PrivateObjectKey;
   readonly mediaType: string;
   readonly expectedByteSize: bigint;
@@ -30,7 +33,21 @@ export interface PrivateObjectRead {
 /** Provider adapters expose private byte streams only; authorization stays above this boundary. */
 export interface PrivateObjectStorage {
   put(input: PrivateObjectWrite): Promise<StoredPrivateObject>;
-  open(key: PrivateObjectKey, providerObjectVersion?: string): Promise<PrivateObjectRead>;
+  open(input: PrivateObjectOpen): Promise<PrivateObjectRead>;
+}
+
+export interface PrivateObjectOpen {
+  readonly tenantId: string;
+  readonly evidenceId: string;
+  readonly objectVersion: number;
+  readonly key: PrivateObjectKey;
+  readonly providerObjectVersion?: string;
+}
+
+/** Low-level provider implementation. Only the validating factory exposes it. */
+interface PrivateObjectStorageAdapter {
+  put(input: PrivateObjectWrite): Promise<StoredPrivateObject>;
+  open(key: string, providerObjectVersion?: string): Promise<PrivateObjectRead>;
 }
 
 const canonicalUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -56,6 +73,58 @@ export function buildPrivateEvidenceObjectKey(input: {
   }
   // User filenames never become provider keys, which removes the path-traversal boundary.
   return `tenants/${input.tenantId}/evidence/${input.evidenceId}/versions/${input.objectVersion}/original` as PrivateObjectKey;
+}
+
+export interface PrivateEvidenceObjectIdentity {
+  readonly tenantId: string;
+  readonly evidenceId: string;
+  readonly objectVersion: number;
+}
+
+export function parsePrivateEvidenceObjectKey(key: string): PrivateEvidenceObjectIdentity {
+  if (key.length > 512 || /[\u0000-\u001f\u007f]/u.test(key)) {
+    throw new TypeError("Private evidence object key is not canonical.");
+  }
+  const match = /^tenants\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/evidence\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/versions\/([1-9][0-9]*)\/original$/u.exec(key);
+  if (match === null) throw new TypeError("Private evidence object key is not canonical.");
+  const [, tenantId, evidenceId, versionText] = match;
+  if (tenantId === undefined || evidenceId === undefined || versionText === undefined) {
+    throw new TypeError("Private evidence object key is not canonical.");
+  }
+  const objectVersion = Number(versionText);
+  if (!Number.isSafeInteger(objectVersion)) throw new TypeError("Private evidence object version is not safe.");
+  return { tenantId, evidenceId, objectVersion };
+}
+
+export function validatePrivateEvidenceObjectKey(
+  key: string,
+  expected: PrivateEvidenceObjectIdentity
+): PrivateObjectKey {
+  const parsed = parsePrivateEvidenceObjectKey(key);
+  if (parsed.tenantId !== expected.tenantId || parsed.evidenceId !== expected.evidenceId ||
+      parsed.objectVersion !== expected.objectVersion) {
+    throw new TypeError("Private evidence object key does not match its authoritative identity.");
+  }
+  return key as PrivateObjectKey;
+}
+
+/**
+ * Runtime validation is repeated immediately before every provider operation;
+ * a previously validated database string is never trusted on its own.
+ */
+export function createPrivateObjectStorage(adapter: PrivateObjectStorageAdapter): PrivateObjectStorage {
+  return {
+    async put(input) {
+      validatePrivateEvidenceObjectKey(input.key, input);
+      const stored = await adapter.put(input);
+      validatePrivateEvidenceObjectKey(stored.key, input);
+      return stored;
+    },
+    async open(input) {
+      const key = validatePrivateEvidenceObjectKey(input.key, input);
+      return adapter.open(key, input.providerObjectVersion);
+    }
+  };
 }
 
 export function sha256Bytes(bytes: Uint8Array): string {

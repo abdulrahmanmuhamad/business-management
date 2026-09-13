@@ -23,9 +23,13 @@ const protectedBm007Baseline = [
 const r2DatabaseRemediation = [
   "008_auth_security_remediation.sql", "009_support_scope_policy.sql", "010_authority_reconciliation.sql"
 ];
-const allMigrations = [
+const mg02BaseMigrations = [
   ...protectedBm007Baseline, ...r2DatabaseRemediation, "011_canonical_support_location_scope.sql"
 ];
+const mg02Migrations = [
+  "012_evidence_metadata.sql", "013_durable_jobs.sql", "014_evidence_storage_key_constraint.sql"
+];
+const allMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
     cwd: checkout, encoding: "utf8", timeout: 15_000,
@@ -117,6 +121,67 @@ describe("forward migration discipline", () => {
     const replay = run("migrate.mjs", url);
     expect(replay.status, replay.stderr).toBe(0);
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
+    await checkApplied(url);
+  }));
+  it("upgrades an exact migration-011 database through MG-02 without reset and preserves existing rows", () => disposable(async (url) => {
+    await applyExactMigrations(url, mg02BaseMigrations);
+    const ids = { tenant: randomUUID(), legal: randomUUID(), location: randomUUID(), event: randomUUID() };
+    const database = createDatabasePool(url);
+    const client = await database.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [ids.tenant]);
+      await client.query("INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic MG-02 upgrade tenant')", [ids.tenant]);
+      await client.query(
+        "INSERT INTO bm.legal_entities (tenant_id, id, name) VALUES ($1, $2, 'Synthetic MG-02 upgrade entity')",
+        [ids.tenant, ids.legal]
+      );
+      await client.query(
+        `INSERT INTO bm.locations
+          (tenant_id, id, legal_entity_id, name, location_type, timezone, currency,
+           currency_precision, pnc_window_cutoff, business_day_cutoff)
+         VALUES ($1, $2, $3, 'Synthetic MG-02 upgrade location', 'gas_station',
+           'America/New_York', 'USD', 2, '22:00', '04:00')`,
+        [ids.tenant, ids.location, ids.legal]
+      );
+      await client.query(
+        `INSERT INTO bm.outbox_events
+          (tenant_id, id, location_id, aggregate_type, aggregate_id, aggregate_version,
+           event_type, schema_version, payload)
+         VALUES ($1, $2, $3, 'foundation_counter', $4, 1,
+           'internal.foundation.test.v1', 1, '{}'::jsonb)`,
+        [ids.tenant, ids.event, ids.location, randomUUID()]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+
+    const migrated = run("migrate.mjs", url);
+    expect(migrated.status, migrated.stderr).toBe(0);
+    expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
+      ...mg02BaseMigrations.map((name) => `unchanged ${name}`),
+      ...mg02Migrations.map((name) => `applied ${name}`)
+    ]);
+    const preserved = await queryAsTenant<{ tenants: number; locations: number; outbox: number }>(
+      database,
+      ids.tenant,
+      `SELECT
+        (SELECT count(*)::int FROM bm.tenants WHERE id = $1) AS tenants,
+        (SELECT count(*)::int FROM bm.locations WHERE id = $2) AS locations,
+        (SELECT count(*)::int FROM bm.outbox_events WHERE id = $3) AS outbox`,
+      [ids.tenant, ids.location, ids.event]
+    );
+    expect(preserved[0]).toEqual({ tenants: 1, locations: 1, outbox: 1 });
+    expect((await database.query(
+      `SELECT to_regclass('bm.evidence_objects') AS evidence,
+              to_regclass('bm.durable_jobs') AS jobs`
+    )).rows[0]).toEqual({ evidence: "bm.evidence_objects", jobs: "bm.durable_jobs" });
+    const replay = run("migrate.mjs", url);
+    expect(replay.status, replay.stderr).toBe(0);
+    expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
+    await database.end();
     await checkApplied(url);
   }));
   it("upgrades an exact seeded BM-007 migration-007 database through 008-010 without reset", () => disposable(async (url) => {
@@ -280,7 +345,8 @@ describe("forward migration discipline", () => {
     expect(current.status, current.stderr).toBe(0);
     expect(current.stdout.trim().split(/\r?\n/u)).toEqual([
       ...[...protectedBm007Baseline, ...r2DatabaseRemediation].map((name) => `unchanged ${name}`),
-      "applied 011_canonical_support_location_scope.sql"
+      "applied 011_canonical_support_location_scope.sql",
+      ...mg02Migrations.map((name) => `applied ${name}`)
     ]);
     const canonicalScope = await database.connect();
     try {
@@ -400,6 +466,13 @@ describe("R2-01 clean checkout migration integrity", () => {
   it("preserves migrations 008-010 byte-for-byte from the R2 remediation starting SHA", () => {
     for (const name of r2DatabaseRemediation) {
       const blob = spawnSync("git", ["show", `37d5f354e1f6ed3e0e29e34a8ba6833cde61fcd9:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-011 byte-for-byte from the authorized MG-02 base SHA", () => {
+    for (const name of mg02BaseMigrations) {
+      const blob = spawnSync("git", ["show", `2844c5fae981d935c8c69f03ece670a8938325fc:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }

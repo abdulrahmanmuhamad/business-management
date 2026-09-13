@@ -1,3 +1,6 @@
 # All current and future SQL migrations check out as LF, including with autocrlf.
 # The migrator also canonicalizes CRLF only and preserves legitimate old history.
 packages/database/migrations/**/*.sql text eol=lf
+
+# pnpm patch artifacts must remain LF so their syntax is portable on Windows.
+patches/**/*.patch text eol=lf

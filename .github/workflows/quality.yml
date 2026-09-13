@@ -33,6 +33,12 @@ jobs:
       # E2E explicitly enables its worker against a newly created synthetic tenant.
       WORKER_ENABLED: 'false'
       WORKER_TENANT_ID: ''
+      BETTER_AUTH_SECRET: bm-ci-synthetic-secret-not-for-deployment-000000000000
+      BETTER_AUTH_URL: http://localhost:3100
+      AUTH_RP_ID: localhost
+      AUTH_RP_ORIGIN: http://localhost:3100
+      AUTH_MAIL_MODE: capture
+      AUTH_TEST_CAPTURE_TOKEN: bm-ci-test-capture-token-00000000
     services:
       postgres:
         image: postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af

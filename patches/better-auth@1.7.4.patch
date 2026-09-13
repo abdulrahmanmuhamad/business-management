@@ -1,0 +1,7 @@
+diff --git a/dist/api/routes/session.mjs b/dist/api/routes/session.mjs
+index 3a79fb8..8e035d5 100644
+--- a/dist/api/routes/session.mjs
++++ b/dist/api/routes/session.mjs
+@@ -155 +155 @@ const getSession = () => createAuthEndpoint("/get-session", {
+-		if (!session || session.session.expiresAt < /* @__PURE__ */ new Date()) {
++		if (!session || session.session.expiresAt <= /* @__PURE__ */ new Date()) {

@@ -9,10 +9,12 @@ body {
   margin: 0;
 }
 
+* { box-sizing: border-box; }
+
 main {
-  max-width: 48rem;
-  margin: 12vh auto;
-  padding: 3rem;
+  max-width: 50rem;
+  margin: 8vh auto;
+  padding: clamp(1.5rem, 5vw, 3rem);
   background: #fff;
   border: 1px solid #cad4c9;
   border-radius: 1rem;
@@ -27,16 +29,26 @@ main {
 }
 
 h1 {
-  font-size: clamp(2rem, 5vw, 4rem);
+  font-size: clamp(2rem, 6vw, 3.8rem);
   line-height: 1;
+  margin-bottom: 1.25rem;
 }
 
-span[aria-label] {
-  display: inline-block;
-  margin-top: 1rem;
-  padding: 0.5rem 0.75rem;
-  border-radius: 999px;
-  background: #e2f2e6;
-  color: #194d27;
-  font-weight: 700;
-}
+.auth-shell { max-width: 34rem; }
+h2 { margin-top: 0; }
+p { line-height: 1.6; }
+.muted { color: #526057; }
+nav, .auth-actions, form, .security-card { display: grid; gap: 1rem; }
+nav { margin: 2rem 0; }
+nav a, main > a { color: #245c35; font-weight: 700; }
+label { font-weight: 700; }
+input, button { width: 100%; min-height: 2.9rem; border: 1px solid #96a69a; border-radius: .55rem; padding: .7rem .85rem; font: inherit; }
+button { cursor: pointer; background: #edf1ed; font-weight: 750; }
+button.primary { background: #245c35; color: white; border-color: #245c35; }
+.text-button { border: 0; min-height: auto; background: transparent; color: #245c35; }
+.divider { display: flex; align-items: center; gap: .75rem; color: #647067; font-size: .9rem; }
+.divider::before, .divider::after { content: ""; height: 1px; flex: 1; background: #d6ddd7; }
+.form-message { min-height: 1.6rem; }
+.support-indicator { padding: .75rem 1rem; border-radius: .5rem; background: #fff1c9; color: #5e4300; font-weight: 700; }
+.security-card { margin-top: 2rem; padding: 1.5rem; border: 1px solid #d6ddd7; border-radius: .75rem; }
+@media (max-width: 40rem) { main { margin: 0; min-height: 100vh; border: 0; border-radius: 0; } }

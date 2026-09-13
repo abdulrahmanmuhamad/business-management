@@ -23,6 +23,24 @@ export function createDatabasePool(
   return pool;
 }
 
+export function createAuthDatabasePool(
+  connectionString: string, onIdleError?: (error: Error) => void
+): DatabasePool {
+  if (connectionString.length === 0) throw new Error("A database connection string is required.");
+  const pool = new pg.Pool({
+    connectionString,
+    max: 10,
+    connectionTimeoutMillis: 2000,
+    query_timeout: 5000,
+    options: "-c search_path=bm_auth,public"
+  });
+  pool.on("error", (error) => {
+    console.error("BM authentication database idle pool error", { code: databaseErrorCode(error) });
+    onIdleError?.(error);
+  });
+  return pool;
+}
+
 export async function databaseIsReady(pool: DatabasePool): Promise<boolean> {
   try {
     const result = await pool.query<{ ready: number }>("SELECT 1 AS ready");
@@ -56,6 +74,63 @@ export async function withTenantTransaction<T>(
     if (connectionFailure !== undefined) throw connectionFailure;
     await client.query("COMMIT");
     if (connectionFailure !== undefined) throw connectionFailure;
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => { discard = true; });
+    throw error;
+  } finally {
+    client.release(discard);
+    client.off("error", onError);
+  }
+}
+
+export interface PolicyTransactionContext {
+  readonly actorId: string;
+  readonly tenantId?: string;
+  readonly supportGrantId?: string;
+}
+
+export async function withPolicyTransaction<T>(
+  pool: DatabasePool,
+  context: PolicyTransactionContext,
+  callback: (client: TenantClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect();
+  let discard = false;
+  const onError = (error: Error): void => {
+    discard = true;
+    console.error("BM database policy transaction connection error", { code: databaseErrorCode(error) });
+  };
+  client.on("error", onError);
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_app");
+    await client.query("SELECT set_config('app.actor_id', $1, true)", [context.actorId]);
+    if (context.tenantId !== undefined) {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [context.tenantId]);
+    }
+    if (context.supportGrantId !== undefined) {
+      await client.query("SELECT set_config('app.support_grant_id', $1, true)", [context.supportGrantId]);
+      const support = await client.query<{ mode: "READ_ONLY" | "FULL" }>(
+        `SELECT mode FROM bm.support_grants
+         WHERE id = $1 AND tenant_id = bm.current_tenant_id() AND administrator_user_id = bm.current_actor_id()
+           AND status = 'approved' AND starts_at <= statement_timestamp() AND statement_timestamp() < ends_at`,
+        [context.supportGrantId]
+      );
+      if (support.rows[0] === undefined) throw new Error("Support grant is not active.");
+      if (support.rows[0].mode === "READ_ONLY") await client.query("SET LOCAL transaction_read_only = on");
+    }
+    const result = await callback(client);
+    if (context.supportGrantId !== undefined) {
+      const stillActive = await client.query(
+        `SELECT 1 FROM bm.support_grants
+         WHERE id = $1 AND administrator_user_id = bm.current_actor_id() AND status = 'approved'
+           AND starts_at <= statement_timestamp() AND statement_timestamp() < ends_at`,
+        [context.supportGrantId]
+      );
+      if (stillActive.rowCount !== 1) throw new Error("Support grant expired or was revoked before commit.");
+    }
+    await client.query("COMMIT");
     return result;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => { discard = true; });

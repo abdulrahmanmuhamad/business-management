@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createDatabasePool } from "@bm/database";
+import { createDatabasePool, withPolicyTransaction, type DatabasePool } from "@bm/database";
 import { canonicalMigrationBytes, migrationChecksums } from "../../packages/database/scripts/migration-checksum.mjs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -16,7 +16,16 @@ if (!["127.0.0.1", "localhost", "[::1]"].includes(baseUrl.hostname) || !baseUrl.
 const root = process.cwd();
 const directory = resolve(root, "packages/database/migrations");
 const originals = ["001_foundation_identity.sql", "002_mutation_primitives.sql"];
-const allMigrations = [...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"];
+const approvedBaseline = [...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"];
+const protectedBm007Baseline = [
+  ...approvedBaseline, "005_identity_sessions.sql", "006_access_policy.sql", "007_support_grants.sql"
+];
+const r2DatabaseRemediation = [
+  "008_auth_security_remediation.sql", "009_support_scope_policy.sql", "010_authority_reconciliation.sql"
+];
+const allMigrations = [
+  ...protectedBm007Baseline, ...r2DatabaseRemediation, "011_canonical_support_location_scope.sql"
+];
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
     cwd: checkout, encoding: "utf8", timeout: 15_000,
@@ -50,14 +59,54 @@ async function historical(url: string) {
     }
   } finally { await pool.end(); }
 }
+async function applyExactMigrations(url: string, names: readonly string[]) {
+  const pool = createDatabasePool(url);
+  const client = await pool.connect();
+  try {
+    await client.query("CREATE SCHEMA IF NOT EXISTS bm_migrations");
+    await client.query(`CREATE TABLE IF NOT EXISTS bm_migrations.applied
+      (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT transaction_timestamp())`);
+    for (const name of names) {
+      const source = readFileSync(resolve(directory, name));
+      await client.query("BEGIN");
+      try {
+        await client.query(source.toString("utf8"));
+        await client.query("INSERT INTO bm_migrations.applied (name, checksum) VALUES ($1, $2)",
+          [name, migrationChecksums(source).checksum]);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    }
+  } finally { client.release(); await pool.end(); }
+}
 async function checkApplied(url: string) {
   const pool = createDatabasePool(url);
   try {
     const rows = (await pool.query("SELECT name, checksum FROM bm_migrations.applied ORDER BY name")).rows;
-    expect(rows.map((row) => row.name)).toEqual([...originals, "003_location_contract.sql", "004_delivery_lifecycle.sql"]);
+    expect(rows.map((row) => row.name)).toEqual(allMigrations);
     for (const row of rows) expect(row.checksum).toBe(migrationChecksums(readFileSync(resolve(directory, row.name))).checksum);
     expect((await pool.query("SELECT relforcerowsecurity FROM pg_class WHERE oid = 'bm.outbox_deliveries'::regclass")).rows[0]?.relforcerowsecurity).toBe(true);
   } finally { await pool.end(); }
+}
+async function queryAsTenant<T extends Record<string, unknown>>(
+  database: DatabasePool,
+  tenantId: string,
+  text: string,
+  values: readonly unknown[] = []
+) {
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    const result = await client.query<T>(text, values);
+    await client.query("ROLLBACK");
+    return result.rows;
+  } finally {
+    await client.query("ROLLBACK").catch(() => undefined);
+    client.release();
+  }
 }
 
 describe("forward migration discipline", () => {
@@ -70,6 +119,206 @@ describe("forward migration discipline", () => {
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
   }));
+  it("upgrades an exact seeded BM-007 migration-007 database through 008-010 without reset", () => disposable(async (url) => {
+    await applyExactMigrations(url, protectedBm007Baseline);
+    const ids = {
+      tenant: randomUUID(), legal: randomUUID(), locationA: randomUUID(), locationB: randomUUID(),
+      owner: randomUUID(), manager: randomUUID(), admin: randomUUID(), ownerMembership: randomUUID(),
+      managerMembership: randomUUID(), assignment: randomUUID(), ownerGrant: randomUUID(),
+      managerGrant: randomUUID(), supportGrant: randomUUID(), session: randomUUID()
+    };
+    const database = createDatabasePool(url);
+    const client = await database.connect();
+    let before: Record<string, unknown> | undefined;
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [ids.tenant]);
+      await client.query("SELECT set_config('app.actor_id', $1, true)", [ids.owner]);
+      await client.query(
+        `INSERT INTO bm_auth.users (id, name, email, email_verified) VALUES
+         ($1, 'Synthetic upgrade owner', 'upgrade-owner@example.invalid', true),
+         ($2, 'Synthetic upgrade manager', 'upgrade-manager@example.invalid', true),
+         ($3, 'Synthetic upgrade administrator', 'upgrade-admin@example.invalid', true)`,
+        [ids.owner, ids.manager, ids.admin]
+      );
+      await client.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [ids.admin]);
+      await client.query("INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic migration-007 tenant')", [ids.tenant]);
+      await client.query(
+        "INSERT INTO bm.legal_entities (tenant_id, id, name) VALUES ($1, $2, 'Synthetic migration-007 entity')",
+        [ids.tenant, ids.legal]
+      );
+      await client.query(
+        `INSERT INTO bm.locations
+         (tenant_id, id, legal_entity_id, name, location_type, timezone, currency,
+          currency_precision, pnc_window_cutoff, business_day_cutoff) VALUES
+         ($1, $2, $4, 'Synthetic upgrade A', 'gas_station', 'America/New_York', 'USD', 2, '22:00', '04:00'),
+         ($1, $3, $4, 'Synthetic upgrade B', 'restaurant', 'America/New_York', 'USD', 2, '22:00', '04:00')`,
+        [ids.tenant, ids.locationA, ids.locationB, ids.legal]
+      );
+      await client.query(
+        `INSERT INTO bm.tenant_memberships
+         (tenant_id, id, user_id, role, status, protected_primary, activated_at) VALUES
+         ($1, $2, $3, 'primary_owner', 'active', true, transaction_timestamp()),
+         ($1, $4, $5, 'manager', 'active', false, transaction_timestamp())`,
+        [ids.tenant, ids.ownerMembership, ids.owner, ids.managerMembership, ids.manager]
+      );
+      await client.query(
+        `INSERT INTO bm.employee_location_assignments
+         (tenant_id, id, employee_membership_id, location_id, location_role, status, active_from)
+         VALUES ($1, $2, $3, $4, 'manager', 'active', '2020-01-01')`,
+        [ids.tenant, ids.assignment, ids.managerMembership, ids.locationA]
+      );
+      await client.query(
+        `INSERT INTO bm.permission_grants
+         (tenant_id, id, membership_id, location_id, feature, actions, fields, can_delegate,
+          granted_by_membership_id, grant_source) VALUES
+         ($1, $2, $3, NULL, 'about', ARRAY['view','edit'], ARRAY['*'], true, $3, 'role_template'),
+         ($1, $4, $5, $6, 'about', ARRAY['view'], ARRAY['name'], false, $3, 'role_template')`,
+        [ids.tenant, ids.ownerGrant, ids.ownerMembership, ids.managerGrant,
+          ids.managerMembership, ids.locationA]
+      );
+      await client.query(
+        `INSERT INTO bm.support_grants
+         (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
+          starts_at, ends_at, status, requested_by_user_id, approved_by_membership_id, approved_at)
+         VALUES ($1, $2, $3, 'READ_ONLY', ARRAY[$4]::uuid[], ARRAY['about'], ARRAY['view'],
+          ARRAY['name'], transaction_timestamp() - interval '1 minute',
+          transaction_timestamp() + interval '1 hour', 'approved', $3, $5, transaction_timestamp())`,
+        [ids.tenant, ids.supportGrant, ids.admin, ids.locationA, ids.ownerMembership]
+      );
+      await client.query(
+        `INSERT INTO bm_auth.sessions
+         (id, user_id, token, expires_at, auth_method, authenticated_at, selected_tenant_id)
+         VALUES ($1, $2, $3, '2026-09-13T00:00:00Z', 'passkey', '2026-09-12T00:00:00Z', $4)`,
+        [ids.session, ids.owner, `upgrade-session-${"x".repeat(32)}`, ids.tenant]
+      );
+      before = (await client.query(
+        `SELECT
+          (SELECT count(*)::int FROM bm_auth.users) AS users,
+          (SELECT count(*)::int FROM bm.tenant_memberships) AS memberships,
+          (SELECT count(*)::int FROM bm.employee_location_assignments) AS assignments,
+          (SELECT count(*)::int FROM bm.permission_grants) AS grants,
+          (SELECT count(*)::int FROM bm.support_grants) AS support_grants,
+          (SELECT extract(epoch FROM (expires_at - authenticated_at))::int FROM bm_auth.sessions WHERE id = $1)
+            AS session_seconds`,
+        [ids.session]
+      )).rows[0];
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+    expect(before).toEqual({ users: 3, memberships: 2, assignments: 1, grants: 2, support_grants: 1, session_seconds: 86400 });
+
+    await applyExactMigrations(url, r2DatabaseRemediation);
+    const appliedThrough010 = await database.query<{ name: string }>(
+      "SELECT name FROM bm_migrations.applied ORDER BY name"
+    );
+    expect(appliedThrough010.rows.map((row) => row.name)).toEqual([...protectedBm007Baseline, ...r2DatabaseRemediation]);
+    const preserved = (await queryAsTenant(database, ids.tenant,
+      `SELECT
+        (SELECT count(*)::int FROM bm_auth.users) AS users,
+        (SELECT count(*)::int FROM bm.tenant_memberships) AS memberships,
+        (SELECT count(*)::int FROM bm.employee_location_assignments) AS assignments,
+        (SELECT count(*)::int FROM bm.permission_grants) AS grants,
+        (SELECT count(*)::int FROM bm.support_grants) AS support_grants,
+        (SELECT extract(epoch FROM (expires_at - authenticated_at))::int FROM bm_auth.sessions WHERE id = $1)
+          AS session_seconds`,
+      [ids.session]
+    ))[0];
+    expect(preserved).toEqual({ ...before, session_seconds: 43200 });
+
+    const protection = await database.connect();
+    try {
+      await protection.query("BEGIN");
+      await protection.query("SELECT set_config('app.tenant_id', $1, true)", [ids.tenant]);
+      await expect(protection.query(
+        "UPDATE bm.permission_grants SET revoked_at = transaction_timestamp() WHERE id = $1", [ids.ownerGrant]
+      )).rejects.toThrow("protected primary owner");
+    } finally { await protection.query("ROLLBACK").catch(() => undefined); protection.release(); }
+
+    const reconcile = await database.connect();
+    try {
+      await reconcile.query("BEGIN");
+      await reconcile.query("SELECT set_config('app.tenant_id', $1, true)", [ids.tenant]);
+      await reconcile.query("UPDATE bm.tenant_memberships SET status = 'suspended' WHERE id = $1", [ids.managerMembership]);
+      await reconcile.query("UPDATE bm.tenant_memberships SET status = 'active' WHERE id = $1", [ids.managerMembership]);
+      await reconcile.query("COMMIT");
+    } catch (error) { await reconcile.query("ROLLBACK"); throw error; } finally { reconcile.release(); }
+    expect((await queryAsTenant<{ revoked: boolean }>(database, ids.tenant,
+      "SELECT revoked_at IS NOT NULL AS revoked FROM bm.permission_grants WHERE id = $1", [ids.managerGrant]
+    ))[0]?.revoked).toBe(true);
+    expect((await queryAsTenant<{ status: string }>(database, ids.tenant,
+      "SELECT status FROM bm.employee_location_assignments WHERE id = $1", [ids.assignment]
+    ))[0]?.status).toBe("inactive");
+    expect((await queryAsTenant<{ revoked: boolean }>(database, ids.tenant,
+      "SELECT revoked_at IS NOT NULL AS revoked FROM bm.permission_grants WHERE id = $1", [ids.ownerGrant]
+    ))[0]?.revoked).toBe(false);
+
+    await database.query(
+      "INSERT INTO bm_auth.rate_limits (key, count, last_request) VALUES ('upgrade-probe', 1, $1)", [Date.now()]
+    );
+    await database.query("UPDATE bm_auth.rate_limits SET count = count + 1 WHERE key = 'upgrade-probe'");
+    expect((await database.query<{ count: number }>(
+      "SELECT count FROM bm_auth.rate_limits WHERE key = 'upgrade-probe'"
+    )).rows[0]?.count).toBe(2);
+
+    const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
+    runtimeUrl.pathname = new URL(url).pathname;
+    const runtime = createDatabasePool(runtimeUrl.toString());
+    try {
+      const scoped = await withPolicyTransaction(runtime, {
+        actorId: ids.admin, tenantId: ids.tenant, supportGrantId: ids.supportGrant
+      }, (runtimeClient) => runtimeClient.query<{ id: string }>("SELECT id FROM bm.locations ORDER BY id"));
+      expect(scoped.rows.map((row) => row.id)).toEqual([ids.locationA]);
+    } finally { await runtime.end(); }
+    expect((await queryAsTenant<{ status: string }>(database, ids.tenant,
+      "SELECT status FROM bm.support_grants WHERE id = $1", [ids.supportGrant]
+    ))[0]?.status).toBe("approved");
+
+    const current = run("migrate.mjs", url);
+    expect(current.status, current.stderr).toBe(0);
+    expect(current.stdout.trim().split(/\r?\n/u)).toEqual([
+      ...[...protectedBm007Baseline, ...r2DatabaseRemediation].map((name) => `unchanged ${name}`),
+      "applied 011_canonical_support_location_scope.sql"
+    ]);
+    const canonicalScope = await database.connect();
+    try {
+      await canonicalScope.query("BEGIN");
+      await canonicalScope.query("SELECT set_config('app.tenant_id', $1, true)", [ids.tenant]);
+      await canonicalScope.query("SELECT set_config('app.actor_id', $1, true)", [ids.admin]);
+      await canonicalScope.query("SELECT set_config('app.support_grant_id', $1, true)", [ids.supportGrant]);
+      expect((await canonicalScope.query<{ allowed: boolean }>(
+        "SELECT bm.support_scope_allows($1, NULL, 'about', 'view') AS allowed", [ids.tenant]
+      )).rows[0]?.allowed).toBe(false);
+      await canonicalScope.query("ROLLBACK");
+    } finally { await canonicalScope.query("ROLLBACK").catch(() => undefined); canonicalScope.release(); }
+
+    const emptyGrant = await database.connect();
+    try {
+      await emptyGrant.query("BEGIN");
+      await emptyGrant.query("SELECT set_config('app.tenant_id', $1, true)", [ids.tenant]);
+      const emptyId = randomUUID();
+      await emptyGrant.query(
+        `INSERT INTO bm.support_grants
+         (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
+          starts_at, ends_at, status, requested_by_user_id)
+         VALUES ($1, $2, $3, 'READ_ONLY', ARRAY[]::uuid[], ARRAY['about'], ARRAY['view'], ARRAY['name'],
+          transaction_timestamp(), transaction_timestamp() + interval '1 hour', 'requested', $3)`,
+        [ids.tenant, emptyId, ids.admin]
+      );
+      await expect(emptyGrant.query(
+        `UPDATE bm.support_grants SET status = 'approved', approved_by_membership_id = $2,
+         approved_at = transaction_timestamp() WHERE id = $1`,
+        [emptyId, ids.ownerMembership]
+      )).rejects.toThrow("support_grants_active_locations_nonempty");
+    } finally { await emptyGrant.query("ROLLBACK").catch(() => undefined); emptyGrant.release(); }
+    const replay = run("migrate.mjs", url);
+    expect(replay.status, replay.stderr).toBe(0);
+    expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
+    await checkApplied(url);
+    await database.end();
+  }), 45_000);
   it("rejects ambiguous legacy fixtures atomically and executes the documented local test reset", () => disposable(async (url) => {
     await historical(url);
     const pool = createDatabasePool(url);
@@ -135,10 +384,24 @@ describe("forward migration discipline", () => {
 
 describe("R2-01 clean checkout migration integrity", () => {
   it("preserves every migration's canonical content from the approved starting SHA", () => {
-    for (const name of allMigrations) {
+    for (const name of approvedBaseline) {
       const blob = spawnSync("git", ["show", `25e6f2964a9aeec633fe522783d90e67734bc662:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(canonicalMigrationBytes(readFileSync(resolve(directory, name)))).toEqual(canonicalMigrationBytes(blob.stdout));
+    }
+  });
+  it("preserves migrations 001-007 byte-for-byte from the authorized BM-007 starting SHA", () => {
+    for (const name of protectedBm007Baseline) {
+      const blob = spawnSync("git", ["show", `9938624dd086fb06c6a151957802004554d211a2:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 008-010 byte-for-byte from the R2 remediation starting SHA", () => {
+    for (const name of r2DatabaseRemediation) {
+      const blob = spawnSync("git", ["show", `37d5f354e1f6ed3e0e29e34a8ba6833cde61fcd9:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it.each(["LF", "CRLF"])("replays legitimate %s history from an autocrlf clean checkout and rejects real drift", (ending) => disposable(async (url) => {

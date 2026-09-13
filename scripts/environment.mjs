@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseWorkerConfig } from "../apps/worker/src/config.ts";
+import { resolveAuthEnvironment } from "../apps/web/lib/auth-environment.ts";
 
 export const root = resolve(import.meta.dirname, "..");
 export const databaseVariables = ["MIGRATION_DATABASE_URL", "DATABASE_URL", "TEST_MIGRATION_DATABASE_URL", "TEST_DATABASE_URL"];
@@ -47,7 +48,11 @@ export function validateEnvironment(env) {
   const worker = parseWorkerConfig(env);
   const webPort = port(env.WEB_PORT, "WEB_PORT");
   if (webPort === worker.port) throw new Error("WEB_PORT and WORKER_PORT must be separate.");
-  return { mode, worker, webPort };
+  const auth = resolveAuthEnvironment(env);
+  if (!deployed && (typeof env.AUTH_TEST_CAPTURE_TOKEN !== "string" || env.AUTH_TEST_CAPTURE_TOKEN.length < 24)) {
+    throw new Error("AUTH_TEST_CAPTURE_TOKEN must contain at least 24 characters outside deployed environments.");
+  }
+  return { mode, worker, webPort, auth };
 }
 export function requireLocalInfrastructure(env) {
   validateEnvironment(env);

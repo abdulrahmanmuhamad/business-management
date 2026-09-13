@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { createDatabasePool, withTenantTransaction } from "../packages/database/dist/index.js";
+import { createDatabasePool, provisionIdentity, withTenantTransaction } from "../packages/database/dist/index.js";
 import { loadEnvironment, requireTestReset } from "./environment.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -18,10 +18,43 @@ try {
   await withTenantTransaction(pool, tenantId, (client) => client.query(
     "INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic browser worker tenant')", [tenantId]
   ));
+  await provisionIdentity(pool, {
+    id: "00000000-0000-4000-8000-000000000777",
+    email: "e2e-user@example.invalid",
+    name: "Synthetic browser user",
+    emailVerified: true
+  }).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
+  await provisionIdentity(pool, {
+    id: "00000000-0000-4000-8000-000000000778",
+    email: "e2e-user-b@example.invalid",
+    name: "Synthetic browser user B",
+    emailVerified: true
+  }).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
+  await pool.query(
+    `DELETE FROM bm_auth.sessions WHERE user_id IN ($1, $2)`,
+    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778"]
+  );
+  await pool.query(
+    `DELETE FROM bm_auth.passkeys WHERE user_id IN ($1, $2)`,
+    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778"]
+  );
+  await pool.query("DELETE FROM bm_auth.rate_limits");
 } finally { await pool.end(); }
 
 const environment = {
-  ...process.env, DATABASE_URL: testUrl.toString(), WORKER_ENABLED: "true", WORKER_TENANT_ID: tenantId
+  ...process.env,
+  BM_ENV: "test",
+  DATABASE_URL: testUrl.toString(),
+  WORKER_ENABLED: "true",
+  WORKER_TENANT_ID: tenantId,
+  BETTER_AUTH_URL: "http://localhost:3100",
+  AUTH_RP_ID: "localhost",
+  AUTH_RP_ORIGIN: "http://localhost:3100",
+  AUTH_MAIL_MODE: "capture"
 };
 const web = spawn(
   process.execPath,

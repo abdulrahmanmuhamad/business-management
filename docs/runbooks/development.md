@@ -68,22 +68,23 @@ non-BYPASSRLS logins assuming only `bm_app` inside business transactions.
 the narrower `bm_worker` role inside worker transactions. Cross-membership is
 rejected. `bm_queue_executor` is a dedicated NOLOGIN/NOINHERIT owner for narrow
 SECURITY DEFINER queue commands; only the local migration owners may assume it,
-and application/worker runtime roles may not. The worker can read its scoped queue
-but has no raw queue-table DML. These broad local migrator privileges are not a
+and application/worker runtime roles may not. The worker has no `bm` table or
+sequence privileges and can execute only fixed-purpose claim/settlement commands.
+Those commands derive tenant and claimant from locked rows and the authenticated
+database principal; worker tenant/service session settings are not authority. These broad local migrator privileges are not a
 production privilege design. Migrations use their corresponding owners; requests
 and synthetic fixture commands use business runtime roles; workers use
 `WORKER_DATABASE_URL` or `TEST_WORKER_DATABASE_URL`, call the reviewed queue
 commands, and never impersonate a business actor.
 
-The default worker is intentionally idle (`WORKER_ENABLED=false`). To enable its
-existing tenant readiness locally, run `pnpm db:seed:demo`, then set:
+The default worker is intentionally idle (`WORKER_ENABLED=false`). To enable the
+global worker locally, set:
 
 ```dotenv
 WORKER_ENABLED=true
-WORKER_TENANT_ID=00000000-0000-4000-8000-000000000006
 ```
 
-Restart `pnpm dev`. The idempotent seed inserts one labeled synthetic tenant through
+Restart `pnpm dev`. `pnpm db:seed:demo` optionally inserts one labeled synthetic tenant through
 runtime RLS. It creates no accounts, locations, schedules, business records or jobs.
 Test/CI/staging/production seed attempts fail before connecting. Tests create their
 own tenants and exercise the existing harmless foundation event automatically.
@@ -164,10 +165,10 @@ and worker `http://127.0.0.1:3001/health` and `/ready`. Substitute configured po
 |---|---|
 | Web health / healthy DB readiness | 200/alive; 200/ready |
 | Web during DB outage | health 200; readiness 503 |
-| Enabled worker, existing tenant and healthy processing | health 200; readiness 200 |
+| Enabled worker with healthy database/processing | health 200; readiness 200 |
 | Disabled worker | health 200; readiness 503 with status/processing `disabled` |
 | Enabled invalid configuration | exits before listening |
-| Missing tenant, DB loss or retained delivery failure | readiness 503; live process health remains 200 |
+| Missing/invalid worker DB, DB loss or retained delivery failure | readiness 503; live process health remains 200 |
 
 The real-process outage test interrupts a loopback proxy, verifies no queued effect
 during outage and one after reconnection with the same worker PID. It is not a
@@ -183,7 +184,7 @@ Reports/traces are ignored in `playwright-report/` and `test-results/`; inspect 
 | DB unavailable / occupied port | Check health, all six URL ports, worktree project and mode. An unrelated running server is not setup proof. |
 | Roles missing on old volume | Run `db:init:local`; inspect privilege/owner refusals instead of silently altering roles. |
 | Disabled worker ready=503 | Expected; seed and explicitly enable only when processing is intended. |
-| Enabled worker unavailable | Check UUID, tenant in migrated DB and runtime credentials. Never paste credentials into logs/issues. |
+| Enabled worker unavailable | Check the migrated DB and dedicated runtime credentials. Never paste credentials into logs/issues. |
 | Applied migration changed | Restore approved file and review history. LF/CRLF replay works; substantive drift must fail. Never rewrite applied history. |
 | Legacy location refusal | Reset only disposable test fixtures; development needs reviewed correction/recreation. |
 | Browser absent | Install local Chrome, or reproduce CI with injected `CI=true`, `BM_ENV=ci`, synthetic URLs and `pnpm exec playwright install chromium`. Tests cannot skip. |

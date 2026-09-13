@@ -111,7 +111,7 @@ also verifies the configured tenant exists through runtime RLS. Disabled mode
 creates no processing pool or timer and cannot consume jobs even through direct
 polling. It returns `/health` 200 and `/ready` 503 with `status` and `processing`
 both `disabled`. `.env.example` deliberately selects this local idle mode; set
-`WORKER_ENABLED=true` and an existing synthetic `WORKER_TENANT_ID` to process.
+`WORKER_ENABLED=true` and dedicated worker database credentials to process global database-owned claims.
 Successful processing clears the last delivery failure; idle polls and successful
 readiness probes retain it until successful work or restart. Database connectivity
 failures use separate recoverable state as described below. Delivery failure details remain in the database.
@@ -139,7 +139,7 @@ Polling schedules one timeout after completion and prevents overlapping polls.
 Database failures retry with exponential delay starting at the larger of 1 second
 or the configured polling interval, capped at 60 seconds. Direct poll calls also
 respect this delay. Idle pool events immediately mark database state degraded.
-Every readiness request performs a current tenant-scoped database query. A
+Every readiness request performs a current database query under the worker role. A
 successful probe or poll clears database degradation and resets the retry delay;
 recovery through readiness schedules the next poll at the configured interval.
 A failure revision prevents an older successful query from erasing a newer pool

@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, mkdirSync, mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createDatabasePool, withPolicyTransaction, type DatabasePool } from "@bm/database";
+import { createDatabasePool, type DatabasePool } from "@bm/database";
+import { withPolicyTransaction } from "../../packages/database/src/pool.js";
 import { canonicalMigrationBytes, migrationChecksums } from "../../packages/database/scripts/migration-checksum.mjs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -27,9 +28,11 @@ const mg02BaseMigrations = [
   ...protectedBm007Baseline, ...r2DatabaseRemediation, "011_canonical_support_location_scope.sql"
 ];
 const mg02Migrations = [
-  "012_evidence_metadata.sql", "013_durable_jobs.sql", "014_evidence_storage_key_constraint.sql"
+  "012_evidence_metadata.sql", "013_durable_jobs.sql", "014_evidence_storage_key_constraint.sql",
+  "015_mg02_security_remediation.sql"
 ];
 const allMigrations = [...mg02BaseMigrations, ...mg02Migrations];
+const approvedThrough014 = allMigrations.slice(0, -1);
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
     cwd: checkout, encoding: "utf8", timeout: 15_000,
@@ -98,18 +101,98 @@ async function queryAsTenant<T extends Record<string, unknown>>(
   database: DatabasePool,
   tenantId: string,
   text: string,
-  values: readonly unknown[] = []
+  values: readonly unknown[] = [],
+  actorId?: string
 ) {
   const client = await database.connect();
   try {
     await client.query("BEGIN");
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    if (actorId !== undefined) await client.query("SELECT set_config('app.actor_id', $1, true)", [actorId]);
     const result = await client.query<T>(text, values);
     await client.query("ROLLBACK");
     return result.rows;
   } finally {
     await client.query("ROLLBACK").catch(() => undefined);
     client.release();
+  }
+}
+
+async function seedMg02UpgradeData(url: string, invalidStorageKey = false) {
+  const ids = {
+    tenant: randomUUID(), legal: randomUUID(), location: randomUUID(), actor: randomUUID(),
+    membership: randomUUID(), evidence: randomUUID(), event: randomUUID(), job: randomUUID()
+  };
+  const database = createDatabasePool(url);
+  const client = await database.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [ids.tenant]);
+    await client.query("SELECT set_config('app.actor_id', $1, true)", [ids.actor]);
+    await client.query(
+      `INSERT INTO bm_auth.users (id, name, email, email_verified, status)
+       VALUES ($1, 'Synthetic MG-02 upgrade owner', $2, true, 'active')`,
+      [ids.actor, `mg02-upgrade-${ids.actor}@example.invalid`]
+    );
+    await client.query("INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic MG-02 migration-014 tenant')", [ids.tenant]);
+    await client.query(
+      "INSERT INTO bm.legal_entities (tenant_id, id, name) VALUES ($1, $2, 'Synthetic MG-02 migration-014 entity')",
+      [ids.tenant, ids.legal]
+    );
+    await client.query(
+      `INSERT INTO bm.locations
+        (tenant_id, id, legal_entity_id, name, location_type, timezone, currency,
+         currency_precision, pnc_window_cutoff, business_day_cutoff)
+       VALUES ($1, $2, $3, 'Synthetic MG-02 migration-014 location', 'gas_station',
+         'America/New_York', 'USD', 2, '22:00', '04:00')`,
+      [ids.tenant, ids.location, ids.legal]
+    );
+    await client.query(
+      `INSERT INTO bm.tenant_memberships
+        (tenant_id, id, user_id, role, status, protected_primary, activated_at)
+       VALUES ($1, $2, $3, 'primary_owner', 'active', true, transaction_timestamp())`,
+      [ids.tenant, ids.membership, ids.actor]
+    );
+    await client.query(
+      `INSERT INTO bm.evidence_objects
+        (tenant_id, id, location_id, purpose, source_kind, sensitivity, status,
+         current_object_version, created_by_actor_id)
+       VALUES ($1, $2, $3, 'pnc_report', 'manual_upload', 'operational', 'quarantined', 1, $4)`,
+      [ids.tenant, ids.evidence, ids.location, ids.actor]
+    );
+    const canonicalKey = `tenants/${ids.tenant}/evidence/${ids.evidence}/versions/1/original`;
+    await client.query(
+      `INSERT INTO bm.evidence_object_versions
+        (tenant_id, evidence_id, object_version, original_filename, media_type, byte_size,
+         checksum_sha256, storage_provider, storage_key, created_by_actor_id)
+       VALUES ($1, $2, 1, 'upgrade.pdf', 'application/pdf', 5, $3, 'local-test', $4, $5)`,
+      [ids.tenant, ids.evidence, "e".repeat(64), invalidStorageKey ? `legacy/${ids.evidence}` : canonicalKey, ids.actor]
+    );
+    await client.query(
+      `INSERT INTO bm.outbox_events
+        (tenant_id, id, location_id, aggregate_type, aggregate_id, aggregate_version,
+         event_type, schema_version, payload)
+       VALUES ($1, $2, $3, 'evidence', $4, 1, 'internal.evidence.received.v1', 1, $5::jsonb)`,
+      [ids.tenant, ids.event, ids.location, ids.evidence,
+        JSON.stringify({ evidence_id: ids.evidence, evidence_object_version: 1 })]
+    );
+    await client.query(
+      `INSERT INTO bm.durable_jobs
+        (tenant_id, id, location_id, source_outbox_event_id, consumer, dedup_key,
+         job_type, handler_version, payload, evidence_id, evidence_object_version)
+       VALUES ($1, $2, $3, $4, 'evidence-noop-worker', $5,
+         'internal.evidence.noop.v1', 1, $6::jsonb, $7, 1)`,
+      [ids.tenant, ids.job, ids.location, ids.event, `upgrade:${ids.evidence}:v1`,
+        JSON.stringify({ evidence_id: ids.evidence, evidence_object_version: 1 }), ids.evidence]
+    );
+    await client.query("COMMIT");
+    return ids;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+    await database.end();
   }
 }
 
@@ -122,6 +205,55 @@ describe("forward migration discipline", () => {
     expect(replay.status, replay.stderr).toBe(0);
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
+  }));
+  it("upgrades approved seeded 001-014 data through 015 without rewrite", () => disposable(async (url) => {
+    await applyExactMigrations(url, approvedThrough014);
+    const ids = await seedMg02UpgradeData(url);
+    const migrated = run("migrate.mjs", url);
+    expect(migrated.status, migrated.stderr).toBe(0);
+    expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
+      ...approvedThrough014.map((name) => `unchanged ${name}`),
+      "applied 015_mg02_security_remediation.sql"
+    ]);
+    const database = createDatabasePool(url);
+    const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
+    runtimeUrl.pathname = new URL(url).pathname;
+    const runtime = createDatabasePool(runtimeUrl.toString());
+    const evidence = await withPolicyTransaction(
+      runtime, { actorId: ids.actor, tenantId: ids.tenant },
+      (client) => client.query<{ evidence: number; versions: number }>(
+        `SELECT
+          (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
+          (SELECT count(*)::int FROM bm.evidence_object_versions WHERE evidence_id = $1) AS versions`,
+        [ids.evidence]
+      )
+    );
+    expect(evidence.rows[0]).toEqual({ evidence: 1, versions: 1 });
+    const jobs = await queryAsTenant<{ jobs: number }>(
+      database, ids.tenant, "SELECT count(*)::int AS jobs FROM bm.durable_jobs WHERE id = $1", [ids.job]
+    );
+    expect(jobs[0]).toEqual({ jobs: 1 });
+    await runtime.end();
+    await database.end();
+    await checkApplied(url);
+  }));
+
+  it("atomically rejects ambiguous pre-015 physical ownership without rewriting it", () => disposable(async (url) => {
+    await applyExactMigrations(url, approvedThrough014);
+    const ids = await seedMg02UpgradeData(url, true);
+    const rejected = run("migrate.mjs", url);
+    expect(rejected.status).not.toBe(0);
+    expect(rejected.stderr).toContain("existing evidence storage key is not canonical");
+    const database = createDatabasePool(url);
+    expect((await database.query<{ names: string[] }>(
+      "SELECT array_agg(name ORDER BY name) AS names FROM bm_migrations.applied"
+    )).rows[0]?.names).toEqual(approvedThrough014);
+    const key = await queryAsTenant<{ storage_key: string }>(
+      database, ids.tenant,
+      "SELECT storage_key FROM bm.evidence_object_versions WHERE evidence_id = $1", [ids.evidence]
+    );
+    expect(key[0]?.storage_key).toBe(`legacy/${ids.evidence}`);
+    await database.end();
   }));
   it("upgrades an exact migration-011 database through MG-02 without reset and preserves existing rows", () => disposable(async (url) => {
     await applyExactMigrations(url, mg02BaseMigrations);

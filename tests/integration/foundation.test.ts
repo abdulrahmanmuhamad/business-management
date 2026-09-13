@@ -16,7 +16,10 @@ const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (testDatabaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required.");
+const testWorkerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
+if (testWorkerDatabaseUrl === undefined) throw new Error("TEST_WORKER_DATABASE_URL is required.");
 const pool = createDatabasePool(testDatabaseUrl);
+const workerPool = createDatabasePool(testWorkerDatabaseUrl);
 
 interface Fixture {
   tenantId: string;
@@ -57,7 +60,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await pool.end();
+  await Promise.all([pool.end(), workerPool.end()]);
 });
 
 describe("tenant-scoped foundation", () => {
@@ -323,11 +326,11 @@ describe("foundation worker", () => {
       expectedVersion: 0,
       idempotencyKey: randomUUID()
     });
-    await expect(processOneFoundationDelivery(pool, fixture.tenantId)).resolves.toEqual({
+    await expect(processOneFoundationDelivery(workerPool, fixture.tenantId)).resolves.toEqual({
       status: "processed",
       eventId: event.outboxEventId
     });
-    await expect(processOneFoundationDelivery(pool, fixture.tenantId)).resolves.toEqual({ status: "idle" });
+    await expect(processOneFoundationDelivery(workerPool, fixture.tenantId)).resolves.toEqual({ status: "idle" });
 
     await withTenantTransaction(pool, fixture.tenantId, async (client) => {
       const delivery = await client.query<{ status: string; attempt_count: number }>(
@@ -359,7 +362,7 @@ describe("foundation worker", () => {
       );
     });
 
-    const result = await processOneFoundationDelivery(pool, fixture.tenantId);
+    const result = await processOneFoundationDelivery(workerPool, fixture.tenantId);
     expect(result).toMatchObject({ status: "quarantined", eventId });
     expect(result.error).toContain("Unsupported foundation event type");
     await withTenantTransaction(pool, fixture.tenantId, async (client) => {

@@ -3,7 +3,7 @@ import { parseWorkerConfig } from "../../apps/worker/src/config.js";
 
 const enabled = {
   WORKER_ENABLED: "true", WORKER_TENANT_ID: "00000000-0000-4000-8000-000000000001",
-  DATABASE_URL: "postgresql://synthetic:synthetic@127.0.0.1/bm_test"
+  WORKER_DATABASE_URL: "postgresql://synthetic:synthetic@127.0.0.1/bm_test"
 };
 describe("explicit worker configuration", () => {
   it("accepts valid enabled configuration", () => {
@@ -16,7 +16,7 @@ describe("explicit worker configuration", () => {
     expect(() => parseWorkerConfig({ ...enabled, WORKER_TENANT_ID: tenant })).toThrow("WORKER_TENANT_ID");
   });
   it.each([undefined, "", "https://example.invalid"])("rejects enabled worker database %s", (database) => {
-    expect(() => parseWorkerConfig({ ...enabled, DATABASE_URL: database })).toThrow("DATABASE_URL");
+    expect(() => parseWorkerConfig({ ...enabled, WORKER_DATABASE_URL: database })).toThrow("WORKER_DATABASE_URL");
   });
   it("requires intentional disabled mode but no processing credentials in it", () => {
     expect(parseWorkerConfig({ WORKER_ENABLED: "false" })).toEqual({ enabled: false, port: 3001, pollInterval: 250 });

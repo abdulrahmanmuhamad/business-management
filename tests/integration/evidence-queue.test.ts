@@ -15,19 +15,31 @@ import {
   executeClaimedDurableJob,
   processOneEvidenceJobEnqueue,
   processOneEvidenceNoopJob,
-  withTenantTransaction,
+  provisionTenantPrimaryOwner,
+  withEvidenceActorTransaction,
+  withTenantTransaction as withRawTenantTransaction,
+  withWorkerTransaction,
+  type DatabasePool,
   type TenantClient
 } from "@bm/database";
+import { withPolicyTransaction } from "../../packages/database/src/pool.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (testDatabaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required.");
+const testWorkerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
+if (testWorkerDatabaseUrl === undefined) throw new Error("TEST_WORKER_DATABASE_URL is required.");
 const pool = createDatabasePool(testDatabaseUrl);
+const workerPool = createDatabasePool(testWorkerDatabaseUrl);
+const shortLockWorkerUrl = new URL(testWorkerDatabaseUrl);
+shortLockWorkerUrl.searchParams.set("options", "-c lock_timeout=200ms");
+const shortLockWorkerPool = createDatabasePool(shortLockWorkerUrl.toString());
 
 interface Fixture {
   readonly tenantId: string;
   readonly actorId: string;
+  readonly membershipId: string;
   readonly legalEntityId: string;
   readonly locationId: string;
 }
@@ -55,7 +67,13 @@ async function createFixture(label: string): Promise<Fixture> {
     pncWindowCutoff: "22:00:00",
     businessDayCutoff: "04:00:00"
   });
-  return fixture;
+  await pool.query(
+    `INSERT INTO bm_auth.users (id, name, email, email_verified, status)
+     VALUES ($1, $2, $3, true, 'active')`,
+    [fixture.actorId, `Synthetic ${label} owner`, `mg02-${label.toLowerCase()}-${fixture.actorId}@example.invalid`]
+  );
+  const membershipId = await provisionTenantPrimaryOwner(pool, fixture.tenantId, fixture.actorId);
+  return { ...fixture, membershipId };
 }
 
 async function insertEvidenceBundle(
@@ -68,6 +86,7 @@ async function insertEvidenceBundle(
     readonly locationId?: string;
     readonly includeQueue?: boolean;
     readonly includeDelivery?: boolean;
+    readonly status?: "clean" | "quarantined" | "rejected";
   } = {}
 ): Promise<EvidenceBundle> {
   const evidenceId = randomUUID();
@@ -84,9 +103,9 @@ async function insertEvidenceBundle(
       (tenant_id, id, location_id, purpose, source_kind, sensitivity, status,
        current_object_version, created_by_actor_id, retention_record_type, retention_policy_version,
        archive_after)
-     VALUES ($1, $2, $3, 'pnc_report', 'manual_upload', 'operational', 'quarantined',
+     VALUES ($1, $2, $3, 'pnc_report', 'manual_upload', 'operational', $5,
        1, $4, 'evidence', 1, transaction_timestamp() + interval '3 years')`,
-    [fixture.tenantId, evidenceId, locationId, fixture.actorId]
+    [fixture.tenantId, evidenceId, locationId, fixture.actorId, input.status ?? "quarantined"]
   );
   await client.query(
     `INSERT INTO bm.evidence_object_versions
@@ -123,6 +142,24 @@ async function insertEvidenceBundle(
   return { evidenceId, eventId, auditId, checksum };
 }
 
+async function insertEvidenceVersion(
+  client: TenantClient,
+  fixture: Fixture,
+  evidenceId: string,
+  objectVersion: number,
+  storageKey = `tenants/${fixture.tenantId}/evidence/${evidenceId}/versions/${objectVersion}/original`
+): Promise<void> {
+  await client.query(
+    `INSERT INTO bm.evidence_object_versions
+      (tenant_id, evidence_id, object_version, original_filename, media_type, byte_size,
+       checksum_sha256, storage_provider, storage_key, created_by_actor_id)
+     VALUES ($1, $2, $3, 'stable-source.pdf', 'application/pdf', 5, $4,
+       'local-test', $5, $6)`,
+    [fixture.tenantId, evidenceId, objectVersion, String(objectVersion).padStart(64, "0"),
+      storageKey, fixture.actorId]
+  );
+}
+
 async function createEvidenceBundle(
   fixture: Fixture,
   input: Parameters<typeof insertEvidenceBundle>[2] = {}
@@ -130,8 +167,27 @@ async function createEvidenceBundle(
   return withTenantTransaction(pool, fixture.tenantId, (client) => insertEvidenceBundle(client, fixture, input));
 }
 
+async function withTenantTransaction<T>(
+  selectedPool: DatabasePool,
+  tenantId: string,
+  callback: (client: TenantClient) => Promise<T>
+): Promise<T> {
+  const fixture = [tenantA, tenantB].find((candidate) => candidate?.tenantId === tenantId);
+  if (selectedPool === pool && fixture !== undefined) {
+    return withEvidenceActorTransaction(pool, fixture.actorId, tenantId, callback);
+  }
+  return withRawTenantTransaction(selectedPool, tenantId, callback);
+}
+
+function withWorker<T>(
+  fixture: Fixture,
+  callback: (client: TenantClient) => Promise<T>
+): Promise<T> {
+  return withWorkerTransaction(workerPool, fixture.tenantId, "mg02-test-inspect", callback);
+}
+
 async function enqueue(bundle: EvidenceBundle, fixture: Fixture): Promise<string> {
-  const result = await processOneEvidenceJobEnqueue(pool, fixture.tenantId);
+  const result = await processOneEvidenceJobEnqueue(workerPool, fixture.tenantId);
   expect(result).toMatchObject({ status: "enqueued", eventId: bundle.eventId });
   if (result.status !== "enqueued") throw new Error("Synthetic evidence job did not enqueue.");
   return result.jobId;
@@ -141,20 +197,52 @@ async function insertDirectJob(
   fixture: Fixture,
   bundle: EvidenceBundle,
   jobType: string,
-  maxAttempts: number
+  maxAttempts: number,
+  payload: unknown = { evidence_id: bundle.evidenceId, evidence_object_version: 1 },
+  handlerVersion = 1
 ): Promise<string> {
   const jobId = randomUUID();
-  await withTenantTransaction(pool, fixture.tenantId, (client) => client.query(
+  await withWorkerTransaction(workerPool, fixture.tenantId, "mg02-test-insert", (client) => client.query(
     `INSERT INTO bm.durable_jobs
       (tenant_id, id, location_id, source_outbox_event_id, consumer, dedup_key,
        job_type, handler_version, payload, evidence_id, evidence_object_version, max_attempts)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8::jsonb, $9, 1, $10)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, 1, $11)`,
     [fixture.tenantId, jobId, fixture.locationId, bundle.eventId, evidenceNoopWorker,
-      `direct:${jobId}:v1`, jobType,
-      JSON.stringify({ evidence_id: bundle.evidenceId, evidence_object_version: 1 }),
+      `direct:${jobId}:v1`, jobType, handlerVersion, JSON.stringify(payload),
       bundle.evidenceId, maxAttempts]
   ));
   return jobId;
+}
+
+async function holdEvidenceEffectConflict(
+  fixture: Fixture,
+  bundle: EvidenceBundle,
+  jobId: string
+): Promise<() => Promise<void>> {
+  const client = await workerPool.connect();
+  let released = false;
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_worker");
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [fixture.tenantId]);
+    await client.query("SELECT set_config('app.worker_service', 'mg02-lock-fixture', true)");
+    await client.query(
+      `INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect)
+       VALUES ($1, $2, $3, $4::jsonb)`,
+      [fixture.tenantId, evidenceNoopWorker, bundle.eventId,
+        JSON.stringify({ fixture_lock: true, job_id: jobId })]
+    );
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    client.release();
+    throw error;
+  }
+  return async () => {
+    if (released) return;
+    released = true;
+    await client.query("ROLLBACK");
+    client.release();
+  };
 }
 
 let tenantA: Fixture;
@@ -166,7 +254,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await pool.end();
+  await Promise.all([pool.end(), workerPool.end(), shortLockWorkerPool.end()]);
 });
 
 describe("MG-02 evidence metadata foundation", () => {
@@ -194,6 +282,53 @@ describe("MG-02 evidence metadata foundation", () => {
         WHERE checksum_sha256 = $1 OR evidence_id = $2`, [bundle.checksum, bundle.evidenceId]
     ));
     expect(ordinary.rowCount).toBe(0);
+
+    const forged = await withPolicyTransaction(
+      pool, { actorId: tenantA.actorId, tenantId: tenantB.tenantId },
+      (client) => client.query(
+        `SELECT evidence_id FROM bm.evidence_object_versions
+          WHERE checksum_sha256 = $1 OR evidence_id = $2`, [bundle.checksum, bundle.evidenceId]
+      )
+    );
+    expect(forged.rowCount).toBe(0);
+    await expect(withEvidenceActorTransaction(
+      pool, tenantA.actorId, tenantB.tenantId,
+      (client) => client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])
+    )).rejects.toThrow(/active tenant membership/iu);
+
+    const administratorId = randomUUID();
+    await pool.query(
+      `INSERT INTO bm_auth.users (id, name, email, email_verified, status)
+       VALUES ($1, 'Synthetic platform administrator', $2, true, 'active')`,
+      [administratorId, `mg02-admin-${administratorId}@example.invalid`]
+    );
+    await pool.query(
+      "INSERT INTO bm_auth.platform_administrators (user_id, status) VALUES ($1, 'active')",
+      [administratorId]
+    );
+    const noGrant = await withPolicyTransaction(
+      pool, { actorId: administratorId, tenantId: tenantB.tenantId },
+      (client) => client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])
+    );
+    expect(noGrant.rowCount).toBe(0);
+
+    const supportGrantId = randomUUID();
+    await withPolicyTransaction(pool, { actorId: tenantB.actorId, tenantId: tenantB.tenantId }, (client) => client.query(
+      `INSERT INTO bm.support_grants
+        (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
+         starts_at, ends_at, status, requested_by_user_id, approved_by_membership_id, approved_at)
+       VALUES ($1, $2, $3, 'READ_ONLY', ARRAY[$4]::uuid[], ARRAY['evidence'], ARRAY['view'], ARRAY['*'],
+         statement_timestamp() - interval '1 minute', statement_timestamp() + interval '1 hour',
+         'approved', $3, $5, statement_timestamp())`,
+      [tenantB.tenantId, supportGrantId, administratorId, tenantB.locationId, tenantB.membershipId]
+    ));
+    const supportDenied = await withPolicyTransaction(
+      pool,
+      { actorId: administratorId, tenantId: tenantB.tenantId, supportGrantId },
+      (client) => client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])
+    );
+    expect(supportDenied.rowCount).toBe(0);
+
     const support = await pool.connect();
     try {
       await support.query("BEGIN");
@@ -203,6 +338,63 @@ describe("MG-02 evidence metadata foundation", () => {
       expect((await support.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])).rowCount).toBe(0);
       await support.query("ROLLBACK");
     } finally { await support.query("ROLLBACK").catch(() => undefined); support.release(); }
+  });
+
+  it("allows only current active business authority for each tenant", async () => {
+    const [bundleA, bundleB] = await Promise.all([
+      createEvidenceBundle(tenantA, { includeQueue: false }),
+      createEvidenceBundle(tenantB, { includeQueue: false })
+    ]);
+    await expect(withEvidenceActorTransaction(
+      pool, tenantA.actorId, tenantA.tenantId,
+      (client) => client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundleA.evidenceId])
+    )).resolves.toMatchObject({ rowCount: 1 });
+    await expect(withEvidenceActorTransaction(
+      pool, tenantB.actorId, tenantB.tenantId,
+      (client) => client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundleB.evidenceId])
+    )).resolves.toMatchObject({ rowCount: 1 });
+
+    const suspendedId = randomUUID();
+    const disabledId = randomUUID();
+    const nonmemberId = randomUUID();
+    await pool.query(
+      `INSERT INTO bm_auth.users (id, name, email, email_verified, status) VALUES
+       ($1, 'Suspended member', $4, true, 'active'),
+       ($2, 'Disabled member', $5, true, 'disabled'),
+       ($3, 'Nonmember', $6, true, 'active')`,
+      [suspendedId, disabledId, nonmemberId,
+        `suspended-${suspendedId}@example.invalid`, `disabled-${disabledId}@example.invalid`,
+        `nonmember-${nonmemberId}@example.invalid`]
+    );
+    await withPolicyTransaction(pool, { actorId: tenantA.actorId, tenantId: tenantA.tenantId }, (client) => client.query(
+      `INSERT INTO bm.tenant_memberships
+        (tenant_id, id, user_id, role, status, activated_at)
+       VALUES ($1, $2, $3, 'employee', 'suspended', statement_timestamp()),
+              ($1, $4, $5, 'employee', 'active', statement_timestamp())`,
+      [tenantA.tenantId, randomUUID(), suspendedId, randomUUID(), disabledId]
+    ));
+    for (const actorId of [suspendedId, disabledId, nonmemberId]) {
+      const rows = await withPolicyTransaction(
+        pool, { actorId, tenantId: tenantA.tenantId },
+        (client) => client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundleA.evidenceId])
+      );
+      expect(rows.rowCount).toBe(0);
+    }
+  });
+
+  it("rechecks actor status on every statement instead of caching authority", async () => {
+    const bundle = await createEvidenceBundle(tenantA, { includeQueue: false });
+    try {
+      await withEvidenceActorTransaction(pool, tenantA.actorId, tenantA.tenantId, async (client) => {
+        expect((await client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])).rowCount)
+          .toBe(1);
+        await pool.query("UPDATE bm_auth.users SET status = 'suspended' WHERE id = $1", [tenantA.actorId]);
+        expect((await client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])).rowCount)
+          .toBe(0);
+      });
+    } finally {
+      await pool.query("UPDATE bm_auth.users SET status = 'active' WHERE id = $1", [tenantA.actorId]);
+    }
   });
 
   it("fails closed when tenant context is missing", async () => {
@@ -286,18 +478,142 @@ describe("MG-02 evidence metadata foundation", () => {
         retention_policy_version: 1, archived_at: null, legal_hold: false
       });
       await client.query(
-        `UPDATE bm.evidence_objects SET status = 'clean', version = 2 WHERE id = $1`, [bundle.evidenceId]
+        `UPDATE bm.evidence_objects SET legal_hold = true, version = 2 WHERE id = $1`, [bundle.evidenceId]
       );
     });
     await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
       `UPDATE bm.evidence_objects SET status = 'rejected' WHERE id = $1`, [bundle.evidenceId]
-    ))).rejects.toThrow(/advance version/u);
+    ))).rejects.toThrow(/reviewed command/u);
   });
 
   it("rejects a location association that is not in the evidence tenant", async () => {
     await expect(withTenantTransaction(pool, tenantA.tenantId, async (client) => {
       await insertEvidenceBundle(client, tenantA, { locationId: tenantB.locationId });
     })).rejects.toThrow(/foreign key/u);
+  });
+
+  it("binds physical storage identity to the exact tenant, evidence and version", async () => {
+    const source = await createEvidenceBundle(tenantA, { includeQueue: false });
+    const sourceKey = `tenants/${tenantA.tenantId}/evidence/${source.evidenceId}/versions/1/original`;
+    const candidateId = randomUUID();
+    await expect(withTenantTransaction(pool, tenantB.tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO bm.evidence_objects
+          (tenant_id, id, location_id, purpose, source_kind, sensitivity, status,
+           current_object_version, created_by_actor_id)
+         VALUES ($1, $2, $3, 'pnc_report', 'manual_upload', 'operational', 'quarantined', 1, $4)`,
+        [tenantB.tenantId, candidateId, tenantB.locationId, tenantB.actorId]
+      );
+      await insertEvidenceVersion(client, tenantB, candidateId, 1, sourceKey);
+    })).rejects.toThrow(/canonical_storage_key|check constraint/u);
+
+    const mismatchedKeys: readonly ((evidenceId: string) => string)[] = [
+      (evidenceId: string) => `tenants/${tenantB.tenantId}/evidence/${evidenceId}/versions/2/original`,
+      () => `tenants/${tenantB.tenantId}/evidence/${randomUUID()}/versions/1/original`,
+      (evidenceId: string) => `tenants/${tenantA.tenantId}/evidence/${evidenceId}/versions/1/original`
+    ];
+    for (const buildKey of mismatchedKeys) {
+      const evidenceId = randomUUID();
+      const key = buildKey(evidenceId);
+      await expect(withTenantTransaction(pool, tenantB.tenantId, async (client) => {
+        await client.query(
+          `INSERT INTO bm.evidence_objects
+            (tenant_id, id, location_id, purpose, source_kind, sensitivity, status,
+             current_object_version, created_by_actor_id)
+           VALUES ($1, $2, $3, 'pnc_report', 'manual_upload', 'operational', 'quarantined', 1, $4)`,
+          [tenantB.tenantId, evidenceId, tenantB.locationId, tenantB.actorId]
+        );
+        await insertEvidenceVersion(client, tenantB, evidenceId, 1, key);
+      })).rejects.toThrow(/canonical_storage_key|check constraint/u);
+    }
+
+    await withWorker(tenantA, async (client) => {
+      const uniqueness = await client.query<{ present: boolean }>(
+        `SELECT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'evidence_object_versions_physical_identity_unique'
+            AND conrelid = 'bm.evidence_object_versions'::regclass
+        ) AS present`
+      );
+      expect(uniqueness.rows[0]?.present).toBe(true);
+    });
+  });
+
+  it("allows only monotonic same-object evidence heads and immutable lifecycle/history", async () => {
+    const bundle = await createEvidenceBundle(tenantA, { includeQueue: false });
+    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+      await insertEvidenceVersion(client, tenantA, bundle.evidenceId, 2);
+      await client.query(
+        "UPDATE bm.evidence_objects SET current_object_version = 2, version = 2 WHERE id = $1",
+        [bundle.evidenceId]
+      );
+    });
+    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
+      "UPDATE bm.evidence_objects SET current_object_version = 1, version = 3 WHERE id = $1",
+      [bundle.evidenceId]
+    ))).rejects.toThrow(/cannot move backward/u);
+
+    const foreign = await createEvidenceBundle(tenantA, { includeQueue: false });
+    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+      await insertEvidenceVersion(client, tenantA, foreign.evidenceId, 2);
+      await insertEvidenceVersion(client, tenantA, foreign.evidenceId, 3);
+      await client.query(
+        "UPDATE bm.evidence_objects SET current_object_version = 3, version = 2 WHERE id = $1",
+        [foreign.evidenceId]
+      );
+    });
+    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
+      "UPDATE bm.evidence_objects SET current_object_version = 3, version = 3 WHERE id = $1",
+      [bundle.evidenceId]
+    ))).rejects.toThrow(/foreign key/u);
+
+    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
+      "UPDATE bm.evidence_objects SET status = 'clean', version = 3 WHERE id = $1",
+      [bundle.evidenceId]
+    ))).rejects.toThrow(/reviewed command/u);
+    const clean = await createEvidenceBundle(tenantA, { includeQueue: false, status: "clean" });
+    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
+      "UPDATE bm.evidence_objects SET status = 'quarantined', version = 2 WHERE id = $1",
+      [clean.evidenceId]
+    ))).rejects.toThrow(/reviewed command/u);
+    const rejected = await createEvidenceBundle(tenantA, { includeQueue: false, status: "rejected" });
+    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
+      "UPDATE bm.evidence_objects SET status = 'clean', version = 2 WHERE id = $1",
+      [rejected.evidenceId]
+    ))).rejects.toThrow(/reviewed command/u);
+    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
+      "UPDATE bm.evidence_object_versions SET original_filename = 'changed.pdf' WHERE evidence_id = $1",
+      [bundle.evidenceId]
+    ))).rejects.toThrow(/permission denied|immutable/u);
+
+    const auditId = randomUUID();
+    const outboxId = randomUUID();
+    await expect(withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+      await client.query(
+        "UPDATE bm.evidence_objects SET status = 'clean', version = 3 WHERE id = $1",
+        [bundle.evidenceId]
+      );
+      await client.query(
+        `INSERT INTO bm.audit_events
+          (tenant_id, id, actor_id, action, record_type, record_id, record_version, details)
+         VALUES ($1, $2, $3, 'unsafe_state', 'evidence', $4, 3, '{}'::jsonb)`,
+        [tenantA.tenantId, auditId, tenantA.actorId, bundle.evidenceId]
+      );
+      await client.query(
+        `INSERT INTO bm.outbox_events
+          (tenant_id, id, aggregate_type, aggregate_id, aggregate_version, event_type, payload)
+         VALUES ($1, $2, 'evidence', $3, 3, 'internal.evidence.unsafe.v1', '{}'::jsonb)`,
+        [tenantA.tenantId, outboxId, bundle.evidenceId]
+      );
+    })).rejects.toThrow(/reviewed command/u);
+    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+      expect((await client.query("SELECT id FROM bm.audit_events WHERE id = $1", [auditId])).rowCount).toBe(0);
+      expect((await client.query("SELECT id FROM bm.outbox_events WHERE id = $1", [outboxId])).rowCount).toBe(0);
+      const head = await client.query<{ current_object_version: number; version: number }>(
+        "SELECT current_object_version, version FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId]
+      );
+      expect(head.rows[0]).toEqual({ current_object_version: 2, version: 2 });
+    });
   });
 
   it("installs only the justified tenant/checksum, tenant/location, availability, lease, and evidence-job indexes", async () => {
@@ -317,7 +633,7 @@ describe("MG-02 outbox to durable job linkage", () => {
   it("commits evidence, audit, outbox, delivery, enqueue receipt, and job without binary audit payloads", async () => {
     const bundle = await createEvidenceBundle(tenantA);
     const jobId = await enqueue(bundle, tenantA);
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await withWorker(tenantA, async (client) => {
       const state = await client.query<{
         evidence: number; audit: number; outbox: number; delivery_status: string;
         jobs: number; receipts: number; effects: number; audit_details: unknown;
@@ -338,7 +654,7 @@ describe("MG-02 outbox to durable job linkage", () => {
       });
       expect(JSON.stringify(state.rows[0]?.audit_details)).not.toContain("synthetic-report.pdf");
     });
-    await expect(processOneEvidenceNoopJob(pool, tenantA.tenantId)).resolves.toEqual({ status: "succeeded", jobId });
+    await expect(processOneEvidenceNoopJob(workerPool, tenantA.tenantId)).resolves.toEqual({ status: "succeeded", jobId });
   });
 
   it("rolls back authoritative evidence, audit, outbox, and delivery together and creates no job", async () => {
@@ -349,7 +665,7 @@ describe("MG-02 outbox to durable job linkage", () => {
       ids.event = bundle.eventId;
       throw new Error("Synthetic transaction interruption");
     })).rejects.toThrow("Synthetic transaction interruption");
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await withWorker(tenantA, async (client) => {
       const row = await client.query<{ evidence: number; outbox: number; delivery: number; jobs: number }>(
         `SELECT
           (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
@@ -370,7 +686,7 @@ describe("MG-02 outbox to durable job linkage", () => {
           SET status = 'retryable', processed_at = NULL, available_at = transaction_timestamp()
         WHERE event_id = $1 AND consumer = $2`, [bundle.eventId, evidenceJobEnqueuer]
     ));
-    expect(await processOneEvidenceJobEnqueue(pool, tenantA.tenantId)).toMatchObject({
+    expect(await processOneEvidenceJobEnqueue(workerPool, tenantA.tenantId)).toMatchObject({
       status: "enqueued", eventId: bundle.eventId, jobId: firstJobId
     });
 
@@ -390,10 +706,10 @@ describe("MG-02 outbox to durable job linkage", () => {
         [tenantA.tenantId, duplicateEventId, evidenceJobEnqueuer]
       );
     });
-    expect(await processOneEvidenceJobEnqueue(pool, tenantA.tenantId)).toMatchObject({
+    expect(await processOneEvidenceJobEnqueue(workerPool, tenantA.tenantId)).toMatchObject({
       status: "enqueued", eventId: duplicateEventId, jobId: firstJobId
     });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await withWorker(tenantA, async (client) => {
       expect((await client.query(
         "SELECT id FROM bm.durable_jobs WHERE evidence_id = $1", [bundle.evidenceId]
       )).rowCount).toBe(1);
@@ -401,7 +717,7 @@ describe("MG-02 outbox to durable job linkage", () => {
         "SELECT outbox_event_id FROM bm.job_enqueue_receipts WHERE job_id = $1", [firstJobId]
       )).rowCount).toBe(2);
     });
-    await expect(processOneEvidenceNoopJob(pool, tenantA.tenantId)).resolves.toEqual({
+    await expect(processOneEvidenceNoopJob(workerPool, tenantA.tenantId)).resolves.toEqual({
       status: "succeeded", jobId: firstJobId
     });
   });
@@ -410,9 +726,9 @@ describe("MG-02 outbox to durable job linkage", () => {
     const bundle = await createEvidenceBundle(tenantA, {
       eventPayload: { evidence_id: randomUUID(), evidence_object_version: 1, job_type: "shell.execute.v1" }
     });
-    const result = await processOneEvidenceJobEnqueue(pool, tenantA.tenantId);
+    const result = await processOneEvidenceJobEnqueue(workerPool, tenantA.tenantId);
     expect(result).toMatchObject({ status: "quarantined", eventId: bundle.eventId });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await withWorker(tenantA, async (client) => {
       const delivery = await client.query<{ status: string; attempt_count: number }>(
         "SELECT status, attempt_count FROM bm.outbox_deliveries WHERE event_id = $1", [bundle.eventId]
       );
@@ -425,13 +741,81 @@ describe("MG-02 outbox to durable job linkage", () => {
 });
 
 describe("MG-02 durable job claims, retries, and tenancy", () => {
+  it("keeps service execution structurally unavailable to the business runtime", async () => {
+    await expect(withWorkerTransaction(
+      pool, tenantA.tenantId, "forged-business-worker", async () => undefined
+    )).rejects.toThrow(/permission denied to set role/u);
+    await expect(withRawTenantTransaction(
+      workerPool, tenantA.tenantId, async () => undefined
+    )).rejects.toThrow(/permission denied to set role/u);
+    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
+    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
+      `INSERT INTO bm.durable_jobs
+        (tenant_id, id, location_id, source_outbox_event_id, consumer, dedup_key,
+         job_type, handler_version, payload, evidence_id, evidence_object_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8::jsonb, $9, 1)`,
+      [tenantA.tenantId, randomUUID(), tenantA.locationId, bundle.eventId, evidenceNoopWorker,
+        `business:${randomUUID()}:v1`, evidenceNoopJobType,
+        JSON.stringify({ evidence_id: bundle.evidenceId, evidence_object_version: 1 }), bundle.evidenceId]
+    ))).rejects.toThrow(/permission denied/u);
+  });
+
+  it.each([
+    { handler: "arbitrary" },
+    { file_bytes_base64: "YQ==" },
+    { bytes: [1, 2, 3] },
+    { tenant_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" },
+    { arbitrary: true },
+    { oversized: "x".repeat(16_384) }
+  ])("rejects malformed known-job payload at direct database insertion %#", async (extra) => {
+    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
+    await expect(insertDirectJob(
+      tenantA, bundle, evidenceNoopJobType, 3,
+      { evidence_id: bundle.evidenceId, evidence_object_version: 1, ...extra }
+    )).rejects.toThrow(/registered_payload_shape|check constraint/u);
+  });
+
+  it.each([null, [], "payload"])("rejects non-object direct known-job payload %#", async (payload) => {
+    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
+    await expect(insertDirectJob(tenantA, bundle, evidenceNoopJobType, 3, payload))
+      .rejects.toThrow(/check constraint/u);
+  });
+
+  it("rejects direct durable-job tenant manipulation", async () => {
+    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
+    const jobId = await insertDirectJob(tenantA, bundle, evidenceNoopJobType, 3);
+    await expect(withWorker(tenantA, (client) => client.query(
+      "UPDATE bm.durable_jobs SET tenant_id = $2, version = version + 1 WHERE id = $1",
+      [jobId, tenantB.tenantId]
+    ))).rejects.toThrow(/immutable|row-level security/u);
+    const claim = await claimNextDurableJob(
+      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker-tenant-guard"
+    );
+    if (claim.status !== "claimed") throw new Error("Expected tenant-guard job claim.");
+    await expect(executeClaimedDurableJob(workerPool, claim.claim)).resolves.toEqual({ status: "succeeded", jobId });
+  });
+
+  it("uses database time with half-open lease semantics", async () => {
+    await withWorker(tenantA, async (client) => {
+      const boundary = await client.query<{ before: boolean; equal: boolean; after: boolean }>(
+        `WITH authoritative AS (SELECT clock_timestamp() AS database_now)
+         SELECT
+          database_now < database_now + interval '1 millisecond' AS before,
+          database_now < database_now AS equal,
+          database_now < database_now - interval '1 millisecond' AS after
+         FROM authoritative`
+      );
+      expect(boundary.rows[0]).toEqual({ before: true, equal: false, after: false });
+    });
+  });
+
   it("commits a durable claim and keeps business actor distinct from worker service identity", async () => {
     const bundle = await createEvidenceBundle(tenantA);
     const jobId = await enqueue(bundle, tenantA);
-    const result = await claimNextDurableJob(pool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.claim", 30);
+    const result = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.claim", 30);
     expect(result.status).toBe("claimed");
     if (result.status !== "claimed") throw new Error("Expected a durable job claim.");
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await withWorker(tenantA, async (client) => {
       const job = await client.query<{ status: string; attempt_count: number; claimed_by_service: string }>(
         "SELECT status, attempt_count, claimed_by_service FROM bm.durable_jobs WHERE id = $1", [jobId]
       );
@@ -442,23 +826,23 @@ describe("MG-02 durable job claims, retries, and tenancy", () => {
       )).rowCount).toBe(1);
     });
     await expect(claimNextDurableJob(
-      pool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.other", 30
+      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.other", 30
     )).resolves.toEqual({ status: "idle" });
-    await expect(executeClaimedDurableJob(pool, result.claim)).resolves.toEqual({ status: "succeeded", jobId });
+    await expect(executeClaimedDurableJob(workerPool, result.claim)).resolves.toEqual({ status: "succeeded", jobId });
   });
 
   it("reclaims an abandoned expired lease, preserves attempt history, and rejects the stale worker", async () => {
     const bundle = await createEvidenceBundle(tenantA);
     const jobId = await enqueue(bundle, tenantA);
-    const first = await claimNextDurableJob(pool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.crashed", 1);
+    const first = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.crashed", 1);
     if (first.status !== "claimed") throw new Error("Expected first claim.");
     await delay(1100);
-    const second = await claimNextDurableJob(pool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.recovery", 30);
+    const second = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.recovery", 30);
     if (second.status !== "claimed") throw new Error("Expected recovered claim.");
     expect(second.claim.attemptNumber).toBe(2);
-    await expect(executeClaimedDurableJob(pool, first.claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(pool, second.claim)).resolves.toEqual({ status: "succeeded", jobId });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await expect(executeClaimedDurableJob(workerPool, first.claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
+    await expect(executeClaimedDurableJob(workerPool, second.claim)).resolves.toEqual({ status: "succeeded", jobId });
+    await withWorker(tenantA, async (client) => {
       const attempts = await client.query<{ attempt_number: number; outcome: string }>(
         "SELECT attempt_number, outcome FROM bm.job_attempts WHERE job_id = $1 ORDER BY attempt_number", [jobId]
       );
@@ -469,66 +853,126 @@ describe("MG-02 durable job claims, retries, and tenancy", () => {
     });
   });
 
-  it("rolls back partial handler effects, records a retry durably, then succeeds once", async () => {
+  it("rolls back a fixed-handler fault, records retry/backoff, then succeeds once", async () => {
     const bundle = await createEvidenceBundle(tenantA);
     const jobId = await enqueue(bundle, tenantA);
-    const partialKey = `mg02-partial-${jobId}`;
-    const failed = await processOneEvidenceNoopJob(pool, tenantA.tenantId, "mg02-worker.retry", async (client) => {
-      await client.query(
-        "INSERT INTO bm.tenant_settings (tenant_id, key, value) VALUES ($1, $2, '{}'::jsonb)",
-        [tenantA.tenantId, partialKey]
+    const claim = await claimNextDurableJob(
+      shortLockWorkerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.retry"
+    );
+    if (claim.status !== "claimed") throw new Error("Expected retry test claim.");
+    const release = await holdEvidenceEffectConflict(tenantA, bundle, jobId);
+    try {
+      await expect(executeClaimedDurableJob(shortLockWorkerPool, claim.claim)).resolves.toMatchObject({
+        status: "retryable", jobId
+      });
+    } finally { await release(); }
+    await withWorker(tenantA, async (client) => {
+      const state = await client.query<{
+        status: string; attempt_count: number; attempt_outcome: string;
+        retry_seconds: number; effects: number;
+      }>(
+        `SELECT status, attempt_count,
+          (SELECT outcome FROM bm.job_attempts WHERE job_id = $1 AND attempt_number = 1) AS attempt_outcome,
+          extract(epoch FROM available_at - failed_at)::int AS retry_seconds,
+          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
+         FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
       );
-      throw new Error("Synthetic retryable failure\nwith control text");
-    });
-    expect(failed).toMatchObject({ status: "retryable", jobId, error: "Synthetic retryable failure with control text" });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
-      expect((await client.query("SELECT key FROM bm.tenant_settings WHERE key = $1", [partialKey])).rowCount).toBe(0);
-      const job = await client.query<{ status: string; attempt_count: number; last_error_code: string }>(
-        "SELECT status, attempt_count, last_error_code FROM bm.durable_jobs WHERE id = $1", [jobId]
-      );
-      expect(job.rows[0]).toEqual({ status: "retryable", attempt_count: 1, last_error_code: "HANDLER_FAILED" });
+      expect(state.rows[0]).toEqual({
+        status: "retryable", attempt_count: 1, attempt_outcome: "retryable", retry_seconds: 1, effects: 0
+      });
     });
     await delay(1100);
-    await expect(processOneEvidenceNoopJob(pool, tenantA.tenantId, "mg02-worker.retry")).resolves.toEqual({
+    await expect(processOneEvidenceNoopJob(workerPool, tenantA.tenantId, "mg02-worker.retry")).resolves.toEqual({
       status: "succeeded", jobId
     });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
-      const state = await client.query<{ status: string; attempt_count: number; effects: number }>(
+    await withWorker(tenantA, async (client) => {
+      const final = await client.query<{ status: string; attempt_count: number; effects: number }>(
         `SELECT status, attempt_count,
           (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
          FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
       );
-      expect(state.rows[0]).toEqual({ status: "succeeded", attempt_count: 2, effects: 1 });
+      expect(final.rows[0]).toEqual({ status: "succeeded", attempt_count: 2, effects: 1 });
     });
   });
 
-  it("distinguishes terminal quarantined failure from retryable failure", async () => {
+  it("quarantines a fixed-handler fault at max attempts without a partial effect", async () => {
     const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
     const jobId = await insertDirectJob(tenantA, bundle, evidenceNoopJobType, 1);
-    const claim = await claimNextDurableJob(pool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.terminal");
+    const claim = await claimNextDurableJob(
+      shortLockWorkerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.terminal"
+    );
     if (claim.status !== "claimed") throw new Error("Expected terminal test claim.");
-    const result = await executeClaimedDurableJob(pool, claim.claim, async () => {
-      throw new Error("Synthetic terminal failure");
-    });
-    expect(result).toEqual({ status: "quarantined", jobId, error: "Synthetic terminal failure" });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
-      const job = await client.query<{
-        status: string; attempt_count: number; failed_at: Date; quarantined_at: Date;
-      }>("SELECT status, attempt_count, failed_at, quarantined_at FROM bm.durable_jobs WHERE id = $1", [jobId]);
-      expect(job.rows[0]).toMatchObject({ status: "quarantined", attempt_count: 1 });
-      expect(job.rows[0]?.failed_at).toBeInstanceOf(Date);
-      expect(job.rows[0]?.quarantined_at).toBeInstanceOf(Date);
+    const release = await holdEvidenceEffectConflict(tenantA, bundle, jobId);
+    try {
+      await expect(executeClaimedDurableJob(shortLockWorkerPool, claim.claim)).resolves.toMatchObject({
+        status: "quarantined", jobId
+      });
+    } finally { await release(); }
+    await withWorker(tenantA, async (client) => {
+      const state = await client.query<{
+        status: string; attempt_outcome: string; failed_at: Date;
+        quarantined_at: Date; effects: number;
+      }>(
+        `SELECT status,
+          (SELECT outcome FROM bm.job_attempts WHERE job_id = $1 AND attempt_number = 1) AS attempt_outcome,
+          failed_at, quarantined_at,
+          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
+         FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
+      );
+      expect(state.rows[0]).toMatchObject({ status: "quarantined", attempt_outcome: "quarantined", effects: 0 });
+      expect(state.rows[0]?.failed_at).toBeInstanceOf(Date);
+      expect(state.rows[0]?.quarantined_at).toBeInstanceOf(Date);
     });
   });
 
-  it("quarantines an unknown job type without invoking an arbitrary handler", async () => {
+  it("rejects expiry during the fixed handler and rolls back every authoritative effect", async () => {
+    const bundle = await createEvidenceBundle(tenantA);
+    const jobId = await enqueue(bundle, tenantA);
+    const claim = await claimNextDurableJob(
+      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.expiry"
+    );
+    if (claim.status !== "claimed") throw new Error("Expected expiry test claim.");
+    await withWorker(tenantA, async (client) => {
+      await client.query(
+        `UPDATE bm.durable_jobs
+            SET lease_expires_at = clock_timestamp() + interval '500 milliseconds', version = version + 1
+          WHERE id = $1`, [jobId]
+      );
+      await client.query(
+        `UPDATE bm.job_attempts
+            SET lease_expires_at = (SELECT lease_expires_at FROM bm.durable_jobs WHERE id = $1)
+        WHERE job_id = $1 AND outcome = 'running'`, [jobId]
+      );
+    });
+    const release = await holdEvidenceEffectConflict(tenantA, bundle, jobId);
+    const releaseAfterExpiry = delay(800).then(release);
+    try {
+      await expect(executeClaimedDurableJob(workerPool, claim.claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
+    } finally { await releaseAfterExpiry; }
+    await withWorker(tenantA, async (client) => {
+      const state = await client.query<{ status: string; attempt_outcome: string; effects: number }>(
+        `SELECT status,
+          (SELECT outcome FROM bm.job_attempts WHERE job_id = $1 AND attempt_number = 1) AS attempt_outcome,
+          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
+         FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
+      );
+      expect(state.rows[0]).toEqual({ status: "running", attempt_outcome: "running", effects: 0 });
+    });
+    const recovered = await claimNextDurableJob(
+      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.expiry-recovery"
+    );
+    if (recovered.status !== "claimed") throw new Error("Expected expired lease recovery claim.");
+    await expect(executeClaimedDurableJob(workerPool, recovered.claim)).resolves.toEqual({
+      status: "succeeded", jobId
+    });
+  });
+
+  it("quarantines an unknown job type through the fixed registry", async () => {
     const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
     const jobId = await insertDirectJob(tenantA, bundle, "internal.evidence.unknown.v1", 3);
-    const claim = await claimNextDurableJob(pool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.poison");
+    const claim = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.poison");
     if (claim.status !== "claimed") throw new Error("Expected poison test claim.");
-    let called = false;
-    const result = await executeClaimedDurableJob(pool, claim.claim, async () => { called = true; });
-    expect(called).toBe(false);
+    const result = await executeClaimedDurableJob(workerPool, claim.claim);
     expect(result).toEqual({
       status: "quarantined", jobId, error: "Unsupported durable job type or handler version."
     });
@@ -538,29 +982,64 @@ describe("MG-02 durable job claims, retries, and tenancy", () => {
     const bundle = await createEvidenceBundle(tenantB);
     const jobId = await enqueue(bundle, tenantB);
     await expect(claimNextDurableJob(
-      pool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.tenant-a"
+      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.tenant-a"
     )).resolves.toEqual({ status: "idle" });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await withWorker(tenantA, async (client) => {
       expect((await client.query("SELECT id FROM bm.durable_jobs WHERE id = $1", [jobId])).rowCount).toBe(0);
       expect((await client.query("SELECT job_id FROM bm.job_attempts WHERE job_id = $1", [jobId])).rowCount).toBe(0);
     });
-    await expect(processOneEvidenceNoopJob(pool, tenantB.tenantId, "mg02-worker.tenant-b")).resolves.toEqual({
+    await expect(processOneEvidenceNoopJob(workerPool, tenantB.tenantId, "mg02-worker.tenant-b")).resolves.toEqual({
       status: "succeeded", jobId
+    });
+  });
+
+  it("does not transfer a valid lease token between jobs", async () => {
+    const firstBundle = await createEvidenceBundle(tenantA);
+    const secondBundle = await createEvidenceBundle(tenantA);
+    const firstJobId = await enqueue(firstBundle, tenantA);
+    const secondJobId = await enqueue(secondBundle, tenantA);
+    const first = await claimNextDurableJob(
+      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.token-one"
+    );
+    const second = await claimNextDurableJob(
+      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.token-two"
+    );
+    if (first.status !== "claimed" || second.status !== "claimed") throw new Error("Expected two durable claims.");
+    await expect(executeClaimedDurableJob(workerPool, {
+      ...first.claim, leaseToken: second.claim.leaseToken
+    })).rejects.toBeInstanceOf(StaleJobLeaseError);
+    await expect(executeClaimedDurableJob(workerPool, first.claim)).resolves.toEqual({
+      status: "succeeded", jobId: firstJobId
+    });
+    await expect(executeClaimedDurableJob(workerPool, second.claim)).resolves.toEqual({
+      status: "succeeded", jobId: secondJobId
     });
   });
 
   it("keeps successful completion durable and rejects a replay of the completed lease", async () => {
     const bundle = await createEvidenceBundle(tenantA);
     const jobId = await enqueue(bundle, tenantA);
-    const claim = await claimNextDurableJob(pool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.success");
+    const claim = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.success");
     if (claim.status !== "claimed") throw new Error("Expected success test claim.");
-    await expect(executeClaimedDurableJob(pool, {
+    await expect(executeClaimedDurableJob(workerPool, {
       ...claim.claim,
       sourceOutboxEventId: randomUUID()
     })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(pool, claim.claim)).resolves.toEqual({ status: "succeeded", jobId });
-    await expect(executeClaimedDurableJob(pool, claim.claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await expect(executeClaimedDurableJob(workerPool, {
+      ...claim.claim,
+      jobId: randomUUID()
+    })).rejects.toBeInstanceOf(StaleJobLeaseError);
+    await expect(executeClaimedDurableJob(workerPool, {
+      ...claim.claim,
+      leaseToken: randomUUID()
+    })).rejects.toBeInstanceOf(StaleJobLeaseError);
+    await expect(executeClaimedDurableJob(workerPool, {
+      ...claim.claim,
+      tenantId: tenantB.tenantId
+    })).rejects.toBeInstanceOf(StaleJobLeaseError);
+    await expect(executeClaimedDurableJob(workerPool, claim.claim)).resolves.toEqual({ status: "succeeded", jobId });
+    await expect(executeClaimedDurableJob(workerPool, claim.claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
+    await withWorker(tenantA, async (client) => {
       const row = await client.query<{ status: string; succeeded_at: Date; effect_count: number }>(
         `SELECT status, succeeded_at,
           (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effect_count
@@ -579,18 +1058,55 @@ async function proveContextCleanup(boundary: "COMMIT" | "ROLLBACK"): Promise<voi
     await client.query("BEGIN");
     await client.query("SET LOCAL ROLE bm_app");
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantA.tenantId]);
+    await client.query("SELECT set_config('app.actor_id', $1, true)", [tenantA.actorId]);
     expect((await client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])).rowCount).toBe(1);
+    await client.query("SELECT set_config('app.worker_service', 'forged-context', true)");
+    await client.query("SELECT set_config('app.support_grant_id', $1, true)", [randomUUID()]);
     await client.query(boundary);
     await client.query("BEGIN");
     await client.query("SET LOCAL ROLE bm_app");
-    const clean = await client.query<{ tenant_id: string | null; evidence_count: number; job_count: number }>(
+    const clean = await client.query<{
+      tenant_id: string | null; actor_id: string | null;
+      worker_service: string | null; support_grant_id: string | null; evidence_count: number;
+    }>(
       `SELECT NULLIF(current_setting('app.tenant_id', true), '') AS tenant_id,
-        (SELECT count(*)::int FROM bm.evidence_objects) AS evidence_count,
-        (SELECT count(*)::int FROM bm.durable_jobs) AS job_count`
+        NULLIF(current_setting('app.actor_id', true), '') AS actor_id,
+        NULLIF(current_setting('app.worker_service', true), '') AS worker_service,
+        NULLIF(current_setting('app.support_grant_id', true), '') AS support_grant_id,
+        (SELECT count(*)::int FROM bm.evidence_objects) AS evidence_count`
     );
-    expect(clean.rows[0]).toEqual({ tenant_id: null, evidence_count: 0, job_count: 0 });
+    expect(clean.rows[0]).toEqual({
+      tenant_id: null, actor_id: null, worker_service: null, support_grant_id: null, evidence_count: 0
+    });
     await client.query("ROLLBACK");
   } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
+
+  const service = await workerPool.connect();
+  try {
+    await service.query("BEGIN");
+    await service.query("SET LOCAL ROLE bm_worker");
+    await service.query("SELECT set_config('app.tenant_id', $1, true)", [tenantA.tenantId]);
+    await service.query("SELECT set_config('app.worker_service', 'cleanup-worker', true)");
+    expect((await service.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])).rowCount)
+      .toBe(1);
+    await service.query(boundary);
+    await service.query("BEGIN");
+    await service.query("SET LOCAL ROLE bm_worker");
+    const clean = await service.query<{
+      tenant_id: string | null; actor_id: string | null;
+      worker_service: string | null; support_grant_id: string | null; evidence_count: number;
+    }>(
+      `SELECT NULLIF(current_setting('app.tenant_id', true), '') AS tenant_id,
+        NULLIF(current_setting('app.actor_id', true), '') AS actor_id,
+        NULLIF(current_setting('app.worker_service', true), '') AS worker_service,
+        NULLIF(current_setting('app.support_grant_id', true), '') AS support_grant_id,
+        (SELECT count(*)::int FROM bm.evidence_objects) AS evidence_count`
+    );
+    expect(clean.rows[0]).toEqual({
+      tenant_id: null, actor_id: null, worker_service: null, support_grant_id: null, evidence_count: 0
+    });
+    await service.query("ROLLBACK");
+  } finally { await service.query("ROLLBACK").catch(() => undefined); service.release(); }
 }
 
 describe("MG-02 pooled context cleanup", () => {

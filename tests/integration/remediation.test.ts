@@ -14,8 +14,11 @@ import { databaseProxy } from "../support/database-proxy.js";
 if (existsSync(".env")) process.loadEnvFile(".env");
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required.");
+const workerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
+if (!workerDatabaseUrl) throw new Error("TEST_WORKER_DATABASE_URL is required.");
 const pool = createDatabasePool(databaseUrl);
-afterAll(() => pool.end());
+const workerPool = createDatabasePool(workerDatabaseUrl);
+afterAll(() => Promise.all([pool.end(), workerPool.end()]));
 
 async function fixture(locationType: TenantFoundationInput["locationType"] = "gas_station") {
   const input = {
@@ -205,9 +208,9 @@ describe("QA-05 delivery lifecycle", () => {
         [f.tenantId, poisonId]);
     });
     const valid = await executeFoundationCounterCommand(pool, command(f));
-    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "quarantined", eventId: poisonId });
-    expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "processed", eventId: valid.outboxEventId });
-    for (let i = 0; i < 3; i += 1) expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "idle" });
+    expect(await processOneFoundationDelivery(workerPool, f.tenantId)).toMatchObject({ status: "quarantined", eventId: poisonId });
+    expect(await processOneFoundationDelivery(workerPool, f.tenantId)).toEqual({ status: "processed", eventId: valid.outboxEventId });
+    for (let i = 0; i < 3; i += 1) expect(await processOneFoundationDelivery(workerPool, f.tenantId)).toEqual({ status: "idle" });
     expect(await delivery(f, poisonId)).toMatchObject({ status: "quarantined", attempt_count: 1, effects: 0, locked_at: null });
     expect((await delivery(f, poisonId)).quarantined_at).not.toBeNull();
     expect(await delivery(f, valid.outboxEventId)).toMatchObject({ status: "processed", effects: 1 });
@@ -225,29 +228,29 @@ describe("QA-05 delivery lifecycle", () => {
       if (attempt > 1) await withTenantTransaction(pool, f.tenantId, (client) =>
         client.query("UPDATE bm.outbox_deliveries SET available_at = transaction_timestamp() - interval '1 second' WHERE event_id = $1",
           [retry.outboxEventId]));
-      const result = await processOneFoundationDelivery(pool, f.tenantId, fail);
+      const result = await processOneFoundationDelivery(workerPool, f.tenantId, fail);
       expect(result).toMatchObject({ status: attempt < 3 ? "retryable" : "quarantined", eventId: retry.outboxEventId });
       expect(await delivery(f, retry.outboxEventId)).toMatchObject({
         attempt_count: attempt, effects: 0, locked_at: null, retry_seconds: 2 ** (attempt - 1),
         last_error: "division by zero"
       });
-      if (attempt === 1) expect(await processOneFoundationDelivery(pool, f.tenantId))
+      if (attempt === 1) expect(await processOneFoundationDelivery(workerPool, f.tenantId))
         .toEqual({ status: "processed", eventId: next.outboxEventId });
-      expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "idle" });
+      expect(await processOneFoundationDelivery(workerPool, f.tenantId)).toEqual({ status: "idle" });
     }
   });
   it("recovers a retryable event and preserves failure evidence and consumer deduplication on replay", async () => {
     const f = await fixture();
     const event = await executeFoundationCounterCommand(pool, command(f));
-    await processOneFoundationDelivery(pool, f.tenantId, async () => { throw new Error("Synthetic transient failure"); });
+    await processOneFoundationDelivery(workerPool, f.tenantId, async () => { throw new Error("Synthetic transient failure"); });
     await withTenantTransaction(pool, f.tenantId, (client) =>
       client.query("UPDATE bm.outbox_deliveries SET available_at = transaction_timestamp() WHERE event_id = $1", [event.outboxEventId]));
-    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "processed" });
+    expect(await processOneFoundationDelivery(workerPool, f.tenantId)).toMatchObject({ status: "processed" });
     expect(await delivery(f, event.outboxEventId)).toMatchObject({ effects: 1, last_error: "Synthetic transient failure" });
     // Simulate replay of the same committed event; the effect unique key is authoritative.
     await withTenantTransaction(pool, f.tenantId, (client) => client.query(
       "UPDATE bm.outbox_deliveries SET status = 'pending', processed_at = NULL WHERE event_id = $1", [event.outboxEventId]));
-    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "processed" });
+    expect(await processOneFoundationDelivery(workerPool, f.tenantId)).toMatchObject({ status: "processed" });
     expect((await delivery(f, event.outboxEventId)).effects).toBe(1);
   });
 });
@@ -263,7 +266,7 @@ describe("QA-06 actual worker HTTP readiness", () => {
     const f = await fixture();
     const event = await executeFoundationCounterCommand(pool, command(f));
     const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: databaseUrl,
+      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, WORKER_DATABASE_URL: workerDatabaseUrl,
       WORKER_POLL_INTERVAL_MS: "10"
     }));
     try {
@@ -294,7 +297,7 @@ describe("QA-06 actual worker HTTP readiness", () => {
   });
   it("does not report ready for a configured tenant that does not exist", async () => {
     const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "true", WORKER_TENANT_ID: randomUUID(), DATABASE_URL: databaseUrl
+      WORKER_ENABLED: "true", WORKER_TENANT_ID: randomUUID(), WORKER_DATABASE_URL: workerDatabaseUrl
     }));
     try {
       const url = await listen(runtime);
@@ -304,7 +307,7 @@ describe("QA-06 actual worker HTTP readiness", () => {
   it("keeps a delivery failure visible across successful database readiness checks", async () => {
     const f = await fixture();
     const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: databaseUrl,
+      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, WORKER_DATABASE_URL: workerDatabaseUrl,
       WORKER_POLL_INTERVAL_MS: "60000"
     }));
     try {
@@ -328,9 +331,9 @@ describe("QA-06 actual worker HTTP readiness", () => {
   });
   it("closes the pool and cancels automatic retries during an outage", async () => {
     const f = await fixture();
-    const proxy = await databaseProxy(databaseUrl);
+    const proxy = await databaseProxy(workerDatabaseUrl);
     const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: proxy.url,
+      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, WORKER_DATABASE_URL: proxy.url,
       WORKER_POLL_INTERVAL_MS: "10"
     }));
     let closed = false;

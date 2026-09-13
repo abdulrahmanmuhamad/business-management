@@ -16,7 +16,7 @@ describe("BM-006 environment and destructive-command boundaries", () => {
       expect(pnpmCommand(path)).toEqual({ command: process.execPath, args: [path] });
     expect(() => pnpmCommand("")).toThrow("through pnpm");
   });
-  it.each(["development", "test", "ci"])("accepts explicit %s with all four synthetic credentials", (mode) => {
+  it.each(["development", "test", "ci"])("accepts explicit %s with all six synthetic credentials", (mode) => {
     expect(validateEnvironment({ ...local, BM_ENV: mode }).mode).toBe(mode);
   });
   it.each(databaseVariables)("rejects missing or empty %s without printing supplied credentials", (variable: string) => {
@@ -25,7 +25,8 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   it("rejects a shared database even with different URL strings and a loopback alias", () => {
     expect(() => validateEnvironment({ ...ci,
       TEST_MIGRATION_DATABASE_URL: "postgres://bm_test:bm_test@localhost:55432/bm_dev",
-      TEST_DATABASE_URL: "postgres://bm_test_runtime:bm_test_runtime@localhost:55432/bm_dev"
+      TEST_DATABASE_URL: "postgres://bm_test_runtime:bm_test_runtime@localhost:55432/bm_dev",
+      TEST_WORKER_DATABASE_URL: "postgres://bm_test_worker_runtime:bm_test_worker_runtime@localhost:55432/bm_dev"
     })).toThrow("must be separate");
   });
   it("rejects runtime credentials that can be confused with the migrator", () => {
@@ -60,6 +61,7 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   });
   it.each(["staging", "production"])("supports %s configuration shape while excluding test credentials and local tooling", (mode) => {
     const deployed = { ...local, BM_ENV: mode, TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "",
+      TEST_WORKER_DATABASE_URL: "",
       BETTER_AUTH_SECRET: "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM",
       BETTER_AUTH_URL: "https://example.invalid", AUTH_RP_ID: "example.invalid",
       AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external", AUTH_TEST_CAPTURE_TOKEN: "" };
@@ -83,6 +85,7 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   it.each(["seed-demo.mjs", "reset-test.mjs", "dev-infra.mjs", "dev.mjs"])("%s rejects production before connecting or starting anything", (script) => {
     const child = spawnSync(process.execPath, [`scripts/${script}`], {
       env: { ...process.env, ...local, CI: "", BM_ENV: "production", TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "",
+        TEST_WORKER_DATABASE_URL: "",
         BETTER_AUTH_SECRET: "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM",
         BETTER_AUTH_URL: "https://example.invalid", AUTH_RP_ID: "example.invalid",
         AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external", AUTH_TEST_CAPTURE_TOKEN: "" },

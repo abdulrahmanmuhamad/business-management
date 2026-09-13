@@ -49,6 +49,7 @@ const environment = {
   ...process.env,
   BM_ENV: "test",
   DATABASE_URL: testUrl.toString(),
+  WORKER_DATABASE_URL: process.env.TEST_WORKER_DATABASE_URL,
   WORKER_ENABLED: "true",
   WORKER_TENANT_ID: tenantId,
   BETTER_AUTH_URL: "http://localhost:3100",

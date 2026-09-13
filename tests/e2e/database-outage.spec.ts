@@ -30,8 +30,11 @@ test("R2-02 running worker and web survive database loss and recover without res
   test.setTimeout(60_000);
   const databaseUrl = process.env.TEST_DATABASE_URL;
   if (!databaseUrl) throw new Error("TEST_DATABASE_URL required");
+  const workerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
+  if (!workerDatabaseUrl) throw new Error("TEST_WORKER_DATABASE_URL required");
   const proxy = await databaseProxy(databaseUrl);
   const pool = createDatabasePool(databaseUrl);
+  const workerInspector = createDatabasePool(workerDatabaseUrl);
   const children: ChildProcess[] = [];
   let workerLog = "", webLog = "";
   try {
@@ -58,10 +61,13 @@ test("R2-02 running worker and web survive database loss and recover without res
     const workerPort = await freePort(), webPort = await freePort();
     const workerUrl = `http://127.0.0.1:${workerPort}`, webUrl = `http://127.0.0.1:${webPort}`;
     const applicationName = "bm005_r2_" + randomUUID();
-    const workerDatabase = new URL(proxy.url);
+    const proxyDatabase = new URL(proxy.url);
+    const workerDatabase = new URL(workerDatabaseUrl);
+    workerDatabase.hostname = proxyDatabase.hostname;
+    workerDatabase.port = proxyDatabase.port;
     workerDatabase.searchParams.set("application_name", applicationName);
     const worker = spawn(process.execPath, [resolve("apps/worker/dist/server.js")], {
-      env: { ...process.env, DATABASE_URL: workerDatabase.toString(), WORKER_ENABLED: "true",
+      env: { ...process.env, WORKER_DATABASE_URL: workerDatabase.toString(), WORKER_ENABLED: "true",
         WORKER_TENANT_ID: fixture.tenantId, WORKER_PORT: String(workerPort), WORKER_POLL_INTERVAL_MS: "1000" },
       stdio: ["ignore", "pipe", "pipe"], windowsHide: true
     });
@@ -86,7 +92,13 @@ test("R2-02 running worker and web survive database loss and recover without res
     // Observe the real backend idle before cutting its socket: this exercises
     // pg's asynchronous idle Pool error, not just a rejected polling query.
     await expect.poll(async () => {
-      const result = await pool.query("SELECT state FROM pg_stat_activity WHERE application_name = $1", [applicationName]);
+      // PostgreSQL hides activity detail across ordinary login roles. Observe
+      // the worker through its peer runtime role without granting stats/admin
+      // privileges to the business application login.
+      const result = await workerInspector.query(
+        "SELECT state FROM pg_stat_activity WHERE application_name = $1",
+        [applicationName]
+      );
       return result.rows.length > 0 && result.rows.every((row) => row.state === "idle");
     }).toBe(true);
     const pid = worker.pid;
@@ -125,7 +137,7 @@ test("R2-02 running worker and web survive database loss and recover without res
     }, null, 2) });
   } finally {
     await Promise.all(children.map(stop));
-    await pool.end(); await proxy.close();
+    await pool.end(); await workerInspector.end(); await proxy.close();
     await testInfo.attach("worker-log", { body: workerLog, contentType: "text/plain" });
     await testInfo.attach("web-log", { body: webLog, contentType: "text/plain" });
   }

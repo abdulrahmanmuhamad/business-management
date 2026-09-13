@@ -63,7 +63,10 @@ const web = spawn(
 );
 const worker = spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
   cwd: resolve(root, "apps/worker"),
-  env: { ...environment, WORKER_PORT: "3101" },
+  // This process exists for the shared health/readiness checks. Keep its poll
+  // outside the test duration so the outage spec's proxy-bound worker is the
+  // only consumer of the synthetic queue fixtures.
+  env: { ...environment, WORKER_PORT: "3101", WORKER_POLL_INTERVAL_MS: "60000" },
   stdio: "inherit"
 });
 const disabledWorker = spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {

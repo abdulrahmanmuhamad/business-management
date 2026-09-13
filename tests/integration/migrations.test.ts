@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import {
   claimNextDurableJob,
   createDatabasePool,
-  evidenceNoopWorker,
   executeClaimedDurableJob,
   type DatabasePool
 } from "@bm/database";
@@ -36,11 +35,12 @@ const mg02BaseMigrations = [
 ];
 const mg02Migrations = [
   "012_evidence_metadata.sql", "013_durable_jobs.sql", "014_evidence_storage_key_constraint.sql",
-  "015_mg02_security_remediation.sql", "016_worker_queue_command_boundary.sql"
+  "015_mg02_security_remediation.sql", "016_worker_queue_command_boundary.sql",
+  "017_worker_capability_authority.sql"
 ];
 const allMigrations = [...mg02BaseMigrations, ...mg02Migrations];
-const approvedThrough014 = allMigrations.slice(0, -2);
-const approvedThrough015 = allMigrations.slice(0, -1);
+const approvedThrough014 = allMigrations.slice(0, -3);
+const approvedThrough016 = allMigrations.slice(0, -1);
 const protectedMg02Baseline = mg02Migrations.slice(0, -1);
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
@@ -359,7 +359,8 @@ async function mg02UpgradeSnapshot(url: string, tenantId: string) {
             WHERE version.tenant_id = bm.current_tenant_id()) AS versions,
           (SELECT jsonb_agg(to_jsonb(event) ORDER BY event.id) FROM bm.outbox_events event
             WHERE event.tenant_id = bm.current_tenant_id()) AS outbox,
-          (SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.event_id, delivery.consumer)
+          (SELECT jsonb_agg(to_jsonb(delivery) - 'lease_token' - 'lease_expires_at' - 'claimed_by_service'
+              ORDER BY delivery.event_id, delivery.consumer)
              FROM bm.outbox_deliveries delivery
             WHERE delivery.tenant_id = bm.current_tenant_id()) AS deliveries,
           (SELECT jsonb_agg(to_jsonb(job) ORDER BY job.id) FROM bm.durable_jobs job
@@ -400,7 +401,8 @@ describe("forward migration discipline", () => {
     expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
       ...approvedThrough014.map((name) => `unchanged ${name}`),
       "applied 015_mg02_security_remediation.sql",
-      "applied 016_worker_queue_command_boundary.sql"
+      "applied 016_worker_queue_command_boundary.sql",
+      "applied 017_worker_capability_authority.sql"
     ]);
     const database = createDatabasePool(url);
     const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
@@ -425,18 +427,19 @@ describe("forward migration discipline", () => {
     await checkApplied(url);
   }));
 
-  it("upgrades representative 001-015 queue history through 016 without rewrite", () => disposable(async (url) => {
+  it("upgrades representative 001-016 queue history through 017 without rewrite", () => disposable(async (url) => {
     await applyExactMigrations(url, approvedThrough014);
     const seed = await seedMg02UpgradeData(url);
     await applyExactMigrations(url, ["015_mg02_security_remediation.sql"]);
     const history = await seedMg02R2QueueHistory(url, seed);
+    await applyExactMigrations(url, ["016_worker_queue_command_boundary.sql"]);
     const before = await mg02UpgradeSnapshot(url, seed.tenant);
 
     const migrated = run("migrate.mjs", url);
     expect(migrated.status, migrated.stderr).toBe(0);
     expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
-      ...approvedThrough015.map((name) => `unchanged ${name}`),
-      "applied 016_worker_queue_command_boundary.sql"
+      ...approvedThrough016.map((name) => `unchanged ${name}`),
+      "applied 017_worker_capability_authority.sql"
     ]);
     expect(await mg02UpgradeSnapshot(url, seed.tenant)).toEqual(before);
 
@@ -444,11 +447,9 @@ describe("forward migration discipline", () => {
     workerUrl.pathname = new URL(url).pathname;
     const worker = createDatabasePool(workerUrl.toString());
     try {
-      const claim = await claimNextDurableJob(
-        worker, seed.tenant, evidenceNoopWorker, "mg02-upgrade-worker"
-      );
-      expect(claim).toMatchObject({ status: "claimed", claim: { jobId: history.pending } });
-      if (claim.status !== "claimed") throw new Error("Expected preserved pending work to claim after 016.");
+      const claim = await claimNextDurableJob(worker);
+      expect(claim).toMatchObject({ status: "claimed", claim: { jobId: history.pending, tenantId: seed.tenant } });
+      if (claim.status !== "claimed") throw new Error("Expected preserved pending work to claim after 017.");
       await expect(executeClaimedDurableJob(worker, claim.claim)).resolves.toEqual({
         status: "succeeded", jobId: history.pending
       });
@@ -808,7 +809,10 @@ describe("forward migration discipline", () => {
       for (const tenantId of tenants) {
         await client.query("BEGIN");
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-        const result = await client.query("SELECT status, attempt_count, last_error FROM bm.outbox_deliveries");
+        const result = await client.query(
+          "SELECT status, attempt_count, last_error FROM bm.outbox_deliveries WHERE tenant_id = $1",
+          [tenantId]
+        );
         expect(result.rows).toEqual([{ status: "quarantined", attempt_count: 2, last_error: "Synthetic old unsupported error" }]);
         await client.query("COMMIT");
       }
@@ -846,9 +850,9 @@ describe("R2-01 clean checkout migration integrity", () => {
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
-  it("preserves migrations 012-015 byte-for-byte from the authorized R2 starting SHA", () => {
+  it("preserves migrations 012-016 byte-for-byte from the authorized R3 starting SHA", () => {
     for (const name of protectedMg02Baseline) {
-      const blob = spawnSync("git", ["show", `b27ddd29cbec3698deac42cc8baac35b877ebbbb:packages/database/migrations/${name}`], { cwd: root });
+      const blob = spawnSync("git", ["show", `f0aebd7f58f9eef6d78b939aa6a64e99bfa03b54:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }

@@ -32,9 +32,12 @@ test("R2-02 running worker and web survive database loss and recover without res
   if (!databaseUrl) throw new Error("TEST_DATABASE_URL required");
   const workerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
   if (!workerDatabaseUrl) throw new Error("TEST_WORKER_DATABASE_URL required");
+  const migrationDatabaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+  if (!migrationDatabaseUrl) throw new Error("TEST_MIGRATION_DATABASE_URL required");
   const proxy = await databaseProxy(databaseUrl);
   const pool = createDatabasePool(databaseUrl);
   const workerInspector = createDatabasePool(workerDatabaseUrl);
+  const queueInspector = createDatabasePool(migrationDatabaseUrl);
   const children: ChildProcess[] = [];
   let workerLog = "", webLog = "";
   try {
@@ -56,8 +59,8 @@ test("R2-02 running worker and web survive database loss and recover without res
         FROM bm.outbox_deliveries WHERE event_id = $1`, [eventId])).rows[0]);
     const first = await enqueue();
     const queued = await enqueue();
-    await withTenantTransaction(pool, fixture.tenantId, (client) => client.query(
-      "UPDATE bm.outbox_deliveries SET available_at = now() + interval '1 hour' WHERE event_id = $1", [queued.outboxEventId]));
+    await queueInspector.query(
+      "UPDATE bm.outbox_deliveries SET available_at = now() + interval '1 hour' WHERE event_id = $1", [queued.outboxEventId]);
     const workerPort = await freePort(), webPort = await freePort();
     const workerUrl = `http://127.0.0.1:${workerPort}`, webUrl = `http://127.0.0.1:${webPort}`;
     const applicationName = "bm005_r2_" + randomUUID();
@@ -68,7 +71,7 @@ test("R2-02 running worker and web survive database loss and recover without res
     workerDatabase.searchParams.set("application_name", applicationName);
     const worker = spawn(process.execPath, [resolve("apps/worker/dist/server.js")], {
       env: { ...process.env, WORKER_DATABASE_URL: workerDatabase.toString(), WORKER_ENABLED: "true",
-        WORKER_TENANT_ID: fixture.tenantId, WORKER_PORT: String(workerPort), WORKER_POLL_INTERVAL_MS: "1000" },
+        WORKER_PORT: String(workerPort), WORKER_POLL_INTERVAL_MS: "1000" },
       stdio: ["ignore", "pipe", "pipe"], windowsHide: true
     });
     children.push(worker);
@@ -104,8 +107,8 @@ test("R2-02 running worker and web survive database loss and recover without res
     const pid = worker.pid;
     proxy.interrupt();
     await expect.poll(() => workerLog).toContain("BM database idle pool error");
-    await withTenantTransaction(pool, fixture.tenantId, (client) => client.query(
-      "UPDATE bm.outbox_deliveries SET available_at = now() WHERE event_id = $1", [queued.outboxEventId]));
+    await queueInspector.query(
+      "UPDATE bm.outbox_deliveries SET available_at = now() WHERE event_id = $1", [queued.outboxEventId]);
     const unavailable = await request.get(workerUrl + "/ready");
     expect(unavailable.status()).toBe(503);
     expect(await unavailable.json()).toMatchObject({ status: "unavailable", processing: "unavailable", database: "unavailable" });
@@ -137,7 +140,7 @@ test("R2-02 running worker and web survive database loss and recover without res
     }, null, 2) });
   } finally {
     await Promise.all(children.map(stop));
-    await pool.end(); await workerInspector.end(); await proxy.close();
+    await pool.end(); await workerInspector.end(); await queueInspector.end(); await proxy.close();
     await testInfo.attach("worker-log", { body: workerLog, contentType: "text/plain" });
     await testInfo.attach("web-log", { body: webLog, contentType: "text/plain" });
   }

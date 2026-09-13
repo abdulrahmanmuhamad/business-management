@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createDatabasePool,
   createTenantFoundation,
@@ -57,6 +57,12 @@ beforeAll(async () => {
   expect(await databaseIsReady(pool)).toBe(true);
   tenantA = await createFixture("A");
   tenantB = await createFixture("B");
+});
+
+beforeEach(async () => {
+  for (let index = 0; index < 500; index += 1) {
+    if ((await processOneFoundationDelivery(workerPool)).status === "idle") break;
+  }
 });
 
 afterAll(async () => {
@@ -326,11 +332,11 @@ describe("foundation worker", () => {
       expectedVersion: 0,
       idempotencyKey: randomUUID()
     });
-    await expect(processOneFoundationDelivery(workerPool, fixture.tenantId)).resolves.toEqual({
+    await expect(processOneFoundationDelivery(workerPool)).resolves.toEqual({
       status: "processed",
       eventId: event.outboxEventId
     });
-    await expect(processOneFoundationDelivery(workerPool, fixture.tenantId)).resolves.toEqual({ status: "idle" });
+    await expect(processOneFoundationDelivery(workerPool)).resolves.toEqual({ status: "idle" });
 
     await withTenantTransaction(pool, fixture.tenantId, async (client) => {
       const delivery = await client.query<{ status: string; attempt_count: number }>(
@@ -362,7 +368,7 @@ describe("foundation worker", () => {
       );
     });
 
-    const result = await processOneFoundationDelivery(workerPool, fixture.tenantId);
+    const result = await processOneFoundationDelivery(workerPool);
     expect(result).toMatchObject({ status: "quarantined", eventId });
     expect(result.error).toContain("Unsupported foundation event type");
     await withTenantTransaction(pool, fixture.tenantId, async (client) => {

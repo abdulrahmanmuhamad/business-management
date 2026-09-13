@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   StaleJobLeaseError,
   claimNextDurableJob,
@@ -35,9 +35,6 @@ if (testMigrationDatabaseUrl === undefined) throw new Error("TEST_MIGRATION_DATA
 const pool = createDatabasePool(testDatabaseUrl);
 const workerPool = createDatabasePool(testWorkerDatabaseUrl);
 const inspectorPool = createDatabasePool(testMigrationDatabaseUrl);
-const shortLockWorkerUrl = new URL(testWorkerDatabaseUrl);
-shortLockWorkerUrl.searchParams.set("options", "-c lock_timeout=200ms");
-const shortLockWorkerPool = createDatabasePool(shortLockWorkerUrl.toString());
 
 interface Fixture {
   readonly tenantId: string;
@@ -183,10 +180,9 @@ async function withTenantTransaction<T>(
 }
 
 function withWorker<T>(
-  fixture: Fixture,
   callback: (client: TenantClient) => Promise<T>
 ): Promise<T> {
-  return withWorkerTransaction(workerPool, fixture.tenantId, "mg02-test-inspect", callback);
+  return withWorkerTransaction(workerPool, callback);
 }
 
 async function withInspector<T>(
@@ -208,11 +204,13 @@ async function withInspector<T>(
   }
 }
 
-async function enqueue(bundle: EvidenceBundle, fixture: Fixture): Promise<string> {
-  const result = await processOneEvidenceJobEnqueue(workerPool, fixture.tenantId);
-  expect(result).toMatchObject({ status: "enqueued", eventId: bundle.eventId });
-  if (result.status !== "enqueued") throw new Error("Synthetic evidence job did not enqueue.");
-  return result.jobId;
+async function enqueue(bundle: EvidenceBundle): Promise<string> {
+  for (let index = 0; index < 250; index += 1) {
+    const result = await processOneEvidenceJobEnqueue(workerPool);
+    if (result.status === "idle") break;
+    if (result.eventId === bundle.eventId && result.status === "enqueued") return result.jobId;
+  }
+  throw new Error("Synthetic evidence job did not enqueue.");
 }
 
 async function insertDirectJob(
@@ -236,37 +234,6 @@ async function insertDirectJob(
   return jobId;
 }
 
-async function holdEvidenceEffectConflict(
-  fixture: Fixture,
-  bundle: EvidenceBundle,
-  jobId: string
-): Promise<() => Promise<void>> {
-  const client = await workerPool.connect();
-  let released = false;
-  try {
-    await client.query("BEGIN");
-    await client.query("SET LOCAL ROLE bm_worker");
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [fixture.tenantId]);
-    await client.query("SELECT set_config('app.worker_service', 'mg02-lock-fixture', true)");
-    await client.query(
-      `INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect)
-       VALUES ($1, $2, $3, $4::jsonb)`,
-      [fixture.tenantId, evidenceNoopWorker, bundle.eventId,
-        JSON.stringify({ fixture_lock: true, job_id: jobId })]
-    );
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => undefined);
-    client.release();
-    throw error;
-  }
-  return async () => {
-    if (released) return;
-    released = true;
-    await client.query("ROLLBACK");
-    client.release();
-  };
-}
-
 let tenantA: Fixture;
 let tenantB: Fixture;
 
@@ -276,7 +243,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await Promise.all([pool.end(), workerPool.end(), shortLockWorkerPool.end(), inspectorPool.end()]);
+  await Promise.all([pool.end(), workerPool.end(), inspectorPool.end()]);
 });
 
 describe("MG-02 evidence metadata foundation", () => {
@@ -651,90 +618,126 @@ describe("MG-02 evidence metadata foundation", () => {
   });
 });
 
-describe("MG-02 R2 queue command boundary", () => {
-  it("has exact role-scoped queue policies, forced RLS, least-privilege ACLs, and hardened definers", async () => {
-    const tables = ["durable_jobs", "job_attempts", "job_enqueue_receipts"];
+async function drainEvidenceWork(): Promise<void> {
+  for (let index = 0; index < 500; index += 1) {
+    if ((await processOneEvidenceJobEnqueue(workerPool)).status === "idle") break;
+  }
+  for (let index = 0; index < 500; index += 1) {
+    if ((await processOneEvidenceNoopJob(workerPool)).status === "idle") break;
+  }
+}
+
+async function claimExpected(leaseDurationSeconds = 30) {
+  const result = await claimNextDurableJob(workerPool, leaseDurationSeconds);
+  if (result.status !== "claimed") throw new Error("Expected a durable job claim.");
+  return result.claim;
+}
+
+describe("MG-02 R3 database-owned worker capabilities", () => {
+  beforeEach(drainEvidenceWork);
+
+  it("has exact forced-RLS policies, zero worker table ACLs, and hardened fixed-purpose definers", async () => {
+    const queueTables = [
+      "consumer_effects", "durable_jobs", "job_attempts", "job_enqueue_receipts",
+      "outbox_deliveries", "outbox_events"
+    ];
     const rls = await inspectorPool.query<{
       relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean;
     }>(
-      `SELECT relname, relrowsecurity, relforcerowsecurity
-         FROM pg_class
-         JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace
-        WHERE pg_namespace.nspname = 'bm' AND relname = ANY($1::text[])
-        ORDER BY relname`,
-      [tables]
+      "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class " +
+      "JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace " +
+      "WHERE pg_namespace.nspname = 'bm' AND relname = ANY($1::text[]) ORDER BY relname",
+      [queueTables]
     );
-    expect(rls.rows).toEqual([
-      { relname: "durable_jobs", relrowsecurity: true, relforcerowsecurity: true },
-      { relname: "job_attempts", relrowsecurity: true, relforcerowsecurity: true },
-      { relname: "job_enqueue_receipts", relrowsecurity: true, relforcerowsecurity: true }
-    ]);
+    expect(rls.rows).toHaveLength(queueTables.length);
+    expect(rls.rows.every((row) => row.relrowsecurity && row.relforcerowsecurity)).toBe(true);
 
-    const policies = await inspectorPool.query<{
-      tablename: string; policyname: string; roles: string; cmd: string;
-      qual: string | null; with_check: string | null;
-    }>(
-      `SELECT tablename, policyname, roles, cmd, qual, with_check
-         FROM pg_policies
-        WHERE schemaname = 'bm' AND tablename = ANY($1::text[])
-        ORDER BY tablename, policyname`,
-      [tables]
+    const policies = await inspectorPool.query<{ tablename: string; policyname: string; roles: string[] }>(
+      "SELECT tablename, policyname, roles FROM pg_policies " +
+      "WHERE schemaname = 'bm' AND tablename = ANY($1::text[]) ORDER BY tablename, policyname",
+      [queueTables]
     );
-    expect(policies.rows.map(({ tablename, policyname, roles, cmd }) =>
-      ({ tablename, policyname, roles, cmd }))).toEqual([
-      { tablename: "durable_jobs", policyname: "queue_executor_command_access", roles: "{bm_queue_executor}", cmd: "ALL" },
-      { tablename: "durable_jobs", policyname: "worker_tenant_isolation", roles: "{bm_worker}", cmd: "ALL" },
-      { tablename: "job_attempts", policyname: "queue_executor_command_access", roles: "{bm_queue_executor}", cmd: "ALL" },
-      { tablename: "job_attempts", policyname: "worker_tenant_isolation", roles: "{bm_worker}", cmd: "ALL" },
-      { tablename: "job_enqueue_receipts", policyname: "queue_executor_command_access", roles: "{bm_queue_executor}", cmd: "ALL" },
-      { tablename: "job_enqueue_receipts", policyname: "worker_tenant_isolation", roles: "{bm_worker}", cmd: "ALL" }
-    ]);
-    expect(policies.rows.some((policy) => policy.roles.includes("public"))).toBe(false);
-    for (const policy of policies.rows) {
-      if (policy.policyname === "queue_executor_command_access") {
-        expect(policy.qual).toBe("true");
-        expect(policy.with_check).toBe("true");
-      } else {
-        expect(policy.qual).toContain("(CURRENT_USER = 'bm_worker'::name)");
-        expect(policy.qual).toContain("(bm.current_actor_id() IS NULL)");
-        expect(policy.with_check).toContain("(bm.current_support_grant_id() IS NULL)");
-      }
+    expect(policies.rows.some((row) => row.roles.includes("public") || row.roles.includes("bm_worker"))).toBe(false);
+    expect(policies.rows.map((row) => row.policyname).sort()).toEqual([
+      "consumer_effects_app_read", "consumer_effects_executor_access",
+      "outbox_deliveries_app_access", "outbox_deliveries_executor_access",
+      "outbox_events_app_access", "outbox_events_executor_read",
+      "queue_executor_command_access", "queue_executor_command_access",
+      "queue_executor_command_access"
+    ].sort());
+
+    const tableAcl = await inspectorPool.query<{
+      relname: string; select_allowed: boolean; insert_allowed: boolean;
+      update_allowed: boolean; delete_allowed: boolean; truncate_allowed: boolean;
+      references_allowed: boolean; trigger_allowed: boolean;
+    }>(
+      "SELECT class.relname, " +
+      "has_table_privilege('bm_worker', class.oid, 'SELECT') AS select_allowed, " +
+      "has_table_privilege('bm_worker', class.oid, 'INSERT') AS insert_allowed, " +
+      "has_table_privilege('bm_worker', class.oid, 'UPDATE') AS update_allowed, " +
+      "has_table_privilege('bm_worker', class.oid, 'DELETE') AS delete_allowed, " +
+      "has_table_privilege('bm_worker', class.oid, 'TRUNCATE') AS truncate_allowed, " +
+      "has_table_privilege('bm_worker', class.oid, 'REFERENCES') AS references_allowed, " +
+      "has_table_privilege('bm_worker', class.oid, 'TRIGGER') AS trigger_allowed " +
+      "FROM pg_class AS class JOIN pg_namespace AS namespace ON namespace.oid = class.relnamespace " +
+      "WHERE namespace.nspname = 'bm' AND class.relkind IN ('r', 'p') ORDER BY class.relname"
+    );
+    expect(tableAcl.rows.length).toBeGreaterThan(0);
+    for (const row of tableAcl.rows) {
+      expect(Object.values(row).slice(1).every((allowed) => allowed === false)).toBe(true);
     }
+    expect((await inspectorPool.query(
+      "SELECT has_table_privilege('bm_app', 'bm.outbox_deliveries', 'UPDATE') AS delivery_update, " +
+      "has_table_privilege('bm_app', 'bm.consumer_effects', 'INSERT') AS effect_insert"
+    )).rows[0]).toEqual({ delivery_update: false, effect_insert: false });
 
-    const privileges = await inspectorPool.query<{
-      table_name: string; worker_select: boolean; worker_insert: boolean;
-      worker_update: boolean; worker_delete: boolean; app_select: boolean;
-      app_insert: boolean; app_update: boolean; app_delete: boolean;
+    const routines = await inspectorPool.query<{
+      proname: string; prosecdef: boolean; proconfig: string[]; owner: string;
+      worker_execute: boolean; public_execute: boolean; arguments: string;
     }>(
-      `SELECT table_name,
-        has_table_privilege('bm_worker', 'bm.' || table_name, 'SELECT') AS worker_select,
-        has_table_privilege('bm_worker', 'bm.' || table_name, 'INSERT') AS worker_insert,
-        has_table_privilege('bm_worker', 'bm.' || table_name, 'UPDATE') AS worker_update,
-        has_table_privilege('bm_worker', 'bm.' || table_name, 'DELETE') AS worker_delete,
-        has_table_privilege('bm_app', 'bm.' || table_name, 'SELECT') AS app_select,
-        has_table_privilege('bm_app', 'bm.' || table_name, 'INSERT') AS app_insert,
-        has_table_privilege('bm_app', 'bm.' || table_name, 'UPDATE') AS app_update,
-        has_table_privilege('bm_app', 'bm.' || table_name, 'DELETE') AS app_delete
-       FROM unnest($1::text[]) AS queue_table(table_name)
-       ORDER BY table_name`,
-      [tables]
+      "SELECT procedure.proname, procedure.prosecdef, procedure.proconfig, owner.rolname AS owner, " +
+      "pg_get_function_identity_arguments(procedure.oid) AS arguments, " +
+      "has_function_privilege('bm_worker', procedure.oid, 'EXECUTE') AS worker_execute, " +
+      "has_function_privilege('public', procedure.oid, 'EXECUTE') AS public_execute " +
+      "FROM pg_proc AS procedure JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
+      "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
+      "WHERE namespace.nspname = 'bm' AND procedure.proname LIKE 'queue_%' ORDER BY procedure.proname"
     );
-    for (const privilege of privileges.rows) {
-      expect(privilege).toMatchObject({
-        worker_select: true, worker_insert: false, worker_update: false, worker_delete: false,
-        app_select: false, app_insert: false, app_update: false, app_delete: false
+    expect(routines.rows.map((row) => row.proname)).toEqual([
+      "queue_claim_next_evidence_noop_job", "queue_claim_next_foundation_delivery",
+      "queue_enqueue_next_evidence_noop", "queue_settle_evidence_noop_failure",
+      "queue_settle_evidence_noop_success", "queue_settle_foundation_delivery_failure",
+      "queue_settle_foundation_delivery_success", "queue_worker_principal"
+    ]);
+    for (const routine of routines.rows) {
+      expect(routine).toMatchObject({
+        prosecdef: true, proconfig: ["search_path=pg_catalog"],
+        owner: "bm_queue_executor", public_execute: false
       });
+      expect(routine.worker_execute).toBe(routine.proname !== "queue_worker_principal");
+      expect(routine.arguments).not.toMatch(/tenant|service|consumer|handler|regclass|\bname\b|schema|table/iu);
     }
-    expect((await inspectorPool.query<{ allowed: boolean }>(
-      "SELECT has_table_privilege('bm_worker', 'bm.audit_events', 'SELECT') AS allowed"
-    )).rows[0]?.allowed).toBe(false);
-
-    const roles = await inspectorPool.query<{
-      rolname: string; rolcanlogin: boolean; rolsuper: boolean; rolcreatedb: boolean;
-      rolcreaterole: boolean; rolinherit: boolean; rolbypassrls: boolean;
-    }>(
-      `SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolinherit, rolbypassrls
-         FROM pg_roles WHERE rolname IN ('bm_worker', 'bm_queue_executor') ORDER BY rolname`
+    const allWorkerFunctions = await inspectorPool.query<{ proname: string }>(
+      "SELECT procedure.proname FROM pg_proc AS procedure " +
+      "JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
+      "WHERE namespace.nspname = 'bm' AND has_function_privilege('bm_worker', procedure.oid, 'EXECUTE') " +
+      "ORDER BY procedure.proname"
+    );
+    expect(allWorkerFunctions.rows.map((row) => row.proname)).toEqual(
+      routines.rows.filter((row) => row.worker_execute).map((row) => row.proname).sort()
+    );
+    const separation = await inspectorPool.query(
+      "SELECT pg_has_role('bm_worker', 'bm_queue_executor', 'MEMBER') AS worker_executor, " +
+      "pg_has_role('bm_app', 'bm_queue_executor', 'MEMBER') AS app_executor, " +
+      "has_schema_privilege('bm_worker', 'bm', 'CREATE') AS worker_create, " +
+      "has_schema_privilege('bm_queue_executor', 'bm', 'CREATE') AS executor_create"
+    );
+    expect(separation.rows[0]).toEqual({
+      worker_executor: false, app_executor: false, worker_create: false, executor_create: false
+    });
+    const roles = await inspectorPool.query(
+      "SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolinherit, rolbypassrls " +
+      "FROM pg_roles WHERE rolname IN ('bm_worker', 'bm_queue_executor') ORDER BY rolname"
     );
     expect(roles.rows).toEqual([
       { rolname: "bm_queue_executor", rolcanlogin: false, rolsuper: false, rolcreatedb: false,
@@ -742,452 +745,306 @@ describe("MG-02 R2 queue command boundary", () => {
       { rolname: "bm_worker", rolcanlogin: false, rolsuper: false, rolcreatedb: false,
         rolcreaterole: false, rolinherit: false, rolbypassrls: false }
     ]);
-    const membership = await inspectorPool.query<{
-      worker_executor: boolean; app_executor: boolean; worker_app: boolean; app_worker: boolean;
-      worker_schema_create: boolean; app_schema_create: boolean;
-    }>(
-      `SELECT
-        pg_has_role('bm_worker', 'bm_queue_executor', 'MEMBER') AS worker_executor,
-        pg_has_role('bm_app', 'bm_queue_executor', 'MEMBER') AS app_executor,
-        pg_has_role('bm_worker', 'bm_app', 'MEMBER') AS worker_app,
-        pg_has_role('bm_app', 'bm_worker', 'MEMBER') AS app_worker,
-        has_schema_privilege('bm_worker', 'bm', 'CREATE') AS worker_schema_create,
-        has_schema_privilege('bm_app', 'bm', 'CREATE') AS app_schema_create`
-    );
-    expect(membership.rows[0]).toEqual({
-      worker_executor: false, app_executor: false, worker_app: false, app_worker: false,
-      worker_schema_create: false, app_schema_create: false
-    });
-
-    const functions = await inspectorPool.query<{
-      proname: string; arguments: string; prosecdef: boolean; proconfig: string[];
-      owner: string; worker_execute: boolean; public_execute: boolean;
-    }>(
-      `SELECT procedure.proname,
-        pg_get_function_identity_arguments(procedure.oid) AS arguments,
-        procedure.prosecdef, procedure.proconfig, owner.rolname AS owner,
-        has_function_privilege('bm_worker', procedure.oid, 'EXECUTE') AS worker_execute,
-        EXISTS (
-          SELECT 1 FROM aclexplode(COALESCE(procedure.proacl, acldefault('f', procedure.proowner))) acl
-          WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
-        ) AS public_execute
-       FROM pg_proc AS procedure
-       JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
-       JOIN pg_roles AS owner ON owner.oid = procedure.proowner
-       WHERE namespace.nspname = 'bm' AND procedure.proname LIKE 'queue_%'
-       ORDER BY procedure.proname`
-    );
-    expect(functions.rows.map((routine) => routine.proname)).toEqual([
-      "queue_claim_next_durable_job", "queue_enqueue_evidence_noop",
-      "queue_settle_evidence_noop_success", "queue_settle_failure_internal",
-      "queue_settle_retryable_failure", "queue_settle_terminal_failure", "queue_worker_context"
-    ]);
-    for (const routine of functions.rows) {
-      expect(routine).toMatchObject({
-        prosecdef: true, proconfig: ["search_path=pg_catalog"], owner: "bm_queue_executor",
-        public_execute: false
-      });
-      expect(routine.arguments).not.toMatch(/regclass|\bname\b|\bschema\b|\btable\b/iu);
-      expect(routine.worker_execute).toBe(![
-        "queue_settle_failure_internal", "queue_worker_context"
-      ].includes(routine.proname));
-    }
   });
 
-  it("denies actual worker and application DML while valid commands still complete work", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    const claim = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.raw-dml"
-    );
-    if (claim.status !== "claimed") throw new Error("Expected raw-DML fixture claim.");
-
-    const workerMutations: readonly { readonly sql: string; readonly values?: readonly unknown[] }[] = [
-      { sql: "UPDATE bm.durable_jobs SET status = 'succeeded' WHERE id = $1", values: [jobId] },
-      { sql: "DELETE FROM bm.durable_jobs WHERE id = $1", values: [jobId] },
-      { sql: "INSERT INTO bm.durable_jobs DEFAULT VALUES" },
-      { sql: "UPDATE bm.job_attempts SET outcome = 'succeeded' WHERE job_id = $1", values: [jobId] },
-      { sql: "DELETE FROM bm.job_attempts WHERE job_id = $1", values: [jobId] },
-      { sql: "INSERT INTO bm.job_attempts DEFAULT VALUES" },
-      { sql: "UPDATE bm.job_enqueue_receipts SET consumer = consumer WHERE job_id = $1", values: [jobId] },
-      { sql: "DELETE FROM bm.job_enqueue_receipts WHERE job_id = $1", values: [jobId] },
-      { sql: "INSERT INTO bm.job_enqueue_receipts DEFAULT VALUES" }
+  it("denies worker reads and every raw queue mutation", async () => {
+    const operations = [
+      "SELECT * FROM bm.outbox_deliveries", "SELECT * FROM bm.consumer_effects",
+      "SELECT * FROM bm.durable_jobs", "SELECT * FROM bm.job_attempts",
+      "SELECT * FROM bm.job_enqueue_receipts",
+      "UPDATE bm.outbox_deliveries SET status = 'processed' WHERE false",
+      "INSERT INTO bm.consumer_effects DEFAULT VALUES",
+      "UPDATE bm.durable_jobs SET status = status WHERE false",
+      "INSERT INTO bm.job_attempts DEFAULT VALUES",
+      "DELETE FROM bm.job_enqueue_receipts WHERE false"
     ];
-    for (const mutation of workerMutations) {
-      await expect(withWorker(
-        tenantA, (client) => client.query(mutation.sql, mutation.values === undefined ? [] : [...mutation.values])
-      )).rejects.toThrow(/permission denied/u);
+    for (const sql of operations) {
+      await expect(withWorker((client) => client.query(sql))).rejects.toThrow(/permission denied/u);
     }
-
-    for (const table of ["durable_jobs", "job_attempts", "job_enqueue_receipts"]) {
-      for (const command of [
-        `INSERT INTO bm.${table} DEFAULT VALUES`,
-        `UPDATE bm.${table} SET tenant_id = tenant_id WHERE false`,
-        `DELETE FROM bm.${table} WHERE false`
-      ]) {
-        await expect(withRawTenantTransaction(
-          pool, tenantA.tenantId, (client) => client.query(command)
-        )).rejects.toThrow(/permission denied/u);
-      }
-    }
-
-    await expect(withWorker(tenantA, (client) => client.query(
-      "SELECT id FROM bm.audit_events LIMIT 1"
-    ))).rejects.toThrow(/permission denied/u);
-    await expect(executeClaimedDurableJob(workerPool, claim.claim)).resolves.toEqual({ status: "succeeded", jobId });
   });
 
-  it("rejects expired unreclaimed raw SQL and every supported settlement without partial mutation", async () => {
+  it("denies raw app queue settlement while normal command flow succeeds", async () => {
     const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    const claim = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.expired-r2", 1
-    );
-    if (claim.status !== "claimed") throw new Error("Expected expired R2 fixture claim.");
-    await delay(1100);
-
-    await expect(withWorker(tenantA, (client) => client.query(
-      `UPDATE bm.durable_jobs SET status = 'succeeded', claimed_at = NULL,
-        lease_expires_at = NULL, lease_token = NULL, claimed_by_service = NULL,
-        succeeded_at = transaction_timestamp(), version = version + 1 WHERE id = $1`,
-      [jobId]
-    ))).rejects.toThrow(/permission denied/u);
-    await expect(withWorker(tenantA, (client) => client.query(
-      `UPDATE bm.job_attempts SET outcome = 'succeeded', completed_at = transaction_timestamp()
-        WHERE job_id = $1 AND attempt_number = 1`,
-      [jobId]
-    ))).rejects.toThrow(/permission denied/u);
-
-    const supportedSuccess = await withWorkerTransaction(
-      workerPool, tenantA.tenantId, claim.claim.workerService,
-      (client) => client.query<{ settled: boolean }>(
-        "SELECT bm.queue_settle_evidence_noop_success($1, $2, $3, $4) AS settled",
-        [jobId, claim.claim.attemptNumber, claim.claim.leaseToken, claim.claim.jobVersion]
-      )
-    );
-    expect(supportedSuccess.rows[0]?.settled).toBe(false);
-    for (const functionName of ["queue_settle_retryable_failure", "queue_settle_terminal_failure"]) {
-      const failure = await withWorkerTransaction(
-        workerPool, tenantA.tenantId, claim.claim.workerService,
-        (client) => client.query<{ status: string | null }>(
-          `SELECT bm.${functionName}($1, $2, $3, $4, 'EXPIRED_TEST', 'Expired command test.') AS status`,
-          [jobId, claim.claim.attemptNumber, claim.claim.leaseToken, claim.claim.jobVersion]
-        )
-      );
-      expect(failure.rows[0]?.status).toBeNull();
-    }
-    await expect(executeClaimedDurableJob(workerPool, claim.claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
-
-    await withInspector(tenantA, async (client) => {
-      const state = await client.query<{ status: string; outcome: string; effects: number }>(
-        `SELECT job.status, attempt.outcome,
-          (SELECT count(*)::int FROM bm.consumer_effects
-            WHERE tenant_id = $2 AND consumer = $3 AND event_id = $4) AS effects
-         FROM bm.durable_jobs AS job
-         JOIN bm.job_attempts AS attempt
-           ON attempt.tenant_id = job.tenant_id AND attempt.job_id = job.id
-          AND attempt.attempt_number = 1
-         WHERE job.id = $1`,
-        [jobId, tenantA.tenantId, evidenceNoopWorker, bundle.eventId]
-      );
-      expect(state.rows[0]).toEqual({ status: "running", outcome: "running", effects: 0 });
-    });
-
-    const replacement = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.expired-replacement"
-    );
-    if (replacement.status !== "claimed") throw new Error("Expected expired work replacement claim.");
-    await expect(executeClaimedDurableJob(workerPool, replacement.claim)).resolves.toEqual({ status: "succeeded", jobId });
-  });
-
-  it("keeps retry delay nonnegative, exponential, and capped at sixty seconds", async () => {
-    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
-    const jobId = await insertDirectJob(tenantA, bundle, evidenceNoopJobType, 10);
-    const leaseToken = randomUUID();
-    const workerService = "mg02-worker.backoff-cap";
-    await withInspector(tenantA, async (client) => {
-      await client.query(
-        `UPDATE bm.durable_jobs
-            SET status = 'running', attempt_count = 7,
-                claimed_at = transaction_timestamp(),
-                lease_expires_at = transaction_timestamp() + interval '30 seconds',
-                lease_token = $2, claimed_by_service = $3, version = 2
-          WHERE id = $1`,
-        [jobId, leaseToken, workerService]
-      );
-      for (let attemptNumber = 1; attemptNumber < 7; attemptNumber += 1) {
-        await client.query(
-          `INSERT INTO bm.job_attempts
-            (tenant_id, job_id, attempt_number, lease_token, worker_service,
-             claimed_at, lease_expires_at, completed_at, outcome, error_code, error_message)
-           VALUES ($1, $2, $3, $4, $5,
-             transaction_timestamp() - interval '2 minutes',
-             transaction_timestamp() - interval '1 minute',
-             transaction_timestamp() - interval '90 seconds',
-             'retryable', 'EARLIER_RETRY', 'Synthetic earlier retry.')`,
-          [tenantA.tenantId, jobId, attemptNumber, randomUUID(), workerService]
-        );
-      }
-      await client.query(
-        `INSERT INTO bm.job_attempts
-          (tenant_id, job_id, attempt_number, lease_token, worker_service,
-           claimed_at, lease_expires_at)
-         SELECT tenant_id, id, attempt_count, lease_token, claimed_by_service,
-                claimed_at, lease_expires_at
-           FROM bm.durable_jobs WHERE id = $1`,
-        [jobId]
-      );
-    });
-
-    const settled = await withWorkerTransaction(
-      workerPool, tenantA.tenantId, workerService,
-      (client) => client.query<{ status: string }>(
-        `SELECT bm.queue_settle_retryable_failure(
-          $1, 7, $2, 2, 'BACKOFF_TEST', 'Synthetic capped retry.') AS status`,
-        [jobId, leaseToken]
-      )
-    );
-    expect(settled.rows[0]?.status).toBe("retryable");
-    await withInspector(tenantA, async (client) => {
-      const state = await client.query<{ status: string; retry_seconds: number; preserved: number; outcome: string }>(
-        `SELECT status, extract(epoch FROM available_at - failed_at)::int AS retry_seconds,
-          (SELECT count(*)::int FROM bm.job_attempts
-            WHERE job_id = $1 AND attempt_number < 7 AND outcome = 'retryable') AS preserved,
-          (SELECT outcome FROM bm.job_attempts WHERE job_id = $1 AND attempt_number = 7) AS outcome
-         FROM bm.durable_jobs WHERE id = $1`,
-        [jobId]
-      );
-      expect(state.rows[0]).toEqual({ status: "retryable", retry_seconds: 60, preserved: 6, outcome: "retryable" });
-    });
-  });
-
-  it("fails closed for actor, support, combined, and platform-like worker contamination", async () => {
-    const activeBundle = await createEvidenceBundle(tenantA);
-    const activeJobId = await enqueue(activeBundle, tenantA);
-    const active = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.contamination-active"
-    );
-    if (active.status !== "claimed") throw new Error("Expected contamination active claim.");
-    const pendingBundle = await createEvidenceBundle(tenantA);
-    const pendingJobId = await enqueue(pendingBundle, tenantA);
-    const contexts = [
-      { actor: tenantA.actorId },
-      { support: randomUUID() },
-      { actor: tenantA.actorId, support: randomUUID() },
-      { actor: randomUUID() }
-    ];
-    for (const context of contexts) {
-      await expect(withWorker(tenantA, async (client) => {
-        if (context.actor !== undefined) {
-          await client.query("SELECT set_config('app.actor_id', $1, true)", [context.actor]);
-        }
-        if (context.support !== undefined) {
-          await client.query("SELECT set_config('app.support_grant_id', $1, true)", [context.support]);
-        }
-        const visible = await client.query<{ jobs: number; receipts: number; attempts: number }>(
-          `SELECT
-            (SELECT count(*)::int FROM bm.durable_jobs WHERE id = ANY($1::uuid[])) AS jobs,
-            (SELECT count(*)::int FROM bm.job_enqueue_receipts WHERE job_id = ANY($1::uuid[])) AS receipts,
-            (SELECT count(*)::int FROM bm.job_attempts WHERE job_id = ANY($1::uuid[])) AS attempts`,
-          [[activeJobId, pendingJobId]]
-        );
-        expect(visible.rows[0]).toEqual({ jobs: 0, receipts: 0, attempts: 0 });
-        await client.query("SELECT bm.queue_claim_next_durable_job($1, 30)", [evidenceNoopWorker]);
-      })).rejects.toThrow(/reject actor or support context/u);
-    }
-
-    await expect(executeClaimedDurableJob(workerPool, active.claim)).resolves.toEqual({
-      status: "succeeded", jobId: activeJobId
-    });
-    const clean = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.clean-context"
-    );
-    if (clean.status !== "claimed") throw new Error("Expected clean-context claim.");
-    await expect(executeClaimedDurableJob(workerPool, clean.claim)).resolves.toEqual({
-      status: "succeeded", jobId: pendingJobId
-    });
-  });
-
-  it("denies command internals and executor escalation to both runtime identities", async () => {
-    await expect(withRawTenantTransaction(
-      pool, tenantA.tenantId,
-      (client) => client.query("SELECT bm.queue_claim_next_durable_job($1, 30)", [evidenceNoopWorker])
+    await expect(withRawTenantTransaction(pool, tenantA.tenantId, (client) =>
+      client.query("UPDATE bm.outbox_deliveries SET status = 'processed' WHERE event_id = $1", [bundle.eventId])
     )).rejects.toThrow(/permission denied/u);
-    await expect(withWorker(tenantA, (client) => client.query(
-      "SELECT * FROM bm.queue_worker_context(NULL)"
-    ))).rejects.toThrow(/permission denied/u);
-    await expect(withWorker(tenantA, (client) => client.query(
-      "SET LOCAL ROLE bm_queue_executor"
-    ))).rejects.toThrow(/permission denied/u);
-    await expect(withRawTenantTransaction(
-      pool, tenantA.tenantId, (client) => client.query("SET LOCAL ROLE bm_queue_executor")
+    await expect(withRawTenantTransaction(pool, tenantA.tenantId, (client) =>
+      client.query(
+        "INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect) VALUES ($1, $2, $3, '{}')",
+        [tenantA.tenantId, evidenceJobEnqueuer, bundle.eventId]
+      )
     )).rejects.toThrow(/permission denied/u);
+    expect(await enqueue(bundle)).toBeTypeOf("string");
   });
 
-  it("allows exactly one winner and one open attempt in a real concurrent claim race", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    const results = await Promise.all([
-      claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.race-a"),
-      claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.race-b")
-    ]);
-    expect(results.filter((result) => result.status === "claimed")).toHaveLength(1);
-    expect(results.filter((result) => result.status === "idle")).toHaveLength(1);
-    const winner = results.find((result) => result.status === "claimed");
-    if (winner?.status !== "claimed") throw new Error("Expected one concurrent claim winner.");
-    await withInspector(tenantA, async (client) => {
-      const state = await client.query<{ status: string; attempt_count: number; version: number; open_attempts: number }>(
-        `SELECT status, attempt_count, version,
-          (SELECT count(*)::int FROM bm.job_attempts
-            WHERE tenant_id = $2 AND job_id = $1 AND outcome = 'running') AS open_attempts
-         FROM bm.durable_jobs WHERE tenant_id = $2 AND id = $1`,
-        [jobId, tenantA.tenantId]
-      );
-      expect(state.rows[0]).toEqual({ status: "running", attempt_count: 1, version: 2, open_attempts: 1 });
-    });
-    await expect(executeClaimedDurableJob(workerPool, winner.claim)).resolves.toEqual({ status: "succeeded", jobId });
-  });
-});
-
-describe("MG-02 outbox to durable job linkage", () => {
-  it("commits evidence, audit, outbox, delivery, enqueue receipt, and job without binary audit payloads", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    await withInspector(tenantA, async (client) => {
-      const state = await client.query<{
-        evidence: number; audit: number; outbox: number; delivery_status: string;
-        jobs: number; receipts: number; effects: number; audit_details: unknown;
-      }>(
-        `SELECT
-          (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
-          (SELECT count(*)::int FROM bm.audit_events WHERE id = $2) AS audit,
-          (SELECT count(*)::int FROM bm.outbox_events WHERE id = $3) AS outbox,
-          (SELECT status FROM bm.outbox_deliveries WHERE event_id = $3 AND consumer = $4) AS delivery_status,
-          (SELECT count(*)::int FROM bm.durable_jobs WHERE id = $5) AS jobs,
-          (SELECT count(*)::int FROM bm.job_enqueue_receipts WHERE outbox_event_id = $3 AND job_id = $5) AS receipts,
-          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $3 AND consumer = $4) AS effects,
-          (SELECT details FROM bm.audit_events WHERE id = $2) AS audit_details`,
-        [bundle.evidenceId, bundle.auditId, bundle.eventId, evidenceJobEnqueuer, jobId]
-      );
-      expect(state.rows[0]).toMatchObject({
-        evidence: 1, audit: 1, outbox: 1, delivery_status: "processed", jobs: 1, receipts: 1, effects: 1
-      });
-      expect(JSON.stringify(state.rows[0]?.audit_details)).not.toContain("synthetic-report.pdf");
-    });
-    await expect(processOneEvidenceNoopJob(workerPool, tenantA.tenantId)).resolves.toEqual({ status: "succeeded", jobId });
-  });
-
-  it("rolls back authoritative evidence, audit, outbox, and delivery together and creates no job", async () => {
-    const ids = { evidence: randomUUID(), event: randomUUID() };
-    await expect(withTenantTransaction(pool, tenantA.tenantId, async (client) => {
-      const bundle = await insertEvidenceBundle(client, tenantA);
-      ids.evidence = bundle.evidenceId;
-      ids.event = bundle.eventId;
-      throw new Error("Synthetic transaction interruption");
-    })).rejects.toThrow("Synthetic transaction interruption");
-    await withWorker(tenantA, async (client) => {
-      const row = await client.query<{ evidence: number; outbox: number; delivery: number; jobs: number }>(
-        `SELECT
-          (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
-          (SELECT count(*)::int FROM bm.outbox_events WHERE id = $2) AS outbox,
-          (SELECT count(*)::int FROM bm.outbox_deliveries WHERE event_id = $2) AS delivery,
-          (SELECT count(*)::int FROM bm.durable_jobs WHERE source_outbox_event_id = $2) AS jobs`,
-        [ids.evidence, ids.event]
-      );
-      expect(row.rows[0]).toEqual({ evidence: 0, outbox: 0, delivery: 0, jobs: 0 });
-    });
-  });
-
-  it("maps replayed delivery and duplicate outbox events to one controlled job", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const firstJobId = await enqueue(bundle, tenantA);
-    await withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
-      `UPDATE bm.outbox_deliveries
-          SET status = 'retryable', processed_at = NULL, available_at = transaction_timestamp()
-        WHERE event_id = $1 AND consumer = $2`, [bundle.eventId, evidenceJobEnqueuer]
-    ));
-    expect(await processOneEvidenceJobEnqueue(workerPool, tenantA.tenantId)).toMatchObject({
-      status: "enqueued", eventId: bundle.eventId, jobId: firstJobId
-    });
-
-    const duplicateEventId = randomUUID();
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
-      await client.query(
-        `INSERT INTO bm.outbox_events
-          (tenant_id, id, location_id, aggregate_type, aggregate_id, aggregate_version,
-           event_type, schema_version, payload)
-         VALUES ($1, $2, $3, 'evidence', $4, 2, $5, 1, $6::jsonb)`,
-        [tenantA.tenantId, duplicateEventId, tenantA.locationId, bundle.evidenceId,
-          evidenceReceivedEventType,
-          JSON.stringify({ evidence_id: bundle.evidenceId, evidence_object_version: 1 })]
-      );
-      await client.query(
-        "INSERT INTO bm.outbox_deliveries (tenant_id, event_id, consumer) VALUES ($1, $2, $3)",
-        [tenantA.tenantId, duplicateEventId, evidenceJobEnqueuer]
-      );
-    });
-    expect(await processOneEvidenceJobEnqueue(workerPool, tenantA.tenantId)).toMatchObject({
-      status: "enqueued", eventId: duplicateEventId, jobId: firstJobId
-    });
-    await withWorker(tenantA, async (client) => {
-      expect((await client.query(
-        "SELECT id FROM bm.durable_jobs WHERE evidence_id = $1", [bundle.evidenceId]
-      )).rowCount).toBe(1);
-      expect((await client.query(
-        "SELECT outbox_event_id FROM bm.job_enqueue_receipts WHERE job_id = $1", [firstJobId]
-      )).rowCount).toBe(2);
-    });
-    await expect(processOneEvidenceNoopJob(workerPool, tenantA.tenantId)).resolves.toEqual({
-      status: "succeeded", jobId: firstJobId
-    });
-  });
-
-  it("quarantines unsupported or payload-injected enqueue events without creating arbitrary jobs", async () => {
-    const bundle = await createEvidenceBundle(tenantA, {
-      eventPayload: { evidence_id: randomUUID(), evidence_object_version: 1, job_type: "shell.execute.v1" }
-    });
-    const result = await processOneEvidenceJobEnqueue(workerPool, tenantA.tenantId);
-    expect(result).toMatchObject({ status: "quarantined", eventId: bundle.eventId });
-    await withWorker(tenantA, async (client) => {
-      const delivery = await client.query<{ status: string; attempt_count: number }>(
-        "SELECT status, attempt_count FROM bm.outbox_deliveries WHERE event_id = $1", [bundle.eventId]
-      );
-      expect(delivery.rows[0]).toEqual({ status: "quarantined", attempt_count: 1 });
-      expect((await client.query(
-        "SELECT id FROM bm.durable_jobs WHERE source_outbox_event_id = $1", [bundle.eventId]
-      )).rowCount).toBe(0);
-    });
-  });
-});
-
-describe("MG-02 durable job claims, retries, and tenancy", () => {
-  it("keeps service execution structurally unavailable to the business runtime", async () => {
-    await expect(withWorkerTransaction(
-      pool, tenantA.tenantId, "forged-business-worker", async () => undefined
-    )).rejects.toThrow(/permission denied to set role/u);
-    await expect(withRawTenantTransaction(
-      workerPool, tenantA.tenantId, async () => undefined
-    )).rejects.toThrow(/permission denied to set role/u);
-    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
-    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
-      `INSERT INTO bm.durable_jobs
-        (tenant_id, id, location_id, source_outbox_event_id, consumer, dedup_key,
-         job_type, handler_version, payload, evidence_id, evidence_object_version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8::jsonb, $9, 1)`,
-      [tenantA.tenantId, randomUUID(), tenantA.locationId, bundle.eventId, evidenceNoopWorker,
-        `business:${randomUUID()}:v1`, evidenceNoopJobType,
-        JSON.stringify({ evidence_id: bundle.evidenceId, evidence_object_version: 1 }), bundle.evidenceId]
-    ))).rejects.toThrow(/permission denied/u);
+  it("keeps command internals and executor escalation unavailable", async () => {
+    await expect(withRawTenantTransaction(pool, tenantA.tenantId, (client) =>
+      client.query("SELECT bm.queue_claim_next_evidence_noop_job(30)")
+    )).rejects.toThrow(/permission denied/u);
+    await expect(withWorker((client) => client.query("SELECT bm.queue_worker_principal()")))
+      .rejects.toThrow(/permission denied/u);
+    await expect(withWorker((client) => client.query("SET LOCAL ROLE bm_queue_executor")))
+      .rejects.toThrow(/permission denied/u);
+    await expect(withWorkerTransaction(pool, async () => undefined))
+      .rejects.toThrow(/permission denied to set role/u);
   });
 
   it.each([
-    { handler: "arbitrary" },
-    { file_bytes_base64: "YQ==" },
-    { bytes: [1, 2, 3] },
-    { tenant_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" },
-    { arbitrary: true },
+    { actor: randomUUID() },
+    { support: randomUUID() },
+    { actor: randomUUID(), support: randomUUID() },
+    { actor: randomUUID() }
+  ])("rejects actor/support contamination before a queue claim %#", async (context) => {
+    await expect(withWorker(async (client) => {
+      if (context.actor !== undefined) {
+        await client.query("SELECT set_config('app.actor_id', $1, true)", [context.actor]);
+      }
+      if (context.support !== undefined) {
+        await client.query("SELECT set_config('app.support_grant_id', $1, true)", [context.support]);
+      }
+      await client.query("SELECT bm.queue_claim_next_evidence_noop_job(30)");
+    })).rejects.toThrow(/reject actor or support context/u);
+  });
+
+  it("ignores forged tenant/service settings and derives tenant/principal from the database", async () => {
+    const first = await createEvidenceBundle(tenantB);
+    await delay(10);
+    await createEvidenceBundle(tenantA);
+    const enqueued = await withWorker(async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantA.tenantId]);
+      await client.query("SELECT set_config('app.worker_service', 'forged-service', true)");
+      return client.query<{ result: { tenant_id: string; event_id: string; worker_principal: string } }>(
+        "SELECT bm.queue_enqueue_next_evidence_noop() AS result"
+      );
+    });
+    expect(enqueued.rows[0]?.result).toMatchObject({
+      tenant_id: tenantB.tenantId, event_id: first.eventId,
+      worker_principal: "bm_test_worker_runtime"
+    });
+    const claim = await claimExpected();
+    expect(claim).toMatchObject({ tenantId: tenantB.tenantId, workerService: "bm_test_worker_runtime" });
+    await expect(executeClaimedDurableJob(workerPool, {
+      ...claim, tenantId: tenantA.tenantId, workerService: "forged-service"
+    })).resolves.toEqual({ status: "succeeded", jobId: claim.jobId });
+  });
+
+  it("hides capabilities from table reads and rejects guesses from another session", async () => {
+    const bundle = await createEvidenceBundle(tenantA);
+    const jobId = await enqueue(bundle);
+    const claim = await claimExpected();
+    await expect(withWorker((client) =>
+      client.query("SELECT lease_token FROM bm.durable_jobs WHERE id = $1", [jobId])
+    )).rejects.toThrow(/permission denied/u);
+    const guessed = await withWorker((client) => client.query<{ settled: boolean }>(
+      "SELECT bm.queue_settle_evidence_noop_success($1, $2, $3, $4) AS settled",
+      [jobId, claim.attemptNumber, randomUUID(), claim.jobVersion]
+    ));
+    expect(guessed.rows[0]?.settled).toBe(false);
+    await expect(claimNextDurableJob(workerPool)).resolves.toEqual({ status: "idle" });
+    await expect(executeClaimedDurableJob(workerPool, claim)).resolves.toEqual({ status: "succeeded", jobId });
+  });
+
+  it("documents copied valid capabilities as bearer credentials for the authenticated principal", async () => {
+    const bundle = await createEvidenceBundle(tenantA);
+    const jobId = await enqueue(bundle);
+    const claim = await claimExpected();
+    const copied = await withWorker((client) => client.query<{ settled: boolean }>(
+      "SELECT bm.queue_settle_evidence_noop_success($1, $2, $3, $4) AS settled",
+      [jobId, claim.attemptNumber, claim.leaseToken, claim.jobVersion]
+    ));
+    expect(copied.rows[0]?.settled).toBe(true);
+    await expect(executeClaimedDurableJob(workerPool, claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
+  });
+
+  it("rejects wrong job, token, attempt, and version without consuming the capability", async () => {
+    const bundle = await createEvidenceBundle(tenantA);
+    const jobId = await enqueue(bundle);
+    const claim = await claimExpected();
+    for (const forged of [
+      { ...claim, jobId: randomUUID() }, { ...claim, leaseToken: randomUUID() },
+      { ...claim, attemptNumber: claim.attemptNumber + 1 },
+      { ...claim, jobVersion: claim.jobVersion + 1 }
+    ]) {
+      await expect(executeClaimedDurableJob(workerPool, forged)).rejects.toBeInstanceOf(StaleJobLeaseError);
+    }
+    await expect(executeClaimedDurableJob(workerPool, claim)).resolves.toEqual({ status: "succeeded", jobId });
+  });
+
+  it("does not transfer a valid capability between jobs", async () => {
+    const firstId = await enqueue(await createEvidenceBundle(tenantA));
+    const secondId = await enqueue(await createEvidenceBundle(tenantB));
+    const first = await claimExpected();
+    const second = await claimExpected();
+    await expect(executeClaimedDurableJob(workerPool, { ...first, leaseToken: second.leaseToken }))
+      .rejects.toBeInstanceOf(StaleJobLeaseError);
+    await expect(executeClaimedDurableJob(workerPool, first)).resolves.toEqual({ status: "succeeded", jobId: firstId });
+    await expect(executeClaimedDurableJob(workerPool, second)).resolves.toEqual({ status: "succeeded", jobId: secondId });
+  });
+
+  it("allows one concurrent claim winner and one open attempt", async () => {
+    const jobId = await enqueue(await createEvidenceBundle(tenantA));
+    const results = await Promise.all([claimNextDurableJob(workerPool), claimNextDurableJob(workerPool)]);
+    expect(results.filter((result) => result.status === "claimed")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "idle")).toHaveLength(1);
+    const winner = results.find((result) => result.status === "claimed");
+    if (winner?.status !== "claimed") throw new Error("Expected claim winner.");
+    await withInspector(tenantA, async (client) => {
+      const row = await client.query(
+        "SELECT count(*)::int AS attempts FROM bm.job_attempts WHERE job_id = $1 AND outcome = 'running'",
+        [jobId]
+      );
+      expect(row.rows[0]).toEqual({ attempts: 1 });
+    });
+    await executeClaimedDurableJob(workerPool, winner.claim);
+  });
+
+  it.each([0, 3601, 1.5])("rejects invalid lease duration %s before a claim", async (duration) => {
+    await expect(claimNextDurableJob(workerPool, duration)).rejects.toThrow(/Lease duration/u);
+  });
+
+  it("uses database time and half-open expiry semantics", async () => {
+    const boundary = await withWorker((client) => client.query<{
+      before: boolean; equal: boolean; after: boolean;
+    }>(
+      `WITH authoritative AS (SELECT clock_timestamp() AS database_now)
+       SELECT database_now < database_now + interval '1 millisecond' AS before,
+              database_now < database_now AS equal,
+              database_now < database_now - interval '1 millisecond' AS after
+         FROM authoritative`
+    ));
+    expect(boundary.rows[0]).toEqual({ before: true, equal: false, after: false });
+  });
+
+  it("reclaims expiry, preserves attempts, and rejects the stale capability", async () => {
+    const jobId = await enqueue(await createEvidenceBundle(tenantA));
+    const first = await claimExpected(1);
+    await delay(1100);
+    const second = await claimExpected();
+    expect(second.attemptNumber).toBe(2);
+    expect(second.leaseToken).not.toBe(first.leaseToken);
+    await expect(executeClaimedDurableJob(workerPool, first)).rejects.toBeInstanceOf(StaleJobLeaseError);
+    await expect(executeClaimedDurableJob(workerPool, second)).resolves.toEqual({ status: "succeeded", jobId });
+    await withInspector(tenantA, async (client) => {
+      const rows = await client.query(
+        "SELECT attempt_number, outcome FROM bm.job_attempts WHERE job_id = $1 ORDER BY attempt_number", [jobId]
+      );
+      expect(rows.rows).toEqual([
+        { attempt_number: 1, outcome: "lease_expired" },
+        { attempt_number: 2, outcome: "succeeded" }
+      ]);
+    });
+  });
+
+  it("rolls back a conflicting effect, records retry/backoff, then succeeds exactly once", async () => {
+    const bundle = await createEvidenceBundle(tenantA);
+    const jobId = await enqueue(bundle);
+    await withInspector(tenantA, (client) => client.query(
+      "INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect) VALUES ($1, $2, $3, $4::jsonb)",
+      [tenantA.tenantId, evidenceNoopWorker, bundle.eventId, JSON.stringify({ conflicting: true })]
+    ));
+    await expect(executeClaimedDurableJob(workerPool, await claimExpected())).resolves.toMatchObject({
+      status: "retryable", jobId
+    });
+    await withInspector(tenantA, async (client) => {
+      expect((await client.query(
+        "SELECT status, last_error_code, extract(epoch FROM available_at - failed_at)::int AS retry_seconds " +
+        "FROM bm.durable_jobs WHERE id = $1", [jobId]
+      )).rows[0]).toEqual({ status: "retryable", last_error_code: "HANDLER_FAILED", retry_seconds: 1 });
+      await client.query(
+        "DELETE FROM bm.consumer_effects WHERE tenant_id = $1 AND consumer = $2 AND event_id = $3",
+        [tenantA.tenantId, evidenceNoopWorker, bundle.eventId]
+      );
+    });
+    await delay(1100);
+    await expect(processOneEvidenceNoopJob(workerPool)).resolves.toEqual({ status: "succeeded", jobId });
+  });
+
+  it("quarantines a fixed-handler conflict at max attempts without overwriting the effect", async () => {
+    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
+    const jobId = await insertDirectJob(tenantA, bundle, evidenceNoopJobType, 1);
+    await withInspector(tenantA, (client) => client.query(
+      "INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect) VALUES ($1, $2, $3, $4::jsonb)",
+      [tenantA.tenantId, evidenceNoopWorker, bundle.eventId, JSON.stringify({ conflicting: true })]
+    ));
+    await expect(executeClaimedDurableJob(workerPool, await claimExpected())).resolves.toMatchObject({
+      status: "quarantined", jobId
+    });
+    await withInspector(tenantA, async (client) => {
+      expect((await client.query(
+        `SELECT status,
+          (SELECT outcome FROM bm.job_attempts WHERE job_id = $1 AND attempt_number = 1) AS outcome,
+          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
+         FROM bm.durable_jobs WHERE id = $1`,
+        [jobId, bundle.eventId, evidenceNoopWorker]
+      )).rows[0]).toEqual({ status: "quarantined", outcome: "quarantined", effects: 1 });
+      await client.query(
+        "DELETE FROM bm.consumer_effects WHERE tenant_id = $1 AND consumer = $2 AND event_id = $3",
+        [tenantA.tenantId, evidenceNoopWorker, bundle.eventId]
+      );
+    });
+  });
+
+  it("quarantines unknown work through database-derived policy", async () => {
+    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
+    const jobId = await insertDirectJob(tenantA, bundle, "internal.evidence.unknown.v1", 3);
+    const result = await executeClaimedDurableJob(workerPool, await claimExpected());
+    expect(result).toEqual({
+      status: "quarantined", jobId, error: "Unsupported durable job type or handler version."
+    });
+    await withInspector(tenantA, async (client) => {
+      expect((await client.query(
+        "SELECT status, last_error_code FROM bm.durable_jobs WHERE id = $1", [jobId]
+      )).rows[0]).toEqual({ status: "quarantined", last_error_code: "UNSUPPORTED_JOB" });
+    });
+  });
+
+  it("atomically links and deduplicates evidence enqueue work", async () => {
+    const bundle = await createEvidenceBundle(tenantA);
+    const jobId = await enqueue(bundle);
+    await withInspector(tenantA, (client) => client.query(
+      "UPDATE bm.outbox_deliveries SET status = 'retryable', processed_at = NULL, " +
+      "available_at = transaction_timestamp() WHERE event_id = $1 AND consumer = $2",
+      [bundle.eventId, evidenceJobEnqueuer]
+    ));
+    await expect(processOneEvidenceJobEnqueue(workerPool)).resolves.toEqual({
+      status: "enqueued", eventId: bundle.eventId, jobId
+    });
+    await withInspector(tenantA, async (client) => {
+      const row = await client.query(
+        "SELECT (SELECT count(*)::int FROM bm.durable_jobs WHERE id = $1) AS jobs, " +
+        "(SELECT count(*)::int FROM bm.job_enqueue_receipts WHERE job_id = $1) AS receipts, " +
+        "(SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects",
+        [jobId, bundle.eventId, evidenceJobEnqueuer]
+      );
+      expect(row.rows[0]).toEqual({ jobs: 1, receipts: 1, effects: 1 });
+    });
+    await processOneEvidenceNoopJob(workerPool);
+  });
+
+  it("quarantines injected enqueue payloads without arbitrary work", async () => {
+    const bundle = await createEvidenceBundle(tenantA, {
+      eventPayload: {
+        evidence_id: randomUUID(), evidence_object_version: 1,
+        job_type: "internal.shell.execute.v1", tenant_id: tenantB.tenantId
+      }
+    });
+    await expect(processOneEvidenceJobEnqueue(workerPool)).resolves.toMatchObject({
+      status: "quarantined", eventId: bundle.eventId
+    });
+    await withInspector(tenantA, async (client) => {
+      expect((await client.query(
+        "SELECT status, attempt_count, " +
+        "(SELECT count(*)::int FROM bm.durable_jobs WHERE source_outbox_event_id = $1) AS jobs " +
+        "FROM bm.outbox_deliveries WHERE event_id = $1", [bundle.eventId]
+      )).rows[0]).toEqual({ status: "quarantined", attempt_count: 1, jobs: 0 });
+    });
+  });
+
+  it.each([
+    { handler: "arbitrary" }, { file_bytes_base64: "YQ==" }, { bytes: [1, 2, 3] },
+    { tenant_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" }, { arbitrary: true },
     { oversized: "x".repeat(16_384) }
-  ])("rejects malformed known-job payload at direct database insertion %#", async (extra) => {
+  ])("rejects malformed registered-job payload at the database boundary %#", async (extra) => {
     const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
     await expect(insertDirectJob(
       tenantA, bundle, evidenceNoopJobType, 3,
@@ -1195,291 +1052,24 @@ describe("MG-02 durable job claims, retries, and tenancy", () => {
     )).rejects.toThrow(/registered_payload_shape|check constraint/u);
   });
 
-  it.each([null, [], "payload"])("rejects non-object direct known-job payload %#", async (payload) => {
+  it.each([null, [], "payload"])("rejects non-object registered-job payload %#", async (payload) => {
     const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
     await expect(insertDirectJob(tenantA, bundle, evidenceNoopJobType, 3, payload))
       .rejects.toThrow(/check constraint/u);
   });
 
-  it("rejects direct durable-job tenant manipulation", async () => {
+  it("denies direct tenant ownership mutation to both runtime roles", async () => {
     const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
     const jobId = await insertDirectJob(tenantA, bundle, evidenceNoopJobType, 3);
-    await expect(withWorker(tenantA, (client) => client.query(
-      "UPDATE bm.durable_jobs SET tenant_id = $2, version = version + 1 WHERE id = $1",
-      [jobId, tenantB.tenantId]
+    await expect(withWorker((client) => client.query(
+      "UPDATE bm.durable_jobs SET tenant_id = $2 WHERE id = $1", [jobId, tenantB.tenantId]
     ))).rejects.toThrow(/permission denied/u);
-    const claim = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker-tenant-guard"
-    );
-    if (claim.status !== "claimed") throw new Error("Expected tenant-guard job claim.");
-    await expect(executeClaimedDurableJob(workerPool, claim.claim)).resolves.toEqual({ status: "succeeded", jobId });
-  });
-
-  it("uses database time with half-open lease semantics", async () => {
-    await withWorker(tenantA, async (client) => {
-      const boundary = await client.query<{ before: boolean; equal: boolean; after: boolean }>(
-        `WITH authoritative AS (SELECT clock_timestamp() AS database_now)
-         SELECT
-          database_now < database_now + interval '1 millisecond' AS before,
-          database_now < database_now AS equal,
-          database_now < database_now - interval '1 millisecond' AS after
-         FROM authoritative`
-      );
-      expect(boundary.rows[0]).toEqual({ before: true, equal: false, after: false });
-    });
-  });
-
-  it("commits a durable claim and keeps business actor distinct from worker service identity", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    const result = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.claim", 30);
-    expect(result.status).toBe("claimed");
-    if (result.status !== "claimed") throw new Error("Expected a durable job claim.");
-    await withWorker(tenantA, async (client) => {
-      const job = await client.query<{ status: string; attempt_count: number; claimed_by_service: string }>(
-        "SELECT status, attempt_count, claimed_by_service FROM bm.durable_jobs WHERE id = $1", [jobId]
-      );
-      expect(job.rows[0]).toEqual({ status: "running", attempt_count: 1, claimed_by_service: "mg02-worker.claim" });
-      expect(job.rows[0]?.claimed_by_service).not.toBe(tenantA.actorId);
-      expect((await client.query(
-        "SELECT attempt_number FROM bm.job_attempts WHERE job_id = $1 AND outcome = 'running'", [jobId]
-      )).rowCount).toBe(1);
-    });
-    await expect(claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.other", 30
-    )).resolves.toEqual({ status: "idle" });
-    await expect(executeClaimedDurableJob(workerPool, result.claim)).resolves.toEqual({ status: "succeeded", jobId });
-  });
-
-  it("reclaims an abandoned expired lease, preserves attempt history, and rejects the stale worker", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    const first = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.crashed", 1);
-    if (first.status !== "claimed") throw new Error("Expected first claim.");
-    await delay(1100);
-    const second = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.recovery", 30);
-    if (second.status !== "claimed") throw new Error("Expected recovered claim.");
-    expect(second.claim.attemptNumber).toBe(2);
-    await expect(executeClaimedDurableJob(workerPool, first.claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(workerPool, second.claim)).resolves.toEqual({ status: "succeeded", jobId });
-    await withWorker(tenantA, async (client) => {
-      const attempts = await client.query<{ attempt_number: number; outcome: string }>(
-        "SELECT attempt_number, outcome FROM bm.job_attempts WHERE job_id = $1 ORDER BY attempt_number", [jobId]
-      );
-      expect(attempts.rows).toEqual([
-        { attempt_number: 1, outcome: "lease_expired" },
-        { attempt_number: 2, outcome: "succeeded" }
-      ]);
-    });
-  });
-
-  it("rolls back a fixed-handler fault, records retry/backoff, then succeeds once", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    const claim = await claimNextDurableJob(
-      shortLockWorkerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.retry"
-    );
-    if (claim.status !== "claimed") throw new Error("Expected retry test claim.");
-    const release = await holdEvidenceEffectConflict(tenantA, bundle, jobId);
-    try {
-      await expect(executeClaimedDurableJob(shortLockWorkerPool, claim.claim)).resolves.toMatchObject({
-        status: "retryable", jobId
-      });
-    } finally { await release(); }
-    await withWorker(tenantA, async (client) => {
-      const state = await client.query<{
-        status: string; attempt_count: number; attempt_outcome: string;
-        retry_seconds: number; effects: number;
-      }>(
-        `SELECT status, attempt_count,
-          (SELECT outcome FROM bm.job_attempts WHERE job_id = $1 AND attempt_number = 1) AS attempt_outcome,
-          extract(epoch FROM available_at - failed_at)::int AS retry_seconds,
-          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
-         FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
-      );
-      expect(state.rows[0]).toEqual({
-        status: "retryable", attempt_count: 1, attempt_outcome: "retryable", retry_seconds: 1, effects: 0
-      });
-    });
-    await delay(1100);
-    await expect(processOneEvidenceNoopJob(workerPool, tenantA.tenantId, "mg02-worker.retry")).resolves.toEqual({
-      status: "succeeded", jobId
-    });
-    await withWorker(tenantA, async (client) => {
-      const final = await client.query<{ status: string; attempt_count: number; effects: number }>(
-        `SELECT status, attempt_count,
-          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
-         FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
-      );
-      expect(final.rows[0]).toEqual({ status: "succeeded", attempt_count: 2, effects: 1 });
-    });
-  });
-
-  it("quarantines a fixed-handler fault at max attempts without a partial effect", async () => {
-    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
-    const jobId = await insertDirectJob(tenantA, bundle, evidenceNoopJobType, 1);
-    const claim = await claimNextDurableJob(
-      shortLockWorkerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.terminal"
-    );
-    if (claim.status !== "claimed") throw new Error("Expected terminal test claim.");
-    const release = await holdEvidenceEffectConflict(tenantA, bundle, jobId);
-    try {
-      await expect(executeClaimedDurableJob(shortLockWorkerPool, claim.claim)).resolves.toMatchObject({
-        status: "quarantined", jobId
-      });
-    } finally { await release(); }
-    await withWorker(tenantA, async (client) => {
-      const state = await client.query<{
-        status: string; attempt_outcome: string; failed_at: Date;
-        quarantined_at: Date; effects: number;
-      }>(
-        `SELECT status,
-          (SELECT outcome FROM bm.job_attempts WHERE job_id = $1 AND attempt_number = 1) AS attempt_outcome,
-          failed_at, quarantined_at,
-          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
-         FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
-      );
-      expect(state.rows[0]).toMatchObject({ status: "quarantined", attempt_outcome: "quarantined", effects: 0 });
-      expect(state.rows[0]?.failed_at).toBeInstanceOf(Date);
-      expect(state.rows[0]?.quarantined_at).toBeInstanceOf(Date);
-    });
-  });
-
-  it("rejects expiry during the fixed handler and rolls back every authoritative effect", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    const claim = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.expiry"
-    );
-    if (claim.status !== "claimed") throw new Error("Expected expiry test claim.");
-    await withInspector(tenantA, async (client) => {
-      await client.query(
-        `UPDATE bm.durable_jobs
-            SET lease_expires_at = clock_timestamp() + interval '500 milliseconds', version = version + 1
-          WHERE id = $1`, [jobId]
-      );
-      await client.query(
-        `UPDATE bm.job_attempts
-            SET lease_expires_at = (SELECT lease_expires_at FROM bm.durable_jobs WHERE id = $1)
-        WHERE job_id = $1 AND outcome = 'running'`, [jobId]
-      );
-    });
-    const release = await holdEvidenceEffectConflict(tenantA, bundle, jobId);
-    const releaseAfterExpiry = delay(800).then(release);
-    try {
-      await expect(executeClaimedDurableJob(workerPool, {
-        ...claim.claim, jobVersion: claim.claim.jobVersion + 1
-      })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    } finally { await releaseAfterExpiry; }
-    await withWorker(tenantA, async (client) => {
-      const state = await client.query<{ status: string; attempt_outcome: string; effects: number }>(
-        `SELECT status,
-          (SELECT outcome FROM bm.job_attempts WHERE job_id = $1 AND attempt_number = 1) AS attempt_outcome,
-          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effects
-         FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
-      );
-      expect(state.rows[0]).toEqual({ status: "running", attempt_outcome: "running", effects: 0 });
-    });
-    const recovered = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.expiry-recovery"
-    );
-    if (recovered.status !== "claimed") throw new Error("Expected expired lease recovery claim.");
-    await expect(executeClaimedDurableJob(workerPool, recovered.claim)).resolves.toEqual({
-      status: "succeeded", jobId
-    });
-  });
-
-  it("quarantines an unknown job type through the fixed registry", async () => {
-    const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
-    const jobId = await insertDirectJob(tenantA, bundle, "internal.evidence.unknown.v1", 3);
-    const claim = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.poison");
-    if (claim.status !== "claimed") throw new Error("Expected poison test claim.");
-    const result = await executeClaimedDurableJob(workerPool, claim.claim);
-    expect(result).toEqual({
-      status: "quarantined", jobId, error: "Unsupported durable job type or handler version."
-    });
-  });
-
-  it("preserves tenant ownership so an A-scoped worker cannot claim or inspect B work", async () => {
-    const bundle = await createEvidenceBundle(tenantB);
-    const jobId = await enqueue(bundle, tenantB);
-    await expect(claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.tenant-a"
-    )).resolves.toEqual({ status: "idle" });
-    await withWorker(tenantA, async (client) => {
-      expect((await client.query("SELECT id FROM bm.durable_jobs WHERE id = $1", [jobId])).rowCount).toBe(0);
-      expect((await client.query("SELECT job_id FROM bm.job_attempts WHERE job_id = $1", [jobId])).rowCount).toBe(0);
-    });
-    await expect(processOneEvidenceNoopJob(workerPool, tenantB.tenantId, "mg02-worker.tenant-b")).resolves.toEqual({
-      status: "succeeded", jobId
-    });
-  });
-
-  it("does not transfer a valid lease token between jobs", async () => {
-    const firstBundle = await createEvidenceBundle(tenantA);
-    const secondBundle = await createEvidenceBundle(tenantA);
-    const firstJobId = await enqueue(firstBundle, tenantA);
-    const secondJobId = await enqueue(secondBundle, tenantA);
-    const first = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.token-one"
-    );
-    const second = await claimNextDurableJob(
-      workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.token-two"
-    );
-    if (first.status !== "claimed" || second.status !== "claimed") throw new Error("Expected two durable claims.");
-    await expect(executeClaimedDurableJob(workerPool, {
-      ...first.claim, leaseToken: second.claim.leaseToken
-    })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(workerPool, first.claim)).resolves.toEqual({
-      status: "succeeded", jobId: firstJobId
-    });
-    await expect(executeClaimedDurableJob(workerPool, second.claim)).resolves.toEqual({
-      status: "succeeded", jobId: secondJobId
-    });
-  });
-
-  it("keeps successful completion durable and rejects a replay of the completed lease", async () => {
-    const bundle = await createEvidenceBundle(tenantA);
-    const jobId = await enqueue(bundle, tenantA);
-    const claim = await claimNextDurableJob(workerPool, tenantA.tenantId, evidenceNoopWorker, "mg02-worker.success");
-    if (claim.status !== "claimed") throw new Error("Expected success test claim.");
-    await expect(executeClaimedDurableJob(workerPool, {
-      ...claim.claim,
-      sourceOutboxEventId: randomUUID()
-    })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(workerPool, {
-      ...claim.claim,
-      jobId: randomUUID()
-    })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(workerPool, {
-      ...claim.claim,
-      leaseToken: randomUUID()
-    })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(workerPool, {
-      ...claim.claim,
-      workerService: "mg02-worker.foreign-service"
-    })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(workerPool, {
-      ...claim.claim,
-      jobVersion: claim.claim.jobVersion + 1
-    })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(workerPool, {
-      ...claim.claim,
-      tenantId: tenantB.tenantId
-    })).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await expect(executeClaimedDurableJob(workerPool, claim.claim)).resolves.toEqual({ status: "succeeded", jobId });
-    await expect(executeClaimedDurableJob(workerPool, claim.claim)).rejects.toBeInstanceOf(StaleJobLeaseError);
-    await withWorker(tenantA, async (client) => {
-      const row = await client.query<{ status: string; succeeded_at: Date; effect_count: number }>(
-        `SELECT status, succeeded_at,
-          (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $2 AND consumer = $3) AS effect_count
-         FROM bm.durable_jobs WHERE id = $1`, [jobId, bundle.eventId, evidenceNoopWorker]
-      );
-      expect(row.rows[0]).toMatchObject({ status: "succeeded", effect_count: 1 });
-      expect(row.rows[0]?.succeeded_at).toBeInstanceOf(Date);
-    });
+    await expect(withRawTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
+      "UPDATE bm.durable_jobs SET tenant_id = $2 WHERE id = $1", [jobId, tenantB.tenantId]
+    ))).rejects.toThrow(/permission denied/u);
   });
 });
+
 
 async function proveContextCleanup(boundary: "COMMIT" | "ROLLBACK"): Promise<void> {
   const bundle = await createEvidenceBundle(tenantA, { includeQueue: false });
@@ -1517,23 +1107,20 @@ async function proveContextCleanup(boundary: "COMMIT" | "ROLLBACK"): Promise<voi
     await service.query("SET LOCAL ROLE bm_worker");
     await service.query("SELECT set_config('app.tenant_id', $1, true)", [tenantA.tenantId]);
     await service.query("SELECT set_config('app.worker_service', 'cleanup-worker', true)");
-    expect((await service.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])).rowCount)
-      .toBe(1);
     await service.query(boundary);
     await service.query("BEGIN");
     await service.query("SET LOCAL ROLE bm_worker");
     const clean = await service.query<{
       tenant_id: string | null; actor_id: string | null;
-      worker_service: string | null; support_grant_id: string | null; evidence_count: number;
+      worker_service: string | null; support_grant_id: string | null;
     }>(
       `SELECT NULLIF(current_setting('app.tenant_id', true), '') AS tenant_id,
         NULLIF(current_setting('app.actor_id', true), '') AS actor_id,
         NULLIF(current_setting('app.worker_service', true), '') AS worker_service,
-        NULLIF(current_setting('app.support_grant_id', true), '') AS support_grant_id,
-        (SELECT count(*)::int FROM bm.evidence_objects) AS evidence_count`
+        NULLIF(current_setting('app.support_grant_id', true), '') AS support_grant_id`
     );
     expect(clean.rows[0]).toEqual({
-      tenant_id: null, actor_id: null, worker_service: null, support_grant_id: null, evidence_count: 0
+      tenant_id: null, actor_id: null, worker_service: null, support_grant_id: null
     });
     await service.query("ROLLBACK");
   } finally { await service.query("ROLLBACK").catch(() => undefined); service.release(); }

@@ -44,9 +44,9 @@ describe("BM-006 environment and destructive-command boundaries", () => {
       }
     }
   );
-  it("preserves explicit enabled-worker requirements and distinct ports", () => {
+  it("supports a global enabled worker with dedicated credentials and distinct ports", () => {
     expect(() => validateEnvironment({ ...ci, WORKER_ENABLED: "" })).toThrow("WORKER_ENABLED");
-    expect(() => validateEnvironment({ ...ci, WORKER_ENABLED: "true" })).toThrow("WORKER_TENANT_ID");
+    expect(validateEnvironment({ ...ci, WORKER_ENABLED: "true" }).worker).toMatchObject({ enabled: true });
     expect(() => validateEnvironment({ ...ci, WEB_PORT: "0" })).toThrow("WEB_PORT");
     expect(() => validateEnvironment({ ...ci, WEB_PORT: ci.WORKER_PORT })).toThrow("must be separate");
   });

@@ -10,6 +10,9 @@ WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_app')\gexec
 SELECT 'CREATE ROLE bm_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_worker')\gexec
 
+SELECT 'CREATE ROLE bm_queue_executor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_queue_executor')\gexec
+
 SELECT 'CREATE ROLE bm_runtime LOGIN PASSWORD ''bm_runtime'' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_runtime')\gexec
 
@@ -24,6 +27,7 @@ WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_test_worker_runtime')
 
 GRANT bm_app TO bm_runtime, bm_test_runtime;
 GRANT bm_worker TO bm_worker_runtime, bm_test_worker_runtime;
+GRANT bm_queue_executor TO bm_dev, bm_test;
 
 SELECT 'CREATE DATABASE bm_dev OWNER bm_dev'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'bm_dev')\gexec
@@ -38,7 +42,7 @@ DECLARE
   role_name text;
 BEGIN
   FOREACH role_name IN ARRAY ARRAY[
-    'bm_app', 'bm_worker', 'bm_runtime', 'bm_test_runtime',
+    'bm_app', 'bm_worker', 'bm_queue_executor', 'bm_runtime', 'bm_test_runtime',
     'bm_worker_runtime', 'bm_test_worker_runtime'
   ] LOOP
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = role_name AND
@@ -53,7 +57,11 @@ BEGIN
   IF pg_has_role('bm_runtime', 'bm_worker', 'MEMBER') OR
      pg_has_role('bm_test_runtime', 'bm_worker', 'MEMBER') OR
      pg_has_role('bm_worker_runtime', 'bm_app', 'MEMBER') OR
-     pg_has_role('bm_test_worker_runtime', 'bm_app', 'MEMBER') THEN
+     pg_has_role('bm_test_worker_runtime', 'bm_app', 'MEMBER') OR
+     pg_has_role('bm_runtime', 'bm_queue_executor', 'MEMBER') OR
+     pg_has_role('bm_test_runtime', 'bm_queue_executor', 'MEMBER') OR
+     pg_has_role('bm_worker_runtime', 'bm_queue_executor', 'MEMBER') OR
+     pg_has_role('bm_test_worker_runtime', 'bm_queue_executor', 'MEMBER') THEN
     RAISE EXCEPTION 'Business and worker database authority must remain structurally separate';
   END IF;
   IF EXISTS (SELECT FROM pg_database WHERE

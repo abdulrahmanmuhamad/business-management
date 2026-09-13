@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabasePool, TenantClient } from "./pool.js";
-import { withTenantTransaction } from "./pool.js";
+import { withWorkerTransaction } from "./pool.js";
 
 export const evidenceJobEnqueuer = "evidence-job-enqueuer";
 export const evidenceNoopWorker = "evidence-noop-worker";
@@ -45,6 +45,8 @@ export interface DurableJobClaim {
   readonly jobType: string;
   readonly handlerVersion: number;
   readonly payload: unknown;
+  readonly evidenceId: string | null;
+  readonly evidenceObjectVersion: number | null;
   readonly attemptNumber: number;
   readonly maxAttempts: number;
   readonly leaseToken: string;
@@ -98,6 +100,36 @@ function parseEvidenceEnqueuePayload(event: EvidenceEnqueueEvent): {
   return { evidenceId, objectVersion };
 }
 
+export interface EvidenceNoopPayload {
+  readonly evidence_id: string;
+  readonly evidence_object_version: number;
+}
+
+export function parseEvidenceNoopJobPayload(
+  payload: unknown,
+  evidenceId: string | null,
+  evidenceObjectVersion: number | null
+): EvidenceNoopPayload {
+  if (!isRecord(payload)) throw new TypeError("Evidence no-op payload must be an object.");
+  const serialized = JSON.stringify(payload);
+  if (Buffer.byteLength(serialized, "utf8") > 16_384) {
+    throw new TypeError("Evidence no-op payload exceeds the 16 KiB maximum.");
+  }
+  const keys = Object.keys(payload).sort();
+  if (keys.length !== 2 || keys[0] !== "evidence_id" || keys[1] !== "evidence_object_version") {
+    throw new TypeError("Evidence no-op payload must contain only the evidence reference.");
+  }
+  const payloadEvidenceId = payload.evidence_id;
+  const payloadObjectVersion = payload.evidence_object_version;
+  if (typeof payloadEvidenceId !== "string" || !canonicalUuid.test(payloadEvidenceId) ||
+      typeof payloadObjectVersion !== "number" || !Number.isSafeInteger(payloadObjectVersion) ||
+      payloadObjectVersion < 1 || payloadEvidenceId !== evidenceId ||
+      payloadObjectVersion !== evidenceObjectVersion) {
+    throw new TypeError("Evidence no-op payload must match its authoritative job evidence reference.");
+  }
+  return { evidence_id: payloadEvidenceId, evidence_object_version: payloadObjectVersion };
+}
+
 function boundedError(error: unknown): string {
   const message = error instanceof Error ? error.message : "Synthetic evidence job failed.";
   return message.replaceAll(/[\u0000-\u001f\u007f]+/gu, " ").trim().slice(0, 1000) || "Synthetic evidence job failed.";
@@ -122,6 +154,7 @@ async function enqueueEvidenceJob(
 
   const dedupKey = `evidence:${evidenceId}:object:${objectVersion}:noop:v1`;
   const payload = { evidence_id: evidenceId, evidence_object_version: objectVersion };
+  parseEvidenceNoopJobPayload(payload, evidenceId, objectVersion);
   const jobId = randomUUID();
   const inserted = await client.query<{ id: string }>(
     `INSERT INTO bm.durable_jobs
@@ -197,7 +230,7 @@ async function quarantineEnqueueDelivery(
 export async function processOneEvidenceJobEnqueue(
   pool: DatabasePool, tenantId: string
 ): Promise<EvidenceEnqueueResult> {
-  return withTenantTransaction(pool, tenantId, async (client) => {
+  return withWorkerTransaction(pool, tenantId, evidenceJobEnqueuer, async (client) => {
     const selected = await client.query<EvidenceEnqueueEvent>(
       `SELECT event.id AS event_id, event.location_id, event.aggregate_type, event.aggregate_id,
               event.event_type, event.schema_version, event.payload
@@ -248,7 +281,7 @@ export async function claimNextDurableJob(
   if (!Number.isSafeInteger(leaseDurationSeconds) || leaseDurationSeconds < 1 || leaseDurationSeconds > 3600) {
     throw new TypeError("Lease duration must be an integer from 1 through 3600 seconds.");
   }
-  return withTenantTransaction(pool, tenantId, async (client) => {
+  return withWorkerTransaction(pool, tenantId, workerService, async (client) => {
     const selected = await client.query<DurableJobRow>(
       `SELECT id, location_id, source_outbox_event_id, dedup_key, job_type, handler_version,
               payload, evidence_id, evidence_object_version, status, attempt_count,
@@ -304,6 +337,7 @@ export async function claimNextDurableJob(
     const claimed = await client.query<{
       id: string; location_id: string | null; source_outbox_event_id: string; job_type: string;
       handler_version: number; payload: unknown; attempt_count: number; max_attempts: number;
+      evidence_id: string | null; evidence_object_version: number | null;
       claimed_at: Date; lease_expires_at: Date;
     }>(
       `UPDATE bm.durable_jobs
@@ -315,7 +349,8 @@ export async function claimNextDurableJob(
               version = version + 1
         WHERE tenant_id = $1 AND id = $2
         RETURNING id, location_id, source_outbox_event_id, job_type, handler_version,
-                  payload, attempt_count, max_attempts, claimed_at, lease_expires_at`,
+                  payload, evidence_id, evidence_object_version, attempt_count, max_attempts,
+                  claimed_at, lease_expires_at`,
       [tenantId, job.id, leaseDurationSeconds, leaseToken, workerService]
     );
     const row = claimed.rows[0];
@@ -332,6 +367,7 @@ export async function claimNextDurableJob(
         tenantId, jobId: row.id, locationId: row.location_id,
         sourceOutboxEventId: row.source_outbox_event_id, consumer,
         jobType: row.job_type, handlerVersion: row.handler_version, payload: row.payload,
+        evidenceId: row.evidence_id, evidenceObjectVersion: row.evidence_object_version,
         attemptNumber: row.attempt_count, maxAttempts: row.max_attempts,
         leaseToken, workerService
       }
@@ -339,7 +375,7 @@ export async function claimNextDurableJob(
   });
 }
 
-export type DurableJobHandler = (client: TenantClient, claim: DurableJobClaim) => Promise<void>;
+type DurableJobHandler = (client: TenantClient, claim: DurableJobClaim) => Promise<void>;
 
 const applySyntheticEvidenceEffect: DurableJobHandler = async (client, claim) => {
   await client.query(
@@ -350,6 +386,20 @@ const applySyntheticEvidenceEffect: DurableJobHandler = async (client, claim) =>
       JSON.stringify({ handled: true, job_id: claim.jobId })]
   );
 };
+
+interface RegisteredDurableJob {
+  readonly validate: (claim: DurableJobClaim) => void;
+  readonly handler: DurableJobHandler;
+}
+
+const registeredDurableJobs = new Map<string, RegisteredDurableJob>([
+  [`${evidenceNoopJobType}:1`, {
+    validate: (claim) => { parseEvidenceNoopJobPayload(
+      claim.payload, claim.evidenceId, claim.evidenceObjectVersion
+    ); },
+    handler: applySyntheticEvidenceEffect
+  }]
+]);
 
 async function settleClaimFailure(
   client: TenantClient,
@@ -365,7 +415,8 @@ async function settleClaimFailure(
   const attempt = await client.query(
     `UPDATE bm.job_attempts
         SET outcome = $5, completed_at = transaction_timestamp(), error_code = $6, error_message = $7
-      WHERE tenant_id = $1 AND job_id = $2 AND attempt_number = $3 AND lease_token = $4 AND outcome = 'running'`,
+      WHERE tenant_id = $1 AND job_id = $2 AND attempt_number = $3 AND lease_token = $4
+        AND outcome = 'running' AND clock_timestamp() < lease_expires_at`,
     [claim.tenantId, claim.jobId, claim.attemptNumber, claim.leaseToken, outcome, code, message]
   );
   const job = await client.query(
@@ -374,7 +425,8 @@ async function settleClaimFailure(
             claimed_by_service = NULL, available_at = transaction_timestamp() + $6 * interval '1 second',
             failed_at = transaction_timestamp(), quarantined_at = CASE WHEN $5 = 'quarantined' THEN transaction_timestamp() ELSE NULL END,
             last_error_code = $7, last_error_message = $8, version = version + 1
-      WHERE tenant_id = $1 AND id = $2 AND status = 'running' AND lease_token = $3 AND claimed_by_service = $4`,
+      WHERE tenant_id = $1 AND id = $2 AND status = 'running' AND lease_token = $3
+        AND claimed_by_service = $4 AND clock_timestamp() < lease_expires_at`,
     [claim.tenantId, claim.jobId, claim.leaseToken, claim.workerService, status, delaySeconds, code, message]
   );
   if (attempt.rowCount !== 1 || job.rowCount !== 1) throw new StaleJobLeaseError();
@@ -383,10 +435,9 @@ async function settleClaimFailure(
 
 export async function executeClaimedDurableJob(
   pool: DatabasePool,
-  claim: DurableJobClaim,
-  handler: DurableJobHandler = applySyntheticEvidenceEffect
+  claim: DurableJobClaim
 ): Promise<DurableJobRunResult> {
-  return withTenantTransaction(pool, claim.tenantId, async (client) => {
+  return withWorkerTransaction(pool, claim.tenantId, claim.workerService, async (client) => {
     const payload = JSON.stringify(claim.payload);
     if (payload === undefined) throw new StaleJobLeaseError();
     const active = await client.query(
@@ -397,22 +448,34 @@ export async function executeClaimedDurableJob(
           AND source_outbox_event_id = $6 AND consumer = $7
           AND job_type = $8 AND handler_version = $9 AND payload = $10::jsonb
           AND attempt_count = $11 AND max_attempts = $12
+          AND evidence_id IS NOT DISTINCT FROM $13::uuid
+          AND evidence_object_version IS NOT DISTINCT FROM $14::integer
+          AND clock_timestamp() < lease_expires_at
         FOR UPDATE`,
       [claim.tenantId, claim.jobId, claim.leaseToken, claim.workerService, claim.locationId,
         claim.sourceOutboxEventId, claim.consumer, claim.jobType, claim.handlerVersion,
-        payload, claim.attemptNumber, claim.maxAttempts]
+        payload, claim.attemptNumber, claim.maxAttempts, claim.evidenceId, claim.evidenceObjectVersion]
     );
     if (active.rowCount !== 1) throw new StaleJobLeaseError();
 
-    if (claim.jobType !== evidenceNoopJobType || claim.handlerVersion !== 1) {
+    const registration = registeredDurableJobs.get(`${claim.jobType}:${claim.handlerVersion}`);
+    if (registration === undefined) {
       const error = "Unsupported durable job type or handler version.";
       const status = await settleClaimFailure(client, claim, "UNSUPPORTED_JOB", error, true);
       return { status, jobId: claim.jobId, error };
     }
 
+    try {
+      registration.validate(claim);
+    } catch {
+      const error = "Registered durable job payload is invalid.";
+      const status = await settleClaimFailure(client, claim, "INVALID_JOB_PAYLOAD", error, true);
+      return { status, jobId: claim.jobId, error };
+    }
+
     await client.query("SAVEPOINT durable_job_effect");
     try {
-      await handler(client, claim);
+      await registration.handler(client, claim);
     } catch (error) {
       await client.query("ROLLBACK TO SAVEPOINT durable_job_effect");
       const message = boundedError(error);
@@ -425,7 +488,8 @@ export async function executeClaimedDurableJob(
     const attempt = await client.query(
       `UPDATE bm.job_attempts
           SET outcome = 'succeeded', completed_at = transaction_timestamp()
-        WHERE tenant_id = $1 AND job_id = $2 AND attempt_number = $3 AND lease_token = $4 AND outcome = 'running'`,
+        WHERE tenant_id = $1 AND job_id = $2 AND attempt_number = $3 AND lease_token = $4
+          AND outcome = 'running' AND clock_timestamp() < lease_expires_at`,
       [claim.tenantId, claim.jobId, claim.attemptNumber, claim.leaseToken]
     );
     const job = await client.query(
@@ -433,7 +497,8 @@ export async function executeClaimedDurableJob(
           SET status = 'succeeded', claimed_at = NULL, lease_expires_at = NULL,
               lease_token = NULL, claimed_by_service = NULL, succeeded_at = transaction_timestamp(),
               version = version + 1
-        WHERE tenant_id = $1 AND id = $2 AND status = 'running' AND lease_token = $3 AND claimed_by_service = $4`,
+        WHERE tenant_id = $1 AND id = $2 AND status = 'running' AND lease_token = $3
+          AND claimed_by_service = $4 AND clock_timestamp() < lease_expires_at`,
       [claim.tenantId, claim.jobId, claim.leaseToken, claim.workerService]
     );
     if (attempt.rowCount !== 1 || job.rowCount !== 1) throw new StaleJobLeaseError();
@@ -444,13 +509,12 @@ export async function executeClaimedDurableJob(
 export async function processOneEvidenceNoopJob(
   pool: DatabasePool,
   tenantId: string,
-  workerService = "evidence-noop-worker.local",
-  handler: DurableJobHandler = applySyntheticEvidenceEffect
+  workerService = "evidence-noop-worker.local"
 ): Promise<DurableJobRunResult> {
   const result = await claimNextDurableJob(pool, tenantId, evidenceNoopWorker, workerService);
   if (result.status === "idle") return result;
   if (result.status === "quarantined") {
     return { status: "quarantined", jobId: result.jobId, error: result.error };
   }
-  return executeClaimedDurableJob(pool, result.claim, handler);
+  return executeClaimedDurableJob(pool, result.claim);
 }

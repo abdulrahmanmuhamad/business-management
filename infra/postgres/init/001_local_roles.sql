@@ -7,13 +7,23 @@ WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_test')\gexec
 SELECT 'CREATE ROLE bm_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_app')\gexec
 
+SELECT 'CREATE ROLE bm_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_worker')\gexec
+
 SELECT 'CREATE ROLE bm_runtime LOGIN PASSWORD ''bm_runtime'' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_runtime')\gexec
 
 SELECT 'CREATE ROLE bm_test_runtime LOGIN PASSWORD ''bm_test_runtime'' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_test_runtime')\gexec
 
+SELECT 'CREATE ROLE bm_worker_runtime LOGIN PASSWORD ''bm_worker_runtime'' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_worker_runtime')\gexec
+
+SELECT 'CREATE ROLE bm_test_worker_runtime LOGIN PASSWORD ''bm_test_worker_runtime'' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'bm_test_worker_runtime')\gexec
+
 GRANT bm_app TO bm_runtime, bm_test_runtime;
+GRANT bm_worker TO bm_worker_runtime, bm_test_worker_runtime;
 
 SELECT 'CREATE DATABASE bm_dev OWNER bm_dev'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'bm_dev')\gexec
@@ -27,7 +37,10 @@ DO $bootstrap$
 DECLARE
   role_name text;
 BEGIN
-  FOREACH role_name IN ARRAY ARRAY['bm_app', 'bm_runtime', 'bm_test_runtime'] LOOP
+  FOREACH role_name IN ARRAY ARRAY[
+    'bm_app', 'bm_worker', 'bm_runtime', 'bm_test_runtime',
+    'bm_worker_runtime', 'bm_test_worker_runtime'
+  ] LOOP
     IF EXISTS (SELECT FROM pg_roles WHERE rolname = role_name AND
       (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls OR rolinherit OR rolreplication)) THEN
       RAISE EXCEPTION 'Unsafe existing local runtime role; inspect privileges before continuing';
@@ -37,6 +50,12 @@ BEGIN
       RAISE EXCEPTION 'Runtime must not inherit or assume a local administrative role';
     END IF;
   END LOOP;
+  IF pg_has_role('bm_runtime', 'bm_worker', 'MEMBER') OR
+     pg_has_role('bm_test_runtime', 'bm_worker', 'MEMBER') OR
+     pg_has_role('bm_worker_runtime', 'bm_app', 'MEMBER') OR
+     pg_has_role('bm_test_worker_runtime', 'bm_app', 'MEMBER') THEN
+    RAISE EXCEPTION 'Business and worker database authority must remain structurally separate';
+  END IF;
   IF EXISTS (SELECT FROM pg_database WHERE
     (datname = 'bm_dev' AND datdba <> 'bm_dev'::regrole) OR
     (datname = 'bm_test' AND datdba <> 'bm_test'::regrole)) THEN

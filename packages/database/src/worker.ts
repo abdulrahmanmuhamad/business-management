@@ -1,5 +1,5 @@
 import type { DatabasePool, TenantClient } from "./pool.js";
-import { withTenantTransaction } from "./pool.js";
+import { withWorkerTransaction } from "./pool.js";
 
 export interface WorkerRunResult {
   readonly status: "idle" | "processed" | "retryable" | "quarantined";
@@ -33,7 +33,7 @@ export async function processOneFoundationDelivery(
   tenantId: string,
   handle: FoundationDeliveryHandler = applyFoundationEffect
 ): Promise<WorkerRunResult> {
-  return withTenantTransaction(pool, tenantId, async (client) => {
+  return withWorkerTransaction(pool, tenantId, "foundation-worker", async (client) => {
     const claimed = await client.query<FoundationEvent>(
       `SELECT delivery.event_id, event.event_type, event.schema_version, event.payload,
               delivery.attempt_count, delivery.max_attempts

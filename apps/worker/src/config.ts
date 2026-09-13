@@ -26,13 +26,13 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
   if (tenantId === undefined || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(tenantId)) {
     throw new Error("WORKER_TENANT_ID must be a valid UUID when WORKER_ENABLED=true.");
   }
-  const databaseUrl = env.DATABASE_URL;
+  const databaseUrl = env.WORKER_DATABASE_URL;
   try {
     if (databaseUrl === undefined || !["postgres:", "postgresql:"].includes(new URL(databaseUrl).protocol)) {
       throw new Error("invalid database URL");
     }
   } catch {
-    throw new Error("DATABASE_URL must be a PostgreSQL URL when WORKER_ENABLED=true.");
+    throw new Error("WORKER_DATABASE_URL must be a PostgreSQL URL when WORKER_ENABLED=true.");
   }
   return { ...common, enabled: true, tenantId, databaseUrl };
 }

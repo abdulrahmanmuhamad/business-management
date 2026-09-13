@@ -5,7 +5,7 @@ import {
   processOneEvidenceJobEnqueue,
   processOneEvidenceNoopJob,
   processOneFoundationDelivery,
-  withTenantTransaction
+  withWorkerTransaction
 } from "@bm/database";
 import type { WorkerConfig } from "./config.js";
 
@@ -87,7 +87,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
       if (config.enabled && pool !== undefined) {
         const revision = failureRevision;
         try {
-          scopeReady = await withTenantTransaction(pool, config.tenantId, async (client) =>
+          scopeReady = await withWorkerTransaction(pool, config.tenantId, "worker-readiness", async (client) =>
             (await client.query("SELECT id FROM bm.tenants WHERE id = $1", [config.tenantId])).rowCount === 1
           );
           recoverDatabase(revision);

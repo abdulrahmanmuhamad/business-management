@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { createDatabasePool, createTenantFoundation, executeFoundationCounterCommand, withTenantTransaction } from "../../packages/database/dist/index.js";
+import { createDatabasePool, createTenantFoundation, executeFoundationCounterCommand } from "../../packages/database/dist/index.js";
 import { databaseProxy } from "../support/database-proxy.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -53,10 +53,13 @@ test("R2-02 running worker and web survive database loss and recover without res
       ...fixture, counterId: randomUUID(), name: "Synthetic outage counter", delta: "1",
       expectedVersion: 0, idempotencyKey: randomUUID()
     });
-    const delivery = (eventId: string) => withTenantTransaction(pool, fixture.tenantId, async (client) =>
-      (await client.query(`SELECT status, attempt_count, processed_at,
-        (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $1) AS effects
-        FROM bm.outbox_deliveries WHERE event_id = $1`, [eventId])).rows[0]);
+    const delivery = async (eventId: string) => (await queueInspector.query(
+      `SELECT status, attempt_count, processed_at,
+        (SELECT count(*)::int FROM bm.consumer_effects
+          WHERE tenant_id = $1 AND event_id = $2) AS effects
+        FROM bm.outbox_deliveries WHERE tenant_id = $1 AND event_id = $2`,
+      [fixture.tenantId, eventId]
+    )).rows[0];
     const first = await enqueue();
     const queued = await enqueue();
     await queueInspector.query(

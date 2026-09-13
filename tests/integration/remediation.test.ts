@@ -57,15 +57,15 @@ async function secondLocation(f: Fixture) {
   return id;
 }
 async function delivery(f: Fixture, eventId: string) {
-  return withTenantTransaction(pool, f.tenantId, async (client) => {
-    const result = await client.query(
-      `SELECT status, attempt_count, last_error, locked_at, failed_at, quarantined_at,
-              extract(epoch FROM available_at - failed_at)::int AS retry_seconds,
-              (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $1) AS effects
-         FROM bm.outbox_deliveries WHERE event_id = $1`, [eventId]
-    );
-    return result.rows[0];
-  });
+  const result = await inspectorPool.query(
+    `SELECT status, attempt_count, last_error, locked_at, failed_at, quarantined_at,
+            extract(epoch FROM available_at - failed_at)::int AS retry_seconds,
+            (SELECT count(*)::int FROM bm.consumer_effects
+              WHERE tenant_id = $1 AND event_id = $2) AS effects
+       FROM bm.outbox_deliveries WHERE tenant_id = $1 AND event_id = $2`,
+    [f.tenantId, eventId]
+  );
+  return result.rows[0];
 }
 
 describe("QA-01 and QA-03 authoritative locations", () => {
@@ -97,10 +97,13 @@ describe("QA-01 and QA-03 authoritative locations", () => {
         [initial.counterId])).rows).toEqual([{ location_id: f.locationId, value: "1", version: 1 }]);
       expect((await client.query("SELECT location_id FROM bm.audit_events")).rows).toEqual([{ location_id: f.locationId }]);
       expect((await client.query("SELECT location_id FROM bm.outbox_events")).rows).toEqual([{ location_id: f.locationId }]);
-      expect((await client.query("SELECT count(*)::int AS count FROM bm.outbox_deliveries")).rows[0]?.count).toBe(1);
       expect((await client.query("SELECT idempotency_key FROM bm.idempotency_records")).rows)
         .toEqual([{ idempotency_key: initial.idempotencyKey }]);
     });
+    expect((await inspectorPool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM bm.outbox_deliveries WHERE tenant_id = $1",
+      [f.tenantId]
+    )).rows[0]?.count).toBe(1);
     // The rejected key is available for a legitimate command because it rolled back.
     const valid = await executeFoundationCounterCommand(pool, correction);
     expect(valid).toMatchObject({ value: "3", version: 2 });
@@ -132,10 +135,14 @@ describe("tenant and transaction regression", () => {
     await withTenantTransaction(pool, f.tenantId, async (client) => {
       expect((await client.query("SELECT version FROM bm.foundation_counters WHERE id = $1", [initial.counterId])).rows)
         .toEqual([{ version: 2 }]);
-      for (const table of ["audit_events", "outbox_events", "outbox_deliveries", "idempotency_records"]) {
+      for (const table of ["audit_events", "outbox_events", "idempotency_records"]) {
         expect((await client.query(`SELECT count(*)::int AS count FROM bm.${table}`)).rows[0]?.count).toBe(2);
       }
     });
+    expect((await inspectorPool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM bm.outbox_deliveries WHERE tenant_id = $1",
+      [f.tenantId]
+    )).rows[0]?.count).toBe(2);
   });
   it("cleans transaction-local context on the same pooled connection after commit and rollback", async () => {
     const f = await fixture();

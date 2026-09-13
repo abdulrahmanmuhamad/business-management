@@ -15,8 +15,8 @@ try {
   await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
   await client.query("INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic local worker tenant') ON CONFLICT (id) DO NOTHING", [tenantId]);
   await client.query("COMMIT");
-  console.log(`Synthetic worker tenant available: WORKER_TENANT_ID=${tenantId}`);
-  console.log("Set WORKER_ENABLED=true explicitly to enable processing. No business records or jobs were seeded.");
+  console.log(`Synthetic local tenant available: ${tenantId}`);
+  console.log("Set WORKER_ENABLED=true to enable global database-owned claims. No business records or jobs were seeded.");
 } catch (error) {
   await client.query("ROLLBACK");
   throw error;

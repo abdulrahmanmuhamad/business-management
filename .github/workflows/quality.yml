@@ -34,7 +34,6 @@ jobs:
       WORKER_POLL_INTERVAL_MS: '250'
       # E2E explicitly enables its worker against a newly created synthetic tenant.
       WORKER_ENABLED: 'false'
-      WORKER_TENANT_ID: ''
       BETTER_AUTH_SECRET: bm-ci-synthetic-secret-not-for-deployment-000000000000
       BETTER_AUTH_URL: http://localhost:3100
       AUTH_RP_ID: localhost

@@ -90,13 +90,8 @@ export async function withTenantTransaction<T>(
  */
 export async function withWorkerTransaction<T>(
   pool: DatabasePool,
-  tenantId: string,
-  workerService: string,
   callback: (client: TenantClient) => Promise<T>
 ): Promise<T> {
-  if (!/^[a-z][a-z0-9._:-]{0,99}$/u.test(workerService)) {
-    throw new TypeError("Worker service must be a bounded internal identifier.");
-  }
   const client = await pool.connect();
   let discard = false;
   const onError = (error: Error): void => {
@@ -107,8 +102,6 @@ export async function withWorkerTransaction<T>(
   try {
     await client.query("BEGIN");
     await client.query("SET LOCAL ROLE bm_worker");
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
-    await client.query("SELECT set_config('app.worker_service', $1, true)", [workerService]);
     const result = await callback(client);
     await client.query("COMMIT");
     return result;

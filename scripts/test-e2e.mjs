@@ -51,7 +51,6 @@ const environment = {
   DATABASE_URL: testUrl.toString(),
   WORKER_DATABASE_URL: process.env.TEST_WORKER_DATABASE_URL,
   WORKER_ENABLED: "true",
-  WORKER_TENANT_ID: tenantId,
   BETTER_AUTH_URL: "http://localhost:3100",
   AUTH_RP_ID: "localhost",
   AUTH_RP_ORIGIN: "http://localhost:3100",

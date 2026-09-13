@@ -1,5 +1,12 @@
 import { createServer } from "node:http";
-import { createDatabasePool, databaseErrorCode, processOneFoundationDelivery, withTenantTransaction } from "@bm/database";
+import {
+  createDatabasePool,
+  databaseErrorCode,
+  processOneEvidenceJobEnqueue,
+  processOneEvidenceNoopJob,
+  processOneFoundationDelivery,
+  withTenantTransaction
+} from "@bm/database";
 import type { WorkerConfig } from "./config.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
@@ -44,10 +51,16 @@ export function createWorkerRuntime(config: WorkerConfig) {
     if (!config.enabled || pool === undefined) return;
     const revision = failureRevision;
     try {
-      const result = await processOneFoundationDelivery(pool, config.tenantId);
+      const foundation = await processOneFoundationDelivery(pool, config.tenantId);
+      const enqueue = await processOneEvidenceJobEnqueue(pool, config.tenantId);
+      const evidence = await processOneEvidenceNoopJob(pool, config.tenantId);
       recoverDatabase(revision);
-      if (result.status === "retryable" || result.status === "quarantined") lastFailure = result.status;
-      else if (result.status === "processed") lastFailure = undefined;
+      const failure = [foundation, enqueue, evidence]
+        .find((result) => result.status === "retryable" || result.status === "quarantined");
+      if (failure !== undefined) lastFailure = failure.status;
+      else if (foundation.status === "processed" || enqueue.status === "enqueued" || evidence.status === "succeeded") {
+        lastFailure = undefined;
+      }
     } catch (error) {
       failDatabase("poll_failed", error);
     }

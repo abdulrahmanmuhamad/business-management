@@ -66,10 +66,14 @@ tests. `bm_runtime` and `bm_test_runtime` are separate non-superuser, non-owner,
 non-BYPASSRLS logins assuming only `bm_app` inside business transactions.
 `bm_worker_runtime` and `bm_test_worker_runtime` are distinct logins assuming only
 the narrower `bm_worker` role inside worker transactions. Cross-membership is
-rejected. These broad local migrator privileges are not a production privilege
-design. Migrations use their corresponding owners; requests and synthetic fixture
-commands use business runtime roles; workers use `WORKER_DATABASE_URL` or
-`TEST_WORKER_DATABASE_URL` and never impersonate a business actor.
+rejected. `bm_queue_executor` is a dedicated NOLOGIN/NOINHERIT owner for narrow
+SECURITY DEFINER queue commands; only the local migration owners may assume it,
+and application/worker runtime roles may not. The worker can read its scoped queue
+but has no raw queue-table DML. These broad local migrator privileges are not a
+production privilege design. Migrations use their corresponding owners; requests
+and synthetic fixture commands use business runtime roles; workers use
+`WORKER_DATABASE_URL` or `TEST_WORKER_DATABASE_URL`, call the reviewed queue
+commands, and never impersonate a business actor.
 
 The default worker is intentionally idle (`WORKER_ENABLED=false`). To enable its
 existing tenant readiness locally, run `pnpm db:seed:demo`, then set:

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { DatabasePool, TenantClient } from "./pool.js";
 import { withWorkerTransaction } from "./pool.js";
 
@@ -20,22 +19,6 @@ interface EvidenceEnqueueEvent {
   readonly payload: unknown;
 }
 
-interface DurableJobRow {
-  readonly id: string;
-  readonly location_id: string | null;
-  readonly source_outbox_event_id: string;
-  readonly dedup_key: string;
-  readonly job_type: string;
-  readonly handler_version: number;
-  readonly payload: unknown;
-  readonly evidence_id: string | null;
-  readonly evidence_object_version: number | null;
-  readonly status: "pending" | "running" | "succeeded" | "retryable" | "quarantined";
-  readonly attempt_count: number;
-  readonly max_attempts: number;
-  readonly lease_token: string | null;
-}
-
 export interface DurableJobClaim {
   readonly tenantId: string;
   readonly jobId: string;
@@ -51,6 +34,7 @@ export interface DurableJobClaim {
   readonly maxAttempts: number;
   readonly leaseToken: string;
   readonly workerService: string;
+  readonly jobVersion: number;
 }
 
 export type JobClaimResult =
@@ -137,81 +121,15 @@ function boundedError(error: unknown): string {
 
 async function enqueueEvidenceJob(
   client: TenantClient,
-  tenantId: string,
-  event: EvidenceEnqueueEvent,
-  evidenceId: string,
-  objectVersion: number
+  event: EvidenceEnqueueEvent
 ): Promise<string> {
-  const evidence = await client.query<{ location_id: string | null }>(
-    `SELECT location_id FROM bm.evidence_objects
-      WHERE tenant_id = $1 AND id = $2 AND current_object_version = $3`,
-    [tenantId, evidenceId, objectVersion]
+  const command = await client.query<{ job_id: string }>(
+    "SELECT bm.queue_enqueue_evidence_noop($1) AS job_id",
+    [event.event_id]
   );
-  const evidenceRow = evidence.rows[0];
-  if (evidenceRow === undefined || evidenceRow.location_id !== event.location_id) {
-    throw new TypeError("Evidence enqueue scope or object version is invalid.");
-  }
-
-  const dedupKey = `evidence:${evidenceId}:object:${objectVersion}:noop:v1`;
-  const payload = { evidence_id: evidenceId, evidence_object_version: objectVersion };
-  parseEvidenceNoopJobPayload(payload, evidenceId, objectVersion);
-  const jobId = randomUUID();
-  const inserted = await client.query<{ id: string }>(
-    `INSERT INTO bm.durable_jobs
-      (tenant_id, id, location_id, source_outbox_event_id, consumer, dedup_key,
-       job_type, handler_version, payload, evidence_id, evidence_object_version)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8::jsonb, $9, $10)
-     ON CONFLICT DO NOTHING
-     RETURNING id`,
-    [tenantId, jobId, event.location_id, event.event_id, evidenceNoopWorker, dedupKey,
-      evidenceNoopJobType, JSON.stringify(payload), evidenceId, objectVersion]
-  );
-  let resolvedJobId = inserted.rows[0]?.id;
-  if (resolvedJobId === undefined) {
-    const existing = await client.query<{
-      id: string; location_id: string | null; job_type: string; handler_version: number;
-      payload: unknown; evidence_id: string | null; evidence_object_version: number | null;
-    }>(
-      `SELECT id, location_id, job_type, handler_version, payload, evidence_id, evidence_object_version
-         FROM bm.durable_jobs
-        WHERE tenant_id = $1 AND consumer = $2 AND dedup_key = $3
-        FOR UPDATE`,
-      [tenantId, evidenceNoopWorker, dedupKey]
-    );
-    const row = existing.rows[0];
-    if (row === undefined || row.location_id !== event.location_id || row.job_type !== evidenceNoopJobType ||
-        row.handler_version !== 1 || row.evidence_id !== evidenceId ||
-        row.evidence_object_version !== objectVersion || JSON.stringify(row.payload) !== JSON.stringify(payload)) {
-      throw new Error("Durable job deduplication key conflicts with different work.");
-    }
-    resolvedJobId = row.id;
-  }
-
-  const receipt = await client.query<{ job_id: string }>(
-    `INSERT INTO bm.job_enqueue_receipts (tenant_id, outbox_event_id, consumer, job_id)
-     VALUES ($1, $2, $3, $4)
-     ON CONFLICT DO NOTHING
-     RETURNING job_id`,
-    [tenantId, event.event_id, evidenceJobEnqueuer, resolvedJobId]
-  );
-  if (receipt.rowCount === 0) {
-    const existingReceipt = await client.query<{ job_id: string }>(
-      `SELECT job_id FROM bm.job_enqueue_receipts
-        WHERE tenant_id = $1 AND outbox_event_id = $2 AND consumer = $3`,
-      [tenantId, event.event_id, evidenceJobEnqueuer]
-    );
-    if (existingReceipt.rows[0]?.job_id !== resolvedJobId) {
-      throw new Error("Outbox event is already linked to different durable work.");
-    }
-  }
-
-  await client.query(
-    `INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect)
-     VALUES ($1, $2, $3, $4::jsonb)
-     ON CONFLICT DO NOTHING`,
-    [tenantId, evidenceJobEnqueuer, event.event_id, JSON.stringify({ job_id: resolvedJobId })]
-  );
-  return resolvedJobId;
+  const jobId = command.rows[0]?.job_id;
+  if (jobId === undefined) throw new Error("Evidence enqueue command did not return durable work.");
+  return jobId;
 }
 
 async function quarantineEnqueueDelivery(
@@ -249,15 +167,8 @@ export async function processOneEvidenceJobEnqueue(
     if (event === undefined) return { status: "idle" };
 
     try {
-      const parsed = parseEvidenceEnqueuePayload(event);
-      const jobId = await enqueueEvidenceJob(client, tenantId, event, parsed.evidenceId, parsed.objectVersion);
-      await client.query(
-        `UPDATE bm.outbox_deliveries
-            SET status = 'processed', attempt_count = attempt_count + 1,
-                locked_at = NULL, processed_at = transaction_timestamp(), last_error = NULL
-          WHERE tenant_id = $1 AND event_id = $2 AND consumer = $3`,
-        [tenantId, event.event_id, evidenceJobEnqueuer]
-      );
+      parseEvidenceEnqueuePayload(event);
+      const jobId = await enqueueEvidenceJob(client, event);
       return { status: "enqueued", eventId: event.event_id, jobId };
     } catch (error) {
       if (!(error instanceof TypeError)) throw error;
@@ -282,94 +193,50 @@ export async function claimNextDurableJob(
     throw new TypeError("Lease duration must be an integer from 1 through 3600 seconds.");
   }
   return withWorkerTransaction(pool, tenantId, workerService, async (client) => {
-    const selected = await client.query<DurableJobRow>(
-      `SELECT id, location_id, source_outbox_event_id, dedup_key, job_type, handler_version,
-              payload, evidence_id, evidence_object_version, status, attempt_count,
-              max_attempts, lease_token
-         FROM bm.durable_jobs
-        WHERE tenant_id = $1 AND consumer = $2 AND (
-          (status IN ('pending', 'retryable') AND available_at <= transaction_timestamp()) OR
-          (status = 'running' AND lease_expires_at <= transaction_timestamp())
-        )
-        ORDER BY available_at, created_at, id
-        FOR UPDATE SKIP LOCKED
-        LIMIT 1`,
-      [tenantId, consumer]
+    const command = await client.query<{ result: {
+      readonly status: "idle" | "quarantined" | "claimed";
+      readonly job_id?: string;
+      readonly error?: string;
+      readonly location_id?: string | null;
+      readonly source_outbox_event_id?: string;
+      readonly consumer?: string;
+      readonly job_type?: string;
+      readonly handler_version?: number;
+      readonly payload?: unknown;
+      readonly evidence_id?: string | null;
+      readonly evidence_object_version?: number | null;
+      readonly attempt_number?: number;
+      readonly max_attempts?: number;
+      readonly lease_token?: string;
+      readonly worker_service?: string;
+      readonly job_version?: number;
+    } }>(
+      "SELECT bm.queue_claim_next_durable_job($1, $2) AS result",
+      [consumer, leaseDurationSeconds]
     );
-    const job = selected.rows[0];
-    if (job === undefined) return { status: "idle" };
-
-    if (job.status === "running") {
-      const expiredAttempt = await client.query(
-        `UPDATE bm.job_attempts
-            SET outcome = 'lease_expired', completed_at = transaction_timestamp(),
-                error_code = 'LEASE_EXPIRED', error_message = 'Worker lease expired before durable completion.'
-          WHERE tenant_id = $1 AND job_id = $2 AND attempt_number = $3 AND lease_token = $4 AND outcome = 'running'`,
-        [tenantId, job.id, job.attempt_count, job.lease_token]
-      );
-      if (expiredAttempt.rowCount !== 1) {
-        throw new Error("Expired durable job is missing its active attempt record.");
+    const row = command.rows[0]?.result;
+    if (row === undefined || row.status === "idle") return { status: "idle" };
+    if (row.status === "quarantined") {
+      if (row.job_id === undefined || row.error === undefined) {
+        throw new Error("Queue claim command returned an invalid quarantine result.");
       }
-      if (job.attempt_count >= job.max_attempts) {
-        await client.query(
-          `UPDATE bm.durable_jobs
-              SET status = 'quarantined', claimed_at = NULL, lease_expires_at = NULL,
-                  lease_token = NULL, claimed_by_service = NULL, failed_at = transaction_timestamp(),
-                  quarantined_at = transaction_timestamp(), last_error_code = 'LEASE_EXPIRED',
-                  last_error_message = 'Worker lease expired at the maximum attempt count.', version = version + 1
-            WHERE tenant_id = $1 AND id = $2`,
-          [tenantId, job.id]
-        );
-        return { status: "quarantined", jobId: job.id, error: "Worker lease expired at the maximum attempt count." };
-      }
-      await client.query(
-        `UPDATE bm.durable_jobs
-            SET status = 'retryable', claimed_at = NULL, lease_expires_at = NULL,
-                lease_token = NULL, claimed_by_service = NULL, available_at = transaction_timestamp(),
-                failed_at = transaction_timestamp(), last_error_code = 'LEASE_EXPIRED',
-                last_error_message = 'Worker lease expired before durable completion.', version = version + 1
-          WHERE tenant_id = $1 AND id = $2`,
-        [tenantId, job.id]
-      );
+      return { status: "quarantined", jobId: row.job_id, error: row.error };
     }
-
-    const leaseToken = randomUUID();
-    const claimed = await client.query<{
-      id: string; location_id: string | null; source_outbox_event_id: string; job_type: string;
-      handler_version: number; payload: unknown; attempt_count: number; max_attempts: number;
-      evidence_id: string | null; evidence_object_version: number | null;
-      claimed_at: Date; lease_expires_at: Date;
-    }>(
-      `UPDATE bm.durable_jobs
-          SET status = 'running', attempt_count = attempt_count + 1,
-              claimed_at = transaction_timestamp(),
-              lease_expires_at = transaction_timestamp() + $3 * interval '1 second',
-              lease_token = $4, claimed_by_service = $5, failed_at = NULL,
-              quarantined_at = NULL, last_error_code = NULL, last_error_message = NULL,
-              version = version + 1
-        WHERE tenant_id = $1 AND id = $2
-        RETURNING id, location_id, source_outbox_event_id, job_type, handler_version,
-                  payload, evidence_id, evidence_object_version, attempt_count, max_attempts,
-                  claimed_at, lease_expires_at`,
-      [tenantId, job.id, leaseDurationSeconds, leaseToken, workerService]
-    );
-    const row = claimed.rows[0];
-    if (row === undefined) throw new Error("Durable job claim did not persist.");
-    await client.query(
-      `INSERT INTO bm.job_attempts
-        (tenant_id, job_id, attempt_number, lease_token, worker_service, claimed_at, lease_expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [tenantId, row.id, row.attempt_count, leaseToken, workerService, row.claimed_at, row.lease_expires_at]
-    );
+    if (row.job_id === undefined || row.source_outbox_event_id === undefined ||
+        row.consumer === undefined || row.job_type === undefined || row.handler_version === undefined ||
+        row.attempt_number === undefined || row.max_attempts === undefined || row.lease_token === undefined ||
+        row.worker_service === undefined || row.job_version === undefined) {
+      throw new Error("Queue claim command returned an invalid lease.");
+    }
     return {
       status: "claimed",
       claim: {
-        tenantId, jobId: row.id, locationId: row.location_id,
-        sourceOutboxEventId: row.source_outbox_event_id, consumer,
+        tenantId, jobId: row.job_id, locationId: row.location_id ?? null,
+        sourceOutboxEventId: row.source_outbox_event_id, consumer: row.consumer,
         jobType: row.job_type, handlerVersion: row.handler_version, payload: row.payload,
-        evidenceId: row.evidence_id, evidenceObjectVersion: row.evidence_object_version,
-        attemptNumber: row.attempt_count, maxAttempts: row.max_attempts,
-        leaseToken, workerService
+        evidenceId: row.evidence_id ?? null, evidenceObjectVersion: row.evidence_object_version ?? null,
+        attemptNumber: row.attempt_number, maxAttempts: row.max_attempts,
+        leaseToken: row.lease_token, workerService: row.worker_service, jobVersion: row.job_version
       }
     };
   });
@@ -378,13 +245,11 @@ export async function claimNextDurableJob(
 type DurableJobHandler = (client: TenantClient, claim: DurableJobClaim) => Promise<void>;
 
 const applySyntheticEvidenceEffect: DurableJobHandler = async (client, claim) => {
-  await client.query(
-    `INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect)
-     VALUES ($1, $2, $3, $4::jsonb)
-     ON CONFLICT DO NOTHING`,
-    [claim.tenantId, evidenceNoopWorker, claim.sourceOutboxEventId,
-      JSON.stringify({ handled: true, job_id: claim.jobId })]
+  const command = await client.query<{ settled: boolean }>(
+    "SELECT bm.queue_settle_evidence_noop_success($1, $2, $3, $4) AS settled",
+    [claim.jobId, claim.attemptNumber, claim.leaseToken, claim.jobVersion]
   );
+  if (command.rows[0]?.settled !== true) throw new StaleJobLeaseError();
 };
 
 interface RegisteredDurableJob {
@@ -408,28 +273,13 @@ async function settleClaimFailure(
   message: string,
   terminal: boolean
 ): Promise<"retryable" | "quarantined"> {
-  const quarantined = terminal || claim.attemptNumber >= claim.maxAttempts;
-  const status = quarantined ? "quarantined" : "retryable";
-  const outcome = status;
-  const delaySeconds = Math.min(60, 2 ** (claim.attemptNumber - 1));
-  const attempt = await client.query(
-    `UPDATE bm.job_attempts
-        SET outcome = $5, completed_at = transaction_timestamp(), error_code = $6, error_message = $7
-      WHERE tenant_id = $1 AND job_id = $2 AND attempt_number = $3 AND lease_token = $4
-        AND outcome = 'running' AND clock_timestamp() < lease_expires_at`,
-    [claim.tenantId, claim.jobId, claim.attemptNumber, claim.leaseToken, outcome, code, message]
+  const functionName = terminal ? "queue_settle_terminal_failure" : "queue_settle_retryable_failure";
+  const command = await client.query<{ status: "retryable" | "quarantined" | null }>(
+    `SELECT bm.${functionName}($1, $2, $3, $4, $5, $6) AS status`,
+    [claim.jobId, claim.attemptNumber, claim.leaseToken, claim.jobVersion, code, message]
   );
-  const job = await client.query(
-    `UPDATE bm.durable_jobs
-        SET status = $5, claimed_at = NULL, lease_expires_at = NULL, lease_token = NULL,
-            claimed_by_service = NULL, available_at = transaction_timestamp() + $6 * interval '1 second',
-            failed_at = transaction_timestamp(), quarantined_at = CASE WHEN $5 = 'quarantined' THEN transaction_timestamp() ELSE NULL END,
-            last_error_code = $7, last_error_message = $8, version = version + 1
-      WHERE tenant_id = $1 AND id = $2 AND status = 'running' AND lease_token = $3
-        AND claimed_by_service = $4 AND clock_timestamp() < lease_expires_at`,
-    [claim.tenantId, claim.jobId, claim.leaseToken, claim.workerService, status, delaySeconds, code, message]
-  );
-  if (attempt.rowCount !== 1 || job.rowCount !== 1) throw new StaleJobLeaseError();
+  const status = command.rows[0]?.status;
+  if (status !== "retryable" && status !== "quarantined") throw new StaleJobLeaseError();
   return status;
 }
 
@@ -450,11 +300,12 @@ export async function executeClaimedDurableJob(
           AND attempt_count = $11 AND max_attempts = $12
           AND evidence_id IS NOT DISTINCT FROM $13::uuid
           AND evidence_object_version IS NOT DISTINCT FROM $14::integer
-          AND clock_timestamp() < lease_expires_at
-        FOR UPDATE`,
+          AND version = $15
+          AND clock_timestamp() < lease_expires_at`,
       [claim.tenantId, claim.jobId, claim.leaseToken, claim.workerService, claim.locationId,
         claim.sourceOutboxEventId, claim.consumer, claim.jobType, claim.handlerVersion,
-        payload, claim.attemptNumber, claim.maxAttempts, claim.evidenceId, claim.evidenceObjectVersion]
+        payload, claim.attemptNumber, claim.maxAttempts, claim.evidenceId, claim.evidenceObjectVersion,
+        claim.jobVersion]
     );
     if (active.rowCount !== 1) throw new StaleJobLeaseError();
 
@@ -484,24 +335,6 @@ export async function executeClaimedDurableJob(
       return { status, jobId: claim.jobId, error: message };
     }
     await client.query("RELEASE SAVEPOINT durable_job_effect");
-
-    const attempt = await client.query(
-      `UPDATE bm.job_attempts
-          SET outcome = 'succeeded', completed_at = transaction_timestamp()
-        WHERE tenant_id = $1 AND job_id = $2 AND attempt_number = $3 AND lease_token = $4
-          AND outcome = 'running' AND clock_timestamp() < lease_expires_at`,
-      [claim.tenantId, claim.jobId, claim.attemptNumber, claim.leaseToken]
-    );
-    const job = await client.query(
-      `UPDATE bm.durable_jobs
-          SET status = 'succeeded', claimed_at = NULL, lease_expires_at = NULL,
-              lease_token = NULL, claimed_by_service = NULL, succeeded_at = transaction_timestamp(),
-              version = version + 1
-        WHERE tenant_id = $1 AND id = $2 AND status = 'running' AND lease_token = $3
-          AND claimed_by_service = $4 AND clock_timestamp() < lease_expires_at`,
-      [claim.tenantId, claim.jobId, claim.leaseToken, claim.workerService]
-    );
-    if (attempt.rowCount !== 1 || job.rowCount !== 1) throw new StaleJobLeaseError();
     return { status: "succeeded", jobId: claim.jobId };
   });
 }

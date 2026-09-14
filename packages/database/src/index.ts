@@ -3,6 +3,16 @@ export * from "./auth-rate-limit.js";
 export * from "./command.js";
 export * from "./foundation.js";
 export * from "./identity.js";
-export * from "./pool.js";
+export * from "./jobs.js";
+export {
+  createAuthDatabasePool,
+  createDatabasePool,
+  databaseErrorCode,
+  databaseIsReady,
+  withEvidenceActorTransaction,
+  withTenantTransaction,
+  withWorkerTransaction
+} from "./pool.js";
+export type { DatabasePool, TenantClient } from "./pool.js";
 export * from "./support.js";
 export * from "./worker.js";

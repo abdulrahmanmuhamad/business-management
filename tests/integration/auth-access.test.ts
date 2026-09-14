@@ -19,9 +19,9 @@ import {
   revokeSession,
   revokeSupportGrant,
   setIdentityStatus,
-  withPolicyTransaction,
   withTenantTransaction
 } from "@bm/database";
+import { withPolicyTransaction } from "../../packages/database/src/pool.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);

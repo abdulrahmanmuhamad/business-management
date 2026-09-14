@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createDatabasePool,
   createTenantFoundation,
@@ -16,7 +16,13 @@ const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (testDatabaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required.");
+const testWorkerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
+if (testWorkerDatabaseUrl === undefined) throw new Error("TEST_WORKER_DATABASE_URL is required.");
+const testMigrationDatabaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+if (testMigrationDatabaseUrl === undefined) throw new Error("TEST_MIGRATION_DATABASE_URL is required.");
 const pool = createDatabasePool(testDatabaseUrl);
+const workerPool = createDatabasePool(testWorkerDatabaseUrl);
+const inspectorPool = createDatabasePool(testMigrationDatabaseUrl);
 
 interface Fixture {
   tenantId: string;
@@ -56,8 +62,14 @@ beforeAll(async () => {
   tenantB = await createFixture("B");
 });
 
+beforeEach(async () => {
+  for (let index = 0; index < 500; index += 1) {
+    if ((await processOneFoundationDelivery(workerPool)).status === "idle") break;
+  }
+});
+
 afterAll(async () => {
-  await pool.end();
+  await Promise.all([pool.end(), workerPool.end(), inspectorPool.end()]);
 });
 
 describe("tenant-scoped foundation", () => {
@@ -186,25 +198,26 @@ describe("atomic foundation command", () => {
         counters: string;
         audits: string;
         outbox: string;
-        deliveries: string;
         idempotency: string;
       }>(
         `SELECT
            (SELECT count(*) FROM bm.foundation_counters WHERE id = $1)::text AS counters,
            (SELECT count(*) FROM bm.audit_events WHERE record_id = $1)::text AS audits,
            (SELECT count(*) FROM bm.outbox_events WHERE aggregate_id = $1)::text AS outbox,
-           (SELECT count(*) FROM bm.outbox_deliveries WHERE event_id = $2)::text AS deliveries,
-           (SELECT count(*) FROM bm.idempotency_records WHERE idempotency_key = $3)::text AS idempotency`,
-        [command.counterId, first.outboxEventId, command.idempotencyKey]
+           (SELECT count(*) FROM bm.idempotency_records WHERE idempotency_key = $2)::text AS idempotency`,
+        [command.counterId, command.idempotencyKey]
       );
       expect(counts.rows[0]).toEqual({
         counters: "1",
         audits: "1",
         outbox: "1",
-        deliveries: "1",
         idempotency: "1"
       });
     });
+    expect((await inspectorPool.query<{ count: string }>(
+      "SELECT count(*) FROM bm.outbox_deliveries WHERE tenant_id = $1 AND event_id = $2",
+      [fixture.tenantId, first.outboxEventId]
+    )).rows[0]?.count).toBe("1");
 
     await expect(
       executeFoundationCounterCommand(pool, { ...command, delta: "8" })
@@ -229,13 +242,16 @@ describe("atomic foundation command", () => {
         "foundation_counters",
         "audit_events",
         "outbox_events",
-        "outbox_deliveries",
         "idempotency_records"
       ]) {
         const result = await client.query(`SELECT count(*)::int AS count FROM bm.${table}`);
         expect(result.rows[0]?.count).toBe(0);
       }
     });
+    expect((await inspectorPool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM bm.outbox_deliveries WHERE tenant_id = $1",
+      [fixture.tenantId]
+    )).rows[0]?.count).toBe(0);
   });
 
   it("accepts version N once and rejects a stale version N without extra writes", async () => {
@@ -323,18 +339,18 @@ describe("foundation worker", () => {
       expectedVersion: 0,
       idempotencyKey: randomUUID()
     });
-    await expect(processOneFoundationDelivery(pool, fixture.tenantId)).resolves.toEqual({
+    await expect(processOneFoundationDelivery(workerPool)).resolves.toEqual({
       status: "processed",
       eventId: event.outboxEventId
     });
-    await expect(processOneFoundationDelivery(pool, fixture.tenantId)).resolves.toEqual({ status: "idle" });
+    await expect(processOneFoundationDelivery(workerPool)).resolves.toEqual({ status: "idle" });
 
+    const delivery = await inspectorPool.query<{ status: string; attempt_count: number }>(
+      "SELECT status, attempt_count FROM bm.outbox_deliveries WHERE tenant_id = $1 AND event_id = $2",
+      [fixture.tenantId, event.outboxEventId]
+    );
+    expect(delivery.rows[0]).toEqual({ status: "processed", attempt_count: 1 });
     await withTenantTransaction(pool, fixture.tenantId, async (client) => {
-      const delivery = await client.query<{ status: string; attempt_count: number }>(
-        "SELECT status, attempt_count FROM bm.outbox_deliveries WHERE event_id = $1",
-        [event.outboxEventId]
-      );
-      expect(delivery.rows[0]).toEqual({ status: "processed", attempt_count: 1 });
       const effect = await client.query("SELECT event_id FROM bm.consumer_effects WHERE event_id = $1", [
         event.outboxEventId
       ]);
@@ -359,16 +375,14 @@ describe("foundation worker", () => {
       );
     });
 
-    const result = await processOneFoundationDelivery(pool, fixture.tenantId);
+    const result = await processOneFoundationDelivery(workerPool);
     expect(result).toMatchObject({ status: "quarantined", eventId });
     expect(result.error).toContain("Unsupported foundation event type");
-    await withTenantTransaction(pool, fixture.tenantId, async (client) => {
-      const delivery = await client.query<{ status: string; last_error: string }>(
-        "SELECT status, last_error FROM bm.outbox_deliveries WHERE event_id = $1",
-        [eventId]
-      );
-      expect(delivery.rows[0]?.status).toBe("quarantined");
-      expect(delivery.rows[0]?.last_error).toContain("Unsupported foundation event type");
-    });
+    const delivery = await inspectorPool.query<{ status: string; last_error: string }>(
+      "SELECT status, last_error FROM bm.outbox_deliveries WHERE tenant_id = $1 AND event_id = $2",
+      [fixture.tenantId, eventId]
+    );
+    expect(delivery.rows[0]?.status).toBe("quarantined");
+    expect(delivery.rows[0]?.last_error).toContain("Unsupported foundation event type");
   });
 });

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createDatabasePool, createTenantFoundation, executeFoundationCounterCommand,
-  processOneFoundationDelivery, withTenantTransaction
+  processOneFoundationDelivery, withTenantTransaction, withWorkerTransaction
 } from "@bm/database";
 import type { TenantFoundationInput, FoundationDeliveryHandler } from "@bm/database";
 import { OptimisticConflictError } from "@bm/domain";
@@ -14,8 +14,19 @@ import { databaseProxy } from "../support/database-proxy.js";
 if (existsSync(".env")) process.loadEnvFile(".env");
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required.");
+const workerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
+if (!workerDatabaseUrl) throw new Error("TEST_WORKER_DATABASE_URL is required.");
+const migrationDatabaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+if (!migrationDatabaseUrl) throw new Error("TEST_MIGRATION_DATABASE_URL is required.");
 const pool = createDatabasePool(databaseUrl);
-afterAll(() => pool.end());
+const workerPool = createDatabasePool(workerDatabaseUrl);
+const inspectorPool = createDatabasePool(migrationDatabaseUrl);
+beforeEach(async () => {
+  for (let index = 0; index < 500; index += 1) {
+    if ((await processOneFoundationDelivery(workerPool)).status === "idle") break;
+  }
+});
+afterAll(() => Promise.all([pool.end(), workerPool.end(), inspectorPool.end()]));
 
 async function fixture(locationType: TenantFoundationInput["locationType"] = "gas_station") {
   const input = {
@@ -46,15 +57,15 @@ async function secondLocation(f: Fixture) {
   return id;
 }
 async function delivery(f: Fixture, eventId: string) {
-  return withTenantTransaction(pool, f.tenantId, async (client) => {
-    const result = await client.query(
-      `SELECT status, attempt_count, last_error, locked_at, failed_at, quarantined_at,
-              extract(epoch FROM available_at - failed_at)::int AS retry_seconds,
-              (SELECT count(*)::int FROM bm.consumer_effects WHERE event_id = $1) AS effects
-         FROM bm.outbox_deliveries WHERE event_id = $1`, [eventId]
-    );
-    return result.rows[0];
-  });
+  const result = await inspectorPool.query(
+    `SELECT status, attempt_count, last_error, locked_at, failed_at, quarantined_at,
+            extract(epoch FROM available_at - failed_at)::int AS retry_seconds,
+            (SELECT count(*)::int FROM bm.consumer_effects
+              WHERE tenant_id = $1 AND event_id = $2) AS effects
+       FROM bm.outbox_deliveries WHERE tenant_id = $1 AND event_id = $2`,
+    [f.tenantId, eventId]
+  );
+  return result.rows[0];
 }
 
 describe("QA-01 and QA-03 authoritative locations", () => {
@@ -86,10 +97,13 @@ describe("QA-01 and QA-03 authoritative locations", () => {
         [initial.counterId])).rows).toEqual([{ location_id: f.locationId, value: "1", version: 1 }]);
       expect((await client.query("SELECT location_id FROM bm.audit_events")).rows).toEqual([{ location_id: f.locationId }]);
       expect((await client.query("SELECT location_id FROM bm.outbox_events")).rows).toEqual([{ location_id: f.locationId }]);
-      expect((await client.query("SELECT count(*)::int AS count FROM bm.outbox_deliveries")).rows[0]?.count).toBe(1);
       expect((await client.query("SELECT idempotency_key FROM bm.idempotency_records")).rows)
         .toEqual([{ idempotency_key: initial.idempotencyKey }]);
     });
+    expect((await inspectorPool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM bm.outbox_deliveries WHERE tenant_id = $1",
+      [f.tenantId]
+    )).rows[0]?.count).toBe(1);
     // The rejected key is available for a legitimate command because it rolled back.
     const valid = await executeFoundationCounterCommand(pool, correction);
     expect(valid).toMatchObject({ value: "3", version: 2 });
@@ -121,10 +135,14 @@ describe("tenant and transaction regression", () => {
     await withTenantTransaction(pool, f.tenantId, async (client) => {
       expect((await client.query("SELECT version FROM bm.foundation_counters WHERE id = $1", [initial.counterId])).rows)
         .toEqual([{ version: 2 }]);
-      for (const table of ["audit_events", "outbox_events", "outbox_deliveries", "idempotency_records"]) {
+      for (const table of ["audit_events", "outbox_events", "idempotency_records"]) {
         expect((await client.query(`SELECT count(*)::int AS count FROM bm.${table}`)).rows[0]?.count).toBe(2);
       }
     });
+    expect((await inspectorPool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM bm.outbox_deliveries WHERE tenant_id = $1",
+      [f.tenantId]
+    )).rows[0]?.count).toBe(2);
   });
   it("cleans transaction-local context on the same pooled connection after commit and rollback", async () => {
     const f = await fixture();
@@ -193,6 +211,74 @@ describe("tenant and transaction regression", () => {
 });
 
 describe("QA-05 delivery lifecycle", () => {
+  it("derives a foundation claim from the row, hides its token, and rejects a guessed settlement", async () => {
+    const f = await fixture();
+    const event = await executeFoundationCounterCommand(pool, command(f));
+    const claimed = await withWorkerTransaction(workerPool, async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [randomUUID()]);
+      await client.query("SELECT set_config('app.worker_service', 'forged-foundation-service', true)");
+      return client.query<{ result: {
+        status: "claimed"; tenant_id: string; event_id: string;
+        lease_token: string; worker_principal: string;
+      } }>("SELECT bm.queue_claim_next_foundation_delivery() AS result");
+    });
+    const capability = claimed.rows[0]?.result;
+    expect(capability).toMatchObject({
+      status: "claimed", tenant_id: f.tenantId, event_id: event.outboxEventId,
+      worker_principal: "bm_test_worker_runtime"
+    });
+    if (capability === undefined) throw new Error("Expected a foundation delivery capability.");
+    await expect(withWorkerTransaction(workerPool, (client) => client.query(
+      "SELECT lease_token, claimed_by_service FROM bm.outbox_deliveries WHERE event_id = $1",
+      [event.outboxEventId]
+    ))).rejects.toThrow(/permission denied/u);
+    const guessed = await withWorkerTransaction(workerPool, (client) => client.query<{ settled: boolean }>(
+      "SELECT bm.queue_settle_foundation_delivery_success($1, $2) AS settled",
+      [event.outboxEventId, randomUUID()]
+    ));
+    expect(guessed.rows[0]?.settled).toBe(false);
+    const copied = await withWorkerTransaction(workerPool, (client) => client.query<{ settled: boolean }>(
+      "SELECT bm.queue_settle_foundation_delivery_success($1, $2) AS settled",
+      [event.outboxEventId, capability.lease_token]
+    ));
+    expect(copied.rows[0]?.settled).toBe(true);
+    expect(await delivery(f, event.outboxEventId)).toMatchObject({ status: "processed", effects: 1 });
+  });
+
+  it("reclaims an expired foundation capability and rejects the stale token", async () => {
+    const f = await fixture();
+    const event = await executeFoundationCounterCommand(pool, command(f));
+    const first = await withWorkerTransaction(workerPool, (client) => client.query<{ result: {
+      status: "claimed"; lease_token: string;
+    } }>("SELECT bm.queue_claim_next_foundation_delivery() AS result"));
+    const firstClaim = first.rows[0]?.result;
+    if (firstClaim === undefined) throw new Error("Expected first foundation capability.");
+    await inspectorPool.query(
+      `UPDATE bm.outbox_deliveries
+          SET locked_at = transaction_timestamp() - interval '2 minutes',
+              lease_expires_at = transaction_timestamp() - interval '1 minute'
+        WHERE event_id = $1 AND consumer = 'foundation-worker'`,
+      [event.outboxEventId]
+    );
+    const stale = await withWorkerTransaction(workerPool, (client) => client.query<{ settled: boolean }>(
+      "SELECT bm.queue_settle_foundation_delivery_success($1, $2) AS settled",
+      [event.outboxEventId, firstClaim.lease_token]
+    ));
+    expect(stale.rows[0]?.settled).toBe(false);
+    const second = await withWorkerTransaction(workerPool, (client) => client.query<{ result: {
+      status: "claimed"; lease_token: string;
+    } }>("SELECT bm.queue_claim_next_foundation_delivery() AS result"));
+    const secondClaim = second.rows[0]?.result;
+    expect(secondClaim).toMatchObject({ status: "claimed" });
+    expect(secondClaim?.lease_token).not.toBe(firstClaim.lease_token);
+    const settled = await withWorkerTransaction(workerPool, (client) => client.query<{ settled: boolean }>(
+      "SELECT bm.queue_settle_foundation_delivery_success($1, $2) AS settled",
+      [event.outboxEventId, secondClaim?.lease_token]
+    ));
+    expect(settled.rows[0]?.settled).toBe(true);
+    expect(await delivery(f, event.outboxEventId)).toMatchObject({ status: "processed", attempt_count: 2 });
+  });
+
   it("quarantines poison work, processes the following valid event, and never reselects terminal work", async () => {
     const f = await fixture();
     const poisonId = randomUUID();
@@ -205,9 +291,9 @@ describe("QA-05 delivery lifecycle", () => {
         [f.tenantId, poisonId]);
     });
     const valid = await executeFoundationCounterCommand(pool, command(f));
-    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "quarantined", eventId: poisonId });
-    expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "processed", eventId: valid.outboxEventId });
-    for (let i = 0; i < 3; i += 1) expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "idle" });
+    expect(await processOneFoundationDelivery(workerPool)).toMatchObject({ status: "quarantined", eventId: poisonId });
+    expect(await processOneFoundationDelivery(workerPool)).toEqual({ status: "processed", eventId: valid.outboxEventId });
+    for (let i = 0; i < 3; i += 1) expect(await processOneFoundationDelivery(workerPool)).toEqual({ status: "idle" });
     expect(await delivery(f, poisonId)).toMatchObject({ status: "quarantined", attempt_count: 1, effects: 0, locked_at: null });
     expect((await delivery(f, poisonId)).quarantined_at).not.toBeNull();
     expect(await delivery(f, valid.outboxEventId)).toMatchObject({ status: "processed", effects: 1 });
@@ -216,38 +302,36 @@ describe("QA-05 delivery lifecycle", () => {
     const f = await fixture();
     const retry = await executeFoundationCounterCommand(pool, command(f));
     const next = await executeFoundationCounterCommand(pool, command(f));
-    const fail: FoundationDeliveryHandler = async (client, tenantId, event) => {
-      await client.query(`INSERT INTO bm.consumer_effects (tenant_id, consumer, event_id, effect)
-        VALUES ($1, 'foundation-worker', $2, '{}')`, [tenantId, event.event_id]);
-      await client.query("SELECT 1 / 0"); // Deterministic local SQL fault after a partial effect.
+    const fail: FoundationDeliveryHandler = async (client) => {
+      await client.query("SELECT 1 / 0");
     };
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      if (attempt > 1) await withTenantTransaction(pool, f.tenantId, (client) =>
-        client.query("UPDATE bm.outbox_deliveries SET available_at = transaction_timestamp() - interval '1 second' WHERE event_id = $1",
-          [retry.outboxEventId]));
-      const result = await processOneFoundationDelivery(pool, f.tenantId, fail);
+      if (attempt > 1) await inspectorPool.query(
+        "UPDATE bm.outbox_deliveries SET available_at = transaction_timestamp() - interval '1 second' WHERE event_id = $1",
+        [retry.outboxEventId]);
+      const result = await processOneFoundationDelivery(workerPool, fail);
       expect(result).toMatchObject({ status: attempt < 3 ? "retryable" : "quarantined", eventId: retry.outboxEventId });
       expect(await delivery(f, retry.outboxEventId)).toMatchObject({
         attempt_count: attempt, effects: 0, locked_at: null, retry_seconds: 2 ** (attempt - 1),
         last_error: "division by zero"
       });
-      if (attempt === 1) expect(await processOneFoundationDelivery(pool, f.tenantId))
+      if (attempt === 1) expect(await processOneFoundationDelivery(workerPool))
         .toEqual({ status: "processed", eventId: next.outboxEventId });
-      expect(await processOneFoundationDelivery(pool, f.tenantId)).toEqual({ status: "idle" });
+      expect(await processOneFoundationDelivery(workerPool)).toEqual({ status: "idle" });
     }
   });
   it("recovers a retryable event and preserves failure evidence and consumer deduplication on replay", async () => {
     const f = await fixture();
     const event = await executeFoundationCounterCommand(pool, command(f));
-    await processOneFoundationDelivery(pool, f.tenantId, async () => { throw new Error("Synthetic transient failure"); });
-    await withTenantTransaction(pool, f.tenantId, (client) =>
-      client.query("UPDATE bm.outbox_deliveries SET available_at = transaction_timestamp() WHERE event_id = $1", [event.outboxEventId]));
-    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "processed" });
+    await processOneFoundationDelivery(workerPool, async () => { throw new Error("Synthetic transient failure"); });
+    await inspectorPool.query(
+      "UPDATE bm.outbox_deliveries SET available_at = transaction_timestamp() WHERE event_id = $1", [event.outboxEventId]);
+    expect(await processOneFoundationDelivery(workerPool)).toMatchObject({ status: "processed" });
     expect(await delivery(f, event.outboxEventId)).toMatchObject({ effects: 1, last_error: "Synthetic transient failure" });
     // Simulate replay of the same committed event; the effect unique key is authoritative.
-    await withTenantTransaction(pool, f.tenantId, (client) => client.query(
-      "UPDATE bm.outbox_deliveries SET status = 'pending', processed_at = NULL WHERE event_id = $1", [event.outboxEventId]));
-    expect(await processOneFoundationDelivery(pool, f.tenantId)).toMatchObject({ status: "processed" });
+    await inspectorPool.query(
+      "UPDATE bm.outbox_deliveries SET status = 'pending', processed_at = NULL WHERE event_id = $1", [event.outboxEventId]);
+    expect(await processOneFoundationDelivery(workerPool)).toMatchObject({ status: "processed" });
     expect((await delivery(f, event.outboxEventId)).effects).toBe(1);
   });
 });
@@ -263,7 +347,7 @@ describe("QA-06 actual worker HTTP readiness", () => {
     const f = await fixture();
     const event = await executeFoundationCounterCommand(pool, command(f));
     const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: databaseUrl,
+      WORKER_ENABLED: "true", WORKER_DATABASE_URL: workerDatabaseUrl,
       WORKER_POLL_INTERVAL_MS: "10"
     }));
     try {
@@ -278,7 +362,7 @@ describe("QA-06 actual worker HTTP readiness", () => {
     const f = await fixture();
     const event = await executeFoundationCounterCommand(pool, command(f));
     const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "false", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: databaseUrl,
+      WORKER_ENABLED: "false", DATABASE_URL: databaseUrl,
       WORKER_POLL_INTERVAL_MS: "10"
     }));
     try {
@@ -292,19 +376,10 @@ describe("QA-06 actual worker HTTP readiness", () => {
       expect(await delivery(f, event.outboxEventId)).toMatchObject({ status: "pending", attempt_count: 0, effects: 0 });
     } finally { await runtime.close(); }
   });
-  it("does not report ready for a configured tenant that does not exist", async () => {
-    const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "true", WORKER_TENANT_ID: randomUUID(), DATABASE_URL: databaseUrl
-    }));
-    try {
-      const url = await listen(runtime);
-      expect((await fetch(url + "/ready")).status).toBe(503);
-    } finally { await runtime.close(); }
-  });
   it("keeps a delivery failure visible across successful database readiness checks", async () => {
     const f = await fixture();
     const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: databaseUrl,
+      WORKER_ENABLED: "true", WORKER_DATABASE_URL: workerDatabaseUrl,
       WORKER_POLL_INTERVAL_MS: "60000"
     }));
     try {
@@ -327,10 +402,9 @@ describe("QA-06 actual worker HTTP readiness", () => {
     } finally { await runtime.close(); }
   });
   it("closes the pool and cancels automatic retries during an outage", async () => {
-    const f = await fixture();
-    const proxy = await databaseProxy(databaseUrl);
+    const proxy = await databaseProxy(workerDatabaseUrl);
     const runtime = createWorkerRuntime(parseWorkerConfig({
-      WORKER_ENABLED: "true", WORKER_TENANT_ID: f.tenantId, DATABASE_URL: proxy.url,
+      WORKER_ENABLED: "true", WORKER_DATABASE_URL: proxy.url,
       WORKER_POLL_INTERVAL_MS: "10"
     }));
     let closed = false;

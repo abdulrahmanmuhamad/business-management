@@ -84,6 +84,62 @@ export async function withTenantTransaction<T>(
   }
 }
 
+/**
+ * Dedicated service boundary. The supplied pool must authenticate as a login
+ * that can assume bm_worker; ordinary application logins are not members.
+ */
+export async function withWorkerTransaction<T>(
+  pool: DatabasePool,
+  callback: (client: TenantClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect();
+  let discard = false;
+  const onError = (error: Error): void => {
+    discard = true;
+    console.error("BM database worker transaction connection error", { code: databaseErrorCode(error) });
+  };
+  client.on("error", onError);
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_worker");
+    const result = await callback(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => { discard = true; });
+    throw error;
+  } finally {
+    client.release(discard);
+    client.off("error", onError);
+  }
+}
+
+/** Business-facing evidence boundary; row policies recheck location authority. */
+export async function withEvidenceActorTransaction<T>(
+  pool: DatabasePool,
+  actorId: string,
+  tenantId: string,
+  callback: (client: TenantClient) => Promise<T>
+): Promise<T> {
+  return withPolicyTransaction(pool, { actorId, tenantId }, async (client) => {
+    const authorized = await client.query<{ authorized: boolean }>(
+      "SELECT bm.evidence_actor_authorized($1, NULL) AS authorized",
+      [tenantId]
+    );
+    // Tenant-wide evidence requires owner/partner authority. Location-scoped
+    // actors are admitted by the per-row policy and can still use this boundary.
+    if (authorized.rows[0]?.authorized !== true) {
+      const membership = await client.query(
+        `SELECT 1 FROM bm.tenant_memberships
+         WHERE tenant_id = $1 AND user_id = $2 AND status = 'active'`,
+        [tenantId, actorId]
+      );
+      if (membership.rowCount !== 1) throw new Error("Active tenant membership is required for evidence access.");
+    }
+    return callback(client);
+  });
+}
+
 export interface PolicyTransactionContext {
   readonly actorId: string;
   readonly tenantId?: string;

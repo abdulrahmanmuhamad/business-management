@@ -46,11 +46,11 @@ test("disabled worker is alive but explicitly not processing-ready", async ({ re
   expect(await ready.json()).toMatchObject({ status: "disabled", processing: "disabled", database: "not_checked" });
 });
 
-test("enabled worker without tenant configuration fails before starting HTTP", () => {
+test("enabled worker without a dedicated database credential fails before starting HTTP", () => {
   const child = spawnSync(process.execPath, [resolve("apps/worker/dist/server.js")], {
-    env: { ...process.env, WORKER_ENABLED: "true", WORKER_TENANT_ID: "", WORKER_PORT: "3103" },
+    env: { ...process.env, WORKER_ENABLED: "true", WORKER_DATABASE_URL: "", WORKER_PORT: "3103" },
     encoding: "utf8", timeout: 5000
   });
   expect(child.status).toBe(1);
-  expect(child.stderr).toContain("WORKER_TENANT_ID must be a valid UUID");
+  expect(child.stderr).toContain("WORKER_DATABASE_URL must be a PostgreSQL URL");
 });

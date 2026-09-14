@@ -12,7 +12,7 @@ task. Never share writable dependencies, databases, queues or object prefixes.
 Lead/QA approval precedes merge; human approval precedes production release.
 
 Copy `.env.example` to ignored root `.env`. Shell-injected values take precedence.
-Set `BM_POSTGRES_PORT` and the port in **all four** URLs to an unused port. Set
+Set `BM_POSTGRES_PORT` and the port in **all six** URLs to an unused port. Set
 distinct `WEB_PORT` and `WORKER_PORT`. Compose's project derives from the worktree
 directory; use a unique `COMPOSE_PROJECT_NAME` if directory names would collide.
 Never reuse a project name across worktrees. Set `BM_INFRA_MODE=docker` for fixed
@@ -26,13 +26,13 @@ databases; configure those explicitly instead of running local bootstrap.
 
 | Mode | Configuration | Use |
 |---|---|---|
-| development | Optional ignored root `.env` or injected values; four URLs | Local web/worker, synthetic seed and test gates |
+| development | Optional ignored root `.env` or injected values; six URLs | Local web/worker, synthetic seed and test gates |
 | test | Same separation/loopback checks; test names end in `_test` | Test tooling; no demo seed |
-| ci | Injected only; four synthetic URLs; `CI=true` requires `BM_ENV=ci` | Disposable database and full quality gate |
-| staging / production | Injected application migrator/runtime pair; no `TEST_*` | Future configuration shape, not a deployment |
+| ci | Injected only; six synthetic URLs; `CI=true` requires `BM_ENV=ci` | Disposable database and full quality gate |
+| staging / production | Injected migrator/business-runtime/worker-runtime triplet; no `TEST_*` | Future configuration shape, not a deployment |
 
-`env:check` checks exact tools, URL shape, same database within each pair, different
-usernames/passwords, separate application/test databases and all four credentials,
+`env:check` checks exact tools, URL shape, same database within each credential triplet, different
+usernames/passwords, separate application/test databases and all six credentials,
 ports and the existing worker parser. Local/test/CI databases must be loopback;
 query overrides are rejected. It does not establish availability or live role
 privileges; integration tests verify those on PostgreSQL. Future `infra/env/`
@@ -63,19 +63,28 @@ unsafe existing runtime flags/memberships or wrong ownership cause an error.
 
 `bm_dev` and `bm_test` are schema owners with CREATEDB/CREATEROLE for local migration
 tests. `bm_runtime` and `bm_test_runtime` are separate non-superuser, non-owner,
-non-BYPASSRLS logins assuming `bm_app` inside tenant transactions. These broad local
-migrator privileges are not a production privilege design. Migrations use their
-corresponding owners; requests and synthetic fixture commands use runtime roles.
+non-BYPASSRLS logins assuming only `bm_app` inside business transactions.
+`bm_worker_runtime` and `bm_test_worker_runtime` are distinct logins assuming only
+the narrower `bm_worker` role inside worker transactions. Cross-membership is
+rejected. `bm_queue_executor` is a dedicated NOLOGIN/NOINHERIT owner for narrow
+SECURITY DEFINER queue commands; only the local migration owners may assume it,
+and application/worker runtime roles may not. The worker has no `bm` table or
+sequence privileges and can execute only fixed-purpose claim/settlement commands.
+Those commands derive tenant and claimant from locked rows and the authenticated
+database principal; worker tenant/service session settings are not authority. These broad local migrator privileges are not a
+production privilege design. Migrations use their corresponding owners; requests
+and synthetic fixture commands use business runtime roles; workers use
+`WORKER_DATABASE_URL` or `TEST_WORKER_DATABASE_URL`, call the reviewed queue
+commands, and never impersonate a business actor.
 
-The default worker is intentionally idle (`WORKER_ENABLED=false`). To enable its
-existing tenant readiness locally, run `pnpm db:seed:demo`, then set:
+The default worker is intentionally idle (`WORKER_ENABLED=false`). To enable the
+global worker locally, set:
 
 ```dotenv
 WORKER_ENABLED=true
-WORKER_TENANT_ID=00000000-0000-4000-8000-000000000006
 ```
 
-Restart `pnpm dev`. The idempotent seed inserts one labeled synthetic tenant through
+Restart `pnpm dev`. `pnpm db:seed:demo` optionally inserts one labeled synthetic tenant through
 runtime RLS. It creates no accounts, locations, schedules, business records or jobs.
 Test/CI/staging/production seed attempts fail before connecting. Tests create their
 own tenants and exercise the existing harmless foundation event automatically.
@@ -156,10 +165,10 @@ and worker `http://127.0.0.1:3001/health` and `/ready`. Substitute configured po
 |---|---|
 | Web health / healthy DB readiness | 200/alive; 200/ready |
 | Web during DB outage | health 200; readiness 503 |
-| Enabled worker, existing tenant and healthy processing | health 200; readiness 200 |
+| Enabled worker with healthy database/processing | health 200; readiness 200 |
 | Disabled worker | health 200; readiness 503 with status/processing `disabled` |
 | Enabled invalid configuration | exits before listening |
-| Missing tenant, DB loss or retained delivery failure | readiness 503; live process health remains 200 |
+| Missing/invalid worker DB, DB loss or retained delivery failure | readiness 503; live process health remains 200 |
 
 The real-process outage test interrupts a loopback proxy, verifies no queued effect
 during outage and one after reconnection with the same worker PID. It is not a
@@ -172,10 +181,10 @@ Reports/traces are ignored in `playwright-report/` and `test-results/`; inspect 
 | Symptom | Action |
 |---|---|
 | Wrong runtime or frozen-install refusal | Use exact pins; inspect lockfile/policy diagnostics. Do not bypass peers/policy or upgrade to get green. |
-| DB unavailable / occupied port | Check health, all four URL ports, worktree project and mode. An unrelated running server is not setup proof. |
+| DB unavailable / occupied port | Check health, all six URL ports, worktree project and mode. An unrelated running server is not setup proof. |
 | Roles missing on old volume | Run `db:init:local`; inspect privilege/owner refusals instead of silently altering roles. |
 | Disabled worker ready=503 | Expected; seed and explicitly enable only when processing is intended. |
-| Enabled worker unavailable | Check UUID, tenant in migrated DB and runtime credentials. Never paste credentials into logs/issues. |
+| Enabled worker unavailable | Check the migrated DB and dedicated runtime credentials. Never paste credentials into logs/issues. |
 | Applied migration changed | Restore approved file and review history. LF/CRLF replay works; substantive drift must fail. Never rewrite applied history. |
 | Legacy location refusal | Reset only disposable test fixtures; development needs reviewed correction/recreation. |
 | Browser absent | Install local Chrome, or reproduce CI with injected `CI=true`, `BM_ENV=ci`, synthetic URLs and `pnpm exec playwright install chromium`. Tests cannot skip. |

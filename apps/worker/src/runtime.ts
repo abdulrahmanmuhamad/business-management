@@ -1,5 +1,12 @@
 import { createServer } from "node:http";
-import { createDatabasePool, databaseErrorCode, processOneFoundationDelivery, withTenantTransaction } from "@bm/database";
+import {
+  createDatabasePool,
+  databaseErrorCode,
+  processOneEvidenceJobEnqueue,
+  processOneEvidenceNoopJob,
+  processOneFoundationDelivery,
+  withWorkerTransaction
+} from "@bm/database";
 import type { WorkerConfig } from "./config.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
@@ -44,10 +51,16 @@ export function createWorkerRuntime(config: WorkerConfig) {
     if (!config.enabled || pool === undefined) return;
     const revision = failureRevision;
     try {
-      const result = await processOneFoundationDelivery(pool, config.tenantId);
+      const foundation = await processOneFoundationDelivery(pool);
+      const enqueue = await processOneEvidenceJobEnqueue(pool);
+      const evidence = await processOneEvidenceNoopJob(pool);
       recoverDatabase(revision);
-      if (result.status === "retryable" || result.status === "quarantined") lastFailure = result.status;
-      else if (result.status === "processed") lastFailure = undefined;
+      const failure = [foundation, enqueue, evidence]
+        .find((result) => result.status === "retryable" || result.status === "quarantined");
+      if (failure !== undefined) lastFailure = failure.status;
+      else if (foundation.status === "processed" || enqueue.status === "enqueued" || evidence.status === "succeeded") {
+        lastFailure = undefined;
+      }
     } catch (error) {
       failDatabase("poll_failed", error);
     }
@@ -70,23 +83,23 @@ export function createWorkerRuntime(config: WorkerConfig) {
       return;
     }
     if (request.url === "/ready") {
-      let scopeReady = false;
+      let databaseReady = false;
       if (config.enabled && pool !== undefined) {
         const revision = failureRevision;
         try {
-          scopeReady = await withTenantTransaction(pool, config.tenantId, async (client) =>
-            (await client.query("SELECT id FROM bm.tenants WHERE id = $1", [config.tenantId])).rowCount === 1
+          databaseReady = await withWorkerTransaction(pool, async (client) =>
+            (await client.query("SELECT 1 AS ready")).rows[0] !== undefined
           );
           recoverDatabase(revision);
         } catch (error) { failDatabase("readiness_failed", error); }
       }
-      const ready = config.enabled && !stopped && scopeReady && databaseFailure === undefined && lastFailure === undefined;
+      const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined;
       response.statusCode = ready ? 200 : 503;
       response.end(JSON.stringify({
         service: "worker",
         status: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         processing: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
-        database: !config.enabled ? "not_checked" : scopeReady ? "ready" : "unavailable",
+        database: !config.enabled ? "not_checked" : databaseReady ? "ready" : "unavailable",
         lastFailure: databaseFailure ?? lastFailure ?? null
       }));
       return;

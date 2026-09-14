@@ -49,8 +49,8 @@ const environment = {
   ...process.env,
   BM_ENV: "test",
   DATABASE_URL: testUrl.toString(),
+  WORKER_DATABASE_URL: process.env.TEST_WORKER_DATABASE_URL,
   WORKER_ENABLED: "true",
-  WORKER_TENANT_ID: tenantId,
   BETTER_AUTH_URL: "http://localhost:3100",
   AUTH_RP_ID: "localhost",
   AUTH_RP_ORIGIN: "http://localhost:3100",
@@ -63,7 +63,10 @@ const web = spawn(
 );
 const worker = spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
   cwd: resolve(root, "apps/worker"),
-  env: { ...environment, WORKER_PORT: "3101" },
+  // This process exists for the shared health/readiness checks. Keep its poll
+  // outside the test duration so the outage spec's proxy-bound worker is the
+  // only consumer of the synthetic queue fixtures.
+  env: { ...environment, WORKER_PORT: "3101", WORKER_POLL_INTERVAL_MS: "60000" },
   stdio: "inherit"
 });
 const disabledWorker = spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {

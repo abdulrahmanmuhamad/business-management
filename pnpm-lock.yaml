@@ -225,7 +225,11 @@ importers:
         specifier: 4.6.2
         version: 4.6.2
 
-  packages/integrations: {}
+  packages/integrations:
+    devDependencies:
+      '@types/node':
+        specifier: 24.13.4
+        version: 24.13.4
 
   packages/testing:
     dependencies:

@@ -161,6 +161,9 @@ importers:
       '@bm/domain':
         specifier: workspace:*
         version: link:../../packages/domain
+      '@bm/integrations':
+        specifier: workspace:*
+        version: link:../../packages/integrations
       '@bm/ui':
         specifier: workspace:*
         version: link:../../packages/ui

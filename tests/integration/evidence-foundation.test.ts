@@ -1,0 +1,768 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  StaleJobLeaseError,
+  addTenantMembership,
+  approveSupportGrant,
+  assignLocation,
+  claimNextEvidenceVerificationJob,
+  commitEvidenceContent,
+  createDatabasePool,
+  createTenantFoundation,
+  delegatePermission,
+  findEvidenceDuplicateCandidates,
+  getEvidenceOperation,
+  listEvidenceReconciliationMarkers,
+  processOneEvidenceVerificationJobEnqueue,
+  provisionTenantPrimaryOwner,
+  quarantineEvidenceContent,
+  recordEvidenceReconciliationMarker,
+  rejectEvidenceContent,
+  requestSupportGrant,
+  revokeSupportGrant,
+  settleEvidenceVerificationFailure,
+  settleEvidenceVerificationSuccess,
+  startEvidenceIntake,
+  withWorkerTransaction,
+  type EvidenceCommitResult,
+  type EvidenceVerificationClaim
+} from "@bm/database";
+import { withPolicyTransaction } from "../../packages/database/src/pool.js";
+
+const envFile = resolve(process.cwd(), ".env");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+const runtimeUrl = process.env.TEST_DATABASE_URL;
+const workerUrl = process.env.TEST_WORKER_DATABASE_URL;
+const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+if (runtimeUrl === undefined || workerUrl === undefined || migrationUrl === undefined) {
+  throw new Error("Foundation evidence integration tests require all three test database URLs.");
+}
+
+const pool = createDatabasePool(runtimeUrl);
+const workerPool = createDatabasePool(workerUrl);
+const inspectorPool = createDatabasePool(migrationUrl);
+const checksum = "a".repeat(64);
+
+interface Fixture {
+  readonly tenantId: string;
+  readonly ownerId: string;
+  readonly ownerMembershipId: string;
+  readonly legalEntityId: string;
+  readonly locationId: string;
+  readonly otherLocationId: string;
+}
+
+let tenantA: Fixture;
+let tenantB: Fixture;
+let managerId: string;
+let employeeId: string;
+
+async function fixture(label: string): Promise<Fixture> {
+  const tenantId = randomUUID();
+  const ownerId = randomUUID();
+  const legalEntityId = randomUUID();
+  const locationId = randomUUID();
+  const otherLocationId = randomUUID();
+  await createTenantFoundation(pool, {
+    tenantId,
+    actorId: ownerId,
+    legalEntityId,
+    locationId,
+    tenantName: `Synthetic BM-008 Foundation ${label} tenant`,
+    legalEntityName: `Synthetic BM-008 Foundation ${label} entity`,
+    locationName: `Synthetic BM-008 Foundation ${label} primary location`,
+    locationType: "gas_station",
+    timezone: "America/New_York",
+    currency: "USD",
+    currencyPrecision: 2,
+    pncWindowCutoff: "22:00:00",
+    businessDayCutoff: "04:00:00"
+  });
+  await pool.query(
+    `INSERT INTO bm_auth.users (id, name, email, email_verified, status)
+     VALUES ($1, $2, $3, true, 'active')`,
+    [ownerId, `Synthetic BM-008 ${label} owner`, `bm008-${label}-${ownerId}@example.invalid`]
+  );
+  const ownerMembershipId = await provisionTenantPrimaryOwner(pool, tenantId, ownerId);
+  await withPolicyTransaction(pool, { actorId: ownerId, tenantId }, (client) => client.query(
+    `INSERT INTO bm.locations
+      (tenant_id, id, legal_entity_id, name, location_type, timezone, currency,
+       currency_precision, pnc_window_cutoff, business_day_cutoff)
+     VALUES ($1,$2,$3,$4,'gas_station','America/New_York','USD',2,'22:00','04:00')`,
+    [tenantId, otherLocationId, legalEntityId, `Synthetic BM-008 ${label} other location`]
+  ));
+  return { tenantId, ownerId, ownerMembershipId, legalEntityId, locationId, otherLocationId };
+}
+
+function intakeInput(
+  selected: Fixture,
+  overrides: Partial<Parameters<typeof startEvidenceIntake>[1]> = {}
+): Parameters<typeof startEvidenceIntake>[1] {
+  return {
+    tenantId: selected.tenantId,
+    actorId: selected.ownerId,
+    locationId: selected.locationId,
+    originalFilename: "verified-report.pdf",
+    declaredMediaType: "application/pdf",
+    declaredByteSize: 5,
+    declaredChecksumSha256: checksum,
+    purpose: "pnc_report",
+    idempotencyKey: randomUUID(),
+    ...overrides
+  };
+}
+
+async function start(selected: Fixture, overrides = {}) {
+  return startEvidenceIntake(pool, intakeInput(selected, overrides));
+}
+
+function canonicalKey(selected: Fixture, evidenceId: string, objectVersion = 1): string {
+  return `tenants/${selected.tenantId}/evidence/${evidenceId}/versions/${objectVersion}/original`;
+}
+
+async function commit(
+  selected: Fixture,
+  evidenceId: string,
+  overrides: Partial<Parameters<typeof commitEvidenceContent>[1]> = {}
+): Promise<EvidenceCommitResult> {
+  return commitEvidenceContent(pool, {
+    tenantId: selected.tenantId,
+    actorId: selected.ownerId,
+    evidenceId,
+    expectedEvidenceVersion: 1,
+    objectVersion: 1,
+    actualMediaType: "application/pdf",
+    actualByteSize: 5,
+    actualChecksumSha256: checksum,
+    storageProvider: "local-test",
+    storageKey: canonicalKey(selected, evidenceId),
+    idempotencyKey: randomUUID(),
+    ...overrides
+  });
+}
+
+async function drainVerificationWork(): Promise<void> {
+  for (let index = 0; index < 500; index += 1) {
+    if ((await processOneEvidenceVerificationJobEnqueue(workerPool)).status === "idle") break;
+  }
+  for (let index = 0; index < 500; index += 1) {
+    const result = await claimNextEvidenceVerificationJob(workerPool);
+    if (result.status === "idle") break;
+    if (result.status === "claimed") {
+      await settleEvidenceVerificationSuccess(workerPool, result.claim, {
+        objectState: "present",
+        checksumSha256: result.claim.storedChecksumSha256,
+        byteSize: result.claim.storedByteSize,
+        detectedMediaType: result.claim.storedMediaType
+      });
+    }
+  }
+}
+
+async function enqueueExpected(expectedEventId: string): Promise<string> {
+  for (let index = 0; index < 500; index += 1) {
+    const result = await processOneEvidenceVerificationJobEnqueue(workerPool);
+    if (result.status === "idle") break;
+    if (result.status === "enqueued" && result.eventId === expectedEventId) return result.jobId;
+  }
+  throw new Error("Expected verification event was not enqueued.");
+}
+
+async function claimExpected(expectedJobId: string, leaseSeconds = 30): Promise<EvidenceVerificationClaim> {
+  for (let index = 0; index < 500; index += 1) {
+    const result = await claimNextEvidenceVerificationJob(workerPool, leaseSeconds);
+    if (result.status === "idle") break;
+    if (result.status === "claimed" && result.claim.jobId === expectedJobId) return result.claim;
+    if (result.status === "claimed") {
+      await settleEvidenceVerificationSuccess(workerPool, result.claim, {
+        objectState: "present",
+        checksumSha256: result.claim.storedChecksumSha256,
+        byteSize: result.claim.storedByteSize,
+        detectedMediaType: result.claim.storedMediaType
+      });
+    }
+  }
+  throw new Error("Expected verification job was not claimed.");
+}
+
+async function createSupportGrant(
+  selected: Fixture,
+  administratorId: string,
+  mode: "READ_ONLY" | "FULL",
+  options: { readonly startsAt?: Date; readonly endsAt?: Date; readonly locations?: readonly string[] } = {}
+): Promise<string> {
+  const grantId = await requestSupportGrant(pool, {
+    tenantId: selected.tenantId,
+    administratorUserId: administratorId,
+    mode,
+    locations: options.locations ?? [selected.locationId],
+    features: ["evidence"],
+    actions: mode === "READ_ONLY" ? ["view"] : ["view", "create", "edit"],
+    fields: ["evidence"],
+    startsAt: options.startsAt ?? new Date(Date.now() - 60_000),
+    endsAt: options.endsAt ?? new Date(Date.now() + 3_600_000),
+    idempotencyKey: randomUUID()
+  });
+  await approveSupportGrant(pool, {
+    tenantId: selected.tenantId,
+    grantId,
+    ownerUserId: selected.ownerId,
+    authMethod: "passkey",
+    expectedVersion: 1,
+    idempotencyKey: randomUUID()
+  });
+  return grantId;
+}
+
+beforeAll(async () => {
+  tenantA = await fixture("a");
+  tenantB = await fixture("b");
+  managerId = randomUUID();
+  employeeId = randomUUID();
+  await pool.query(
+    `INSERT INTO bm_auth.users (id, name, email, email_verified, status) VALUES
+      ($1, 'Synthetic evidence manager', $3, true, 'active'),
+      ($2, 'Synthetic evidence employee', $4, true, 'active')`,
+    [managerId, employeeId, `manager-${managerId}@example.invalid`, `employee-${employeeId}@example.invalid`]
+  );
+  const managerMembership = await addTenantMembership(pool, {
+    tenantId: tenantA.tenantId, actorUserId: tenantA.ownerId, subjectUserId: managerId,
+    role: "manager", idempotencyKey: randomUUID()
+  });
+  const employeeMembership = await addTenantMembership(pool, {
+    tenantId: tenantA.tenantId, actorUserId: tenantA.ownerId, subjectUserId: employeeId,
+    role: "employee", idempotencyKey: randomUUID()
+  });
+  await assignLocation(pool, {
+    tenantId: tenantA.tenantId, actorUserId: tenantA.ownerId, membershipId: managerMembership,
+    locationId: tenantA.locationId, role: "manager", activeFrom: "2026-01-01",
+    idempotencyKey: randomUUID()
+  });
+  await assignLocation(pool, {
+    tenantId: tenantA.tenantId, actorUserId: tenantA.ownerId, membershipId: employeeMembership,
+    locationId: tenantA.locationId, role: "employee", activeFrom: "2026-01-01",
+    idempotencyKey: randomUUID()
+  });
+  for (const [subjectMembershipId, actions] of [
+    [managerMembership, ["view", "create", "edit"]],
+    [employeeMembership, ["view", "create", "edit"]]
+  ] as const) {
+    await delegatePermission(pool, {
+      tenantId: tenantA.tenantId,
+      actorUserId: tenantA.ownerId,
+      subjectMembershipId,
+      grant: {
+        locationId: tenantA.locationId,
+        feature: "evidence",
+        actions,
+        fields: ["evidence"],
+        canDelegate: false
+      },
+      idempotencyKey: randomUUID()
+    });
+  }
+});
+
+beforeEach(drainVerificationWork);
+
+afterAll(async () => {
+  await Promise.all([pool.end(), workerPool.end(), inspectorPool.end()]);
+});
+
+describe("BM-008 Foundation intake, immutable content, and replay", () => {
+  it("starts authorized intake and persists its exact immutable declaration", async () => {
+    const input = intakeInput(tenantA);
+    const result = await startEvidenceIntake(pool, input);
+    expect(result).toMatchObject({ version: 1, state: "awaiting_content" });
+    const declaration = await withPolicyTransaction(
+      pool,
+      { actorId: tenantA.ownerId, tenantId: tenantA.tenantId },
+      (client) => client.query(
+        `SELECT object.status, object.current_object_version, declaration.original_filename,
+                declaration.declared_media_type, declaration.declared_byte_size::int,
+                declaration.declared_checksum_sha256, declaration.created_by_actor_id
+           FROM bm.evidence_objects object
+           JOIN bm.evidence_intake_declarations declaration
+             ON declaration.tenant_id = object.tenant_id AND declaration.evidence_id = object.id
+          WHERE object.id = $1`,
+        [result.id]
+      )
+    );
+    expect(declaration.rows).toEqual([{
+      status: "awaiting_content",
+      current_object_version: null,
+      original_filename: input.originalFilename,
+      declared_media_type: input.declaredMediaType,
+      declared_byte_size: input.declaredByteSize,
+      declared_checksum_sha256: input.declaredChecksumSha256,
+      created_by_actor_id: tenantA.ownerId
+    }]);
+    await expect(inspectorPool.query(
+      "UPDATE bm.evidence_intake_declarations SET original_filename = 'changed.pdf' WHERE evidence_id = $1",
+      [result.id]
+    )).rejects.toThrow(/immutable/u);
+  });
+
+  it("converges identical intake replay and conflicts on a changed canonical command", async () => {
+    const input = intakeInput(tenantA);
+    const first = await startEvidenceIntake(pool, input);
+    await expect(startEvidenceIntake(pool, input)).resolves.toEqual(first);
+    await expect(startEvidenceIntake(pool, { ...input, declaredByteSize: 6 }))
+      .rejects.toThrow(/conflicts with a different evidence command/u);
+    expect((await inspectorPool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM bm.evidence_objects WHERE tenant_id = $1 AND id = $2`,
+      [tenantA.tenantId, first.id]
+    )).rows[0]?.count).toBe(1);
+  });
+
+  it("fails cross-tenant, employee, and platform-admin-without-grant intake", async () => {
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, {
+      tenantId: tenantB.tenantId,
+      actorId: tenantB.ownerId
+    }))).rejects.toThrow(/not authorized/u);
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, { actorId: employeeId })))
+      .rejects.toThrow(/not authorized/u);
+    const administratorId = randomUUID();
+    await pool.query(
+      `INSERT INTO bm_auth.users (id,name,email,email_verified,status)
+       VALUES ($1,'Synthetic ungranted administrator',$2,true,'active')`,
+      [administratorId, `ungranted-${administratorId}@example.invalid`]
+    );
+    await pool.query(
+      "INSERT INTO bm_auth.platform_administrators (user_id, status) VALUES ($1, 'active')",
+      [administratorId]
+    );
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, { actorId: administratorId })))
+      .rejects.toThrow(/not authorized/u);
+  });
+
+  it("permits only an explicitly delegated manager at the exact location", async () => {
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, { actorId: managerId })))
+      .resolves.toMatchObject({ state: "awaiting_content" });
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, {
+      actorId: managerId,
+      locationId: tenantA.otherLocationId
+    }))).rejects.toThrow(/not authorized/u);
+  });
+
+  it("commits one immutable version, advances the head, and atomically audits/enqueues once", async () => {
+    const intake = await start(tenantA);
+    const commandKey = randomUUID();
+    const first = await commit(tenantA, intake.id, { idempotencyKey: commandKey });
+    expect(first).toMatchObject({
+      evidence_id: intake.id, evidence_version: 2, object_version: 1, status: "quarantined"
+    });
+    await expect(commit(tenantA, intake.id, { idempotencyKey: commandKey })).resolves.toEqual(first);
+    const counts = await inspectorPool.query(
+      `SELECT
+        (SELECT count(*)::int FROM bm.evidence_object_versions WHERE tenant_id=$1 AND evidence_id=$2) AS versions,
+        (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1 AND record_id=$2
+          AND action='evidence.content_committed') AS audits,
+        (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2
+          AND event_type='internal.evidence.verify.v1') AS outbox,
+        (SELECT count(*)::int FROM bm.evidence_async_operations WHERE tenant_id=$1 AND evidence_id=$2) AS operations,
+        (SELECT current_object_version FROM bm.evidence_objects WHERE tenant_id=$1 AND id=$2) AS head`,
+      [tenantA.tenantId, intake.id]
+    );
+    expect(counts.rows[0]).toEqual({ versions: 1, audits: 1, outbox: 1, operations: 1, head: 1 });
+    await expect(inspectorPool.query(
+      "UPDATE bm.evidence_object_versions SET byte_size=6 WHERE tenant_id=$1 AND evidence_id=$2",
+      [tenantA.tenantId, intake.id]
+    )).rejects.toThrow(/immutable/u);
+  });
+
+  it("rolls back changed bytes without a partial version, content audit, outbox, or operation", async () => {
+    const intake = await start(tenantA);
+    await expect(commit(tenantA, intake.id, { actualChecksumSha256: "b".repeat(64) }))
+      .rejects.toThrow(/does not match/u);
+    const counts = await inspectorPool.query(
+      `SELECT
+        (SELECT count(*)::int FROM bm.evidence_object_versions WHERE tenant_id=$1 AND evidence_id=$2) AS versions,
+        (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1 AND record_id=$2
+          AND action='evidence.content_committed') AS audits,
+        (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2) AS outbox,
+        (SELECT count(*)::int FROM bm.evidence_async_operations WHERE tenant_id=$1 AND evidence_id=$2) AS operations,
+        (SELECT status FROM bm.evidence_objects WHERE tenant_id=$1 AND id=$2) AS status`,
+      [tenantA.tenantId, intake.id]
+    );
+    expect(counts.rows[0]).toEqual({ versions: 0, audits: 0, outbox: 0, operations: 0, status: "awaiting_content" });
+  });
+
+  it("keeps duplicate candidates tenant-local and records bounded orphan reconciliation", async () => {
+    const duplicateChecksum = "d".repeat(64);
+    const [first, second, foreign] = await Promise.all([
+      start(tenantA, { declaredChecksumSha256: duplicateChecksum }),
+      start(tenantA, { declaredChecksumSha256: duplicateChecksum }),
+      start(tenantB, { declaredChecksumSha256: duplicateChecksum })
+    ]);
+    await Promise.all([
+      commit(tenantA, first.id, { actualChecksumSha256: duplicateChecksum }),
+      commit(tenantA, second.id, { actualChecksumSha256: duplicateChecksum }),
+      commit(tenantB, foreign.id, { actualChecksumSha256: duplicateChecksum })
+    ]);
+    const candidates = await findEvidenceDuplicateCandidates(pool, {
+      tenantId: tenantA.tenantId,
+      actorId: tenantA.ownerId,
+      locationId: tenantA.locationId,
+      checksumSha256: duplicateChecksum,
+      byteSize: 5
+    });
+    expect(candidates.map((candidate) => candidate.evidence_id).sort())
+      .toEqual([first.id, second.id].sort());
+
+    const orphan = await start(tenantA);
+    await recordEvidenceReconciliationMarker(pool, {
+      tenantId: tenantA.tenantId,
+      actorId: tenantA.ownerId,
+      evidenceId: orphan.id,
+      objectVersion: 1,
+      storageProvider: "local-test",
+      storageKey: canonicalKey(tenantA, orphan.id),
+      observedByteSize: 5,
+      observedChecksumSha256: checksum,
+      idempotencyKey: randomUUID()
+    });
+    expect(await listEvidenceReconciliationMarkers(pool, {
+      tenantId: tenantA.tenantId, actorId: tenantA.ownerId, evidenceId: orphan.id
+    })).toEqual([expect.objectContaining({ disposition: "unlinked_private_object" })]);
+    await commit(tenantA, orphan.id);
+    expect(await listEvidenceReconciliationMarkers(pool, {
+      tenantId: tenantA.tenantId, actorId: tenantA.ownerId, evidenceId: orphan.id
+    })).toEqual([expect.objectContaining({ disposition: "linked" })]);
+  });
+});
+
+describe("BM-008 Foundation support-aware evidence boundary", () => {
+  it("allows READ_ONLY support to read exact scope but transactionally denies mutation", async () => {
+    const administratorId = randomUUID();
+    await pool.query(
+      `INSERT INTO bm_auth.users (id,name,email,email_verified,status)
+       VALUES ($1,'Synthetic read-only evidence support',$2,true,'active')`,
+      [administratorId, `readonly-${administratorId}@example.invalid`]
+    );
+    await pool.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [administratorId]);
+    const grantId = await createSupportGrant(tenantA, administratorId, "READ_ONLY");
+    const evidence = await start(tenantA);
+    const visible = await withPolicyTransaction(
+      pool,
+      { actorId: administratorId, tenantId: tenantA.tenantId, supportGrantId: grantId },
+      (client) => client.query("SELECT id FROM bm.evidence_objects WHERE id=$1", [evidence.id])
+    );
+    expect(visible.rowCount).toBe(1);
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, {
+      actorId: administratorId, supportGrantId: grantId
+    }))).rejects.toThrow(/read-only transaction|not authorized/u);
+  });
+
+  it("allows FULL support only for approved location/action/field scope with grant attribution", async () => {
+    const administratorId = randomUUID();
+    await pool.query(
+      `INSERT INTO bm_auth.users (id,name,email,email_verified,status)
+       VALUES ($1,'Synthetic full evidence support',$2,true,'active')`,
+      [administratorId, `full-${administratorId}@example.invalid`]
+    );
+    await pool.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [administratorId]);
+    const grantId = await createSupportGrant(tenantA, administratorId, "FULL");
+    const created = await startEvidenceIntake(pool, intakeInput(tenantA, {
+      actorId: administratorId, supportGrantId: grantId
+    }));
+    expect(created.state).toBe("awaiting_content");
+    expect((await inspectorPool.query(
+      "SELECT actor_kind,support_grant_id,actor_id FROM bm.audit_events WHERE record_id=$1",
+      [created.id]
+    )).rows).toEqual([{ actor_kind: "support", support_grant_id: grantId, actor_id: administratorId }]);
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, {
+      actorId: administratorId,
+      supportGrantId: grantId,
+      locationId: tenantA.otherLocationId
+    }))).rejects.toThrow(/not authorized/u);
+  });
+
+  it("denies expired and revoked support on the next authoritative operation", async () => {
+    const administratorId = randomUUID();
+    await pool.query(
+      `INSERT INTO bm_auth.users (id,name,email,email_verified,status)
+       VALUES ($1,'Synthetic expiring evidence support',$2,true,'active')`,
+      [administratorId, `expired-${administratorId}@example.invalid`]
+    );
+    await pool.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [administratorId]);
+    const expired = await createSupportGrant(tenantA, administratorId, "FULL", {
+      startsAt: new Date(Date.now() - 7_200_000),
+      endsAt: new Date(Date.now() - 3_600_000)
+    });
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, {
+      actorId: administratorId, supportGrantId: expired
+    }))).rejects.toThrow(/not active/u);
+
+    const revoked = await createSupportGrant(tenantA, administratorId, "FULL");
+    await revokeSupportGrant(pool, {
+      tenantId: tenantA.tenantId,
+      grantId: revoked,
+      ownerUserId: tenantA.ownerId,
+      expectedVersion: 2,
+      idempotencyKey: randomUUID()
+    });
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, {
+      actorId: administratorId, supportGrantId: revoked
+    }))).rejects.toThrow(/not active/u);
+  });
+});
+
+describe("BM-008 Foundation real verification queue", () => {
+  it("claims fixed bounded work and settles clean atomically with operation/public event", async () => {
+    const intake = await start(tenantA);
+    const committed = await commit(tenantA, intake.id);
+    const jobId = await enqueueExpected(committed.outbox_event_id);
+    const claim = await claimExpected(jobId);
+    expect(claim).toMatchObject({
+      tenantId: tenantA.tenantId,
+      evidenceId: intake.id,
+      evidenceObjectVersion: 1,
+      evidenceMetadataVersion: 2,
+      operationId: committed.operation_id,
+      payload: { evidence_id: intake.id, evidence_object_version: 1 },
+      workerPrincipal: "bm_test_worker_runtime"
+    });
+    expect(JSON.stringify(claim.payload)).not.toMatch(/bytes|path|token|tenant|handler/iu);
+    const settled = await settleEvidenceVerificationSuccess(workerPool, claim, {
+      objectState: "present",
+      checksumSha256: checksum,
+      byteSize: 5,
+      detectedMediaType: "application/pdf"
+    });
+    expect(settled).toMatchObject({ status: "clean", evidence_id: intake.id, evidence_version: 3 });
+    await expect(getEvidenceOperation(pool, {
+      tenantId: tenantA.tenantId,
+      actorId: tenantA.ownerId,
+      operationId: committed.operation_id
+    })).resolves.toMatchObject({ state: "succeeded", error_code: null });
+    const state = await inspectorPool.query(
+      `SELECT
+        (SELECT status FROM bm.evidence_objects WHERE tenant_id=$1 AND id=$2) AS evidence_status,
+        (SELECT status FROM bm.durable_jobs WHERE tenant_id=$1 AND id=$3) AS job_status,
+        (SELECT count(*)::int FROM bm.consumer_effects WHERE tenant_id=$1 AND event_id=$4
+          AND consumer='evidence-verify-worker') AS effects,
+        (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2
+          AND event_type='evidence.accepted.v1') AS public_events`,
+      [tenantA.tenantId, intake.id, jobId, committed.outbox_event_id]
+    );
+    expect(state.rows[0]).toEqual({ evidence_status: "clean", job_status: "succeeded", effects: 1, public_events: 1 });
+  });
+
+  it.each([
+    { observation: { objectState: "missing" as const }, status: "rejected", error: "OBJECT_MISSING" },
+    {
+      observation: { objectState: "present" as const, checksumSha256: "b".repeat(64), byteSize: 5,
+        detectedMediaType: "application/pdf" },
+      status: "rejected", error: "CONTENT_INTEGRITY_MISMATCH"
+    },
+    {
+      observation: { objectState: "present" as const, checksumSha256: checksum, byteSize: 5,
+        detectedMediaType: "image/png" },
+      status: "quarantined", error: "MEDIA_TYPE_MISMATCH"
+    }
+  ])("derives reviewed non-clean outcome for $error", async ({ observation, status, error }) => {
+    const intake = await start(tenantA);
+    const committed = await commit(tenantA, intake.id);
+    const claim = await claimExpected(await enqueueExpected(committed.outbox_event_id));
+    await expect(settleEvidenceVerificationSuccess(workerPool, claim, observation))
+      .resolves.toMatchObject({ status });
+    await expect(getEvidenceOperation(pool, {
+      tenantId: tenantA.tenantId,
+      actorId: tenantA.ownerId,
+      operationId: committed.operation_id
+    })).resolves.toMatchObject({ error_code: error });
+  });
+
+  it("rotates an expired crash lease and rejects the stale capability", async () => {
+    const intake = await start(tenantA);
+    const committed = await commit(tenantA, intake.id);
+    const jobId = await enqueueExpected(committed.outbox_event_id);
+    const stale = await claimExpected(jobId, 1);
+    await delay(1_100);
+    await expect(settleEvidenceVerificationSuccess(workerPool, stale, {
+      objectState: "present", checksumSha256: checksum, byteSize: 5,
+      detectedMediaType: "application/pdf"
+    })).rejects.toBeInstanceOf(StaleJobLeaseError);
+    const replacement = await claimExpected(jobId);
+    expect(replacement.leaseToken).not.toBe(stale.leaseToken);
+    expect(replacement.attemptNumber).toBe(stale.attemptNumber + 1);
+    await expect(settleEvidenceVerificationSuccess(workerPool, replacement, {
+      objectState: "present", checksumSha256: checksum, byteSize: 5,
+      detectedMediaType: "application/pdf"
+    })).resolves.toMatchObject({ status: "clean" });
+  });
+
+  it("bounds handler retries and settles the operation terminally without changing evidence", async () => {
+    const intake = await start(tenantA);
+    const committed = await commit(tenantA, intake.id);
+    const jobId = await enqueueExpected(committed.outbox_event_id);
+    const outcomes: string[] = [];
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const claim = await claimExpected(jobId);
+      outcomes.push(await settleEvidenceVerificationFailure(workerPool, claim, "Synthetic handler failure"));
+      if (attempt < 3) {
+        await delay(attempt === 1 ? 1_100 : 2_100);
+      }
+    }
+    expect(outcomes).toEqual(["retryable", "retryable", "quarantined"]);
+    const terminal = await inspectorPool.query(
+      `SELECT
+        (SELECT status FROM bm.evidence_objects WHERE tenant_id=$1 AND id=$2) AS evidence_status,
+        (SELECT status FROM bm.durable_jobs WHERE tenant_id=$1 AND id=$3) AS job_status,
+        (SELECT state FROM bm.evidence_async_operations WHERE tenant_id=$1 AND id=$4) AS operation_state,
+        (SELECT error_code FROM bm.evidence_async_operations WHERE tenant_id=$1 AND id=$4) AS operation_error,
+        (SELECT array_agg(outcome ORDER BY attempt_number) FROM bm.job_attempts
+          WHERE tenant_id=$1 AND job_id=$3) AS attempt_outcomes,
+        (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1 AND record_id=$2
+          AND action='evidence.verification_failed') AS failure_audits`,
+      [tenantA.tenantId, intake.id, jobId, committed.operation_id]
+    );
+    expect(terminal.rows[0]).toEqual({
+      evidence_status: "quarantined",
+      job_status: "quarantined",
+      operation_state: "failed",
+      operation_error: "HANDLER_FAILED",
+      attempt_outcomes: ["retryable", "retryable", "quarantined"],
+      failure_audits: 1
+    });
+  });
+
+  it("converges duplicate event delivery on one job without duplicate authoritative effects", async () => {
+    const intake = await start(tenantA);
+    const committed = await commit(tenantA, intake.id);
+    const firstJobId = await enqueueExpected(committed.outbox_event_id);
+    await inspectorPool.query(
+      `UPDATE bm.outbox_deliveries
+          SET status='pending', attempt_count=0, processed_at=NULL, available_at=transaction_timestamp()
+        WHERE tenant_id=$1 AND event_id=$2 AND consumer='evidence-verify-job-enqueuer'`,
+      [tenantA.tenantId, committed.outbox_event_id]
+    );
+    await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
+      status: "enqueued", eventId: committed.outbox_event_id, jobId: firstJobId
+    });
+    const counts = await inspectorPool.query(
+      `SELECT
+        (SELECT count(*)::int FROM bm.durable_jobs WHERE tenant_id=$1 AND source_outbox_event_id=$2
+          AND consumer='evidence-verify-worker') AS jobs,
+        (SELECT count(*)::int FROM bm.job_enqueue_receipts WHERE tenant_id=$1 AND outbox_event_id=$2
+          AND consumer='evidence-verify-job-enqueuer') AS receipts,
+        (SELECT count(*)::int FROM bm.consumer_effects WHERE tenant_id=$1 AND event_id=$2
+          AND consumer='evidence-verify-job-enqueuer') AS effects`,
+      [tenantA.tenantId, committed.outbox_event_id]
+    );
+    expect(counts.rows[0]).toEqual({ jobs: 1, receipts: 1, effects: 1 });
+  });
+
+  it("uses only closed fixed commands and preserves app/worker raw privilege denial", async () => {
+    const functionRows = await inspectorPool.query<{ proname: string; arguments: string; worker_execute: boolean }>(
+      `SELECT procedure.proname, pg_get_function_identity_arguments(procedure.oid) AS arguments,
+              has_function_privilege('bm_worker',procedure.oid,'EXECUTE') AS worker_execute
+         FROM pg_proc procedure
+         JOIN pg_namespace namespace ON namespace.oid=procedure.pronamespace
+        WHERE namespace.nspname='bm' AND procedure.proname LIKE 'queue_%evidence_verify%'
+        ORDER BY procedure.proname`
+    );
+    expect(functionRows.rows.map((row) => row.proname)).toEqual([
+      "queue_claim_next_evidence_verify_job",
+      "queue_enqueue_next_evidence_verify",
+      "queue_settle_evidence_verify_failure",
+      "queue_settle_evidence_verify_success"
+    ]);
+    expect(functionRows.rows.every((row) => row.worker_execute)).toBe(true);
+    expect(functionRows.rows.map((row) => row.arguments).join(" "))
+      .not.toMatch(/tenant|consumer|handler|worker.principal|regclass|table|schema/iu);
+
+    const acl = await inspectorPool.query(
+      `SELECT
+        has_table_privilege('bm_worker','bm.durable_jobs','SELECT') AS worker_job_select,
+        has_table_privilege('bm_worker','bm.outbox_deliveries','UPDATE') AS worker_delivery_update,
+        has_table_privilege('bm_app','bm.outbox_deliveries','SELECT') AS app_delivery_select,
+        has_table_privilege('bm_app','bm.durable_jobs','INSERT') AS app_job_insert,
+        has_table_privilege('bm_app','bm.consumer_effects','INSERT') AS app_effect_insert,
+        has_table_privilege('bm_app','bm.evidence_objects','UPDATE') AS app_evidence_update,
+        has_table_privilege('bm_app','bm.evidence_object_versions','INSERT') AS app_version_insert`
+    );
+    expect(acl.rows[0]).toEqual({
+      worker_job_select: false,
+      worker_delivery_update: false,
+      app_delivery_select: false,
+      app_job_insert: false,
+      app_effect_insert: false,
+      app_evidence_update: false,
+      app_version_insert: false
+    });
+    await expect(withWorkerTransaction(workerPool, (client) => client.query("SELECT * FROM bm.durable_jobs")))
+      .rejects.toThrow(/permission denied/u);
+    await expect(withPolicyTransaction(
+      pool,
+      { actorId: tenantA.ownerId, tenantId: tenantA.tenantId },
+      (client) => client.query("SELECT lease_token FROM bm.outbox_deliveries")
+    )).rejects.toThrow(/permission denied/u);
+  });
+});
+
+describe("BM-008 Foundation reviewed manual transitions", () => {
+  it("allows only reviewed clean-to-quarantine and content-bearing rejection transitions", async () => {
+    const intake = await start(tenantA);
+    const committed = await commit(tenantA, intake.id);
+    const claim = await claimExpected(await enqueueExpected(committed.outbox_event_id));
+    await settleEvidenceVerificationSuccess(workerPool, claim, {
+      objectState: "present", checksumSha256: checksum, byteSize: 5,
+      detectedMediaType: "application/pdf"
+    });
+    const quarantineKey = randomUUID();
+    const quarantined = await quarantineEvidenceContent(pool, {
+      tenantId: tenantA.tenantId,
+      actorId: tenantA.ownerId,
+      evidenceId: intake.id,
+      expectedEvidenceVersion: 3,
+      reasonCode: "MANUAL_REVIEW_REQUIRED",
+      idempotencyKey: quarantineKey
+    });
+    expect(quarantined).toMatchObject({ status: "quarantined", evidence_version: 4 });
+    await expect(quarantineEvidenceContent(pool, {
+      tenantId: tenantA.tenantId,
+      actorId: tenantA.ownerId,
+      evidenceId: intake.id,
+      expectedEvidenceVersion: 3,
+      reasonCode: "MANUAL_REVIEW_REQUIRED",
+      idempotencyKey: quarantineKey
+    })).resolves.toEqual(quarantined);
+    const rejected = await rejectEvidenceContent(pool, {
+      tenantId: tenantA.tenantId,
+      actorId: tenantA.ownerId,
+      evidenceId: intake.id,
+      expectedEvidenceVersion: 4,
+      reasonCode: "UNSUPPORTED_CONTENT",
+      idempotencyKey: randomUUID()
+    });
+    expect(rejected).toMatchObject({ status: "rejected", evidence_version: 5 });
+    await expect(withPolicyTransaction(
+      pool,
+      { actorId: tenantA.ownerId, tenantId: tenantA.tenantId },
+      (client) => client.query("UPDATE bm.evidence_objects SET status='clean',version=6 WHERE id=$1", [intake.id])
+    )).rejects.toThrow(/permission denied|reviewed command/u);
+  });
+
+  it("rejects arbitrary manual reason codes and cannot reject while verification is active", async () => {
+    const intake = await start(tenantA);
+    await commit(tenantA, intake.id);
+    await expect(withPolicyTransaction(
+      pool,
+      { actorId: tenantA.ownerId, tenantId: tenantA.tenantId },
+      (client) => client.query("SELECT bm.reject_evidence_content($1,2,'ARBITRARY',$2)", [intake.id, randomUUID()])
+    )).rejects.toThrow(/reason is not reviewed/u);
+    await expect(rejectEvidenceContent(pool, {
+      tenantId: tenantA.tenantId,
+      actorId: tenantA.ownerId,
+      evidenceId: intake.id,
+      expectedEvidenceVersion: 2,
+      reasonCode: "SECURITY_POLICY",
+      idempotencyKey: randomUUID()
+    })).rejects.toThrow(/verification is still active/u);
+  });
+});

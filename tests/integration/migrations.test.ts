@@ -39,10 +39,15 @@ const mg02Migrations = [
   "015_mg02_security_remediation.sql", "016_worker_queue_command_boundary.sql",
   "017_worker_capability_authority.sql", "018_app_delivery_capability_confidentiality.sql"
 ];
-const allMigrations = [...mg02BaseMigrations, ...mg02Migrations];
-const approvedThrough014 = allMigrations.slice(0, -4);
-const approvedThrough016 = allMigrations.slice(0, -2);
-const approvedThrough017 = allMigrations.slice(0, -1);
+const foundationEvidenceMigrations = [
+  "019_evidence_intake_authority.sql", "020_evidence_content_commands.sql",
+  "021_evidence_verification_queue.sql"
+];
+const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
+const allMigrations = [...existingMigrations, ...foundationEvidenceMigrations];
+const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
+const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
+const approvedThrough017 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 6)];
 const protectedMg02Baseline = mg02Migrations.slice(0, -2);
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
@@ -365,7 +370,8 @@ async function mg02UpgradeSnapshot(url: string, tenantId: string) {
               ORDER BY delivery.event_id, delivery.consumer)
              FROM bm.outbox_deliveries delivery
             WHERE delivery.tenant_id = bm.current_tenant_id()) AS deliveries,
-          (SELECT jsonb_agg(to_jsonb(job) ORDER BY job.id) FROM bm.durable_jobs job
+          (SELECT jsonb_agg(to_jsonb(job) - 'operation_id' - 'evidence_metadata_version' ORDER BY job.id)
+             FROM bm.durable_jobs job
             WHERE job.tenant_id = bm.current_tenant_id()) AS jobs,
           (SELECT jsonb_agg(to_jsonb(receipt) ORDER BY receipt.outbox_event_id, receipt.consumer)
              FROM bm.job_enqueue_receipts receipt
@@ -492,7 +498,7 @@ async function r4UpgradeSnapshot(url: string, tenantId: string) {
            FROM bm.outbox_deliveries delivery WHERE delivery.tenant_id = $1) AS deliveries,
         (SELECT jsonb_agg(to_jsonb(effect) ORDER BY effect.event_id, effect.consumer)
            FROM bm.consumer_effects effect WHERE effect.tenant_id = $1) AS effects,
-        (SELECT jsonb_agg(to_jsonb(job) ORDER BY job.id)
+        (SELECT jsonb_agg(to_jsonb(job) - 'operation_id' - 'evidence_metadata_version' ORDER BY job.id)
            FROM bm.durable_jobs job WHERE job.tenant_id = $1) AS jobs,
         (SELECT jsonb_agg(to_jsonb(receipt) ORDER BY receipt.outbox_event_id, receipt.consumer)
            FROM bm.job_enqueue_receipts receipt WHERE receipt.tenant_id = $1) AS receipts,
@@ -519,6 +525,34 @@ describe("forward migration discipline", () => {
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
   }));
+  it("upgrades a valid seeded 001-018 database without reset or ambiguous backfill", () => disposable(async (url) => {
+    await applyExactMigrations(url, approvedThrough014);
+    const ids = await seedMg02UpgradeData(url);
+    await applyExactMigrations(url, mg02Migrations.slice(3));
+    const migrated = run("migrate.mjs", url);
+    expect(migrated.status, migrated.stderr).toBe(0);
+    expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
+      ...existingMigrations.map((name) => `unchanged ${name}`),
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
+    ]);
+    const database = createDatabasePool(url);
+    try {
+      const preserved = await queryAsTenant<{ evidence: number; versions: number; jobs: number; declarations: number }>(
+        database,
+        ids.tenant,
+        `SELECT
+          (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
+          (SELECT count(*)::int FROM bm.evidence_object_versions WHERE evidence_id = $1) AS versions,
+          (SELECT count(*)::int FROM bm.durable_jobs WHERE id = $2) AS jobs,
+          (SELECT count(*)::int FROM bm.evidence_intake_declarations WHERE evidence_id = $1) AS declarations`,
+        [ids.evidence, ids.job]
+      );
+      expect(preserved[0]).toEqual({ evidence: 1, versions: 1, jobs: 1, declarations: 0 });
+    } finally {
+      await database.end();
+    }
+    await checkApplied(url);
+  }));
   it("upgrades approved seeded 001-014 data through latest without rewrite", () => disposable(async (url) => {
     await applyExactMigrations(url, approvedThrough014);
     const ids = await seedMg02UpgradeData(url);
@@ -529,28 +563,37 @@ describe("forward migration discipline", () => {
       "applied 015_mg02_security_remediation.sql",
       "applied 016_worker_queue_command_boundary.sql",
       "applied 017_worker_capability_authority.sql",
-      "applied 018_app_delivery_capability_confidentiality.sql"
+      "applied 018_app_delivery_capability_confidentiality.sql",
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
     ]);
     const database = createDatabasePool(url);
     const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
     runtimeUrl.pathname = new URL(url).pathname;
     const runtime = createDatabasePool(runtimeUrl.toString());
-    const evidence = await withPolicyTransaction(
-      runtime, { actorId: ids.actor, tenantId: ids.tenant },
-      (client) => client.query<{ evidence: number; versions: number }>(
-        `SELECT
-          (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
-          (SELECT count(*)::int FROM bm.evidence_object_versions WHERE evidence_id = $1) AS versions`,
-        [ids.evidence]
-      )
-    );
-    expect(evidence.rows[0]).toEqual({ evidence: 1, versions: 1 });
-    const jobs = await queryAsTenant<{ jobs: number }>(
-      database, ids.tenant, "SELECT count(*)::int AS jobs FROM bm.durable_jobs WHERE id = $1", [ids.job]
-    );
-    expect(jobs[0]).toEqual({ jobs: 1 });
-    await runtime.end();
-    await database.end();
+    try {
+      const authorization = await queryAsTenant<{ authorized: boolean }>(
+        database, ids.tenant,
+        "SELECT bm.evidence_actor_authorized($1, $2) AS authorized",
+        [ids.tenant, ids.location], ids.actor
+      );
+      expect(authorization[0]?.authorized).toBe(true);
+      const evidence = await withPolicyTransaction(
+        runtime, { actorId: ids.actor, tenantId: ids.tenant },
+        (client) => client.query<{ evidence: number; versions: number }>(
+          `SELECT
+            (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
+            (SELECT count(*)::int FROM bm.evidence_object_versions WHERE evidence_id = $1) AS versions`,
+          [ids.evidence]
+        )
+      );
+      expect(evidence.rows[0]).toEqual({ evidence: 1, versions: 1 });
+      const jobs = await queryAsTenant<{ jobs: number }>(
+        database, ids.tenant, "SELECT count(*)::int AS jobs FROM bm.durable_jobs WHERE id = $1", [ids.job]
+      );
+      expect(jobs[0]).toEqual({ jobs: 1 });
+    } finally {
+      await Promise.all([runtime.end(), database.end()]);
+    }
     await checkApplied(url);
   }));
 
@@ -567,7 +610,8 @@ describe("forward migration discipline", () => {
     expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
       ...approvedThrough016.map((name) => `unchanged ${name}`),
       "applied 017_worker_capability_authority.sql",
-      "applied 018_app_delivery_capability_confidentiality.sql"
+      "applied 018_app_delivery_capability_confidentiality.sql",
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
     ]);
     expect(await mg02UpgradeSnapshot(url, seed.tenant)).toEqual(before);
 
@@ -631,7 +675,8 @@ describe("forward migration discipline", () => {
       expect(migrated.status, migrated.stderr).toBe(0);
       expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
         ...approvedThrough017.map((name) => `unchanged ${name}`),
-        "applied 018_app_delivery_capability_confidentiality.sql"
+        "applied 018_app_delivery_capability_confidentiality.sql",
+        ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
       ]);
       expect(await r4UpgradeSnapshot(url, seed.tenant)).toEqual(before);
 
@@ -785,7 +830,8 @@ describe("forward migration discipline", () => {
     expect(migrated.status, migrated.stderr).toBe(0);
     expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
       ...mg02BaseMigrations.map((name) => `unchanged ${name}`),
-      ...mg02Migrations.map((name) => `applied ${name}`)
+      ...mg02Migrations.map((name) => `applied ${name}`),
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
     ]);
     const preserved = await queryAsTenant<{ tenants: number; locations: number; outbox: number }>(
       database,
@@ -969,7 +1015,8 @@ describe("forward migration discipline", () => {
     expect(current.stdout.trim().split(/\r?\n/u)).toEqual([
       ...[...protectedBm007Baseline, ...r2DatabaseRemediation].map((name) => `unchanged ${name}`),
       "applied 011_canonical_support_location_scope.sql",
-      ...mg02Migrations.map((name) => `applied ${name}`)
+      ...mg02Migrations.map((name) => `applied ${name}`),
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
     ]);
     const canonicalScope = await database.connect();
     try {
@@ -1113,6 +1160,13 @@ describe("R2-01 clean checkout migration integrity", () => {
   it("preserves migrations 001-017 byte-for-byte from the authorized R4 starting SHA", () => {
     for (const name of approvedThrough017) {
       const blob = spawnSync("git", ["show", `c27c00522107adf96a4f41dce00f2ad332a3c99a:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-018 byte-for-byte from the BM-008 Foundation base SHA", () => {
+    for (const name of existingMigrations) {
+      const blob = spawnSync("git", ["show", `99f0c8fb866821faca339244e337680436684932:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }

@@ -37,6 +37,6 @@ export async function GET(_request: Request, context: { params: Promise<{ eviden
     if (error instanceof EvidenceFoundationBlockedError) {
       return evidenceError("UNAVAILABLE", 503, "Scoped support evidence access requires a Foundation command.");
     }
-    return evidenceError("NOT_FOUND", 404, "Evidence was not found.");
+    return evidenceError("UNAVAILABLE", 503, "Evidence metadata is temporarily unavailable.");
   }
 }

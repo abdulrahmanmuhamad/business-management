@@ -9,6 +9,40 @@ export function evidenceIdempotencyKey(request: Request): string | null {
     !/[\u0000-\u001f\u007f]/u.test(key) ? key : null;
 }
 
+export function isEvidenceJsonRequest(request: Request): boolean {
+  const value = request.headers.get("content-type");
+  if (value === null) return false;
+  const [mediaType, ...parameters] = value.toLowerCase().split(";").map((part) => part.trim());
+  return mediaType === "application/json" &&
+    parameters.every((parameter) => parameter === "charset=utf-8");
+}
+
+export async function readBoundedEvidenceJson(request: Request, maximumBytes = 8192): Promise<unknown> {
+  if (request.body === null || !Number.isSafeInteger(maximumBytes) || maximumBytes < 1) {
+    throw new TypeError("Evidence JSON body is invalid.");
+  }
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let byteSize = 0;
+  let text = "";
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      byteSize += next.value.byteLength;
+      if (byteSize > maximumBytes) throw new TypeError("Evidence JSON body is too large.");
+      text += decoder.decode(next.value, { stream: true });
+    }
+    text += decoder.decode();
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 function ordinaryLocationAllowed(policy: AuthenticatedPolicyContext, locationId: string): boolean {
   return policy.locations.some((location) => location.locationId === locationId);
 }

@@ -1,7 +1,13 @@
 import { parseEvidenceIntake } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
 import { authenticatedContext } from "../../../../../../lib/server-context";
-import { evidenceError, evidenceIdempotencyKey, evidenceLocationActionAllowed } from "../../../evidence/_shared";
+import {
+  evidenceError,
+  evidenceIdempotencyKey,
+  evidenceLocationActionAllowed,
+  isEvidenceJsonRequest,
+  readBoundedEvidenceJson
+} from "../../../evidence/_shared";
 
 export async function POST(request: Request, context: { params: Promise<{ locationId: string }> }) {
   if (!requireSameOrigin(request)) return evidenceError("FORBIDDEN", 403, "Request origin is not authorized.");
@@ -12,11 +18,11 @@ export async function POST(request: Request, context: { params: Promise<{ locati
       !evidenceLocationActionAllowed(current.policy, locationId, "create")) {
     return evidenceError("NOT_FOUND", 404, "Location was not found.");
   }
-  if (evidenceIdempotencyKey(request) === null) {
-    return evidenceError("INVALID_REQUEST", 400, "A valid idempotency key is required.");
+  if (evidenceIdempotencyKey(request) === null || !isEvidenceJsonRequest(request)) {
+    return evidenceError("INVALID_REQUEST", 400, "A valid idempotency key and JSON content type are required.");
   }
   try {
-    parseEvidenceIntake(await request.json());
+    parseEvidenceIntake(await readBoundedEvidenceJson(request));
   } catch {
     return evidenceError("INVALID_REQUEST", 400, "Evidence intake is invalid.");
   }

@@ -5,11 +5,19 @@ import {
   contentDisposition,
   evidenceIdempotencyKey,
   evidenceLocationActionAllowed,
-  evidenceSensitivityAllowed
+  evidenceSensitivityAllowed,
+  isEvidenceJsonRequest,
+  readBoundedEvidenceJson
 } from "../../../../lib/evidence-security";
 import { policyPool } from "../../../../lib/server-context";
 
-export { contentDisposition, evidenceIdempotencyKey, evidenceLocationActionAllowed };
+export {
+  contentDisposition,
+  evidenceIdempotencyKey,
+  evidenceLocationActionAllowed,
+  isEvidenceJsonRequest,
+  readBoundedEvidenceJson
+};
 
 export interface EvidenceRecord {
   readonly id: string;

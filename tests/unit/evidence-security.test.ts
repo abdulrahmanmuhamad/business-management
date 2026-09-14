@@ -4,7 +4,9 @@ import {
   contentDisposition,
   evidenceIdempotencyKey,
   evidenceLocationActionAllowed,
-  evidenceSensitivityAllowed
+  evidenceSensitivityAllowed,
+  isEvidenceJsonRequest,
+  readBoundedEvidenceJson
 } from "../../apps/web/lib/evidence-security.js";
 
 const locationA = "10000000-0000-4000-8000-000000000001";
@@ -74,6 +76,21 @@ describe("BM-008 evidence API security", () => {
     expect(evidenceIdempotencyKey(new Request("http://localhost", { headers: { "idempotency-key": "x".repeat(128) } }))).not.toBeNull();
     expect(evidenceIdempotencyKey(new Request("http://localhost", { headers: { "idempotency-key": "x".repeat(129) } }))).toBeNull();
     expect(evidenceIdempotencyKey(new Request("http://localhost"))).toBeNull();
+  });
+
+  it("accepts only bounded UTF-8 JSON metadata", async () => {
+    const valid = new Request("http://localhost", {
+      method: "POST", headers: { "content-type": "application/json; charset=UTF-8" }, body: "{\"ok\":true}"
+    });
+    expect(isEvidenceJsonRequest(valid)).toBe(true);
+    await expect(readBoundedEvidenceJson(valid)).resolves.toEqual({ ok: true });
+    const oversized = new Request("http://localhost", {
+      method: "POST", headers: { "content-type": "application/json" }, body: `"${"x".repeat(8192)}"`
+    });
+    await expect(readBoundedEvidenceJson(oversized)).rejects.toThrow(/too large/iu);
+    expect(isEvidenceJsonRequest(new Request("http://localhost", {
+      headers: { "content-type": "text/plain" }
+    }))).toBe(false);
   });
 
   it("builds attachment-only, injection-safe content disposition", () => {

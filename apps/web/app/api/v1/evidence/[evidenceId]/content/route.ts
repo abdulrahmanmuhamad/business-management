@@ -25,7 +25,7 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
     if (error instanceof EvidenceFoundationBlockedError) {
       return evidenceError("UNAVAILABLE", 503, "Scoped support evidence access requires a Foundation command.");
     }
-    return evidenceError("NOT_FOUND", 404, "Evidence was not found.");
+    return evidenceError("UNAVAILABLE", 503, "Evidence upload authorization is temporarily unavailable.");
   }
   // Do not consume or store bytes without the missing atomic Foundation
   // lifecycle/version command. That would create an untracked private orphan.

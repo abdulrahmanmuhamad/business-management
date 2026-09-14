@@ -5,7 +5,8 @@ import {
   contentDisposition,
   evidenceError,
   loadAuthorizedEvidenceRecord,
-  privateEvidenceStorage
+  privateEvidenceStorage,
+  refreshEvidencePolicyContext
 } from "../../_shared";
 
 export const runtime = "nodejs";
@@ -42,7 +43,8 @@ export async function GET(_request: Request, context: { params: Promise<{ eviden
         try {
           // Recheck membership, location, sensitivity, lifecycle, and current
           // object head immediately before each bounded chunk is released.
-          const latest = await loadAuthorizedEvidenceRecord(current, evidenceId);
+          const latestContext = await refreshEvidencePolicyContext(current);
+          const latest = await loadAuthorizedEvidenceRecord(latestContext, evidenceId);
           if (latest === undefined || latest.status !== "clean" || latest.objectVersion !== record.objectVersion) {
             throw new Error("Evidence access was revoked during streaming.");
           }

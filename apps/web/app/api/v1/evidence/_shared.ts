@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { withEvidenceActorTransaction, type AuthenticatedPolicyContext } from "@bm/database";
+import {
+  resolvePolicyContext,
+  withEvidenceActorTransaction,
+  type AuthenticatedPolicyContext
+} from "@bm/database";
 import { createLocalPrivateObjectStorage, type PrivateObjectStorage } from "@bm/integrations";
 import {
   contentDisposition,
@@ -116,6 +120,18 @@ export async function loadAuthorizedEvidenceRecord(
   if (record === undefined || !evidenceLocationActionAllowed(current.policy, record.locationId, "view") ||
       !evidenceSensitivityAllowed(current.policy, record.locationId, record.sensitivity)) return undefined;
   return record;
+}
+
+export async function refreshEvidencePolicyContext(current: CurrentContext): Promise<CurrentContext> {
+  const tenantId = current.policy.tenantId;
+  if (tenantId === undefined) throw new Error("Evidence tenant context is no longer available.");
+  const policy = await resolvePolicyContext(policyPool(), current.session.user.id, {
+    selectedTenantId: tenantId,
+    ...(current.policy.supportGrantId === undefined ? {} : {
+      supportGrantId: current.policy.supportGrantId
+    })
+  });
+  return { session: current.session, policy };
 }
 
 export function privateEvidenceStorage(): PrivateObjectStorage {

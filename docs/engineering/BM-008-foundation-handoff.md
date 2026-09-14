@@ -1,6 +1,6 @@
 # BM-008 Foundation database/security handoff
 
-Status: implemented on `codex/m1-evidence-foundation`; pending Lead/QA review. This is only the Foundation-owned database/security prerequisite requested by BM-008. It adds no HTTP route, byte streaming, storage adapter, content sniffer, parser/OCR behavior, scheduling, operations domain, provider, or deployment.
+Status: Foundation implementation plus the BMF-QA-001/BMF-QA-002 High-severity remediation is implemented on `codex/m1-evidence-foundation`; pending independent QA/Lead review. This is only the Foundation-owned database/security prerequisite requested by BM-008. It adds no HTTP route, byte streaming, storage adapter, content sniffer, parser/OCR behavior, scheduling, operations domain, provider, or deployment.
 
 ## Requirements and scope
 
@@ -15,6 +15,8 @@ BM-009 remains a separate dependency. Employee evidence intake is still denied e
 `bm.start_evidence_intake(...)` derives tenant, actor, and optional support grant from the mediated application transaction. It checks an active identity, exact location, evidence/create/field authority, and support mode/scope when present; then atomically reserves the existing command idempotency key, creates an `awaiting_content` evidence identity, creates its declaration, writes attributed audit history, and completes the stored result. It deliberately emits no content-less `evidence.accepted.v1` event.
 
 `bm.commit_evidence_content(...)` locks the evidence and declaration, rechecks authorization, expected metadata version, next object version, declaration digest and byte size, and the canonical provider/key constraints. In one transaction it inserts one immutable object-version row, advances the head by exactly one, moves the evidence to `quarantined`, records user/support-attributed audit history, emits the fixed internal verification event and delivery, creates the async operation, and completes idempotency. The application supplies metadata for bytes it actually validated; PostgreSQL stores no bytes and does not claim object/database atomicity.
+
+Migration 022 serializes successive heads at this producer boundary. After the evidence row is locked and an identical completed idempotency replay is returned, a new content commit is rejected with the existing active-verification conflict whenever the authoritative operation for the current object head is `queued` or `running`. `queued` includes an unenqueued/pending job and a retryable job; `running` includes a leased or reclaimable attempt. `succeeded`, `needs_attention`, and `failed` are terminal and do not prevent the next monotonic object version. A rejected commit rolls back the reserved idempotency row and creates no version, head, operation, audit, or outbox row.
 
 The existing lifecycle guard remains fail-closed. Runtime table DML cannot change evidence lifecycle or versions. The only added application transitions are:
 
@@ -43,6 +45,8 @@ Audit rows now support constrained `user`, `support`, and `service` attribution.
 
 The internal contract is fixed at `internal.evidence.verify.v1`. Its closed JSON payload contains exactly `evidence_id` and `evidence_object_version`, equal to locked authoritative job columns. It cannot contain raw bytes, paths, credentials, lease capabilities, tenant authority, worker identity, or a handler selector. The frozen public event catalog is unchanged.
 
+Migration 022 validates `evidence_object_version` before any integer cast. The JSON value must be a number whose frozen text is the strict positive decimal shape `[1-9][0-9]*`, and `pg_input_is_valid(value, 'pg_catalog.int4')` must accept it. Therefore the accepted database range is exactly 1 through 2147483647. Zero, negative, fractional, string, null, array/object, noncanonical textual, and oversized digit inputs take the fixed malformed-delivery quarantine path without SQLSTATE 22003 and without creating a job/effect.
+
 The four new worker entry points are:
 
 1. `queue_enqueue_next_evidence_verify()`
@@ -52,13 +56,15 @@ The four new worker entry points are:
 
 They are fixed-search-path SECURITY DEFINER routines owned by the NOLOGIN queue executor. The authenticated worker selects no tenant, type, handler, principal, table, or resulting state. Enqueue locks the next eligible delivery and converges event replay on one job/receipt/effect. Claim commits before processing, derives all tenant/evidence/object/declaration metadata from locked rows, creates an attempt, and returns a fresh opaque UUID capability with a bounded half-open lease. The claim contains only immutable object identity and bounded verification metadata needed by the fixed handler.
 
+Claim now performs a bounded scan of at most 100 eligible rows. A verification job is stale when its locked evidence is no longer the same quarantined authoritative head/metadata version, its immutable version/declaration scope is incomplete, its operation identity/state is incompatible, or its closed payload no longer matches the authoritative job columns. Stale pending work receives one closed internal retirement attempt; stale retryable work preserves its completed attempts; stale expired-running work closes the open attempt. In every case the job becomes `quarantined`, active capability fields are cleared, and any still-active operation becomes `failed`, all with bounded `VERIFICATION_SUPERSEDED` diagnostics and a service audit. No consumer effect or accepted event is fabricated and the current evidence head/lifecycle is unchanged. The scan then continues, so stale Tenant A work cannot block later valid Tenant B work; after 100 retirements the poll returns a bounded quarantine result and the next poll continues from different rows.
+
 Success settlement re-locks the current job, attempt, lease, evidence head, immutable version, and declaration. It derives `clean`, `quarantined`, or `rejected`: missing objects and size/hash mismatches can never become clean; declared/stored/detected media mismatch remains quarantined. It atomically records the effect, attempt/job/operation outcome, evidence lifecycle, service audit, and `evidence.accepted.v1`. Failure settlement derives capped exponential retry or terminal quarantine from the stored attempt limit; the caller cannot choose the outcome. Expired/reclaimed/stale capabilities return no settlement authority.
 
 `bm_worker` retains zero table and sequence privileges. It can execute only the reviewed queue commands. `bm_app` has no delivery SELECT, raw queue mutation, consumer-effect INSERT, evidence lifecycle UPDATE, or evidence-version INSERT. Active capabilities remain visible only in the successful mediated claim result.
 
 ## Operation and reconciliation
 
-`bm.evidence_async_operations` is a small tenant/location/evidence-owned status record for the frozen operation projection. It is linked to the commit idempotency record and immutable object version, then to the derived verification job. State is limited to queued/running/succeeded/needs_attention/failed. `bm.get_evidence_operation(...)` returns the bounded projection only after current original-actor create authority or current permitted evidence view/support authority is rechecked.
+`bm.evidence_async_operations` is a small tenant/location/evidence-owned status record for the frozen operation projection. It is linked to the commit idempotency record and immutable object version, then to the derived verification job. State remains limited to queued/running/succeeded/needs_attention/failed. Successful verification is `succeeded`; reviewed content quarantine is `needs_attention`; handler/lease terminal failure is `failed` with its existing code; stale work is unambiguously `failed` with `VERIFICATION_SUPERSEDED`. `bm.get_evidence_operation(...)` returns the bounded projection only after current original-actor create authority or current permitted evidence view/support authority is rechecked.
 
 `bm.evidence_object_reconciliation_markers` is immutable, bounded metadata for an application-observed canonical private object whose DB commit may be uncertain. It records provider/key, object version, observed size/digest, optional provider object version, actual actor/support attribution, audit, and idempotency. The authorized list command derives `unlinked_private_object`, `linked`, or `identity_conflict` by comparing committed immutable version identity. It does not delete or share an object.
 
@@ -69,10 +75,11 @@ Forward order:
 1. `019_evidence_intake_authority.sql`
 2. `020_evidence_content_commands.sql`
 3. `021_evidence_verification_queue.sql`
+4. `022_evidence_verification_queue_poisoning_remediation.sql`
 
-Migration tests prove clean 001-021, unchanged replay/checksums, byte preservation of 001-018, and seeded no-reset upgrades. Existing evidence/version/job rows are preserved. A pre-019 evidence row receives no fabricated declaration; only unambiguous active owner/partner permission templates are backfilled.
+Migration tests prove clean 001-022, unchanged replay/checksums, byte preservation of 001-021 from the remediation starting SHA, and seeded no-reset upgrades. The 001-021 upgrade fixture preserves existing evidence, versions, operations, jobs, deliveries, receipts, attempts, and effects before the mediated commands safely drain poison rows. A pre-019 evidence row receives no fabricated declaration; only unambiguous active owner/partner permission templates are backfilled.
 
-No new package, environment variable, secret, provider, or public contract is required. Deployments must apply 019-021 before BM-008 uses these package commands and must coordinate worker support for the new fixed type. Rollback is a reviewed compensating forward migration after stopping new BM-008 writers/workers; never edit 001-021, delete history, move heads backward, expose private objects/capabilities, or run an older worker against unknown verification jobs.
+No new package, environment variable, secret, provider, or public contract is required. Deployments must apply 019-022 before BM-008 uses these package commands and must coordinate worker support for the fixed type. Rollback is a reviewed compensating forward migration after stopping new BM-008 writers/workers; never edit 001-022, delete history, move heads backward, expose private objects/capabilities, or run an older worker against unknown verification jobs.
 
 ## Exact BM-008 resume handoff
 

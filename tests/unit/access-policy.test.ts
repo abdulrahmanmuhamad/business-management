@@ -69,4 +69,16 @@ describe("BM-007 deny-by-default authorization", () => {
     expect(canDelegateGrant("actor", "subject", [managerGrant], { ...managerGrant, locationId: locationB })).toBe(false);
     expect(canDelegateGrant("actor", "subject", [managerGrant], { ...managerGrant, actions: ["approve"] })).toBe(false);
   });
+
+  it("allows a tenant-wide owner evidence grant to delegate an explicit location scope", () => {
+    const ownerEvidence: EffectiveGrant = {
+      locationId: null, feature: "evidence", actions: ["view", "create", "edit"],
+      fields: ["*"], canDelegate: true
+    };
+    const managerEvidence: EffectiveGrant = {
+      locationId: locationA, feature: "evidence", actions: ["view", "create"],
+      fields: ["evidence"], canDelegate: false
+    };
+    expect(canDelegateGrant("owner", "manager", [ownerEvidence], managerEvidence)).toBe(true);
+  });
 });

@@ -223,14 +223,23 @@ async function supersedeEvidenceHeadForTest(
   }
 }
 
-async function insertRawVerificationDelivery(
+interface AuthoritativeVerificationFixture {
+  readonly evidenceId: string;
+  readonly operationId: string;
+  readonly aggregateVersion: number;
+}
+
+async function insertVerificationDelivery(
   selected: Fixture,
+  authority: AuthoritativeVerificationFixture,
   versionJson: string,
-  extraPayload = ""
+  extraPayload = "",
+  eventType = "internal.evidence.verify.v2",
+  schemaVersion = 2,
+  aggregateVersion = authority.aggregateVersion
 ): Promise<string> {
   const eventId = randomUUID();
-  const aggregateId = randomUUID();
-  const payload = `{"evidence_id":"${aggregateId}","evidence_object_version":${versionJson}${extraPayload}}`;
+  const payload = `{"evidence_id":"${authority.evidenceId}","evidence_object_version":${versionJson}${extraPayload}}`;
   const client = await inspectorPool.connect();
   try {
     await client.query("BEGIN");
@@ -239,8 +248,9 @@ async function insertRawVerificationDelivery(
       `INSERT INTO bm.outbox_events
         (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
          event_type,schema_version,payload)
-       VALUES ($1,$2,$3,'evidence',$4,1,'internal.evidence.verify.v1',1,$5::jsonb)`,
-      [selected.tenantId, eventId, selected.locationId, aggregateId, payload]
+       VALUES ($1,$2,$3,'evidence',$4,$5,$6,$7,$8::jsonb)`,
+      [selected.tenantId, eventId, selected.locationId, authority.evidenceId,
+        aggregateVersion, eventType, schemaVersion, payload]
     );
     await client.query(
       `INSERT INTO bm.outbox_deliveries (tenant_id,event_id,consumer)
@@ -257,12 +267,12 @@ async function insertRawVerificationDelivery(
   }
 }
 
-async function insertCanonicalVerificationDelivery(
+async function insertAuthoritativeVerificationFixture(
   selected: Fixture,
-  objectVersion: number
-): Promise<{ readonly evidenceId: string; readonly eventId: string }> {
+  objectVersion: number,
+  aggregateVersion = 1
+): Promise<AuthoritativeVerificationFixture> {
   const evidenceId = randomUUID();
-  const eventId = randomUUID();
   const operationId = randomUUID();
   const commandKey = randomUUID();
   const client = await inspectorPool.connect();
@@ -272,9 +282,10 @@ async function insertCanonicalVerificationDelivery(
     await client.query(
       `INSERT INTO bm.evidence_objects
         (tenant_id,id,location_id,purpose,source_kind,sensitivity,status,
-         current_object_version,created_by_actor_id)
-       VALUES ($1,$2,$3,'pnc_report','manual_upload','operational','quarantined',$4,$5)`,
-      [selected.tenantId, evidenceId, selected.locationId, objectVersion, selected.ownerId]
+          current_object_version,created_by_actor_id,version)
+       VALUES ($1,$2,$3,'pnc_report','manual_upload','operational','quarantined',$4,$5,$6)`,
+      [selected.tenantId, evidenceId, selected.locationId, objectVersion, selected.ownerId,
+        aggregateVersion]
     );
     await client.query(
       `INSERT INTO bm.evidence_object_versions
@@ -301,31 +312,31 @@ async function insertCanonicalVerificationDelivery(
       `INSERT INTO bm.evidence_async_operations
         (tenant_id,id,location_id,evidence_id,evidence_object_version,evidence_metadata_version,
          requested_by_actor_id,command_operation,command_idempotency_key)
-       VALUES ($1,$2,$3,$4,$5,1,$6,'evidence.commit_content',$7)`,
+        VALUES ($1,$2,$3,$4,$5,$6,$7,'evidence.commit_content',$8)`,
       [selected.tenantId, operationId, selected.locationId, evidenceId, objectVersion,
-        selected.ownerId, commandKey]
-    );
-    await client.query(
-      `INSERT INTO bm.outbox_events
-        (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
-         event_type,schema_version,payload)
-       VALUES ($1,$2,$3,'evidence',$4::uuid,1,'internal.evidence.verify.v1',1,
-         jsonb_build_object('evidence_id',$4::uuid::text,'evidence_object_version',$5::integer))`,
-      [selected.tenantId, eventId, selected.locationId, evidenceId, objectVersion]
-    );
-    await client.query(
-      `INSERT INTO bm.outbox_deliveries (tenant_id,event_id,consumer)
-       VALUES ($1,$2,'evidence-verify-job-enqueuer')`,
-      [selected.tenantId, eventId]
+        aggregateVersion, selected.ownerId, commandKey]
     );
     await client.query("COMMIT");
-    return { evidenceId, eventId };
+    return { evidenceId, operationId, aggregateVersion };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
   } finally {
     client.release();
   }
+}
+
+async function insertCanonicalVerificationDelivery(
+  selected: Fixture,
+  objectVersion: number
+): Promise<AuthoritativeVerificationFixture & { readonly eventId: string }> {
+  const authority = await insertAuthoritativeVerificationFixture(selected, objectVersion);
+  const eventId = await insertVerificationDelivery(
+    selected,
+    authority,
+    JSON.stringify(objectVersion.toString())
+  );
+  return { ...authority, eventId };
 }
 
 async function createSupportGrant(
@@ -506,7 +517,9 @@ describe("BM-008 Foundation intake, immutable content, and replay", () => {
         (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1 AND record_id=$2
           AND action='evidence.content_committed') AS audits,
         (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2
-          AND event_type='internal.evidence.verify.v1') AS outbox,
+          AND event_type='internal.evidence.verify.v2' AND schema_version=2
+          AND jsonb_typeof(payload->'evidence_object_version')='string'
+          AND payload->>'evidence_object_version'='1') AS outbox,
         (SELECT count(*)::int FROM bm.evidence_async_operations WHERE tenant_id=$1 AND evidence_id=$2) AS operations,
         (SELECT current_object_version FROM bm.evidence_objects WHERE tenant_id=$1 AND id=$2) AS head`,
       [tenantA.tenantId, intake.id]
@@ -533,7 +546,7 @@ describe("BM-008 Foundation intake, immutable content, and replay", () => {
         (SELECT count(*)::int FROM bm.evidence_object_versions WHERE tenant_id=$1 AND evidence_id=$2) AS versions,
         (SELECT count(*)::int FROM bm.evidence_async_operations WHERE tenant_id=$1 AND evidence_id=$2) AS operations,
         (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2
-          AND event_type='internal.evidence.verify.v1') AS events,
+          AND event_type='internal.evidence.verify.v2') AS events,
         (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1 AND record_id=$2
           AND action='evidence.content_committed') AS audits,
         (SELECT count(*)::int FROM bm.idempotency_records WHERE tenant_id=$1 AND actor_id=$3
@@ -1001,35 +1014,107 @@ describe("BM-008 Foundation real verification queue", () => {
     });
   });
 
-  it.each([1, 42, 2_147_483_647])(
+  it.each([1, 42, 1_000, 2_147_483_647])(
     "accepts canonical int4 evidence object version %s",
     async (objectVersion) => {
       const bundle = await insertCanonicalVerificationDelivery(tenantA, objectVersion);
       await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
         status: "enqueued", eventId: bundle.eventId
       });
+      const stored = await inspectorPool.query(
+        `SELECT event.event_type,event.schema_version,event.payload,
+                job.job_type,job.handler_version,job.payload AS job_payload
+           FROM bm.outbox_events event
+           JOIN bm.durable_jobs job
+             ON job.tenant_id=event.tenant_id AND job.source_outbox_event_id=event.id
+          WHERE event.tenant_id=$1 AND event.id=$2`,
+        [tenantA.tenantId, bundle.eventId]
+      );
+      expect(stored.rows[0]).toEqual({
+        event_type: "internal.evidence.verify.v2",
+        schema_version: 2,
+        payload: { evidence_id: bundle.evidenceId, evidence_object_version: objectVersion.toString() },
+        job_type: "internal.evidence.verify.v1",
+        handler_version: 1,
+        job_payload: { evidence_id: bundle.evidenceId, evidence_object_version: objectVersion }
+      });
     }
   );
 
-  it("quarantines the complete invalid integer matrix without an overflow exception or job", async () => {
+  it("rejects the exact valid-authority exponent attack, then processes canonical 1000", async () => {
+    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000, 2);
+    const attackEventId = await insertVerificationDelivery(
+      tenantA, authority, JSON.stringify("1e3"), "",
+      "internal.evidence.verify.v2", 2, 1
+    );
+    await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
+      status: "quarantined", eventId: attackEventId
+    });
+    const attacked = await inspectorPool.query(
+      `SELECT delivery.status,delivery.attempt_count,
+              (SELECT count(*)::int FROM bm.durable_jobs job
+                WHERE job.tenant_id=delivery.tenant_id
+                  AND job.source_outbox_event_id=delivery.event_id) AS jobs,
+              (SELECT count(*)::int FROM bm.consumer_effects effect
+                WHERE effect.tenant_id=delivery.tenant_id
+                  AND effect.event_id=delivery.event_id) AS effects,
+              evidence.status AS evidence_status,operation.state AS operation_state
+         FROM bm.outbox_deliveries delivery
+         JOIN bm.outbox_events event
+           ON event.tenant_id=delivery.tenant_id AND event.id=delivery.event_id
+         JOIN bm.evidence_objects evidence
+           ON evidence.tenant_id=event.tenant_id AND evidence.id=event.aggregate_id
+         JOIN bm.evidence_async_operations operation
+           ON operation.tenant_id=evidence.tenant_id AND operation.evidence_id=evidence.id
+        WHERE delivery.tenant_id=$1 AND delivery.event_id=$2`,
+      [tenantA.tenantId, attackEventId]
+    );
+    expect(attacked.rows[0]).toEqual({
+      status: "quarantined", attempt_count: 1, jobs: 0, effects: 0,
+      evidence_status: "quarantined", operation_state: "queued"
+    });
+
+    const validEventId = await insertVerificationDelivery(
+      tenantA, authority, JSON.stringify("1000")
+    );
+    const validJobId = await enqueueExpected(validEventId);
+    const claim = await claimExpected(validJobId);
+    await expect(settleEvidenceVerificationSuccess(workerPool, claim, {
+      objectState: "present", checksumSha256: checksum, byteSize: 5,
+      detectedMediaType: "application/pdf"
+    })).resolves.toMatchObject({ status: "clean", evidence_id: authority.evidenceId });
+  });
+
+  it("rejects raw numeric 1e3 for v2 even though JSONB normalizes it to numeric 1000", async () => {
+    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000);
+    const eventId = await insertVerificationDelivery(tenantA, authority, "1e3");
+    const stored = await inspectorPool.query(
+      `SELECT payload->'evidence_object_version' AS version,
+              jsonb_typeof(payload->'evidence_object_version') AS version_type
+         FROM bm.outbox_events WHERE tenant_id=$1 AND id=$2`,
+      [tenantA.tenantId, eventId]
+    );
+    expect(stored.rows[0]).toEqual({ version: 1000, version_type: "number" });
+    await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
+      status: "quarantined", eventId
+    });
+    expect((await inspectorPool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM bm.durable_jobs
+        WHERE tenant_id=$1 AND source_outbox_event_id=$2`,
+      [tenantA.tenantId, eventId]
+    )).rows[0]?.count).toBe(0);
+  });
+
+  it("quarantines the complete noncanonical string matrix without 22003 or a job", async () => {
     const invalid = [
-      "2147483648",
-      "9".repeat(5_000),
-      "0",
-      "-1",
-      "1.0",
-      "1.5",
-      "1e3",
-      JSON.stringify("+1"),
-      JSON.stringify("01"),
-      JSON.stringify(""),
-      JSON.stringify(" 1 "),
-      "null",
-      "[1]",
-      "{\"value\":1}"
+      "0", "-1", "+1", "01", "0001", "1.0", "1.5", "1e3", "1E3",
+      " 1", "1 ", "", "2147483648", "9".repeat(5_000)
     ];
-    for (const versionJson of invalid) {
-      const eventId = await insertRawVerificationDelivery(tenantA, versionJson);
+    for (const value of invalid) {
+      const authority = await insertAuthoritativeVerificationFixture(
+        tenantA, value === "1e3" || value === "1E3" ? 1_000 : 1
+      );
+      const eventId = await insertVerificationDelivery(tenantA, authority, JSON.stringify(value));
       const result = await processOneEvidenceVerificationJobEnqueue(workerPool);
       expect(result).toMatchObject({ status: "quarantined", eventId });
       expect((await inspectorPool.query<{ count: number }>(
@@ -1040,10 +1125,23 @@ describe("BM-008 Foundation real verification queue", () => {
     }
   });
 
+  it("quarantines every v2 JSON type mismatch, including normalized numeric 1000", async () => {
+    const mismatches = ["1e3", "1000", "0", "-1", "1.5", "null", "true", "[1]", "{\"value\":1}"];
+    for (const versionJson of mismatches) {
+      const authority = await insertAuthoritativeVerificationFixture(
+        tenantA, versionJson === "1e3" || versionJson === "1000" ? 1_000 : 1
+      );
+      const eventId = await insertVerificationDelivery(tenantA, authority, versionJson);
+      await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
+        status: "quarantined", eventId
+      });
+    }
+  });
+
   it("keeps the verification event payload closed to every forbidden authority and byte field", async () => {
-    const eventId = await insertRawVerificationDelivery(
-      tenantA,
-      "1",
+    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1);
+    const eventId = await insertVerificationDelivery(
+      tenantA, authority, JSON.stringify("1"),
       `,"tenant_id":"${tenantA.tenantId}","actor_id":"${tenantA.ownerId}",` +
       `"location":"private/path","handler":"arbitrary","worker_service":"root",` +
       `"lease_capability":"secret","filesystem_path":"C:/secret","provider_credential":"secret",` +
@@ -1058,16 +1156,18 @@ describe("BM-008 Foundation real verification queue", () => {
     { label: "same-tenant", validTenant: () => tenantA },
     { label: "cross-tenant", validTenant: () => tenantB }
   ])("drains an earliest malformed delivery before $label valid work", async ({ validTenant }) => {
-    const malformedEventId = await insertRawVerificationDelivery(tenantA, "9".repeat(5_000));
+    const malformedAuthority = await insertAuthoritativeVerificationFixture(tenantA, 1_000);
+    const malformedEventId = await insertVerificationDelivery(
+      tenantA, malformedAuthority, JSON.stringify("1e3")
+    );
     await delay(5);
     const selected = validTenant();
-    const intake = await start(selected);
-    const committed = await commit(selected, intake.id);
+    const valid = await insertCanonicalVerificationDelivery(selected, 1_000);
     await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
       status: "quarantined", eventId: malformedEventId
     });
     await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
-      status: "enqueued", eventId: committed.outbox_event_id
+      status: "enqueued", eventId: valid.eventId
     });
     const malformed = await inspectorPool.query(
       `SELECT delivery.status,delivery.attempt_count,
@@ -1080,6 +1180,82 @@ describe("BM-008 Foundation real verification queue", () => {
       [tenantA.tenantId, malformedEventId]
     );
     expect(malformed.rows[0]).toEqual({ status: "quarantined", attempt_count: 1, jobs: 0 });
+  });
+
+  it("concurrently terminalizes malformed v2 and enqueues valid v2 exactly once", async () => {
+    const malformedAuthority = await insertAuthoritativeVerificationFixture(tenantA, 1_000);
+    const malformedEventId = await insertVerificationDelivery(
+      tenantA, malformedAuthority, JSON.stringify("1e3")
+    );
+    await delay(5);
+    const valid = await insertCanonicalVerificationDelivery(tenantB, 1_000);
+    const results = await Promise.all([
+      processOneEvidenceVerificationJobEnqueue(workerPool),
+      processOneEvidenceVerificationJobEnqueue(workerPool)
+    ]);
+    expect(results).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: "quarantined", eventId: malformedEventId }),
+      expect.objectContaining({ status: "enqueued", eventId: valid.eventId })
+    ]));
+    const counts = await inspectorPool.query(
+      `SELECT
+        (SELECT count(*)::int FROM bm.durable_jobs WHERE source_outbox_event_id=$1) AS malformed_jobs,
+        (SELECT count(*)::int FROM bm.durable_jobs WHERE source_outbox_event_id=$2) AS valid_jobs,
+        (SELECT count(*)::int FROM bm.job_enqueue_receipts WHERE outbox_event_id=$2) AS receipts,
+        (SELECT count(*)::int FROM bm.consumer_effects
+          WHERE event_id=$2 AND consumer='evidence-verify-job-enqueuer') AS effects`,
+      [malformedEventId, valid.eventId]
+    );
+    expect(counts.rows[0]).toEqual({ malformed_jobs: 0, valid_jobs: 1, receipts: 1, effects: 1 });
+  });
+
+  it("denies direct bm_app v1/v2 forgery while preserving trusted v2 and unrelated outbox INSERT", async () => {
+    for (const [eventType, schemaVersion, version] of [
+      ["internal.evidence.verify.v1", 1, 1],
+      ["internal.evidence.verify.v2", 2, "1"]
+    ] as const) {
+      const aggregateId = randomUUID();
+      const payload = JSON.stringify({
+        evidence_id: aggregateId,
+        evidence_object_version: version
+      });
+      await expect(withPolicyTransaction(
+        pool,
+        { actorId: tenantA.ownerId, tenantId: tenantA.tenantId },
+        (client) => client.query(
+          `INSERT INTO bm.outbox_events
+            (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
+             event_type,schema_version,payload)
+           VALUES ($1,$2,$3,'evidence',$4,1,$5,$6,$7::jsonb)`,
+          [tenantA.tenantId, randomUUID(), tenantA.locationId, aggregateId,
+            eventType, schemaVersion, payload]
+        )
+      )).rejects.toThrow(/cannot create Foundation evidence verification events/u);
+    }
+
+    await expect(withPolicyTransaction(
+      pool,
+      { actorId: tenantA.ownerId, tenantId: tenantA.tenantId },
+      (client) => client.query(
+        `INSERT INTO bm.outbox_events
+          (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
+           event_type,schema_version,payload)
+         VALUES ($1,$2,$3,'foundation_counter',$4,1,'internal.foundation.probe.v1',1,'{}')`,
+        [tenantA.tenantId, randomUUID(), tenantA.locationId, randomUUID()]
+      )
+    )).resolves.toMatchObject({ rowCount: 1 });
+
+    const intake = await start(tenantA);
+    const committed = await commit(tenantA, intake.id);
+    const trusted = await inspectorPool.query(
+      `SELECT event_type,schema_version,payload FROM bm.outbox_events
+        WHERE tenant_id=$1 AND id=$2`,
+      [tenantA.tenantId, committed.outbox_event_id]
+    );
+    expect(trusted.rows[0]).toEqual({
+      event_type: "internal.evidence.verify.v2", schema_version: 2,
+      payload: { evidence_id: intake.id, evidence_object_version: "1" }
+    });
   });
 
   it("uses only closed fixed commands and preserves app/worker raw privilege denial", async () => {
@@ -1169,6 +1345,25 @@ describe("BM-008 Foundation real verification queue", () => {
         public_execute: false, app_execute: false, worker_execute: true
       }
     ]);
+
+    const reservedEventGuard = await inspectorPool.query(
+      `SELECT procedure.prosecdef,procedure.proconfig,owner.rolname AS owner,
+              has_function_privilege('public',procedure.oid,'EXECUTE') AS public_execute,
+              has_function_privilege('bm_app',procedure.oid,'EXECUTE') AS app_execute,
+              has_function_privilege('bm_worker',procedure.oid,'EXECUTE') AS worker_execute,
+              trigger.tgenabled,trigger.tgtype
+         FROM pg_proc procedure
+         JOIN pg_namespace namespace ON namespace.oid=procedure.pronamespace
+         JOIN pg_roles owner ON owner.oid=procedure.proowner
+         JOIN pg_trigger trigger ON trigger.tgfoid=procedure.oid AND NOT trigger.tgisinternal
+        WHERE namespace.nspname='bm'
+          AND procedure.proname='guard_reserved_evidence_verify_event_insert'`
+    );
+    expect(reservedEventGuard.rows).toEqual([{
+      prosecdef: false, proconfig: ["search_path=pg_catalog"], owner: "bm_queue_executor",
+      public_execute: false, app_execute: false, worker_execute: false,
+      tgenabled: "O", tgtype: 7
+    }]);
   });
 });
 

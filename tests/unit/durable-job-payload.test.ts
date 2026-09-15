@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseEvidenceVerifyJobPayload } from "../../packages/database/src/evidence-verification.js";
+import {
+  evidenceVerifyEventType,
+  evidenceVerifyJobType,
+  parseEvidenceVerifyJobPayload
+} from "../../packages/database/src/evidence-verification.js";
 import { parseEvidenceNoopJobPayload } from "../../packages/database/src/jobs.js";
 
 const evidenceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
@@ -41,6 +45,13 @@ describe("MG-02 closed durable-job payload", () => {
 });
 
 describe("BM-008 Foundation closed verification payload", () => {
+  it("maps canonical v2 ingress to the existing trusted v1 durable job", () => {
+    expect({ event: evidenceVerifyEventType, job: evidenceVerifyJobType }).toEqual({
+      event: "internal.evidence.verify.v2",
+      job: "internal.evidence.verify.v1"
+    });
+  });
+
   it("accepts only the fixed evidence identity and version", () => {
     expect(parseEvidenceVerifyJobPayload(valid, evidenceId, 1)).toEqual(valid);
   });

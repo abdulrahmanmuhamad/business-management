@@ -29,7 +29,13 @@ function policy(
       }
     }),
     locations: role === undefined ? [] : [{ locationId: locationA, name: "Synthetic A", role }],
-    grants: [],
+    grants: role === "primary_owner" || role === "partner" ? [{
+      locationId: null,
+      feature: "evidence",
+      actions: ["view", "create"],
+      fields: ["evidence"],
+      canDelegate: true
+    }] : [],
     extensionPoints: {
       scheduleWindow: "not_evaluated",
       temporaryAssignment: "not_evaluated",
@@ -47,6 +53,19 @@ describe("BM-008 evidence API security", () => {
     expect(evidenceLocationActionAllowed(policy("manager"), locationA, "view")).toBe(false);
     expect(evidenceLocationActionAllowed(policy("employee"), locationA, "create")).toBe(false);
     expect(evidenceLocationActionAllowed(policy(undefined, { platformAdministrator: true }), locationA, "view")).toBe(false);
+  });
+
+  it("accepts a manager only with an exact active evidence grant", () => {
+    const manager = policy("manager", { grants: [{
+      locationId: locationA,
+      feature: "evidence",
+      actions: ["view", "create"],
+      fields: ["evidence"],
+      canDelegate: false
+    }] });
+    expect(evidenceLocationActionAllowed(manager, locationA, "view")).toBe(true);
+    expect(evidenceLocationActionAllowed(manager, locationA, "create")).toBe(true);
+    expect(evidenceLocationActionAllowed(manager, "20000000-0000-4000-8000-000000000001", "view")).toBe(false);
   });
 
   it("requires exact support location, feature, action, field, and mode scope", () => {

@@ -1,7 +1,6 @@
 import { uuidString } from "../../../../../../lib/api-security";
 import { authenticatedContext } from "../../../../../../lib/server-context";
 import {
-  EvidenceFoundationBlockedError,
   contentDisposition,
   evidenceError,
   loadAuthorizedEvidenceRecord,
@@ -70,10 +69,7 @@ export async function GET(_request: Request, context: { params: Promise<{ eviden
         "x-content-type-options": "nosniff"
       }
     });
-  } catch (error) {
-    if (error instanceof EvidenceFoundationBlockedError) {
-      return evidenceError("UNAVAILABLE", 503, "Scoped support evidence access requires a Foundation command.");
-    }
+  } catch {
     return evidenceError("UNAVAILABLE", 503, "Private evidence could not be opened.");
   }
 }

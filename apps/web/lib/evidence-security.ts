@@ -1,4 +1,5 @@
 import type { AuthenticatedPolicyContext } from "@bm/database";
+import { authorize } from "@bm/domain";
 
 export type EvidenceAction = "view" | "create";
 export type EvidenceSensitivity = "operational" | "payroll" | "mixed" | "unknown";
@@ -43,27 +44,22 @@ export async function readBoundedEvidenceJson(request: Request, maximumBytes = 8
   }
 }
 
-function ordinaryLocationAllowed(policy: AuthenticatedPolicyContext, locationId: string): boolean {
-  return policy.locations.some((location) => location.locationId === locationId);
-}
-
 export function evidenceLocationActionAllowed(
   policy: AuthenticatedPolicyContext,
   locationId: string,
   action: EvidenceAction
 ): boolean {
   if (policy.support !== undefined) {
-    return policy.support.locations.includes(locationId) && policy.support.features.includes("evidence") &&
-      policy.support.actions.includes(action) &&
-      (policy.support.fields.includes("*") || policy.support.fields.includes("evidence")) &&
-      !(policy.support.mode === "READ_ONLY" && action === "create");
+    return authorize({ grants: [], support: policy.support }, {
+      locationId, feature: "evidence", action, fields: ["evidence"], mutation: action === "create"
+    }).allowed;
   }
-  if (!ordinaryLocationAllowed(policy, locationId)) return false;
-  if (policy.membership?.role === "primary_owner" || policy.membership?.role === "partner") return true;
-  // Manager evidence grants are not representable by the BM-007 feature enum,
-  // and employee live/responsible context belongs to BM-009. Both deny until
-  // those authoritative inputs exist; integration_settings is not a surrogate.
-  return false;
+  // BM-009 has not supplied schedule/responsibility authority, so even an
+  // accidentally delegated evidence grant cannot activate an employee path.
+  if (policy.membership?.role === "employee") return false;
+  return authorize({ grants: policy.grants }, {
+    locationId, feature: "evidence", action, fields: ["evidence"], mutation: action === "create"
+  }).allowed;
 }
 
 export function evidenceSensitivityAllowed(

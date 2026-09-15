@@ -1,7 +1,6 @@
 import { uuidString } from "../../../../../lib/api-security";
 import { authenticatedContext } from "../../../../../lib/server-context";
 import {
-  EvidenceFoundationBlockedError,
   evidenceError,
   loadAuthorizedEvidenceRecord
 } from "../_shared";
@@ -33,10 +32,7 @@ export async function GET(_request: Request, context: { params: Promise<{ eviden
       sensitivity: record.sensitivity,
       source_kind: record.sourceKind
     }, { headers: { "cache-control": "no-store, private", pragma: "no-cache" } });
-  } catch (error) {
-    if (error instanceof EvidenceFoundationBlockedError) {
-      return evidenceError("UNAVAILABLE", 503, "Scoped support evidence access requires a Foundation command.");
-    }
+  } catch {
     return evidenceError("UNAVAILABLE", 503, "Evidence metadata is temporarily unavailable.");
   }
 }

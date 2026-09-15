@@ -1,7 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  databaseErrorCode,
+  getAuthorizedEvidenceRecord,
   resolvePolicyContext,
-  withEvidenceActorTransaction,
+  type AuthorizedEvidenceRecord,
   type AuthenticatedPolicyContext
 } from "@bm/database";
 import { createLocalPrivateObjectStorage, type PrivateObjectStorage } from "@bm/integrations";
@@ -23,24 +25,7 @@ export {
   readBoundedEvidenceJson
 };
 
-export interface EvidenceRecord {
-  readonly id: string;
-  readonly version: number;
-  readonly locationId: string;
-  readonly createdBy: string;
-  readonly createdAt: Date;
-  readonly status: "awaiting_content" | "quarantined" | "clean" | "rejected";
-  readonly sensitivity: "operational" | "payroll" | "mixed" | "unknown";
-  readonly sourceKind: "manual_upload" | "authorized_connector";
-  readonly objectVersion: number | null;
-  readonly filename: string | null;
-  readonly mediaType: string | null;
-  readonly byteSize: string | null;
-  readonly sha256: string | null;
-  readonly storageProvider: string | null;
-  readonly storageKey: string | null;
-  readonly providerObjectVersion: string | null;
-}
+export type EvidenceRecord = AuthorizedEvidenceRecord;
 
 type CurrentContext = {
   readonly session: { readonly user: { readonly id: string } };
@@ -52,17 +37,11 @@ const globalEvidenceStorage = globalThis as typeof globalThis & {
   bmEvidenceStorageRoot?: string;
 };
 
-export class EvidenceFoundationBlockedError extends Error {
-  public constructor() {
-    super("Foundation evidence command is not available.");
-    this.name = "EvidenceFoundationBlockedError";
-  }
-}
-
 export function evidenceError(
   code: "INVALID_REQUEST" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" |
-    "STATE_CONFLICT" | "UNAVAILABLE",
-  status: 400 | 401 | 403 | 404 | 409 | 503,
+    "VERSION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "STATE_CONFLICT" |
+    "INVALID_FIELDS" | "DISABLED_MODULE" | "RATE_LIMITED" | "UNAVAILABLE",
+  status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 503,
   message: string
 ): Response {
   return Response.json({ code, request_id: randomUUID(), message }, {
@@ -71,53 +50,41 @@ export function evidenceError(
   });
 }
 
+export function evidenceDatabaseError(error: unknown, fallbackMessage: string): Response {
+  switch (databaseErrorCode(error)) {
+    case "P0002":
+    case "42501":
+      return evidenceError("NOT_FOUND", 404, "The requested evidence scope was not found.");
+    case "23505":
+      return evidenceError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.");
+    case "40001":
+      return evidenceError("VERSION_CONFLICT", 409, "Evidence changed concurrently.");
+    case "55000":
+      return evidenceError("STATE_CONFLICT", 409, "Evidence is not in the required state.");
+    case "22023":
+      return evidenceError("INVALID_FIELDS", 422, "Evidence content is invalid.");
+    default:
+      return evidenceError("UNAVAILABLE", 503, fallbackMessage);
+  }
+}
+
+export function evidenceReconciliationKey(idempotencyKey: string, objectVersion: number): string {
+  return `reconcile:${objectVersion}:${createHash("sha256").update(idempotencyKey).digest("hex")}`;
+}
+
 export async function loadAuthorizedEvidenceRecord(
   current: CurrentContext,
   evidenceId: string
 ): Promise<EvidenceRecord | undefined> {
   const tenantId = current.policy.tenantId;
   if (tenantId === undefined) return undefined;
-  // MG-02 migration 015 deliberately denies all support contexts at RLS. Do not
-  // bypass that Foundation-owned policy with privileged or raw-owner access.
-  if (current.policy.supportGrantId !== undefined) throw new EvidenceFoundationBlockedError();
-  const record = await withEvidenceActorTransaction(
-    policyPool(), current.session.user.id, tenantId, async (client) => {
-      const result = await client.query<{
-        id: string; version: number; location_id: string | null; created_by_actor_id: string;
-        created_at: Date; status: EvidenceRecord["status"]; sensitivity: EvidenceRecord["sensitivity"];
-        source_kind: EvidenceRecord["sourceKind"]; object_version: number | null;
-        original_filename: string | null; media_type: string | null; byte_size: string | null;
-        checksum_sha256: string | null; storage_provider: string | null; storage_key: string | null;
-        provider_object_version: string | null;
-      }>(
-        `SELECT evidence.id, evidence.version, evidence.location_id,
-                evidence.created_by_actor_id, evidence.created_at, evidence.status,
-                evidence.sensitivity, evidence.source_kind,
-                object.object_version, object.original_filename, object.media_type,
-                object.byte_size::text, object.checksum_sha256, object.storage_provider,
-                object.storage_key, object.provider_object_version
-           FROM bm.evidence_objects AS evidence
-           LEFT JOIN bm.evidence_object_versions AS object
-             ON object.tenant_id = evidence.tenant_id
-            AND object.evidence_id = evidence.id
-            AND object.object_version = evidence.current_object_version
-          WHERE evidence.id = $1`,
-        [evidenceId]
-      );
-      const row = result.rows[0];
-      if (row === undefined || row.location_id === null) return undefined;
-      return {
-        id: row.id, version: row.version, locationId: row.location_id,
-        createdBy: row.created_by_actor_id, createdAt: row.created_at,
-        status: row.status, sensitivity: row.sensitivity, sourceKind: row.source_kind,
-        objectVersion: row.object_version, filename: row.original_filename,
-        mediaType: row.media_type, byteSize: row.byte_size, sha256: row.checksum_sha256,
-        storageProvider: row.storage_provider, storageKey: row.storage_key,
-        providerObjectVersion: row.provider_object_version
-      };
-    }
-  );
-  if (record === undefined || !evidenceLocationActionAllowed(current.policy, record.locationId, "view") ||
+  const record = await getAuthorizedEvidenceRecord(policyPool(), {
+    tenantId, actorId: current.session.user.id, evidenceId,
+    ...(current.policy.supportGrantId === undefined ? {} : {
+      supportGrantId: current.policy.supportGrantId
+    })
+  });
+  if (record === null || !evidenceLocationActionAllowed(current.policy, record.locationId, "view") ||
       !evidenceSensitivityAllowed(current.policy, record.locationId, record.sensitivity)) return undefined;
   return record;
 }

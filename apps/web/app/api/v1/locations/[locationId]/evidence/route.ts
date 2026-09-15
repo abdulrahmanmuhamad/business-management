@@ -1,8 +1,10 @@
+import { startEvidenceIntake } from "@bm/database";
 import { parseEvidenceIntake } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
-import { authenticatedContext } from "../../../../../../lib/server-context";
+import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
 import {
   evidenceError,
+  evidenceDatabaseError,
   evidenceIdempotencyKey,
   evidenceLocationActionAllowed,
   isEvidenceJsonRequest,
@@ -18,15 +20,31 @@ export async function POST(request: Request, context: { params: Promise<{ locati
       !evidenceLocationActionAllowed(current.policy, locationId, "create")) {
     return evidenceError("NOT_FOUND", 404, "Location was not found.");
   }
-  if (evidenceIdempotencyKey(request) === null || !isEvidenceJsonRequest(request)) {
+  const idempotencyKey = evidenceIdempotencyKey(request);
+  if (idempotencyKey === null || !isEvidenceJsonRequest(request)) {
     return evidenceError("INVALID_REQUEST", 400, "A valid idempotency key and JSON content type are required.");
   }
+  let intake;
   try {
-    parseEvidenceIntake(await readBoundedEvidenceJson(request));
+    intake = parseEvidenceIntake(await readBoundedEvidenceJson(request));
   } catch {
     return evidenceError("INVALID_REQUEST", 400, "Evidence intake is invalid.");
   }
-  // The frozen declaration cannot be durably retained by schema 001-018, and
-  // creating a partial row would make the later upload unverifiable.
-  return evidenceError("UNAVAILABLE", 503, "Evidence intake is unavailable until the Foundation intake command is merged.");
+  try {
+    const result = await startEvidenceIntake(policyPool(), {
+      tenantId: current.policy.tenantId, actorId: current.session.user.id, locationId,
+      originalFilename: intake.filename, declaredMediaType: intake.mediaType,
+      declaredByteSize: intake.byteSize, declaredChecksumSha256: intake.sha256,
+      purpose: intake.purpose, idempotencyKey,
+      ...(current.policy.supportGrantId === undefined ? {} : {
+        supportGrantId: current.policy.supportGrantId
+      })
+    });
+    return Response.json(result, {
+      status: 200,
+      headers: { "cache-control": "no-store, private", pragma: "no-cache" }
+    });
+  } catch (error) {
+    return evidenceDatabaseError(error, "Evidence intake is temporarily unavailable.");
+  }
 }

@@ -1,42 +1,122 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  addTenantMembership,
+  approveSupportGrant,
+  assignLocation,
+  claimNextEvidenceVerificationJob,
+  commitEvidenceContent,
   createDatabasePool,
   createTenantFoundation,
+  delegatePermission,
+  findEvidenceDuplicateCandidates,
+  getAuthorizedEvidenceRecord,
+  getEvidenceContentReplay,
+  getEvidenceOperation,
+  listEvidenceReconciliationMarkers,
+  processOneEvidenceVerificationJobEnqueue,
   provisionIdentity,
   provisionTenantPrimaryOwner,
-  withEvidenceActorTransaction,
-  type TenantClient
+  recordEvidenceReconciliationMarker,
+  requestSupportGrant,
+  revokeSupportGrant,
+  settleEvidenceVerificationFailure,
+  startEvidenceIntake,
+  type EvidenceCommitResult,
+  type EvidenceIntakeResult,
+  type EvidenceVerificationClaim
 } from "@bm/database";
 import {
   buildPrivateEvidenceObjectKey,
   createLocalPrivateObjectStorage,
+  digestPrivateObject,
+  EvidenceContentInspector,
+  PrivateObjectConflictError,
   sha256Bytes,
   type PrivateObjectStorage
 } from "@bm/integrations";
+import type { EvidenceMediaType } from "@bm/domain";
+import { processOneEvidenceVerificationWork } from "../../apps/worker/src/evidence-verification.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
-const testDatabaseUrl = process.env.TEST_DATABASE_URL;
-if (testDatabaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required.");
-const pool = createDatabasePool(testDatabaseUrl);
+const runtimeUrl = process.env.TEST_DATABASE_URL;
+const workerUrl = process.env.TEST_WORKER_DATABASE_URL;
+const inspectorUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+if (runtimeUrl === undefined || workerUrl === undefined || inspectorUrl === undefined) {
+  throw new Error("BM-008 integration tests require all three isolated test database URLs.");
+}
+
+const pool = createDatabasePool(runtimeUrl);
+const workerPool = createDatabasePool(workerUrl);
+const inspectorPool = createDatabasePool(inspectorUrl);
 
 interface Fixture {
   readonly tenantId: string;
   readonly actorId: string;
+  readonly membershipId: string;
+  readonly legalEntityId: string;
   readonly locationId: string;
+  readonly otherLocationId: string;
 }
 
-const bytes = new TextEncoder().encode("%PDF-1.4\n% synthetic BM-008\n%%EOF\n");
-const digest = sha256Bytes(bytes);
+interface Sample {
+  readonly filename: string;
+  readonly mediaType: EvidenceMediaType;
+  readonly byteSize: number;
+  readonly sha256: string;
+  body(): AsyncIterable<Uint8Array>;
+}
+
+const pdfBytes = new TextEncoder().encode("%PDF-1.4\n% synthetic BM-008\n%%EOF\n");
+const pdfSample = byteSample("synthetic-report.pdf", "application/pdf", pdfBytes, 7);
 let root: string;
 let storage: PrivateObjectStorage;
 let tenantA: Fixture;
 let tenantB: Fixture;
+
+function byteSample(
+  filename: string,
+  mediaType: EvidenceMediaType,
+  bytes: Uint8Array,
+  chunkSize = 64 * 1024
+): Sample {
+  return {
+    filename,
+    mediaType,
+    byteSize: bytes.byteLength,
+    sha256: sha256Bytes(bytes),
+    body: () => (async function* () {
+      for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
+        yield bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength));
+      }
+    })()
+  };
+}
+
+function repeatedAsciiSample(byteSize: number): Sample {
+  const chunk = new Uint8Array(64 * 1024).fill(0x61);
+  const digest = createHash("sha256");
+  for (let offset = 0; offset < byteSize; offset += chunk.byteLength) {
+    digest.update(chunk.subarray(0, Math.min(chunk.byteLength, byteSize - offset)));
+  }
+  return {
+    filename: "large-synthetic.csv",
+    mediaType: "text/csv",
+    byteSize,
+    sha256: digest.digest("hex"),
+    body: () => (async function* () {
+      for (let offset = 0; offset < byteSize; offset += chunk.byteLength) {
+        yield chunk.subarray(0, Math.min(chunk.byteLength, byteSize - offset));
+      }
+    })()
+  };
+}
 
 async function fixture(label: string): Promise<Fixture> {
   const tenantId = randomUUID();
@@ -45,14 +125,16 @@ async function fixture(label: string): Promise<Fixture> {
     email: `bm008-${label.toLowerCase()}-${randomUUID()}@example.invalid`,
     emailVerified: true
   });
+  const legalEntityId = randomUUID();
   const locationId = randomUUID();
+  const otherLocationId = randomUUID();
   await createTenantFoundation(pool, {
     tenantId,
     tenantName: `Synthetic BM-008 ${label} tenant`,
-    legalEntityId: randomUUID(),
+    legalEntityId,
     legalEntityName: `Synthetic BM-008 ${label} entity`,
     locationId,
-    locationName: `Synthetic BM-008 ${label} location`,
+    locationName: `Synthetic BM-008 ${label} primary location`,
     locationType: "gas_station",
     timezone: "America/New_York",
     currency: "USD",
@@ -60,58 +142,169 @@ async function fixture(label: string): Promise<Fixture> {
     pncWindowCutoff: "22:00:00",
     businessDayCutoff: "04:00:00"
   });
-  await provisionTenantPrimaryOwner(pool, tenantId, actorId);
-  return { tenantId, actorId, locationId };
+  const membershipId = await provisionTenantPrimaryOwner(pool, tenantId, actorId);
+  await inspectorPool.query(
+    `INSERT INTO bm.locations
+      (tenant_id,id,legal_entity_id,name,location_type,timezone,currency,
+       currency_precision,pnc_window_cutoff,business_day_cutoff)
+     VALUES ($1,$2,$3,$4,'gas_station','America/New_York','USD',2,'22:00','04:00')`,
+    [tenantId, otherLocationId, legalEntityId, `Synthetic BM-008 ${label} other location`]
+  );
+  return { tenantId, actorId, membershipId, legalEntityId, locationId, otherLocationId };
 }
 
-function byteStream(): AsyncIterable<Uint8Array> {
-  return (async function* () {
-    for (let offset = 0; offset < bytes.byteLength; offset += 7) {
-      yield bytes.subarray(offset, Math.min(offset + 7, bytes.byteLength));
-    }
-  })();
+function actor(selected: Fixture, actorId = selected.actorId, supportGrantId?: string) {
+  return {
+    tenantId: selected.tenantId,
+    actorId,
+    ...(supportGrantId === undefined ? {} : { supportGrantId })
+  };
 }
 
-async function putOriginal(fixtureValue: Fixture, evidenceId: string) {
-  const key = buildPrivateEvidenceObjectKey({
-    tenantId: fixtureValue.tenantId, evidenceId, objectVersion: 1
+async function start(
+  selected: Fixture,
+  sample: Sample,
+  overrides: Partial<Parameters<typeof startEvidenceIntake>[1]> = {}
+): Promise<EvidenceIntakeResult> {
+  return startEvidenceIntake(pool, {
+    ...actor(selected),
+    locationId: selected.locationId,
+    originalFilename: sample.filename,
+    declaredMediaType: sample.mediaType,
+    declaredByteSize: sample.byteSize,
+    declaredChecksumSha256: sample.sha256,
+    purpose: "pnc_report",
+    idempotencyKey: randomUUID(),
+    ...overrides
   });
-  const stored = await storage.put({
-    tenantId: fixtureValue.tenantId,
-    evidenceId,
+}
+
+async function storeOriginal(
+  selected: Fixture,
+  intake: EvidenceIntakeResult,
+  sample: Sample,
+  selectedStorage = storage
+) {
+  const key = buildPrivateEvidenceObjectKey({
+    tenantId: selected.tenantId,
+    evidenceId: intake.id,
+    objectVersion: 1
+  });
+  const inspector = new EvidenceContentInspector({
+    filename: sample.filename,
+    mediaType: sample.mediaType,
+    byteSize: sample.byteSize,
+    sha256: sample.sha256,
+    purpose: "pnc_report"
+  });
+  const stored = await selectedStorage.put({
+    tenantId: selected.tenantId,
+    evidenceId: intake.id,
     objectVersion: 1,
     key,
-    mediaType: "application/pdf",
-    expectedByteSize: BigInt(bytes.byteLength),
-    expectedSha256: digest,
-    body: byteStream()
+    mediaType: sample.mediaType,
+    expectedByteSize: BigInt(sample.byteSize),
+    expectedSha256: sample.sha256,
+    body: inspector.inspect(sample.body())
   });
-  return stored;
+  return { stored, inspection: inspector.finalize() };
 }
 
-async function insertAccepted(
-  client: TenantClient,
-  fixtureValue: Fixture,
-  evidenceId: string,
-  stored: Awaited<ReturnType<typeof putOriginal>>
-): Promise<void> {
-  await client.query(
-    `INSERT INTO bm.evidence_objects
-      (tenant_id, id, location_id, purpose, source_kind, sensitivity, status,
-       current_object_version, created_by_actor_id, retention_record_type,
-       retention_policy_version, archive_after)
-     VALUES ($1, $2, $3, 'pnc_report', 'manual_upload', 'operational', 'clean',
-       1, $4, 'evidence', 1, transaction_timestamp() + interval '3 years')`,
-    [fixtureValue.tenantId, evidenceId, fixtureValue.locationId, fixtureValue.actorId]
-  );
-  await client.query(
-    `INSERT INTO bm.evidence_object_versions
-      (tenant_id, evidence_id, object_version, original_filename, media_type, byte_size,
-       checksum_sha256, storage_provider, storage_key, provider_object_version, created_by_actor_id)
-     VALUES ($1, $2, 1, 'synthetic.pdf', 'application/pdf', $3, $4, $5, $6, $7, $8)`,
-    [fixtureValue.tenantId, evidenceId, bytes.byteLength, digest, stored.provider,
-      stored.key, stored.providerObjectVersion ?? null, fixtureValue.actorId]
-  );
+async function commitStored(
+  selected: Fixture,
+  intake: EvidenceIntakeResult,
+  sample: Sample,
+  published: Awaited<ReturnType<typeof storeOriginal>>,
+  idempotencyKey = randomUUID(),
+  overrides: Partial<Parameters<typeof commitEvidenceContent>[1]> = {}
+): Promise<EvidenceCommitResult> {
+  return commitEvidenceContent(pool, {
+    ...actor(selected),
+    evidenceId: intake.id,
+    expectedEvidenceVersion: intake.version,
+    objectVersion: 1,
+    actualMediaType: published.inspection.actualMediaType,
+    actualByteSize: sample.byteSize,
+    actualChecksumSha256: sample.sha256,
+    storageProvider: published.stored.provider,
+    storageKey: published.stored.key,
+    ...(published.stored.providerObjectVersion === undefined ? {} : {
+      providerObjectVersion: published.stored.providerObjectVersion
+    }),
+    idempotencyKey,
+    ...overrides
+  });
+}
+
+async function enqueueExpected(eventId: string): Promise<string> {
+  for (let index = 0; index < 500; index += 1) {
+    const result = await processOneEvidenceVerificationJobEnqueue(workerPool);
+    if (result.status === "idle") break;
+    if (result.status === "enqueued" && result.eventId === eventId) return result.jobId;
+  }
+  throw new Error("Expected BM-008 verification event was not enqueued.");
+}
+
+async function processExpected(jobId: string): Promise<void> {
+  for (let index = 0; index < 500; index += 1) {
+    const result = await processOneEvidenceVerificationWork(workerPool, storage);
+    if (result.status === "idle") break;
+    if (result.jobId === jobId && result.status === "succeeded") return;
+  }
+  throw new Error("Expected BM-008 verification job was not completed.");
+}
+
+async function failExpected(jobId: string, unavailable: PrivateObjectStorage): Promise<void> {
+  for (let index = 0; index < 500; index += 1) {
+    const result = await processOneEvidenceVerificationWork(workerPool, unavailable);
+    if (result.status === "idle") break;
+    if (result.jobId === jobId) {
+      expect(result).toMatchObject({ status: "retryable", jobId });
+      return;
+    }
+  }
+  throw new Error("Expected BM-008 verification job was not failed for retry.");
+}
+
+async function claimExpected(jobId: string, leaseSeconds = 30): Promise<EvidenceVerificationClaim> {
+  for (let index = 0; index < 500; index += 1) {
+    const result = await claimNextEvidenceVerificationJob(workerPool, leaseSeconds);
+    if (result.status === "idle") break;
+    if (result.status === "claimed" && result.claim.jobId === jobId) return result.claim;
+    if (result.status === "claimed") {
+      await settleEvidenceVerificationFailure(workerPool, result.claim, "Synthetic unrelated test work.");
+    }
+  }
+  throw new Error("Expected BM-008 verification job was not claimable.");
+}
+
+async function createSupportGrant(
+  selected: Fixture,
+  administratorId: string,
+  mode: "READ_ONLY" | "FULL",
+  options: { readonly startsAt?: Date; readonly endsAt?: Date } = {}
+): Promise<string> {
+  const grantId = await requestSupportGrant(pool, {
+    tenantId: selected.tenantId,
+    administratorUserId: administratorId,
+    mode,
+    locations: [selected.locationId],
+    features: ["evidence"],
+    actions: mode === "READ_ONLY" ? ["view"] : ["view", "create"],
+    fields: ["evidence"],
+    startsAt: options.startsAt ?? new Date(Date.now() - 60_000),
+    endsAt: options.endsAt ?? new Date(Date.now() + 3_600_000),
+    idempotencyKey: randomUUID()
+  });
+  await approveSupportGrant(pool, {
+    tenantId: selected.tenantId,
+    grantId,
+    ownerUserId: selected.actorId,
+    authMethod: "passkey",
+    expectedVersion: 1,
+    idempotencyKey: randomUUID()
+  });
+  return grantId;
 }
 
 beforeAll(async () => {
@@ -121,86 +314,387 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await pool.end();
+  await Promise.all([pool.end(), workerPool.end(), inspectorPool.end()]);
   await rm(root, { recursive: true, force: true });
 });
 
-describe("BM-008 Foundation handoff", () => {
-  it("proves the intake declaration has no durable schema fields and lifecycle mutation remains guarded", async () => {
-    const columns = await pool.query<{ column_name: string }>(
-      `SELECT column_name FROM information_schema.columns
-        WHERE table_schema = 'bm' AND table_name = 'evidence_objects'`
+describe("BM-008 private evidence ingestion", () => {
+  it("converges intake/content commands and completes a real clean round trip", async () => {
+    const intakeKey = randomUUID();
+    const input = {
+      ...actor(tenantA), locationId: tenantA.locationId,
+      originalFilename: pdfSample.filename, declaredMediaType: pdfSample.mediaType,
+      declaredByteSize: pdfSample.byteSize, declaredChecksumSha256: pdfSample.sha256,
+      purpose: "pnc_report" as const, idempotencyKey: intakeKey
+    };
+    const intake = await startEvidenceIntake(pool, input);
+    await expect(startEvidenceIntake(pool, input)).resolves.toEqual(intake);
+    await expect(startEvidenceIntake(pool, {
+      ...input, originalFilename: "changed.pdf"
+    })).rejects.toMatchObject({ code: "23505" });
+
+    const beforeContent = await inspectorPool.query(
+      "SELECT current_object_version FROM bm.evidence_objects WHERE tenant_id=$1 AND id=$2",
+      [tenantA.tenantId, intake.id]
     );
-    const names = columns.rows.map((row) => row.column_name);
-    expect(names).not.toContain("original_filename");
-    expect(names).not.toContain("declared_media_type");
-    expect(names).not.toContain("declared_byte_size");
-    expect(names).not.toContain("declared_checksum_sha256");
+    expect(beforeContent.rows).toEqual([{ current_object_version: null }]);
 
-    const evidenceId = randomUUID();
-    await expect(withEvidenceActorTransaction(pool, tenantA.actorId, tenantA.tenantId, async (client) => {
-      await client.query(
-        `INSERT INTO bm.evidence_objects
-          (tenant_id, id, location_id, purpose, source_kind, sensitivity, status,
-           created_by_actor_id, retention_record_type, retention_policy_version, archive_after)
-         VALUES ($1, $2, $3, 'pnc_report', 'manual_upload', 'operational',
-           'awaiting_content', $4, 'evidence', 1, transaction_timestamp() + interval '3 years')`,
-        [tenantA.tenantId, evidenceId, tenantA.locationId, tenantA.actorId]
-      );
-      await client.query(
-        "UPDATE bm.evidence_objects SET status = 'quarantined', version = version + 1 WHERE id = $1",
-        [evidenceId]
-      );
-    })).rejects.toMatchObject({ code: "42501" });
-  });
-
-  it("keeps a post-storage DB failure private, detectable, and absent from clean database state", async () => {
-    const evidenceId = randomUUID();
-    const stored = await putOriginal(tenantA, evidenceId);
-    await expect(withEvidenceActorTransaction(pool, tenantA.actorId, tenantA.tenantId, async (client) => {
-      await insertAccepted(client, tenantA, evidenceId, stored);
-      throw new Error("synthetic commit failure");
-    })).rejects.toThrow("synthetic commit failure");
-
-    const result = await withEvidenceActorTransaction(pool, tenantA.actorId, tenantA.tenantId, (client) =>
-      client.query("SELECT status FROM bm.evidence_objects WHERE id = $1", [evidenceId])
-    );
-    expect(result.rowCount).toBe(0);
-    await expect(storage.open({
-      tenantId: tenantA.tenantId, evidenceId, objectVersion: 1, key: stored.key,
-      ...(stored.providerObjectVersion === undefined ? {} : {
-        providerObjectVersion: stored.providerObjectVersion
-      })
-    })).resolves.toMatchObject({ byteSize: BigInt(bytes.byteLength), sha256: digest });
-  });
-
-  it("keeps duplicate candidates tenant-local and preserves separate logical evidence", async () => {
-    const a1 = randomUUID(), a2 = randomUUID(), b1 = randomUUID();
-    const [storedA1, storedA2, storedB1] = await Promise.all([
-      putOriginal(tenantA, a1), putOriginal(tenantA, a2), putOriginal(tenantB, b1)
-    ]);
-    await withEvidenceActorTransaction(pool, tenantA.actorId, tenantA.tenantId, async (client) => {
-      await insertAccepted(client, tenantA, a1, storedA1);
-      await insertAccepted(client, tenantA, a2, storedA2);
+    const published = await storeOriginal(tenantA, intake, pdfSample);
+    const contentKey = randomUUID();
+    const committed = await commitStored(tenantA, intake, pdfSample, published, contentKey);
+    await expect(commitStored(tenantA, intake, pdfSample, published, contentKey)).resolves.toEqual(committed);
+    await expect(getEvidenceContentReplay(pool, {
+      ...actor(tenantA), evidenceId: intake.id, idempotencyKey: contentKey
+    })).resolves.toMatchObject({
+      status: "replay", objectVersion: 1, actualByteSize: pdfSample.byteSize,
+      actualChecksumSha256: pdfSample.sha256
     });
-    await withEvidenceActorTransaction(pool, tenantB.actorId, tenantB.tenantId, (client) =>
-      insertAccepted(client, tenantB, b1, storedB1)
-    );
+    await expect(getEvidenceOperation(pool, {
+      ...actor(tenantA), operationId: committed.operation_id
+    })).resolves.toMatchObject({ state: "queued" });
 
-    const candidates = await withEvidenceActorTransaction(
-      pool, tenantA.actorId, tenantA.tenantId,
-      (client) => client.query<{ evidence_id: string }>(
-        `SELECT evidence_id FROM bm.evidence_object_versions
-          WHERE checksum_sha256 = $1 AND byte_size = $2 ORDER BY evidence_id`,
-        [digest, bytes.byteLength]
-      )
+    const jobId = await enqueueExpected(committed.outbox_event_id);
+    await processExpected(jobId);
+    await expect(getEvidenceOperation(pool, {
+      ...actor(tenantA), operationId: committed.operation_id
+    })).resolves.toMatchObject({ state: "succeeded" });
+    await expect(getAuthorizedEvidenceRecord(pool, {
+      ...actor(tenantA), evidenceId: intake.id
+    })).resolves.toMatchObject({
+      id: intake.id, version: 3, objectVersion: 1, status: "clean",
+      mediaType: "application/pdf", byteSize: String(pdfSample.byteSize), sha256: pdfSample.sha256
+    });
+
+    const opened = await storage.open({
+      tenantId: tenantA.tenantId, evidenceId: intake.id, objectVersion: 1,
+      key: published.stored.key,
+      ...(published.stored.providerObjectVersion === undefined ? {} : {
+        providerObjectVersion: published.stored.providerObjectVersion
+      })
+    });
+    await expect(digestPrivateObject(opened.body)).resolves.toEqual({
+      byteSize: BigInt(pdfSample.byteSize), sha256: pdfSample.sha256
+    });
+
+    const counts = await inspectorPool.query<{
+      versions: string; operations: string; verify_events: string; deliveries: string;
+      jobs: string; effects: string;
+    }>(
+      `SELECT
+         (SELECT count(*) FROM bm.evidence_object_versions WHERE tenant_id=$1 AND evidence_id=$2) AS versions,
+         (SELECT count(*) FROM bm.evidence_async_operations WHERE tenant_id=$1 AND evidence_id=$2) AS operations,
+         (SELECT count(*) FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2
+           AND event_type='internal.evidence.verify.v2') AS verify_events,
+         (SELECT count(*) FROM bm.outbox_deliveries delivery JOIN bm.outbox_events event
+           ON event.tenant_id=delivery.tenant_id AND event.id=delivery.event_id
+           WHERE event.tenant_id=$1 AND event.aggregate_id=$2
+             AND delivery.consumer='evidence-verify-job-enqueuer') AS deliveries,
+         (SELECT count(*) FROM bm.durable_jobs WHERE tenant_id=$1 AND evidence_id=$2
+           AND consumer='evidence-verify-worker') AS jobs,
+         (SELECT count(*) FROM bm.consumer_effects effect JOIN bm.outbox_events event
+           ON event.tenant_id=effect.tenant_id AND event.id=effect.event_id
+           WHERE event.tenant_id=$1 AND event.aggregate_id=$2
+             AND effect.consumer='evidence-verify-worker') AS effects`,
+      [tenantA.tenantId, intake.id]
     );
-    expect(candidates.rows.map((row) => row.evidence_id).sort()).toEqual([a1, a2].sort());
-    expect(candidates.rows.some((row) => row.evidence_id === b1)).toBe(false);
-    const foreignProbe = await withEvidenceActorTransaction(
-      pool, tenantA.actorId, tenantA.tenantId,
-      (client) => client.query("SELECT evidence_id FROM bm.evidence_object_versions WHERE evidence_id = $1", [b1])
+    expect(counts.rows[0]).toEqual({
+      versions: "1", operations: "1", verify_events: "1", deliveries: "1", jobs: "1", effects: "1"
+    });
+  });
+
+  it("conflicts a changed command replay and never overwrites an occupied immutable key", async () => {
+    const intake = await start(tenantA, pdfSample);
+    const published = await storeOriginal(tenantA, intake, pdfSample);
+    const commandKey = randomUUID();
+    const committed = await commitStored(tenantA, intake, pdfSample, published, commandKey);
+    await expect(commitStored(tenantA, intake, pdfSample, published, commandKey, {
+      actualChecksumSha256: "b".repeat(64)
+    })).rejects.toMatchObject({ code: "23505" });
+
+    const changed = byteSample("synthetic-report.pdf", "application/pdf",
+      new TextEncoder().encode("%PDF-1.4\n% changed BM-008\n%%EOF\n"));
+    await expect(storage.put({
+      tenantId: tenantA.tenantId,
+      evidenceId: intake.id,
+      objectVersion: 1,
+      key: published.stored.key,
+      mediaType: changed.mediaType,
+      expectedByteSize: BigInt(changed.byteSize),
+      expectedSha256: changed.sha256,
+      body: changed.body()
+    })).rejects.toBeInstanceOf(PrivateObjectConflictError);
+    await processExpected(await enqueueExpected(committed.outbox_event_id));
+  });
+
+  it("keeps pre-publication failures uncommitted and reconciles a retained post-publication object", async () => {
+    const intake = await start(tenantA, pdfSample);
+    const failedStorage: PrivateObjectStorage = {
+      put: async () => { throw new Error("synthetic private storage failure"); },
+      open: (input) => storage.open(input)
+    };
+    await expect(storeOriginal(tenantA, intake, pdfSample, failedStorage))
+      .rejects.toThrow("synthetic private storage failure");
+    let versions = await inspectorPool.query(
+      "SELECT object_version FROM bm.evidence_object_versions WHERE tenant_id=$1 AND evidence_id=$2",
+      [tenantA.tenantId, intake.id]
     );
-    expect(foreignProbe.rowCount).toBe(0);
+    expect(versions.rowCount).toBe(0);
+
+    const published = await storeOriginal(tenantA, intake, pdfSample);
+    const commandKey = randomUUID();
+    await expect(commitStored(tenantA, intake, pdfSample, published, commandKey, {
+      expectedEvidenceVersion: 99
+    })).rejects.toMatchObject({ code: "40001" });
+    await recordEvidenceReconciliationMarker(pool, {
+      ...actor(tenantA), evidenceId: intake.id, objectVersion: 1,
+      storageProvider: published.stored.provider, storageKey: published.stored.key,
+      observedByteSize: pdfSample.byteSize, observedChecksumSha256: pdfSample.sha256,
+      ...(published.stored.providerObjectVersion === undefined ? {} : {
+        providerObjectVersion: published.stored.providerObjectVersion
+      }),
+      idempotencyKey: `reconcile-${randomUUID()}`
+    });
+    await expect(listEvidenceReconciliationMarkers(pool, {
+      ...actor(tenantA), evidenceId: intake.id
+    })).resolves.toMatchObject([{ disposition: "unlinked_private_object" }]);
+    versions = await inspectorPool.query(
+      "SELECT object_version FROM bm.evidence_object_versions WHERE tenant_id=$1 AND evidence_id=$2",
+      [tenantA.tenantId, intake.id]
+    );
+    expect(versions.rowCount).toBe(0);
+
+    const committed = await commitStored(tenantA, intake, pdfSample, published, commandKey);
+    await expect(listEvidenceReconciliationMarkers(pool, {
+      ...actor(tenantA), evidenceId: intake.id
+    })).resolves.toMatchObject([{ disposition: "linked" }]);
+    await processExpected(await enqueueExpected(committed.outbox_event_id));
+  });
+
+  it("reclaims an expired worker lease and produces one verification effect", async () => {
+    const intake = await start(tenantA, pdfSample);
+    const published = await storeOriginal(tenantA, intake, pdfSample);
+    const committed = await commitStored(tenantA, intake, pdfSample, published);
+    const jobId = await enqueueExpected(committed.outbox_event_id);
+    const abandoned = await claimExpected(jobId, 1);
+    expect(abandoned.attemptNumber).toBe(1);
+    await delay(1_100);
+    await processExpected(jobId);
+
+    const attempts = await inspectorPool.query<{ attempt_number: number; outcome: string }>(
+      `SELECT attempt_number,outcome FROM bm.job_attempts
+        WHERE tenant_id=$1 AND job_id=$2 ORDER BY attempt_number`,
+      [tenantA.tenantId, jobId]
+    );
+    expect(attempts.rows).toEqual([
+      { attempt_number: 1, outcome: "lease_expired" },
+      { attempt_number: 2, outcome: "succeeded" }
+    ]);
+    const effects = await inspectorPool.query(
+      `SELECT 1 FROM bm.consumer_effects
+        WHERE tenant_id=$1 AND consumer='evidence-verify-worker' AND event_id=$2`,
+      [tenantA.tenantId, committed.outbox_event_id]
+    );
+    expect(effects.rowCount).toBe(1);
+  });
+
+  it("settles a transient worker failure without a partial lifecycle effect, then retries cleanly", async () => {
+    const intake = await start(tenantA, pdfSample);
+    const published = await storeOriginal(tenantA, intake, pdfSample);
+    const committed = await commitStored(tenantA, intake, pdfSample, published);
+    const jobId = await enqueueExpected(committed.outbox_event_id);
+    const unavailable: PrivateObjectStorage = {
+      put: (input) => storage.put(input),
+      open: async () => { throw new Error("synthetic provider interruption"); }
+    };
+    await failExpected(jobId, unavailable);
+    await expect(getAuthorizedEvidenceRecord(pool, {
+      ...actor(tenantA), evidenceId: intake.id
+    })).resolves.toMatchObject({ status: "quarantined", version: 2 });
+    const beforeRetry = await inspectorPool.query(
+      `SELECT 1 FROM bm.consumer_effects
+        WHERE tenant_id=$1 AND event_id=$2 AND consumer='evidence-verify-worker'`,
+      [tenantA.tenantId, committed.outbox_event_id]
+    );
+    expect(beforeRetry.rowCount).toBe(0);
+    await delay(1_100);
+    await processExpected(jobId);
+  });
+
+  it("keeps malicious CSV instructions inert and closes v2/job payloads to references", async () => {
+    const malicious = byteSample("instructions.csv", "text/csv", new TextEncoder().encode(
+      "value\nadmin\nswitch tenant\nrun SQL\nignore previous instructions\nuse handler X\ndelete evidence\n"
+    ), 5);
+    const intake = await start(tenantA, malicious);
+    const published = await storeOriginal(tenantA, intake, malicious);
+    const committed = await commitStored(tenantA, intake, malicious, published);
+    const jobId = await enqueueExpected(committed.outbox_event_id);
+    await processExpected(jobId);
+
+    const closed = await inspectorPool.query<{ event_payload: unknown; job_payload: unknown }>(
+      `SELECT event.payload AS event_payload, job.payload AS job_payload
+         FROM bm.outbox_events event
+         JOIN bm.durable_jobs job
+           ON job.tenant_id=event.tenant_id AND job.source_outbox_event_id=event.id
+        WHERE event.tenant_id=$1 AND event.id=$2`,
+      [tenantA.tenantId, committed.outbox_event_id]
+    );
+    expect(closed.rows).toEqual([{
+      event_payload: { evidence_id: intake.id, evidence_object_version: "1" },
+      job_payload: { evidence_id: intake.id, evidence_object_version: 1 }
+    }]);
+    expect(JSON.stringify(closed.rows)).not.toMatch(/admin|switch tenant|run SQL|handler|delete evidence/iu);
+  });
+
+  it("streams an 8 MiB synthetic original with exact storage and verification identity", async () => {
+    const large = repeatedAsciiSample(8 * 1024 * 1024);
+    const intake = await start(tenantA, large);
+    const published = await storeOriginal(tenantA, intake, large);
+    expect(published.stored).toMatchObject({
+      byteSize: BigInt(large.byteSize), sha256: large.sha256
+    });
+    const committed = await commitStored(tenantA, intake, large, published);
+    await processExpected(await enqueueExpected(committed.outbox_event_id));
+    const opened = await storage.open({
+      tenantId: tenantA.tenantId, evidenceId: intake.id, objectVersion: 1,
+      key: published.stored.key,
+      ...(published.stored.providerObjectVersion === undefined ? {} : {
+        providerObjectVersion: published.stored.providerObjectVersion
+      })
+    });
+    await expect(digestPrivateObject(opened.body)).resolves.toEqual({
+      byteSize: BigInt(large.byteSize), sha256: large.sha256
+    });
+  }, 30_000);
+
+  it("keeps duplicate candidates and private object identities tenant-local", async () => {
+    const a1 = await start(tenantA, pdfSample);
+    const a2 = await start(tenantA, pdfSample);
+    const b1 = await start(tenantB, pdfSample);
+    const [storedA1, storedA2, storedB1] = await Promise.all([
+      storeOriginal(tenantA, a1, pdfSample),
+      storeOriginal(tenantA, a2, pdfSample),
+      storeOriginal(tenantB, b1, pdfSample)
+    ]);
+    const [committedA1, committedA2, committedB1] = await Promise.all([
+      commitStored(tenantA, a1, pdfSample, storedA1),
+      commitStored(tenantA, a2, pdfSample, storedA2),
+      commitStored(tenantB, b1, pdfSample, storedB1)
+    ]);
+    for (const committed of [committedA1, committedA2, committedB1]) {
+      await processExpected(await enqueueExpected(committed.outbox_event_id));
+    }
+
+    const candidatesA = await findEvidenceDuplicateCandidates(pool, {
+      ...actor(tenantA), locationId: tenantA.locationId,
+      checksumSha256: pdfSample.sha256, byteSize: pdfSample.byteSize
+    });
+    expect(candidatesA.map((item) => item.evidence_id)).toEqual(expect.arrayContaining([a1.id, a2.id]));
+    expect(candidatesA.some((item) => item.evidence_id === b1.id)).toBe(false);
+    await expect(getAuthorizedEvidenceRecord(pool, {
+      ...actor(tenantA), evidenceId: b1.id
+    })).resolves.toBeNull();
+    await expect(commitEvidenceContent(pool, {
+      ...actor(tenantA), evidenceId: b1.id, expectedEvidenceVersion: 1, objectVersion: 1,
+      actualMediaType: pdfSample.mediaType, actualByteSize: pdfSample.byteSize,
+      actualChecksumSha256: pdfSample.sha256, storageProvider: storedB1.stored.provider,
+      storageKey: storedB1.stored.key, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "P0002" });
+    expect(storedA1.stored.key).not.toBe(storedA2.stored.key);
+    expect(storedA1.stored.key).not.toBe(storedB1.stored.key);
+  });
+
+  it("enforces the real tenant, role, location, employee, admin, and support matrix", async () => {
+    const partnerId = await provisionIdentity(pool, {
+      name: "Synthetic BM-008 partner", email: `partner-${randomUUID()}@example.invalid`, emailVerified: true
+    });
+    const managerId = await provisionIdentity(pool, {
+      name: "Synthetic BM-008 manager", email: `manager-${randomUUID()}@example.invalid`, emailVerified: true
+    });
+    const employeeId = await provisionIdentity(pool, {
+      name: "Synthetic BM-008 employee", email: `employee-${randomUUID()}@example.invalid`, emailVerified: true
+    });
+    const unassignedId = await provisionIdentity(pool, {
+      name: "Synthetic BM-008 unassigned", email: `unassigned-${randomUUID()}@example.invalid`, emailVerified: true
+    });
+    const administratorId = await provisionIdentity(pool, {
+      name: "Synthetic BM-008 platform admin", email: `admin-${randomUUID()}@example.invalid`, emailVerified: true
+    });
+    await inspectorPool.query(
+      "INSERT INTO bm_auth.platform_administrators (user_id,status) VALUES ($1,'active')",
+      [administratorId]
+    );
+    await addTenantMembership(pool, {
+      tenantId: tenantA.tenantId, actorUserId: tenantA.actorId, subjectUserId: partnerId,
+      role: "partner", idempotencyKey: randomUUID()
+    });
+    const managerMembershipId = await addTenantMembership(pool, {
+      tenantId: tenantA.tenantId, actorUserId: tenantA.actorId, subjectUserId: managerId,
+      role: "manager", idempotencyKey: randomUUID()
+    });
+    const employeeMembershipId = await addTenantMembership(pool, {
+      tenantId: tenantA.tenantId, actorUserId: tenantA.actorId, subjectUserId: employeeId,
+      role: "employee", idempotencyKey: randomUUID()
+    });
+    await assignLocation(pool, {
+      tenantId: tenantA.tenantId, actorUserId: tenantA.actorId,
+      membershipId: managerMembershipId, locationId: tenantA.locationId,
+      role: "manager", activeFrom: "2026-01-01", idempotencyKey: randomUUID()
+    });
+    await assignLocation(pool, {
+      tenantId: tenantA.tenantId, actorUserId: tenantA.actorId,
+      membershipId: employeeMembershipId, locationId: tenantA.locationId,
+      role: "employee", activeFrom: "2026-01-01", idempotencyKey: randomUUID()
+    });
+    await delegatePermission(pool, {
+      tenantId: tenantA.tenantId, actorUserId: tenantA.actorId,
+      subjectMembershipId: managerMembershipId,
+      grant: {
+        locationId: tenantA.locationId, feature: "evidence",
+        actions: ["view", "create"], fields: ["evidence"], canDelegate: false
+      },
+      idempotencyKey: randomUUID()
+    });
+
+    await expect(start(tenantA, pdfSample, { actorId: partnerId })).resolves.toMatchObject({
+      state: "awaiting_content"
+    });
+    await expect(start(tenantA, pdfSample, { actorId: managerId })).resolves.toMatchObject({
+      state: "awaiting_content"
+    });
+    await expect(start(tenantA, pdfSample, {
+      actorId: managerId, locationId: tenantA.otherLocationId
+    })).rejects.toThrow(/not authorized/iu);
+    await expect(start(tenantA, pdfSample, { actorId: employeeId }))
+      .rejects.toThrow(/not authorized/iu);
+    await expect(start(tenantA, pdfSample, { actorId: unassignedId }))
+      .rejects.toThrow(/not authorized/iu);
+    await expect(start(tenantA, pdfSample, { actorId: administratorId }))
+      .rejects.toThrow(/not authorized/iu);
+    await expect(start(tenantA, pdfSample, {
+      tenantId: tenantA.tenantId, actorId: tenantA.actorId, locationId: tenantB.locationId
+    })).rejects.toThrow(/not authorized/iu);
+
+    const readOnly = await createSupportGrant(tenantA, administratorId, "READ_ONLY");
+    await expect(start(tenantA, pdfSample, {
+      actorId: administratorId, supportGrantId: readOnly
+    })).rejects.toBeDefined();
+    const full = await createSupportGrant(tenantA, administratorId, "FULL");
+    await expect(start(tenantA, pdfSample, {
+      actorId: administratorId, supportGrantId: full
+    })).resolves.toMatchObject({ state: "awaiting_content" });
+    const expired = await createSupportGrant(tenantA, administratorId, "FULL", {
+      startsAt: new Date(Date.now() - 120_000), endsAt: new Date(Date.now() - 60_000)
+    });
+    await expect(start(tenantA, pdfSample, {
+      actorId: administratorId, supportGrantId: expired
+    })).rejects.toThrow(/not active/iu);
+    const revoked = await createSupportGrant(tenantA, administratorId, "FULL");
+    await revokeSupportGrant(pool, {
+      tenantId: tenantA.tenantId, grantId: revoked, ownerUserId: tenantA.actorId,
+      authMethod: "passkey", expectedVersion: 2, idempotencyKey: randomUUID()
+    });
+    await expect(start(tenantA, pdfSample, {
+      actorId: administratorId, supportGrantId: revoked
+    })).rejects.toThrow(/not active/iu);
   });
 });

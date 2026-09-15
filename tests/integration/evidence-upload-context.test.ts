@@ -6,6 +6,7 @@ import {
   addTenantMembership,
   approveSupportGrant,
   assignLocation,
+  changeMembership,
   claimNextEvidenceVerificationJob,
   commitEvidenceContent,
   createDatabasePool,
@@ -49,12 +50,25 @@ interface Fixture {
 let tenantA: Fixture;
 let tenantB: Fixture;
 let partnerId: string;
+let partnerSessionId: string;
 let managerAllowedId: string;
+let managerAllowedSessionId: string;
 let managerNoCreateId: string;
+let managerNoCreateSessionId: string;
 let managerWrongLocationId: string;
+let managerWrongLocationSessionId: string;
+let revokedManagerId: string;
+let revokedManagerMembershipId: string;
+let revokedManagerSessionId: string;
 let employeeId: string;
+let employeeSessionId: string;
 let unassignedId: string;
+let unassignedSessionId: string;
 let administratorId: string;
+let otherAdministratorId: string;
+let ownerSessionId: string;
+let foreignOwnerSessionId: string;
+let administratorSessionId: string;
 let unknownEvidenceId: string;
 let foreignEvidenceId: string;
 let otherLocationEvidenceId: string;
@@ -69,6 +83,16 @@ let fullWrongFieldGrantId: string;
 let expiredGrantId: string;
 let revokedGrantId: string;
 let boundaryGrantId: string;
+let foreignAdministratorGrantId: string;
+let administratorWithForeignGrantSessionId: string;
+let ownerWithSupportGrantSessionId: string;
+const supportSessionIds = new Map<string, string>();
+
+function supportSession(grantId: string): string {
+  const sessionId = supportSessionIds.get(grantId);
+  if (sessionId === undefined) throw new Error("Synthetic support session is missing.");
+  return sessionId;
+}
 
 async function fixture(label: string): Promise<Fixture> {
   const tenantId = randomUUID();
@@ -118,12 +142,29 @@ async function addIdentity(label: string): Promise<string> {
   return id;
 }
 
+async function addSession(
+  userId: string,
+  selectedTenantId: string,
+  selectedSupportGrantId?: string,
+  expiresAt = new Date(Date.now() + 3_600_000)
+): Promise<string> {
+  const id = randomUUID();
+  await pool.query(
+    `INSERT INTO bm_auth.sessions
+      (id,user_id,token,expires_at,auth_method,selected_tenant_id,selected_support_grant_id)
+     VALUES ($1,$2,$3,$4,'passkey',$5,$6)`,
+    [id, userId, `synthetic-upload-context-${randomUUID()}`, expiresAt,
+      selectedTenantId, selectedSupportGrantId ?? null]
+  );
+  return id;
+}
+
 async function addAssignedMember(
   userId: string,
   role: "manager" | "employee",
   locationId: string,
   actions: readonly ("view" | "create")[]
-): Promise<void> {
+): Promise<string> {
   const membershipId = await addTenantMembership(pool, {
     tenantId: tenantA.tenantId,
     actorUserId: tenantA.ownerId,
@@ -153,6 +194,7 @@ async function addAssignedMember(
     },
     idempotencyKey: randomUUID()
   });
+  return membershipId;
 }
 
 async function startUnknown(selected: Fixture, locationId = selected.locationId): Promise<string> {
@@ -169,14 +211,13 @@ async function startUnknown(selected: Fixture, locationId = selected.locationId)
   })).id;
 }
 
-function actorInput(
-  actorId: string,
+function sessionInput(
+  sessionId: string,
   evidenceId = unknownEvidenceId,
   supportGrantId?: string
 ): Parameters<typeof getEvidenceUploadContext>[1] {
   return {
-    tenantId: tenantA.tenantId,
-    actorId,
+    sessionId,
     evidenceId,
     ...(supportGrantId === undefined ? {} : { supportGrantId })
   };
@@ -226,10 +267,10 @@ async function supportGrant(options: {
   readonly fields?: readonly string[];
   readonly startsAt?: Date;
   readonly endsAt?: Date;
-}): Promise<string> {
+}, selectedAdministratorId = administratorId): Promise<string> {
   const id = await requestSupportGrant(pool, {
     tenantId: tenantA.tenantId,
-    administratorUserId: administratorId,
+    administratorUserId: selectedAdministratorId,
     mode: options.mode,
     locations: options.locations ?? [tenantA.locationId],
     features: ["evidence"],
@@ -257,12 +298,12 @@ async function boundaryContext(
   try {
     await client.query("BEGIN");
     await client.query("SET LOCAL ROLE bm_app");
-    await client.query("SELECT set_config('app.actor_id',$1,true)", [administratorId]);
-    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantA.tenantId]);
-    await client.query("SELECT set_config('app.support_grant_id',$1,true)", [boundaryGrantId]);
+    await client.query("SELECT set_config('app.actor_id',$1,true)", [tenantB.ownerId]);
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantB.tenantId]);
+    await client.query("SELECT set_config('app.support_grant_id',$1,true)", [fullGrantId]);
     const result = await client.query<{ result: EvidenceUploadContext | null }>(
-      "SELECT bm.test_evidence_upload_context_boundary($1,$2,$3) AS result",
-      [boundaryGrantId, unknownEvidenceId, boundary]
+      "SELECT bm.test_evidence_upload_context_boundary($1,$2,$3,$4) AS result",
+      [supportSession(boundaryGrantId), boundaryGrantId, unknownEvidenceId, boundary]
     );
     await client.query("ROLLBACK");
     return result.rows[0]?.result ?? null;
@@ -274,6 +315,100 @@ async function boundaryContext(
   }
 }
 
+async function rawContext(input: {
+  readonly sessionId: string;
+  readonly evidenceId?: string;
+  readonly supportGrantId?: string;
+  readonly forgedActorId?: string;
+  readonly forgedTenantId?: string;
+  readonly forgedSupportGrantId?: string;
+}): Promise<EvidenceUploadContext | null> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_app");
+    if (input.forgedActorId !== undefined) {
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [input.forgedActorId]);
+    }
+    if (input.forgedTenantId !== undefined) {
+      await client.query("SELECT set_config('app.tenant_id',$1,true)", [input.forgedTenantId]);
+    }
+    if (input.forgedSupportGrantId !== undefined) {
+      await client.query("SELECT set_config('app.support_grant_id',$1,true)", [input.forgedSupportGrantId]);
+    }
+    const result = await client.query<{ result: EvidenceUploadContext | null }>(
+      "SELECT bm.get_evidence_upload_context($1,$2,$3) AS result",
+      [input.sessionId, input.supportGrantId ?? null, input.evidenceId ?? unknownEvidenceId]
+    );
+    await client.query("ROLLBACK");
+    return result.rows[0]?.result ?? null;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function insertRawEvidence(options: {
+  readonly version?: number;
+  readonly declaration?: boolean;
+  readonly hiddenVersion?: boolean;
+  readonly mismatchedHead?: boolean;
+}): Promise<string> {
+  const evidenceId = randomUUID();
+  const client = await inspectorPool.connect();
+  try {
+    await client.query("ALTER TABLE bm.evidence_objects NO FORCE ROW LEVEL SECURITY");
+    await client.query("ALTER TABLE bm.evidence_object_versions NO FORCE ROW LEVEL SECURITY");
+    await client.query("ALTER TABLE bm.evidence_intake_declarations NO FORCE ROW LEVEL SECURITY");
+    await client.query("BEGIN");
+    await client.query(
+      `INSERT INTO bm.evidence_objects
+        (tenant_id,id,location_id,purpose,source_kind,sensitivity,status,
+         current_object_version,created_by_actor_id,version)
+       VALUES ($1,$2,$3,'entry_attachment','manual_upload','unknown',$4,$5,$6,$7)`,
+      [tenantA.tenantId, evidenceId, tenantA.locationId,
+        options.mismatchedHead === true ? "quarantined" : "awaiting_content",
+        options.mismatchedHead === true ? 1 : null,
+        tenantA.ownerId,
+        options.mismatchedHead === true ? 2 : (options.version ?? 1)]
+    );
+    if (options.declaration !== false) {
+      await client.query(
+        `INSERT INTO bm.evidence_intake_declarations
+          (tenant_id,evidence_id,original_filename,declared_media_type,
+           declared_byte_size,declared_checksum_sha256,created_by_actor_id)
+         VALUES ($1,$2,'unknown-entry.pdf','application/pdf',5,$3,$4)`,
+        [tenantA.tenantId, evidenceId, declaredChecksum, tenantA.ownerId]
+      );
+    }
+    if (options.hiddenVersion === true || options.mismatchedHead === true) {
+      await client.query(
+        `INSERT INTO bm.evidence_object_versions
+          (tenant_id,evidence_id,object_version,original_filename,media_type,
+           byte_size,checksum_sha256,storage_provider,storage_key,created_by_actor_id)
+         VALUES ($1,$2,1,$3,'application/pdf',5,$4,'local-test',$5,$6)`,
+        [tenantA.tenantId, evidenceId,
+          options.mismatchedHead === true ? "mismatched.pdf" : "unknown-entry.pdf",
+          declaredChecksum,
+          `tenants/${tenantA.tenantId}/evidence/${evidenceId}/versions/1/original`,
+          tenantA.ownerId]
+      );
+    }
+    await client.query("COMMIT");
+    return evidenceId;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    await client.query("ALTER TABLE bm.evidence_intake_declarations FORCE ROW LEVEL SECURITY");
+    await client.query("ALTER TABLE bm.evidence_object_versions FORCE ROW LEVEL SECURITY");
+    await client.query("ALTER TABLE bm.evidence_objects FORCE ROW LEVEL SECURITY");
+    client.release();
+  }
+}
+
 beforeAll(async () => {
   tenantA = await fixture("a");
   tenantB = await fixture("b");
@@ -281,12 +416,15 @@ beforeAll(async () => {
   managerAllowedId = await addIdentity("manager-allowed");
   managerNoCreateId = await addIdentity("manager-no-create");
   managerWrongLocationId = await addIdentity("manager-wrong-location");
+  revokedManagerId = await addIdentity("manager-revoked-membership");
   employeeId = await addIdentity("employee");
   unassignedId = await addIdentity("unassigned");
   administratorId = await addIdentity("administrator");
+  otherAdministratorId = await addIdentity("other-administrator");
   await pool.query(
-    "INSERT INTO bm_auth.platform_administrators (user_id,status) VALUES ($1,'active')",
-    [administratorId]
+    `INSERT INTO bm_auth.platform_administrators (user_id,status)
+     VALUES ($1,'active'),($2,'active')`,
+    [administratorId, otherAdministratorId]
   );
 
   await addTenantMembership(pool, {
@@ -299,7 +437,23 @@ beforeAll(async () => {
   await addAssignedMember(managerAllowedId, "manager", tenantA.locationId, ["create"]);
   await addAssignedMember(managerNoCreateId, "manager", tenantA.locationId, ["view"]);
   await addAssignedMember(managerWrongLocationId, "manager", tenantA.otherLocationId, ["create"]);
+  revokedManagerMembershipId = await addAssignedMember(
+    revokedManagerId, "manager", tenantA.locationId, ["create"]
+  );
   await addAssignedMember(employeeId, "employee", tenantA.locationId, ["create"]);
+
+  ownerSessionId = await addSession(tenantA.ownerId, tenantA.tenantId);
+  foreignOwnerSessionId = await addSession(tenantB.ownerId, tenantB.tenantId);
+  partnerSessionId = await addSession(partnerId, tenantA.tenantId);
+  managerAllowedSessionId = await addSession(managerAllowedId, tenantA.tenantId);
+  managerNoCreateSessionId = await addSession(managerNoCreateId, tenantA.tenantId);
+  managerWrongLocationSessionId = await addSession(managerWrongLocationId, tenantA.tenantId);
+  revokedManagerSessionId = await addSession(revokedManagerId, tenantA.tenantId);
+  employeeSessionId = await addSession(employeeId, tenantA.tenantId);
+  // The selected tenant is deliberately corrupted here so membership, not a
+  // GUC or session selector alone, remains mandatory for the unassigned actor.
+  unassignedSessionId = await addSession(unassignedId, tenantA.tenantId);
+  administratorSessionId = await addSession(administratorId, tenantA.tenantId);
 
   unknownEvidenceId = await startUnknown(tenantA);
   foreignEvidenceId = await startUnknown(tenantB);
@@ -338,6 +492,10 @@ beforeAll(async () => {
     endsAt: new Date(Date.now() - 60_000)
   });
   revokedGrantId = await supportGrant({ mode: "FULL" });
+  supportSessionIds.set(
+    revokedGrantId,
+    await addSession(administratorId, tenantA.tenantId, revokedGrantId)
+  );
   await revokeSupportGrant(pool, {
     tenantId: tenantA.tenantId,
     grantId: revokedGrantId,
@@ -346,11 +504,34 @@ beforeAll(async () => {
     idempotencyKey: randomUUID()
   });
   boundaryGrantId = await supportGrant({ mode: "FULL" });
+  foreignAdministratorGrantId = await supportGrant({ mode: "FULL" }, otherAdministratorId);
+
+  for (const grantId of [
+    readOnlyGrantId, fullGrantId, fullWrongLocationGrantId,
+    fullWrongActionGrantId, fullWrongFieldGrantId, expiredGrantId,
+    boundaryGrantId
+  ]) {
+    supportSessionIds.set(
+      grantId,
+      await addSession(administratorId, tenantA.tenantId, grantId)
+    );
+  }
+  supportSessionIds.set(
+    foreignAdministratorGrantId,
+    await addSession(otherAdministratorId, tenantA.tenantId, foreignAdministratorGrantId)
+  );
+  administratorWithForeignGrantSessionId = await addSession(
+    administratorId, tenantA.tenantId, foreignAdministratorGrantId
+  );
+  ownerWithSupportGrantSessionId = await addSession(
+    tenantA.ownerId, tenantA.tenantId, fullGrantId
+  );
 
   // Test-only database-clock harness: each timestamp adjustment and projection
   // occur in one SQL statement, then the caller transaction rolls back.
   await inspectorPool.query(`
     CREATE FUNCTION bm.test_evidence_upload_context_boundary(
+      requested_session_id uuid,
       requested_grant_id uuid,
       requested_evidence_id uuid,
       requested_boundary text
@@ -384,33 +565,35 @@ beforeAll(async () => {
       ELSE
         RAISE EXCEPTION 'Unknown test boundary';
       END IF;
-      RETURN bm.get_evidence_upload_context(requested_evidence_id);
+      RETURN bm.get_evidence_upload_context(
+        requested_session_id, requested_grant_id, requested_evidence_id
+      );
     END
     $test$;
-    REVOKE EXECUTE ON FUNCTION bm.test_evidence_upload_context_boundary(uuid,uuid,text)
+    REVOKE EXECUTE ON FUNCTION bm.test_evidence_upload_context_boundary(uuid,uuid,uuid,text)
       FROM PUBLIC;
-    GRANT EXECUTE ON FUNCTION bm.test_evidence_upload_context_boundary(uuid,uuid,text)
+    GRANT EXECUTE ON FUNCTION bm.test_evidence_upload_context_boundary(uuid,uuid,uuid,text)
       TO bm_app;
   `);
 });
 
 afterAll(async () => {
   await inspectorPool.query(
-    "DROP FUNCTION IF EXISTS bm.test_evidence_upload_context_boundary(uuid,uuid,text)"
+    "DROP FUNCTION IF EXISTS bm.test_evidence_upload_context_boundary(uuid,uuid,uuid,text)"
   ).catch(() => undefined);
   await Promise.all([pool.end(), workerPool.end(), inspectorPool.end()]);
 });
 
 describe("BM-008 create-authorized evidence upload context", () => {
   it("allows the primary owner for unknown-sensitivity evidence", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(tenantA.ownerId)))
+    await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId)))
       .resolves.toMatchObject({ metadataVersion: 1, nextObjectVersion: 1 });
   });
 
-  it("requires the authenticated identity to remain active", async () => {
-    await pool.query("UPDATE bm_auth.users SET status='suspended' WHERE id=$1", [tenantA.ownerId]);
+  it("requires the authenticated identity to remain active even while its session row exists", async () => {
+    await pool.query("UPDATE bm_auth.users SET status='disabled' WHERE id=$1", [tenantA.ownerId]);
     try {
-      await expect(getEvidenceUploadContext(pool, actorInput(tenantA.ownerId)))
+      await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId)))
         .resolves.toBeNull();
     } finally {
       await pool.query("UPDATE bm_auth.users SET status='active' WHERE id=$1", [tenantA.ownerId]);
@@ -418,73 +601,177 @@ describe("BM-008 create-authorized evidence upload context", () => {
   });
 
   it("allows a partner with evidence/create", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(partnerId)))
+    await expect(getEvidenceUploadContext(pool, sessionInput(partnerSessionId)))
       .resolves.toMatchObject({ metadataVersion: 1, nextObjectVersion: 1 });
   });
 
   it("allows a manager with exact location evidence/create", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(managerAllowedId)))
+    await expect(getEvidenceUploadContext(pool, sessionInput(managerAllowedSessionId)))
       .resolves.toMatchObject({ metadataVersion: 1, nextObjectVersion: 1 });
   });
 
   it("denies a manager without evidence/create", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(managerNoCreateId))).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, sessionInput(managerNoCreateSessionId))).resolves.toBeNull();
   });
 
   it("denies a create-enabled manager assigned to another location", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(managerWrongLocationId)))
+    await expect(getEvidenceUploadContext(pool, sessionInput(managerWrongLocationSessionId)))
       .resolves.toBeNull();
   });
 
   it("denies an employee even when an evidence/create grant exists", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(employeeId))).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, sessionInput(employeeSessionId))).resolves.toBeNull();
   });
 
   it("denies an active but unassigned identity", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(unassignedId))).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, sessionInput(unassignedSessionId))).resolves.toBeNull();
+  });
+
+  it("denies an expired authenticated session at the half-open expiry boundary", async () => {
+    const expiredSessionId = await addSession(
+      tenantA.ownerId, tenantA.tenantId, undefined, new Date(Date.now() - 1_000)
+    );
+    await expect(getEvidenceUploadContext(pool, sessionInput(expiredSessionId))).resolves.toBeNull();
+  });
+
+  it("denies a revoked session immediately", async () => {
+    const revokedSessionId = await addSession(tenantA.ownerId, tenantA.tenantId);
+    await pool.query("DELETE FROM bm_auth.sessions WHERE id=$1", [revokedSessionId]);
+    await expect(getEvidenceUploadContext(pool, sessionInput(revokedSessionId))).resolves.toBeNull();
+  });
+
+  it("denies revoked membership on the next call while the session remains valid", async () => {
+    await expect(getEvidenceUploadContext(pool, sessionInput(revokedManagerSessionId)))
+      .resolves.toMatchObject({ nextObjectVersion: 1 });
+    await changeMembership(pool, {
+      tenantId: tenantA.tenantId,
+      actorUserId: tenantA.ownerId,
+      membershipId: revokedManagerMembershipId,
+      role: "manager",
+      status: "revoked",
+      expectedVersion: 1,
+      idempotencyKey: randomUUID()
+    });
+    expect((await pool.query(
+      "SELECT count(*)::int AS count FROM bm_auth.sessions WHERE id=$1",
+      [revokedManagerSessionId]
+    )).rows[0]?.count).toBe(1);
+    await expect(getEvidenceUploadContext(pool, sessionInput(revokedManagerSessionId)))
+      .resolves.toBeNull();
+  });
+
+  it("rejects actor substitution while keeping the unassigned Session A authoritative", async () => {
+    await expect(rawContext({
+      sessionId: unassignedSessionId,
+      forgedActorId: tenantA.ownerId,
+      forgedTenantId: tenantA.tenantId
+    })).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId)))
+      .resolves.toMatchObject({ nextObjectVersion: 1 });
+  });
+
+  it("rejects tenant plus actor substitution for a real cross-tenant evidence ID", async () => {
+    await expect(rawContext({
+      sessionId: ownerSessionId,
+      evidenceId: foreignEvidenceId,
+      forgedActorId: tenantB.ownerId,
+      forgedTenantId: tenantB.tenantId
+    })).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(
+      pool, sessionInput(foreignOwnerSessionId, foreignEvidenceId)
+    )).resolves.toMatchObject({ nextObjectVersion: 1 });
   });
 
   it("denies a platform administrator without an approved support context", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(administratorId))).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, sessionInput(administratorSessionId))).resolves.toBeNull();
   });
 
   it("denies READ_ONLY support for mutation preparation", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      administratorId, unknownEvidenceId, readOnlyGrantId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      supportSession(readOnlyGrantId), unknownEvidenceId, readOnlyGrantId
     ))).resolves.toBeNull();
   });
 
   it("allows FULL support with exact evidence/create location and field scope", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      administratorId, unknownEvidenceId, fullGrantId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      supportSession(fullGrantId), unknownEvidenceId, fullGrantId
     ))).resolves.toMatchObject({ metadataVersion: 1, nextObjectVersion: 1 });
   });
 
+  it("denies FULL support when the authenticated principal is no longer an active administrator", async () => {
+    await pool.query(
+      "UPDATE bm_auth.platform_administrators SET status='disabled' WHERE user_id=$1",
+      [administratorId]
+    );
+    try {
+      await expect(getEvidenceUploadContext(pool, sessionInput(
+        supportSession(fullGrantId), unknownEvidenceId, fullGrantId
+      ))).resolves.toBeNull();
+    } finally {
+      await pool.query(
+        "UPDATE bm_auth.platform_administrators SET status='active' WHERE user_id=$1",
+        [administratorId]
+      );
+    }
+  });
+
+  it("binds support grants to the authenticated administrator principal", async () => {
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      administratorWithForeignGrantSessionId, unknownEvidenceId, foreignAdministratorGrantId
+    ))).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      supportSession(foreignAdministratorGrantId),
+      unknownEvidenceId,
+      foreignAdministratorGrantId
+    ))).resolves.toMatchObject({ nextObjectVersion: 1 });
+  });
+
+  it("does not let an owner session turn a platform support grant into authority", async () => {
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      ownerWithSupportGrantSessionId, unknownEvidenceId, fullGrantId
+    ))).resolves.toBeNull();
+  });
+
+  it("ignores forged support GUCs for both unauthorized and authorized sessions", async () => {
+    await expect(rawContext({
+      sessionId: unassignedSessionId,
+      forgedActorId: administratorId,
+      forgedTenantId: tenantA.tenantId,
+      forgedSupportGrantId: fullGrantId
+    })).resolves.toBeNull();
+    await expect(rawContext({
+      sessionId: ownerSessionId,
+      forgedActorId: otherAdministratorId,
+      forgedTenantId: tenantB.tenantId,
+      forgedSupportGrantId: foreignAdministratorGrantId
+    })).resolves.toMatchObject({ nextObjectVersion: 1 });
+  });
+
   it("denies FULL support at the wrong location", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      administratorId, unknownEvidenceId, fullWrongLocationGrantId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      supportSession(fullWrongLocationGrantId), unknownEvidenceId, fullWrongLocationGrantId
     ))).resolves.toBeNull();
   });
 
   it("denies FULL support without the exact create action", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      administratorId, unknownEvidenceId, fullWrongActionGrantId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      supportSession(fullWrongActionGrantId), unknownEvidenceId, fullWrongActionGrantId
     ))).resolves.toBeNull();
   });
 
   it("denies FULL support without the exact evidence field", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      administratorId, unknownEvidenceId, fullWrongFieldGrantId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      supportSession(fullWrongFieldGrantId), unknownEvidenceId, fullWrongFieldGrantId
     ))).resolves.toBeNull();
   });
 
   it("denies expired and revoked support", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      administratorId, unknownEvidenceId, expiredGrantId
-    ))).rejects.toThrow(/not active/u);
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      administratorId, unknownEvidenceId, revokedGrantId
-    ))).rejects.toThrow(/not active/u);
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      supportSession(expiredGrantId), unknownEvidenceId, expiredGrantId
+    ))).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      supportSession(revokedGrantId), unknownEvidenceId, revokedGrantId
+    ))).resolves.toBeNull();
   });
 
   it("uses half-open database time for support start and end", async () => {
@@ -495,20 +782,20 @@ describe("BM-008 create-authorized evidence upload context", () => {
   });
 
   it("returns the same inaccessible result for a valid foreign ID and a random UUID", async () => {
-    const foreign = await getEvidenceUploadContext(pool, actorInput(tenantA.ownerId, foreignEvidenceId));
-    const random = await getEvidenceUploadContext(pool, actorInput(tenantA.ownerId, randomUUID()));
+    const foreign = await getEvidenceUploadContext(pool, sessionInput(ownerSessionId, foreignEvidenceId));
+    const random = await getEvidenceUploadContext(pool, sessionInput(ownerSessionId, randomUUID()));
     expect(foreign).toBeNull();
     expect(random).toEqual(foreign);
   });
 
   it("denies valid same-tenant evidence outside a manager's authorized location", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      managerAllowedId, otherLocationEvidenceId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      managerAllowedSessionId, otherLocationEvidenceId
     ))).resolves.toBeNull();
   });
 
   it("allows create context while ordinary unknown-sensitivity view stays denied", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(tenantA.ownerId)))
+    await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId)))
       .resolves.toMatchObject({ nextObjectVersion: 1 });
     const ordinary = await withPolicyTransaction(
       pool,
@@ -528,7 +815,7 @@ describe("BM-008 create-authorized evidence upload context", () => {
   });
 
   it("returns only the approved minimum projection and no storage/capability data", async () => {
-    const context = await getEvidenceUploadContext(pool, actorInput(tenantA.ownerId));
+    const context = await getEvidenceUploadContext(pool, sessionInput(ownerSessionId));
     expect(context).toEqual({
       metadataVersion: 1,
       currentObjectVersion: null,
@@ -573,14 +860,14 @@ describe("BM-008 create-authorized evidence upload context", () => {
       [tenantA.tenantId, unknownEvidenceId]
     )).rows[0]?.state;
     const before = await snapshot();
-    const first = await getEvidenceUploadContext(pool, actorInput(tenantA.ownerId));
-    const second = await getEvidenceUploadContext(pool, actorInput(tenantA.ownerId));
+    const first = await getEvidenceUploadContext(pool, sessionInput(ownerSessionId));
+    const second = await getEvidenceUploadContext(pool, sessionInput(ownerSessionId));
     expect(second).toEqual(first);
     expect(await snapshot()).toEqual(before);
   });
 
   it("returns first-content context only for awaiting-content state", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(tenantA.ownerId)))
+    await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId)))
       .resolves.toMatchObject({
         currentObjectVersion: null,
         nextObjectVersion: 1
@@ -588,8 +875,8 @@ describe("BM-008 create-authorized evidence upload context", () => {
   });
 
   it("returns quarantined content as exact-replay-only context", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      tenantA.ownerId, quarantinedEvidenceId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      ownerSessionId, quarantinedEvidenceId
     ))).resolves.toMatchObject({
       currentObjectVersion: 1,
       nextObjectVersion: null
@@ -597,8 +884,8 @@ describe("BM-008 create-authorized evidence upload context", () => {
   });
 
   it("returns clean content as exact-replay-only without an overwrite version", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      tenantA.ownerId, cleanEvidenceId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      ownerSessionId, cleanEvidenceId
     ))).resolves.toMatchObject({
       currentObjectVersion: 1,
       nextObjectVersion: null
@@ -606,9 +893,83 @@ describe("BM-008 create-authorized evidence upload context", () => {
   });
 
   it("fails closed for rejected evidence", async () => {
-    await expect(getEvidenceUploadContext(pool, actorInput(
-      tenantA.ownerId, rejectedEvidenceId
+    await expect(getEvidenceUploadContext(pool, sessionInput(
+      ownerSessionId, rejectedEvidenceId
     ))).resolves.toBeNull();
+  });
+
+  it("fails closed when awaiting-content evidence is missing its declaration", async () => {
+    const evidenceId = await insertRawEvidence({ declaration: false });
+    await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId, evidenceId)))
+      .resolves.toBeNull();
+  });
+
+  it("fails closed when a current object version disagrees with the declaration", async () => {
+    const evidenceId = await insertRawEvidence({ mismatchedHead: true });
+    await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId, evidenceId)))
+      .resolves.toBeNull();
+  });
+
+  it("fails closed when awaiting-content hides an unreferenced object version", async () => {
+    const evidenceId = await insertRawEvidence({ hiddenVersion: true });
+    await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId, evidenceId)))
+      .resolves.toBeNull();
+  });
+
+  it("fails closed for an inconsistent awaiting-content metadata version", async () => {
+    const evidenceId = await insertRawEvidence({ version: 2 });
+    await expect(getEvidenceUploadContext(pool, sessionInput(ownerSessionId, evidenceId)))
+      .resolves.toBeNull();
+  });
+
+  it("proves the deferred head foreign key rejects a nonexistent object version", async () => {
+    const client = await inspectorPool.connect();
+    let code = "";
+    try {
+      await client.query("ALTER TABLE bm.evidence_objects NO FORCE ROW LEVEL SECURITY");
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO bm.evidence_objects
+          (tenant_id,id,location_id,purpose,source_kind,sensitivity,status,
+           current_object_version,created_by_actor_id,version)
+         VALUES ($1,$2,$3,'entry_attachment','manual_upload','unknown',
+           'quarantined',99,$4,2)`,
+        [tenantA.tenantId, randomUUID(), tenantA.locationId, tenantA.ownerId]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      code = (error as { code?: string }).code ?? "";
+      await client.query("ROLLBACK").catch(() => undefined);
+    } finally {
+      await client.query("ALTER TABLE bm.evidence_objects FORCE ROW LEVEL SECURITY");
+      client.release();
+    }
+    expect(code).toBe("23503");
+  });
+
+  it("proves the lifecycle/head check rejects an impossible clean row without a head", async () => {
+    const client = await inspectorPool.connect();
+    let code = "";
+    try {
+      await client.query("ALTER TABLE bm.evidence_objects NO FORCE ROW LEVEL SECURITY");
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO bm.evidence_objects
+          (tenant_id,id,location_id,purpose,source_kind,sensitivity,status,
+           current_object_version,created_by_actor_id,version)
+         VALUES ($1,$2,$3,'entry_attachment','manual_upload','unknown',
+           'clean',NULL,$4,3)`,
+        [tenantA.tenantId, randomUUID(), tenantA.locationId, tenantA.ownerId]
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      code = (error as { code?: string }).code ?? "";
+      await client.query("ROLLBACK").catch(() => undefined);
+    } finally {
+      await client.query("ALTER TABLE bm.evidence_objects FORCE ROW LEVEL SECURITY");
+      client.release();
+    }
+    expect(code).toBe("23514");
   });
 
   it("does not broaden bm_app evidence table privileges", async () => {
@@ -628,6 +989,22 @@ describe("BM-008 create-authorized evidence upload context", () => {
       version_mutate: false,
       declaration_select: true,
       declaration_mutate: false
+    });
+  });
+
+  it("does not grant bm_app or bm_worker raw authenticated-session access", async () => {
+    const acl = await inspectorPool.query(
+      `SELECT
+        has_table_privilege('bm_app','bm_auth.sessions','SELECT') AS app_table_select,
+        has_column_privilege('bm_app','bm_auth.sessions','id','SELECT') AS app_id_select,
+        has_column_privilege('bm_app','bm_auth.sessions','user_id','SELECT') AS app_user_select,
+        has_column_privilege('bm_worker','bm_auth.sessions','id','SELECT') AS worker_id_select`
+    );
+    expect(acl.rows[0]).toEqual({
+      app_table_select: false,
+      app_id_select: false,
+      app_user_select: false,
+      worker_id_select: false
     });
   });
 
@@ -660,20 +1037,40 @@ describe("BM-008 create-authorized evidence upload context", () => {
     expect(sequenceAcl.rows[0]?.allowed).toBe(0);
   });
 
-  it("uses the reviewed fixed-search-path application-command owner and exact ACL", async () => {
+  it("uses the reviewed fixed-search-path command owner and closes the legacy ACL", async () => {
     const routine = await inspectorPool.query(
       `SELECT procedure.prosecdef,procedure.provolatile,procedure.proconfig,
               owner.rolname AS owner,
               has_function_privilege('public',procedure.oid,'EXECUTE') AS public_execute,
               has_function_privilege('bm_app',procedure.oid,'EXECUTE') AS app_execute,
               has_function_privilege('bm_worker',procedure.oid,'EXECUTE') AS worker_execute,
-              pg_get_function_identity_arguments(procedure.oid) AS arguments
+              pg_get_function_identity_arguments(procedure.oid) AS arguments,
+              pg_get_functiondef(procedure.oid) AS definition
          FROM pg_proc procedure
          JOIN pg_namespace namespace ON namespace.oid=procedure.pronamespace
          JOIN pg_roles owner ON owner.oid=procedure.proowner
-        WHERE namespace.nspname='bm' AND procedure.proname='get_evidence_upload_context'`
+        WHERE namespace.nspname='bm' AND procedure.proname='get_evidence_upload_context'
+        ORDER BY arguments`
     );
-    expect(routine.rows).toEqual([{
+    expect(routine.rows.map((row) => ({
+      prosecdef: row.prosecdef,
+      provolatile: row.provolatile,
+      proconfig: row.proconfig,
+      owner: row.owner,
+      public_execute: row.public_execute,
+      app_execute: row.app_execute,
+      worker_execute: row.worker_execute,
+      arguments: row.arguments
+    }))).toEqual([{
+      prosecdef: true,
+      provolatile: "s",
+      proconfig: ["search_path=pg_catalog"],
+      owner: "bm_queue_executor",
+      public_execute: false,
+      app_execute: false,
+      worker_execute: false,
+      arguments: "requested_evidence_id uuid"
+    }, {
       prosecdef: true,
       provolatile: "s",
       proconfig: ["search_path=pg_catalog"],
@@ -681,11 +1078,34 @@ describe("BM-008 create-authorized evidence upload context", () => {
       public_execute: false,
       app_execute: true,
       worker_execute: false,
-      arguments: "requested_evidence_id uuid"
+      arguments: "requested_session_id uuid, requested_support_grant_id uuid, requested_evidence_id uuid"
     }]);
-    await expect(inspectorPool.query(
-      "SELECT bm.get_evidence_upload_context($1)",
-      [unknownEvidenceId]
-    )).rejects.toThrow(/authenticated application principal/u);
+    expect(routine.rows[1]?.definition).not.toMatch(/app\.(?:actor_id|tenant_id|support_grant_id)/u);
+
+    const owner = await inspectorPool.query(
+      `SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolinherit,rolbypassrls
+         FROM pg_roles WHERE rolname='bm_queue_executor'`
+    );
+    expect(owner.rows[0]).toEqual({
+      rolcanlogin: false,
+      rolsuper: false,
+      rolcreatedb: false,
+      rolcreaterole: false,
+      rolinherit: false,
+      rolbypassrls: false
+    });
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE bm_app");
+      await expect(client.query(
+        "SELECT bm.get_evidence_upload_context($1)", [unknownEvidenceId]
+      )).rejects.toThrow(/permission denied for function get_evidence_upload_context/u);
+      await client.query("ROLLBACK");
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+    }
   });
 });

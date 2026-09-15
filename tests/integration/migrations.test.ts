@@ -55,7 +55,8 @@ const foundationEvidenceMigrations = [
   "022_evidence_verification_queue_poisoning_remediation.sql",
   "023_evidence_verify_canonical_payload.sql",
   "024_evidence_verify_operation_recovery.sql",
-  "025_evidence_upload_context.sql"
+  "025_evidence_upload_context.sql",
+  "026_evidence_upload_context_authenticated_authority.sql"
 ];
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [...existingMigrations, ...foundationEvidenceMigrations];
@@ -541,10 +542,10 @@ describe("forward migration discipline", () => {
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
   }));
-  it("upgrades exact 001-024 without rewriting evidence or broadening table ACL", () =>
+  it("upgrades exact 001-025 without rewriting evidence or broadening table ACL", () =>
     disposable(async (url) => {
-      const through024 = allMigrations.slice(0, -1);
-      await applyExactMigrations(url, through024);
+      const through025 = allMigrations.slice(0, -1);
+      await applyExactMigrations(url, through025);
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -584,6 +585,13 @@ describe("forward migration discipline", () => {
           purpose: "entry_attachment",
           idempotencyKey: randomUUID()
         });
+        const sessionId = randomUUID();
+        await runtime.query(
+          `INSERT INTO bm_auth.sessions
+            (id,user_id,token,expires_at,auth_method,selected_tenant_id)
+           VALUES ($1,$2,$3,transaction_timestamp()+interval '1 hour','passkey',$4)`,
+          [sessionId, fixture.ownerId, `synthetic-migration-026-${randomUUID()}`, fixture.tenantId]
+        );
         const snapshot = async () => (await database.query(
           `SELECT jsonb_build_object(
             'evidence', (SELECT to_jsonb(object) FROM bm.evidence_objects object
@@ -611,13 +619,12 @@ describe("forward migration discipline", () => {
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
-          ...through024.map((name) => `unchanged ${name}`),
-          "applied 025_evidence_upload_context.sql"
+          ...through025.map((name) => `unchanged ${name}`),
+          "applied 026_evidence_upload_context_authenticated_authority.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
-          tenantId: fixture.tenantId,
-          actorId: fixture.ownerId,
+          sessionId,
           evidenceId: intake.id
         })).resolves.toMatchObject({
           metadataVersion: 1,
@@ -659,7 +666,7 @@ describe("forward migration discipline", () => {
   }));
   it("upgrades poisoned 001-021 verification history and drains it without reset or rewrite", () =>
     disposable(async (url) => {
-      const through021 = allMigrations.slice(0, -4);
+      const through021 = allMigrations.slice(0, -5);
       await applyExactMigrations(url, through021);
       const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeUrl.pathname = new URL(url).pathname;
@@ -851,7 +858,8 @@ describe("forward migration discipline", () => {
           "applied 022_evidence_verification_queue_poisoning_remediation.sql",
           "applied 023_evidence_verify_canonical_payload.sql",
           "applied 024_evidence_verify_operation_recovery.sql",
-          "applied 025_evidence_upload_context.sql"
+          "applied 025_evidence_upload_context.sql",
+          "applied 026_evidence_upload_context_authenticated_authority.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -937,7 +945,7 @@ describe("forward migration discipline", () => {
     }), 60_000);
   it("upgrades 001-022 legacy v1 work through latest without rewrite and drains it safely", () =>
     disposable(async (url) => {
-      const through022 = allMigrations.slice(0, -3);
+      const through022 = allMigrations.slice(0, -4);
       await applyExactMigrations(url, through022);
       const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeUrl.pathname = new URL(url).pathname;
@@ -1029,7 +1037,8 @@ describe("forward migration discipline", () => {
           ...through022.map((name) => `unchanged ${name}`),
           "applied 023_evidence_verify_canonical_payload.sql",
           "applied 024_evidence_verify_operation_recovery.sql",
-          "applied 025_evidence_upload_context.sql"
+          "applied 025_evidence_upload_context.sql",
+          "applied 026_evidence_upload_context_authenticated_authority.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -1069,7 +1078,7 @@ describe("forward migration discipline", () => {
     }), 60_000);
   it("upgrades an exact 001-023 stranded version-1000 operation and recovers it normally", () =>
     disposable(async (url) => {
-      const through023 = allMigrations.slice(0, -2);
+      const through023 = allMigrations.slice(0, -3);
       await applyExactMigrations(url, through023);
       const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeUrl.pathname = new URL(url).pathname;
@@ -1260,7 +1269,8 @@ describe("forward migration discipline", () => {
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
           ...through023.map((name) => `unchanged ${name}`),
           "applied 024_evidence_verify_operation_recovery.sql",
-          "applied 025_evidence_upload_context.sql"
+          "applied 025_evidence_upload_context.sql",
+          "applied 026_evidence_upload_context_authenticated_authority.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -1950,29 +1960,36 @@ describe("R2-01 clean checkout migration integrity", () => {
     }
   });
   it("preserves migrations 001-021 byte-for-byte from the Foundation QA remediation starting SHA", () => {
-    for (const name of [...existingMigrations, ...foundationEvidenceMigrations.slice(0, -4)]) {
+    for (const name of [...existingMigrations, ...foundationEvidenceMigrations.slice(0, 3)]) {
       const blob = spawnSync("git", ["show", `f1d0f63e7a54df29cd6d891cafac8520f2740237:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it("preserves migrations 001-022 byte-for-byte from the BMF-QA-003 starting SHA", () => {
-    for (const name of allMigrations.slice(0, -3)) {
+    for (const name of allMigrations.slice(0, -4)) {
       const blob = spawnSync("git", ["show", `2d8ce260d9a415271a9ca9620f151175b40bed1c:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it("preserves migrations 001-023 byte-for-byte from the R3 final-blocker starting SHA", () => {
-    for (const name of allMigrations.slice(0, -2)) {
+    for (const name of allMigrations.slice(0, -3)) {
       const blob = spawnSync("git", ["show", `9589abb86bd675c8b3833fd5596a11fa457554b3:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it("preserves migrations 001-024 byte-for-byte from the upload-context base SHA", () => {
-    for (const name of allMigrations.slice(0, -1)) {
+    for (const name of allMigrations.slice(0, -2)) {
       const blob = spawnSync("git", ["show", `433f4fc462a7dd9c0ce8ddcdde6f36d0606492da:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-025 byte-for-byte from the remediation starting SHA", () => {
+    for (const name of allMigrations.slice(0, -1)) {
+      const blob = spawnSync("git", ["show", `2d28bb2d38bdd49d7beb3728373d130a245a86b5:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }

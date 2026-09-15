@@ -57,6 +57,7 @@ interface Fixture {
 
 let tenantA: Fixture;
 let tenantB: Fixture;
+let partnerId: string;
 let managerId: string;
 let employeeId: string;
 
@@ -371,14 +372,21 @@ async function createSupportGrant(
 beforeAll(async () => {
   tenantA = await fixture("a");
   tenantB = await fixture("b");
+  partnerId = randomUUID();
   managerId = randomUUID();
   employeeId = randomUUID();
   await pool.query(
     `INSERT INTO bm_auth.users (id, name, email, email_verified, status) VALUES
-      ($1, 'Synthetic evidence manager', $3, true, 'active'),
-      ($2, 'Synthetic evidence employee', $4, true, 'active')`,
-    [managerId, employeeId, `manager-${managerId}@example.invalid`, `employee-${employeeId}@example.invalid`]
+      ($1, 'Synthetic evidence partner', $4, true, 'active'),
+      ($2, 'Synthetic evidence manager', $5, true, 'active'),
+      ($3, 'Synthetic evidence employee', $6, true, 'active')`,
+    [partnerId, managerId, employeeId, `partner-${partnerId}@example.invalid`,
+      `manager-${managerId}@example.invalid`, `employee-${employeeId}@example.invalid`]
   );
+  await addTenantMembership(pool, {
+    tenantId: tenantA.tenantId, actorUserId: tenantA.ownerId, subjectUserId: partnerId,
+    role: "partner", idempotencyKey: randomUUID()
+  });
   const managerMembership = await addTenantMembership(pool, {
     tenantId: tenantA.tenantId, actorUserId: tenantA.ownerId, subjectUserId: managerId,
     role: "manager", idempotencyKey: randomUUID()
@@ -490,7 +498,9 @@ describe("BM-008 Foundation intake, immutable content, and replay", () => {
       .rejects.toThrow(/not authorized/u);
   });
 
-  it("permits only an explicitly delegated manager at the exact location", async () => {
+  it("permits partner and explicitly delegated manager, but denies the manager at another location", async () => {
+    await expect(startEvidenceIntake(pool, intakeInput(tenantA, { actorId: partnerId })))
+      .resolves.toMatchObject({ state: "awaiting_content" });
     await expect(startEvidenceIntake(pool, intakeInput(tenantA, { actorId: managerId })))
       .resolves.toMatchObject({ state: "awaiting_content" });
     await expect(startEvidenceIntake(pool, intakeInput(tenantA, {

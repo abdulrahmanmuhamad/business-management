@@ -42,6 +42,15 @@ import {
 } from "@bm/integrations";
 import type { EvidenceMediaType } from "@bm/domain";
 import { processOneEvidenceVerificationWork } from "../../apps/worker/src/evidence-verification.js";
+import {
+  qaMalformedJpegBytes,
+  qaMalformedPdfBytes,
+  qaMalformedPngBytes,
+  validCsvBytes,
+  validJpegBytes,
+  validPdfBytes,
+  validPngBytes
+} from "../fixtures/evidence-formats.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -73,8 +82,18 @@ interface Sample {
   body(): AsyncIterable<Uint8Array>;
 }
 
-const pdfBytes = new TextEncoder().encode("%PDF-1.4\n% synthetic BM-008\n%%EOF\n");
-const pdfSample = byteSample("synthetic-report.pdf", "application/pdf", pdfBytes, 7);
+const pdfSample = byteSample("synthetic-report.pdf", "application/pdf", validPdfBytes, 7);
+const validSamples = [
+  pdfSample,
+  byteSample("synthetic-photo.jpg", "image/jpeg", validJpegBytes, 11),
+  byteSample("synthetic-image.png", "image/png", validPngBytes, 5),
+  byteSample("synthetic-data.csv", "text/csv", validCsvBytes, 4)
+] as const;
+const malformedSamples = [
+  byteSample("malformed-marker-document.pdf", "application/pdf", qaMalformedPdfBytes, 5),
+  byteSample("malformed-marker-image.jpg", "image/jpeg", qaMalformedJpegBytes, 3),
+  byteSample("malformed-crc-image.png", "image/png", qaMalformedPngBytes, 4)
+] as const;
 let root: string;
 let storage: PrivateObjectStorage;
 let tenantA: Fixture;
@@ -207,7 +226,29 @@ async function storeOriginal(
     expectedSha256: sample.sha256,
     body: inspector.inspect(sample.body())
   });
-  return { stored, inspection: inspector.finalize() };
+  return { stored, inspection: await inspector.finalize() };
+}
+
+async function storeBypassingIngress(
+  selected: Fixture,
+  intake: EvidenceIntakeResult,
+  sample: Sample
+) {
+  const key = buildPrivateEvidenceObjectKey({
+    tenantId: selected.tenantId,
+    evidenceId: intake.id,
+    objectVersion: 1
+  });
+  return storage.put({
+    tenantId: selected.tenantId,
+    evidenceId: intake.id,
+    objectVersion: 1,
+    key,
+    mediaType: sample.mediaType,
+    expectedByteSize: BigInt(sample.byteSize),
+    expectedSha256: sample.sha256,
+    body: sample.body()
+  });
 }
 
 async function commitStored(
@@ -252,6 +293,15 @@ async function processExpected(jobId: string): Promise<void> {
     if (result.jobId === jobId && result.status === "succeeded") return;
   }
   throw new Error("Expected BM-008 verification job was not completed.");
+}
+
+async function processExpectedResult(jobId: string) {
+  for (let index = 0; index < 500; index += 1) {
+    const result = await processOneEvidenceVerificationWork(workerPool, storage);
+    if (result.status === "idle") break;
+    if (result.jobId === jobId) return result;
+  }
+  throw new Error("Expected BM-008 verification job did not settle.");
 }
 
 async function failExpected(jobId: string, unavailable: PrivateObjectStorage): Promise<void> {
@@ -402,6 +452,98 @@ describe("BM-008 private evidence ingestion", () => {
     });
   });
 
+  it.each(validSamples)("verifies genuine $mediaType bytes clean in the independent worker", async (sample) => {
+    const intake = await start(tenantA, sample);
+    const published = await storeOriginal(tenantA, intake, sample);
+    const committed = await commitStored(tenantA, intake, sample, published);
+    const result = await processExpectedResult(await enqueueExpected(committed.outbox_event_id));
+    expect(result).toMatchObject({ status: "succeeded", lifecycle: "clean" });
+    await expect(getAuthorizedEvidenceRecord(pool, {
+      ...actor(tenantA), evidenceId: intake.id
+    })).resolves.toMatchObject({
+      status: "clean",
+      mediaType: sample.mediaType,
+      byteSize: String(sample.byteSize),
+      sha256: sample.sha256
+    });
+  });
+
+  it.each(malformedSamples)(
+    "rejects malformed $mediaType at ingress before publication or commit",
+    async (sample) => {
+      const intake = await start(tenantA, sample);
+      await expect(storeOriginal(tenantA, intake, sample)).rejects.toMatchObject({
+        code: "MALFORMED_CONTENT"
+      });
+      const key = buildPrivateEvidenceObjectKey({
+        tenantId: tenantA.tenantId, evidenceId: intake.id, objectVersion: 1
+      });
+      await expect(storage.open({
+        tenantId: tenantA.tenantId,
+        evidenceId: intake.id,
+        objectVersion: 1,
+        key
+      })).rejects.toBeDefined();
+      const state = await inspectorPool.query(
+        `SELECT current_object_version,
+          (SELECT count(*)::int FROM bm.evidence_object_versions version
+            WHERE version.tenant_id=evidence.tenant_id AND version.evidence_id=evidence.id) AS versions,
+          (SELECT count(*)::int FROM bm.evidence_async_operations operation
+            WHERE operation.tenant_id=evidence.tenant_id AND operation.evidence_id=evidence.id) AS operations,
+          (SELECT count(*)::int FROM bm.durable_jobs job
+            WHERE job.tenant_id=evidence.tenant_id AND job.evidence_id=evidence.id) AS jobs
+         FROM bm.evidence_objects evidence WHERE tenant_id=$1 AND id=$2`,
+        [tenantA.tenantId, intake.id]
+      );
+      expect(state.rows).toEqual([{
+        current_object_version: null, versions: 0, operations: 0, jobs: 0
+      }]);
+    }
+  );
+
+  it.each(malformedSamples)(
+    "keeps stored malformed $mediaType non-clean when worker hash and size match",
+    async (sample) => {
+      const intake = await start(tenantA, sample);
+      const stored = await storeBypassingIngress(tenantA, intake, sample);
+      const committed = await commitEvidenceContent(pool, {
+        ...actor(tenantA),
+        evidenceId: intake.id,
+        expectedEvidenceVersion: intake.version,
+        objectVersion: 1,
+        actualMediaType: sample.mediaType,
+        actualByteSize: sample.byteSize,
+        actualChecksumSha256: sample.sha256,
+        storageProvider: stored.provider,
+        storageKey: stored.key,
+        ...(stored.providerObjectVersion === undefined ? {} : {
+          providerObjectVersion: stored.providerObjectVersion
+        }),
+        idempotencyKey: randomUUID()
+      });
+      const result = await processExpectedResult(await enqueueExpected(committed.outbox_event_id));
+      expect(result).toMatchObject({ status: "succeeded", lifecycle: "quarantined" });
+
+      const authoritative = await inspectorPool.query<{
+        byte_size: string;
+        checksum_sha256: string;
+        status: string;
+      }>(
+        `SELECT version.byte_size::text,version.checksum_sha256,evidence.status
+           FROM bm.evidence_object_versions version
+           JOIN bm.evidence_objects evidence
+             ON evidence.tenant_id=version.tenant_id AND evidence.id=version.evidence_id
+          WHERE version.tenant_id=$1 AND version.evidence_id=$2 AND version.object_version=1`,
+        [tenantA.tenantId, intake.id]
+      );
+      expect(authoritative.rows).toEqual([{
+        byte_size: String(sample.byteSize),
+        checksum_sha256: sample.sha256,
+        status: "quarantined"
+      }]);
+    }
+  );
+
   it("conflicts a changed command replay and never overwrites an occupied immutable key", async () => {
     const intake = await start(tenantA, pdfSample);
     const published = await storeOriginal(tenantA, intake, pdfSample);
@@ -412,7 +554,7 @@ describe("BM-008 private evidence ingestion", () => {
     })).rejects.toMatchObject({ code: "23505" });
 
     const changed = byteSample("synthetic-report.pdf", "application/pdf",
-      new TextEncoder().encode("%PDF-1.4\n% changed BM-008\n%%EOF\n"));
+      new Uint8Array(Buffer.concat([Buffer.from(validPdfBytes), Buffer.from("\n")])));
     await expect(storage.put({
       tenantId: tenantA.tenantId,
       evidenceId: intake.id,

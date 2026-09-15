@@ -8,8 +8,22 @@ import {
 } from "../../packages/domain/src/index.js";
 import {
   EvidenceContentError,
-  EvidenceContentInspector
+  EvidenceContentInspector,
+  maximumEvidenceImageDimension,
+  maximumEvidenceImagePixelCount
 } from "../../packages/integrations/src/index.js";
+import {
+  mutatePngChunk,
+  qaMalformedJpegBytes,
+  qaMalformedPdfBytes,
+  qaMalformedPngBytes,
+  removePngChunk,
+  replacePdfStartXref,
+  validCsvBytes,
+  validJpegBytes,
+  validPdfBytes,
+  validPngBytes
+} from "../fixtures/evidence-formats.js";
 
 const encoder = new TextEncoder();
 
@@ -35,20 +49,32 @@ async function inspect(
     }
   })();
   for await (const chunk of inspector.inspect(body)) {
-    // Deliberately consume the stream without collecting the original.
     expect(chunk.byteLength).toBeGreaterThan(0);
   }
   return inspector.finalize();
 }
 
+function withFinalJpegEoi(bytes: Uint8Array): Uint8Array {
+  return new Uint8Array(Buffer.concat([Buffer.from(bytes), Buffer.from([0xff, 0xd9])]));
+}
+
+function corruptPdfObjectOffset(bytes: Uint8Array): Uint8Array {
+  const text = Buffer.from(bytes).toString("latin1");
+  let replaced = false;
+  return new Uint8Array(Buffer.from(text.replace(/[0-9]{10} 00000 n /gu, (entry) => {
+    if (replaced) return entry;
+    replaced = true;
+    return "0000000001 00000 n ";
+  }), "latin1"));
+}
+
 describe("BM-008 evidence intake declaration", () => {
   it("accepts exactly the frozen declaration shape", () => {
-    const bytes = encoder.encode("heading,value\nsynthetic,1\n");
     expect(parseEvidenceIntake({
       filename: "synthetic.csv",
       media_type: "text/csv",
-      byte_size: bytes.byteLength,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
+      byte_size: validCsvBytes.byteLength,
+      sha256: createHash("sha256").update(validCsvBytes).digest("hex"),
       purpose: "pos_report"
     })).toMatchObject({ filename: "synthetic.csv", mediaType: "text/csv", purpose: "pos_report" });
   });
@@ -62,7 +88,8 @@ describe("BM-008 evidence intake declaration", () => {
     "x".repeat(256)
   ])("rejects unsafe filename metadata %j", (filename) => {
     expect(() => parseEvidenceIntake({
-      filename, media_type: "application/pdf", byte_size: 1, sha256: "a".repeat(64), purpose: "pnc_report"
+      filename, media_type: "application/pdf", byte_size: 1,
+      sha256: "a".repeat(64), purpose: "pnc_report"
     })).toThrow(/filename/iu);
   });
 
@@ -78,23 +105,13 @@ describe("BM-008 evidence intake declaration", () => {
   });
 });
 
-describe("BM-008 actual-byte inspection", () => {
-  const pdf = encoder.encode("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
-  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 2, 0xff, 0xd9]);
-  const png = new Uint8Array([
-    137, 80, 78, 71, 13, 10, 26, 10,
-    0, 0, 0, 13, 73, 72, 68, 82,
-    0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
-  ]);
-  const csv = encoder.encode("name,value\nsynthetic,42\n");
-
+describe("BM-008 structurally valid evidence fixtures", () => {
   it.each([
-    [pdf, "application/pdf"],
-    [jpeg, "image/jpeg"],
-    [png, "image/png"],
-    [csv, "text/csv"]
-  ] as const)("recognizes supported actual bytes as %s", async (bytes, mediaType) => {
+    [validPdfBytes, "application/pdf"],
+    [validJpegBytes, "image/jpeg"],
+    [validPngBytes, "image/png"],
+    [validCsvBytes, "text/csv"]
+  ] as const)("recognizes genuine parseable bytes as %s", async (bytes, mediaType) => {
     await expect(inspect(bytes, mediaType, 2)).resolves.toMatchObject({
       byteSize: BigInt(bytes.byteLength),
       sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -104,45 +121,110 @@ describe("BM-008 actual-byte inspection", () => {
     });
   });
 
-  it("quarantines an obvious declared-type mismatch without guessing clean", async () => {
-    await expect(inspect(pdf, "image/png")).resolves.toMatchObject({
+  it("uses valid actual bytes for declaration mismatch behavior", async () => {
+    await expect(inspect(validPdfBytes, "image/png")).resolves.toMatchObject({
       actualMediaType: "application/pdf",
       status: "quarantined",
       reasons: ["DECLARED_MEDIA_TYPE_MISMATCH"]
     });
   });
+});
+
+describe("BM-008 PDF corruption matrix", () => {
+  it.each([
+    ["QA marker/object/EOF fake without xref and trailer", qaMalformedPdfBytes],
+    ["invalid startxref outside the file", replacePdfStartXref(validPdfBytes, 999_999)],
+    ["truncated final structure", validPdfBytes.subarray(0, validPdfBytes.byteLength - 8)],
+    ["random binary wrapped in PDF markers", encoder.encode("%PDF-1.7\nrandom\u0000binary\n%%EOF\n")],
+    ["xref entry pointing at the wrong object offset", corruptPdfObjectOffset(validPdfBytes)]
+  ])("rejects %s", async (_label, bytes) => {
+    await expect(inspect(bytes, "application/pdf")).rejects.toMatchObject({ code: "MALFORMED_CONTENT" });
+  });
+});
+
+describe("BM-008 JPEG corruption matrix", () => {
+  const invalidSegmentLength = new Uint8Array([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x42, 0x4d, 0xff, 0xd9
+  ]);
+  const truncatedScan = withFinalJpegEoi(validJpegBytes.subarray(0, validJpegBytes.byteLength - 20));
+  const noFrameOrScan = new Uint8Array([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x42, 0x4d, 0xff, 0xd9
+  ]);
 
   it.each([
-    [encoder.encode("%PDF-1.7\ntruncated"), "application/pdf"],
-    [new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]), "image/jpeg"],
-    [new Uint8Array([0, 1, 2, 3, 4, 5]), "text/csv"]
-  ] as const)("rejects malformed or binary content %#", async (bytes, mediaType) => {
-    await expect(inspect(bytes, mediaType)).rejects.toBeInstanceOf(EvidenceContentError);
+    ["QA SOI/body/EOI marker fake", qaMalformedJpegBytes],
+    ["invalid segment length", invalidSegmentLength],
+    ["truncated entropy-coded scan", truncatedScan],
+    ["missing SOF and SOS", noFrameOrScan],
+    ["missing EOI", validJpegBytes.subarray(0, validJpegBytes.byteLength - 2)],
+    ["truncated EOI", validJpegBytes.subarray(0, validJpegBytes.byteLength - 1)]
+  ])("rejects %s", async (_label, bytes) => {
+    await expect(inspect(bytes, "image/jpeg")).rejects.toMatchObject({ code: "MALFORMED_CONTENT" });
+  });
+});
+
+describe("BM-008 PNG corruption matrix", () => {
+  const invalidIhdrCrc = mutatePngChunk(validPngBytes, "IHDR", (data) => { data[0] ^= 1; }, false);
+  const invalidIdatCrc = mutatePngChunk(validPngBytes, "IDAT", (data) => { data[4] ^= 1; }, false);
+  const corruptZlib = mutatePngChunk(validPngBytes, "IDAT", (data) => {
+    data[data.byteLength - 1] ^= 1;
+  }, true);
+  const zeroWidth = mutatePngChunk(validPngBytes, "IHDR", (data) => { data.fill(0, 0, 4); }, true);
+  const oversizedWidth = mutatePngChunk(validPngBytes, "IHDR", (data) => {
+    Buffer.from(data.buffer, data.byteOffset, 4).writeUInt32BE(maximumEvidenceImageDimension + 1, 0);
+  }, true);
+  const oversizedPixels = mutatePngChunk(validPngBytes, "IHDR", (data) => {
+    const dimension = Math.floor(Math.sqrt(maximumEvidenceImagePixelCount)) + 1;
+    const view = Buffer.from(data.buffer, data.byteOffset, 8);
+    view.writeUInt32BE(dimension, 0);
+    view.writeUInt32BE(dimension, 4);
+  }, true);
+
+  it.each([
+    ["QA invalid IHDR CRC with no IDAT", qaMalformedPngBytes],
+    ["invalid IHDR CRC", invalidIhdrCrc],
+    ["invalid IDAT CRC", invalidIdatCrc],
+    ["missing IDAT", removePngChunk(validPngBytes, "IDAT")],
+    ["corrupt zlib payload with a matching chunk CRC", corruptZlib],
+    ["truncated chunk", validPngBytes.subarray(0, validPngBytes.byteLength - 5)],
+    ["zero IHDR width with matching CRC", zeroWidth],
+    ["dimension above the per-axis ceiling", oversizedWidth],
+    ["pixel count above the decoded-image ceiling", oversizedPixels]
+  ])("rejects %s", async (_label, bytes) => {
+    await expect(inspect(bytes, "image/png")).rejects.toMatchObject({ code: "MALFORMED_CONTENT" });
+  });
+});
+
+describe("BM-008 CSV and bounded-input behavior", () => {
+  it.each([
+    ["invalid UTF-8", new Uint8Array([0x66, 0x6f, 0x80, 0x0a])],
+    ["binary pretending to be CSV", new Uint8Array([0x41, 0x00, 0x42, 0x01])]
+  ])("rejects %s", async (_label, bytes) => {
+    await expect(inspect(bytes, "text/csv")).rejects.toMatchObject({ code: "UNSUPPORTED_CONTENT" });
   });
 
   it("uses actual bytes for size and SHA-256", async () => {
-    const sizeMismatch = new EvidenceContentInspector({ ...declaration(csv, "text/csv"), byteSize: csv.byteLength + 1 });
+    const sizeMismatch = new EvidenceContentInspector({
+      ...declaration(validCsvBytes, "text/csv"), byteSize: validCsvBytes.byteLength + 1
+    });
     await expect(async () => {
-      for await (const chunk of sizeMismatch.inspect((async function* () { yield csv; })())) { void chunk; }
+      for await (const chunk of sizeMismatch.inspect((async function* () { yield validCsvBytes; })())) void chunk;
     }).rejects.toMatchObject({ code: "DECLARED_SIZE_MISMATCH" });
 
-    const hashMismatch = new EvidenceContentInspector({ ...declaration(csv, "text/csv"), sha256: "0".repeat(64) });
+    const hashMismatch = new EvidenceContentInspector({
+      ...declaration(validCsvBytes, "text/csv"), sha256: "0".repeat(64)
+    });
     await expect(async () => {
-      for await (const chunk of hashMismatch.inspect((async function* () { yield csv; })())) { void chunk; }
+      for await (const chunk of hashMismatch.inspect((async function* () { yield validCsvBytes; })())) void chunk;
     }).rejects.toMatchObject({ code: "DECLARED_HASH_MISMATCH" });
   });
 
-  it("rejects zero bytes and more than 20 MiB while retaining only bounded inspection windows", async () => {
+  it("rejects zero bytes and more than the 20 MiB compressed-input ceiling", async () => {
     const empty = new EvidenceContentInspector({
       filename: "empty.csv", mediaType: "text/csv", byteSize: 1,
       sha256: "0".repeat(64), purpose: "entry_attachment"
     });
-    try {
-      empty.finalize();
-      throw new Error("Expected empty content to fail.");
-    } catch (error) {
-      expect(error).toMatchObject({ code: "EMPTY_CONTENT" });
-    }
+    await expect(empty.finalize()).rejects.toMatchObject({ code: "EMPTY_CONTENT" });
 
     const chunk = new Uint8Array(64 * 1024).fill(65);
     const oversized = new EvidenceContentInspector({
@@ -154,24 +236,21 @@ describe("BM-008 actual-byte inspection", () => {
     }).toThrowError(expect.objectContaining({ code: "CONTENT_TOO_LARGE" }));
   });
 
-  it("inspects the full 20 MiB boundary as chunks without constructing a complete body", async () => {
+  it("streams the full 20 MiB CSV boundary without a whole-body parser buffer", async () => {
     const chunk = new Uint8Array(64 * 1024).fill(65);
     const chunkCount = maximumEvidenceByteSize / chunk.byteLength;
     const digest = createHash("sha256");
     for (let index = 0; index < chunkCount; index += 1) digest.update(chunk);
     const inspector = new EvidenceContentInspector({
-      filename: "large-synthetic.csv",
-      mediaType: "text/csv",
-      byteSize: maximumEvidenceByteSize,
-      sha256: digest.digest("hex"),
-      purpose: "entry_attachment"
+      filename: "large-synthetic.csv", mediaType: "text/csv", byteSize: maximumEvidenceByteSize,
+      sha256: digest.digest("hex"), purpose: "entry_attachment"
     });
     let observed = 0;
     for await (const item of inspector.inspect((async function* () {
       for (let index = 0; index < chunkCount; index += 1) yield chunk;
     })())) observed += item.byteLength;
     expect(observed).toBe(maximumEvidenceByteSize);
-    expect(inspector.finalize()).toMatchObject({
+    await expect(inspector.finalize()).resolves.toMatchObject({
       byteSize: BigInt(maximumEvidenceByteSize), actualMediaType: "text/csv", status: "clean"
     });
   });
@@ -182,6 +261,20 @@ describe("BM-008 actual-byte inspection", () => {
     );
     await expect(inspect(malicious, "text/csv", 7)).resolves.toMatchObject({
       actualMediaType: "text/csv", status: "clean"
+    });
+  });
+
+  it("normalizes parser failures without leaking parser or path details", async () => {
+    await expect(inspect(qaMalformedPdfBytes, "application/pdf")).rejects.toEqual(
+      expect.objectContaining({
+        name: "EvidenceContentError",
+        code: "MALFORMED_CONTENT",
+        message: "PDF content is structurally invalid."
+      })
+    );
+    await inspect(qaMalformedPdfBytes, "application/pdf").catch((error: unknown) => {
+      expect(error).toBeInstanceOf(EvidenceContentError);
+      expect(String(error)).not.toMatch(/pdfjs|node_modules|private|\\|\//iu);
     });
   });
 });

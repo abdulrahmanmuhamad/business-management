@@ -6,6 +6,15 @@ import {
 } from "../../packages/database/dist/index.js";
 import { createLocalPrivateObjectStorage } from "../../packages/integrations/dist/index.js";
 import { processOneEvidenceVerificationWork } from "../../apps/worker/dist/evidence-verification.js";
+import {
+  qaMalformedJpegBytes,
+  qaMalformedPdfBytes,
+  qaMalformedPngBytes,
+  validCsvBytes,
+  validJpegBytes,
+  validPdfBytes,
+  validPngBytes
+} from "../fixtures/evidence-formats.js";
 
 const locationId = "00000000-0000-4000-8000-000000000803";
 const tenantId = "00000000-0000-4000-8000-000000000801";
@@ -14,7 +23,7 @@ const foreignOwnerId = "00000000-0000-4000-8000-000000000779";
 const ownerEmail = "e2e-user-b@example.invalid";
 const unauthorizedEmail = "e2e-user@example.invalid";
 const foreignOwnerEmail = "e2e-cross-tenant@example.invalid";
-const bytes = Buffer.from("%PDF-1.4\n% synthetic BM-008 browser journey\n%%EOF\n", "utf8");
+const bytes = Buffer.from(validPdfBytes);
 const sha256 = createHash("sha256").update(bytes).digest("hex");
 
 async function signInWithOtp(
@@ -104,7 +113,7 @@ test("owner ingests, verifies, reads, and downloads private evidence while anoth
       "content-type": "application/octet-stream",
       "idempotency-key": contentKey
     },
-    data: Buffer.from("%PDF-1.4\n% changed replay\n%%EOF\n", "utf8")
+    data: Buffer.concat([bytes, Buffer.from("\n")])
   });
   expect(changedReplay.status()).toBe(409);
   expect(await changedReplay.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
@@ -274,4 +283,127 @@ test("unknown-sensitivity upload uses only authenticated server authority and ve
   );
   expect(crossTenantReplay.status()).toBe(404);
   expect(JSON.stringify(await crossTenantReplay.json())).not.toContain(slot.id);
+});
+
+test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean", async ({
+  page,
+  request
+}) => {
+  const workerUrl = process.env.TEST_WORKER_DATABASE_URL;
+  const inspectorUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+  const storageRoot = process.env.PRIVATE_OBJECT_STORAGE_ROOT;
+  if (workerUrl === undefined || inspectorUrl === undefined || storageRoot === undefined) {
+    throw new Error("The BM-008 format journey requires isolated database and storage configuration.");
+  }
+  await signInWithOtp(page, request, ownerEmail);
+  const samples = [
+    { filename: "valid.pdf", mediaType: "application/pdf", bytes: validPdfBytes },
+    { filename: "valid.jpg", mediaType: "image/jpeg", bytes: validJpegBytes },
+    { filename: "valid.png", mediaType: "image/png", bytes: validPngBytes },
+    { filename: "valid.csv", mediaType: "text/csv", bytes: validCsvBytes }
+  ] as const;
+  const workerPool = createDatabasePool(workerUrl);
+  const inspectorPool = createDatabasePool(inspectorUrl);
+  const storage = createLocalPrivateObjectStorage(storageRoot);
+  try {
+    for (const sample of samples) {
+      const sampleHash = createHash("sha256").update(sample.bytes).digest("hex");
+      const intake = await page.request.post(`/api/v1/locations/${locationId}/evidence`, {
+        headers: {
+          origin: "http://localhost:3100",
+          "content-type": "application/json",
+          "idempotency-key": `e2e-valid-${sample.filename}-${randomUUID()}`
+        },
+        data: {
+          filename: sample.filename,
+          media_type: sample.mediaType,
+          byte_size: sample.bytes.byteLength,
+          sha256: sampleHash,
+          purpose: "pnc_report"
+        }
+      });
+      expect(intake.status()).toBe(200);
+      const slot = await intake.json() as { id: string };
+      const content = await page.request.put(`/api/v1/evidence/${slot.id}/content`, {
+        headers: {
+          origin: "http://localhost:3100",
+          "content-type": "application/octet-stream",
+          "idempotency-key": `e2e-valid-content-${randomUUID()}`
+        },
+        data: Buffer.from(sample.bytes)
+      });
+      expect(content.status()).toBe(202);
+
+      for (let attempt = 0; attempt < 500; attempt += 1) {
+        await processOneEvidenceVerificationJobEnqueue(workerPool);
+        await processOneEvidenceVerificationWork(workerPool, storage);
+        const metadata = await page.request.get(`/api/v1/evidence/${slot.id}`);
+        if (metadata.status() === 200 && (await metadata.json() as { status: string }).status === "clean") break;
+      }
+      const metadata = await page.request.get(`/api/v1/evidence/${slot.id}`);
+      expect(metadata.status()).toBe(200);
+      expect(await metadata.json()).toMatchObject({
+        id: slot.id,
+        media_type: sample.mediaType,
+        byte_size: sample.bytes.byteLength,
+        sha256: sampleHash,
+        status: "clean"
+      });
+    }
+
+    const malformedSamples = [
+      { filename: "malformed.pdf", mediaType: "application/pdf", bytes: qaMalformedPdfBytes },
+      { filename: "malformed.jpg", mediaType: "image/jpeg", bytes: qaMalformedJpegBytes },
+      { filename: "malformed.png", mediaType: "image/png", bytes: qaMalformedPngBytes }
+    ] as const;
+    for (const sample of malformedSamples) {
+      const intake = await page.request.post(`/api/v1/locations/${locationId}/evidence`, {
+        headers: {
+          origin: "http://localhost:3100",
+          "content-type": "application/json",
+          "idempotency-key": `e2e-malformed-${sample.filename}-${randomUUID()}`
+        },
+        data: {
+          filename: sample.filename,
+          media_type: sample.mediaType,
+          byte_size: sample.bytes.byteLength,
+          sha256: createHash("sha256").update(sample.bytes).digest("hex"),
+          purpose: "pnc_report"
+        }
+      });
+      expect(intake.status()).toBe(200);
+      const slot = await intake.json() as { id: string };
+      const content = await page.request.put(`/api/v1/evidence/${slot.id}/content`, {
+        headers: {
+          origin: "http://localhost:3100",
+          "content-type": "application/octet-stream",
+          "idempotency-key": `e2e-malformed-content-${randomUUID()}`
+        },
+        data: Buffer.from(sample.bytes)
+      });
+      expect(content.status()).toBe(422);
+      expect(await content.json()).toMatchObject({ code: "INVALID_FIELDS" });
+
+      const state = await inspectorPool.query(
+        `SELECT evidence.status,evidence.current_object_version,
+          (SELECT count(*)::int FROM bm.evidence_object_versions version
+            WHERE version.tenant_id=evidence.tenant_id AND version.evidence_id=evidence.id) AS versions,
+          (SELECT count(*)::int FROM bm.evidence_async_operations operation
+            WHERE operation.tenant_id=evidence.tenant_id AND operation.evidence_id=evidence.id) AS operations,
+          (SELECT count(*)::int FROM bm.durable_jobs job
+            WHERE job.tenant_id=evidence.tenant_id AND job.evidence_id=evidence.id) AS jobs
+         FROM bm.evidence_objects evidence WHERE evidence.tenant_id=$1 AND evidence.id=$2`,
+        [tenantId, slot.id]
+      );
+      expect(state.rows).toEqual([{
+        status: "awaiting_content",
+        current_object_version: null,
+        versions: 0,
+        operations: 0,
+        jobs: 0
+      }]);
+    }
+  } finally {
+    await Promise.all([workerPool.end(), inspectorPool.end()]);
+  }
 });

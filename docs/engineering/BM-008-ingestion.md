@@ -1,39 +1,48 @@
 # BM-008 private evidence / ingestion handoff
 
-Status: partially implemented and blocked on the reviewed Foundation request in `BM-008-foundation-request.md`. No production ingestion claim is made.
+Status: operational evidence intake is implemented on the merged Foundation migrations 019–024. The development/test provider is synthetic local private storage, not a production storage selection. One post-merge Foundation projection gap remains for unknown-sensitivity `entry_attachment` upload contexts, described below.
 
-## Implemented safe subset
+## Implemented path
 
-- `@bm/domain` strictly parses the frozen `EvidenceIntake` shape and rejects missing/unknown fields, unsafe filename metadata, non-canonical hashes, unsupported media/purpose, zero bytes, and values above 20 MiB.
-- `@bm/integrations` performs one-pass bounded-memory SHA-256, byte counting, UTF-8/control checks, and source-independent PDF/JPEG/PNG/CSV identification. Actual bytes decide type. A valid declared/actual mismatch produces a quarantine result; empty, oversized, hash/size-mismatched, unsupported, or obviously truncated input is rejected.
-- The local development/test adapter streams to a mode-0600 sibling temporary file, independently verifies actual size/digest, fsyncs, and atomically hard-links to the canonical MG-02 key without overwrite. Identical retries converge after integrity comparison; different bytes at an occupied key conflict. Reads are streams and re-verify the stored file. There is no URL or delete surface and no production durability claim.
-- Metadata and download route handlers implement authentication, tenant/location/sensitivity checks, unknown-sensitivity denial, IDOR-safe not-found behavior, no storage-field serialization, attachment-only disposition, no-cache headers, and an application-proxy stream. The download opens only a clean current object, verifies size/hash before response, and re-resolves authorization/head state before every emitted chunk.
-- Start/upload routes validate the frozen request envelope and authority, then return frozen-shaped `503 UNAVAILABLE` without mutating state or consuming upload bytes. This is intentional: creating a slot without its immutable declaration or storing an object without an atomic reviewed transition would create unverifiable state.
+- `POST /api/v1/locations/{locationId}/evidence` parses the frozen `EvidenceIntake`, derives tenant/actor/support identity on the server, checks the current application policy, and invokes `startEvidenceIntake`. The Foundation command remains authoritative for active identity, tenant, location, action, field, support scope, declaration immutability, attribution, and idempotency.
+- `PUT /api/v1/evidence/{evidenceId}/content` accepts only same-origin `application/octet-stream` with a bounded idempotency key. For an authorized operational evidence row it loads the immutable declaration, streams the request once through actual-byte validation into the local private adapter, and invokes `commitEvidenceContent`. Only the first immutable original is accepted; an exact replay converges through the original command parameters and any changed replay conflicts.
+- The application maps inaccessible/authorization failures to indistinguishable `404`, validation to `400`/`422`, idempotency/version/state conflicts to `409`, and storage or unknown database outcomes to `503`. SQL text, foreign IDs, storage paths/keys, provider internals, lease capabilities, and database details are not serialized.
+- `GET /api/v1/evidence/{evidenceId}` returns only the frozen safe metadata projection. `GET /download` proxies a clean current object, verifies stored size/digest before returning it, applies private/no-store and attachment/nosniff headers, and refreshes policy plus authoritative head state before every emitted chunk.
 
-Managers deny until an explicit evidence feature exists; `integration_settings` is not treated as a surrogate. Employees deny until BM-009 supplies live/responsible context. Platform administrators receive no business access. Support scope is evaluated in application policy, but actual evidence access returns unavailable because current evidence RLS rejects support; it is never bypassed.
+## Storage and compensation
 
-## Storage/database compensation
+The local development/test adapter uses canonical `tenants/{tenant}/evidence/{evidence}/versions/{version}/original` keys only. Filenames never form paths. It streams to a mode-0600 temporary sibling, enforces the 20 MiB bound, calculates actual SHA-256 and exact size, fsyncs, and atomically hard-links without replacement. Reads remain private streams; there is no URL or delete API and no durability/backup claim.
 
-There is no distributed transaction claim. The intended sequence after Foundation support is:
+There is no object/PostgreSQL transaction claim:
 
-1. validate authority and immutable intake declaration;
-2. stream through the byte inspector into a private temporary object;
-3. publish the immutable canonical object only after byte validation succeeds;
-4. execute the reviewed database acceptance command;
-5. enqueue fixed durable verification through the command's outbox state.
+1. A validation or storage failure before immutable publication creates no evidence version.
+2. A published object followed by a successful Foundation commit creates one version, head advance, operation, audit, v2 outbox delivery, and verification path atomically in PostgreSQL.
+3. If the commit fails or its outcome is unknown, the private object is retained and the route best-effort records its bounded canonical identity with `recordEvidenceReconciliationMarker`. It is never represented as clean evidence.
+4. An identical retry reuses the immutable object and converges through Foundation command idempotency. Different bytes cannot overwrite the key.
 
-Failure before publication removes only the exact temporary file. Storage failure leaves the database slot awaiting content. A DB failure after publication can leave a private canonical orphan but cannot expose a clean database record; identical retry converges on that object. Different-byte retry cannot overwrite it. The orphan is safe and identity-addressable, but automated reconciliation is blocked on the requested Foundation inventory/marker command. Runtime deletion is intentionally absent.
+## Verification worker
 
-## Duplicate and lifecycle policy
+The enabled worker requires an absolute `PRIVATE_OBJECT_STORAGE_ROOT`. Its normal mediated poll performs the Foundation delivery/enqueue passes, claims fixed evidence verification work, validates only the Foundation-supplied canonical object identity, streams the private original through an independent size/digest/type inspection, and uses only the fixed success/failure settlement APIs.
 
-SHA-256 plus exact byte size identifies tenant-local candidates, not business identity. Separate uploads remain separate logical evidence and separate canonical objects. There is no cross-tenant lookup, physical sharing, or existence response. Same evidence/same bytes may converge; same evidence/different bytes conflicts.
+New ingress remains `internal.evidence.verify.v2`; the Foundation converts the canonical string version to its compatibility v1 job internally. The application neither constructs internal verification events nor consumes caller-selected tenant, handler, service, capability, path, or bytes from a payload. Migration 024 remains the sole owner of same-operation malformed-event recovery. Missing/integrity-mismatched data is rejected by Foundation settlement; type ambiguity remains quarantined/needs-attention; transient provider/stream failures use retryable failure settlement. No OCR, parser, extraction, or future operation behavior is present.
 
-Malformed, unsupported, empty, oversized, or declared-integrity-mismatched input is rejected before canonical publication. A supported and internally valid original whose actual type disagrees with the declaration is retainable but quarantined. Only frozen lifecycle values are used. The current trigger is preserved and no raw lifecycle update is attempted.
+## Authorization and milestone boundaries
 
-## Worker and event boundary
+Owner and partner paths rely on their effective Foundation evidence grants. A manager needs an exact active location evidence grant. READ_ONLY support can perform only granted reads; FULL support requires exact tenant/location/action/field scope. Expired/revoked support and platform-admin identity alone deny. Employees remain fail-closed because BM-009 has not supplied a schedule/responsibility authority; no shift responsibility is inferred.
 
-The MG-02 no-op worker remains unchanged because substituting real effects without a reviewed claim/settlement command would violate its zero-table-ACL capability boundary. The required mapping is documented in the Foundation request: fixed `internal.evidence.verify.v1` → closed validator → fixed handler → fixed mediated settlement. Raw bytes, arbitrary names, dynamic imports, and document-selected behavior are prohibited. Document text is never interpreted as an instruction.
+SHA-256 plus exact size is tenant-local duplicate-candidate information only. Same bytes remain distinct logical evidence with distinct per-tenant/per-evidence physical keys. There is no cross-tenant checksum oracle or shared object.
 
-## Limits
+## Post-merge Foundation request
 
-POST intake and PUT upload cannot succeed, so complete API/E2E, role matrix, crash convergence, operation status, audit/outbox attribution, and clean lifecycle acceptance remain blocked. The metadata/download code can serve only previously committed compatible rows and local-private objects. PostgreSQL integration execution additionally requires this worktree's pinned PostgreSQL 18.6 or Docker.
+Migration 019 deliberately makes `entry_attachment` sensitivity `unknown`, and `bm.evidence_action_authorized(..., 'view', ...)` deliberately denies unknown sensitivity. The only application `SELECT` policies for `bm.evidence_objects` and `bm.evidence_intake_declarations` are view-based. Consequently, even an owner who has just successfully created an `entry_attachment` cannot load its immutable declaration for the pre-storage upload check. The same limitation affects a legitimate create-only evidence grant that does not also include view. Application code cannot safely bypass FORCE RLS or publish bytes before resolving authoritative evidence location/declaration scope.
+
+Foundation should add a least-privilege, SECURITY DEFINER database-package command such as `getEvidenceUploadContext(evidenceId)` with these exact semantics:
+
+- derive tenant, actor, and support grant from the mediated transaction;
+- lock/read the named evidence plus immutable intake declaration without granting table access;
+- require current active identity and exact `evidence/create/evidence` authority for the evidence location and sensitivity, including FULL support rules; READ_ONLY support must deny;
+- return only evidence ID, location ID, metadata version, current object version/status, purpose, declared filename/media type/exact size/SHA-256, and the next allowed object version;
+- return inaccessible and unauthorized IDs identically, expose no storage identity or private original, and retain employee fail-closed behavior;
+- provide a stable command/replay boundary sufficient to prevent authorization changes between context resolution and publication from becoming anything more than a bounded private reconciliation marker.
+
+Until that reviewed primitive exists, operational `pos_report`/`pnc_report` owner/partner/authorized-manager/FULL-support paths are acceptance-tested, while unknown-sensitivity `entry_attachment` and create-only-without-view upload stop before byte consumption with inaccessible-object behavior. No migration or public contract was changed in BM-008.

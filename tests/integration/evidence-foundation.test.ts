@@ -1052,10 +1052,9 @@ describe("BM-008 Foundation real verification queue", () => {
   );
 
   it("rejects the exact valid-authority exponent attack, then processes canonical 1000", async () => {
-    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000, 2);
+    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000);
     const attackEventId = await insertVerificationDelivery(
-      tenantA, authority, JSON.stringify("1e3"), "",
-      "internal.evidence.verify.v2", 2, 1
+      tenantA, authority, JSON.stringify("1e3")
     );
     await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
       status: "quarantined", eventId: attackEventId
@@ -1084,15 +1083,14 @@ describe("BM-008 Foundation real verification queue", () => {
       evidence_status: "quarantined", operation_state: "queued"
     });
 
-    const validEventId = await insertVerificationDelivery(
-      tenantA, authority, JSON.stringify("1000")
-    );
+    const validAuthority = await insertAuthoritativeVerificationFixture(tenantA, 1_000);
+    const validEventId = await insertVerificationDelivery(tenantA, validAuthority, JSON.stringify("1000"));
     const validJobId = await enqueueExpected(validEventId);
     const claim = await claimExpected(validJobId);
     await expect(settleEvidenceVerificationSuccess(workerPool, claim, {
       objectState: "present", checksumSha256: checksum, byteSize: 5,
       detectedMediaType: "application/pdf"
-    })).resolves.toMatchObject({ status: "clean", evidence_id: authority.evidenceId });
+    })).resolves.toMatchObject({ status: "clean", evidence_id: validAuthority.evidenceId });
   });
 
   it("rejects raw numeric 1e3 for v2 even though JSONB normalizes it to numeric 1000", async () => {

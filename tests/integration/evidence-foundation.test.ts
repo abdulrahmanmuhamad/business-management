@@ -228,6 +228,9 @@ interface AuthoritativeVerificationFixture {
   readonly evidenceId: string;
   readonly operationId: string;
   readonly aggregateVersion: number;
+  readonly commandKey: string;
+  readonly eventId: string;
+  readonly auditId: string;
 }
 
 async function insertVerificationDelivery(
@@ -239,7 +242,7 @@ async function insertVerificationDelivery(
   schemaVersion = 2,
   aggregateVersion = authority.aggregateVersion
 ): Promise<string> {
-  const eventId = randomUUID();
+  const eventId = authority.eventId;
   const payload = `{"evidence_id":"${authority.evidenceId}","evidence_object_version":${versionJson}${extraPayload}}`;
   const client = await inspectorPool.connect();
   try {
@@ -268,6 +271,32 @@ async function insertVerificationDelivery(
   }
 }
 
+async function quarantineVerificationDeliveryForUpgradeProbe(
+  selected: Fixture,
+  eventId: string
+): Promise<void> {
+  const client = await inspectorPool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_queue_executor");
+    await client.query(
+      `UPDATE bm.outbox_deliveries
+          SET status='quarantined',attempt_count=1,
+              failed_at=transaction_timestamp(),quarantined_at=transaction_timestamp(),
+              last_error='Unsupported or malformed evidence verification event.'
+        WHERE tenant_id=$1 AND event_id=$2
+          AND consumer='evidence-verify-job-enqueuer' AND status='pending'`,
+      [selected.tenantId, eventId]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function insertAuthoritativeVerificationFixture(
   selected: Fixture,
   objectVersion: number,
@@ -276,6 +305,9 @@ async function insertAuthoritativeVerificationFixture(
   const evidenceId = randomUUID();
   const operationId = randomUUID();
   const commandKey = randomUUID();
+  const eventId = randomUUID();
+  const auditId = randomUUID();
+  const storageKey = canonicalKey(selected, evidenceId, objectVersion);
   const client = await inspectorPool.connect();
   try {
     await client.query("BEGIN");
@@ -293,8 +325,7 @@ async function insertAuthoritativeVerificationFixture(
         (tenant_id,evidence_id,object_version,original_filename,media_type,byte_size,
          checksum_sha256,storage_provider,storage_key,created_by_actor_id)
        VALUES ($1,$2,$3,'boundary.pdf','application/pdf',5,$4,'local-test',$5,$6)`,
-      [selected.tenantId, evidenceId, objectVersion, checksum,
-        canonicalKey(selected, evidenceId, objectVersion), selected.ownerId]
+      [selected.tenantId, evidenceId, objectVersion, checksum, storageKey, selected.ownerId]
     );
     await client.query(
       `INSERT INTO bm.evidence_intake_declarations
@@ -306,8 +337,31 @@ async function insertAuthoritativeVerificationFixture(
     await client.query(
       `INSERT INTO bm.idempotency_records
         (tenant_id,actor_id,operation,idempotency_key,request_hash,status,response,completed_at)
-       VALUES ($1,$2,'evidence.commit_content',$3,$4,'completed','{}'::jsonb,transaction_timestamp())`,
-      [selected.tenantId, selected.ownerId, commandKey, "f".repeat(64)]
+       VALUES (
+         $1,$2,'evidence.commit_content',$3,
+         bm.evidence_command_hash(jsonb_build_object(
+           'evidence_id',$4::uuid::text,
+           'expected_evidence_version',1,
+           'object_version',$5::integer,
+           'actual_media_type','application/pdf',
+           'actual_byte_size',5::bigint,
+           'actual_checksum_sha256',$6::text,
+           'storage_provider','local-test',
+           'storage_key',$7::text,
+           'provider_object_version',NULL
+         )),
+         'completed',jsonb_build_object(
+           'evidence_id',$4::uuid,
+           'evidence_version',$8::integer,
+           'object_version',$5::integer,
+           'status','quarantined',
+           'operation_id',$9::uuid,
+           'audit_id',$10::uuid,
+           'outbox_event_id',$11::uuid
+         ),transaction_timestamp()
+       )`,
+      [selected.tenantId, selected.ownerId, commandKey, evidenceId, objectVersion,
+        checksum, storageKey, aggregateVersion, operationId, auditId, eventId]
     );
     await client.query(
       `INSERT INTO bm.evidence_async_operations
@@ -318,7 +372,7 @@ async function insertAuthoritativeVerificationFixture(
         aggregateVersion, selected.ownerId, commandKey]
     );
     await client.query("COMMIT");
-    return { evidenceId, operationId, aggregateVersion };
+    return { evidenceId, operationId, aggregateVersion, commandKey, eventId, auditId };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -1051,46 +1105,275 @@ describe("BM-008 Foundation real verification queue", () => {
     }
   );
 
-  it("rejects the exact valid-authority exponent attack, then processes canonical 1000", async () => {
-    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000);
+  it("recovers the exact version-1000 operation after a malformed exponent delivery", async () => {
+    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000, 2);
     const attackEventId = await insertVerificationDelivery(
       tenantA, authority, JSON.stringify("1e3")
     );
     await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
       status: "quarantined", eventId: attackEventId
     });
-    const attacked = await inspectorPool.query(
-      `SELECT delivery.status,delivery.attempt_count,
-              (SELECT count(*)::int FROM bm.durable_jobs job
-                WHERE job.tenant_id=delivery.tenant_id
-                  AND job.source_outbox_event_id=delivery.event_id) AS jobs,
-              (SELECT count(*)::int FROM bm.consumer_effects effect
-                WHERE effect.tenant_id=delivery.tenant_id
-                  AND effect.event_id=delivery.event_id) AS effects,
-              evidence.status AS evidence_status,operation.state AS operation_state
-         FROM bm.outbox_deliveries delivery
-         JOIN bm.outbox_events event
-           ON event.tenant_id=delivery.tenant_id AND event.id=delivery.event_id
-         JOIN bm.evidence_objects evidence
-           ON evidence.tenant_id=event.tenant_id AND evidence.id=event.aggregate_id
-         JOIN bm.evidence_async_operations operation
-           ON operation.tenant_id=evidence.tenant_id AND operation.evidence_id=evidence.id
-        WHERE delivery.tenant_id=$1 AND delivery.event_id=$2`,
-      [tenantA.tenantId, attackEventId]
-    );
-    expect(attacked.rows[0]).toEqual({
-      status: "quarantined", attempt_count: 1, jobs: 0, effects: 0,
-      evidence_status: "quarantined", operation_state: "queued"
+    const replay = await commitEvidenceContent(pool, {
+      tenantId: tenantA.tenantId, actorId: tenantA.ownerId,
+      evidenceId: authority.evidenceId, expectedEvidenceVersion: 1,
+      objectVersion: 1_000, actualMediaType: "application/pdf", actualByteSize: 5,
+      actualChecksumSha256: checksum, storageProvider: "local-test",
+      storageKey: canonicalKey(tenantA, authority.evidenceId, 1_000),
+      idempotencyKey: authority.commandKey
+    });
+    expect(replay).toMatchObject({
+      evidence_id: authority.evidenceId, evidence_version: 2,
+      object_version: 1_000, operation_id: authority.operationId,
+      outbox_event_id: attackEventId
     });
 
-    const validAuthority = await insertAuthoritativeVerificationFixture(tenantA, 1_000);
-    const validEventId = await insertVerificationDelivery(tenantA, validAuthority, JSON.stringify("1000"));
-    const validJobId = await enqueueExpected(validEventId);
+    await expect(commitEvidenceContent(pool, {
+      tenantId: tenantA.tenantId, actorId: tenantA.ownerId,
+      evidenceId: authority.evidenceId, expectedEvidenceVersion: 2,
+      objectVersion: 1_001, actualMediaType: "application/pdf", actualByteSize: 5,
+      actualChecksumSha256: checksum, storageProvider: "local-test",
+      storageKey: canonicalKey(tenantA, authority.evidenceId, 1_001),
+      idempotencyKey: randomUUID()
+    })).rejects.toThrow(/verification is still active/u);
+
+    const recovery = await inspectorPool.query<{
+      recovery_event_id: string; malformed_payload: unknown; malformed_status: string;
+      recovery_payload: unknown; recovery_status: string; operation_id: string;
+      operation_state: string; operation_job_id: string | null; operations: number;
+      recovery_events: number; malformed_jobs: number;
+    }>(
+      `SELECT recovery.id AS recovery_event_id,
+              malformed.payload AS malformed_payload,
+              malformed_delivery.status AS malformed_status,
+              recovery.payload AS recovery_payload,
+              recovery_delivery.status AS recovery_status,
+              operation.id AS operation_id,operation.state AS operation_state,
+              operation.job_id AS operation_job_id,
+              (SELECT count(*)::int FROM bm.evidence_async_operations candidate
+                WHERE candidate.tenant_id=operation.tenant_id
+                  AND candidate.evidence_id=operation.evidence_id) AS operations,
+              (SELECT count(*)::int FROM bm.outbox_events candidate
+                WHERE candidate.tenant_id=operation.tenant_id
+                  AND candidate.recovery_operation_id=operation.id) AS recovery_events,
+              (SELECT count(*)::int FROM bm.durable_jobs job
+                WHERE job.tenant_id=malformed.tenant_id
+                  AND job.source_outbox_event_id=malformed.id) AS malformed_jobs
+         FROM bm.outbox_events malformed
+         JOIN bm.outbox_deliveries malformed_delivery
+           ON malformed_delivery.tenant_id=malformed.tenant_id
+          AND malformed_delivery.event_id=malformed.id
+          AND malformed_delivery.consumer='evidence-verify-job-enqueuer'
+         JOIN bm.outbox_events recovery
+           ON recovery.tenant_id=malformed.tenant_id
+          AND recovery.recovery_source_event_id=malformed.id
+         JOIN bm.outbox_deliveries recovery_delivery
+           ON recovery_delivery.tenant_id=recovery.tenant_id
+          AND recovery_delivery.event_id=recovery.id
+          AND recovery_delivery.consumer='evidence-verify-job-enqueuer'
+         JOIN bm.evidence_async_operations operation
+           ON operation.tenant_id=recovery.tenant_id
+          AND operation.id=recovery.recovery_operation_id
+        WHERE malformed.tenant_id=$1 AND malformed.id=$2`,
+      [tenantA.tenantId, attackEventId]
+    );
+    expect(recovery.rows[0]).toEqual({
+      recovery_event_id: expect.any(String),
+      malformed_payload: {
+        evidence_id: authority.evidenceId, evidence_object_version: "1e3"
+      },
+      malformed_status: "quarantined",
+      recovery_payload: {
+        evidence_id: authority.evidenceId, evidence_object_version: "1000"
+      },
+      recovery_status: "pending", operation_id: authority.operationId,
+      operation_state: "queued", operation_job_id: null,
+      operations: 1, recovery_events: 1, malformed_jobs: 0
+    });
+
+    const recoveryEventId = recovery.rows[0]?.recovery_event_id;
+    if (recoveryEventId === undefined) throw new Error("Expected one canonical recovery event.");
+    const validJobId = await enqueueExpected(recoveryEventId);
     const claim = await claimExpected(validJobId);
+    expect(claim).toMatchObject({
+      evidenceId: authority.evidenceId,
+      evidenceObjectVersion: 1_000,
+      operationId: authority.operationId,
+      sourceOutboxEventId: recoveryEventId
+    });
     await expect(settleEvidenceVerificationSuccess(workerPool, claim, {
       objectState: "present", checksumSha256: checksum, byteSize: 5,
       detectedMediaType: "application/pdf"
-    })).resolves.toMatchObject({ status: "clean", evidence_id: validAuthority.evidenceId });
+    })).resolves.toMatchObject({ status: "clean", evidence_id: authority.evidenceId });
+
+    const completed = await inspectorPool.query(
+      `SELECT operation.state AS operation_state,evidence.status AS evidence_status,
+              (SELECT count(*)::int FROM bm.evidence_async_operations candidate
+                WHERE candidate.tenant_id=operation.tenant_id
+                  AND candidate.evidence_id=operation.evidence_id) AS operations,
+              (SELECT count(*)::int FROM bm.outbox_events candidate
+                WHERE candidate.tenant_id=operation.tenant_id
+                  AND candidate.recovery_operation_id=operation.id) AS recovery_events,
+              (SELECT count(*)::int FROM bm.durable_jobs job
+                WHERE job.tenant_id=operation.tenant_id
+                  AND job.operation_id=operation.id) AS jobs,
+              (SELECT count(*)::int FROM bm.job_enqueue_receipts receipt
+                WHERE receipt.tenant_id=operation.tenant_id
+                  AND receipt.outbox_event_id=$3) AS receipts,
+              (SELECT count(*)::int FROM bm.consumer_effects effect
+                WHERE effect.tenant_id=operation.tenant_id
+                  AND effect.event_id=$3) AS effects,
+              (SELECT count(*)::int FROM bm.job_attempts attempt
+                WHERE attempt.tenant_id=operation.tenant_id
+                  AND attempt.job_id=$4) AS attempts
+         FROM bm.evidence_async_operations operation
+         JOIN bm.evidence_objects evidence
+           ON evidence.tenant_id=operation.tenant_id AND evidence.id=operation.evidence_id
+        WHERE operation.tenant_id=$1 AND operation.id=$2`,
+      [tenantA.tenantId, authority.operationId, recoveryEventId, validJobId]
+    );
+    expect(completed.rows[0]).toEqual({
+      operation_state: "succeeded", evidence_status: "clean", operations: 1,
+      recovery_events: 1, jobs: 1, receipts: 1, effects: 2, attempts: 1
+    });
+
+    const next = await commitEvidenceContent(pool, {
+      tenantId: tenantA.tenantId, actorId: tenantA.ownerId,
+      evidenceId: authority.evidenceId, expectedEvidenceVersion: 3,
+      objectVersion: 1_001, actualMediaType: "application/pdf", actualByteSize: 5,
+      actualChecksumSha256: checksum, storageProvider: "local-test",
+      storageKey: canonicalKey(tenantA, authority.evidenceId, 1_001),
+      idempotencyKey: randomUUID()
+    });
+    expect(next).toMatchObject({ object_version: 1_001, status: "quarantined" });
+    expect((await inspectorPool.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM bm.evidence_async_operations
+        WHERE tenant_id=$1 AND evidence_id=$2`,
+      [tenantA.tenantId, authority.evidenceId]
+    )).rows[0]?.count).toBe(2);
+  });
+
+  it("deduplicates ten two-session recovery races for the same stranded operation", async () => {
+    for (let race = 0; race < 10; race += 1) {
+      const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000, 2);
+      const malformedEventId = await insertVerificationDelivery(
+        tenantA, authority, JSON.stringify("1e3")
+      );
+      await quarantineVerificationDeliveryForUpgradeProbe(tenantA, malformedEventId);
+
+      const results = await Promise.all([
+        processOneEvidenceVerificationJobEnqueue(workerPool),
+        processOneEvidenceVerificationJobEnqueue(workerPool)
+      ]);
+      expect(results.filter((result) => result.status === "enqueued")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "idle")).toHaveLength(1);
+
+      const state = await inspectorPool.query<{
+        event_id: string; job_id: string; recoveries: number; jobs: number;
+        receipts: number; enqueue_effects: number; malformed_attempts: number;
+        malformed_status: string;
+      }>(
+        `SELECT recovery.id AS event_id,job.id AS job_id,
+                (SELECT count(*)::int FROM bm.outbox_events candidate
+                  WHERE candidate.tenant_id=$1
+                    AND candidate.recovery_operation_id=$2) AS recoveries,
+                (SELECT count(*)::int FROM bm.durable_jobs candidate
+                  WHERE candidate.tenant_id=$1 AND candidate.operation_id=$2) AS jobs,
+                (SELECT count(*)::int FROM bm.job_enqueue_receipts receipt
+                  WHERE receipt.tenant_id=$1 AND receipt.outbox_event_id=recovery.id) AS receipts,
+                (SELECT count(*)::int FROM bm.consumer_effects effect
+                  WHERE effect.tenant_id=$1 AND effect.event_id=recovery.id
+                    AND effect.consumer='evidence-verify-job-enqueuer') AS enqueue_effects,
+                malformed_delivery.attempt_count AS malformed_attempts,
+                malformed_delivery.status AS malformed_status
+           FROM bm.outbox_events recovery
+           JOIN bm.durable_jobs job
+             ON job.tenant_id=recovery.tenant_id
+            AND job.source_outbox_event_id=recovery.id
+           JOIN bm.outbox_deliveries malformed_delivery
+             ON malformed_delivery.tenant_id=recovery.tenant_id
+            AND malformed_delivery.event_id=recovery.recovery_source_event_id
+            AND malformed_delivery.consumer='evidence-verify-job-enqueuer'
+          WHERE recovery.tenant_id=$1 AND recovery.recovery_operation_id=$2`,
+        [tenantA.tenantId, authority.operationId]
+      );
+      expect(state.rows[0]).toMatchObject({
+        recoveries: 1, jobs: 1, receipts: 1, enqueue_effects: 1,
+        malformed_attempts: 1, malformed_status: "quarantined"
+      });
+      const jobId = state.rows[0]?.job_id;
+      if (jobId === undefined) throw new Error("Expected one recovery job in race.");
+      const claim = await claimExpected(jobId);
+      await settleEvidenceVerificationSuccess(workerPool, claim, {
+        objectState: "present", checksumSha256: checksum, byteSize: 5,
+        detectedMediaType: "application/pdf"
+      });
+      expect((await inspectorPool.query<{ state: string }>(
+        `SELECT state FROM bm.evidence_async_operations
+          WHERE tenant_id=$1 AND id=$2`,
+        [tenantA.tenantId, authority.operationId]
+      )).rows[0]?.state).toBe("succeeded");
+    }
+  });
+
+  it("bounds an authoritative running operation that cannot receive recovery work", async () => {
+    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000, 2);
+    const eventId = await insertVerificationDelivery(tenantA, authority, JSON.stringify("1e3"));
+    const executor = await inspectorPool.connect();
+    try {
+      await executor.query("BEGIN");
+      await executor.query("SET LOCAL ROLE bm_queue_executor");
+      await executor.query(
+        `UPDATE bm.evidence_async_operations
+            SET state='running',version=version+1
+          WHERE tenant_id=$1 AND id=$2`,
+        [tenantA.tenantId, authority.operationId]
+      );
+      await executor.query("COMMIT");
+    } catch (error) {
+      await executor.query("ROLLBACK");
+      throw error;
+    } finally {
+      executor.release();
+    }
+    await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
+      status: "quarantined", eventId
+    });
+    const state = await inspectorPool.query(
+      `SELECT operation.state,operation.error_code,
+              (SELECT count(*)::int FROM bm.outbox_events recovery
+                WHERE recovery.tenant_id=operation.tenant_id
+                  AND recovery.recovery_operation_id=operation.id) AS recoveries
+         FROM bm.evidence_async_operations operation
+        WHERE operation.tenant_id=$1 AND operation.id=$2`,
+      [tenantA.tenantId, authority.operationId]
+    );
+    expect(state.rows[0]).toEqual({
+      state: "failed", error_code: "VERIFICATION_RECOVERY_FAILED", recoveries: 0
+    });
+  });
+
+  it("does not resurrect a malformed delivery for a superseded evidence head", async () => {
+    const authority = await insertAuthoritativeVerificationFixture(tenantA, 1_000);
+    const eventId = await insertVerificationDelivery(tenantA, authority, JSON.stringify("1e3"));
+    await supersedeEvidenceHeadForTest(tenantA, authority.evidenceId, 1_001);
+    await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
+      status: "quarantined", eventId
+    });
+    const state = await inspectorPool.query(
+      `SELECT operation.state,operation.error_code,evidence.current_object_version,
+              (SELECT count(*)::int FROM bm.outbox_events recovery
+                WHERE recovery.tenant_id=operation.tenant_id
+                  AND recovery.recovery_operation_id=operation.id) AS recoveries
+         FROM bm.evidence_async_operations operation
+         JOIN bm.evidence_objects evidence
+           ON evidence.tenant_id=operation.tenant_id AND evidence.id=operation.evidence_id
+        WHERE operation.tenant_id=$1 AND operation.id=$2`,
+      [tenantA.tenantId, authority.operationId]
+    );
+    expect(state.rows[0]).toEqual({
+      state: "failed", error_code: "VERIFICATION_SUPERSEDED",
+      current_object_version: 1_001, recoveries: 0
+    });
   });
 
   it("rejects raw numeric 1e3 for v2 even though JSONB normalizes it to numeric 1000", async () => {
@@ -1111,6 +1394,21 @@ describe("BM-008 Foundation real verification queue", () => {
         WHERE tenant_id=$1 AND source_outbox_event_id=$2`,
       [tenantA.tenantId, eventId]
     )).rows[0]?.count).toBe(0);
+    const recovery = await inspectorPool.query(
+      `SELECT recovery.payload,delivery.status,operation.id AS operation_id
+         FROM bm.outbox_events recovery
+         JOIN bm.outbox_deliveries delivery
+           ON delivery.tenant_id=recovery.tenant_id AND delivery.event_id=recovery.id
+         JOIN bm.evidence_async_operations operation
+           ON operation.tenant_id=recovery.tenant_id
+          AND operation.id=recovery.recovery_operation_id
+        WHERE recovery.tenant_id=$1 AND recovery.recovery_source_event_id=$2`,
+      [tenantA.tenantId, eventId]
+    );
+    expect(recovery.rows).toEqual([{
+      payload: { evidence_id: authority.evidenceId, evidence_object_version: "1000" },
+      status: "pending", operation_id: authority.operationId
+    }]);
   });
 
   it("quarantines the complete noncanonical string matrix without 22003 or a job", async () => {
@@ -1130,6 +1428,7 @@ describe("BM-008 Foundation real verification queue", () => {
           WHERE tenant_id=$1 AND source_outbox_event_id=$2`,
         [tenantA.tenantId, eventId]
       )).rows[0]?.count).toBe(0);
+      await drainVerificationWork();
     }
   });
 
@@ -1143,6 +1442,7 @@ describe("BM-008 Foundation real verification queue", () => {
       await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
         status: "quarantined", eventId
       });
+      await drainVerificationWork();
     }
   });
 
@@ -1174,9 +1474,26 @@ describe("BM-008 Foundation real verification queue", () => {
     await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
       status: "quarantined", eventId: malformedEventId
     });
-    await expect(processOneEvidenceVerificationJobEnqueue(workerPool)).resolves.toMatchObject({
+    const validEnqueue = await processOneEvidenceVerificationJobEnqueue(workerPool);
+    expect(validEnqueue).toMatchObject({
       status: "enqueued", eventId: valid.eventId
     });
+    if (validEnqueue.status !== "enqueued") throw new Error("Expected valid progression job.");
+    const recoveryRow = await inspectorPool.query<{ id: string }>(
+      `SELECT id FROM bm.outbox_events
+        WHERE tenant_id=$1 AND recovery_operation_id=$2`,
+      [tenantA.tenantId, malformedAuthority.operationId]
+    );
+    const recoveryEventId = recoveryRow.rows[0]?.id;
+    if (recoveryEventId === undefined) throw new Error("Expected same-operation recovery work.");
+    const recoveryJobId = await enqueueExpected(recoveryEventId);
+    for (const jobId of [validEnqueue.jobId, recoveryJobId]) {
+      const claim = await claimExpected(jobId);
+      await settleEvidenceVerificationSuccess(workerPool, claim, {
+        objectState: "present", checksumSha256: checksum, byteSize: 5,
+        detectedMediaType: "application/pdf"
+      });
+    }
     const malformed = await inspectorPool.query(
       `SELECT delivery.status,delivery.attempt_count,
               (SELECT count(*)::int FROM bm.durable_jobs job
@@ -1188,6 +1505,13 @@ describe("BM-008 Foundation real verification queue", () => {
       [tenantA.tenantId, malformedEventId]
     );
     expect(malformed.rows[0]).toEqual({ status: "quarantined", attempt_count: 1, jobs: 0 });
+    const operations = await inspectorPool.query<{ id: string; state: string }>(
+      `SELECT id,state FROM bm.evidence_async_operations
+        WHERE id=ANY($1::uuid[]) ORDER BY id`,
+      [[malformedAuthority.operationId, valid.operationId]]
+    );
+    expect(operations.rows).toHaveLength(2);
+    expect(operations.rows.every((row) => row.state === "succeeded")).toBe(true);
   });
 
   it("concurrently terminalizes malformed v2 and enqueues valid v2 exactly once", async () => {
@@ -1247,6 +1571,20 @@ describe("BM-008 Foundation real verification queue", () => {
       (client) => client.query(
         `INSERT INTO bm.outbox_events
           (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
+           event_type,schema_version,payload,recovery_operation_id,recovery_source_event_id)
+         VALUES ($1,$2,$3,'evidence',$4,1,'internal.evidence.verify.v2',2,$5::jsonb,$6,$7)`,
+        [tenantA.tenantId, randomUUID(), tenantA.locationId, randomUUID(),
+          JSON.stringify({ evidence_id: randomUUID(), evidence_object_version: "1" }),
+          randomUUID(), randomUUID()]
+      )
+    )).rejects.toThrow(/cannot create Foundation evidence verification events/u);
+
+    await expect(withPolicyTransaction(
+      pool,
+      { actorId: tenantA.ownerId, tenantId: tenantA.tenantId },
+      (client) => client.query(
+        `INSERT INTO bm.outbox_events
+          (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
            event_type,schema_version,payload)
          VALUES ($1,$2,$3,'foundation_counter',$4,1,'internal.foundation.probe.v1',1,'{}')`,
         [tenantA.tenantId, randomUUID(), tenantA.locationId, randomUUID()]
@@ -1292,6 +1630,7 @@ describe("BM-008 Foundation real verification queue", () => {
         has_table_privilege('bm_app','bm.outbox_deliveries','SELECT') AS app_delivery_select,
         has_table_privilege('bm_app','bm.durable_jobs','INSERT') AS app_job_insert,
         has_table_privilege('bm_app','bm.consumer_effects','INSERT') AS app_effect_insert,
+        has_table_privilege('bm_app','bm.evidence_async_operations','UPDATE') AS app_operation_update,
         has_table_privilege('bm_app','bm.evidence_objects','UPDATE') AS app_evidence_update,
         has_table_privilege('bm_app','bm.evidence_object_versions','INSERT') AS app_version_insert`
     );
@@ -1301,6 +1640,7 @@ describe("BM-008 Foundation real verification queue", () => {
       app_delivery_select: false,
       app_job_insert: false,
       app_effect_insert: false,
+      app_operation_update: false,
       app_evidence_update: false,
       app_version_insert: false
     });

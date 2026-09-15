@@ -4,7 +4,9 @@ import { StaleJobLeaseError } from "./jobs.js";
 
 export const evidenceVerifyJobEnqueuer = "evidence-verify-job-enqueuer";
 export const evidenceVerifyWorker = "evidence-verify-worker";
-export const evidenceVerifyEventType = "internal.evidence.verify.v1";
+export const evidenceVerifyEventType = "internal.evidence.verify.v2";
+// The canonical-string v2 ingress maps to the existing trusted v1 job. Its
+// numeric payload is generated only from validated authoritative DB columns.
 export const evidenceVerifyJobType = "internal.evidence.verify.v1";
 
 const canonicalUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;

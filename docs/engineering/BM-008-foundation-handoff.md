@@ -1,6 +1,6 @@
 # BM-008 Foundation database/security handoff
 
-Status: Foundation implementation plus the BMF-QA-001/BMF-QA-002 High-severity remediation is implemented on `codex/m1-evidence-foundation`; pending independent QA/Lead review. This is only the Foundation-owned database/security prerequisite requested by BM-008. It adds no HTTP route, byte streaming, storage adapter, content sniffer, parser/OCR behavior, scheduling, operations domain, provider, or deployment.
+Status: Foundation implementation plus the BMF-QA-001/BMF-QA-002 remediation and final BMF-QA-003 canonical-payload remediation are implemented on `codex/m1-evidence-foundation`; pending independent QA/Lead review. This is only the Foundation-owned database/security prerequisite requested by BM-008. It adds no HTTP route, byte streaming, storage adapter, content sniffer, parser/OCR behavior, scheduling, operations domain, provider, or deployment.
 
 ## Requirements and scope
 
@@ -43,9 +43,13 @@ Audit rows now support constrained `user`, `support`, and `service` attribution.
 
 ## Real verification queue
 
-The internal contract is fixed at `internal.evidence.verify.v1`. Its closed JSON payload contains exactly `evidence_id` and `evidence_object_version`, equal to locked authoritative job columns. It cannot contain raw bytes, paths, credentials, lease capabilities, tenant authority, worker identity, or a handler selector. The frozen public event catalog is unchanged.
+Newly produced internal events are fixed at `internal.evidence.verify.v2` with `schema_version = 2`. Their closed JSON payload contains exactly `evidence_id` and `evidence_object_version`; the latter is a canonical decimal JSON string equal to the locked authoritative object head. It cannot contain raw bytes, paths, credentials, lease capabilities, tenant authority, worker identity, or a handler selector. The frozen public event catalog is unchanged.
 
-Migration 022 validates `evidence_object_version` before any integer cast. The JSON value must be a number whose frozen text is the strict positive decimal shape `[1-9][0-9]*`, and `pg_input_is_valid(value, 'pg_catalog.int4')` must accept it. Therefore the accepted database range is exactly 1 through 2147483647. Zero, negative, fractional, string, null, array/object, noncanonical textual, and oversized digit inputs take the fixed malformed-delivery quarantine path without SQLSTATE 22003 and without creating a job/effect.
+Migration 023 corrects the ingestion boundary that migration 022 could not close: JSONB normalizes number lexemes such as `1e3` to `1000` before later validation. V2 requires JSON type string, exact positive-decimal spelling `[1-9][0-9]*`, and `pg_input_is_valid(value, 'pg_catalog.int4')` before the only cast. The accepted database range is exactly 1 through 2147483647. Zero, negative, signed, leading-zero, fractional, exponent, whitespace, empty, overflow, huge strings, raw JSON numbers, null, boolean, array/object, and extra-field inputs take the fixed malformed-delivery quarantine path without SQLSTATE 22003 and without creating a job/effect.
+
+After validation and authoritative evidence/operation matching, the v2 event maps to the existing fixed `internal.evidence.verify.v1` durable job with handler version 1. This preserves worker compatibility: its numeric payload is generated from the validated typed database value and immutable relational columns, never used to recover or trust a source JSON lexeme. Existing legitimate v1 events/jobs remain drainable and are not rewritten; v1 is legacy-only, and historical JSONB cannot reveal whether stored numeric `1000` originated as `1000` or `1e3`.
+
+A narrow SECURITY INVOKER outbox trigger rejects direct `bm_app` inserts for both reserved verification event types while preserving unrelated application outbox events. The reviewed fixed-search-path SECURITY DEFINER content command, owned by the NOLOGIN queue executor, derives the v2 string from the locked authoritative head returned by the database and remains the only normal producer. No GUC is accepted as internal provenance.
 
 The four new worker entry points are:
 
@@ -76,10 +80,11 @@ Forward order:
 2. `020_evidence_content_commands.sql`
 3. `021_evidence_verification_queue.sql`
 4. `022_evidence_verification_queue_poisoning_remediation.sql`
+5. `023_evidence_verify_canonical_payload.sql`
 
-Migration tests prove clean 001-022, unchanged replay/checksums, byte preservation of 001-021 from the remediation starting SHA, and seeded no-reset upgrades. The 001-021 upgrade fixture preserves existing evidence, versions, operations, jobs, deliveries, receipts, attempts, and effects before the mediated commands safely drain poison rows. A pre-019 evidence row receives no fabricated declaration; only unambiguous active owner/partner permission templates are backfilled.
+Migration tests prove clean 001-023, unchanged replay/checksums, byte preservation of 001-022 from the BMF-QA-003 starting SHA, and seeded no-reset upgrades. The 001-021 remediation fixture still drains stale/poison work, and an exact 001-022 fixture preserves legitimate pending/retryable v1 events, jobs, deliveries, receipts, effects, and attempts byte-for-byte before those rows drain through 023. A pre-019 evidence row receives no fabricated declaration; only unambiguous active owner/partner permission templates are backfilled.
 
-No new package, environment variable, secret, provider, or public contract is required. Deployments must apply 019-022 before BM-008 uses these package commands and must coordinate worker support for the fixed type. Rollback is a reviewed compensating forward migration after stopping new BM-008 writers/workers; never edit 001-022, delete history, move heads backward, expose private objects/capabilities, or run an older worker against unknown verification jobs.
+No new package, environment variable, secret, provider, or public contract is required. Deployments must apply 019-023 before BM-008 uses these package commands. Rollback is a reviewed compensating forward migration after stopping new BM-008 writers/workers; never edit 001-023, delete history, move heads backward, expose private objects/capabilities, or re-enable untrusted v1 production.
 
 ## Exact BM-008 resume handoff
 

@@ -1,9 +1,11 @@
+import { isAbsolute } from "node:path";
+
 export type WorkerConfig = {
   readonly port: number;
   readonly pollInterval: number;
 } & (
   | { readonly enabled: false }
-  | { readonly enabled: true; readonly databaseUrl: string }
+  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string }
 );
 
 export function parseWorkerConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
@@ -30,5 +32,9 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
   } catch {
     throw new Error("WORKER_DATABASE_URL must be a PostgreSQL URL when WORKER_ENABLED=true.");
   }
-  return { ...common, enabled: true, databaseUrl };
+  const privateObjectStorageRoot = env.PRIVATE_OBJECT_STORAGE_ROOT;
+  if (privateObjectStorageRoot === undefined || !isAbsolute(privateObjectStorageRoot)) {
+    throw new Error("PRIVATE_OBJECT_STORAGE_ROOT must be an absolute path when WORKER_ENABLED=true.");
+  }
+  return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot };
 }

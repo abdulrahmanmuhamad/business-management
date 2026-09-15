@@ -2,12 +2,15 @@ import { createServer } from "node:http";
 import {
   createDatabasePool,
   databaseErrorCode,
+  processOneEvidenceVerificationJobEnqueue,
   processOneEvidenceJobEnqueue,
   processOneEvidenceNoopJob,
   processOneFoundationDelivery,
   withWorkerTransaction
 } from "@bm/database";
+import { createLocalPrivateObjectStorage } from "@bm/integrations";
 import type { WorkerConfig } from "./config.js";
+import { processOneEvidenceVerificationWork } from "./evidence-verification.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
   // Delivery failures retain QA-06 semantics; database recovery cannot clear them.
@@ -20,6 +23,8 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
+  const evidenceStorage = config.enabled
+    ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
 
   function failDatabase(reason: string, error?: unknown): void {
     databaseFailure = reason;
@@ -53,12 +58,18 @@ export function createWorkerRuntime(config: WorkerConfig) {
     try {
       const foundation = await processOneFoundationDelivery(pool);
       const enqueue = await processOneEvidenceJobEnqueue(pool);
+      const verificationEnqueue = await processOneEvidenceVerificationJobEnqueue(pool);
+      const verification = evidenceStorage === undefined
+        ? { status: "idle" as const }
+        : await processOneEvidenceVerificationWork(pool, evidenceStorage);
       const evidence = await processOneEvidenceNoopJob(pool);
       recoverDatabase(revision);
-      const failure = [foundation, enqueue, evidence]
+      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence]
         .find((result) => result.status === "retryable" || result.status === "quarantined");
       if (failure !== undefined) lastFailure = failure.status;
-      else if (foundation.status === "processed" || enqueue.status === "enqueued" || evidence.status === "succeeded") {
+      else if (foundation.status === "processed" || enqueue.status === "enqueued" ||
+          verificationEnqueue.status === "enqueued" || verification.status === "succeeded" ||
+          evidence.status === "succeeded") {
         lastFailure = undefined;
       }
     } catch (error) {

@@ -21,6 +21,7 @@ if (!migrationDatabaseUrl) throw new Error("TEST_MIGRATION_DATABASE_URL is requi
 const pool = createDatabasePool(databaseUrl);
 const workerPool = createDatabasePool(workerDatabaseUrl);
 const inspectorPool = createDatabasePool(migrationDatabaseUrl);
+const privateObjectStorageRoot = process.cwd() + "/.local/bm008-remediation-worker";
 beforeEach(async () => {
   for (let index = 0; index < 500; index += 1) {
     if ((await processOneFoundationDelivery(workerPool)).status === "idle") break;
@@ -348,7 +349,7 @@ describe("QA-06 actual worker HTTP readiness", () => {
     const event = await executeFoundationCounterCommand(pool, command(f));
     const runtime = createWorkerRuntime(parseWorkerConfig({
       WORKER_ENABLED: "true", WORKER_DATABASE_URL: workerDatabaseUrl,
-      WORKER_POLL_INTERVAL_MS: "10"
+      WORKER_POLL_INTERVAL_MS: "10", PRIVATE_OBJECT_STORAGE_ROOT: privateObjectStorageRoot
     }));
     try {
       const url = await listen(runtime);
@@ -380,7 +381,7 @@ describe("QA-06 actual worker HTTP readiness", () => {
     const f = await fixture();
     const runtime = createWorkerRuntime(parseWorkerConfig({
       WORKER_ENABLED: "true", WORKER_DATABASE_URL: workerDatabaseUrl,
-      WORKER_POLL_INTERVAL_MS: "60000"
+      WORKER_POLL_INTERVAL_MS: "60000", PRIVATE_OBJECT_STORAGE_ROOT: privateObjectStorageRoot
     }));
     try {
       await withTenantTransaction(pool, f.tenantId, async (client) => {
@@ -405,7 +406,7 @@ describe("QA-06 actual worker HTTP readiness", () => {
     const proxy = await databaseProxy(workerDatabaseUrl);
     const runtime = createWorkerRuntime(parseWorkerConfig({
       WORKER_ENABLED: "true", WORKER_DATABASE_URL: proxy.url,
-      WORKER_POLL_INTERVAL_MS: "10"
+      WORKER_POLL_INTERVAL_MS: "10", PRIVATE_OBJECT_STORAGE_ROOT: privateObjectStorageRoot
     }));
     let closed = false;
     try {

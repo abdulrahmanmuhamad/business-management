@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { parseWorkerConfig } from "../../apps/worker/src/config.js";
+import { resolve } from "node:path";
 
 const enabled = {
   WORKER_ENABLED: "true",
-  WORKER_DATABASE_URL: "postgresql://synthetic:synthetic@127.0.0.1/bm_test"
+  WORKER_DATABASE_URL: "postgresql://synthetic:synthetic@127.0.0.1/bm_test",
+  PRIVATE_OBJECT_STORAGE_ROOT: resolve(".local/synthetic-worker-evidence")
 };
 describe("explicit worker configuration", () => {
   it("accepts valid enabled configuration", () => {
@@ -14,6 +16,10 @@ describe("explicit worker configuration", () => {
   });
   it.each([undefined, "", "https://example.invalid"])("rejects enabled worker database %s", (database) => {
     expect(() => parseWorkerConfig({ ...enabled, WORKER_DATABASE_URL: database })).toThrow("WORKER_DATABASE_URL");
+  });
+  it.each([undefined, "", "relative/path"])("rejects enabled worker private storage root %s", (root) => {
+    expect(() => parseWorkerConfig({ ...enabled, PRIVATE_OBJECT_STORAGE_ROOT: root }))
+      .toThrow("PRIVATE_OBJECT_STORAGE_ROOT");
   });
   it("requires intentional disabled mode but no processing credentials in it", () => {
     expect(parseWorkerConfig({ WORKER_ENABLED: "false" })).toEqual({ enabled: false, port: 3001, pollInterval: 250 });

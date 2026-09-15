@@ -85,3 +85,60 @@ replay, corruption, legacy-signature, GUC-substitution, and ACL matrix.
 No migration, public OpenAPI/schema/event/example, OCR/POS/PNC extraction,
 scheduling, operations module, production provider, push, merge, or deployment
 was added by this integration.
+
+## Robust format-validation remediation
+
+`BM008-FINAL-01` and `BM008-FINAL-02` are remediated by one asynchronous
+`EvidenceContentInspector` used unchanged by content PUT ingress and the
+independent stored-object worker. The old prefix/tail decision is no longer an
+integrity decision. A recognized PDF/JPEG/PNG signature selects a bounded real
+parser/decoder; supported-looking bytes that fail structure produce the existing
+`MALFORMED_CONTENT` category. Other valid UTF-8/control-safe bytes retain the
+existing CSV behavior. Declared MIME remains advisory: valid detected bytes can
+produce the existing mismatch quarantine, but a declaration cannot rescue
+structurally invalid content.
+
+The request continues to stream into the local provider's mode-0600 sibling
+temporary file. Binary parser candidates are also retained in chunk form up to
+the existing 20 MiB compressed-input ceiling because the selected parsers need
+whole-file random access. Validation is awaited before the body iterator reports
+end-of-stream, so an error makes the adapter close and unlink the temporary file
+before its atomic hard-link publication. CSV retains streaming UTF-8 validation
+without a whole-body parser buffer. The worker repeats the same validator over
+private stored bytes; it still requires independent digest, exact size, and
+detected type before Foundation success settlement.
+
+- PDF: the final `startxref`/`%%EOF` structure and bounded target are checked;
+  classic xref entries must resolve to the declared indirect object/generation,
+  while PDF 1.5 cross-reference streams remain supported. PDF.js then opens the
+  document with error-stop behavior and resolves the catalog plus first/last
+  page tree without rendering or extracting content. Repairable missing/bogus
+  xref, missing root/trailer, invalid/out-of-range `startxref`, truncation, and
+  marker-wrapped random data fail.
+- JPEG: jpeg-js performs a non-tolerant full scan decode. EOI must be complete;
+  SOF/SOS, segment bounds/order, entropy data, and dimensions must be accepted by
+  the decoder. Decoder allocation is limited to 128 MiB, each axis to 8,192, and
+  total pixels to 16,000,000.
+- PNG: a bounded chunk envelope requires one first-position 13-byte IHDR,
+  legal IHDR fields, consecutive IDAT data, exact boundaries, one terminal IEND,
+  and no unknown critical chunks. `node:zlib` inflates the complete IDAT stream
+  with an exact non-interlaced/Adam7 scanline-size check and a 128 MiB output cap.
+  pngjs then verifies every chunk CRC and performs the actual pixel decode.
+  Dimensions use the same 8,192-axis/16,000,000-pixel ceiling.
+
+Parser/decompressor failures are reduced to bounded format categories. API
+clients receive only the frozen 422 response; dependency errors, versions,
+staging/storage paths, stacks, and raw bytes are not exposed or logged by this
+path. A malformed object placed into controlled private storage with matching
+authoritative SHA-256 and size settles through the existing Foundation success
+observation as lifecycle `quarantined`, never `clean`.
+
+Pinned additions are `pdfjs-dist@6.3.289` (Apache-2.0), `jpeg-js@0.4.4`
+(BSD-3-Clause), `pngjs@7.0.0` (MIT), and development declarations
+`@types/pngjs@6.0.5` (MIT). jpeg-js and pngjs have no runtime dependencies.
+PDF.js declares optional `@napi-rs/canvas@1.0.9` (MIT) with platform-specific
+prebuilt native binaries for its Node rendering/polyfill surface; validation
+does not render, and none of these additions has an install/postinstall script.
+The pnpm lockfile records the transitive optional packages and passed the
+repository supply-chain policy plus frozen install. This is not a claim of an
+independent third-party vulnerability audit.

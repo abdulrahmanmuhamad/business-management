@@ -1,5 +1,10 @@
 # BM-008 create-authorized upload-context acceptance evidence
 
+> Historical failed evidence: independent QA invalidated the actor/tenant GUC
+> authority described below. Current acceptance evidence is
+> `BM-008-upload-context-auth-remediation.md`; migration 026 revokes the legacy
+> application capability. This record is retained for audit history only.
+
 Date: 2026-09-15
 
 Task: BM-008 final Foundation upload-context prerequisite

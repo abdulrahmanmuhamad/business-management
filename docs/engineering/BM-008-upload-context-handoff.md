@@ -1,5 +1,10 @@
 # BM-008 create-authorized upload-context handoff
 
+> Superseded security model: independent QA rejected the GUC-authorized
+> migration-025 boundary documented below. Use
+> `BM-008-upload-context-auth-remediation.md` and migration 026. This file is
+> retained only as the historical handoff that explains the failed design.
+
 Status: the narrow Foundation prerequisite is implemented on
 `codex/bm008-upload-context-foundation` from base
 `433f4fc462a7dd9c0ce8ddcdde6f36d0606492da`. Lead/QA approval is required

@@ -13,14 +13,23 @@ import {
   maximumEvidenceImagePixelCount
 } from "../../packages/integrations/src/index.js";
 import {
+  mutateJpegFrameDimensions,
   mutatePngChunk,
+  qaEmptyScanJpegBytes,
+  qaFakeSosMetadataJpegBytes,
   qaMalformedJpegBytes,
   qaMalformedPdfBytes,
   qaMalformedPngBytes,
+  qaMissingSosJpegBytes,
+  qaTruncatedEntropyJpegBytes,
+  removeJpegSegment,
   removePngChunk,
   replacePdfStartXref,
   validCsvBytes,
   validJpegBytes,
+  validJpegWithMarkerFillBytes,
+  validProgressiveJpegBytes,
+  validRestartJpegBytes,
   validPdfBytes,
   validPngBytes
 } from "../fixtures/evidence-formats.js";
@@ -52,10 +61,6 @@ async function inspect(
     expect(chunk.byteLength).toBeGreaterThan(0);
   }
   return inspector.finalize();
-}
-
-function withFinalJpegEoi(bytes: Uint8Array): Uint8Array {
-  return new Uint8Array(Buffer.concat([Buffer.from(bytes), Buffer.from([0xff, 0xd9])]));
 }
 
 function corruptPdfObjectOffset(bytes: Uint8Array): Uint8Array {
@@ -109,6 +114,9 @@ describe("BM-008 structurally valid evidence fixtures", () => {
   it.each([
     [validPdfBytes, "application/pdf"],
     [validJpegBytes, "image/jpeg"],
+    [validProgressiveJpegBytes, "image/jpeg"],
+    [validRestartJpegBytes, "image/jpeg"],
+    [validJpegWithMarkerFillBytes, "image/jpeg"],
     [validPngBytes, "image/png"],
     [validCsvBytes, "text/csv"]
   ] as const)("recognizes genuine parseable bytes as %s", async (bytes, mediaType) => {
@@ -144,22 +152,43 @@ describe("BM-008 PDF corruption matrix", () => {
 
 describe("BM-008 JPEG corruption matrix", () => {
   const invalidSegmentLength = new Uint8Array([
-    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x42, 0x4d, 0xff, 0xd9
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x01, 0xff, 0xd9
   ]);
-  const truncatedScan = withFinalJpegEoi(validJpegBytes.subarray(0, validJpegBytes.byteLength - 20));
-  const noFrameOrScan = new Uint8Array([
-    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x42, 0x4d, 0xff, 0xd9
+  const truncatedMarkerSegment = new Uint8Array([
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x42, 0x4d
   ]);
+  const randomMarkerWrappedBytes = new Uint8Array([
+    0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0x42, 0x4d, 0xff, 0xd9
+  ]);
+  const missingSof = removeJpegSegment(validJpegBytes, 0xc0);
+  const oversizedAxis = mutateJpegFrameDimensions(
+    validJpegBytes, maximumEvidenceImageDimension + 1, 1
+  );
+  const oversizedPixels = mutateJpegFrameDimensions(validJpegBytes, 4_001, 4_000);
 
   it.each([
     ["QA SOI/body/EOI marker fake", qaMalformedJpegBytes],
-    ["invalid segment length", invalidSegmentLength],
-    ["truncated entropy-coded scan", truncatedScan],
-    ["missing SOF and SOS", noFrameOrScan],
+    ["SOF with no SOS", qaMissingSosJpegBytes],
+    ["valid SOS header with zero entropy data", qaEmptyScanJpegBytes],
+    ["fake SOS bytes inside APP0 metadata", qaFakeSosMetadataJpegBytes],
+    ["missing SOF before a real SOS", missingSof],
     ["missing EOI", validJpegBytes.subarray(0, validJpegBytes.byteLength - 2)],
-    ["truncated EOI", validJpegBytes.subarray(0, validJpegBytes.byteLength - 1)]
+    ["invalid segment length", invalidSegmentLength],
+    ["truncated marker segment", truncatedMarkerSegment],
+    ["truncated entropy-coded scan", qaTruncatedEntropyJpegBytes],
+    ["dimension above the per-axis ceiling", oversizedAxis],
+    ["pixel count above the decoded-image ceiling", oversizedPixels],
+    ["random marker-wrapped bytes", randomMarkerWrappedBytes]
   ])("rejects %s", async (_label, bytes) => {
     await expect(inspect(bytes, "image/jpeg")).rejects.toMatchObject({ code: "MALFORMED_CONTENT" });
+  });
+
+  it("rejects an SOS component absent from the active SOF", async () => {
+    const unknownScanComponent = validJpegBytes.slice();
+    unknownScanComponent[598] = 0x7f;
+    await expect(inspect(unknownScanComponent, "image/jpeg")).rejects.toMatchObject({
+      code: "MALFORMED_CONTENT"
+    });
   });
 });
 

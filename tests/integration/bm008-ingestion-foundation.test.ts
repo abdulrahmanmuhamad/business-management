@@ -43,9 +43,12 @@ import {
 import type { EvidenceMediaType } from "@bm/domain";
 import { processOneEvidenceVerificationWork } from "../../apps/worker/src/evidence-verification.js";
 import {
+  qaEmptyScanJpegBytes,
+  qaFakeSosMetadataJpegBytes,
   qaMalformedJpegBytes,
   qaMalformedPdfBytes,
   qaMalformedPngBytes,
+  qaMissingSosJpegBytes,
   validCsvBytes,
   validJpegBytes,
   validPdfBytes,
@@ -92,6 +95,9 @@ const validSamples = [
 const malformedSamples = [
   byteSample("malformed-marker-document.pdf", "application/pdf", qaMalformedPdfBytes, 5),
   byteSample("malformed-marker-image.jpg", "image/jpeg", qaMalformedJpegBytes, 3),
+  byteSample("missing-sos-image.jpg", "image/jpeg", qaMissingSosJpegBytes, 13),
+  byteSample("empty-scan-image.jpg", "image/jpeg", qaEmptyScanJpegBytes, 17),
+  byteSample("fake-sos-metadata-image.jpg", "image/jpeg", qaFakeSosMetadataJpegBytes, 19),
   byteSample("malformed-crc-image.png", "image/png", qaMalformedPngBytes, 4)
 ] as const;
 let root: string;
@@ -489,7 +495,7 @@ describe("BM-008 private evidence ingestion", () => {
   });
 
   it.each(malformedSamples)(
-    "rejects malformed $mediaType at ingress before publication or commit",
+    "rejects malformed $filename ($mediaType) at ingress before publication or commit",
     async (sample) => {
       const intake = await start(tenantA, sample);
       await expect(storeOriginal(tenantA, intake, sample)).rejects.toMatchObject({
@@ -510,19 +516,31 @@ describe("BM-008 private evidence ingestion", () => {
             WHERE version.tenant_id=evidence.tenant_id AND version.evidence_id=evidence.id) AS versions,
           (SELECT count(*)::int FROM bm.evidence_async_operations operation
             WHERE operation.tenant_id=evidence.tenant_id AND operation.evidence_id=evidence.id) AS operations,
+          (SELECT count(*)::int FROM bm.outbox_events event
+            WHERE event.tenant_id=evidence.tenant_id AND event.aggregate_id=evidence.id
+              AND event.event_type='internal.evidence.verify.v2') AS verify_events,
+          (SELECT count(*)::int FROM bm.outbox_deliveries delivery
+            JOIN bm.outbox_events event
+              ON event.tenant_id=delivery.tenant_id AND event.id=delivery.event_id
+            WHERE event.tenant_id=evidence.tenant_id AND event.aggregate_id=evidence.id
+              AND delivery.consumer='evidence-verify-job-enqueuer') AS verification_deliveries,
           (SELECT count(*)::int FROM bm.durable_jobs job
-            WHERE job.tenant_id=evidence.tenant_id AND job.evidence_id=evidence.id) AS jobs
+            WHERE job.tenant_id=evidence.tenant_id AND job.evidence_id=evidence.id) AS jobs,
+          (SELECT count(*)::int FROM bm.outbox_events event
+            WHERE event.tenant_id=evidence.tenant_id AND event.aggregate_id=evidence.id
+              AND event.event_type='evidence.accepted.v1') AS accepted_events
          FROM bm.evidence_objects evidence WHERE tenant_id=$1 AND id=$2`,
         [tenantA.tenantId, intake.id]
       );
       expect(state.rows).toEqual([{
-        current_object_version: null, versions: 0, operations: 0, jobs: 0
+        current_object_version: null, versions: 0, operations: 0, verify_events: 0,
+        verification_deliveries: 0, jobs: 0, accepted_events: 0
       }]);
     }
   );
 
   it.each(malformedSamples)(
-    "keeps stored malformed $mediaType non-clean when worker hash and size match",
+    "keeps stored malformed $filename ($mediaType) non-clean when worker hash and size match",
     async (sample) => {
       const intake = await start(tenantA, sample);
       const stored = await storeBypassingIngress(tenantA, intake, sample);
@@ -559,6 +577,7 @@ describe("BM-008 private evidence ingestion", () => {
         operation_error_code: string;
         effects: number;
         accepted_events: number;
+        clean_transitions: number;
       }>(
         `SELECT version.byte_size::text,version.checksum_sha256,evidence.status,
           (SELECT job.status FROM bm.durable_jobs job WHERE job.id=$3) AS job_status,
@@ -573,7 +592,11 @@ describe("BM-008 private evidence ingestion", () => {
           (SELECT count(*)::int FROM bm.outbox_events event
             WHERE event.tenant_id=evidence.tenant_id
               AND event.aggregate_id=evidence.id
-              AND event.event_type='evidence.accepted.v1') AS accepted_events
+              AND event.event_type='evidence.accepted.v1') AS accepted_events,
+          (SELECT count(*)::int FROM bm.audit_events audit
+            WHERE audit.tenant_id=evidence.tenant_id
+              AND audit.record_id=evidence.id
+              AND audit.action='evidence.verification_clean') AS clean_transitions
            FROM bm.evidence_object_versions version
            JOIN bm.evidence_objects evidence
              ON evidence.tenant_id=version.tenant_id AND evidence.id=version.evidence_id
@@ -590,7 +613,8 @@ describe("BM-008 private evidence ingestion", () => {
         operation_state: "failed",
         operation_error_code: "HANDLER_FAILED",
         effects: 0,
-        accepted_events: 0
+        accepted_events: 0,
+        clean_transitions: 0
       }]);
 
       const attempts = await inspectorPool.query<{ attempt_number: number; outcome: string }>(

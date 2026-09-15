@@ -32,6 +32,90 @@ export const validJpegBytes = binary(
   "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRQBAwQEBQQFCQUFCRQNCw0UFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFP/AABEIAAEAAQMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APiSvvT4o//Z"
 );
 
+// Pillow/libjpeg encoded once from a 2x2 opaque RGB image with progressive
+// scan output. The fixture contains SOF2 and ten SOS segments.
+export const validProgressiveJpegBytes = binary(
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUDBAQEAwUEBAQFBQUGBwwIBwcHBw8LCwkMEQ8SEhEPERETFhwXExQaFRERGCEYGh0dHx8fExciJCIeJBweHx7/2wBDAQUFBQcGBw4ICA4eFBEUHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh7/wgARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUAQEAAAAAAAAAAAAAAAAAAAAF/9oADAMBAAIQAxAAAAGehI//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAEFAn//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/AX//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/AX//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAY/An//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/IX//2gAMAwEAAgADAAAAEPv/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/EH//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/EH//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/EH//2Q=="
+);
+
+// Pillow/libjpeg encoded once with a one-block restart interval. Its entropy
+// scan contains both a byte-stuffed FF 00 value and a restart marker.
+export const validRestartJpegBytes = binary(
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAoHBwgHBgoICAgLCgoLDhgQDg0NDh0VFhEYIx8lJCIfIiEmKzcvJik0KSEiMEExNDk7Pj4+JS5ESUM8SDc9Pjv/2wBDAQoLCw4NDhwQEBw7KCIoOzs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozs7Ozv/wAARCAAQACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/90ABAAB/9oADAMBAAIRAxEAPwDnND8Ofd+T9K7q20RbbTZpmzHtjOGHYngfqRWPB4ks7c7NNtDckKf30mUQHAwcYyR1z06fjVXxDrGs6vpTWzy+VbTOqmKEbB0556kHB4J71rNVMPGMp6N7J7v5eXnYMH9bnhp1Je6knv8Ahotfvsf/0HCXS9OJN1cIHTgQIQ0mcZA2jpn1OByOam1DxW6aXKumWCpkqFkuG5YdxtU/XueB+WLofhz7vyfpXR6npAgtLeER5eRiwPpgY/r+lKlQw9Oo8Tipczvdt/ovwS+RlTWFw2Bm5PmdrdlrpsvU/9k="
+);
+
+// Marker fill before the terminal EOI is valid and must not be mistaken for
+// entropy payload or an extra marker.
+export const validJpegWithMarkerFillBytes = new Uint8Array(Buffer.concat([
+  Buffer.from(validJpegBytes.subarray(0, validJpegBytes.byteLength - 2)),
+  Buffer.from([0xff, 0xff, 0xd9])
+]));
+
+const baselineJpegSosOffset = 593;
+const baselineJpegSosHeaderEnd = 607;
+
+// Independent QA's exact decoder-permissiveness class: complete tables and
+// SOF dimensions followed directly by EOI, with no SOS marker at all.
+export const qaMissingSosJpegBytes = new Uint8Array(Buffer.concat([
+  Buffer.from(validJpegBytes.subarray(0, baselineJpegSosOffset)),
+  Buffer.from([0xff, 0xd9])
+]));
+
+// A valid SOS header whose entropy-coded scan is empty before immediate EOI.
+export const qaEmptyScanJpegBytes = new Uint8Array(Buffer.concat([
+  Buffer.from(validJpegBytes.subarray(0, baselineJpegSosHeaderEnd)),
+  Buffer.from([0xff, 0xd9])
+]));
+
+// The APP0 payload contains marker-looking FF DA bytes, but marker-boundary
+// parsing still sees the same missing-SOS structure as the fixture above.
+export const qaFakeSosMetadataJpegBytes = (() => {
+  const bytes = qaMissingSosJpegBytes.slice();
+  bytes[6] = 0xff;
+  bytes[7] = 0xda;
+  return bytes;
+})();
+
+// The scan begins with genuine entropy bytes and then ends without a marker.
+export const qaTruncatedEntropyJpegBytes = validJpegBytes.slice(0, baselineJpegSosHeaderEnd + 3);
+
+function findJpegSegment(bytes: Uint8Array, marker: number): { offset: number; length: number } {
+  for (let offset = 2; offset + 3 < bytes.byteLength; offset += 1) {
+    if (bytes[offset] !== 0xff || bytes[offset + 1] !== marker) continue;
+    return {
+      offset,
+      length: (bytes[offset + 2] ?? 0) * 0x100 + (bytes[offset + 3] ?? 0)
+    };
+  }
+  throw new Error(`JPEG fixture does not contain marker ${marker.toString(16)}.`);
+}
+
+export function removeJpegSegment(bytes: Uint8Array, marker: number): Uint8Array {
+  const segment = findJpegSegment(bytes, marker);
+  return new Uint8Array(Buffer.concat([
+    Buffer.from(bytes.subarray(0, segment.offset)),
+    Buffer.from(bytes.subarray(segment.offset + 2 + segment.length))
+  ]));
+}
+
+export function mutateJpegFrameDimensions(
+  bytes: Uint8Array,
+  width: number,
+  height: number
+): Uint8Array {
+  const result = bytes.slice();
+  const frame = [0xc0, 0xc1, 0xc2]
+    .map((marker) => {
+      try { return findJpegSegment(result, marker); } catch { return undefined; }
+    })
+    .find((candidate) => candidate !== undefined);
+  if (frame === undefined) throw new Error("JPEG fixture does not contain a supported SOF marker.");
+  const view = Buffer.from(result.buffer, result.byteOffset + frame.offset + 5, 4);
+  view.writeUInt16BE(height, 0);
+  view.writeUInt16BE(width, 2);
+  return result;
+}
+
 // pngjs encoded once from the same opaque RGB pixel. It contains a valid
 // IHDR, CRC-checked IDAT zlib stream, and IEND.
 export const validPngBytes = binary(

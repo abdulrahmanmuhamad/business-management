@@ -4,12 +4,17 @@ import {
   createDatabasePool,
   processOneEvidenceVerificationJobEnqueue
 } from "../../packages/database/dist/index.js";
-import { createLocalPrivateObjectStorage } from "../../packages/integrations/dist/index.js";
+import {
+  buildPrivateEvidenceObjectKey,
+  createLocalPrivateObjectStorage
+} from "../../packages/integrations/dist/index.js";
 import { processOneEvidenceVerificationWork } from "../../apps/worker/dist/evidence-verification.js";
 import {
+  qaEmptyScanJpegBytes,
   qaMalformedJpegBytes,
   qaMalformedPdfBytes,
   qaMalformedPngBytes,
+  qaMissingSosJpegBytes,
   validCsvBytes,
   validJpegBytes,
   validPdfBytes,
@@ -354,6 +359,8 @@ test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean
     const malformedSamples = [
       { filename: "malformed.pdf", mediaType: "application/pdf", bytes: qaMalformedPdfBytes },
       { filename: "malformed.jpg", mediaType: "image/jpeg", bytes: qaMalformedJpegBytes },
+      { filename: "missing-sos.jpg", mediaType: "image/jpeg", bytes: qaMissingSosJpegBytes },
+      { filename: "empty-scan.jpg", mediaType: "image/jpeg", bytes: qaEmptyScanJpegBytes },
       { filename: "malformed.png", mediaType: "image/png", bytes: qaMalformedPngBytes }
     ] as const;
     for (const sample of malformedSamples) {
@@ -390,8 +397,19 @@ test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean
             WHERE version.tenant_id=evidence.tenant_id AND version.evidence_id=evidence.id) AS versions,
           (SELECT count(*)::int FROM bm.evidence_async_operations operation
             WHERE operation.tenant_id=evidence.tenant_id AND operation.evidence_id=evidence.id) AS operations,
+          (SELECT count(*)::int FROM bm.outbox_events event
+            WHERE event.tenant_id=evidence.tenant_id AND event.aggregate_id=evidence.id
+              AND event.event_type='internal.evidence.verify.v2') AS verify_events,
+          (SELECT count(*)::int FROM bm.outbox_deliveries delivery
+            JOIN bm.outbox_events event
+              ON event.tenant_id=delivery.tenant_id AND event.id=delivery.event_id
+            WHERE event.tenant_id=evidence.tenant_id AND event.aggregate_id=evidence.id
+              AND delivery.consumer='evidence-verify-job-enqueuer') AS verification_deliveries,
           (SELECT count(*)::int FROM bm.durable_jobs job
-            WHERE job.tenant_id=evidence.tenant_id AND job.evidence_id=evidence.id) AS jobs
+            WHERE job.tenant_id=evidence.tenant_id AND job.evidence_id=evidence.id) AS jobs,
+          (SELECT count(*)::int FROM bm.outbox_events event
+            WHERE event.tenant_id=evidence.tenant_id AND event.aggregate_id=evidence.id
+              AND event.event_type='evidence.accepted.v1') AS accepted_events
          FROM bm.evidence_objects evidence WHERE evidence.tenant_id=$1 AND evidence.id=$2`,
         [tenantId, slot.id]
       );
@@ -400,8 +418,17 @@ test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean
         current_object_version: null,
         versions: 0,
         operations: 0,
-        jobs: 0
+        verify_events: 0,
+        verification_deliveries: 0,
+        jobs: 0,
+        accepted_events: 0
       }]);
+      await expect(storage.open({
+        tenantId,
+        evidenceId: slot.id,
+        objectVersion: 1,
+        key: buildPrivateEvidenceObjectKey({ tenantId, evidenceId: slot.id, objectVersion: 1 })
+      })).rejects.toBeDefined();
     }
   } finally {
     await Promise.all([workerPool.end(), inspectorPool.end()]);

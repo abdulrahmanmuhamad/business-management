@@ -87,13 +87,7 @@ export async function processOneEvidenceVerificationWork(
   } catch (error) {
     if (error instanceof EvidenceContentError &&
         (error.code === "MALFORMED_CONTENT" || error.code === "UNSUPPORTED_CONTENT")) {
-      const settlement = await settleEvidenceVerificationSuccess(pool, claim, {
-        objectState: "present",
-        checksumSha256: opened.sha256,
-        byteSize: Number(opened.byteSize),
-        detectedMediaType: "application/octet-stream"
-      });
-      return { status: "succeeded", jobId: claim.jobId, lifecycle: settlement.status };
+      return settleHandlerFailure(pool, claim, "Private evidence content is structurally invalid.");
     }
     return settleHandlerFailure(pool, claim, "Private evidence streaming verification failed.");
   }

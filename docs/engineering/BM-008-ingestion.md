@@ -106,7 +106,11 @@ end-of-stream, so an error makes the adapter close and unlink the temporary file
 before its atomic hard-link publication. CSV retains streaming UTF-8 validation
 without a whole-body parser buffer. The worker repeats the same validator over
 private stored bytes; it still requires independent digest, exact size, and
-detected type before Foundation success settlement.
+detected type before Foundation success settlement. Supported-looking bytes
+that fail structural validation never call that success command: they use the
+fixed Foundation failure settlement with a normalized message, follow its
+three-attempt retry policy, and terminate with the durable job quarantined and
+the operation failed.
 
 - PDF: the final `startxref`/`%%EOF` structure and bounded target are checked;
   classic xref entries must resolve to the declared indirect object/generation,
@@ -130,8 +134,11 @@ Parser/decompressor failures are reduced to bounded format categories. API
 clients receive only the frozen 422 response; dependency errors, versions,
 staging/storage paths, stacks, and raw bytes are not exposed or logged by this
 path. A malformed object placed into controlled private storage with matching
-authoritative SHA-256 and size settles through the existing Foundation success
-observation as lifecycle `quarantined`, never `clean`.
+authoritative SHA-256 and size follows the existing Foundation failure path:
+attempts one and two become `retryable`, attempt three quarantines the job and
+fails the operation with `HANDLER_FAILED`. The evidence remains in its
+pre-verification `quarantined` state; there is no success consumer effect or
+`evidence.accepted.v1` event, and it never becomes `clean`.
 
 Pinned additions are `pdfjs-dist@6.3.289` (Apache-2.0), `jpeg-js@0.4.4`
 (BSD-3-Clause), `pngjs@7.0.0` (MIT), and development declarations

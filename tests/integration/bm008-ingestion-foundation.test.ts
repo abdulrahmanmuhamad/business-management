@@ -304,6 +304,26 @@ async function processExpectedResult(jobId: string) {
   throw new Error("Expected BM-008 verification job did not settle.");
 }
 
+async function processExpectedStructuralFailure(jobId: string) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const result = await processExpectedResult(jobId);
+    if (result.status === "quarantined") return result;
+    expect(result).toMatchObject({
+      status: "retryable",
+      jobId,
+      error: "Private evidence content is structurally invalid."
+    });
+    const state = await inspectorPool.query<{ available_at: Date }>(
+      "SELECT available_at FROM bm.durable_jobs WHERE id=$1",
+      [jobId]
+    );
+    const availableAt = state.rows[0]?.available_at;
+    if (availableAt === undefined) throw new Error("Expected retryable verification job was not found.");
+    await delay(Math.max(1, availableAt.getTime() - Date.now() + 50));
+  }
+  throw new Error("Structurally invalid evidence did not reach Foundation quarantine.");
+}
+
 async function failExpected(jobId: string, unavailable: PrivateObjectStorage): Promise<void> {
   for (let index = 0; index < 500; index += 1) {
     const result = await processOneEvidenceVerificationWork(workerPool, unavailable);
@@ -521,26 +541,68 @@ describe("BM-008 private evidence ingestion", () => {
         }),
         idempotencyKey: randomUUID()
       });
-      const result = await processExpectedResult(await enqueueExpected(committed.outbox_event_id));
-      expect(result).toMatchObject({ status: "succeeded", lifecycle: "quarantined" });
+      const jobId = await enqueueExpected(committed.outbox_event_id);
+      const result = await processExpectedStructuralFailure(jobId);
+      expect(result).toMatchObject({
+        status: "quarantined",
+        jobId,
+        error: "Private evidence content is structurally invalid."
+      });
 
       const authoritative = await inspectorPool.query<{
         byte_size: string;
         checksum_sha256: string;
         status: string;
+        job_status: string;
+        attempt_count: number;
+        operation_state: string;
+        operation_error_code: string;
+        effects: number;
+        accepted_events: number;
       }>(
-        `SELECT version.byte_size::text,version.checksum_sha256,evidence.status
+        `SELECT version.byte_size::text,version.checksum_sha256,evidence.status,
+          (SELECT job.status FROM bm.durable_jobs job WHERE job.id=$3) AS job_status,
+          (SELECT job.attempt_count FROM bm.durable_jobs job WHERE job.id=$3) AS attempt_count,
+          (SELECT operation.state FROM bm.evidence_async_operations operation
+            WHERE operation.job_id=$3) AS operation_state,
+          (SELECT operation.error_code FROM bm.evidence_async_operations operation
+            WHERE operation.job_id=$3) AS operation_error_code,
+          (SELECT count(*)::int FROM bm.consumer_effects effect
+            WHERE effect.event_id=committed.outbox_event_id
+              AND effect.consumer='evidence-verify-worker') AS effects,
+          (SELECT count(*)::int FROM bm.outbox_events event
+            WHERE event.tenant_id=evidence.tenant_id
+              AND event.aggregate_id=evidence.id
+              AND event.event_type='evidence.accepted.v1') AS accepted_events
            FROM bm.evidence_object_versions version
            JOIN bm.evidence_objects evidence
              ON evidence.tenant_id=version.tenant_id AND evidence.id=version.evidence_id
+          CROSS JOIN (SELECT $4::uuid AS outbox_event_id) committed
           WHERE version.tenant_id=$1 AND version.evidence_id=$2 AND version.object_version=1`,
-        [tenantA.tenantId, intake.id]
+        [tenantA.tenantId, intake.id, jobId, committed.outbox_event_id]
       );
       expect(authoritative.rows).toEqual([{
         byte_size: String(sample.byteSize),
         checksum_sha256: sample.sha256,
-        status: "quarantined"
+        status: "quarantined",
+        job_status: "quarantined",
+        attempt_count: 3,
+        operation_state: "failed",
+        operation_error_code: "HANDLER_FAILED",
+        effects: 0,
+        accepted_events: 0
       }]);
+
+      const attempts = await inspectorPool.query<{ attempt_number: number; outcome: string }>(
+        `SELECT attempt_number,outcome FROM bm.job_attempts
+          WHERE tenant_id=$1 AND job_id=$2 ORDER BY attempt_number`,
+        [tenantA.tenantId, jobId]
+      );
+      expect(attempts.rows).toEqual([
+        { attempt_number: 1, outcome: "retryable" },
+        { attempt_number: 2, outcome: "retryable" },
+        { attempt_number: 3, outcome: "quarantined" }
+      ]);
     }
   );
 

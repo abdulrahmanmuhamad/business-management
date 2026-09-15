@@ -25,6 +25,30 @@ export interface EvidenceIntakeResult {
   readonly state: "awaiting_content";
 }
 
+interface EvidenceUploadContextBase {
+  readonly metadataVersion: number;
+  readonly purpose: "entry_attachment" | "pos_report" | "pnc_report";
+  readonly originalFilename: string;
+  readonly declaredMediaType: "application/pdf" | "image/jpeg" | "image/png" | "text/csv";
+  readonly declaredByteSize: number;
+  readonly declaredChecksumSha256: string;
+}
+
+/**
+ * Create-authorized preparation data for the BM-008 content command. A
+ * content-bearing result is replay-only: it never advertises a next version.
+ */
+export type EvidenceUploadContext = EvidenceUploadContextBase & (
+  | {
+    readonly currentObjectVersion: null;
+    readonly nextObjectVersion: 1;
+  }
+  | {
+    readonly currentObjectVersion: number;
+    readonly nextObjectVersion: null;
+  }
+);
+
 export interface CommitEvidenceContentInput extends EvidenceActorContext {
   readonly evidenceId: string;
   readonly expectedEvidenceVersion: number;
@@ -126,6 +150,21 @@ export async function startEvidenceIntake(
     "SELECT bm.start_evidence_intake($1, $2, $3, $4, $5, $6, $7) AS result",
     [input.locationId, input.originalFilename, input.declaredMediaType, input.declaredByteSize,
       input.declaredChecksumSha256, input.purpose, input.idempotencyKey]
+  ));
+}
+
+/**
+ * Returns null for missing, foreign-tenant, unauthorized, or ineligible
+ * evidence. Database/transaction failures are propagated to the caller.
+ */
+export async function getEvidenceUploadContext(
+  pool: DatabasePool,
+  input: EvidenceActorContext & { readonly evidenceId: string }
+): Promise<EvidenceUploadContext | null> {
+  return withPolicyTransaction(pool, transactionContext(input), (client) => selectJson(
+    client,
+    "SELECT bm.get_evidence_upload_context($1) AS result",
+    [input.evidenceId]
   ));
 }
 

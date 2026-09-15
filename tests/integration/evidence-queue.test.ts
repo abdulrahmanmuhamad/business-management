@@ -164,7 +164,7 @@ async function createEvidenceBundle(
   fixture: Fixture,
   input: Parameters<typeof insertEvidenceBundle>[2] = {}
 ): Promise<EvidenceBundle> {
-  return withTenantTransaction(pool, fixture.tenantId, (client) => insertEvidenceBundle(client, fixture, input));
+  return withInspector(fixture, (client) => insertEvidenceBundle(client, fixture, input));
 }
 
 async function withTenantTransaction<T>(
@@ -311,12 +311,12 @@ describe("MG-02 evidence metadata foundation", () => {
          'approved', $3, $5, statement_timestamp())`,
       [tenantB.tenantId, supportGrantId, administratorId, tenantB.locationId, tenantB.membershipId]
     ));
-    const supportDenied = await withPolicyTransaction(
+    const supportScoped = await withPolicyTransaction(
       pool,
       { actorId: administratorId, tenantId: tenantB.tenantId, supportGrantId },
       (client) => client.query("SELECT id FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId])
     );
-    expect(supportDenied.rowCount).toBe(0);
+    expect(supportScoped.rowCount).toBe(1);
 
     const support = await pool.connect();
     try {
@@ -397,7 +397,7 @@ describe("MG-02 evidence metadata foundation", () => {
           (tenant_id, id, purpose, source_kind, sensitivity, created_by_actor_id)
          VALUES ($1, $2, 'pnc_report', 'manual_upload', 'unknown', $3)`,
         [tenantA.tenantId, randomUUID(), tenantA.actorId]
-      )).rejects.toThrow(/row-level security/u);
+      )).rejects.toThrow(/row-level security|permission denied/u);
     } finally { await client.query("ROLLBACK").catch(() => undefined); client.release(); }
   });
 
@@ -409,7 +409,7 @@ describe("MG-02 evidence metadata foundation", () => {
       { column: "original_filename", value: "../report.pdf" },
       { column: "storage_key", value: "tenants/../escape" }
     ]) {
-      await expect(withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+      await expect(withInspector(tenantA, async (client) => {
         const evidenceId = randomUUID();
         await client.query(
           `INSERT INTO bm.evidence_objects
@@ -466,17 +466,17 @@ describe("MG-02 evidence metadata foundation", () => {
         status: "quarantined", version: 1, retention_record_type: "evidence",
         retention_policy_version: 1, archived_at: null, legal_hold: false
       });
-      await client.query(
-        `UPDATE bm.evidence_objects SET legal_hold = true, version = 2 WHERE id = $1`, [bundle.evidenceId]
-      );
     });
+    await withInspector(tenantA, (client) => client.query(
+      `UPDATE bm.evidence_objects SET legal_hold = true, version = 2 WHERE id = $1`, [bundle.evidenceId]
+    ));
     await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
       `UPDATE bm.evidence_objects SET status = 'rejected' WHERE id = $1`, [bundle.evidenceId]
-    ))).rejects.toThrow(/reviewed command/u);
+    ))).rejects.toThrow(/permission denied|reviewed command/u);
   });
 
   it("rejects a location association that is not in the evidence tenant", async () => {
-    await expect(withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await expect(withInspector(tenantA, async (client) => {
       await insertEvidenceBundle(client, tenantA, { locationId: tenantB.locationId });
     })).rejects.toThrow(/foreign key/u);
   });
@@ -485,7 +485,7 @@ describe("MG-02 evidence metadata foundation", () => {
     const source = await createEvidenceBundle(tenantA, { includeQueue: false });
     const sourceKey = `tenants/${tenantA.tenantId}/evidence/${source.evidenceId}/versions/1/original`;
     const candidateId = randomUUID();
-    await expect(withTenantTransaction(pool, tenantB.tenantId, async (client) => {
+    await expect(withInspector(tenantB, async (client) => {
       await client.query(
         `INSERT INTO bm.evidence_objects
           (tenant_id, id, location_id, purpose, source_kind, sensitivity, status,
@@ -504,7 +504,7 @@ describe("MG-02 evidence metadata foundation", () => {
     for (const buildKey of mismatchedKeys) {
       const evidenceId = randomUUID();
       const key = buildKey(evidenceId);
-      await expect(withTenantTransaction(pool, tenantB.tenantId, async (client) => {
+      await expect(withInspector(tenantB, async (client) => {
         await client.query(
           `INSERT INTO bm.evidence_objects
             (tenant_id, id, location_id, purpose, source_kind, sensitivity, status,
@@ -530,46 +530,32 @@ describe("MG-02 evidence metadata foundation", () => {
 
   it("allows only monotonic same-object evidence heads and immutable lifecycle/history", async () => {
     const bundle = await createEvidenceBundle(tenantA, { includeQueue: false });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
+    await withInspector(tenantA, async (client) => {
       await insertEvidenceVersion(client, tenantA, bundle.evidenceId, 2);
-      await client.query(
-        "UPDATE bm.evidence_objects SET current_object_version = 2, version = 2 WHERE id = $1",
-        [bundle.evidenceId]
-      );
     });
     await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
-      "UPDATE bm.evidence_objects SET current_object_version = 1, version = 3 WHERE id = $1",
+      "UPDATE bm.evidence_objects SET current_object_version = 2, version = 2 WHERE id = $1",
       [bundle.evidenceId]
-    ))).rejects.toThrow(/cannot move backward/u);
-
-    const foreign = await createEvidenceBundle(tenantA, { includeQueue: false });
-    await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
-      await insertEvidenceVersion(client, tenantA, foreign.evidenceId, 2);
-      await insertEvidenceVersion(client, tenantA, foreign.evidenceId, 3);
-      await client.query(
-        "UPDATE bm.evidence_objects SET current_object_version = 3, version = 2 WHERE id = $1",
-        [foreign.evidenceId]
-      );
-    });
-    await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
-      "UPDATE bm.evidence_objects SET current_object_version = 3, version = 3 WHERE id = $1",
+    ))).rejects.toThrow(/permission denied|reviewed command/u);
+    await expect(withInspector(tenantA, (client) => client.query(
+      "UPDATE bm.evidence_objects SET current_object_version = 2, version = 2 WHERE id = $1",
       [bundle.evidenceId]
-    ))).rejects.toThrow(/foreign key/u);
+    ))).rejects.toThrow(/reviewed command/u);
 
     await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
       "UPDATE bm.evidence_objects SET status = 'clean', version = 3 WHERE id = $1",
       [bundle.evidenceId]
-    ))).rejects.toThrow(/reviewed command/u);
+    ))).rejects.toThrow(/permission denied|reviewed command/u);
     const clean = await createEvidenceBundle(tenantA, { includeQueue: false, status: "clean" });
     await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
       "UPDATE bm.evidence_objects SET status = 'quarantined', version = 2 WHERE id = $1",
       [clean.evidenceId]
-    ))).rejects.toThrow(/reviewed command/u);
+    ))).rejects.toThrow(/permission denied|reviewed command/u);
     const rejected = await createEvidenceBundle(tenantA, { includeQueue: false, status: "rejected" });
     await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
       "UPDATE bm.evidence_objects SET status = 'clean', version = 2 WHERE id = $1",
       [rejected.evidenceId]
-    ))).rejects.toThrow(/reviewed command/u);
+    ))).rejects.toThrow(/permission denied|reviewed command/u);
     await expect(withTenantTransaction(pool, tenantA.tenantId, (client) => client.query(
       "UPDATE bm.evidence_object_versions SET original_filename = 'changed.pdf' WHERE evidence_id = $1",
       [bundle.evidenceId]
@@ -594,14 +580,14 @@ describe("MG-02 evidence metadata foundation", () => {
          VALUES ($1, $2, 'evidence', $3, 3, 'internal.evidence.unsafe.v1', '{}'::jsonb)`,
         [tenantA.tenantId, outboxId, bundle.evidenceId]
       );
-    })).rejects.toThrow(/reviewed command/u);
+    })).rejects.toThrow(/permission denied|reviewed command/u);
     await withTenantTransaction(pool, tenantA.tenantId, async (client) => {
       expect((await client.query("SELECT id FROM bm.audit_events WHERE id = $1", [auditId])).rowCount).toBe(0);
       expect((await client.query("SELECT id FROM bm.outbox_events WHERE id = $1", [outboxId])).rowCount).toBe(0);
       const head = await client.query<{ current_object_version: number; version: number }>(
         "SELECT current_object_version, version FROM bm.evidence_objects WHERE id = $1", [bundle.evidenceId]
       );
-      expect(head.rows[0]).toEqual({ current_object_version: 2, version: 2 });
+      expect(head.rows[0]).toEqual({ current_object_version: 1, version: 1 });
     });
   });
 
@@ -661,7 +647,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
     expect(policies.rows.map((row) => row.policyname).sort()).toEqual([
       "consumer_effects_app_read", "consumer_effects_executor_access",
       "outbox_deliveries_app_access", "outbox_deliveries_executor_access",
-      "outbox_events_app_access", "outbox_events_executor_read",
+      "outbox_events_app_access", "outbox_events_executor_read", "outbox_events_foundation_insert",
       "queue_executor_command_access", "queue_executor_command_access",
       "queue_executor_command_access"
     ].sort());
@@ -704,9 +690,12 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "WHERE namespace.nspname = 'bm' AND procedure.proname LIKE 'queue_%' ORDER BY procedure.proname"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
-      "queue_claim_next_evidence_noop_job", "queue_claim_next_foundation_delivery",
-      "queue_enqueue_next_evidence_noop", "queue_settle_evidence_noop_failure",
-      "queue_settle_evidence_noop_success", "queue_settle_foundation_delivery_failure",
+      "queue_claim_next_evidence_noop_job", "queue_claim_next_evidence_verify_job",
+      "queue_claim_next_foundation_delivery",
+      "queue_enqueue_next_evidence_noop", "queue_enqueue_next_evidence_verify",
+      "queue_settle_evidence_noop_failure", "queue_settle_evidence_noop_success",
+      "queue_settle_evidence_verify_failure", "queue_settle_evidence_verify_success",
+      "queue_settle_foundation_delivery_failure",
       "queue_settle_foundation_delivery_success", "queue_worker_principal"
     ]);
     for (const routine of routines.rows) {

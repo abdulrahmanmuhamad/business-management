@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+  evidenceVerifyEventType,
+  evidenceVerifyJobType,
+  parseEvidenceVerifyJobPayload
+} from "../../packages/database/src/evidence-verification.js";
 import { parseEvidenceNoopJobPayload } from "../../packages/database/src/jobs.js";
 
 const evidenceId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
@@ -35,6 +40,36 @@ describe("MG-02 closed durable-job payload", () => {
     expect(() => parseEvidenceNoopJobPayload(valid, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1", 1))
       .toThrow(/authoritative job evidence reference/u);
     expect(() => parseEvidenceNoopJobPayload(valid, evidenceId, 2))
+      .toThrow(/authoritative job evidence reference/u);
+  });
+});
+
+describe("BM-008 Foundation closed verification payload", () => {
+  it("maps canonical v2 ingress to the existing trusted v1 durable job", () => {
+    expect({ event: evidenceVerifyEventType, job: evidenceVerifyJobType }).toEqual({
+      event: "internal.evidence.verify.v2",
+      job: "internal.evidence.verify.v1"
+    });
+  });
+
+  it("accepts only the fixed evidence identity and version", () => {
+    expect(parseEvidenceVerifyJobPayload(valid, evidenceId, 1)).toEqual(valid);
+  });
+
+  it.each([
+    { ...valid, handler: "arbitrary" },
+    { ...valid, raw_bytes: "secret" },
+    { ...valid, filesystem_path: "C:/private/object" },
+    { ...valid, tenant_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" },
+    { ...valid, lease_token: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" },
+    { ...valid, worker_principal: "attacker" }
+  ])("rejects authority, handler, path, or raw-byte field %#", (payload) => {
+    expect(() => parseEvidenceVerifyJobPayload(payload, evidenceId, 1))
+      .toThrow(/only the evidence reference/u);
+  });
+
+  it("rejects references that disagree with locked job columns", () => {
+    expect(() => parseEvidenceVerifyJobPayload(valid, evidenceId, 2))
       .toThrow(/authoritative job evidence reference/u);
   });
 });

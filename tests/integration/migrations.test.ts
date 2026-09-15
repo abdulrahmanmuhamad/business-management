@@ -5,11 +5,20 @@ import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import {
+  claimNextEvidenceVerificationJob,
   claimNextDurableJob,
+  commitEvidenceContent,
   createDatabasePool,
+  createTenantFoundation,
   executeClaimedDurableJob,
+  processOneEvidenceVerificationJobEnqueue,
+  provisionTenantPrimaryOwner,
+  settleEvidenceVerificationFailure,
+  settleEvidenceVerificationSuccess,
+  startEvidenceIntake,
   withWorkerTransaction,
-  type DatabasePool
+  type DatabasePool,
+  type EvidenceVerificationClaim
 } from "@bm/database";
 import { withPolicyTransaction } from "../../packages/database/src/pool.js";
 import { canonicalMigrationBytes, migrationChecksums } from "../../packages/database/scripts/migration-checksum.mjs";
@@ -39,10 +48,18 @@ const mg02Migrations = [
   "015_mg02_security_remediation.sql", "016_worker_queue_command_boundary.sql",
   "017_worker_capability_authority.sql", "018_app_delivery_capability_confidentiality.sql"
 ];
-const allMigrations = [...mg02BaseMigrations, ...mg02Migrations];
-const approvedThrough014 = allMigrations.slice(0, -4);
-const approvedThrough016 = allMigrations.slice(0, -2);
-const approvedThrough017 = allMigrations.slice(0, -1);
+const foundationEvidenceMigrations = [
+  "019_evidence_intake_authority.sql", "020_evidence_content_commands.sql",
+  "021_evidence_verification_queue.sql",
+  "022_evidence_verification_queue_poisoning_remediation.sql",
+  "023_evidence_verify_canonical_payload.sql",
+  "024_evidence_verify_operation_recovery.sql"
+];
+const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
+const allMigrations = [...existingMigrations, ...foundationEvidenceMigrations];
+const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
+const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
+const approvedThrough017 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 6)];
 const protectedMg02Baseline = mg02Migrations.slice(0, -2);
 function run(script: string, url: string, checkout = root) {
   return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
@@ -359,13 +376,15 @@ async function mg02UpgradeSnapshot(url: string, tenantId: string) {
           (SELECT jsonb_agg(to_jsonb(version) ORDER BY version.evidence_id, version.object_version)
              FROM bm.evidence_object_versions version
             WHERE version.tenant_id = bm.current_tenant_id()) AS versions,
-          (SELECT jsonb_agg(to_jsonb(event) ORDER BY event.id) FROM bm.outbox_events event
+          (SELECT jsonb_agg(to_jsonb(event) - 'recovery_operation_id' - 'recovery_source_event_id'
+              ORDER BY event.id) FROM bm.outbox_events event
             WHERE event.tenant_id = bm.current_tenant_id()) AS outbox,
           (SELECT jsonb_agg(to_jsonb(delivery) - 'lease_token' - 'lease_expires_at' - 'claimed_by_service'
               ORDER BY delivery.event_id, delivery.consumer)
              FROM bm.outbox_deliveries delivery
             WHERE delivery.tenant_id = bm.current_tenant_id()) AS deliveries,
-          (SELECT jsonb_agg(to_jsonb(job) ORDER BY job.id) FROM bm.durable_jobs job
+          (SELECT jsonb_agg(to_jsonb(job) - 'operation_id' - 'evidence_metadata_version' ORDER BY job.id)
+             FROM bm.durable_jobs job
             WHERE job.tenant_id = bm.current_tenant_id()) AS jobs,
           (SELECT jsonb_agg(to_jsonb(receipt) ORDER BY receipt.outbox_event_id, receipt.consumer)
              FROM bm.job_enqueue_receipts receipt
@@ -486,13 +505,14 @@ async function r4UpgradeSnapshot(url: string, tenantId: string) {
     );
     const snapshot = await client.query(
       `SELECT
-        (SELECT jsonb_agg(to_jsonb(event) ORDER BY event.id)
+        (SELECT jsonb_agg(to_jsonb(event) - 'recovery_operation_id' - 'recovery_source_event_id'
+            ORDER BY event.id)
            FROM bm.outbox_events event WHERE event.tenant_id = $1) AS events,
         (SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.event_id, delivery.consumer)
            FROM bm.outbox_deliveries delivery WHERE delivery.tenant_id = $1) AS deliveries,
         (SELECT jsonb_agg(to_jsonb(effect) ORDER BY effect.event_id, effect.consumer)
            FROM bm.consumer_effects effect WHERE effect.tenant_id = $1) AS effects,
-        (SELECT jsonb_agg(to_jsonb(job) ORDER BY job.id)
+        (SELECT jsonb_agg(to_jsonb(job) - 'operation_id' - 'evidence_metadata_version' ORDER BY job.id)
            FROM bm.durable_jobs job WHERE job.tenant_id = $1) AS jobs,
         (SELECT jsonb_agg(to_jsonb(receipt) ORDER BY receipt.outbox_event_id, receipt.consumer)
            FROM bm.job_enqueue_receipts receipt WHERE receipt.tenant_id = $1) AS receipts,
@@ -519,6 +539,705 @@ describe("forward migration discipline", () => {
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
   }));
+  it("upgrades a valid seeded 001-018 database without reset or ambiguous backfill", () => disposable(async (url) => {
+    await applyExactMigrations(url, approvedThrough014);
+    const ids = await seedMg02UpgradeData(url);
+    await applyExactMigrations(url, mg02Migrations.slice(3));
+    const migrated = run("migrate.mjs", url);
+    expect(migrated.status, migrated.stderr).toBe(0);
+    expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
+      ...existingMigrations.map((name) => `unchanged ${name}`),
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
+    ]);
+    const database = createDatabasePool(url);
+    try {
+      const preserved = await queryAsTenant<{ evidence: number; versions: number; jobs: number; declarations: number }>(
+        database,
+        ids.tenant,
+        `SELECT
+          (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
+          (SELECT count(*)::int FROM bm.evidence_object_versions WHERE evidence_id = $1) AS versions,
+          (SELECT count(*)::int FROM bm.durable_jobs WHERE id = $2) AS jobs,
+          (SELECT count(*)::int FROM bm.evidence_intake_declarations WHERE evidence_id = $1) AS declarations`,
+        [ids.evidence, ids.job]
+      );
+      expect(preserved[0]).toEqual({ evidence: 1, versions: 1, jobs: 1, declarations: 0 });
+    } finally {
+      await database.end();
+    }
+    await checkApplied(url);
+  }));
+  it("upgrades poisoned 001-021 verification history and drains it without reset or rewrite", () =>
+    disposable(async (url) => {
+      const through021 = allMigrations.slice(0, -3);
+      await applyExactMigrations(url, through021);
+      const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
+      runtimeUrl.pathname = new URL(url).pathname;
+      const workerUrl = new URL(process.env.TEST_WORKER_DATABASE_URL ?? "");
+      workerUrl.pathname = new URL(url).pathname;
+      const runtime = createDatabasePool(runtimeUrl.toString());
+      const worker = createDatabasePool(workerUrl.toString());
+      const database = createDatabasePool(url);
+      const digest = "a".repeat(64);
+      const createFixture = async (label: string) => {
+        const fixture = {
+          tenantId: randomUUID(), ownerId: randomUUID(), legalEntityId: randomUUID(),
+          locationId: randomUUID()
+        };
+        await createTenantFoundation(runtime, {
+          tenantId: fixture.tenantId,
+          actorId: fixture.ownerId,
+          legalEntityId: fixture.legalEntityId,
+          locationId: fixture.locationId,
+          tenantName: `Synthetic 022 upgrade ${label} tenant`,
+          legalEntityName: `Synthetic 022 upgrade ${label} entity`,
+          locationName: `Synthetic 022 upgrade ${label} location`,
+          locationType: "gas_station",
+          timezone: "America/New_York",
+          currency: "USD",
+          currencyPrecision: 2,
+          pncWindowCutoff: "22:00:00",
+          businessDayCutoff: "04:00:00"
+        });
+        await runtime.query(
+          `INSERT INTO bm_auth.users (id,name,email,email_verified,status)
+           VALUES ($1,$2,$3,true,'active')`,
+          [fixture.ownerId, `Synthetic 022 ${label} owner`,
+            `migration-022-${label}-${fixture.ownerId}@example.invalid`]
+        );
+        await provisionTenantPrimaryOwner(runtime, fixture.tenantId, fixture.ownerId);
+        return fixture;
+      };
+      const [tenantA, tenantB] = await Promise.all([
+        createFixture("a"), createFixture("b")
+      ]);
+      const start = (fixture: typeof tenantA) => startEvidenceIntake(runtime, {
+        tenantId: fixture.tenantId,
+        actorId: fixture.ownerId,
+        locationId: fixture.locationId,
+        originalFilename: "upgrade.pdf",
+        declaredMediaType: "application/pdf",
+        declaredByteSize: 5,
+        declaredChecksumSha256: digest,
+        purpose: "pnc_report",
+        idempotencyKey: randomUUID()
+      });
+      const objectKey = (fixture: typeof tenantA, evidenceId: string, version: number) =>
+        `tenants/${fixture.tenantId}/evidence/${evidenceId}/versions/${version}/original`;
+      const commit = (
+        fixture: typeof tenantA,
+        evidenceId: string,
+        expectedEvidenceVersion: number,
+        objectVersion: number
+      ) => commitEvidenceContent(runtime, {
+        tenantId: fixture.tenantId,
+        actorId: fixture.ownerId,
+        evidenceId,
+        expectedEvidenceVersion,
+        objectVersion,
+        actualMediaType: "application/pdf",
+        actualByteSize: 5,
+        actualChecksumSha256: digest,
+        storageProvider: "local-test",
+        storageKey: objectKey(fixture, evidenceId, objectVersion),
+        idempotencyKey: randomUUID()
+      });
+      const enqueueExpected = async (eventId: string) => {
+        for (let index = 0; index < 50; index += 1) {
+          const result = await processOneEvidenceVerificationJobEnqueue(worker);
+          if (result.status === "enqueued" && result.eventId === eventId) return result.jobId;
+          if (result.status === "idle") break;
+        }
+        throw new Error("Expected upgrade verification event was not enqueued.");
+      };
+      const claimExpected = async (jobId: string, leaseSeconds = 30): Promise<EvidenceVerificationClaim> => {
+        for (let index = 0; index < 50; index += 1) {
+          const result = await claimNextEvidenceVerificationJob(worker, leaseSeconds);
+          if (result.status === "claimed" && result.claim.jobId === jobId) return result.claim;
+          if (result.status === "idle") break;
+          if (result.status === "claimed") {
+            await settleEvidenceVerificationSuccess(worker, result.claim, {
+              objectState: "present",
+              checksumSha256: result.claim.storedChecksumSha256,
+              byteSize: result.claim.storedByteSize,
+              detectedMediaType: result.claim.storedMediaType
+            });
+          }
+        }
+        throw new Error("Expected upgrade verification job was not claimed.");
+      };
+      const postponeDelivery = async (tenantId: string, eventId: string) => {
+        await database.query(
+          `UPDATE bm.outbox_deliveries
+              SET available_at=transaction_timestamp()+interval '1 day'
+            WHERE tenant_id=$1 AND event_id=$2
+              AND consumer='evidence-verify-job-enqueuer'`,
+          [tenantId, eventId]
+        );
+      };
+      const commitSupersedingHead = async (fixture: typeof tenantA, evidenceId: string) => {
+        const superseding = await commit(fixture, evidenceId, 2, 2);
+        await postponeDelivery(fixture.tenantId, superseding.outbox_event_id);
+        return superseding;
+      };
+
+      try {
+        const retryableEvidence = await start(tenantA);
+        const retryableV1 = await commit(tenantA, retryableEvidence.id, 1, 1);
+        const retryableJob = await enqueueExpected(retryableV1.outbox_event_id);
+        const retryableClaim = await claimExpected(retryableJob);
+        await expect(settleEvidenceVerificationFailure(
+          worker, retryableClaim, "Synthetic pre-022 retryable attempt"
+        )).resolves.toBe("retryable");
+        await commitSupersedingHead(tenantA, retryableEvidence.id);
+
+        const runningEvidence = await start(tenantA);
+        const runningV1 = await commit(tenantA, runningEvidence.id, 1, 1);
+        const runningJob = await enqueueExpected(runningV1.outbox_event_id);
+        const expiredClaim = await claimExpected(runningJob, 1);
+        await commitSupersedingHead(tenantA, runningEvidence.id);
+
+        const pendingEvidence = await start(tenantA);
+        const pendingV1 = await commit(tenantA, pendingEvidence.id, 1, 1);
+        const pendingJob = await enqueueExpected(pendingV1.outbox_event_id);
+        await commitSupersedingHead(tenantA, pendingEvidence.id);
+
+        const activeEvidence = await start(tenantA);
+        const activeV1 = await commit(tenantA, activeEvidence.id, 1, 1);
+        await postponeDelivery(tenantA.tenantId, activeV1.outbox_event_id);
+
+        await delay(1_100);
+        const validJobEvidence = await start(tenantB);
+        const validJobCommit = await commit(tenantB, validJobEvidence.id, 1, 1);
+        const validJob = await enqueueExpected(validJobCommit.outbox_event_id);
+
+        const malformedEvent = randomUUID();
+        const malformedAggregate = randomUUID();
+        const malformedClient = await database.connect();
+        try {
+          await malformedClient.query("BEGIN");
+          await malformedClient.query("SET LOCAL ROLE bm_queue_executor");
+          await malformedClient.query(
+            `INSERT INTO bm.outbox_events
+              (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
+               event_type,schema_version,payload)
+             VALUES ($1,$2,$3,'evidence',$4,1,'internal.evidence.verify.v1',1,$5::jsonb)`,
+            [tenantA.tenantId, malformedEvent, tenantA.locationId, malformedAggregate,
+              `{"evidence_id":"${malformedAggregate}","evidence_object_version":${"9".repeat(5_000)}}`]
+          );
+          await malformedClient.query(
+            `INSERT INTO bm.outbox_deliveries (tenant_id,event_id,consumer)
+             VALUES ($1,$2,'evidence-verify-job-enqueuer')`,
+            [tenantA.tenantId, malformedEvent]
+          );
+          await malformedClient.query("COMMIT");
+        } catch (error) {
+          await malformedClient.query("ROLLBACK");
+          throw error;
+        } finally {
+          malformedClient.release();
+        }
+
+        await delay(5);
+        const validDeliveryEvidence = await start(tenantB);
+        const validDeliveryCommit = await commit(tenantB, validDeliveryEvidence.id, 1, 1);
+
+        const historicalIds = [retryableJob, runningJob, pendingJob, validJob];
+        const before = (await database.query(
+          `SELECT
+            (SELECT count(*)::int FROM bm.durable_jobs WHERE id=ANY($1::uuid[])) AS jobs,
+            (SELECT count(*)::int FROM bm.job_enqueue_receipts WHERE job_id=ANY($1::uuid[])) AS receipts,
+            (SELECT count(*)::int FROM bm.consumer_effects
+              WHERE consumer='evidence-verify-job-enqueuer' AND effect->>'job_id'=ANY($2::text[])) AS effects,
+            (SELECT count(*)::int FROM bm.job_attempts WHERE job_id=ANY($1::uuid[])) AS attempts`,
+          [historicalIds, historicalIds]
+        )).rows[0];
+        expect(before).toEqual({ jobs: 4, receipts: 4, effects: 4, attempts: 2 });
+
+        const migrated = run("migrate.mjs", url);
+        expect(migrated.status, migrated.stderr).toBe(0);
+        expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
+          ...through021.map((name) => `unchanged ${name}`),
+          "applied 022_evidence_verification_queue_poisoning_remediation.sql",
+          "applied 023_evidence_verify_canonical_payload.sql",
+          "applied 024_evidence_verify_operation_recovery.sql"
+        ]);
+        expect((await database.query(
+          `SELECT
+            (SELECT count(*)::int FROM bm.durable_jobs WHERE id=ANY($1::uuid[])) AS jobs,
+            (SELECT count(*)::int FROM bm.job_enqueue_receipts WHERE job_id=ANY($1::uuid[])) AS receipts,
+            (SELECT count(*)::int FROM bm.consumer_effects
+              WHERE consumer='evidence-verify-job-enqueuer' AND effect->>'job_id'=ANY($2::text[])) AS effects,
+            (SELECT count(*)::int FROM bm.job_attempts WHERE job_id=ANY($1::uuid[])) AS attempts`,
+          [historicalIds, historicalIds]
+        )).rows[0]).toEqual(before);
+
+        await expect(commit(tenantA, activeEvidence.id, 2, 2))
+          .rejects.toThrow(/verification is still active/u);
+        expect((await database.query<{ count: number }>(
+          `SELECT count(*)::int AS count FROM bm.evidence_object_versions
+            WHERE tenant_id=$1 AND evidence_id=$2 AND object_version=2`,
+          [tenantA.tenantId, activeEvidence.id]
+        )).rows[0]?.count).toBe(0);
+
+        const progressed = await claimNextEvidenceVerificationJob(worker);
+        expect(progressed).toMatchObject({ status: "claimed", claim: { jobId: validJob } });
+        if (progressed.status !== "claimed") throw new Error("Expected valid Tenant B job after stale Tenant A work.");
+        await settleEvidenceVerificationSuccess(worker, progressed.claim, {
+          objectState: "present", checksumSha256: digest, byteSize: 5,
+          detectedMediaType: "application/pdf"
+        });
+        await expect(settleEvidenceVerificationSuccess(worker, expiredClaim, {
+          objectState: "present", checksumSha256: digest, byteSize: 5,
+          detectedMediaType: "application/pdf"
+        })).rejects.toThrow();
+        const staleRows = (await database.query(
+          `SELECT job.id,job.status,job.last_error_code,job.lease_token,
+                  operation.state AS operation_state,operation.error_code AS operation_error,
+                  array_agg(attempt.outcome ORDER BY attempt.attempt_number)
+                    FILTER (WHERE attempt.attempt_number IS NOT NULL) AS outcomes
+             FROM bm.durable_jobs job
+             JOIN bm.evidence_async_operations operation
+               ON operation.tenant_id=job.tenant_id AND operation.id=job.operation_id
+             LEFT JOIN bm.job_attempts attempt
+               ON attempt.tenant_id=job.tenant_id AND attempt.job_id=job.id
+            WHERE job.id=ANY($1::uuid[])
+            GROUP BY job.id,job.status,job.last_error_code,job.lease_token,
+                     operation.state,operation.error_code
+            ORDER BY job.id`,
+          [[retryableJob, runningJob, pendingJob]]
+        )).rows;
+        expect(staleRows).toHaveLength(3);
+        expect(staleRows.every((row) =>
+          row.status === "quarantined" && row.last_error_code === "VERIFICATION_SUPERSEDED" &&
+          row.lease_token === null && row.operation_state === "failed" &&
+          row.operation_error === "VERIFICATION_SUPERSEDED"
+        )).toBe(true);
+        expect(staleRows.find((row) => row.id === retryableJob)?.outcomes).toEqual(["retryable"]);
+        expect(staleRows.find((row) => row.id === runningJob)?.outcomes).toEqual(["quarantined"]);
+        expect(staleRows.find((row) => row.id === pendingJob)?.outcomes).toEqual(["quarantined"]);
+
+        await expect(processOneEvidenceVerificationJobEnqueue(worker)).resolves.toMatchObject({
+          status: "quarantined", eventId: malformedEvent
+        });
+        await expect(processOneEvidenceVerificationJobEnqueue(worker)).resolves.toMatchObject({
+          status: "enqueued", eventId: validDeliveryCommit.outbox_event_id
+        });
+        expect((await database.query(
+          `SELECT delivery.status,delivery.attempt_count,
+                  (SELECT count(*)::int FROM bm.durable_jobs job
+                    WHERE job.tenant_id=delivery.tenant_id
+                      AND job.source_outbox_event_id=delivery.event_id) AS jobs
+             FROM bm.outbox_deliveries delivery
+            WHERE delivery.tenant_id=$1 AND delivery.event_id=$2
+              AND delivery.consumer='evidence-verify-job-enqueuer'`,
+          [tenantA.tenantId, malformedEvent]
+        )).rows[0]).toEqual({ status: "quarantined", attempt_count: 1, jobs: 0 });
+
+        const replay = run("migrate.mjs", url);
+        expect(replay.status, replay.stderr).toBe(0);
+        expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(
+          allMigrations.map((name) => `unchanged ${name}`)
+        );
+        await checkApplied(url);
+      } finally {
+        await Promise.all([runtime.end(), worker.end(), database.end()]);
+      }
+    }), 60_000);
+  it("upgrades 001-022 legacy v1 work through latest without rewrite and drains it safely", () =>
+    disposable(async (url) => {
+      const through022 = allMigrations.slice(0, -2);
+      await applyExactMigrations(url, through022);
+      const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
+      runtimeUrl.pathname = new URL(url).pathname;
+      const workerUrl = new URL(process.env.TEST_WORKER_DATABASE_URL ?? "");
+      workerUrl.pathname = new URL(url).pathname;
+      const runtime = createDatabasePool(runtimeUrl.toString());
+      const worker = createDatabasePool(workerUrl.toString());
+      const database = createDatabasePool(url);
+      const fixture = {
+        tenantId: randomUUID(), ownerId: randomUUID(), legalEntityId: randomUUID(),
+        locationId: randomUUID()
+      };
+      const digest = "c".repeat(64);
+      const start = () => startEvidenceIntake(runtime, {
+        tenantId: fixture.tenantId, actorId: fixture.ownerId, locationId: fixture.locationId,
+        originalFilename: "legacy-v1.pdf", declaredMediaType: "application/pdf",
+        declaredByteSize: 5, declaredChecksumSha256: digest, purpose: "pnc_report",
+        idempotencyKey: randomUUID()
+      });
+      const commit = (evidenceId: string) => commitEvidenceContent(runtime, {
+        tenantId: fixture.tenantId, actorId: fixture.ownerId, evidenceId,
+        expectedEvidenceVersion: 1, objectVersion: 1, actualMediaType: "application/pdf",
+        actualByteSize: 5, actualChecksumSha256: digest, storageProvider: "local-test",
+        storageKey: `tenants/${fixture.tenantId}/evidence/${evidenceId}/versions/1/original`,
+        idempotencyKey: randomUUID()
+      });
+      try {
+        await createTenantFoundation(runtime, {
+          tenantId: fixture.tenantId, actorId: fixture.ownerId,
+          legalEntityId: fixture.legalEntityId, locationId: fixture.locationId,
+          tenantName: "Synthetic 023 upgrade tenant",
+          legalEntityName: "Synthetic 023 upgrade entity",
+          locationName: "Synthetic 023 upgrade location", locationType: "gas_station",
+          timezone: "America/New_York", currency: "USD", currencyPrecision: 2,
+          pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
+        });
+        await runtime.query(
+          `INSERT INTO bm_auth.users (id,name,email,email_verified,status)
+           VALUES ($1,'Synthetic 023 owner',$2,true,'active')`,
+          [fixture.ownerId, `migration-023-${fixture.ownerId}@example.invalid`]
+        );
+        await provisionTenantPrimaryOwner(runtime, fixture.tenantId, fixture.ownerId);
+
+        const retryEvidence = await start();
+        const retryCommit = await commit(retryEvidence.id);
+        expect((await database.query(
+          "SELECT event_type,payload FROM bm.outbox_events WHERE id=$1",
+          [retryCommit.outbox_event_id]
+        )).rows[0]).toEqual({
+          event_type: "internal.evidence.verify.v1",
+          payload: { evidence_id: retryEvidence.id, evidence_object_version: 1 }
+        });
+        const enqueued = await processOneEvidenceVerificationJobEnqueue(worker);
+        expect(enqueued).toMatchObject({ status: "enqueued", eventId: retryCommit.outbox_event_id });
+        if (enqueued.status !== "enqueued") throw new Error("Expected legacy v1 enqueue fixture.");
+        const claimed = await claimNextEvidenceVerificationJob(worker);
+        expect(claimed).toMatchObject({ status: "claimed", claim: { jobId: enqueued.jobId } });
+        if (claimed.status !== "claimed") throw new Error("Expected legacy v1 claim fixture.");
+        await expect(settleEvidenceVerificationFailure(worker, claimed.claim, "Synthetic legacy retry"))
+          .resolves.toBe("retryable");
+
+        const pendingEvidence = await start();
+        const pendingCommit = await commit(pendingEvidence.id);
+        const evidenceIds = [retryEvidence.id, pendingEvidence.id];
+        const snapshot = async () => (await database.query(
+          `SELECT
+            (SELECT jsonb_agg(to_jsonb(event) - 'recovery_operation_id' - 'recovery_source_event_id'
+                ORDER BY event.id) FROM bm.outbox_events event
+              WHERE event.aggregate_id=ANY($1::uuid[])) AS events,
+            (SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.event_id) FROM bm.outbox_deliveries delivery
+              JOIN bm.outbox_events event ON event.tenant_id=delivery.tenant_id AND event.id=delivery.event_id
+              WHERE event.aggregate_id=ANY($1::uuid[])) AS deliveries,
+            (SELECT jsonb_agg(to_jsonb(job) ORDER BY job.id) FROM bm.durable_jobs job
+              WHERE job.evidence_id=ANY($1::uuid[])) AS jobs,
+            (SELECT jsonb_agg(to_jsonb(receipt) ORDER BY receipt.job_id) FROM bm.job_enqueue_receipts receipt
+              JOIN bm.durable_jobs job ON job.tenant_id=receipt.tenant_id AND job.id=receipt.job_id
+              WHERE job.evidence_id=ANY($1::uuid[])) AS receipts,
+            (SELECT jsonb_agg(to_jsonb(attempt) ORDER BY attempt.job_id,attempt.attempt_number)
+               FROM bm.job_attempts attempt
+               JOIN bm.durable_jobs job ON job.tenant_id=attempt.tenant_id AND job.id=attempt.job_id
+              WHERE job.evidence_id=ANY($1::uuid[])) AS attempts`,
+          [evidenceIds]
+        )).rows[0];
+        const before = await snapshot();
+
+        const migrated = run("migrate.mjs", url);
+        expect(migrated.status, migrated.stderr).toBe(0);
+        expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
+          ...through022.map((name) => `unchanged ${name}`),
+          "applied 023_evidence_verify_canonical_payload.sql",
+          "applied 024_evidence_verify_operation_recovery.sql"
+        ]);
+        expect(await snapshot()).toEqual(before);
+
+        await delay(1_100);
+        const reclaimed = await claimNextEvidenceVerificationJob(worker);
+        expect(reclaimed).toMatchObject({ status: "claimed", claim: { evidenceId: retryEvidence.id } });
+        if (reclaimed.status !== "claimed") throw new Error("Expected preserved retryable v1 work.");
+        await settleEvidenceVerificationSuccess(worker, reclaimed.claim, {
+          objectState: "present", checksumSha256: digest, byteSize: 5,
+          detectedMediaType: "application/pdf"
+        });
+
+        const legacyPendingJob = await processOneEvidenceVerificationJobEnqueue(worker);
+        expect(legacyPendingJob).toMatchObject({ status: "enqueued", eventId: pendingCommit.outbox_event_id });
+        if (legacyPendingJob.status !== "enqueued") throw new Error("Expected pending legacy v1 work.");
+        const pendingClaim = await claimNextEvidenceVerificationJob(worker);
+        expect(pendingClaim).toMatchObject({ status: "claimed", claim: { jobId: legacyPendingJob.jobId } });
+        if (pendingClaim.status !== "claimed") throw new Error("Expected preserved pending v1 claim.");
+        await settleEvidenceVerificationSuccess(worker, pendingClaim.claim, {
+          objectState: "present", checksumSha256: digest, byteSize: 5,
+          detectedMediaType: "application/pdf"
+        });
+
+        const newEvidence = await start();
+        const newCommit = await commit(newEvidence.id);
+        expect((await database.query(
+          "SELECT event_type,schema_version,payload FROM bm.outbox_events WHERE id=$1",
+          [newCommit.outbox_event_id]
+        )).rows[0]).toEqual({
+          event_type: "internal.evidence.verify.v2", schema_version: 2,
+          payload: { evidence_id: newEvidence.id, evidence_object_version: "1" }
+        });
+        await checkApplied(url);
+      } finally {
+        await Promise.all([runtime.end(), worker.end(), database.end()]);
+      }
+    }), 60_000);
+  it("upgrades an exact 001-023 stranded version-1000 operation and recovers it normally", () =>
+    disposable(async (url) => {
+      const through023 = allMigrations.slice(0, -1);
+      await applyExactMigrations(url, through023);
+      const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
+      runtimeUrl.pathname = new URL(url).pathname;
+      const workerUrl = new URL(process.env.TEST_WORKER_DATABASE_URL ?? "");
+      workerUrl.pathname = new URL(url).pathname;
+      const runtime = createDatabasePool(runtimeUrl.toString());
+      const worker = createDatabasePool(workerUrl.toString());
+      const database = createDatabasePool(url);
+      const fixture = {
+        tenantId: randomUUID(), ownerId: randomUUID(), legalEntityId: randomUUID(),
+        locationId: randomUUID()
+      };
+      const digest = "d".repeat(64);
+      const start = (name: string) => startEvidenceIntake(runtime, {
+        tenantId: fixture.tenantId, actorId: fixture.ownerId,
+        locationId: fixture.locationId, originalFilename: name,
+        declaredMediaType: "application/pdf", declaredByteSize: 5,
+        declaredChecksumSha256: digest, purpose: "pnc_report",
+        idempotencyKey: randomUUID()
+      });
+      const seedAuthority = async (
+        name: string,
+        objectVersion: number,
+        eventType: "internal.evidence.verify.v1" | "internal.evidence.verify.v2",
+        schemaVersion: 1 | 2,
+        versionPayload: number | string,
+        deliveryStatus: "pending" | "quarantined"
+      ) => {
+        const intake = await start(name);
+        const operationId = randomUUID();
+        const eventId = randomUUID();
+        const commandKey = randomUUID();
+        const storageKey = `tenants/${fixture.tenantId}/evidence/${intake.id}/versions/${objectVersion}/original`;
+        const client = await database.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SET LOCAL ROLE bm_queue_executor");
+          await client.query(
+            `INSERT INTO bm.evidence_object_versions
+              (tenant_id,evidence_id,object_version,original_filename,media_type,
+               byte_size,checksum_sha256,storage_provider,storage_key,created_by_actor_id)
+             VALUES ($1,$2,$3,$4,'application/pdf',5,$5,'local-test',$6,$7)`,
+            [fixture.tenantId, intake.id, objectVersion, name, digest, storageKey, fixture.ownerId]
+          );
+          await client.query(
+            `UPDATE bm.evidence_objects
+                SET current_object_version=$3,status='quarantined',version=2
+              WHERE tenant_id=$1 AND id=$2 AND version=1`,
+            [fixture.tenantId, intake.id, objectVersion]
+          );
+          await client.query(
+            `INSERT INTO bm.idempotency_records
+              (tenant_id,actor_id,operation,idempotency_key,request_hash,status,response,completed_at)
+             VALUES ($1,$2,'evidence.commit_content',$3,$4,'completed','{}',transaction_timestamp())`,
+            [fixture.tenantId, fixture.ownerId, commandKey, "f".repeat(64)]
+          );
+          await client.query(
+            `INSERT INTO bm.evidence_async_operations
+              (tenant_id,id,location_id,evidence_id,evidence_object_version,
+               evidence_metadata_version,requested_by_actor_id,command_operation,
+               command_idempotency_key)
+             VALUES ($1,$2,$3,$4,$5,2,$6,'evidence.commit_content',$7)`,
+            [fixture.tenantId, operationId, fixture.locationId, intake.id,
+              objectVersion, fixture.ownerId, commandKey]
+          );
+          await client.query(
+            `INSERT INTO bm.outbox_events
+              (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
+               event_type,schema_version,payload)
+             VALUES ($1,$2,$3,'evidence',$4,2,$5,$6,$7::jsonb)`,
+            [fixture.tenantId, eventId, fixture.locationId, intake.id,
+              eventType, schemaVersion, JSON.stringify({
+                evidence_id: intake.id, evidence_object_version: versionPayload
+              })]
+          );
+          if (deliveryStatus === "pending") {
+            await client.query(
+              `INSERT INTO bm.outbox_deliveries (tenant_id,event_id,consumer)
+               VALUES ($1,$2,'evidence-verify-job-enqueuer')`,
+              [fixture.tenantId, eventId]
+            );
+          } else {
+            await client.query(
+              `INSERT INTO bm.outbox_deliveries
+                (tenant_id,event_id,consumer,status,attempt_count,failed_at,
+                 quarantined_at,last_error)
+               VALUES ($1,$2,'evidence-verify-job-enqueuer','quarantined',1,
+                 transaction_timestamp(),transaction_timestamp(),
+                 'Unsupported or malformed evidence verification event.')`,
+              [fixture.tenantId, eventId]
+            );
+          }
+          await client.query("COMMIT");
+          return { evidenceId: intake.id, operationId, eventId };
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        } finally {
+          client.release();
+        }
+      };
+      try {
+        await createTenantFoundation(runtime, {
+          tenantId: fixture.tenantId, actorId: fixture.ownerId,
+          legalEntityId: fixture.legalEntityId, locationId: fixture.locationId,
+          tenantName: "Synthetic 024 upgrade tenant",
+          legalEntityName: "Synthetic 024 upgrade entity",
+          locationName: "Synthetic 024 upgrade location", locationType: "gas_station",
+          timezone: "America/New_York", currency: "USD", currencyPrecision: 2,
+          pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
+        });
+        await runtime.query(
+          `INSERT INTO bm_auth.users (id,name,email,email_verified,status)
+           VALUES ($1,'Synthetic 024 owner',$2,true,'active')`,
+          [fixture.ownerId, `migration-024-${fixture.ownerId}@example.invalid`]
+        );
+        await provisionTenantPrimaryOwner(runtime, fixture.tenantId, fixture.ownerId);
+
+        const legacy = await seedAuthority(
+          "legacy-v1.pdf", 1, "internal.evidence.verify.v1", 1, 1, "pending"
+        );
+        const legacyEnqueue = await processOneEvidenceVerificationJobEnqueue(worker);
+        expect(legacyEnqueue).toMatchObject({ status: "enqueued", eventId: legacy.eventId });
+        if (legacyEnqueue.status !== "enqueued") throw new Error("Expected legacy v1 upgrade job.");
+        const legacyClaim = await claimNextEvidenceVerificationJob(worker);
+        if (legacyClaim.status !== "claimed") throw new Error("Expected legacy v1 upgrade claim.");
+        await settleEvidenceVerificationSuccess(worker, legacyClaim.claim, {
+          objectState: "present", checksumSha256: digest, byteSize: 5,
+          detectedMediaType: "application/pdf"
+        });
+
+        const normalIntake = await start("normal-v2.pdf");
+        const normalCommit = await commitEvidenceContent(runtime, {
+          tenantId: fixture.tenantId, actorId: fixture.ownerId,
+          evidenceId: normalIntake.id, expectedEvidenceVersion: 1, objectVersion: 1,
+          actualMediaType: "application/pdf", actualByteSize: 5,
+          actualChecksumSha256: digest, storageProvider: "local-test",
+          storageKey: `tenants/${fixture.tenantId}/evidence/${normalIntake.id}/versions/1/original`,
+          idempotencyKey: randomUUID()
+        });
+        const normalEnqueue = await processOneEvidenceVerificationJobEnqueue(worker);
+        expect(normalEnqueue).toMatchObject({ status: "enqueued", eventId: normalCommit.outbox_event_id });
+        if (normalEnqueue.status !== "enqueued") throw new Error("Expected normal v2 upgrade job.");
+        const normalClaim = await claimNextEvidenceVerificationJob(worker);
+        if (normalClaim.status !== "claimed") throw new Error("Expected normal v2 upgrade claim.");
+        await settleEvidenceVerificationSuccess(worker, normalClaim.claim, {
+          objectState: "present", checksumSha256: digest, byteSize: 5,
+          detectedMediaType: "application/pdf"
+        });
+
+        const stranded = await seedAuthority(
+          "stranded-v1000.pdf", 1_000, "internal.evidence.verify.v2", 2,
+          "1e3", "quarantined"
+        );
+        const ids = [legacy.evidenceId, normalIntake.id, stranded.evidenceId];
+        const snapshot = async () => (await database.query(
+          `SELECT
+            (SELECT jsonb_agg(to_jsonb(event) - 'recovery_operation_id' - 'recovery_source_event_id'
+              ORDER BY event.id) FROM bm.outbox_events event
+              WHERE event.aggregate_id=ANY($1::uuid[])) AS events,
+            (SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.event_id)
+              FROM bm.outbox_deliveries delivery JOIN bm.outbox_events event
+                ON event.tenant_id=delivery.tenant_id AND event.id=delivery.event_id
+              WHERE event.aggregate_id=ANY($1::uuid[])) AS deliveries,
+            (SELECT jsonb_agg(to_jsonb(job) ORDER BY job.id) FROM bm.durable_jobs job
+              WHERE job.evidence_id=ANY($1::uuid[])) AS jobs,
+            (SELECT jsonb_agg(to_jsonb(receipt) ORDER BY receipt.job_id)
+              FROM bm.job_enqueue_receipts receipt JOIN bm.durable_jobs job
+                ON job.tenant_id=receipt.tenant_id AND job.id=receipt.job_id
+              WHERE job.evidence_id=ANY($1::uuid[])) AS receipts,
+            (SELECT jsonb_agg(to_jsonb(attempt) ORDER BY attempt.job_id,attempt.attempt_number)
+              FROM bm.job_attempts attempt JOIN bm.durable_jobs job
+                ON job.tenant_id=attempt.tenant_id AND job.id=attempt.job_id
+              WHERE job.evidence_id=ANY($1::uuid[])) AS attempts,
+            (SELECT jsonb_agg(to_jsonb(operation) ORDER BY operation.id)
+              FROM bm.evidence_async_operations operation
+              WHERE operation.evidence_id=ANY($1::uuid[])) AS operations,
+            (SELECT jsonb_agg(to_jsonb(effect) ORDER BY effect.event_id,effect.consumer)
+              FROM bm.consumer_effects effect JOIN bm.outbox_events event
+                ON event.tenant_id=effect.tenant_id AND event.id=effect.event_id
+              WHERE event.aggregate_id=ANY($1::uuid[])) AS effects`,
+          [ids]
+        )).rows[0];
+        const before = await snapshot();
+
+        const migrated = run("migrate.mjs", url);
+        expect(migrated.status, migrated.stderr).toBe(0);
+        expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
+          ...through023.map((name) => `unchanged ${name}`),
+          "applied 024_evidence_verify_operation_recovery.sql"
+        ]);
+        expect(await snapshot()).toEqual(before);
+
+        const recovered = await processOneEvidenceVerificationJobEnqueue(worker);
+        expect(recovered).toMatchObject({ status: "enqueued" });
+        if (recovered.status !== "enqueued") throw new Error("Expected stranded operation recovery job.");
+        const recoveryEvent = await database.query(
+          `SELECT event.id,event.payload,event.recovery_operation_id,event.recovery_source_event_id,
+                  delivery.status
+             FROM bm.outbox_events event JOIN bm.outbox_deliveries delivery
+               ON delivery.tenant_id=event.tenant_id AND delivery.event_id=event.id
+            WHERE event.tenant_id=$1 AND event.id=$2`,
+          [fixture.tenantId, recovered.eventId]
+        );
+        expect(recoveryEvent.rows[0]).toEqual({
+          id: recovered.eventId,
+          payload: { evidence_id: stranded.evidenceId, evidence_object_version: "1000" },
+          recovery_operation_id: stranded.operationId,
+          recovery_source_event_id: stranded.eventId,
+          status: "processed"
+        });
+        const recoveryClaim = await claimNextEvidenceVerificationJob(worker);
+        expect(recoveryClaim).toMatchObject({
+          status: "claimed",
+          claim: {
+            jobId: recovered.jobId, evidenceId: stranded.evidenceId,
+            evidenceObjectVersion: 1_000, operationId: stranded.operationId
+          }
+        });
+        if (recoveryClaim.status !== "claimed") throw new Error("Expected recovery claim.");
+        await settleEvidenceVerificationSuccess(worker, recoveryClaim.claim, {
+          objectState: "present", checksumSha256: digest, byteSize: 5,
+          detectedMediaType: "application/pdf"
+        });
+        const final = await database.query(
+          `SELECT operation.state,
+                  (SELECT count(*)::int FROM bm.evidence_async_operations candidate
+                    WHERE candidate.tenant_id=operation.tenant_id
+                      AND candidate.evidence_id=operation.evidence_id) AS operations,
+                  (SELECT count(*)::int FROM bm.outbox_events event
+                    WHERE event.tenant_id=operation.tenant_id
+                      AND event.recovery_operation_id=operation.id) AS recoveries,
+                  (SELECT payload FROM bm.outbox_events event
+                    WHERE event.tenant_id=operation.tenant_id
+                      AND event.id=$3) AS malformed_payload,
+                  (SELECT status FROM bm.outbox_deliveries delivery
+                    WHERE delivery.tenant_id=operation.tenant_id
+                      AND delivery.event_id=$3
+                      AND delivery.consumer='evidence-verify-job-enqueuer') AS malformed_status
+             FROM bm.evidence_async_operations operation
+            WHERE operation.tenant_id=$1 AND operation.id=$2`,
+          [fixture.tenantId, stranded.operationId, stranded.eventId]
+        );
+        expect(final.rows[0]).toEqual({
+          state: "succeeded", operations: 1, recoveries: 1,
+          malformed_payload: {
+            evidence_id: stranded.evidenceId, evidence_object_version: "1e3"
+          },
+          malformed_status: "quarantined"
+        });
+        const replay = run("migrate.mjs", url);
+        expect(replay.status, replay.stderr).toBe(0);
+        expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(
+          allMigrations.map((name) => `unchanged ${name}`)
+        );
+        await checkApplied(url);
+      } finally {
+        await Promise.all([runtime.end(), worker.end(), database.end()]);
+      }
+    }), 60_000);
   it("upgrades approved seeded 001-014 data through latest without rewrite", () => disposable(async (url) => {
     await applyExactMigrations(url, approvedThrough014);
     const ids = await seedMg02UpgradeData(url);
@@ -529,28 +1248,37 @@ describe("forward migration discipline", () => {
       "applied 015_mg02_security_remediation.sql",
       "applied 016_worker_queue_command_boundary.sql",
       "applied 017_worker_capability_authority.sql",
-      "applied 018_app_delivery_capability_confidentiality.sql"
+      "applied 018_app_delivery_capability_confidentiality.sql",
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
     ]);
     const database = createDatabasePool(url);
     const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
     runtimeUrl.pathname = new URL(url).pathname;
     const runtime = createDatabasePool(runtimeUrl.toString());
-    const evidence = await withPolicyTransaction(
-      runtime, { actorId: ids.actor, tenantId: ids.tenant },
-      (client) => client.query<{ evidence: number; versions: number }>(
-        `SELECT
-          (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
-          (SELECT count(*)::int FROM bm.evidence_object_versions WHERE evidence_id = $1) AS versions`,
-        [ids.evidence]
-      )
-    );
-    expect(evidence.rows[0]).toEqual({ evidence: 1, versions: 1 });
-    const jobs = await queryAsTenant<{ jobs: number }>(
-      database, ids.tenant, "SELECT count(*)::int AS jobs FROM bm.durable_jobs WHERE id = $1", [ids.job]
-    );
-    expect(jobs[0]).toEqual({ jobs: 1 });
-    await runtime.end();
-    await database.end();
+    try {
+      const authorization = await queryAsTenant<{ authorized: boolean }>(
+        database, ids.tenant,
+        "SELECT bm.evidence_actor_authorized($1, $2) AS authorized",
+        [ids.tenant, ids.location], ids.actor
+      );
+      expect(authorization[0]?.authorized).toBe(true);
+      const evidence = await withPolicyTransaction(
+        runtime, { actorId: ids.actor, tenantId: ids.tenant },
+        (client) => client.query<{ evidence: number; versions: number }>(
+          `SELECT
+            (SELECT count(*)::int FROM bm.evidence_objects WHERE id = $1) AS evidence,
+            (SELECT count(*)::int FROM bm.evidence_object_versions WHERE evidence_id = $1) AS versions`,
+          [ids.evidence]
+        )
+      );
+      expect(evidence.rows[0]).toEqual({ evidence: 1, versions: 1 });
+      const jobs = await queryAsTenant<{ jobs: number }>(
+        database, ids.tenant, "SELECT count(*)::int AS jobs FROM bm.durable_jobs WHERE id = $1", [ids.job]
+      );
+      expect(jobs[0]).toEqual({ jobs: 1 });
+    } finally {
+      await Promise.all([runtime.end(), database.end()]);
+    }
     await checkApplied(url);
   }));
 
@@ -567,7 +1295,8 @@ describe("forward migration discipline", () => {
     expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
       ...approvedThrough016.map((name) => `unchanged ${name}`),
       "applied 017_worker_capability_authority.sql",
-      "applied 018_app_delivery_capability_confidentiality.sql"
+      "applied 018_app_delivery_capability_confidentiality.sql",
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
     ]);
     expect(await mg02UpgradeSnapshot(url, seed.tenant)).toEqual(before);
 
@@ -631,7 +1360,8 @@ describe("forward migration discipline", () => {
       expect(migrated.status, migrated.stderr).toBe(0);
       expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
         ...approvedThrough017.map((name) => `unchanged ${name}`),
-        "applied 018_app_delivery_capability_confidentiality.sql"
+        "applied 018_app_delivery_capability_confidentiality.sql",
+        ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
       ]);
       expect(await r4UpgradeSnapshot(url, seed.tenant)).toEqual(before);
 
@@ -785,7 +1515,8 @@ describe("forward migration discipline", () => {
     expect(migrated.status, migrated.stderr).toBe(0);
     expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
       ...mg02BaseMigrations.map((name) => `unchanged ${name}`),
-      ...mg02Migrations.map((name) => `applied ${name}`)
+      ...mg02Migrations.map((name) => `applied ${name}`),
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
     ]);
     const preserved = await queryAsTenant<{ tenants: number; locations: number; outbox: number }>(
       database,
@@ -969,7 +1700,8 @@ describe("forward migration discipline", () => {
     expect(current.stdout.trim().split(/\r?\n/u)).toEqual([
       ...[...protectedBm007Baseline, ...r2DatabaseRemediation].map((name) => `unchanged ${name}`),
       "applied 011_canonical_support_location_scope.sql",
-      ...mg02Migrations.map((name) => `applied ${name}`)
+      ...mg02Migrations.map((name) => `applied ${name}`),
+      ...foundationEvidenceMigrations.map((name) => `applied ${name}`)
     ]);
     const canonicalScope = await database.connect();
     try {
@@ -1113,6 +1845,34 @@ describe("R2-01 clean checkout migration integrity", () => {
   it("preserves migrations 001-017 byte-for-byte from the authorized R4 starting SHA", () => {
     for (const name of approvedThrough017) {
       const blob = spawnSync("git", ["show", `c27c00522107adf96a4f41dce00f2ad332a3c99a:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-018 byte-for-byte from the BM-008 Foundation base SHA", () => {
+    for (const name of existingMigrations) {
+      const blob = spawnSync("git", ["show", `99f0c8fb866821faca339244e337680436684932:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-021 byte-for-byte from the Foundation QA remediation starting SHA", () => {
+    for (const name of [...existingMigrations, ...foundationEvidenceMigrations.slice(0, -3)]) {
+      const blob = spawnSync("git", ["show", `f1d0f63e7a54df29cd6d891cafac8520f2740237:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-022 byte-for-byte from the BMF-QA-003 starting SHA", () => {
+    for (const name of allMigrations.slice(0, -2)) {
+      const blob = spawnSync("git", ["show", `2d8ce260d9a415271a9ca9620f151175b40bed1c:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-023 byte-for-byte from the R3 final-blocker starting SHA", () => {
+    for (const name of allMigrations.slice(0, -1)) {
+      const blob = spawnSync("git", ["show", `9589abb86bd675c8b3833fd5596a11fa457554b3:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }

@@ -79,7 +79,7 @@ The migration suite creates an exact 001-022 database with legitimate pending v1
 | `corepack pnpm test:integration` | Final aggregate PASS: 9 files, 186 tests |
 | `corepack pnpm build` | PASS |
 | `corepack pnpm test:e2e` | PASS: 8 Chromium tests |
-| temporary ignored adversarial probe | Initial run selected residual prior-test work; after explicit drain, PASS: exact string exponent, raw numeric exponent, canonical 1000, and cross-tenant progress; probe/config removed |
+| temporary ignored adversarial probe | Initial bespoke run selected residual prior-test work; after explicit drain it passed. Final exact-authority selected rerun PASS: 4 tests covering matching version-1000 string exponent rejection, raw numeric exponent rejection, canonical 1000, and same-/cross-tenant progress; probe/config removed |
 | `corepack pnpm check` | PASS: lint/type/contracts, 131 unit tests, 186 integration tests, build, and 8 Chromium tests |
 | `git diff --check` | PASS before implementation/test commits; final post-documentation run recorded in the final report |
 

@@ -1,5 +1,5 @@
 import type { DatabasePool, TenantClient } from "./pool.js";
-import { withPolicyTransaction } from "./pool.js";
+import { withApplicationTransaction, withPolicyTransaction } from "./pool.js";
 
 const sha256Pattern = /^[a-f0-9]{64}$/u;
 
@@ -48,6 +48,16 @@ export type EvidenceUploadContext = EvidenceUploadContextBase & (
     readonly nextObjectVersion: null;
   }
 );
+
+/**
+ * The session ID comes from the server-side BM-007 Better Auth result. Actor
+ * and tenant are deliberately absent: PostgreSQL derives both authoritatively.
+ */
+export interface EvidenceUploadContextInput {
+  readonly sessionId: string;
+  readonly supportGrantId?: string;
+  readonly evidenceId: string;
+}
 
 export interface CommitEvidenceContentInput extends EvidenceActorContext {
   readonly evidenceId: string;
@@ -159,12 +169,12 @@ export async function startEvidenceIntake(
  */
 export async function getEvidenceUploadContext(
   pool: DatabasePool,
-  input: EvidenceActorContext & { readonly evidenceId: string }
+  input: EvidenceUploadContextInput
 ): Promise<EvidenceUploadContext | null> {
-  return withPolicyTransaction(pool, transactionContext(input), (client) => selectJson(
+  return withApplicationTransaction(pool, (client) => selectJson(
     client,
-    "SELECT bm.get_evidence_upload_context($1) AS result",
-    [input.evidenceId]
+    "SELECT bm.get_evidence_upload_context($1,$2,$3) AS result",
+    [input.sessionId, input.supportGrantId ?? null, input.evidenceId]
   ));
 }
 

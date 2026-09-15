@@ -85,6 +85,39 @@ export async function withTenantTransaction<T>(
 }
 
 /**
+ * Application-role transaction without caller-authored policy GUCs. Use for
+ * fixed commands that resolve their principal from an authoritative server-side
+ * authentication reference inside PostgreSQL.
+ */
+export async function withApplicationTransaction<T>(
+  pool: DatabasePool,
+  callback: (client: TenantClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect();
+  let discard = false;
+  const onError = (error: Error): void => {
+    discard = true;
+    console.error("BM database application transaction connection error", {
+      code: databaseErrorCode(error)
+    });
+  };
+  client.on("error", onError);
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_app");
+    const result = await callback(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => { discard = true; });
+    throw error;
+  } finally {
+    client.release(discard);
+    client.off("error", onError);
+  }
+}
+
+/**
  * Dedicated service boundary. The supplied pool must authenticate as a login
  * that can assume bm_worker; ordinary application logins are not members.
  */

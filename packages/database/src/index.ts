@@ -11,6 +11,7 @@ export {
   createDatabasePool,
   databaseErrorCode,
   databaseIsReady,
+  withApplicationTransaction,
   withEvidenceActorTransaction,
   withTenantTransaction,
   withWorkerTransaction

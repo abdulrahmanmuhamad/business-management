@@ -1,5 +1,5 @@
 import type { DatabasePool, TenantClient } from "./pool.js";
-import { withPolicyTransaction } from "./pool.js";
+import { withApplicationTransaction, withPolicyTransaction } from "./pool.js";
 
 const sha256Pattern = /^[a-f0-9]{64}$/u;
 
@@ -23,6 +23,40 @@ export interface EvidenceIntakeResult {
   readonly id: string;
   readonly version: number;
   readonly state: "awaiting_content";
+}
+
+interface EvidenceUploadContextBase {
+  readonly metadataVersion: number;
+  readonly purpose: "entry_attachment" | "pos_report" | "pnc_report";
+  readonly originalFilename: string;
+  readonly declaredMediaType: "application/pdf" | "image/jpeg" | "image/png" | "text/csv";
+  readonly declaredByteSize: number;
+  readonly declaredChecksumSha256: string;
+}
+
+/**
+ * Create-authorized preparation data for the BM-008 content command. A
+ * content-bearing result is replay-only: it never advertises a next version.
+ */
+export type EvidenceUploadContext = EvidenceUploadContextBase & (
+  | {
+    readonly currentObjectVersion: null;
+    readonly nextObjectVersion: 1;
+  }
+  | {
+    readonly currentObjectVersion: number;
+    readonly nextObjectVersion: null;
+  }
+);
+
+/**
+ * The session ID comes from the server-side BM-007 Better Auth result. Actor
+ * and tenant are deliberately absent: PostgreSQL derives both authoritatively.
+ */
+export interface EvidenceUploadContextInput {
+  readonly sessionId: string;
+  readonly supportGrantId?: string;
+  readonly evidenceId: string;
 }
 
 export interface CommitEvidenceContentInput extends EvidenceActorContext {
@@ -126,6 +160,21 @@ export async function startEvidenceIntake(
     "SELECT bm.start_evidence_intake($1, $2, $3, $4, $5, $6, $7) AS result",
     [input.locationId, input.originalFilename, input.declaredMediaType, input.declaredByteSize,
       input.declaredChecksumSha256, input.purpose, input.idempotencyKey]
+  ));
+}
+
+/**
+ * Returns null for missing, foreign-tenant, unauthorized, or ineligible
+ * evidence. Database/transaction failures are propagated to the caller.
+ */
+export async function getEvidenceUploadContext(
+  pool: DatabasePool,
+  input: EvidenceUploadContextInput
+): Promise<EvidenceUploadContext | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.get_evidence_upload_context($1,$2,$3) AS result",
+    [input.sessionId, input.supportGrantId ?? null, input.evidenceId]
   ));
 }
 

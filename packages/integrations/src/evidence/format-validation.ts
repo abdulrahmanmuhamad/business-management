@@ -10,6 +10,10 @@ export const maximumEvidenceDecodedImageByteCount = 128 * 1024 * 1024;
 
 const jpegDecoderMemoryLimitMegabytes = 128;
 const pdfTailInspectionByteCount = 4_096;
+const supportedJpegStartOfFrameMarkers = new Set([0xc0, 0xc1, 0xc2]);
+const unsupportedJpegStartOfFrameMarkers = new Set([
+  0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf
+]);
 
 export class StructuralEvidenceError extends Error {
   public constructor(public readonly format: "PDF" | "JPEG" | "PNG") {
@@ -161,11 +165,200 @@ async function validatePdf(bytes: Uint8Array): Promise<void> {
   }
 }
 
-function validateJpeg(bytes: Uint8Array): void {
-  if (bytes.byteLength < 4 || bytes[bytes.byteLength - 2] !== 0xff ||
-      bytes[bytes.byteLength - 1] !== 0xd9) {
-    throw new StructuralEvidenceError("JPEG");
+interface JpegFrame {
+  readonly width: number;
+  readonly height: number;
+  readonly componentIdentifiers: ReadonlySet<number>;
+}
+
+interface JpegSegment {
+  readonly payloadOffset: number;
+  readonly endOffset: number;
+  readonly length: number;
+}
+
+function jpegInvalid(): never {
+  throw new StructuralEvidenceError("JPEG");
+}
+
+function readJpegUint16(bytes: Uint8Array, offset: number): number {
+  const high = bytes[offset];
+  const low = bytes[offset + 1];
+  if (high === undefined || low === undefined) return jpegInvalid();
+  return high * 0x100 + low;
+}
+
+function readJpegSegment(bytes: Uint8Array, lengthOffset: number): JpegSegment {
+  const length = readJpegUint16(bytes, lengthOffset);
+  if (length < 2) return jpegInvalid();
+  const endOffset = lengthOffset + length;
+  if (!Number.isSafeInteger(endOffset) || endOffset > bytes.byteLength) return jpegInvalid();
+  return { payloadOffset: lengthOffset + 2, endOffset, length };
+}
+
+function readJpegFrame(bytes: Uint8Array, segment: JpegSegment): JpegFrame {
+  if (segment.payloadOffset + 6 > segment.endOffset) return jpegInvalid();
+  const precision = bytes[segment.payloadOffset];
+  const height = readJpegUint16(bytes, segment.payloadOffset + 1);
+  const width = readJpegUint16(bytes, segment.payloadOffset + 3);
+  const componentCount = bytes[segment.payloadOffset + 5];
+  if (precision !== 8 || componentCount === undefined || componentCount < 1 ||
+      componentCount > 4 || segment.length !== 8 + componentCount * 3 ||
+      width < 1 || height < 1 || width > maximumEvidenceImageDimension ||
+      height > maximumEvidenceImageDimension ||
+      width > Math.floor(maximumEvidenceImagePixelCount / height)) {
+    return jpegInvalid();
   }
+
+  const componentIdentifiers = new Set<number>();
+  let offset = segment.payloadOffset + 6;
+  for (let index = 0; index < componentCount; index += 1) {
+    const identifier = bytes[offset];
+    const samplingFactors = bytes[offset + 1];
+    const quantizationTable = bytes[offset + 2];
+    if (identifier === undefined || samplingFactors === undefined ||
+        quantizationTable === undefined || componentIdentifiers.has(identifier)) {
+      return jpegInvalid();
+    }
+    const horizontalSampling = samplingFactors >> 4;
+    const verticalSampling = samplingFactors & 0x0f;
+    if (horizontalSampling < 1 || horizontalSampling > 4 ||
+        verticalSampling < 1 || verticalSampling > 4 || quantizationTable > 3) {
+      return jpegInvalid();
+    }
+    componentIdentifiers.add(identifier);
+    offset += 3;
+  }
+  return { width, height, componentIdentifiers };
+}
+
+function validateJpegScanHeader(
+  bytes: Uint8Array,
+  segment: JpegSegment,
+  frame: JpegFrame
+): void {
+  const componentCount = bytes[segment.payloadOffset];
+  if (componentCount === undefined || componentCount < 1 ||
+      componentCount > frame.componentIdentifiers.size ||
+      segment.length !== 6 + componentCount * 2) {
+    return jpegInvalid();
+  }
+
+  const scanIdentifiers = new Set<number>();
+  let offset = segment.payloadOffset + 1;
+  for (let index = 0; index < componentCount; index += 1) {
+    const identifier = bytes[offset];
+    const huffmanTables = bytes[offset + 1];
+    if (identifier === undefined || huffmanTables === undefined ||
+        !frame.componentIdentifiers.has(identifier) || scanIdentifiers.has(identifier) ||
+        (huffmanTables >> 4) > 3 || (huffmanTables & 0x0f) > 3) {
+      return jpegInvalid();
+    }
+    scanIdentifiers.add(identifier);
+    offset += 2;
+  }
+  // The three spectral-selection/successive-approximation bytes are required
+  // by the exact length above. jpeg-js remains authoritative for their frame-
+  // specific decoding semantics.
+}
+
+function readJpegEntropyScan(
+  bytes: Uint8Array,
+  initialOffset: number
+): { readonly nextMarkerOffset: number; readonly hasEntropyData: boolean } {
+  let offset = initialOffset;
+  let hasEntropyData = false;
+  while (offset < bytes.byteLength) {
+    if (bytes[offset] !== 0xff) {
+      hasEntropyData = true;
+      offset += 1;
+      continue;
+    }
+
+    const markerOffset = offset;
+    let fillByteCount = 0;
+    while (bytes[offset] === 0xff) {
+      fillByteCount += 1;
+      offset += 1;
+    }
+    const marker = bytes[offset];
+    if (marker === undefined) return jpegInvalid();
+    if (marker === 0x00) {
+      // Byte stuffing represents one literal 0xff entropy byte. Additional
+      // leading 0xff bytes cannot be marker fill because 0x00 is not a marker.
+      if (fillByteCount !== 1) return jpegInvalid();
+      hasEntropyData = true;
+      offset += 1;
+      continue;
+    }
+    if (marker >= 0xd0 && marker <= 0xd7) {
+      // Restart markers delimit entropy intervals but are not image payload.
+      offset += 1;
+      continue;
+    }
+    return { nextMarkerOffset: markerOffset, hasEntropyData };
+  }
+  return jpegInvalid();
+}
+
+function preflightJpeg(bytes: Uint8Array): JpegFrame {
+  if (bytes.byteLength < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return jpegInvalid();
+  }
+
+  let offset = 2;
+  let frame: JpegFrame | undefined;
+  let hasScan = false;
+  let hasEntropyData = false;
+  while (offset < bytes.byteLength) {
+    if (bytes[offset] !== 0xff) return jpegInvalid();
+    while (bytes[offset] === 0xff) offset += 1;
+    const marker = bytes[offset];
+    if (marker === undefined || marker === 0x00) return jpegInvalid();
+    offset += 1;
+
+    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7)) {
+      // A second SOI and restart markers outside entropy-coded data are invalid.
+      return jpegInvalid();
+    }
+    if (marker === 0xd9) {
+      if (frame === undefined || !hasScan || !hasEntropyData || offset !== bytes.byteLength) {
+        return jpegInvalid();
+      }
+      return frame;
+    }
+    if (marker === 0x01) {
+      // TEM is the only standalone marker permitted outside entropy data here.
+      continue;
+    }
+    if (marker < 0xc0) return jpegInvalid();
+
+    const segment = readJpegSegment(bytes, offset);
+    if (supportedJpegStartOfFrameMarkers.has(marker)) {
+      if (frame !== undefined || hasScan) return jpegInvalid();
+      frame = readJpegFrame(bytes, segment);
+    } else if (unsupportedJpegStartOfFrameMarkers.has(marker)) {
+      // jpeg-js only decodes SOF0, SOF1, and SOF2.
+      return jpegInvalid();
+    } else if (marker === 0xda) {
+      if (frame === undefined) return jpegInvalid();
+      validateJpegScanHeader(bytes, segment, frame);
+      hasScan = true;
+      const scan = readJpegEntropyScan(bytes, segment.endOffset);
+      hasEntropyData ||= scan.hasEntropyData;
+      offset = scan.nextMarkerOffset;
+      continue;
+    } else if (marker === 0xdd && segment.length !== 4) {
+      // DRI carries exactly one two-byte restart interval.
+      return jpegInvalid();
+    }
+    offset = segment.endOffset;
+  }
+  return jpegInvalid();
+}
+
+function validateJpeg(bytes: Uint8Array): void {
+  const frame = preflightJpeg(bytes);
   try {
     const decoded = jpeg.decode(bytes, {
       formatAsRGBA: false,
@@ -175,10 +368,7 @@ function validateJpeg(bytes: Uint8Array): void {
       useTArray: true
     });
     if (!Number.isSafeInteger(decoded.width) || !Number.isSafeInteger(decoded.height) ||
-        decoded.width < 1 || decoded.height < 1 ||
-        decoded.width > maximumEvidenceImageDimension ||
-        decoded.height > maximumEvidenceImageDimension ||
-        decoded.width > Math.floor(maximumEvidenceImagePixelCount / decoded.height) ||
+        decoded.width !== frame.width || decoded.height !== frame.height ||
         decoded.data.byteLength !== decoded.width * decoded.height * 3) {
       throw new StructuralEvidenceError("JPEG");
     }

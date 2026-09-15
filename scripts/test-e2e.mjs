@@ -22,6 +22,7 @@ if (!["127.0.0.1", "localhost", "[::1]"].includes(testUrl.hostname) || !testUrl.
   throw new Error("E2E requires a loopback *_test database.");
 }
 const evidenceTenantId = "00000000-0000-4000-8000-000000000801";
+const foreignEvidenceTenantId = "00000000-0000-4000-8000-000000000811";
 const tenantId = randomUUID();
 const pool = createDatabasePool(testUrl.toString());
 try {
@@ -44,13 +45,23 @@ try {
   }).catch((error) => {
     if (error?.code !== "23505") throw error;
   });
+  await provisionIdentity(pool, {
+    id: "00000000-0000-4000-8000-000000000779",
+    email: "e2e-cross-tenant@example.invalid",
+    name: "Synthetic cross-tenant browser owner",
+    emailVerified: true
+  }).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
   await pool.query(
-    `DELETE FROM bm_auth.sessions WHERE user_id IN ($1, $2)`,
-    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778"]
+    `DELETE FROM bm_auth.sessions WHERE user_id IN ($1, $2, $3)`,
+    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778",
+      "00000000-0000-4000-8000-000000000779"]
   );
   await pool.query(
-    `DELETE FROM bm_auth.passkeys WHERE user_id IN ($1, $2)`,
-    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778"]
+    `DELETE FROM bm_auth.passkeys WHERE user_id IN ($1, $2, $3)`,
+    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778",
+      "00000000-0000-4000-8000-000000000779"]
   );
   await pool.query("DELETE FROM bm_auth.rate_limits");
   await createTenantFoundation(pool, {
@@ -73,6 +84,29 @@ try {
     pool,
     evidenceTenantId,
     "00000000-0000-4000-8000-000000000778"
+  ).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
+  await createTenantFoundation(pool, {
+    tenantId: foreignEvidenceTenantId,
+    tenantName: "Synthetic BM-008 cross-tenant browser tenant",
+    legalEntityId: "00000000-0000-4000-8000-000000000812",
+    legalEntityName: "Synthetic BM-008 cross-tenant browser entity",
+    locationId: "00000000-0000-4000-8000-000000000813",
+    locationName: "Synthetic BM-008 cross-tenant browser location",
+    locationType: "restaurant",
+    timezone: "America/New_York",
+    currency: "USD",
+    currencyPrecision: 2,
+    pncWindowCutoff: "22:00:00",
+    businessDayCutoff: "04:00:00"
+  }).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
+  await provisionTenantPrimaryOwner(
+    pool,
+    foreignEvidenceTenantId,
+    "00000000-0000-4000-8000-000000000779"
   ).catch((error) => {
     if (error?.code !== "23505") throw error;
   });

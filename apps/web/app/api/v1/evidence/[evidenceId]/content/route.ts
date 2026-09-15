@@ -1,6 +1,7 @@
 import {
   commitEvidenceContent,
   getEvidenceContentReplay,
+  getEvidenceUploadContext,
   recordEvidenceReconciliationMarker
 } from "@bm/database";
 import {
@@ -17,9 +18,7 @@ import {
   evidenceDatabaseError,
   evidenceError,
   evidenceIdempotencyKey,
-  evidenceLocationActionAllowed,
   evidenceReconciliationKey,
-  loadAuthorizedEvidenceRecord,
   privateEvidenceStorage
 } from "../../_shared";
 
@@ -38,18 +37,20 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
       request.body === null) {
     return evidenceError("INVALID_REQUEST", 400, "A valid idempotency key and binary content type are required.");
   }
-  let record;
+  let uploadContext;
   try {
-    record = await loadAuthorizedEvidenceRecord(current, evidenceId);
-    if (record === undefined || !evidenceLocationActionAllowed(current.policy, record.locationId, "create")) {
+    uploadContext = await getEvidenceUploadContext(policyPool(), {
+      sessionId: current.session.session.id,
+      ...(current.policy.supportGrantId === undefined ? {} : {
+        supportGrantId: current.policy.supportGrantId
+      }),
+      evidenceId
+    });
+    if (uploadContext === null) {
       return evidenceError("NOT_FOUND", 404, "Evidence was not found.");
     }
   } catch {
     return evidenceError("UNAVAILABLE", 503, "Evidence upload authorization is temporarily unavailable.");
-  }
-  if (record.declaredFilename === null || record.declaredMediaType === null ||
-      record.declaredByteSize === null || record.declaredSha256 === null) {
-    return evidenceError("STATE_CONFLICT", 409, "Evidence has no immutable intake declaration.");
   }
 
   const actor = {
@@ -68,14 +69,23 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
   if (replay.status === "conflict") {
     return evidenceError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.");
   }
-  if (replay.status === "none" && record.objectVersion !== null) {
-    return evidenceError("STATE_CONFLICT", 409, "The immutable evidence original already exists.");
-  }
 
-  const objectVersion = replay.status === "replay"
-    ? replay.objectVersion : 1;
-  const expectedEvidenceVersion = replay.status === "replay"
-    ? replay.expectedEvidenceVersion : record.version;
+  let objectVersion: number;
+  let expectedEvidenceVersion: number;
+  if (replay.status === "replay") {
+    if (uploadContext.currentObjectVersion !== replay.objectVersion ||
+        uploadContext.nextObjectVersion !== null) {
+      return evidenceError("STATE_CONFLICT", 409, "Stored evidence identity is not current.");
+    }
+    objectVersion = replay.objectVersion;
+    expectedEvidenceVersion = replay.expectedEvidenceVersion;
+  } else {
+    if (uploadContext.currentObjectVersion !== null || uploadContext.nextObjectVersion === null) {
+      return evidenceError("STATE_CONFLICT", 409, "The immutable evidence original already exists.");
+    }
+    objectVersion = uploadContext.nextObjectVersion;
+    expectedEvidenceVersion = uploadContext.metadataVersion;
+  }
   const key = buildPrivateEvidenceObjectKey({
     tenantId: current.policy.tenantId, evidenceId, objectVersion
   });
@@ -85,20 +95,20 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
   }
 
   const inspector = new EvidenceContentInspector({
-    filename: record.declaredFilename,
-    mediaType: record.declaredMediaType,
-    byteSize: record.declaredByteSize,
-    sha256: record.declaredSha256,
-    purpose: record.purpose
+    filename: uploadContext.originalFilename,
+    mediaType: uploadContext.declaredMediaType,
+    byteSize: uploadContext.declaredByteSize,
+    sha256: uploadContext.declaredChecksumSha256,
+    purpose: uploadContext.purpose
   });
   let stored;
   let inspection;
   try {
     stored = await privateEvidenceStorage().put({
       tenantId: current.policy.tenantId, evidenceId, objectVersion, key,
-      mediaType: record.declaredMediaType,
-      expectedByteSize: BigInt(record.declaredByteSize),
-      expectedSha256: record.declaredSha256,
+      mediaType: uploadContext.declaredMediaType,
+      expectedByteSize: BigInt(uploadContext.declaredByteSize),
+      expectedSha256: uploadContext.declaredChecksumSha256,
       body: inspector.inspect(request.body)
     });
     inspection = inspector.finalize();

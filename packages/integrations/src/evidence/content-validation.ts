@@ -4,6 +4,19 @@ import {
   type EvidenceIntakeDeclaration,
   type EvidenceMediaType
 } from "@bm/domain";
+import {
+  maximumEvidenceDecodedImageByteCount,
+  maximumEvidenceImageDimension,
+  maximumEvidenceImagePixelCount,
+  StructuralEvidenceError,
+  validateEvidenceBinaryFormat
+} from "./format-validation.js";
+
+export {
+  maximumEvidenceDecodedImageByteCount,
+  maximumEvidenceImageDimension,
+  maximumEvidenceImagePixelCount
+};
 
 export type EvidenceValidationStatus = "clean" | "quarantined";
 
@@ -32,16 +45,10 @@ export class EvidenceContentError extends Error {
 
 const pdfMagic = new TextEncoder().encode("%PDF-");
 const pngMagic = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-const pngIend = new Uint8Array([0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);
 
 function startsWith(bytes: Uint8Array, expected: Uint8Array): boolean {
   return bytes.byteLength >= expected.byteLength &&
     expected.every((value, index) => bytes[index] === value);
-}
-
-function endsWith(bytes: Uint8Array, expected: Uint8Array): boolean {
-  const offset = bytes.byteLength - expected.byteLength;
-  return offset >= 0 && expected.every((value, index) => bytes[offset + index] === value);
 }
 
 function appendBounded(left: Uint8Array, right: Uint8Array, maximum: number): Uint8Array {
@@ -53,56 +60,32 @@ function appendBounded(left: Uint8Array, right: Uint8Array, maximum: number): Ui
   return result;
 }
 
-function appendTail(left: Uint8Array, right: Uint8Array, maximum: number): Uint8Array {
-  if (right.byteLength >= maximum) return right.slice(right.byteLength - maximum);
-  const retainedLeft = left.subarray(Math.max(0, left.byteLength - (maximum - right.byteLength)));
-  const result = new Uint8Array(retainedLeft.byteLength + right.byteLength);
-  result.set(retainedLeft);
-  result.set(right, retainedLeft.byteLength);
-  return result;
+type BinaryEvidenceMediaType = Exclude<EvidenceMediaType, "text/csv">;
+
+function detectedBinaryMediaType(prefix: Uint8Array): BinaryEvidenceMediaType | undefined {
+  if (startsWith(prefix, pdfMagic)) return "application/pdf";
+  if (prefix[0] === 0xff && prefix[1] === 0xd8 && prefix[2] === 0xff) return "image/jpeg";
+  if (startsWith(prefix, pngMagic)) return "image/png";
+  return undefined;
 }
 
-function indexOfAscii(bytes: Uint8Array, value: string): number {
-  const needle = new TextEncoder().encode(value);
-  for (let index = 0; index <= bytes.byteLength - needle.byteLength; index += 1) {
-    if (needle.every((item, offset) => bytes[index + offset] === item)) return index;
-  }
-  return -1;
-}
-
-function detectMediaType(
-  prefix: Uint8Array,
-  tail: Uint8Array,
-  csvValid: boolean
-): EvidenceMediaType {
-  if (startsWith(prefix, pdfMagic)) {
-    if (indexOfAscii(tail, "%%EOF") < 0) {
-      throw new EvidenceContentError("MALFORMED_CONTENT", "PDF content is truncated or malformed.");
+function canStillBeBinaryFormat(prefix: Uint8Array): boolean {
+  const signatures = [pdfMagic, new Uint8Array([0xff, 0xd8, 0xff]), pngMagic];
+  return signatures.some((signature) => {
+    const compared = Math.min(prefix.byteLength, signature.byteLength);
+    for (let index = 0; index < compared; index += 1) {
+      if (prefix[index] !== signature[index]) return false;
     }
-    return "application/pdf";
-  }
-  if (prefix[0] === 0xff && prefix[1] === 0xd8 && prefix[2] === 0xff) {
-    if (tail.byteLength < 2 || tail[tail.byteLength - 2] !== 0xff || tail[tail.byteLength - 1] !== 0xd9) {
-      throw new EvidenceContentError("MALFORMED_CONTENT", "JPEG content is truncated or malformed.");
-    }
-    return "image/jpeg";
-  }
-  if (startsWith(prefix, pngMagic)) {
-    const hasIhdr = prefix.byteLength >= 24 &&
-      prefix[12] === 73 && prefix[13] === 72 && prefix[14] === 68 && prefix[15] === 82;
-    if (!hasIhdr || !endsWith(tail, pngIend)) {
-      throw new EvidenceContentError("MALFORMED_CONTENT", "PNG content is truncated or malformed.");
-    }
-    return "image/png";
-  }
-  if (csvValid) return "text/csv";
-  throw new EvidenceContentError("UNSUPPORTED_CONTENT", "Content is not a supported file format.");
+    return true;
+  });
 }
 
 /**
- * Single-pass, bounded-memory inspection. The wrapped iterable calls finalize
- * before reporting end-of-stream, allowing a storage adapter to discard its
- * temporary file before publishing invalid content.
+ * Single-pass, bounded inspection. CSV remains streaming-only. Parser-backed
+ * binary formats retain at most the already-enforced 20 MiB input ceiling so
+ * they can be decoded before the storage iterator reports end-of-stream. This
+ * lets the adapter discard its private temporary file before publishing
+ * structurally invalid content.
  */
 export class EvidenceContentInspector {
   readonly #declaration: EvidenceIntakeDeclaration;
@@ -110,10 +93,10 @@ export class EvidenceContentInspector {
   readonly #decoder = new TextDecoder("utf-8", { fatal: true });
   #byteSize = 0n;
   #prefix: Uint8Array<ArrayBufferLike> = new Uint8Array();
-  #tail: Uint8Array<ArrayBufferLike> = new Uint8Array();
+  #binaryChunks: Uint8Array[] = [];
   #csvValid = true;
   #finished = false;
-  #result: EvidenceContentInspectionResult | undefined;
+  #result: Promise<EvidenceContentInspectionResult> | undefined;
 
   public constructor(declaration: EvidenceIntakeDeclaration) {
     this.#declaration = declaration;
@@ -128,7 +111,12 @@ export class EvidenceContentInspector {
     }
     this.#digest.update(chunk);
     this.#prefix = appendBounded(this.#prefix, chunk, 32);
-    this.#tail = appendTail(this.#tail, chunk, 2048);
+    if (this.#binaryChunks.length > 0 || canStillBeBinaryFormat(this.#prefix)) {
+      this.#binaryChunks.push(chunk);
+      if (detectedBinaryMediaType(this.#prefix) === undefined && !canStillBeBinaryFormat(this.#prefix)) {
+        this.#binaryChunks = [];
+      }
+    }
     if (this.#csvValid) {
       try {
         const text = this.#decoder.decode(chunk, { stream: true });
@@ -139,10 +127,15 @@ export class EvidenceContentInspector {
     }
   }
 
-  public finalize(): EvidenceContentInspectionResult {
+  public finalize(): Promise<EvidenceContentInspectionResult> {
     if (this.#result !== undefined) return this.#result;
-    if (this.#finished) throw new TypeError("Evidence inspection did not complete successfully.");
+    if (this.#finished) return Promise.reject(new TypeError("Evidence inspection did not complete successfully."));
     this.#finished = true;
+    this.#result = this.#finalize();
+    return this.#result;
+  }
+
+  async #finalize(): Promise<EvidenceContentInspectionResult> {
     if (this.#byteSize === 0n) {
       throw new EvidenceContentError("EMPTY_CONTENT", "Evidence content must not be empty.");
     }
@@ -160,17 +153,41 @@ export class EvidenceContentInspector {
     if (sha256 !== this.#declaration.sha256) {
       throw new EvidenceContentError("DECLARED_HASH_MISMATCH", "Actual evidence digest differs from the intake declaration.");
     }
-    const actualMediaType = detectMediaType(this.#prefix, this.#tail, this.#csvValid);
+
+    const binaryMediaType = detectedBinaryMediaType(this.#prefix);
+    let actualMediaType: EvidenceMediaType;
+    if (binaryMediaType !== undefined) {
+      const bytes = new Uint8Array(Number(this.#byteSize));
+      let offset = 0;
+      for (const chunk of this.#binaryChunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      this.#binaryChunks = [];
+      try {
+        await validateEvidenceBinaryFormat(binaryMediaType, bytes);
+      } catch (error) {
+        if (error instanceof StructuralEvidenceError) {
+          throw new EvidenceContentError("MALFORMED_CONTENT", `${error.format} content is structurally invalid.`);
+        }
+        throw error;
+      }
+      actualMediaType = binaryMediaType;
+    } else if (this.#csvValid) {
+      actualMediaType = "text/csv";
+    } else {
+      throw new EvidenceContentError("UNSUPPORTED_CONTENT", "Content is not a supported file format.");
+    }
+
     const reasons = actualMediaType === this.#declaration.mediaType
       ? [] : ["DECLARED_MEDIA_TYPE_MISMATCH"];
-    this.#result = {
+    return {
       byteSize: this.#byteSize,
       sha256,
       actualMediaType,
       status: reasons.length === 0 ? "clean" : "quarantined",
       reasons
     };
-    return this.#result;
   }
 
   public async *inspect(
@@ -180,6 +197,6 @@ export class EvidenceContentInspector {
       this.observe(chunk);
       yield chunk;
     }
-    this.finalize();
+    await this.finalize();
   }
 }

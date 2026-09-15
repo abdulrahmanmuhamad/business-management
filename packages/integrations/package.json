@@ -15,9 +15,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@bm/domain": "workspace:*"
+    "@bm/domain": "workspace:*",
+    "jpeg-js": "0.4.4",
+    "pdfjs-dist": "6.3.289",
+    "pngjs": "7.0.0"
   },
   "devDependencies": {
-    "@types/node": "24.13.4"
+    "@types/node": "24.13.4",
+    "@types/pngjs": "6.0.5"
   }
 }

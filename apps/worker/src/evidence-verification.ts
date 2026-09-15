@@ -76,7 +76,7 @@ export async function processOneEvidenceVerificationWork(
   });
   try {
     for await (const chunk of inspector.inspect(opened.body)) void chunk;
-    const observation = inspector.finalize();
+    const observation = await inspector.finalize();
     const settlement = await settleEvidenceVerificationSuccess(pool, claim, {
       objectState: "present",
       checksumSha256: observation.sha256,

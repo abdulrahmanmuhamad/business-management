@@ -111,7 +111,7 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
       expectedSha256: uploadContext.declaredChecksumSha256,
       body: inspector.inspect(request.body)
     });
-    inspection = inspector.finalize();
+    inspection = await inspector.finalize();
   } catch (error) {
     if (error instanceof PrivateObjectConflictError) {
       return evidenceError("STATE_CONFLICT", 409, "Immutable evidence content conflicts with stored bytes.");

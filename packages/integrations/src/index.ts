@@ -17,3 +17,5 @@ export class LocalNoopHealthProbe implements IntegrationHealthProbe {
 }
 
 export * from "./private-object-storage.js";
+export * from "./storage/local-private-object-storage.js";
+export * from "./evidence/content-validation.js";

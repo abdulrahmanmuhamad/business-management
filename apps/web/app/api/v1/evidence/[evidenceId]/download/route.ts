@@ -1,0 +1,75 @@
+import { uuidString } from "../../../../../../lib/api-security";
+import { authenticatedContext } from "../../../../../../lib/server-context";
+import {
+  contentDisposition,
+  evidenceError,
+  loadAuthorizedEvidenceRecord,
+  privateEvidenceStorage,
+  refreshEvidencePolicyContext
+} from "../../_shared";
+
+export const runtime = "nodejs";
+
+export async function GET(_request: Request, context: { params: Promise<{ evidenceId: string }> }) {
+  const current = await authenticatedContext();
+  if (current === null) return evidenceError("UNAUTHENTICATED", 401, "Authentication is required.");
+  const { evidenceId } = await context.params;
+  if (uuidString(evidenceId) === null || current.policy.tenantId === undefined) {
+    return evidenceError("NOT_FOUND", 404, "Evidence was not found.");
+  }
+  try {
+    const record = await loadAuthorizedEvidenceRecord(current, evidenceId);
+    if (record === undefined) return evidenceError("NOT_FOUND", 404, "Evidence was not found.");
+    if (record.status !== "clean" || record.objectVersion === null || record.filename === null ||
+        record.mediaType === null || record.byteSize === null || record.sha256 === null ||
+        record.storageKey === null || record.storageProvider !== "local-private") {
+      return evidenceError("STATE_CONFLICT", 409, "Evidence is not available for download.");
+    }
+    const storage = privateEvidenceStorage();
+    const opened = await storage.open({
+      tenantId: current.policy.tenantId,
+      evidenceId: record.id,
+      objectVersion: record.objectVersion,
+      key: record.storageKey as Parameters<typeof storage.open>[0]["key"],
+      ...(record.providerObjectVersion === null ? {} : { providerObjectVersion: record.providerObjectVersion })
+    });
+    if (opened.byteSize !== BigInt(record.byteSize) || opened.sha256 !== record.sha256) {
+      return evidenceError("UNAVAILABLE", 503, "Private evidence integrity verification failed.");
+    }
+    const iterator = opened.body[Symbol.asyncIterator]();
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          // Recheck membership, location, sensitivity, lifecycle, and current
+          // object head immediately before each bounded chunk is released.
+          const latestContext = await refreshEvidencePolicyContext(current);
+          const latest = await loadAuthorizedEvidenceRecord(latestContext, evidenceId);
+          if (latest === undefined || latest.status !== "clean" || latest.objectVersion !== record.objectVersion) {
+            throw new Error("Evidence access was revoked during streaming.");
+          }
+          const next = await iterator.next();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        } catch (error) {
+          await iterator.return?.();
+          controller.error(error);
+        }
+      },
+      async cancel() { await iterator.return?.(); }
+    });
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "cache-control": "no-store, private, max-age=0",
+        pragma: "no-cache",
+        expires: "0",
+        "content-disposition": contentDisposition(record.filename),
+        "content-length": record.byteSize,
+        "content-type": record.mediaType,
+        "x-content-type-options": "nosniff"
+      }
+    });
+  } catch {
+    return evidenceError("UNAVAILABLE", 503, "Private evidence could not be opened.");
+  }
+}

@@ -578,6 +578,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  // The replay-only assertion needs this row to remain quarantined during the
+  // suite. Settle its real verification work afterward so later E2E workers do
+  // not inherit an unrelated pending job from this Foundation fixture.
+  await settleClean(quarantinedEvidenceId);
   await inspectorPool.query(
     "DROP FUNCTION IF EXISTS bm.test_evidence_upload_context_boundary(uuid,uuid,uuid,text)"
   ).catch(() => undefined);

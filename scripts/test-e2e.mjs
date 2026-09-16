@@ -1,10 +1,19 @@
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { createDatabasePool, provisionIdentity, withTenantTransaction } from "../packages/database/dist/index.js";
+import {
+  createDatabasePool,
+  createTenantFoundation,
+  provisionIdentity,
+  provisionTenantPrimaryOwner,
+  withTenantTransaction
+} from "../packages/database/dist/index.js";
 import { loadEnvironment, requireTestReset } from "./environment.mjs";
 
 const root = resolve(import.meta.dirname, "..");
+const privateObjectStorageRoot = await mkdtemp(join(tmpdir(), "bm008-e2e-private-"));
 loadEnvironment();
 requireTestReset(process.env);
 if (process.env.TEST_DATABASE_URL === undefined) throw new Error("TEST_DATABASE_URL is required for e2e readiness.");
@@ -12,6 +21,8 @@ const testUrl = new URL(process.env.TEST_DATABASE_URL);
 if (!["127.0.0.1", "localhost", "[::1]"].includes(testUrl.hostname) || !testUrl.pathname.endsWith("_test")) {
   throw new Error("E2E requires a loopback *_test database.");
 }
+const evidenceTenantId = "00000000-0000-4000-8000-000000000801";
+const foreignEvidenceTenantId = "00000000-0000-4000-8000-000000000811";
 const tenantId = randomUUID();
 const pool = createDatabasePool(testUrl.toString());
 try {
@@ -34,15 +45,71 @@ try {
   }).catch((error) => {
     if (error?.code !== "23505") throw error;
   });
+  await provisionIdentity(pool, {
+    id: "00000000-0000-4000-8000-000000000779",
+    email: "e2e-cross-tenant@example.invalid",
+    name: "Synthetic cross-tenant browser owner",
+    emailVerified: true
+  }).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
   await pool.query(
-    `DELETE FROM bm_auth.sessions WHERE user_id IN ($1, $2)`,
-    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778"]
+    `DELETE FROM bm_auth.sessions WHERE user_id IN ($1, $2, $3)`,
+    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778",
+      "00000000-0000-4000-8000-000000000779"]
   );
   await pool.query(
-    `DELETE FROM bm_auth.passkeys WHERE user_id IN ($1, $2)`,
-    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778"]
+    `DELETE FROM bm_auth.passkeys WHERE user_id IN ($1, $2, $3)`,
+    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778",
+      "00000000-0000-4000-8000-000000000779"]
   );
   await pool.query("DELETE FROM bm_auth.rate_limits");
+  await createTenantFoundation(pool, {
+    tenantId: evidenceTenantId,
+    tenantName: "Synthetic BM-008 browser tenant",
+    legalEntityId: "00000000-0000-4000-8000-000000000802",
+    legalEntityName: "Synthetic BM-008 browser entity",
+    locationId: "00000000-0000-4000-8000-000000000803",
+    locationName: "Synthetic BM-008 browser location",
+    locationType: "gas_station",
+    timezone: "America/New_York",
+    currency: "USD",
+    currencyPrecision: 2,
+    pncWindowCutoff: "22:00:00",
+    businessDayCutoff: "04:00:00"
+  }).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
+  await provisionTenantPrimaryOwner(
+    pool,
+    evidenceTenantId,
+    "00000000-0000-4000-8000-000000000778"
+  ).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
+  await createTenantFoundation(pool, {
+    tenantId: foreignEvidenceTenantId,
+    tenantName: "Synthetic BM-008 cross-tenant browser tenant",
+    legalEntityId: "00000000-0000-4000-8000-000000000812",
+    legalEntityName: "Synthetic BM-008 cross-tenant browser entity",
+    locationId: "00000000-0000-4000-8000-000000000813",
+    locationName: "Synthetic BM-008 cross-tenant browser location",
+    locationType: "restaurant",
+    timezone: "America/New_York",
+    currency: "USD",
+    currencyPrecision: 2,
+    pncWindowCutoff: "22:00:00",
+    businessDayCutoff: "04:00:00"
+  }).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
+  await provisionTenantPrimaryOwner(
+    pool,
+    foreignEvidenceTenantId,
+    "00000000-0000-4000-8000-000000000779"
+  ).catch((error) => {
+    if (error?.code !== "23505") throw error;
+  });
 } finally { await pool.end(); }
 
 const environment = {
@@ -51,6 +118,7 @@ const environment = {
   DATABASE_URL: testUrl.toString(),
   WORKER_DATABASE_URL: process.env.TEST_WORKER_DATABASE_URL,
   WORKER_ENABLED: "true",
+  PRIVATE_OBJECT_STORAGE_ROOT: privateObjectStorageRoot,
   BETTER_AUTH_URL: "http://localhost:3100",
   AUTH_RP_ID: "localhost",
   AUTH_RP_ORIGIN: "http://localhost:3100",
@@ -117,4 +185,5 @@ try {
   process.exitCode = await waitForExit(playwright);
 } finally {
   await Promise.all([stop(web), stop(worker), stop(disabledWorker)]);
+  await rm(privateObjectStorageRoot, { recursive: true, force: true });
 }

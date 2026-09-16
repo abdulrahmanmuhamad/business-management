@@ -7,6 +7,7 @@ if (!process.env.CI && existsSync(rootEnvironment)) process.loadEnvFile(rootEnvi
 
 const nextConfig: NextConfig = {
   agentRules: false,
+  serverExternalPackages: ["pdfjs-dist"],
   transpilePackages: ["@bm/database", "@bm/ui"]
 };
 

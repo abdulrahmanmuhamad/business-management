@@ -18,6 +18,13 @@ directory; use a unique `COMPOSE_PROJECT_NAME` if directory names would collide.
 Never reuse a project name across worktrees. Set `BM_INFRA_MODE=docker` for fixed
 Docker selection and retain the same mode/project/port through shutdown.
 
+For BM-008 local private-object reads, set `PRIVATE_OBJECT_STORAGE_ROOT` to an
+absolute directory isolated to this worktree, for example its ignored
+`.local/private-evidence` directory. Relative paths are rejected. The adapter is
+development/test-only, creates canonical tenant/evidence/version subpaths, and
+provides neither a public URL nor production durability. Do not point two
+worktrees at the same object root.
+
 Infrastructure and seed commands require the exact included synthetic roles,
 passwords and database names, `127.0.0.1`, and the configured port. They reject
 custom credentials rather than silently changing an existing role. General

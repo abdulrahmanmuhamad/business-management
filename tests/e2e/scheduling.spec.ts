@@ -336,40 +336,103 @@ test("scheduling mutations enforce the 30-per-minute service-instance ceiling be
     await signInWithOtp(page, request, ownerEmail);
     const seconds = new Date().getSeconds();
     if (seconds > 45) await page.waitForTimeout((61 - seconds) * 1000);
-    for (let attempt = 1; attempt <= 30; attempt += 1) {
-      const response = await page.request.post(`/api/v1/locations/${locationId}/shift-templates`, {
-        headers: { origin: "http://localhost:3100", "content-type": "application/json" },
-        data: {}
-      });
-      expect(response.status(), `attempt ${attempt}`).toBe(400);
-    }
-    const rejectedKey = `e2e-rate-limit-${randomUUID()}`;
-    const rejected = await page.request.post(`/api/v1/locations/${locationId}/shift-templates`, {
-      headers: mutationHeaders(rejectedKey),
-      data: {
-        name: "Must not be created",
-        local_start: "06:00",
-        local_end: "14:00",
-        end_day_offset: 0,
-        grace_before_minutes: 30,
-        grace_after_minutes: 60
+    const date = new Date().toISOString().slice(0, 10);
+    const rejectedKeys = [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
+      .map((id) => `e2e-rate-limit-${id}`);
+    const scheduleId = randomUUID();
+    const cases = [
+      {
+        label: "template",
+        url: `/api/v1/locations/${locationId}/shift-templates`,
+        key: rejectedKeys[0] ?? "",
+        data: {
+          name: "Must not be created",
+          local_start: "06:00",
+          local_end: "14:00",
+          end_day_offset: 0,
+          grace_before_minutes: 30,
+          grace_after_minutes: 60
+        }
+      },
+      {
+        label: "draft",
+        url: `/api/v1/locations/${locationId}/schedules`,
+        key: rejectedKeys[1] ?? "",
+        data: {
+          from_date: date,
+          through_date: date,
+          timezone: "America/New_York",
+          assignments: [{
+            subject_membership_id: randomUUID(),
+            shift_template_id: randomUUID(),
+            weekdays: [isoWeekday(date)]
+          }]
+        }
+      },
+      {
+        label: "publish",
+        url: `/api/v1/locations/${locationId}/schedules/${scheduleId}/publish`,
+        key: rejectedKeys[2] ?? "",
+        data: { expected_version: 1 }
+      },
+      {
+        label: "override",
+        url: `/api/v1/locations/${locationId}/schedules/${scheduleId}/overrides`,
+        key: rejectedKeys[3] ?? "",
+        data: {
+          expected_version: 1,
+          assignment_id: randomUUID(),
+          starts_at: `${date}T12:00:00Z`,
+          ends_at: `${date}T20:00:00Z`,
+          subject_membership_id: randomUUID()
+        }
       }
-    });
-    expect(rejected.status()).toBe(429);
-    expect(Number(rejected.headers()["retry-after"])).toBeGreaterThan(0);
-    expect(await rejected.json()).toMatchObject({ code: "RATE_LIMITED" });
+    ];
+    for (const target of cases) {
+      for (let attempt = 1; attempt <= 30; attempt += 1) {
+        const response = await page.request.post(target.url, {
+          headers: { origin: "http://localhost:3100", "content-type": "application/json" },
+          data: {}
+        });
+        expect(response.status(), `${target.label} attempt ${attempt}`).toBe(400);
+      }
+      const rejected = await page.request.post(target.url, {
+        headers: mutationHeaders(target.key),
+        data: target.data
+      });
+      expect(rejected.status(), target.label).toBe(429);
+      expect(Number(rejected.headers()["retry-after"]), target.label).toBeGreaterThan(0);
+      expect(await rejected.json()).toMatchObject({ code: "RATE_LIMITED" });
+    }
     const inspector = createDatabasePool(migrationDatabaseUrl);
     try {
-      const residue = await inspector.query<{ templates: number; reservations: number }>(
+      const residue = await inspector.query<{
+        templates: number;
+        drafts: number;
+        schedules: number;
+        overrides: number;
+        reservations: number;
+      }>(
         `SELECT
            (SELECT count(*)::int FROM bm.location_shift_templates
              WHERE tenant_id = $1 AND location_id = $2) AS templates,
+           (SELECT count(*)::int FROM bm.schedule_draft_intents
+             WHERE tenant_id = $1 AND location_id = $2) AS drafts,
+           (SELECT count(*)::int FROM bm.schedule_versions
+             WHERE tenant_id = $1 AND location_id = $2) AS schedules,
+           (SELECT count(*)::int FROM bm.schedule_overrides
+             WHERE tenant_id = $1 AND location_id = $2) AS overrides,
            (SELECT count(*)::int FROM bm.idempotency_records
-             WHERE tenant_id = $1 AND operation = 'schedule.template.create'
-               AND idempotency_key = $3) AS reservations`,
-        [tenantId, locationId, rejectedKey]
+             WHERE tenant_id = $1 AND idempotency_key = ANY($3::text[])) AS reservations`,
+        [tenantId, locationId, rejectedKeys]
       );
-      expect(residue.rows[0]).toEqual({ templates: 0, reservations: 0 });
+      expect(residue.rows[0]).toEqual({
+        templates: 0,
+        drafts: 0,
+        schedules: 0,
+        overrides: 0,
+        reservations: 0
+      });
     } finally {
       await inspector.end();
     }

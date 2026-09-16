@@ -22,6 +22,8 @@ import {
   putShiftTemplate,
   requestSupportGrant,
   approveSupportGrant,
+  resolvePolicyContext,
+  revokePermission,
   revokeSupportGrant,
   revokeShiftAssignment,
   revokeTemporaryCoverageGrant,
@@ -133,16 +135,40 @@ async function grantSchedules(
   target: Fixture,
   subjectMembershipId: string,
   locationId: string | null,
-  actions = ["view", "create", "edit", "cancel", "approve", "manage_settings"] as const
-): Promise<void> {
-  await delegatePermission(pool, {
+  actions: readonly ("view" | "create" | "edit" | "cancel" | "approve" | "export" | "manage_settings")[] =
+    ["view", "create", "edit", "cancel", "approve", "manage_settings"],
+  canDelegate = false
+): Promise<string> {
+  return delegatePermission(pool, {
     tenantId: target.tenantId, actorUserId: target.owner.userId,
     subjectMembershipId,
     grant: {
-      locationId, feature: "schedules", actions, fields: ["*"], canDelegate: false
+      locationId, feature: "schedules", actions, fields: ["*"], canDelegate
     },
     idempotencyKey: randomUUID()
   });
+}
+
+async function coverageEvidence(target: Fixture): Promise<{
+  readonly grants: number; readonly audits: number; readonly events: number; readonly idempotency: number;
+}> {
+  const evidence = await inspector.query<{
+    grants: number; audits: number; events: number; idempotency: number;
+  }>(
+    `SELECT
+       (SELECT count(*)::int FROM bm.temporary_coverage_grants WHERE tenant_id = $1) AS grants,
+       (SELECT count(*)::int FROM bm.audit_events
+         WHERE tenant_id = $1 AND action = 'schedule.coverage.created') AS audits,
+       (SELECT count(*)::int FROM bm.outbox_events
+         WHERE tenant_id = $1 AND event_type = 'access.changed.v1'
+           AND aggregate_type = 'access') AS events,
+       (SELECT count(*)::int FROM bm.idempotency_records
+         WHERE tenant_id = $1 AND operation = 'schedule.coverage.create') AS idempotency`,
+    [target.tenantId]
+  );
+  const row = evidence.rows[0];
+  if (row === undefined) throw new Error("Coverage evidence query returned no row.");
+  return row;
 }
 
 async function draftWithTemplate(
@@ -268,6 +294,71 @@ describe("MG-03 authority and tenant boundaries", () => {
     await expect(createScheduleVersion(pool, {
       sessionId: managerWithoutGrant.sessionId, locationId: target.locationA,
       label: "Missing delegation", idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("honors explicit exact-location partner grants without a manager assignment", async () => {
+    const target = await fixture("scoped-partner");
+    const partner = await actor(target, "partner", "scoped-partner-actor");
+    const employeeA = await actor(target, "employee", "scoped-partner-employee-a", target.locationA);
+    const employeeB = await actor(target, "employee", "scoped-partner-employee-b", target.locationB);
+    if (employeeA.employeeLocationId === undefined || employeeB.employeeLocationId === undefined) {
+      throw new Error("Employee locations missing.");
+    }
+    const grantId = await grantSchedules(target, partner.membershipId, target.locationA);
+    expect((await resolvePolicyContext(pool, partner.userId, {
+      selectedTenantId: target.tenantId
+    })).grants).toContainEqual(expect.objectContaining({
+      locationId: target.locationA, feature: "schedules"
+    }));
+
+    const draftA = await draftWithTemplate(target, partner, target.locationA);
+    await expect(createScheduleVersion(pool, {
+      sessionId: partner.sessionId, locationId: target.locationB,
+      label: "Partner wrong location", idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    await expect(publishScheduleVersion(pool, {
+      sessionId: partner.sessionId, scheduleVersionId: draftA.scheduleVersionId,
+      expectedScheduleVersion: draftA.scheduleVersion,
+      assignments: [ordinaryAssignment(employeeA.employeeLocationId, draftA.shiftTemplateId)],
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ status: "published" });
+
+    const draftB = await draftWithTemplate(target, target.owner, target.locationB);
+    await expect(publishScheduleVersion(pool, {
+      sessionId: partner.sessionId, scheduleVersionId: draftB.scheduleVersionId,
+      expectedScheduleVersion: draftB.scheduleVersion,
+      assignments: [ordinaryAssignment(employeeB.employeeLocationId, draftB.shiftTemplateId)],
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+
+    await revokePermission(pool, {
+      tenantId: target.tenantId, actorUserId: target.owner.userId,
+      grantId, expectedVersion: 1, idempotencyKey: randomUUID()
+    });
+    await expect(createScheduleVersion(pool, {
+      sessionId: partner.sessionId, locationId: target.locationA,
+      label: "Revoked partner", idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    expect((await resolvePolicyContext(pool, partner.userId, {
+      selectedTenantId: target.tenantId
+    })).grants.some((grant) => grant.feature === "schedules")).toBe(false);
+  });
+
+  it("retains tenant-wide partner delegation while denying undelegated partners", async () => {
+    const target = await fixture("tenant-partner");
+    const delegated = await actor(target, "partner", "tenant-partner-delegated");
+    const undelegated = await actor(target, "partner", "tenant-partner-plain");
+    await grantSchedules(target, delegated.membershipId, null);
+    for (const locationId of [target.locationA, target.locationB]) {
+      await expect(createScheduleVersion(pool, {
+        sessionId: delegated.sessionId, locationId,
+        label: `Tenant partner ${locationId}`, idempotencyKey: randomUUID()
+      })).resolves.toMatchObject({ status: "draft" });
+    }
+    await expect(createScheduleVersion(pool, {
+      sessionId: undelegated.sessionId, locationId: target.locationA,
+      label: "No implicit partner schedule authority", idempotencyKey: randomUUID()
     })).rejects.toMatchObject({ code: "42501" });
   });
 
@@ -503,6 +594,11 @@ describe("MG-03 publication, time snapshots, and immutable history", () => {
     })).toMatchObject({
       status: "superseded", supersededByScheduleVersionId: nextDraft.scheduleVersionId
     });
+    expect((await inspector.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM bm.schedule_versions
+       WHERE tenant_id = $1 AND location_id = $2 AND status = 'published'`,
+      [setup.target.tenantId, setup.target.locationA]
+    )).rows[0]?.count).toBe(1);
   });
 
   it("keeps published assignments immutable when a template changes or override replaces one date", async () => {
@@ -578,9 +674,266 @@ describe("MG-03 publication, time snapshots, and immutable history", () => {
     );
     expect(evidence.rows[0]).toEqual({ assignments: 1, audits: 1, events: 1 });
   });
+
+  it("serializes distinct drafts at one location with one BM409 loser and no partial effects", async () => {
+    const target = await fixture("distinct-draft-race");
+    const employee = await actor(target, "employee", "distinct-draft-employee", target.locationA);
+    if (employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    const draftA = await draftWithTemplate(target, target.owner);
+    const draftB = await draftWithTemplate(target, target.owner);
+    const commands = [draftA, draftB].map((draft, index) => ({
+      sessionId: target.owner.sessionId,
+      scheduleVersionId: draft.scheduleVersionId,
+      expectedScheduleVersion: draft.scheduleVersion,
+      assignments: [ordinaryAssignment(employee.employeeLocationId, draft.shiftTemplateId, {
+        localDate: `2026-09-${14 + index}`,
+        localStartAt: `2026-09-${14 + index}T06:00:00`,
+        localEndAt: `2026-09-${14 + index}T18:00:00`,
+        resolvedStartAt: `2026-09-${14 + index}T10:00:00Z`,
+        resolvedEndAt: `2026-09-${14 + index}T22:00:00Z`
+      })],
+      idempotencyKey: randomUUID()
+    }));
+    const settled = await Promise.allSettled(commands.map((command) => publishScheduleVersion(pool, command)));
+    const winnerIndex = settled.findIndex((item) => item.status === "fulfilled");
+    const loserIndex = settled.findIndex((item) => item.status === "rejected");
+    expect(winnerIndex).toBeGreaterThanOrEqual(0);
+    expect(loserIndex).toBeGreaterThanOrEqual(0);
+    expect(settled.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+    expect(settled.filter((item) => item.status === "rejected")).toHaveLength(1);
+    const loser = settled[loserIndex];
+    if (loser?.status !== "rejected") throw new Error("Distinct-draft race had no loser.");
+    expect(loser.reason).toMatchObject({ code: "BM409" });
+
+    const scheduleRows = await inspector.query<{
+      id: string; status: string; assignments: number; audits: number; events: number; idempotency: number;
+    }>(
+      `SELECT version_row.id, version_row.status,
+         (SELECT count(*)::int FROM bm.shift_assignments
+           WHERE schedule_version_id = version_row.id) AS assignments,
+         (SELECT count(*)::int FROM bm.audit_events
+           WHERE record_id = version_row.id AND action = 'schedule.version.published') AS audits,
+         (SELECT count(*)::int FROM bm.outbox_events
+           WHERE aggregate_id = version_row.id AND event_type = 'schedule.published.v1') AS events,
+         (SELECT count(*)::int FROM bm.idempotency_records
+           WHERE tenant_id = version_row.tenant_id
+             AND operation = 'schedule.version.publish'
+             AND idempotency_key = $3) AS idempotency
+       FROM bm.schedule_versions AS version_row
+       WHERE version_row.tenant_id = $1 AND version_row.id = ANY($2::uuid[])
+       ORDER BY version_row.id`,
+      [target.tenantId, [draftA.scheduleVersionId, draftB.scheduleVersionId],
+        commands[loserIndex]?.idempotencyKey]
+    );
+    const winnerId = commands[winnerIndex]?.scheduleVersionId;
+    const loserId = commands[loserIndex]?.scheduleVersionId;
+    expect(scheduleRows.rows.find((row) => row.id === winnerId)).toMatchObject({
+      status: "published", assignments: 1, audits: 1, events: 1
+    });
+    expect(scheduleRows.rows.find((row) => row.id === loserId)).toEqual({
+      id: loserId, status: "draft", assignments: 0, audits: 0, events: 0, idempotency: 0
+    });
+    expect((await inspector.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM bm.schedule_versions
+       WHERE tenant_id = $1 AND location_id = $2 AND status = 'published'`,
+      [target.tenantId, target.locationA]
+    )).rows[0]?.count).toBe(1);
+  });
+
+  it("allows concurrent publication at different locations", async () => {
+    const target = await fixture("cross-location-race");
+    const employeeA = await actor(target, "employee", "cross-location-employee-a", target.locationA);
+    const employeeB = await actor(target, "employee", "cross-location-employee-b", target.locationB);
+    if (employeeA.employeeLocationId === undefined || employeeB.employeeLocationId === undefined) {
+      throw new Error("Employee locations missing.");
+    }
+    const draftA = await draftWithTemplate(target, target.owner, target.locationA);
+    const draftB = await draftWithTemplate(target, target.owner, target.locationB);
+    const settled = await Promise.allSettled([
+      publishScheduleVersion(pool, {
+        sessionId: target.owner.sessionId, scheduleVersionId: draftA.scheduleVersionId,
+        expectedScheduleVersion: draftA.scheduleVersion,
+        assignments: [ordinaryAssignment(employeeA.employeeLocationId, draftA.shiftTemplateId)],
+        idempotencyKey: randomUUID()
+      }),
+      publishScheduleVersion(pool, {
+        sessionId: target.owner.sessionId, scheduleVersionId: draftB.scheduleVersionId,
+        expectedScheduleVersion: draftB.scheduleVersion,
+        assignments: [ordinaryAssignment(employeeB.employeeLocationId, draftB.shiftTemplateId)],
+        idempotencyKey: randomUUID()
+      })
+    ]);
+    expect(settled.every((item) => item.status === "fulfilled")).toBe(true);
+    expect((await inspector.query<{ count: number }>(
+      `SELECT count(*)::int AS count FROM bm.schedule_versions
+       WHERE tenant_id = $1 AND status = 'published'`,
+      [target.tenantId]
+    )).rows[0]?.count).toBe(2);
+  });
 });
 
 describe("MG-03 overlap, coverage, revocation, and ACLs", () => {
+  it("rejects manager coverage actions above the delegable ceiling atomically", async () => {
+    const target = await fixture("manager-coverage-ceiling");
+    const manager = await actor(target, "manager", "coverage-manager", target.locationA);
+    const employee = await actor(target, "employee", "coverage-employee", target.locationA);
+    if (employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    await grantSchedules(target, manager.membershipId, target.locationA, ["approve"], true);
+    const deniedKey = randomUUID();
+    const before = await coverageEvidence(target);
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: manager.sessionId, locationId: target.locationA,
+      employeeLocationId: employee.employeeLocationId,
+      startsAt: "2026-09-14T10:00:00Z", endsAt: "2026-09-14T11:00:00Z",
+      allowedActions: ["export"], responsibilities: ["export_is_only_a_label"],
+      overlapApproved: false, idempotencyKey: deniedKey
+    })).rejects.toMatchObject({ code: "42501" });
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: manager.sessionId, locationId: target.locationA,
+      employeeLocationId: employee.employeeLocationId,
+      startsAt: "2026-09-14T11:00:00Z", endsAt: "2026-09-14T12:00:00Z",
+      allowedActions: ["approve", "export"], responsibilities: [],
+      overlapApproved: false, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    expect(await coverageEvidence(target)).toEqual(before);
+
+    await grantSchedules(target, manager.membershipId, target.locationA, ["export"], true);
+    const authorizedBefore = await coverageEvidence(target);
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: manager.sessionId, locationId: target.locationA,
+      employeeLocationId: employee.employeeLocationId,
+      startsAt: "2026-09-14T10:00:00Z", endsAt: "2026-09-14T11:00:00Z",
+      allowedActions: ["export"], responsibilities: ["export_is_only_a_label"],
+      overlapApproved: false, idempotencyKey: deniedKey
+    })).resolves.toMatchObject({
+      status: "active", responsibilityAuthority: "descriptive_labels_only"
+    });
+    expect(await coverageEvidence(target)).toEqual({
+      grants: authorizedBefore.grants + 1, audits: authorizedBefore.audits + 1,
+      events: authorizedBefore.events + 1, idempotency: authorizedBefore.idempotency + 1
+    });
+  });
+
+  it("denies manager coverage at the wrong location, without assignment, or after delegation revocation", async () => {
+    const target = await fixture("manager-coverage-context");
+    const employeeA = await actor(target, "employee", "coverage-context-employee-a", target.locationA);
+    const employeeB = await actor(target, "employee", "coverage-context-employee-b", target.locationB);
+    const wrongLocation = await actor(target, "manager", "coverage-wrong-location", target.locationA);
+    const unassigned = await actor(target, "manager", "coverage-unassigned");
+    const revoked = await actor(target, "manager", "coverage-revoked", target.locationA);
+    if (employeeA.employeeLocationId === undefined || employeeB.employeeLocationId === undefined) {
+      throw new Error("Employee locations missing.");
+    }
+    await grantSchedules(target, wrongLocation.membershipId, target.locationA, ["approve", "view"], true);
+    await grantSchedules(target, unassigned.membershipId, target.locationA, ["approve", "view"], true);
+    const revokedGrantId = await grantSchedules(
+      target, revoked.membershipId, target.locationA, ["approve", "view"], true
+    );
+    await revokePermission(pool, {
+      tenantId: target.tenantId, actorUserId: target.owner.userId,
+      grantId: revokedGrantId, expectedVersion: 1, idempotencyKey: randomUUID()
+    });
+    const before = await coverageEvidence(target);
+    const attempts = [
+      { sessionId: wrongLocation.sessionId, locationId: target.locationB,
+        employeeLocationId: employeeB.employeeLocationId },
+      { sessionId: unassigned.sessionId, locationId: target.locationA,
+        employeeLocationId: employeeA.employeeLocationId },
+      { sessionId: revoked.sessionId, locationId: target.locationA,
+        employeeLocationId: employeeA.employeeLocationId }
+    ];
+    for (const attempt of attempts) {
+      await expect(createTemporaryCoverageGrant(pool, {
+        ...attempt, startsAt: "2026-09-15T10:00:00Z", endsAt: "2026-09-15T11:00:00Z",
+        allowedActions: ["view"], responsibilities: [], overlapApproved: false,
+        idempotencyKey: randomUUID()
+      })).rejects.toMatchObject({ code: "42501" });
+    }
+    expect(await coverageEvidence(target)).toEqual(before);
+  });
+
+  it("keeps FULL support coverage inside exact owner-approved scope and denies READ_ONLY, revoked, and expired support", async () => {
+    const target = await fixture("support-coverage-ceiling");
+    const employeeA = await actor(target, "employee", "support-coverage-employee-a", target.locationA);
+    const employeeB = await actor(target, "employee", "support-coverage-employee-b", target.locationB);
+    if (employeeA.employeeLocationId === undefined || employeeB.employeeLocationId === undefined) {
+      throw new Error("Employee locations missing.");
+    }
+    const administratorUserId = await identity("support-coverage-admin");
+    await pool.query(
+      "INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [administratorUserId]
+    );
+    const startsAt = new Date(Date.now() - 60_000);
+    const endsAt = new Date(Date.now() + 3_600_000);
+    const approveGrant = async (
+      mode: "READ_ONLY" | "FULL", actions: readonly ("view" | "approve" | "export")[]
+    ): Promise<{ grantId: string; sessionId: string }> => {
+      const grantId = await requestSupportGrant(pool, {
+        tenantId: target.tenantId, administratorUserId, mode,
+        locations: [target.locationA], features: ["schedules"], actions,
+        fields: ["schedule"], startsAt, endsAt, idempotencyKey: randomUUID()
+      });
+      await approveSupportGrant(pool, {
+        tenantId: target.tenantId, grantId, ownerUserId: target.owner.userId,
+        authMethod: "passkey", expectedVersion: 1, idempotencyKey: randomUUID()
+      });
+      return { grantId, sessionId: await session(administratorUserId, target.tenantId, grantId) };
+    };
+    const input = {
+      locationId: target.locationA, employeeLocationId: employeeA.employeeLocationId,
+      startsAt: "2026-09-16T10:00:00Z", endsAt: "2026-09-16T11:00:00Z",
+      allowedActions: ["export"] as const, responsibilities: [] as const,
+      overlapApproved: false
+    };
+
+    const readOnly = await approveGrant("READ_ONLY", ["view", "export"]);
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: readOnly.sessionId, supportGrantId: readOnly.grantId,
+      ...input, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+
+    const approveOnly = await approveGrant("FULL", ["approve"]);
+    const before = await coverageEvidence(target);
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: approveOnly.sessionId, supportGrantId: approveOnly.grantId,
+      ...input, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    expect(await coverageEvidence(target)).toEqual(before);
+
+    const scoped = await approveGrant("FULL", ["approve", "export"]);
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: scoped.sessionId, supportGrantId: scoped.grantId,
+      ...input, idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ status: "active" });
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: scoped.sessionId, supportGrantId: scoped.grantId,
+      ...input, locationId: target.locationB, employeeLocationId: employeeB.employeeLocationId,
+      startsAt: "2026-09-16T12:00:00Z", endsAt: "2026-09-16T13:00:00Z",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    await revokeSupportGrant(pool, {
+      tenantId: target.tenantId, grantId: scoped.grantId,
+      ownerUserId: target.owner.userId, expectedVersion: 2, idempotencyKey: randomUUID()
+    });
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: scoped.sessionId, supportGrantId: scoped.grantId,
+      ...input, startsAt: "2026-09-16T14:00:00Z", endsAt: "2026-09-16T15:00:00Z",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+
+    const expired = await approveGrant("FULL", ["approve", "export"]);
+    await inspector.query(
+      `UPDATE bm.support_grants SET ends_at = statement_timestamp() - interval '1 second'
+       WHERE tenant_id = $1 AND id = $2`,
+      [target.tenantId, expired.grantId]
+    );
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: expired.sessionId, supportGrantId: expired.grantId,
+      ...input, startsAt: "2026-09-16T16:00:00Z", endsAt: "2026-09-16T17:00:00Z",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+  });
+
   it("keeps collisions separate and requires explicit overlap approval", async () => {
     const setup = await publishedFixture("overlap");
     if (setup.employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
@@ -603,7 +956,10 @@ describe("MG-03 overlap, coverage, revocation, and ACLs", () => {
       employeeLocationId: setup.employee.employeeLocationId,
       startsAt: "2026-09-14T11:30:00Z", endsAt: "2026-09-14T12:30:00Z"
     });
-    expect(overlaps).toMatchObject({ authorityRule: "separate_records_no_implicit_union" });
+    expect(overlaps).toMatchObject({
+      authorityRule: "separate_records_no_implicit_union",
+      responsibilityAuthority: "descriptive_labels_only"
+    });
     expect(overlaps?.assignments).toHaveLength(1);
     expect(overlaps?.temporaryCoverageGrants).toHaveLength(1);
     await expect(revokeTemporaryCoverageGrant(pool, {
@@ -617,11 +973,22 @@ describe("MG-03 overlap, coverage, revocation, and ACLs", () => {
     const target = await fixture("revoked-membership");
     const manager = await actor(target, "manager", "self-manager", target.locationA);
     if (manager.employeeLocationId === undefined) throw new Error("Manager location missing.");
-    await grantSchedules(target, manager.membershipId, target.locationA);
+    await grantSchedules(target, manager.membershipId, target.locationA, ["approve", "view"], true);
     await expect(createTemporaryCoverageGrant(pool, {
       sessionId: manager.sessionId, locationId: target.locationA,
       employeeLocationId: manager.employeeLocationId,
       startsAt: "2026-09-14T10:00:00Z", endsAt: "2026-09-14T11:00:00Z",
+      allowedActions: ["view"], responsibilities: [], overlapApproved: false,
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+
+    const partner = await actor(target, "partner", "self-partner", target.locationA);
+    if (partner.employeeLocationId === undefined) throw new Error("Partner location missing.");
+    await grantSchedules(target, partner.membershipId, target.locationA, ["approve", "view"], true);
+    await expect(createTemporaryCoverageGrant(pool, {
+      sessionId: partner.sessionId, locationId: target.locationA,
+      employeeLocationId: partner.employeeLocationId,
+      startsAt: "2026-09-14T12:00:00Z", endsAt: "2026-09-14T13:00:00Z",
       allowedActions: ["view"], responsibilities: [], overlapApproved: false,
       idempotencyKey: randomUUID()
     })).rejects.toMatchObject({ code: "42501" });
@@ -665,17 +1032,69 @@ describe("MG-03 overlap, coverage, revocation, and ACLs", () => {
   });
 
   it("exposes no direct schedule table mutation to bm_app or bm_worker", async () => {
-    const privileges = await inspector.query<{
-      app_insert: boolean; app_select: boolean; worker_insert: boolean; worker_select: boolean;
+    const scheduleTables = [
+      "schedule_location_settings", "schedule_configuration_snapshots", "schedule_versions",
+      "shift_templates", "shift_template_responsibilities", "shift_assignments",
+      "shift_assignment_responsibilities", "schedule_overrides", "temporary_coverage_grants"
+    ];
+    const tables = await inspector.query<{
+      relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean; public_has_access: boolean;
     }>(
-      `SELECT
-         has_table_privilege('bm_app','bm.shift_assignments','INSERT') AS app_insert,
-         has_table_privilege('bm_app','bm.shift_assignments','SELECT') AS app_select,
-         has_table_privilege('bm_worker','bm.shift_assignments','INSERT') AS worker_insert,
-         has_table_privilege('bm_worker','bm.shift_assignments','SELECT') AS worker_select`
+      `SELECT class.relname, class.relrowsecurity, class.relforcerowsecurity,
+         EXISTS (
+           SELECT 1 FROM aclexplode(COALESCE(class.relacl, acldefault('r', class.relowner))) AS privilege
+           WHERE privilege.grantee = 0
+             AND privilege.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE')
+         ) AS public_has_access
+       FROM pg_class AS class
+       WHERE class.oid = ANY($1::regclass[]) ORDER BY class.relname`,
+      [scheduleTables.map((table) => `bm.${table}`)]
     );
-    expect(privileges.rows[0]).toEqual({
-      app_insert: false, app_select: false, worker_insert: false, worker_select: false
-    });
+    expect(tables.rows).toHaveLength(9);
+    expect(tables.rows.every((row) =>
+      row.relrowsecurity && row.relforcerowsecurity && !row.public_has_access
+    )).toBe(true);
+
+    const privileges = await inspector.query<{
+      role_name: string; table_name: string;
+      can_select: boolean; can_insert: boolean; can_update: boolean; can_delete: boolean;
+    }>(
+      `SELECT role_name, table_name,
+         has_table_privilege(role_name, 'bm.' || table_name, 'SELECT') AS can_select,
+         has_table_privilege(role_name, 'bm.' || table_name, 'INSERT') AS can_insert,
+         has_table_privilege(role_name, 'bm.' || table_name, 'UPDATE') AS can_update,
+         has_table_privilege(role_name, 'bm.' || table_name, 'DELETE') AS can_delete
+       FROM unnest(ARRAY['bm_app','bm_worker']) AS role_name
+       CROSS JOIN unnest($1::text[]) AS table_name`,
+      [scheduleTables]
+    );
+    expect(privileges.rows).toHaveLength(18);
+    expect(privileges.rows.every((row) =>
+      !row.can_select && !row.can_insert && !row.can_update && !row.can_delete
+    )).toBe(true);
+
+    const entryPoints = [
+      "update_schedule_location_settings", "create_schedule_version", "put_shift_template",
+      "publish_schedule_version", "apply_schedule_override", "revoke_shift_assignment",
+      "create_temporary_coverage_grant", "revoke_temporary_coverage_grant",
+      "get_schedule_version_state", "list_dated_shift_assignments",
+      "list_own_published_shift_assignments", "inspect_schedule_overlaps"
+    ];
+    const functions = await inspector.query<{
+      proname: string; prosecdef: boolean; proconfig: string[]; owner: string;
+    }>(
+      `SELECT procedure.proname, procedure.prosecdef, procedure.proconfig,
+              owner.rolname AS owner
+       FROM pg_proc AS procedure
+       JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
+       JOIN pg_roles AS owner ON owner.oid = procedure.proowner
+       WHERE namespace.nspname = 'bm' AND procedure.proname = ANY($1::text[])
+       ORDER BY procedure.proname`,
+      [entryPoints]
+    );
+    expect(functions.rows).toHaveLength(12);
+    expect(functions.rows.every((row) => row.prosecdef &&
+      row.proconfig.length === 1 && row.proconfig[0] === "search_path=pg_catalog" &&
+      row.owner === "bm_queue_executor")).toBe(true);
   });
 });

@@ -144,6 +144,13 @@ async function checkApplied(url: string) {
     expect(rows.map((row) => row.name)).toEqual(allMigrations);
     for (const row of rows) expect(row.checksum).toBe(migrationChecksums(readFileSync(resolve(directory, row.name))).checksum);
     expect((await pool.query("SELECT relforcerowsecurity FROM pg_class WHERE oid = 'bm.outbox_deliveries'::regclass")).rows[0]?.relforcerowsecurity).toBe(true);
+    const currentScheduleIndex = (await pool.query<{ indexdef: string }>(
+      `SELECT indexdef FROM pg_indexes
+       WHERE schemaname = 'bm' AND indexname = 'schedule_versions_one_current_published_idx'`
+    )).rows[0]?.indexdef;
+    expect(currentScheduleIndex).toContain("UNIQUE INDEX");
+    expect(currentScheduleIndex).toContain("(tenant_id, location_id)");
+    expect(currentScheduleIndex).toMatch(/WHERE \(status = 'published'::text\)/u);
   } finally { await pool.end(); }
 }
 async function queryAsTenant<T extends Record<string, unknown>>(

@@ -59,9 +59,12 @@ const foundationEvidenceMigrations = [
   "026_evidence_upload_context_authenticated_authority.sql"
 ];
 const scheduleFoundationMigrations = ["027_schedule_foundation.sql"];
+const bm009BridgeMigrations = ["028_bm009_schedule_contract_bridge.sql"];
+const bm009BridgeChecksum = "bebb43e86e4461e1c48591cfd2d87d84ad4372d60022d89ca8b9e6e61e75c73b";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
-  ...existingMigrations, ...foundationEvidenceMigrations, ...scheduleFoundationMigrations
+  ...existingMigrations, ...foundationEvidenceMigrations,
+  ...scheduleFoundationMigrations, ...bm009BridgeMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -631,7 +634,8 @@ describe("forward migration discipline", () => {
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
           ...through025.map((name) => `unchanged ${name}`),
           "applied 026_evidence_upload_context_authenticated_authority.sql",
-          "applied 027_schedule_foundation.sql"
+          "applied 027_schedule_foundation.sql",
+          "applied 028_bm009_schedule_contract_bridge.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -871,7 +875,8 @@ describe("forward migration discipline", () => {
           "applied 024_evidence_verify_operation_recovery.sql",
           "applied 025_evidence_upload_context.sql",
           "applied 026_evidence_upload_context_authenticated_authority.sql",
-          "applied 027_schedule_foundation.sql"
+          "applied 027_schedule_foundation.sql",
+          "applied 028_bm009_schedule_contract_bridge.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1051,7 +1056,8 @@ describe("forward migration discipline", () => {
           "applied 024_evidence_verify_operation_recovery.sql",
           "applied 025_evidence_upload_context.sql",
           "applied 026_evidence_upload_context_authenticated_authority.sql",
-          "applied 027_schedule_foundation.sql"
+          "applied 027_schedule_foundation.sql",
+          "applied 028_bm009_schedule_contract_bridge.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -1284,7 +1290,8 @@ describe("forward migration discipline", () => {
           "applied 024_evidence_verify_operation_recovery.sql",
           "applied 025_evidence_upload_context.sql",
           "applied 026_evidence_upload_context_authenticated_authority.sql",
-          "applied 027_schedule_foundation.sql"
+          "applied 027_schedule_foundation.sql",
+          "applied 028_bm009_schedule_contract_bridge.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -1924,6 +1931,10 @@ describe("forward migration discipline", () => {
 });
 
 describe("R2-01 clean checkout migration integrity", () => {
+  it("pins the remediated BM-009 bridge migration checksum", () => {
+    const source = readFileSync(resolve(directory, bm009BridgeMigrations[0] ?? ""));
+    expect(migrationChecksums(source).checksum).toBe(bm009BridgeChecksum);
+  });
   it("preserves every migration's canonical content from the approved starting SHA", () => {
     for (const name of approvedBaseline) {
       const blob = spawnSync("git", ["show", `25e6f2964a9aeec633fe522783d90e67734bc662:packages/database/migrations/${name}`], { cwd: root });
@@ -2011,6 +2022,13 @@ describe("R2-01 clean checkout migration integrity", () => {
   it("preserves migrations 001-026 byte-for-byte from the MG-03 starting SHA", () => {
     for (const name of [...existingMigrations, ...foundationEvidenceMigrations]) {
       const blob = spawnSync("git", ["show", `abf216ee1b5918c3554ae291922f7bf649e20ebc:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-027 byte-for-byte from the BM-009 bridge starting SHA", () => {
+    for (const name of [...existingMigrations, ...foundationEvidenceMigrations, ...scheduleFoundationMigrations]) {
+      const blob = spawnSync("git", ["show", `191fea20fd83814b56d9e6d312d66653c3aafe2f:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }

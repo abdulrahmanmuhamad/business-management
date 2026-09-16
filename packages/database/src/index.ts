@@ -17,5 +17,6 @@ export {
   withWorkerTransaction
 } from "./pool.js";
 export type { DatabasePool, TenantClient } from "./pool.js";
+export * from "./schedule.js";
 export * from "./support.js";
 export * from "./worker.js";

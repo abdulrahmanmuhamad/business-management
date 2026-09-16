@@ -1,0 +1,426 @@
+import type { DatabasePool, TenantClient } from "./pool.js";
+import { withApplicationTransaction } from "./pool.js";
+
+export interface ScheduleSessionContext {
+  readonly sessionId: string;
+  readonly supportGrantId?: string;
+}
+
+export interface ScheduleSettingsResult {
+  readonly locationId: string;
+  readonly version: number;
+  readonly graceBeforeSeconds: number;
+  readonly graceAfterSeconds: number;
+}
+
+export interface ScheduleVersionResult {
+  readonly scheduleVersionId: string;
+  readonly version: number;
+  readonly status: "draft" | "published";
+  readonly configurationSnapshotId: string;
+  readonly timezone: string;
+  readonly graceBeforeSeconds: number;
+  readonly graceAfterSeconds: number;
+}
+
+export interface ShiftTemplateResult {
+  readonly shiftTemplateId: string;
+  readonly templateVersion: number;
+  readonly scheduleVersion: number;
+}
+
+export interface PublishedAssignmentInput {
+  readonly employeeLocationId: string;
+  readonly shiftTemplateId?: string;
+  readonly localDate: string;
+  readonly localStartAt: string;
+  readonly localEndAt: string;
+  readonly resolvedStartAt: string;
+  readonly resolvedEndAt: string;
+  readonly startUtcOffsetSeconds: number;
+  readonly endUtcOffsetSeconds: number;
+  readonly responsibilities: readonly string[];
+  readonly overlapApproved: boolean;
+}
+
+export interface PublishScheduleResult {
+  readonly scheduleVersionId: string;
+  readonly version: number;
+  readonly status: "published";
+  readonly assignmentIds: readonly string[];
+  readonly outboxEventId: string;
+}
+
+export interface ScheduleAssignmentReplacement {
+  readonly employeeLocationId: string;
+  readonly localStartAt: string;
+  readonly localEndAt: string;
+  readonly resolvedStartAt: string;
+  readonly resolvedEndAt: string;
+  readonly startUtcOffsetSeconds: number;
+  readonly endUtcOffsetSeconds: number;
+  readonly responsibilities: readonly string[];
+  readonly overlapApproved: boolean;
+}
+
+export interface ScheduleOverrideResult {
+  readonly overrideId: string;
+  readonly version: number;
+  readonly targetAssignmentId: string;
+  readonly resultingAssignmentId: string;
+  readonly scheduleVersion: number;
+  readonly outboxEventId: string;
+}
+
+export interface AssignmentMutationResult {
+  readonly assignmentId: string;
+  readonly assignmentVersion: number;
+  readonly scheduleVersion: number;
+  readonly state: "revoked";
+  readonly outboxEventId: string;
+}
+
+export interface TemporaryCoverageResult {
+  readonly temporaryCoverageGrantId: string;
+  readonly version: number;
+  readonly status: "active" | "revoked";
+  readonly outboxEventId: string;
+  readonly responsibilityAuthority?: "descriptive_labels_only";
+}
+
+export interface DatedShiftAssignment {
+  readonly assignmentId: string;
+  readonly employeeLocationId: string;
+  readonly scheduleVersionId: string;
+  readonly configurationSnapshotId: string;
+  readonly sourceShiftTemplateId: string | null;
+  readonly localDate: string;
+  readonly localStartAt: string;
+  readonly localEndAt: string;
+  readonly resolvedStartAt: string;
+  readonly resolvedEndAt: string;
+  readonly timezone: string;
+  readonly startUtcOffsetSeconds: number;
+  readonly endUtcOffsetSeconds: number;
+  readonly graceBeforeSeconds: number;
+  readonly graceAfterSeconds: number;
+  readonly state: "published" | "superseded" | "revoked";
+  readonly version: number;
+  readonly supersedesAssignmentId: string | null;
+  readonly supersededByAssignmentId: string | null;
+  readonly responsibilities: readonly string[];
+}
+
+export interface OwnPublishedShiftAssignment {
+  readonly assignmentId: string;
+  readonly employeeLocationId: string;
+  readonly locationId: string;
+  readonly locationName: string;
+  readonly localDate: string;
+  readonly localStartAt: string;
+  readonly localEndAt: string;
+  readonly resolvedStartAt: string;
+  readonly resolvedEndAt: string;
+  readonly timezone: string;
+  readonly graceBeforeSeconds: number;
+  readonly graceAfterSeconds: number;
+  readonly responsibilities: readonly string[];
+}
+
+export interface ScheduleOverlapResult {
+  readonly assignments: readonly {
+    readonly assignmentId: string;
+    readonly startsAt: string;
+    readonly endsAt: string;
+    readonly state: "published";
+    readonly scheduleVersionId: string;
+  }[];
+  readonly temporaryCoverageGrants: readonly {
+    readonly temporaryCoverageGrantId: string;
+    readonly startsAt: string;
+    readonly endsAt: string;
+    readonly allowedActions: readonly string[];
+    readonly responsibilities: readonly string[];
+    readonly status: "active";
+  }[];
+  readonly authorityRule: "separate_records_no_implicit_union";
+  readonly responsibilityAuthority: "descriptive_labels_only";
+}
+
+function supportId(context: ScheduleSessionContext): string | null {
+  return context.supportGrantId ?? null;
+}
+
+function assertPositiveInteger(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value < 1) throw new TypeError(`${label} must be a positive integer.`);
+}
+
+function assertNonNegativeInteger(value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value < 0) throw new TypeError(`${label} must be a non-negative integer.`);
+}
+
+function assertNonBlank(value: string, label: string): void {
+  if (value.trim().length === 0) throw new TypeError(`${label} must not be blank.`);
+}
+
+function assertUniqueNonBlank(values: readonly string[], label: string): void {
+  if (values.some((value) => value.trim().length === 0) ||
+      new Set(values.map((value) => value.trim())).size !== values.length) {
+    throw new TypeError(`${label} must contain unique non-blank values.`);
+  }
+}
+
+async function selectJson<T>(
+  client: TenantClient,
+  statement: string,
+  parameters: readonly unknown[]
+): Promise<T> {
+  const query = await client.query<{ result: T }>(statement, [...parameters]);
+  const row = query.rows[0];
+  if (row === undefined) throw new Error("Schedule database capability returned no result.");
+  return row.result;
+}
+
+export function updateScheduleLocationSettings(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly expectedVersion: number;
+    readonly graceBeforeSeconds: number;
+    readonly graceAfterSeconds: number;
+    readonly idempotencyKey: string;
+  }
+): Promise<ScheduleSettingsResult> {
+  assertNonNegativeInteger(input.expectedVersion, "Expected settings version");
+  assertNonNegativeInteger(input.graceBeforeSeconds, "Grace before seconds");
+  assertNonNegativeInteger(input.graceAfterSeconds, "Grace after seconds");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.update_schedule_location_settings($1,$2,$3,$4,$5,$6,$7) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.expectedVersion,
+      input.graceBeforeSeconds, input.graceAfterSeconds, input.idempotencyKey]
+  ));
+}
+
+export function createScheduleVersion(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly label: string;
+    readonly idempotencyKey: string;
+  }
+): Promise<ScheduleVersionResult> {
+  assertNonBlank(input.label, "Schedule label");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.create_schedule_version($1,$2,$3,$4,$5) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.label, input.idempotencyKey]
+  ));
+}
+
+export function putShiftTemplate(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly scheduleVersionId: string;
+    readonly expectedScheduleVersion: number;
+    readonly shiftTemplateId?: string;
+    readonly expectedTemplateVersion: number;
+    readonly label: string;
+    readonly roleLabel?: string;
+    readonly localStartTime: string;
+    readonly localEndTime: string;
+    readonly endDayOffset: 0 | 1;
+    readonly recurrenceDays: readonly number[];
+    readonly recurrenceStartDate: string;
+    readonly recurrenceEndDate: string;
+    readonly responsibilities: readonly string[];
+    readonly idempotencyKey: string;
+  }
+): Promise<ShiftTemplateResult> {
+  assertPositiveInteger(input.expectedScheduleVersion, "Expected schedule version");
+  assertNonNegativeInteger(input.expectedTemplateVersion, "Expected template version");
+  assertNonBlank(input.label, "Shift template label");
+  assertUniqueNonBlank(input.responsibilities, "Responsibilities");
+  if (input.recurrenceDays.length === 0 || input.recurrenceDays.length > 7 ||
+      new Set(input.recurrenceDays).size !== input.recurrenceDays.length ||
+      input.recurrenceDays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) {
+    throw new TypeError("Recurrence days must be unique ISO weekdays from 1 through 7.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.put_shift_template($1,$2,$3,$4,$5,$6,$7,$8,$9::time,$10::time,$11::smallint,$12::smallint[],$13::date,$14::date,$15::text[],$16) AS result",
+    [input.sessionId, supportId(input), input.scheduleVersionId,
+      input.expectedScheduleVersion, input.shiftTemplateId ?? null,
+      input.expectedTemplateVersion, input.label, input.roleLabel ?? null,
+      input.localStartTime, input.localEndTime, input.endDayOffset,
+      [...input.recurrenceDays], input.recurrenceStartDate, input.recurrenceEndDate,
+      [...input.responsibilities], input.idempotencyKey]
+  ));
+}
+
+export function publishScheduleVersion(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly scheduleVersionId: string;
+    readonly expectedScheduleVersion: number;
+    readonly assignments: readonly PublishedAssignmentInput[];
+    readonly idempotencyKey: string;
+  }
+): Promise<PublishScheduleResult> {
+  assertPositiveInteger(input.expectedScheduleVersion, "Expected schedule version");
+  if (input.assignments.length === 0 || input.assignments.length > 1000) {
+    throw new TypeError("Publish requires one to 1000 dated assignments.");
+  }
+  for (const assignment of input.assignments) {
+    assertUniqueNonBlank(assignment.responsibilities, "Assignment responsibilities");
+    assertNonNegativeInteger(Math.abs(assignment.startUtcOffsetSeconds), "Start UTC offset magnitude");
+    assertNonNegativeInteger(Math.abs(assignment.endUtcOffsetSeconds), "End UTC offset magnitude");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.publish_schedule_version($1,$2,$3,$4,$5::jsonb,$6) AS result",
+    [input.sessionId, supportId(input), input.scheduleVersionId,
+      input.expectedScheduleVersion, JSON.stringify(input.assignments), input.idempotencyKey]
+  ));
+}
+
+export function applyScheduleOverride(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly targetAssignmentId: string;
+    readonly expectedTargetVersion: number;
+    readonly expectedScheduleVersion: number;
+    readonly replacement: ScheduleAssignmentReplacement;
+    readonly reason?: string;
+    readonly idempotencyKey: string;
+  }
+): Promise<ScheduleOverrideResult> {
+  assertPositiveInteger(input.expectedTargetVersion, "Expected assignment version");
+  assertPositiveInteger(input.expectedScheduleVersion, "Expected schedule version");
+  assertUniqueNonBlank(input.replacement.responsibilities, "Override responsibilities");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.apply_schedule_override($1,$2,$3,$4,$5,$6::jsonb,$7,$8) AS result",
+    [input.sessionId, supportId(input), input.targetAssignmentId,
+      input.expectedTargetVersion, input.expectedScheduleVersion,
+      JSON.stringify(input.replacement), input.reason ?? null, input.idempotencyKey]
+  ));
+}
+
+export function revokeShiftAssignment(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly assignmentId: string;
+    readonly expectedAssignmentVersion: number;
+    readonly expectedScheduleVersion: number;
+    readonly reason: string;
+    readonly idempotencyKey: string;
+  }
+): Promise<AssignmentMutationResult> {
+  assertPositiveInteger(input.expectedAssignmentVersion, "Expected assignment version");
+  assertPositiveInteger(input.expectedScheduleVersion, "Expected schedule version");
+  assertNonBlank(input.reason, "Revocation reason");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.revoke_shift_assignment($1,$2,$3,$4,$5,$6,$7) AS result",
+    [input.sessionId, supportId(input), input.assignmentId,
+      input.expectedAssignmentVersion, input.expectedScheduleVersion,
+      input.reason, input.idempotencyKey]
+  ));
+}
+
+export function createTemporaryCoverageGrant(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly employeeLocationId: string;
+    readonly startsAt: string;
+    readonly endsAt: string;
+    readonly allowedActions: readonly ("view" | "create" | "edit" | "cancel" | "approve" | "export")[];
+    readonly responsibilities: readonly string[];
+    readonly supersedesGrantId?: string;
+    readonly overlapApproved: boolean;
+    readonly reason?: string;
+    readonly idempotencyKey: string;
+  }
+): Promise<TemporaryCoverageResult> {
+  if (input.allowedActions.length === 0 || new Set(input.allowedActions).size !== input.allowedActions.length) {
+    throw new TypeError("Temporary coverage actions must be unique and non-empty.");
+  }
+  assertUniqueNonBlank(input.responsibilities, "Temporary coverage responsibilities");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.create_temporary_coverage_grant($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,$7::text[],$8::text[],$9,$10,$11,$12) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.employeeLocationId,
+      input.startsAt, input.endsAt, [...input.allowedActions], [...input.responsibilities],
+      input.supersedesGrantId ?? null, input.overlapApproved, input.reason ?? null,
+      input.idempotencyKey]
+  ));
+}
+
+export function revokeTemporaryCoverageGrant(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly temporaryCoverageGrantId: string;
+    readonly expectedVersion: number;
+    readonly reason: string;
+    readonly idempotencyKey: string;
+  }
+): Promise<TemporaryCoverageResult> {
+  assertPositiveInteger(input.expectedVersion, "Expected coverage version");
+  assertNonBlank(input.reason, "Coverage revocation reason");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.revoke_temporary_coverage_grant($1,$2,$3,$4,$5,$6) AS result",
+    [input.sessionId, supportId(input), input.temporaryCoverageGrantId,
+      input.expectedVersion, input.reason, input.idempotencyKey]
+  ));
+}
+
+export function getScheduleVersionState<T = unknown>(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & { readonly scheduleVersionId: string }
+): Promise<T | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.get_schedule_version_state($1,$2,$3) AS result",
+    [input.sessionId, supportId(input), input.scheduleVersionId]
+  ));
+}
+
+export function listDatedShiftAssignments(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly fromDate: string;
+    readonly throughDate: string;
+    readonly includeHistory?: boolean;
+  }
+): Promise<readonly DatedShiftAssignment[] | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.list_dated_shift_assignments($1,$2,$3,$4::date,$5::date,$6) AS result",
+    [input.sessionId, supportId(input), input.locationId,
+      input.fromDate, input.throughDate, input.includeHistory ?? false]
+  ));
+}
+
+export function listOwnPublishedShiftAssignments(
+  pool: DatabasePool,
+  input: { readonly sessionId: string; readonly fromDate: string; readonly throughDate: string }
+): Promise<readonly OwnPublishedShiftAssignment[] | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.list_own_published_shift_assignments($1,$2::date,$3::date) AS result",
+    [input.sessionId, input.fromDate, input.throughDate]
+  ));
+}
+
+export function inspectScheduleOverlaps(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly employeeLocationId: string;
+    readonly startsAt: string;
+    readonly endsAt: string;
+  }
+): Promise<ScheduleOverlapResult | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.inspect_schedule_overlaps($1,$2,$3,$4,$5::timestamptz,$6::timestamptz) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.employeeLocationId,
+      input.startsAt, input.endsAt]
+  ));
+}

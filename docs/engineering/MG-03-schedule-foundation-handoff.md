@@ -24,7 +24,7 @@ identity, audit, outbox, or idempotency system was introduced.
 ## Forward migration and entities
 
 `027_schedule_foundation.sql` is the only forward migration. Its SHA-256 is
-`95b8f69673f072284606e3288c0884e4ed76d6ef2e9703309c184f03adfded48`.
+`a8cce6bb0b7b54a95e00296447a03a462d21c23f6b04645ec074a050eb8aaf2d`.
 Migrations 001-026 remain byte-for-byte equal to the starting SHA.
 
 The migration adds these tenant-owned entities:
@@ -89,6 +89,11 @@ publishes the new version, writes one audit record and one
 `schedule.published.v1` outbox event, and completes idempotency in one transaction.
 Any invalid row rolls the whole publication back. A schedule/version mismatch is a
 deterministic conflict; two concurrent publishes cannot both win.
+
+Current dated/own/overlap queries require both a published assignment state and the
+linked schedule version to remain `published`. Publishing a replacement version
+therefore hides the old assignments from current views atomically without deleting
+or rewriting them; administrative history still returns both version lineages.
 
 Draft templates create no assignment and grant no live employee access. Published
 template rows cannot be changed or deleted. Published assignment facts cannot be

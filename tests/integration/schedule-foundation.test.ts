@@ -457,6 +457,54 @@ describe("MG-03 publication, time snapshots, and immutable history", () => {
     })).resolves.toMatchObject({ status: "published" });
   });
 
+  it("exposes only the newest published schedule while retaining superseded version history", async () => {
+    const setup = await publishedFixture("version-supersession");
+    if (setup.employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    const nextDraft = await draftWithTemplate(setup.target, setup.target.owner);
+    const next = await publishScheduleVersion(pool, {
+      sessionId: setup.target.owner.sessionId,
+      scheduleVersionId: nextDraft.scheduleVersionId,
+      expectedScheduleVersion: nextDraft.scheduleVersion,
+      assignments: [ordinaryAssignment(
+        setup.employee.employeeLocationId,
+        nextDraft.shiftTemplateId,
+        {
+          localStartAt: "2026-09-14T07:00:00", localEndAt: "2026-09-14T19:00:00",
+          resolvedStartAt: "2026-09-14T11:00:00Z", resolvedEndAt: "2026-09-14T23:00:00Z",
+          responsibilities: ["new_version"], overlapApproved: false
+        }
+      )],
+      idempotencyKey: randomUUID()
+    });
+    const current = await listDatedShiftAssignments(pool, {
+      sessionId: setup.target.owner.sessionId, locationId: setup.target.locationA,
+      fromDate: "2026-09-14", throughDate: "2026-09-14"
+    });
+    expect(current).toHaveLength(1);
+    expect(current?.[0]).toMatchObject({
+      assignmentId: next.assignmentIds[0], scheduleVersionId: nextDraft.scheduleVersionId
+    });
+    expect(await listOwnPublishedShiftAssignments(pool, {
+      sessionId: setup.employee.sessionId,
+      fromDate: "2026-09-14", throughDate: "2026-09-14"
+    })).toHaveLength(1);
+    expect(await listDatedShiftAssignments(pool, {
+      sessionId: setup.target.owner.sessionId, locationId: setup.target.locationA,
+      fromDate: "2026-09-14", throughDate: "2026-09-14", includeHistory: true
+    })).toHaveLength(2);
+    expect(await inspectScheduleOverlaps(pool, {
+      sessionId: setup.target.owner.sessionId, locationId: setup.target.locationA,
+      employeeLocationId: setup.employee.employeeLocationId,
+      startsAt: "2026-09-14T12:00:00Z", endsAt: "2026-09-14T13:00:00Z"
+    })).toMatchObject({ assignments: [{ assignmentId: next.assignmentIds[0] }] });
+    expect(await getScheduleVersionState(pool, {
+      sessionId: setup.target.owner.sessionId,
+      scheduleVersionId: setup.scheduleVersionId
+    })).toMatchObject({
+      status: "superseded", supersededByScheduleVersionId: nextDraft.scheduleVersionId
+    });
+  });
+
   it("keeps published assignments immutable when a template changes or override replaces one date", async () => {
     const setup = await publishedFixture("history");
     const nextDraft = await draftWithTemplate(setup.target, setup.target.owner);

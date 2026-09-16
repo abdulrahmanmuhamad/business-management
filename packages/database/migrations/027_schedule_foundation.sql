@@ -1210,6 +1210,10 @@ BEGIN
       SELECT 1 FROM bm.shift_assignments AS existing
        WHERE existing.tenant_id = context.tenant_id
          AND existing.employee_location_assignment_id = employee_location_id
+         -- Assignments from the version being assembled must not overlap one
+         -- another. Assignments from the currently published version are
+         -- replaced atomically when this version publishes.
+         AND existing.schedule_version_id = schedule_row.id
          AND existing.state = 'published'
          AND existing.resolved_start_at < resolved_end
          AND resolved_start < existing.resolved_end_at
@@ -1446,7 +1450,8 @@ BEGIN
   );
   IF command_state.replayed THEN RETURN command_state.stored_response; END IF;
 
-  IF target_row.state <> 'published' OR target_row.version <> expected_target_version OR
+  IF target_row.state <> 'published' OR schedule_row.status <> 'published' OR
+     target_row.version <> expected_target_version OR
      schedule_row.version <> expected_schedule_version THEN
     RAISE EXCEPTION 'stale assignment or schedule version' USING ERRCODE = 'BM409';
   END IF;
@@ -1457,6 +1462,12 @@ BEGIN
        AND existing.employee_location_assignment_id = employee_location_id
        AND existing.id <> target_row.id
        AND existing.state = 'published'
+       AND EXISTS (
+         SELECT 1 FROM bm.schedule_versions AS current_schedule
+          WHERE current_schedule.tenant_id = existing.tenant_id
+            AND current_schedule.id = existing.schedule_version_id
+            AND current_schedule.status = 'published'
+       )
        AND existing.resolved_start_at < resolved_end
        AND resolved_start < existing.resolved_end_at
   ) OR EXISTS (
@@ -1614,7 +1625,7 @@ BEGIN
   );
   IF command_state.replayed THEN RETURN command_state.stored_response; END IF;
 
-  IF assignment_row.state <> 'published' OR
+  IF assignment_row.state <> 'published' OR schedule_row.status <> 'published' OR
      assignment_row.version <> expected_assignment_version OR
      schedule_row.version <> expected_schedule_version THEN
     RAISE EXCEPTION 'stale assignment or schedule version' USING ERRCODE = 'BM409';
@@ -1778,6 +1789,10 @@ BEGIN
 
   IF EXISTS (
     SELECT 1 FROM bm.shift_assignments AS assignment
+    JOIN bm.schedule_versions AS current_schedule
+      ON current_schedule.tenant_id = assignment.tenant_id
+     AND current_schedule.id = assignment.schedule_version_id
+     AND current_schedule.status = 'published'
      WHERE assignment.tenant_id = context.tenant_id
        AND assignment.employee_location_assignment_id = requested_employee_location_id
        AND assignment.state = 'published'
@@ -2057,10 +2072,14 @@ BEGIN
       ), '[]'::jsonb)
     ) ORDER BY assignment.local_assignment_date, assignment.resolved_start_at, assignment.id)
       FROM bm.shift_assignments AS assignment
+      JOIN bm.schedule_versions AS schedule
+        ON schedule.tenant_id = assignment.tenant_id
+       AND schedule.id = assignment.schedule_version_id
      WHERE assignment.tenant_id = context.tenant_id
        AND assignment.location_id = requested_location_id
        AND assignment.local_assignment_date BETWEEN requested_from_date AND requested_through_date
-       AND (include_history OR assignment.state = 'published')
+       AND (include_history OR
+            (assignment.state = 'published' AND schedule.status = 'published'))
   ), '[]'::jsonb);
 END
 $$;
@@ -2106,6 +2125,10 @@ BEGIN
       ), '[]'::jsonb)
     ) ORDER BY assignment.local_assignment_date, assignment.resolved_start_at, assignment.id)
       FROM bm.shift_assignments AS assignment
+      JOIN bm.schedule_versions AS schedule
+        ON schedule.tenant_id = assignment.tenant_id
+       AND schedule.id = assignment.schedule_version_id
+       AND schedule.status = 'published'
       JOIN bm.employee_location_assignments AS employee_location
         ON employee_location.tenant_id = assignment.tenant_id
        AND employee_location.location_id = assignment.location_id
@@ -2153,16 +2176,20 @@ BEGIN
   RETURN jsonb_build_object(
     'assignments', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
-        'assignmentId', id, 'startsAt', resolved_start_at,
-        'endsAt', resolved_end_at, 'state', state,
-        'scheduleVersionId', schedule_version_id
-      ) ORDER BY resolved_start_at, id)
-        FROM bm.shift_assignments
-       WHERE tenant_id = context.tenant_id
-         AND employee_location_assignment_id = requested_employee_location_id
-         AND state = 'published'
-         AND resolved_start_at < requested_ends_at
-         AND requested_starts_at < resolved_end_at
+        'assignmentId', assignment.id, 'startsAt', assignment.resolved_start_at,
+        'endsAt', assignment.resolved_end_at, 'state', assignment.state,
+        'scheduleVersionId', assignment.schedule_version_id
+      ) ORDER BY assignment.resolved_start_at, assignment.id)
+        FROM bm.shift_assignments AS assignment
+        JOIN bm.schedule_versions AS schedule
+          ON schedule.tenant_id = assignment.tenant_id
+         AND schedule.id = assignment.schedule_version_id
+         AND schedule.status = 'published'
+       WHERE assignment.tenant_id = context.tenant_id
+         AND assignment.employee_location_assignment_id = requested_employee_location_id
+         AND assignment.state = 'published'
+         AND assignment.resolved_start_at < requested_ends_at
+         AND requested_starts_at < assignment.resolved_end_at
     ), '[]'::jsonb),
     'temporaryCoverageGrants', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(

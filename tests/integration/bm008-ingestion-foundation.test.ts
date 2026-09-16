@@ -292,6 +292,28 @@ async function enqueueExpected(eventId: string): Promise<string> {
   throw new Error("Expected BM-008 verification event was not enqueued.");
 }
 
+async function enqueueExpectedMany(eventIds: readonly string[]): Promise<Map<string, string>> {
+  const pending = new Set(eventIds);
+  const jobsByEventId = new Map<string, string>();
+
+  for (let index = 0; index < 500 && pending.size > 0; index += 1) {
+    const result = await processOneEvidenceVerificationJobEnqueue(workerPool);
+    if (result.status === "idle") break;
+    if (result.status === "enqueued" && pending.has(result.eventId)) {
+      jobsByEventId.set(result.eventId, result.jobId);
+      pending.delete(result.eventId);
+    }
+  }
+
+  if (pending.size > 0) {
+    throw new Error(
+      `Expected BM-008 verification events were not enqueued: ${[...pending].join(", ")}`
+    );
+  }
+
+  return jobsByEventId;
+}
+
 async function processExpected(jobId: string): Promise<void> {
   for (let index = 0; index < 500; index += 1) {
     const result = await processOneEvidenceVerificationWork(workerPool, storage);
@@ -299,6 +321,28 @@ async function processExpected(jobId: string): Promise<void> {
     if (result.jobId === jobId && result.status === "succeeded") return;
   }
   throw new Error("Expected BM-008 verification job was not completed.");
+}
+
+async function processExpectedMany(jobIds: readonly string[]): Promise<void> {
+  const pending = new Set(jobIds);
+
+  for (let index = 0; index < 500 && pending.size > 0; index += 1) {
+    const result = await processOneEvidenceVerificationWork(workerPool, storage);
+    if (result.status === "idle") break;
+    if (!pending.has(result.jobId)) continue;
+    if (result.status !== "succeeded") {
+      throw new Error(
+        `Expected BM-008 verification job ${result.jobId} to succeed, got ${result.status}.`
+      );
+    }
+    pending.delete(result.jobId);
+  }
+
+  if (pending.size > 0) {
+    throw new Error(
+      `Expected BM-008 verification jobs were not completed: ${[...pending].join(", ")}`
+    );
+  }
 }
 
 async function processExpectedResult(jobId: string) {
@@ -808,9 +852,18 @@ describe("BM-008 private evidence ingestion", () => {
       commitStored(tenantA, a2, pdfSample, storedA2),
       commitStored(tenantB, b1, pdfSample, storedB1)
     ]);
-    for (const committed of [committedA1, committedA2, committedB1]) {
-      await processExpected(await enqueueExpected(committed.outbox_event_id));
-    }
+    const committed = [committedA1, committedA2, committedB1];
+    const jobsByEventId = await enqueueExpectedMany(
+      committed.map((item) => item.outbox_event_id)
+    );
+    const jobIds = committed.map((item) => {
+      const jobId = jobsByEventId.get(item.outbox_event_id);
+      if (jobId === undefined) {
+        throw new Error(`Expected job for BM-008 verification event ${item.outbox_event_id}.`);
+      }
+      return jobId;
+    });
+    await processExpectedMany(jobIds);
 
     const candidatesA = await findEvidenceDuplicateCandidates(pool, {
       ...actor(tenantA), locationId: tenantA.locationId,

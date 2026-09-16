@@ -479,7 +479,7 @@ describe("BM-009 Foundation publication and override context", () => {
     expect(count.rows[0]?.count).toBe(0);
   });
 
-  it("publishes from persisted intent with template grace, empty responsibilities, and lineage", async () => {
+  it("rejects BM-009 responsibility injection atomically and preserves valid override facts", async () => {
     const target = await fixture("publish-success");
     const employee = await actor(target, "employee", "publish-success-employee", target.locationA);
     const { template, draft } = await templateAndDraft(target, employee);
@@ -511,19 +511,96 @@ describe("BM-009 Foundation publication and override context", () => {
     expect((await getScheduleDraftIntent(pool, {
       sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId
     }))?.state).toBe("published");
+    const replacement = {
+      employeeLocationId: employee.employeeLocationId ?? "",
+      localStartAt: "2026-09-14T07:00:00",
+      localEndAt: "2026-09-14T15:00:00",
+      resolvedStartAt: "2026-09-14T11:00:00Z",
+      resolvedEndAt: "2026-09-14T19:00:00Z",
+      startUtcOffsetSeconds: -14400,
+      endUtcOffsetSeconds: -14400,
+      responsibilities: context?.responsibilities ?? [],
+      overlapApproved: false
+    };
+    const substitutedTemplate = await createLocationShiftTemplate(pool, templateInput(target, {
+      name: "Substituted lineage"
+    }));
+    await expect(inspector.query(
+      `INSERT INTO bm.shift_assignments (
+         tenant_id, id, location_id, employee_location_assignment_id,
+         schedule_version_id, configuration_snapshot_id,
+         source_location_shift_template_id,
+         local_assignment_date, local_start_at, local_end_at,
+         resolved_start_at, resolved_end_at, timezone_snapshot,
+         start_utc_offset_seconds, end_utc_offset_seconds,
+         grace_before_seconds, grace_after_seconds, supersedes_assignment_id,
+         created_by_actor_id, published_by_actor_id
+       )
+       SELECT
+         target.tenant_id, $3, target.location_id, target.employee_location_assignment_id,
+         target.schedule_version_id, target.configuration_snapshot_id, $4,
+         target.local_assignment_date, target.local_start_at, target.local_end_at,
+         target.resolved_start_at, target.resolved_end_at, target.timezone_snapshot,
+         target.start_utc_offset_seconds, target.end_utc_offset_seconds,
+         target.grace_before_seconds, target.grace_after_seconds, target.id,
+         target.created_by_actor_id, target.published_by_actor_id
+       FROM bm.shift_assignments AS target
+       WHERE target.tenant_id = $1 AND target.id = $2`,
+      [target.tenantId, assignmentId, randomUUID(), substitutedTemplate.locationShiftTemplateId]
+    )).rejects.toMatchObject({ code: "BM422" });
+    const deniedKey = randomUUID();
+    const residue = async () => (await inspector.query<{
+      target_state: string;
+      target_version: number;
+      superseded_by_assignment_id: string | null;
+      replacements: number;
+      overrides: number;
+      success_audits: number;
+      publication_events: number;
+      idempotency_records: number;
+    }>(
+      `SELECT
+         target.state AS target_state,
+         target.version AS target_version,
+         target.superseded_by_assignment_id,
+         (SELECT count(*)::int FROM bm.shift_assignments AS replacement
+           WHERE replacement.tenant_id = target.tenant_id
+             AND replacement.supersedes_assignment_id = target.id) AS replacements,
+         (SELECT count(*)::int FROM bm.schedule_overrides AS override
+           WHERE override.tenant_id = target.tenant_id
+             AND override.target_assignment_id = target.id) AS overrides,
+         (SELECT count(*)::int FROM bm.audit_events AS audit
+           WHERE audit.tenant_id = target.tenant_id
+             AND audit.action = 'schedule.override.applied'
+             AND audit.details->>'target_assignment_id' = target.id::text) AS success_audits,
+         (SELECT count(*)::int FROM bm.outbox_events AS event
+           WHERE event.tenant_id = target.tenant_id
+             AND event.aggregate_id = target.schedule_version_id
+             AND event.event_type = 'schedule.published.v1') AS publication_events,
+         (SELECT count(*)::int FROM bm.idempotency_records AS command
+           WHERE command.tenant_id = target.tenant_id
+             AND command.actor_id = $3
+             AND command.operation = 'schedule.override.apply'
+             AND command.idempotency_key = $2) AS idempotency_records
+       FROM bm.shift_assignments AS target
+       WHERE target.tenant_id = $1 AND target.id = $4`,
+      [target.tenantId, deniedKey, target.owner.userId, assignmentId]
+    )).rows[0];
+    const beforeDenial = await residue();
+    await expect(applyScheduleOverride(pool, {
+      sessionId: target.owner.sessionId,
+      targetAssignmentId: assignmentId, expectedTargetVersion: 1,
+      expectedScheduleVersion: published.version,
+      replacement: { ...replacement, responsibilities: ["operations"] },
+      idempotencyKey: deniedKey
+    })).rejects.toMatchObject({ code: "BM422" });
+    expect(await residue()).toEqual(beforeDenial);
+
     const override = await applyScheduleOverride(pool, {
       sessionId: target.owner.sessionId,
       targetAssignmentId: assignmentId, expectedTargetVersion: 1,
       expectedScheduleVersion: published.version,
-      replacement: {
-        employeeLocationId: employee.employeeLocationId ?? "",
-        localStartAt: "2026-09-14T07:00:00",
-        localEndAt: "2026-09-14T15:00:00",
-        resolvedStartAt: "2026-09-14T11:00:00Z",
-        resolvedEndAt: "2026-09-14T19:00:00Z",
-        startUtcOffsetSeconds: -14400, endUtcOffsetSeconds: -14400,
-        responsibilities: context?.responsibilities ?? [], overlapApproved: false
-      }, idempotencyKey: randomUUID()
+      replacement, idempotencyKey: deniedKey
     });
     expect(await getScheduleAssignmentContext(pool, {
       sessionId: target.owner.sessionId, locationId: target.locationA,
@@ -533,6 +610,13 @@ describe("BM-009 Foundation publication and override context", () => {
       sourceLocationShiftTemplateId: template.locationShiftTemplateId,
       graceBeforeSeconds: 1020, graceAfterSeconds: 2580, responsibilities: []
     });
+    await expect(applyScheduleOverride(pool, {
+      sessionId: target.owner.sessionId,
+      targetAssignmentId: assignmentId, expectedTargetVersion: 1,
+      expectedScheduleVersion: published.version,
+      replacement: { ...replacement, responsibilities: ["operations"] },
+      idempotencyKey: deniedKey
+    })).rejects.toMatchObject({ code: "BM409" });
   });
 
   it("revalidates employee-location authority at publication after resolution", async () => {
@@ -560,6 +644,10 @@ describe("BM-009 Foundation publication and override context", () => {
   it("returns no override context outside the exact tenant, location, and schedule", async () => {
     const target = await fixture("override-context");
     const employee = await actor(target, "employee", "override-employee", target.locationA);
+    const wrongLocationManager = await actor(
+      target, "manager", "override-wrong-location-manager", target.locationB
+    );
+    await grantSchedules(target, wrongLocationManager.membershipId, target.locationB, ["view", "approve"]);
     const { template, draft } = await templateAndDraft(target, employee);
     const published = await publishScheduleDraftIntent(pool, {
       sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId,
@@ -568,15 +656,42 @@ describe("BM-009 Foundation publication and override context", () => {
       idempotencyKey: randomUUID()
     });
     const assignmentId = published.assignmentIds[0] ?? "";
+    const replacement = {
+      employeeLocationId: employee.employeeLocationId ?? "",
+      localStartAt: "2026-09-14T07:00:00",
+      localEndAt: "2026-09-14T15:00:00",
+      resolvedStartAt: "2026-09-14T11:00:00Z",
+      resolvedEndAt: "2026-09-14T19:00:00Z",
+      startUtcOffsetSeconds: -14400,
+      endUtcOffsetSeconds: -14400,
+      responsibilities: [] as const,
+      overlapApproved: false
+    };
     expect(await getScheduleAssignmentContext(pool, {
       sessionId: target.owner.sessionId, locationId: target.locationB,
       scheduleVersionId: draft.scheduleVersionId, assignmentId
     })).toBeNull();
+    await expect(applyScheduleOverride(pool, {
+      sessionId: wrongLocationManager.sessionId,
+      targetAssignmentId: assignmentId, expectedTargetVersion: 1,
+      expectedScheduleVersion: published.version,
+      replacement, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
     const foreign = await fixture("override-foreign");
     expect(await getScheduleAssignmentContext(pool, {
       sessionId: foreign.owner.sessionId, locationId: target.locationA,
       scheduleVersionId: draft.scheduleVersionId, assignmentId
     })).toBeNull();
+    await expect(applyScheduleOverride(pool, {
+      sessionId: foreign.owner.sessionId,
+      targetAssignmentId: assignmentId, expectedTargetVersion: 1,
+      expectedScheduleVersion: published.version,
+      replacement, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "BM404" });
+    expect((await inspector.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM bm.schedule_overrides WHERE target_assignment_id = $1",
+      [assignmentId]
+    )).rows[0]?.count).toBe(0);
   });
 
   it("keeps bridge tables behind forced RLS and command-only ACLs", async () => {

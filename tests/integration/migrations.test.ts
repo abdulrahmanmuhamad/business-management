@@ -60,6 +60,7 @@ const foundationEvidenceMigrations = [
 ];
 const scheduleFoundationMigrations = ["027_schedule_foundation.sql"];
 const bm009BridgeMigrations = ["028_bm009_schedule_contract_bridge.sql"];
+const bm009BridgeChecksum = "bebb43e86e4461e1c48591cfd2d87d84ad4372d60022d89ca8b9e6e61e75c73b";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -1930,6 +1931,10 @@ describe("forward migration discipline", () => {
 });
 
 describe("R2-01 clean checkout migration integrity", () => {
+  it("pins the remediated BM-009 bridge migration checksum", () => {
+    const source = readFileSync(resolve(directory, bm009BridgeMigrations[0] ?? ""));
+    expect(migrationChecksums(source).checksum).toBe(bm009BridgeChecksum);
+  });
   it("preserves every migration's canonical content from the approved starting SHA", () => {
     for (const name of approvedBaseline) {
       const blob = spawnSync("git", ["show", `25e6f2964a9aeec633fe522783d90e67734bc662:packages/database/migrations/${name}`], { cwd: root });

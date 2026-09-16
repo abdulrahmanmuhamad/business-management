@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  encodeAssignmentCursor,
-  parseAssignmentCursor,
+  isRfc3339Instant,
   parseAssignmentLimit,
   parsePublishScheduleBody,
   parseScheduleDraftBody,
@@ -65,14 +64,26 @@ describe("BM-009 frozen request validation", () => {
     expect(parseAssignmentLimit(null)).toBe(50);
   });
 
-  it("round-trips bounded assignment cursors and rejects malformed cursors", () => {
-    const cursor = { fromDate: "2026-09-15", throughDate: "2027-09-16", offset: 50 };
-    expect(parseAssignmentCursor(encodeAssignmentCursor(cursor))).toEqual(cursor);
-    expect(parseAssignmentCursor("not-json")).toBeNull();
-    const tooWide = Buffer.from(JSON.stringify({
-      v: 1, f: "2026-01-01", t: "2028-01-01", o: 0
-    })).toString("base64url");
-    expect(parseAssignmentCursor(tooWide)).toBeNull();
+  it("separates malformed RFC3339 instants from semantic scheduling failures", () => {
+    for (const value of [
+      "not-a-date",
+      "2026-99-99T99:99:99Z",
+      "2026-09-14T11:00:00",
+      "2026-02-30T11:00:00Z",
+      "2026-09-14 11:00:00Z"
+    ]) expect(isRfc3339Instant(value)).toBe(false);
+    expect(isRfc3339Instant("2026-09-14T11:00:00Z")).toBe(true);
+    expect(isRfc3339Instant("2026-09-14T07:00:00.123-04:00")).toBe(true);
+    const validButReversed = {
+      expected_version: 2,
+      assignment_id: assignmentId,
+      starts_at: "2026-09-14T19:00:00Z",
+      ends_at: "2026-09-14T11:00:00Z",
+      subject_membership_id: membershipId
+    };
+    expect(parseScheduleOverrideBody(validButReversed)).toEqual(validButReversed);
+    expect(parseScheduleOverrideBody({ ...validButReversed, starts_at: "not-a-date" })).toBeNull();
+    expect(parseScheduleOverrideBody({ ...validButReversed, ends_at: "2026-09-14T11:00:00" })).toBeNull();
   });
 
   it("uses the frozen one-to-128 character idempotency envelope", () => {

@@ -10,10 +10,12 @@ import {
   createLocationShiftTemplate,
   createScheduleDraftIntent,
   createTenantFoundation,
+  delegatePermission,
   getScheduleAssignmentContext,
   listDatedShiftAssignments,
   provisionIdentity,
   provisionTenantPrimaryOwner,
+  revokePermission,
   withTenantTransaction,
   type PublishedDraftAssignmentInput
 } from "@bm/database";
@@ -21,6 +23,7 @@ import {
   applyPersistedScheduleOverride,
   commitSchedulePublication,
   listLocationScheduleAssignments,
+  listLocationScheduleAssignmentsForRange,
   prepareSchedulePublication,
   projectScheduleAssignments,
   SchedulingNotFoundError
@@ -65,14 +68,14 @@ async function identity(label: string): Promise<string> {
   });
 }
 
-async function fixture(label: string): Promise<Fixture> {
+async function fixture(label: string, timezone = "America/New_York"): Promise<Fixture> {
   const tenantId = randomUUID(), legalEntityId = randomUUID();
   const locationA = randomUUID(), locationB = randomUUID();
   await createTenantFoundation(pool, {
     tenantId, legalEntityId, locationId: locationA,
     tenantName: `Synthetic ${label} tenant`, legalEntityName: `Synthetic ${label} entity`,
     locationName: `Synthetic ${label} A`, locationType: "gas_station",
-    timezone: "America/New_York", currency: "USD", currencyPrecision: 2,
+    timezone, currency: "USD", currencyPrecision: 2,
     pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
   });
   await withTenantTransaction(pool, tenantId, (client) => client.query(
@@ -90,6 +93,17 @@ async function fixture(label: string): Promise<Fixture> {
   };
 }
 
+function shiftIsoDate(value: string, days: number): string {
+  const date = new Date(`${value}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function isoWeekday(value: string): number {
+  const weekday = new Date(`${value}T00:00:00Z`).getUTCDay();
+  return weekday === 0 ? 7 : weekday;
+}
+
 async function employee(target: Fixture, label: string, locationId = target.locationA): Promise<Actor> {
   const userId = await identity(label);
   const membershipId = await addTenantMembership(pool, {
@@ -102,6 +116,34 @@ async function employee(target: Fixture, label: string, locationId = target.loca
     idempotencyKey: randomUUID()
   });
   return { userId, membershipId, employeeLocationId, sessionId: await session(userId, target.tenantId) };
+}
+
+async function manager(target: Fixture, label: string): Promise<Actor & { readonly grantId: string }> {
+  const userId = await identity(label);
+  const membershipId = await addTenantMembership(pool, {
+    tenantId: target.tenantId, actorUserId: target.owner.userId,
+    subjectUserId: userId, role: "manager", idempotencyKey: randomUUID()
+  });
+  const employeeLocationId = await assignLocation(pool, {
+    tenantId: target.tenantId, actorUserId: target.owner.userId,
+    membershipId, locationId: target.locationA, role: "manager", activeFrom: "2020-01-01",
+    idempotencyKey: randomUUID()
+  });
+  const grantId = await delegatePermission(pool, {
+    tenantId: target.tenantId, actorUserId: target.owner.userId, subjectMembershipId: membershipId,
+    grant: {
+      locationId: target.locationA,
+      feature: "schedules",
+      actions: ["view", "approve"],
+      fields: ["*"],
+      canDelegate: false
+    },
+    idempotencyKey: randomUUID()
+  });
+  return {
+    userId, membershipId, employeeLocationId, grantId,
+    sessionId: await session(userId, target.tenantId)
+  };
 }
 
 async function draft(target: Fixture, subject: Actor) {
@@ -244,14 +286,33 @@ describe("BM-009 application publication bridge", () => {
       expectedScheduleVersion: setup.created.version, idempotencyKey: randomUUID()
     });
     const assignmentId = published.assignmentIds[0] ?? "";
-    const overridden = await applyPersistedScheduleOverride(pool, {
+    const overrideKey = randomUUID();
+    const input = {
       sessionId: target.owner.sessionId, locationId: target.locationA,
       scheduleVersionId: setup.created.scheduleVersionId, assignmentId,
       expectedScheduleVersion: published.version,
       startsAt: "2026-09-14T11:00:00Z", endsAt: "2026-09-14T19:00:00Z",
       subjectMembershipId: replacement.membershipId,
-      notes: "Synthetic coverage change", idempotencyKey: randomUUID()
+      notes: "Synthetic coverage change", idempotencyKey: overrideKey
+    } as const;
+    const overridden = await applyPersistedScheduleOverride(pool, input);
+    const replayed = await applyPersistedScheduleOverride(pool, input);
+    expect(replayed.result).toEqual(overridden.result);
+    await expect(applyPersistedScheduleOverride(pool, {
+      ...input, startsAt: "2026-09-14T10:00:00Z"
+    })).rejects.toMatchObject({ code: "BM409" });
+    await expect(applyPersistedScheduleOverride(pool, {
+      ...input, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "BM409" });
+    const history = await listDatedShiftAssignments(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      fromDate: "2026-09-14",
+      throughDate: "2026-09-20",
+      includeHistory: true
     });
+    expect(history?.filter((assignment) => assignment.assignmentId === assignmentId ||
+      assignment.supersedesAssignmentId === assignmentId)).toHaveLength(2);
     const context = await getScheduleAssignmentContext(pool, {
       sessionId: target.owner.sessionId, locationId: target.locationA,
       scheduleVersionId: setup.created.scheduleVersionId,
@@ -265,6 +326,54 @@ describe("BM-009 application publication bridge", () => {
       graceAfterSeconds: 2580,
       responsibilities: []
     });
+  });
+
+  it("reauthorizes an identical override retry after current manager authority is revoked", async () => {
+    const target = await fixture("app-override-reauthorize");
+    const approver = await manager(target, "app-override-reauthorize-manager");
+    const subject = await employee(target, "app-override-reauthorize-employee");
+    const setup = await draft(target, subject);
+    const prepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId
+    });
+    const published = await commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId,
+      prepared,
+      expectedScheduleVersion: setup.created.version,
+      idempotencyKey: randomUUID()
+    });
+    const input = {
+      sessionId: approver.sessionId,
+      locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId,
+      assignmentId: published.assignmentIds[0] ?? "",
+      expectedScheduleVersion: published.version,
+      startsAt: "2026-09-14T11:00:00Z",
+      endsAt: "2026-09-14T19:00:00Z",
+      subjectMembershipId: subject.membershipId,
+      idempotencyKey: randomUUID()
+    } as const;
+    await applyPersistedScheduleOverride(pool, input);
+    expect(await listLocationScheduleAssignments(pool, {
+      sessionId: approver.sessionId,
+      locationId: target.locationA,
+      locationLabel: "Synthetic app-override-reauthorize A"
+    })).not.toHaveLength(0);
+    await revokePermission(pool, {
+      tenantId: target.tenantId,
+      actorUserId: target.owner.userId,
+      grantId: approver.grantId,
+      expectedVersion: 1,
+      idempotencyKey: randomUUID()
+    });
+    await expect(applyPersistedScheduleOverride(pool, input)).rejects.toBeInstanceOf(SchedulingNotFoundError);
+    await expect(listLocationScheduleAssignments(pool, {
+      sessionId: approver.sessionId,
+      locationId: target.locationA,
+      locationLabel: "Synthetic app-override-reauthorize A"
+    })).rejects.toBeInstanceOf(SchedulingNotFoundError);
   });
 
   it("returns the same non-disclosing failure for real foreign and wrong-location IDs", async () => {
@@ -283,9 +392,61 @@ describe("BM-009 application publication bridge", () => {
         sessionId: target.owner.sessionId, locationId, scheduleVersionId
       })).rejects.toBeInstanceOf(SchedulingNotFoundError);
     }
-    await expect(listLocationScheduleAssignments(pool, {
+    await expect(listLocationScheduleAssignmentsForRange(pool, {
       sessionId: target.owner.sessionId, locationId: foreign.locationA,
       locationLabel: "", fromDate: "2026-09-14", throughDate: "2026-09-20"
     })).rejects.toBeInstanceOf(SchedulingNotFoundError);
+  });
+
+  it("lists the complete current projection beyond the rejected UTC window in a far-ahead timezone", async () => {
+    const target = await fixture("app-complete-list", "Pacific/Kiritimati");
+    const subject = await employee(target, "app-complete-list-employee");
+    const today = new Date().toISOString().slice(0, 10);
+    const fromDate = shiftIsoDate(today, -30);
+    const throughDate = shiftIsoDate(today, 400);
+    const template = await createLocationShiftTemplate(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      name: "Weekly complete-list shift",
+      localStartTime: "06:00",
+      localEndTime: "14:00",
+      endDayOffset: 0,
+      graceBeforeMinutes: 30,
+      graceAfterMinutes: 60,
+      idempotencyKey: randomUUID()
+    });
+    const created = await createScheduleDraftIntent(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      fromDate,
+      throughDate,
+      timezone: "Pacific/Kiritimati",
+      assignments: [{
+        subjectMembershipId: subject.membershipId,
+        locationShiftTemplateId: template.locationShiftTemplateId,
+        weekdays: [isoWeekday(fromDate)]
+      }],
+      idempotencyKey: randomUUID()
+    });
+    const prepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      scheduleVersionId: created.scheduleVersionId
+    });
+    await commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId,
+      prepared,
+      expectedScheduleVersion: created.version,
+      idempotencyKey: randomUUID()
+    });
+    const assignments = await listLocationScheduleAssignments(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      locationLabel: "Synthetic app-complete-list A"
+    });
+    expect(assignments[0]?.local_date).toBe(fromDate);
+    expect((assignments.at(-1)?.local_date ?? "") > shiftIsoDate(today, 365)).toBe(true);
+    expect(assignments.every((assignment) => assignment.state === "published" &&
+      assignment.timezone === "Pacific/Kiritimati")).toBe(true);
   });
 });

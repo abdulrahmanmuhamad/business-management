@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { describe, expect, it } from "vitest";
 import { databaseVariables, requireLocalInfrastructure, requireTestReset, validateEnvironment } from "../../scripts/environment.mjs";
@@ -7,6 +8,7 @@ import { pnpmCommand } from "../../scripts/pnpm-command.mjs";
 
 const local = parseEnv(readFileSync(".env.example", "utf8"));
 const ci = { ...local, BM_ENV: "ci", CI: "true" };
+const syntheticPrivateObjectStorageRoot = resolve("synthetic", "private-evidence");
 
 describe("BM-006 environment and destructive-command boundaries", () => {
   it("launches Unix/Windows native pnpm directly and JavaScript wrappers with Node", () => {
@@ -47,8 +49,11 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   it("supports a global enabled worker with dedicated credentials and distinct ports", () => {
     expect(() => validateEnvironment({ ...ci, WORKER_ENABLED: "" })).toThrow("WORKER_ENABLED");
     expect(validateEnvironment({
-      ...ci, WORKER_ENABLED: "true", PRIVATE_OBJECT_STORAGE_ROOT: "C:/synthetic/private-evidence"
+      ...ci, WORKER_ENABLED: "true", PRIVATE_OBJECT_STORAGE_ROOT: syntheticPrivateObjectStorageRoot
     }).worker).toMatchObject({ enabled: true });
+    expect(() => validateEnvironment({
+      ...ci, WORKER_ENABLED: "true", PRIVATE_OBJECT_STORAGE_ROOT: "relative/private-evidence"
+    })).toThrow("must be an absolute path");
     expect(() => validateEnvironment({ ...ci, WEB_PORT: "0" })).toThrow("WEB_PORT");
     expect(() => validateEnvironment({ ...ci, WEB_PORT: ci.WORKER_PORT })).toThrow("must be separate");
   });

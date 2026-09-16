@@ -234,7 +234,9 @@ export async function loadEffectiveGrants(
        JOIN effective parent ON parent.membership_id = child.granted_by_membership_id
        WHERE child.grant_source = 'owner_delegation'
          AND parent.can_delegate AND parent.feature = child.feature
-         AND parent.location_id IS NOT DISTINCT FROM child.location_id
+         AND (parent.location_id IS NOT DISTINCT FROM child.location_id OR
+              (parent.location_id IS NULL AND parent.feature IN ('evidence','schedules') AND
+               child.location_id IS NOT NULL))
          AND child.actions <@ parent.actions
          AND (ARRAY['*']::text[] <@ parent.fields OR child.fields <@ parent.fields)
          AND (
@@ -305,7 +307,8 @@ const allFields = ["*"];
 
 function roleTemplate(role: TenantRole, locationId: string | null): readonly EffectiveGrant[] {
   if (role === "primary_owner" || role === "partner") {
-    return permissionFeatures.map((feature) => ({
+    const roleFeatures = permissionFeatures.filter((feature) => feature !== "schedules");
+    return roleFeatures.map((feature) => ({
       locationId: null, feature, actions: allActions, fields: allFields, canDelegate: true
     }));
   }

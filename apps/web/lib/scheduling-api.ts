@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { databaseErrorCode, type AuthenticatedPolicyContext, type ScheduleSessionContext } from "@bm/database";
-import { SchedulingNotFoundError } from "./scheduling";
+import { SchedulingNotFoundError, SchedulingStateConflictError } from "./scheduling";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
@@ -105,10 +105,23 @@ export function parseScheduleOverrideBody(value: unknown): ScheduleOverrideBody 
     "expected_version", "assignment_id", "starts_at", "ends_at", "subject_membership_id", "notes"
   ]);
   if (body === null || !positiveVersion(body.expected_version) || !uuid(body.assignment_id) ||
-      typeof body.starts_at !== "string" || typeof body.ends_at !== "string" ||
+      !isRfc3339Instant(body.starts_at) || !isRfc3339Instant(body.ends_at) ||
       !uuid(body.subject_membership_id) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;
   return body as unknown as ScheduleOverrideBody;
+}
+
+export function isRfc3339Instant(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u.exec(value);
+  if (match === null) return false;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  if (year < 1) return false;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  date.setUTCHours(0, 0, 0, 0);
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day && Number.isFinite(Date.parse(value));
 }
 
 export function scheduleIdempotencyKey(request: Request): string | null {
@@ -162,19 +175,29 @@ export function scheduleLocationLabel(policy: AuthenticatedPolicyContext, locati
 
 export function scheduleError(
   code: "INVALID_REQUEST" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "VERSION_CONFLICT" |
-    "IDEMPOTENCY_CONFLICT" | "STATE_CONFLICT" | "INVALID_FIELDS" | "UNAVAILABLE",
-  status: 400 | 401 | 403 | 404 | 409 | 422 | 503,
-  message: string
+    "IDEMPOTENCY_CONFLICT" | "STATE_CONFLICT" | "INVALID_FIELDS" | "RATE_LIMITED" | "UNAVAILABLE",
+  status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 503,
+  message: string,
+  headers: Readonly<Record<string, string>> = {}
 ): Response {
   return Response.json({ code, request_id: randomUUID(), message }, {
     status,
-    headers: { "cache-control": "no-store, private", pragma: "no-cache" }
+    headers: { "cache-control": "no-store, private", pragma: "no-cache", ...headers }
+  });
+}
+
+export function scheduleRateLimitError(retryAfterSeconds: number): Response {
+  return scheduleError("RATE_LIMITED", 429, "Too many scheduling mutation attempts.", {
+    "retry-after": Math.max(1, Math.ceil(retryAfterSeconds)).toString()
   });
 }
 
 export function scheduleDatabaseError(error: unknown): Response {
   if (error instanceof SchedulingNotFoundError) {
     return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
+  }
+  if (error instanceof SchedulingStateConflictError) {
+    return scheduleError("STATE_CONFLICT", 409, "The current schedule projection changed. Restart pagination.");
   }
   if (error instanceof TypeError) {
     return scheduleError("INVALID_FIELDS", 422, "Schedule fields are not semantically valid.");
@@ -196,46 +219,6 @@ export function scheduleDatabaseError(error: unknown): Response {
       return scheduleError("INVALID_FIELDS", 422, "Schedule fields are not semantically valid.");
     default:
       return scheduleError("UNAVAILABLE", 503, "Scheduling is temporarily unavailable.");
-  }
-}
-
-function shiftUtcDate(value: string, days: number): string {
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(0);
-  date.setUTCFullYear(year ?? 0, (month ?? 1) - 1, day ?? 1);
-  date.setUTCHours(0, 0, 0, 0);
-  date.setUTCDate(date.getUTCDate() + days);
-  return `${date.getUTCFullYear().toString().padStart(4, "0")}-${(date.getUTCMonth() + 1).toString().padStart(2, "0")}-${date.getUTCDate().toString().padStart(2, "0")}`;
-}
-
-export interface AssignmentCursor {
-  readonly fromDate: string;
-  readonly throughDate: string;
-  readonly offset: number;
-}
-
-export function initialAssignmentCursor(now = new Date()): AssignmentCursor {
-  const utcDate = now.toISOString().slice(0, 10);
-  return { fromDate: shiftUtcDate(utcDate, -1), throughDate: shiftUtcDate(utcDate, 365), offset: 0 };
-}
-
-export function encodeAssignmentCursor(cursor: AssignmentCursor): string {
-  return Buffer.from(JSON.stringify({ v: 1, f: cursor.fromDate, t: cursor.throughDate, o: cursor.offset }))
-    .toString("base64url");
-}
-
-export function parseAssignmentCursor(value: string | null, now = new Date()): AssignmentCursor | null {
-  if (value === null) return initialAssignmentCursor(now);
-  if (value.length < 1 || value.length > 2000) return null;
-  try {
-    const parsed = strictObject(JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as unknown, ["v", "f", "t", "o"]);
-    if (parsed === null || parsed.v !== 1 || !finiteDate(parsed.f) || !finiteDate(parsed.t) ||
-        parsed.t < parsed.f || !Number.isSafeInteger(parsed.o) || Number(parsed.o) < 0) return null;
-    const from = Date.parse(`${parsed.f}T00:00:00Z`), through = Date.parse(`${parsed.t}T00:00:00Z`);
-    if ((through - from) / 86_400_000 > 366) return null;
-    return { fromDate: parsed.f, throughDate: parsed.t, offset: Number(parsed.o) };
-  } catch {
-    return null;
   }
 }
 

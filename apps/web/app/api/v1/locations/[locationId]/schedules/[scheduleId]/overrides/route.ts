@@ -1,5 +1,6 @@
 import { getScheduleDraftIntent } from "@bm/database";
 import { requireSameOrigin, uuidString } from "../../../../../../../../lib/api-security";
+import { consumeBusinessMutationRateLimit } from "../../../../../../../../lib/business-rate-limit";
 import {
   isScheduleJsonRequest,
   parseScheduleOverrideBody,
@@ -8,12 +9,13 @@ import {
   scheduleError,
   scheduleIdempotencyKey,
   scheduleLocationLabel,
+  scheduleRateLimitError,
   schedulingSession
 } from "../../../../../../../../lib/scheduling-api";
 import {
   applyPersistedScheduleOverride,
   draftScheduleProjection,
-  listLocationScheduleAssignments,
+  listLocationScheduleAssignmentsForRange,
   SchedulingNotFoundError
 } from "../../../../../../../../lib/scheduling";
 import { authenticatedContext, policyPool } from "../../../../../../../../lib/server-context";
@@ -25,8 +27,17 @@ export async function POST(
   if (!requireSameOrigin(request)) return scheduleError("FORBIDDEN", 403, "Request origin is not authorized.");
   const current = await authenticatedContext();
   if (current === null) return scheduleError("UNAUTHENTICATED", 401, "Authentication is required.");
+  if (current.policy.tenantId === undefined) {
+    return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
+  }
+  const rateLimit = consumeBusinessMutationRateLimit({
+    actorUserId: current.session.user.id,
+    tenantId: current.policy.tenantId,
+    operation: "schedule.override.apply"
+  });
+  if (!rateLimit.allowed) return scheduleRateLimitError(rateLimit.retryAfterSeconds);
   const { locationId, scheduleId } = await context.params;
-  if (uuidString(locationId) === null || uuidString(scheduleId) === null || current.policy.tenantId === undefined) {
+  if (uuidString(locationId) === null || uuidString(scheduleId) === null) {
     return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
   }
   const key = scheduleIdempotencyKey(request);
@@ -47,7 +58,7 @@ export async function POST(
     });
     const draft = await getScheduleDraftIntent(policyPool(), { ...session, scheduleVersionId: scheduleId });
     if (draft === null || draft.locationId !== locationId) throw new SchedulingNotFoundError();
-    const assignments = await listLocationScheduleAssignments(policyPool(), {
+    const assignments = await listLocationScheduleAssignmentsForRange(policyPool(), {
       ...session, locationId, locationLabel: scheduleLocationLabel(current.policy, locationId),
       fromDate: draft.fromDate, throughDate: draft.throughDate
     });

@@ -88,7 +88,7 @@ was added by this integration.
 
 ## Robust format-validation remediation
 
-`BM008-FINAL-01` and `BM008-FINAL-02` are remediated by one asynchronous
+`BM008-FINAL-01`, `BM008-FINAL-02`, and `BM008-FINAL-03` are remediated by one asynchronous
 `EvidenceContentInspector` used unchanged by content PUT ingress and the
 independent stored-object worker. The old prefix/tail decision is no longer an
 integrity decision. A recognized PDF/JPEG/PNG signature selects a bounded real
@@ -119,10 +119,19 @@ the operation failed.
   page tree without rendering or extracting content. Repairable missing/bogus
   xref, missing root/trailer, invalid/out-of-range `startxref`, truncation, and
   marker-wrapped random data fail.
-- JPEG: jpeg-js performs a non-tolerant full scan decode. EOI must be complete;
-  SOF/SOS, segment bounds/order, entropy data, and dimensions must be accepted by
-  the decoder. Decoder allocation is limited to 128 MiB, each axis to 8,192, and
-  total pixels to 16,000,000.
+- JPEG: a linear, allocation-bounded structural preflight walks only real marker
+  boundaries from SOI through terminal EOI. It skips length-delimited APP/COM,
+  table, and metadata payloads; accepts only jpeg-js-supported SOF0/SOF1/SOF2;
+  validates one 8-bit frame's dimensions, unique component identifiers, sampling
+  factors, and table selectors; and requires every SOS header to have the exact
+  component-derived length and reference only active-frame components. Entropy
+  walking treats `FF 00` as byte-stuffed scan data, accepts `FF D0`–`FF D7`
+  restart markers without counting them as payload, handles repeated `FF` marker
+  fill, and permits multiple progressive scans. At least one scan must contain
+  entropy bytes before a final, no-trailing-data EOI. The non-tolerant jpeg-js
+  decode remains mandatory after preflight, and decoded dimensions must equal
+  the parsed SOF dimensions. Decoder allocation is limited to 128 MiB, each axis
+  to 8,192, and total pixels to 16,000,000.
 - PNG: a bounded chunk envelope requires one first-position 13-byte IHDR,
   legal IHDR fields, consecutive IDAT data, exact boundaries, one terminal IEND,
   and no unknown critical chunks. `node:zlib` inflates the complete IDAT stream

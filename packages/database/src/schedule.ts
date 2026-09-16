@@ -29,6 +29,110 @@ export interface ShiftTemplateResult {
   readonly scheduleVersion: number;
 }
 
+export interface LocationShiftTemplateResult {
+  readonly locationShiftTemplateId: string;
+  readonly version: number;
+  readonly locationId: string;
+  readonly name: string;
+  readonly localStartTime: string;
+  readonly localEndTime: string;
+  readonly endDayOffset: 0 | 1;
+  readonly graceBeforeSeconds: number;
+  readonly graceAfterSeconds: number;
+}
+
+export interface ScheduleDraftAssignmentIntentInput {
+  readonly subjectMembershipId: string;
+  readonly locationShiftTemplateId: string;
+  readonly weekdays: readonly number[];
+}
+
+export interface ScheduleDraftAssignmentIntent {
+  readonly assignmentIntentId: string;
+  readonly subjectMembershipId: string;
+  readonly locationShiftTemplateId: string;
+  readonly weekdays: readonly number[];
+}
+
+export interface ScheduleDraftIntentResult {
+  readonly scheduleVersionId: string;
+  readonly version: number;
+  readonly state: "draft";
+  readonly fromDate: string;
+  readonly throughDate: string;
+  readonly timezone: string;
+  readonly assignmentIntents: readonly ScheduleDraftAssignmentIntent[];
+}
+
+export interface ScheduleDraftIntent {
+  readonly scheduleVersionId: string;
+  readonly locationId: string;
+  readonly version: number;
+  readonly state: "draft" | "published" | "superseded";
+  readonly fromDate: string;
+  readonly throughDate: string;
+  readonly timezone: string;
+  readonly assignmentIntents: readonly (ScheduleDraftAssignmentIntent & {
+    readonly template: {
+      readonly name: string;
+      readonly localStartTime: string;
+      readonly localEndTime: string;
+      readonly endDayOffset: 0 | 1;
+      readonly graceBeforeSeconds: number;
+      readonly graceAfterSeconds: number;
+      readonly version: number;
+    };
+  })[];
+}
+
+export interface SchedulingSubjectDate {
+  readonly subjectMembershipId: string;
+  readonly localDate: string;
+}
+
+export interface SchedulingEmployeeLocationResolution extends SchedulingSubjectDate {
+  readonly employeeLocationId: string;
+}
+
+export interface PublishedDraftAssignmentInput {
+  readonly subjectMembershipId: string;
+  readonly employeeLocationId: string;
+  readonly locationShiftTemplateId: string;
+  readonly localDate: string;
+  readonly localStartAt: string;
+  readonly localEndAt: string;
+  readonly resolvedStartAt: string;
+  readonly resolvedEndAt: string;
+  readonly startUtcOffsetSeconds: number;
+  readonly endUtcOffsetSeconds: number;
+  readonly overlapApproved: boolean;
+}
+
+export interface ScheduleAssignmentContext {
+  readonly assignmentId: string;
+  readonly version: number;
+  readonly state: "published" | "superseded" | "revoked";
+  readonly scheduleVersionId: string;
+  readonly scheduleVersion: number;
+  readonly scheduleState: "draft" | "published" | "superseded";
+  readonly locationId: string;
+  readonly subjectMembershipId: string;
+  readonly employeeLocationId: string;
+  readonly localDate: string;
+  readonly localStartAt: string;
+  readonly localEndAt: string;
+  readonly resolvedStartAt: string;
+  readonly resolvedEndAt: string;
+  readonly timezone: string;
+  readonly startUtcOffsetSeconds: number;
+  readonly endUtcOffsetSeconds: number;
+  readonly graceBeforeSeconds: number;
+  readonly graceAfterSeconds: number;
+  readonly sourceShiftTemplateId: string | null;
+  readonly sourceLocationShiftTemplateId: string | null;
+  readonly responsibilities: readonly string[];
+}
+
 export interface PublishedAssignmentInput {
   readonly employeeLocationId: string;
   readonly shiftTemplateId?: string;
@@ -170,6 +274,13 @@ function assertUniqueNonBlank(values: readonly string[], label: string): void {
   }
 }
 
+function assertIsoWeekdays(values: readonly number[], label: string): void {
+  if (values.length === 0 || values.length > 7 || new Set(values).size !== values.length ||
+      values.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) {
+    throw new TypeError(`${label} must contain unique ISO weekdays from 1 through 7.`);
+  }
+}
+
 async function selectJson<T>(
   client: TenantClient,
   statement: string,
@@ -240,11 +351,7 @@ export function putShiftTemplate(
   assertNonNegativeInteger(input.expectedTemplateVersion, "Expected template version");
   assertNonBlank(input.label, "Shift template label");
   assertUniqueNonBlank(input.responsibilities, "Responsibilities");
-  if (input.recurrenceDays.length === 0 || input.recurrenceDays.length > 7 ||
-      new Set(input.recurrenceDays).size !== input.recurrenceDays.length ||
-      input.recurrenceDays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) {
-    throw new TypeError("Recurrence days must be unique ISO weekdays from 1 through 7.");
-  }
+  assertIsoWeekdays(input.recurrenceDays, "Recurrence days");
   return withApplicationTransaction(pool, (client) => selectJson(
     client,
     "SELECT bm.put_shift_template($1,$2,$3,$4,$5,$6,$7,$8,$9::time,$10::time,$11::smallint,$12::smallint[],$13::date,$14::date,$15::text[],$16) AS result",
@@ -254,6 +361,125 @@ export function putShiftTemplate(
       input.localStartTime, input.localEndTime, input.endDayOffset,
       [...input.recurrenceDays], input.recurrenceStartDate, input.recurrenceEndDate,
       [...input.responsibilities], input.idempotencyKey]
+  ));
+}
+
+
+export function createLocationShiftTemplate(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly name: string;
+    readonly localStartTime: string;
+    readonly localEndTime: string;
+    readonly endDayOffset: 0 | 1;
+    readonly graceBeforeMinutes: number;
+    readonly graceAfterMinutes: number;
+    readonly idempotencyKey: string;
+  }
+): Promise<LocationShiftTemplateResult> {
+  assertNonBlank(input.name, "Shift template name");
+  if (input.name.trim().length > 100) throw new TypeError("Shift template name must be at most 100 characters.");
+  assertNonNegativeInteger(input.graceBeforeMinutes, "Grace before minutes");
+  assertNonNegativeInteger(input.graceAfterMinutes, "Grace after minutes");
+  if (input.graceBeforeMinutes > 240 || input.graceAfterMinutes > 240) {
+    throw new TypeError("Template grace must be at most 240 minutes.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.create_location_shift_template($1,$2,$3,$4,$5::time,$6::time,$7::smallint,$8,$9,$10) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.name,
+      input.localStartTime, input.localEndTime, input.endDayOffset,
+      input.graceBeforeMinutes, input.graceAfterMinutes, input.idempotencyKey]
+  ));
+}
+
+export function createScheduleDraftIntent(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly fromDate: string;
+    readonly throughDate: string;
+    readonly timezone: string;
+    readonly assignments: readonly ScheduleDraftAssignmentIntentInput[];
+    readonly idempotencyKey: string;
+  }
+): Promise<ScheduleDraftIntentResult> {
+  assertNonBlank(input.timezone, "Schedule timezone");
+  if (input.assignments.length === 0 || input.assignments.length > 1000) {
+    throw new TypeError("Schedule draft requires one to 1000 assignment intents.");
+  }
+  for (const assignment of input.assignments) assertIsoWeekdays(assignment.weekdays, "Assignment weekdays");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.create_schedule_draft_intent($1,$2,$3,$4::date,$5::date,$6,$7::jsonb,$8) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.fromDate,
+      input.throughDate, input.timezone, JSON.stringify(input.assignments), input.idempotencyKey]
+  ));
+}
+
+export function getScheduleDraftIntent(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & { readonly scheduleVersionId: string }
+): Promise<ScheduleDraftIntent | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.get_schedule_draft_intent($1,$2,$3) AS result",
+    [input.sessionId, supportId(input), input.scheduleVersionId]
+  ));
+}
+
+export function resolveSchedulingEmployeeLocations(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly subjects: readonly SchedulingSubjectDate[];
+  }
+): Promise<readonly SchedulingEmployeeLocationResolution[] | null> {
+  if (input.subjects.length === 0 || input.subjects.length > 1000) {
+    throw new TypeError("Scheduling resolution requires one to 1000 subject dates.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.resolve_scheduling_employee_locations($1,$2,$3,$4::jsonb) AS result",
+    [input.sessionId, supportId(input), input.locationId, JSON.stringify(input.subjects)]
+  ));
+}
+
+export function publishScheduleDraftIntent(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly scheduleVersionId: string;
+    readonly expectedScheduleVersion: number;
+    readonly assignments: readonly PublishedDraftAssignmentInput[];
+    readonly idempotencyKey: string;
+  }
+): Promise<PublishScheduleResult> {
+  assertPositiveInteger(input.expectedScheduleVersion, "Expected schedule version");
+  if (input.assignments.length === 0 || input.assignments.length > 1000) {
+    throw new TypeError("Publish requires one to 1000 dated assignments.");
+  }
+  for (const assignment of input.assignments) {
+    assertNonNegativeInteger(Math.abs(assignment.startUtcOffsetSeconds), "Start UTC offset magnitude");
+    assertNonNegativeInteger(Math.abs(assignment.endUtcOffsetSeconds), "End UTC offset magnitude");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.publish_schedule_draft_intent($1,$2,$3,$4,$5::jsonb,$6) AS result",
+    [input.sessionId, supportId(input), input.scheduleVersionId,
+      input.expectedScheduleVersion, JSON.stringify(input.assignments), input.idempotencyKey]
+  ));
+}
+
+export function getScheduleAssignmentContext(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly scheduleVersionId: string;
+    readonly assignmentId: string;
+  }
+): Promise<ScheduleAssignmentContext | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.get_schedule_assignment_context($1,$2,$3,$4,$5) AS result",
+    [input.sessionId, supportId(input), input.locationId,
+      input.scheduleVersionId, input.assignmentId]
   ));
 }
 

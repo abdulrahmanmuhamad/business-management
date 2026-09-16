@@ -60,6 +60,20 @@ Reusable templates and draft intent rows are immutable. Published assignment fac
 including the new reusable-template lineage, are covered by the MG-03 history guard.
 Existing assignment history is neither rewritten nor reinterpreted.
 
+For assignments whose durable `source_location_shift_template_id` is non-null, an
+override must preserve the target assignment's responsibility set exactly. The
+comparison trims labels, removes duplicates, and sorts them before comparison, so
+array order cannot bypass the invariant. A mismatch raises `BM422`; it is not
+silently normalized. Assignments without reusable-template lineage retain the
+pre-existing MG-03 override behavior.
+
+Migration 028 enforces this at the `bm.schedule_overrides` fact boundary after the
+replacement responsibility rows exist. A failed check rolls back the replacement,
+target supersession, override row, audit, outbox event, and idempotency reservation
+in the same transaction. The trigger is owned only by `bm_queue_executor`, has a
+fixed `pg_catalog` search path, is not `SECURITY DEFINER`, and grants no execution to
+`bm_app`, `bm_worker`, or `PUBLIC`.
+
 ## Exact typed `@bm/database` handoff
 
 Workforce may import the following new functions and their exported input/result
@@ -128,7 +142,8 @@ without accepting them from the browser.
 The additive insert guard also copies `source_location_shift_template_id` from a
 superseded BM-009 assignment into its MG-03 override replacement and rejects any
 attempt to substitute different reusable-template lineage. Existing MG-03 overrides
-with version-scoped templates retain their prior behavior.
+with version-scoped templates retain their prior behavior. The override-fact guard
+independently rejects responsibility changes for the inherited BM-009 lineage.
 
 ## Workforce consumption sequence
 
@@ -141,7 +156,8 @@ with version-scoped templates retain their prior behavior.
    legacy MG-03 publisher for BM-009 reusable-template assignments.
 7. For an override, load `getScheduleAssignmentContext`, resolve the public
    replacement membership for the target date, and preserve the returned immutable
-   snapshots/lineage through the separately reviewed override flow.
+   snapshots/lineage and exact responsibility set through the separately reviewed
+   override flow. Foundation rejects any responsibility mismatch.
 
 No recurrence algorithm, timezone materializer, HTTP route, assignment route,
 override route, live-window evaluator, temporary-coverage UI, time log, attendance,

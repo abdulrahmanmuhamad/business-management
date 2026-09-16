@@ -6,6 +6,8 @@ Branch: `codex/bm009-foundation-bridge`
 
 Starting SHA: `191fea20fd83814b56d9e6d312d66653c3aafe2f`
 
+Override-remediation starting SHA: `5b0024ea87e8818cc03785e3006347d2944e1d34`
+
 Database: PostgreSQL 18.6, isolated worktree-local synthetic databases
 
 Status: local implementation gates pass; independent Lead/QA approval is pending.
@@ -19,7 +21,7 @@ timekeeping, attendance, clock-in, or geolocation behavior.
 
 Migration: `028_bm009_schedule_contract_bridge.sql`
 
-SHA-256: `121b068a78978b2bea39ef06281913703416e574176d20aa6d12a186c6411947`
+SHA-256: `bebb43e86e4461e1c48591cfd2d87d84ad4372d60022d89ca8b9e6e61e75c73b`
 
 Git comparison against the starting SHA returned exit 0 for all migrations 001-027
 and separately for the four frozen generated public contract files. No dependency or
@@ -45,10 +47,13 @@ mock IDs. Together they prove the required A-AG matrix:
 | Publication intent membership/template/weekday/date/local-time validation | Pass; atomic rollback |
 | Template swap, membership swap, employee-location swap | Pass; `BM422` |
 | Template grace and changed location-default isolation | Pass; 1,020/2,580 seconds retained after defaults changed to 1/2 seconds |
-| BM-009 responsibilities | Pass; exact empty array |
+| BM-009 responsibilities | Pass; publication is exactly `[]`, override injection of `["operations"]` is rejected with `BM422` |
+| Responsibility-denial atomicity | Pass; target unchanged, no replacement/override/success audit/new publication event/idempotency record |
+| Corrected override and idempotency | Pass; the denied key succeeds with exact `[]`, then changed payload reuse returns `BM409` |
+| Responsibility canonicalization | Pass by implementation; trimmed distinct labels are sorted before comparison, while no legitimate nonempty BM-009 publication path exists |
 | Revocation between resolution and publication | Pass; publication fails closed |
-| Reusable-template assignment lineage | Pass; new source ID retained, MG-03 source ID null |
-| Override context exact metadata and wrong-location/foreign denial | Pass |
+| Reusable-template assignment lineage | Pass; source ID retained and direct substitution rejected with `BM422`; MG-03 source ID remains null |
+| Override context exact metadata and wrong-location/foreign denial | Pass; wrong-location caller gets `42501`, foreign assignment ID gets generic `BM404` |
 | Forced RLS, no direct runtime table ACL, fixed-search-path SECURITY DEFINER | Pass |
 | Migrations 001-027 byte identity | Pass against starting SHA |
 
@@ -56,8 +61,9 @@ The adversarial probes explicitly cover forged authority by construction: no new
 typed/SQL capability accepts tenant ID or actor ID, and all test actions derive them
 from the active session. Real foreign tenant/template/membership IDs, wrong-location
 IDs, inactive-date relationships, employee resolver use, READ_ONLY mutation, changed
-idempotency payload, grace tampering (no input field exists), template/membership
-swaps, and revocation after resolution all fail closed. No temporary probe remains.
+idempotency payload, responsibility injection, grace tampering (no input field
+exists), reusable-template lineage substitution, template/membership swaps, and
+revocation after resolution all fail closed. No temporary probe remains.
 
 ## Commands and evidence
 
@@ -71,16 +77,16 @@ swaps, and revocation after resolution all fail closed. No temporary probe remai
 | `corepack pnpm typecheck` | Pass for all nine workspace projects |
 | `corepack pnpm contracts:check` | Pass: OpenAPI 3.1, JSON Schema 2020-12, 17 events, 80 examples |
 | Focused bridge integration test | Pass: 1 file, 12 tests |
-| Migration integration test | Pass: 1 file, 30 tests |
+| Migration integration test | Pass: 1 file, 31 tests |
 | MG-03 regression | Pass: 1 file, 21 tests |
 | BM-007 integration regression | Pass: 3 files, 31 tests |
-| MG-02 integration regression | Pass: 3 files, 83 tests |
-| BM-008 integration regression | Pass: 3 files, 110 tests |
+| MG-02 evidence/queue/confidentiality regression | Pass: 3 files, 103 tests |
+| BM-008 ingestion/upload-context/confidentiality regression | Pass: 3 files, 83 tests |
 | `corepack pnpm test:unit` | Pass: 11 files, 196 tests |
-| `corepack pnpm test:integration` | Pass: 13 files, 298 tests |
+| `corepack pnpm test:integration` | Pass: 13 files, 299 tests |
 | `corepack pnpm build` after development migration | Pass; all packages and optimized Next build |
 | `corepack pnpm test:e2e` | Pass: 11 Playwright tests |
-| `corepack pnpm check` | Pass end-to-end: env, lint, type, contracts, 196 unit, 298 integration, build, 11 E2E |
+| `corepack pnpm check` | Pass end-to-end: env, lint, type, contracts, 196 unit, 299 integration, build, 11 E2E |
 | `git diff --check` | Pass |
 
 Fresh migration application logged `applied` for 001 through 028. Immediate replay
@@ -97,6 +103,14 @@ handling.
 
 All non-passing command attempts were retained in the task record rather than being
 reported as green:
+
+- The first focused reproduction could not connect because the isolated database
+  service was stopped. After the worktree-scoped PostgreSQL 18.6 service started,
+  the authored regression failed exactly as intended: the vulnerable override
+  accepted `["operations"]` and returned a replacement assignment.
+- The first frozen install attempt was denied while refreshing worktree dependency
+  links. The exact `--frozen-lockfile` command was rerun with filesystem permission;
+  it reused the local store, changed no lockfile, and passed.
 
 - The first type/migration composite encountered an incomplete local dependency
   store and sandbox-blocked package fetches. The pinned frozen-lockfile install was
@@ -130,6 +144,13 @@ The reusable template's public facts are immutable because the frozen API provid
 create but no update. Draft intent facts are immutable and retained after publication.
 Existing MG-03 assignment and template history is unchanged. No physical attendance,
 worked-time, or presence claim is created.
+
+The remediation trigger identifies BM-009 strictly from non-null
+`source_location_shift_template_id`. It compares the target and resulting assignment
+responsibility sets at the durable override row boundary. The final database audit
+confirmed PostgreSQL 18.6, enabled/forced RLS on `schedule_overrides`, fixed
+`search_path=pg_catalog`, owner `bm_queue_executor`, no `SECURITY DEFINER`, and no
+direct execution grant to either runtime role or `PUBLIC`.
 
 ## Configuration, rollout, rollback, and remaining dependency
 

@@ -85,6 +85,7 @@ export interface TemporaryCoverageResult {
   readonly version: number;
   readonly status: "active" | "revoked";
   readonly outboxEventId: string;
+  readonly responsibilityAuthority?: "descriptive_labels_only";
 }
 
 export interface DatedShiftAssignment {
@@ -143,6 +144,7 @@ export interface ScheduleOverlapResult {
     readonly status: "active";
   }[];
   readonly authorityRule: "separate_records_no_implicit_union";
+  readonly responsibilityAuthority: "descriptive_labels_only";
 }
 
 function supportId(context: ScheduleSessionContext): string | null {

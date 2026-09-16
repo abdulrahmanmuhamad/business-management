@@ -115,6 +115,7 @@ CREATE TABLE bm.schedule_versions (
   id uuid NOT NULL,
   location_id uuid NOT NULL,
   configuration_snapshot_id uuid NOT NULL,
+  based_on_published_schedule_version_id uuid,
   label text NOT NULL CHECK (length(btrim(label)) > 0),
   status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','superseded')),
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
@@ -128,6 +129,8 @@ CREATE TABLE bm.schedule_versions (
   UNIQUE (tenant_id, location_id, id),
   FOREIGN KEY (tenant_id, location_id, configuration_snapshot_id)
     REFERENCES bm.schedule_configuration_snapshots(tenant_id, location_id, id) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id, location_id, based_on_published_schedule_version_id)
+    REFERENCES bm.schedule_versions(tenant_id, location_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, location_id, superseded_by_schedule_version_id)
     REFERENCES bm.schedule_versions(tenant_id, location_id, id) ON DELETE RESTRICT,
   CHECK ((status = 'draft') = (published_at IS NULL AND published_by_actor_id IS NULL)),
@@ -304,6 +307,9 @@ CREATE TABLE bm.temporary_coverage_grants (
 
 CREATE INDEX schedule_versions_location_status_idx
   ON bm.schedule_versions(tenant_id, location_id, status, created_at DESC);
+CREATE UNIQUE INDEX schedule_versions_one_current_published_idx
+  ON bm.schedule_versions(tenant_id, location_id)
+  WHERE status = 'published';
 CREATE INDEX shift_templates_version_idx
   ON bm.shift_templates(tenant_id, schedule_version_id, recurrence_start_date, recurrence_end_date);
 CREATE INDEX shift_assignments_location_date_current_idx
@@ -490,7 +496,8 @@ CREATE FUNCTION bm.schedule_action_authorized(
   resolved_support_grant_id uuid,
   requested_location_id uuid,
   requested_action text,
-  requested_mutation boolean
+  requested_mutation boolean,
+  requested_delegation boolean DEFAULT false
 )
 RETURNS boolean
 LANGUAGE sql
@@ -551,7 +558,7 @@ AS $$
          AND child.actions <@ parent.actions
          AND (ARRAY['*']::text[] <@ parent.fields OR child.fields <@ parent.fields)
          AND (
-           (child.location_id IS NULL AND child.membership_role = 'partner') OR
+           child.membership_role = 'partner' OR
            EXISTS (
              SELECT 1 FROM bm.employee_location_assignments AS assignment
               WHERE assignment.tenant_id = child.tenant_id
@@ -570,6 +577,7 @@ AS $$
          AND requested_action = ANY(grant_row.actions)
          AND (grant_row.location_id IS NULL OR grant_row.location_id = requested_location_id)
          AND ('*' = ANY(grant_row.fields) OR 'schedule' = ANY(grant_row.fields))
+         AND (NOT requested_delegation OR grant_row.can_delegate)
     )
   END
 $$;
@@ -808,6 +816,7 @@ DECLARE
   command_state record;
   location_row bm.locations%ROWTYPE;
   settings_row bm.schedule_location_settings%ROWTYPE;
+  based_on_published_schedule_version_id uuid;
   snapshot_id uuid := gen_random_uuid();
   schedule_id uuid := gen_random_uuid();
   result jsonb;
@@ -843,6 +852,12 @@ BEGIN
     RETURNING * INTO settings_row;
   END IF;
 
+  SELECT id INTO based_on_published_schedule_version_id
+    FROM bm.schedule_versions
+   WHERE tenant_id = context.tenant_id
+     AND location_id = requested_location_id
+     AND status = 'published';
+
   INSERT INTO bm.schedule_configuration_snapshots (
     tenant_id, id, location_id, timezone, location_version, settings_version,
     grace_before_seconds, grace_after_seconds, created_by_actor_id
@@ -853,10 +868,11 @@ BEGIN
     settings_row.default_grace_after_seconds, context.actor_id
   );
   INSERT INTO bm.schedule_versions (
-    tenant_id, id, location_id, configuration_snapshot_id, label, created_by_actor_id
+    tenant_id, id, location_id, configuration_snapshot_id,
+    based_on_published_schedule_version_id, label, created_by_actor_id
   ) VALUES (
     context.tenant_id, schedule_id, requested_location_id, snapshot_id,
-    btrim(requested_label), context.actor_id
+    based_on_published_schedule_version_id, btrim(requested_label), context.actor_id
   );
   INSERT INTO bm.audit_events
     (tenant_id, id, location_id, actor_id, action, record_type, record_id,
@@ -867,7 +883,8 @@ BEGIN
      jsonb_build_object(
        'actor_kind', CASE WHEN context.support_grant_id IS NULL THEN 'user' ELSE 'support' END,
        'support_grant_id', context.support_grant_id,
-       'configuration_snapshot_id', snapshot_id
+       'configuration_snapshot_id', snapshot_id,
+       'based_on_published_schedule_version_id', based_on_published_schedule_version_id
      ));
 
   result := jsonb_build_object(
@@ -1069,6 +1086,7 @@ DECLARE
   context record;
   command_state record;
   schedule_row bm.schedule_versions%ROWTYPE;
+  current_schedule_row bm.schedule_versions%ROWTYPE;
   snapshot_row bm.schedule_configuration_snapshots%ROWTYPE;
   employee_row record;
   item jsonb;
@@ -1096,7 +1114,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'schedule session not authorized' USING ERRCODE = '42501'; END IF;
 
   SELECT * INTO schedule_row FROM bm.schedule_versions
-   WHERE tenant_id = context.tenant_id AND id = requested_schedule_version_id FOR UPDATE;
+   WHERE tenant_id = context.tenant_id AND id = requested_schedule_version_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'schedule version not found' USING ERRCODE = 'BM404'; END IF;
   IF NOT bm.schedule_action_authorized(
     context.tenant_id, context.actor_id, context.membership_id,
@@ -1108,6 +1126,22 @@ BEGIN
      jsonb_array_length(requested_assignments) NOT BETWEEN 1 AND 1000 THEN
     RAISE EXCEPTION 'publish requires one to 1000 assignments' USING ERRCODE = 'BM422';
   END IF;
+
+  -- Every publication for a tenant/location locks the same stable settings row.
+  -- Distinct locations retain independent locks and can publish concurrently.
+  PERFORM 1 FROM bm.schedule_location_settings
+   WHERE tenant_id = context.tenant_id
+     AND location_id = schedule_row.location_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'schedule location settings not found' USING ERRCODE = 'BM409';
+  END IF;
+
+  -- Re-read the draft only after acquiring the location lock. This makes the
+  -- status/version decision current even when another publication was waiting.
+  SELECT * INTO schedule_row FROM bm.schedule_versions
+   WHERE tenant_id = context.tenant_id AND id = requested_schedule_version_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'schedule version not found' USING ERRCODE = 'BM404'; END IF;
 
   SELECT * INTO command_state FROM bm.reserve_schedule_command(
     context.tenant_id, context.actor_id, 'schedule.version.publish', command_key,
@@ -1121,6 +1155,15 @@ BEGIN
 
   IF schedule_row.status <> 'draft' OR schedule_row.version <> expected_schedule_version THEN
     RAISE EXCEPTION 'stale or non-draft schedule version' USING ERRCODE = 'BM409';
+  END IF;
+
+  SELECT * INTO current_schedule_row FROM bm.schedule_versions
+   WHERE tenant_id = context.tenant_id
+     AND location_id = schedule_row.location_id
+     AND status = 'published'
+   FOR UPDATE;
+  IF current_schedule_row.id IS DISTINCT FROM schedule_row.based_on_published_schedule_version_id THEN
+    RAISE EXCEPTION 'draft is not based on the current published schedule' USING ERRCODE = 'BM409';
   END IF;
 
   SELECT * INTO snapshot_row FROM bm.schedule_configuration_snapshots
@@ -1280,12 +1323,16 @@ BEGIN
      AND id <> schedule_row.id
      AND status = 'published';
 
-  UPDATE bm.schedule_versions
-     SET status = 'published', published_by_actor_id = context.actor_id,
-         published_at = transaction_timestamp(), version = version + 1,
-         updated_at = transaction_timestamp()
-   WHERE tenant_id = context.tenant_id AND id = schedule_row.id
-   RETURNING version INTO resulting_schedule_version;
+  BEGIN
+    UPDATE bm.schedule_versions
+       SET status = 'published', published_by_actor_id = context.actor_id,
+           published_at = transaction_timestamp(), version = version + 1,
+           updated_at = transaction_timestamp()
+     WHERE tenant_id = context.tenant_id AND id = schedule_row.id
+     RETURNING version INTO resulting_schedule_version;
+  EXCEPTION WHEN unique_violation THEN
+    RAISE EXCEPTION 'current schedule publication conflict' USING ERRCODE = 'BM409';
+  END;
 
   INSERT INTO bm.audit_events
     (tenant_id, id, location_id, actor_id, action, record_type, record_id,
@@ -1728,7 +1775,9 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'temporary coverage approval denied' USING ERRCODE = '42501';
   END IF;
-  IF requested_ends_at <= requested_starts_at OR
+  IF requested_starts_at IS NULL OR requested_ends_at IS NULL OR
+     requested_allowed_actions IS NULL OR requested_responsibilities IS NULL OR
+     requested_ends_at <= requested_starts_at OR
      cardinality(requested_allowed_actions) < 1 OR
      NOT requested_allowed_actions <@ ARRAY['view','create','edit','cancel','approve','export']::text[] OR
      array_position(requested_allowed_actions, NULL) IS NOT NULL OR
@@ -1740,6 +1789,21 @@ BEGIN
        (SELECT count(DISTINCT btrim(value)) FROM unnest(requested_responsibilities) AS r(value)) OR
      (requested_reason IS NOT NULL AND length(btrim(requested_reason)) = 0) THEN
     RAISE EXCEPTION 'invalid temporary coverage grant' USING ERRCODE = 'BM422';
+  END IF;
+
+  -- Approval permits the command, but each action is delegated authority and
+  -- must independently fit the current grantor ceiling. Ordinary actors need a
+  -- can_delegate grant; FULL support remains bounded by its owner-approved scope.
+  IF EXISTS (
+    SELECT 1
+      FROM unnest(requested_allowed_actions) AS requested(action)
+     WHERE NOT bm.schedule_action_authorized(
+       context.tenant_id, context.actor_id, context.membership_id,
+       context.support_grant_id, requested_location_id, requested.action, true, true
+     )
+  ) THEN
+    RAISE EXCEPTION 'temporary coverage delegation exceeds current authority'
+      USING ERRCODE = '42501';
   END IF;
 
   SELECT assignment.employee_membership_id, membership.user_id
@@ -1859,7 +1923,8 @@ BEGIN
      ));
   result := jsonb_build_object(
     'temporaryCoverageGrantId', grant_id, 'version', 1,
-    'status', 'active', 'outboxEventId', event_id
+    'status', 'active', 'outboxEventId', event_id,
+    'responsibilityAuthority', 'descriptive_labels_only'
   );
   PERFORM bm.complete_schedule_command(
     context.tenant_id, context.actor_id, 'schedule.coverage.create', command_key, result
@@ -2204,7 +2269,8 @@ BEGIN
          AND starts_at < requested_ends_at
          AND requested_starts_at < ends_at
     ), '[]'::jsonb),
-    'authorityRule', 'separate_records_no_implicit_union'
+    'authorityRule', 'separate_records_no_implicit_union',
+    'responsibilityAuthority', 'descriptive_labels_only'
   );
 END
 $$;
@@ -2214,7 +2280,7 @@ ALTER FUNCTION bm.seed_primary_owner_schedule_grant() OWNER TO bm_queue_executor
 ALTER FUNCTION bm.protect_published_shift_template() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.protect_shift_assignment_history() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.resolve_schedule_session(uuid, uuid) OWNER TO bm_queue_executor;
-ALTER FUNCTION bm.schedule_action_authorized(uuid, uuid, uuid, uuid, uuid, text, boolean)
+ALTER FUNCTION bm.schedule_action_authorized(uuid, uuid, uuid, uuid, uuid, text, boolean, boolean)
   OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.schedule_command_hash(jsonb) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.reserve_schedule_command(uuid, uuid, text, text, jsonb)
@@ -2257,7 +2323,7 @@ REVOKE ALL ON TABLE
 
 REVOKE EXECUTE ON FUNCTION
   bm.resolve_schedule_session(uuid, uuid),
-  bm.schedule_action_authorized(uuid, uuid, uuid, uuid, uuid, text, boolean),
+  bm.schedule_action_authorized(uuid, uuid, uuid, uuid, uuid, text, boolean, boolean),
   bm.schedule_command_hash(jsonb),
   bm.reserve_schedule_command(uuid, uuid, text, text, jsonb),
   bm.complete_schedule_command(uuid, uuid, text, text, jsonb),
@@ -2297,7 +2363,7 @@ GRANT EXECUTE ON FUNCTION
 
 REVOKE ALL ON FUNCTION
   bm.resolve_schedule_session(uuid, uuid),
-  bm.schedule_action_authorized(uuid, uuid, uuid, uuid, uuid, text, boolean),
+  bm.schedule_action_authorized(uuid, uuid, uuid, uuid, uuid, text, boolean, boolean),
   bm.schedule_command_hash(jsonb),
   bm.reserve_schedule_command(uuid, uuid, text, text, jsonb),
   bm.complete_schedule_command(uuid, uuid, text, text, jsonb),

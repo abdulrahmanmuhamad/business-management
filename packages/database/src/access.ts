@@ -240,7 +240,7 @@ export async function loadEffectiveGrants(
          AND child.actions <@ parent.actions
          AND (ARRAY['*']::text[] <@ parent.fields OR child.fields <@ parent.fields)
          AND (
-           (child.location_id IS NULL AND child.membership_role IN ('primary_owner','partner')) OR
+           child.membership_role = 'partner' OR
            EXISTS (
              SELECT 1 FROM bm.employee_location_assignments assignment
              WHERE assignment.tenant_id = child.tenant_id

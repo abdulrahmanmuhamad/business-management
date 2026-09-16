@@ -146,6 +146,58 @@ CREATE TRIGGER shift_assignments_inherit_bm009_lineage
 BEFORE INSERT ON bm.shift_assignments
 FOR EACH ROW EXECUTE FUNCTION bm.inherit_bm009_assignment_lineage();
 
+CREATE FUNCTION bm.preserve_bm009_override_responsibilities()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  reusable_template_id uuid;
+  target_responsibilities text[];
+  replacement_responsibilities text[];
+BEGIN
+  SELECT assignment.source_location_shift_template_id
+    INTO reusable_template_id
+    FROM bm.shift_assignments AS assignment
+   WHERE assignment.tenant_id = NEW.tenant_id
+     AND assignment.location_id = NEW.location_id
+     AND assignment.id = NEW.target_assignment_id;
+  IF NOT FOUND OR reusable_template_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT COALESCE(
+           array_agg(DISTINCT btrim(item.responsibility) ORDER BY btrim(item.responsibility)),
+           ARRAY[]::text[]
+         )
+    INTO target_responsibilities
+    FROM bm.shift_assignment_responsibilities AS item
+   WHERE item.tenant_id = NEW.tenant_id
+     AND item.location_id = NEW.location_id
+     AND item.shift_assignment_id = NEW.target_assignment_id;
+  SELECT COALESCE(
+           array_agg(DISTINCT btrim(item.responsibility) ORDER BY btrim(item.responsibility)),
+           ARRAY[]::text[]
+         )
+    INTO replacement_responsibilities
+    FROM bm.shift_assignment_responsibilities AS item
+   WHERE item.tenant_id = NEW.tenant_id
+     AND item.location_id = NEW.location_id
+     AND item.shift_assignment_id = NEW.resulting_assignment_id;
+
+  IF replacement_responsibilities IS DISTINCT FROM target_responsibilities THEN
+    RAISE EXCEPTION 'BM-009 override responsibilities must match the target assignment'
+      USING ERRCODE = 'BM422';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER schedule_overrides_preserve_bm009_responsibilities
+BEFORE INSERT OR UPDATE OF tenant_id, location_id, target_assignment_id, resulting_assignment_id
+ON bm.schedule_overrides
+FOR EACH ROW EXECUTE FUNCTION bm.preserve_bm009_override_responsibilities();
+
 -- Replace the MG-03 guard only to include the additive source-template column.
 -- Existing assignments and all prior transition rules retain their semantics.
 CREATE OR REPLACE FUNCTION bm.protect_shift_assignment_history()
@@ -1081,6 +1133,7 @@ $$;
 
 ALTER FUNCTION bm.reject_bm009_bridge_fact_change() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.inherit_bm009_assignment_lineage() OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.preserve_bm009_override_responsibilities() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.create_location_shift_template(uuid, uuid, uuid, text, time, time, smallint, integer, integer, text)
   OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.canonical_schedule_draft_assignments(jsonb) OWNER TO bm_queue_executor;
@@ -1102,6 +1155,7 @@ REVOKE ALL ON TABLE
 REVOKE EXECUTE ON FUNCTION
   bm.reject_bm009_bridge_fact_change(),
   bm.inherit_bm009_assignment_lineage(),
+  bm.preserve_bm009_override_responsibilities(),
   bm.canonical_schedule_draft_assignments(jsonb),
   bm.create_location_shift_template(uuid, uuid, uuid, text, time, time, smallint, integer, integer, text),
   bm.create_schedule_draft_intent(uuid, uuid, uuid, date, date, text, jsonb, text),
@@ -1123,6 +1177,7 @@ GRANT EXECUTE ON FUNCTION
 REVOKE ALL ON FUNCTION
   bm.reject_bm009_bridge_fact_change(),
   bm.inherit_bm009_assignment_lineage(),
+  bm.preserve_bm009_override_responsibilities(),
   bm.canonical_schedule_draft_assignments(jsonb)
   FROM bm_app, bm_worker;
 

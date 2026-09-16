@@ -1,7 +1,9 @@
 # MG-03 schedule Foundation handoff
 
-Status: implemented on `codex/mg-03-schedule-foundation` from base
-`abf216ee1b5918c3554ae291922f7bf649e20ebc`; pending independent Lead/QA review.
+Status: the three independently reproduced MG-03 defects are remediated locally on
+`codex/mg-03-schedule-foundation` from base
+`abf216ee1b5918c3554ae291922f7bf649e20ebc`; MG-03 remains unapproved pending
+independent Lead/QA review of the exact remediation SHA.
 This is the Foundation-owned database prerequisite for BM-009 and BM-010. It does
 not add Workforce recurrence/materialization behavior, live-access evaluation,
 HTTP routes, UI, timekeeping, payroll, Operations behavior, or deployment.
@@ -24,7 +26,7 @@ identity, audit, outbox, or idempotency system was introduced.
 ## Forward migration and entities
 
 `027_schedule_foundation.sql` is the only forward migration. Its SHA-256 is
-`a8cce6bb0b7b54a95e00296447a03a462d21c23f6b04645ec074a050eb8aaf2d`.
+`6f488afe235df5cc22ba228f8b5068b78e861fc6541b6a0ba6ea9c01d45b2ddd`.
 Migrations 001-026 remain byte-for-byte equal to the starting SHA.
 
 The migration adds these tenant-owned entities:
@@ -34,7 +36,9 @@ The migration adds these tenant-owned entities:
 - `schedule_configuration_snapshots`: immutable location timezone/version and
   resolved grace values used by a schedule version.
 - `schedule_versions`: immutable identity plus draft/published/superseded lifecycle,
-  optimistic version, publication actor/time, and successor identity.
+  optimistic version, the current published version observed at draft creation,
+  publication actor/time, successor identity, and a partial unique invariant
+  permitting at most one `published` version per tenant/location.
 - `shift_templates` and `shift_template_responsibilities`: local times, overnight
   day offset, finite ISO-weekday recurrence/date bounds, role label, responsibilities,
   version, author, and schedule/configuration lineage.
@@ -53,6 +57,8 @@ same tenant and location. The migration adds the unique
 `employee_location_assignments(tenant_id, location_id, id)` key needed for these
 references. Current schedule indexes cover location/local-date, employee/instant
 window, schedule version, override target/date, and temporary coverage expiry/window.
+`schedule_versions_one_current_published_idx` physically enforces the single-current
+schedule invariant for `(tenant_id, location_id)`.
 
 Every new table has ENABLE and FORCE RLS. Its only table policy is for the reviewed
 NOLOGIN `bm_queue_executor`; `bm_app`, `bm_worker`, and PUBLIC have no direct table
@@ -66,6 +72,8 @@ schema-qualified static SQL.
 The existing permission vocabulary gains `schedules`. Protected primary owners
 receive the tenant-wide delegable role-template root grant; existing and future
 partners receive no scheduling grant by role. Partners require explicit delegation.
+An explicit partner grant may be tenant-wide or exact-location and never requires a
+manager assignment; its current action/location/delegation chain still governs access.
 Managers require both an exact-location schedule grant and an active manager
 employee-location assignment for that same location. Employees, unassigned users,
 and platform administrators acting by platform role alone have no administrative
@@ -79,16 +87,30 @@ exact-location `schedules` grant: READ_ONLY can use permitted views only; FULL i
 also required for a permitted mutation. UUID knowledge is not authorization, and
 foreign-tenant missing/real IDs have the same inaccessible result.
 
+Temporary coverage creation is a delegation operation, not merely schedule approval.
+The caller must hold `schedules:approve` for the exact location and every requested
+allowed action must fit the caller's current delegation ceiling. Ordinary membership
+grants must be effective and `can_delegate`; FULL support remains bounded by the
+active owner-approved exact-location feature/action/field scope. READ_ONLY, expired,
+revoked, wrong-location, non-manager-assigned, and self-grant attempts fail with
+`42501`. The whole transaction rolls back on a ceiling failure, including the
+coverage row, audit, outbox, and idempotency reservation.
+
 ## Publication and immutable history
 
 BM-009 supplies a finite set of dated assignments to one publish call. PostgreSQL
-locks and checks the draft schedule version, validates every assignment and active
+locks the stable `schedule_location_settings` row for the exact tenant/location,
+then re-locks and checks the draft schedule version, validates every assignment and active
 same-location employee-location relationship, inserts all assignments and
 responsibilities, supersedes the prior published schedule version for the location,
 publishes the new version, writes one audit record and one
 `schedule.published.v1` outbox event, and completes idempotency in one transaction.
-Any invalid row rolls the whole publication back. A schedule/version mismatch is a
-deterministic conflict; two concurrent publishes cannot both win.
+Any invalid row rolls the whole publication back. The current published version must
+match the draft's captured base; a sibling draft that wins first makes the other stale.
+A schedule/version/unique-current collision is mapped to deterministic `BM409`; two
+distinct concurrent drafts for one location produce exactly one winner and one
+coherent draft loser. Publications for different locations lock different rows and
+may proceed concurrently.
 
 Current dated/own/overlap queries require both a published assignment state and the
 linked schedule version to remain `published`. Publishing a replacement version
@@ -115,7 +137,9 @@ Overlaps are not merged. Publish, override, and temporary coverage creation reje
 a collision unless `overlapApproved` is explicit. `inspectScheduleOverlaps` returns
 assignment and temporary-coverage arrays as separate records with
 `authorityRule: "separate_records_no_implicit_union"`. BM-010 must not union their
-action sets implicitly.
+action sets implicitly. Both temporary coverage creation and overlap inspection expose
+`responsibilityAuthority: "descriptive_labels_only"`: responsibility labels are
+metadata and must never independently grant action or field authority.
 
 Temporary coverage creation and revocation are persistence commands only. The target
 must be an active exact-location employee relationship, an actor cannot grant coverage
@@ -152,7 +176,9 @@ current active membership and employee-location relationship.
 Database error mapping is: `42501` authorization denial, `BM404` inaccessible or
 missing identity, `BM409` stale version/idempotency/overlap conflict, `BM422` invalid
 semantic input, and `55000` direct immutable-history violation. The application must
-preserve that distinction without revealing foreign identity existence.
+preserve that distinction without revealing foreign identity existence. A database
+unique violation on the current-published invariant is normalized to `BM409` inside
+the publication capability rather than exposed as raw PostgreSQL detail.
 
 ## Migration, configuration, and rollback
 
@@ -161,11 +187,13 @@ environment variable, secret, provider, public API, or event-contract change is
 required. The migration is expand-only for schedule data; its permission check is
 extended and protected primary owners are safely seeded.
 
-Rollback is operational: stop/disable new schedule consumers and return to the prior
-application version while retaining migration 027 and all published history. Any
-schema reversal must be a separately reviewed compensating forward migration; never
-edit migrations 001-027, delete schedule history, or reinterpret old assignments
-under current timezone/grace settings.
+Before this unmerged branch is approved, rollback is the narrow remediation-commit
+revert. After migration 027 is shared, rollback is operational: stop/disable new
+schedule consumers and return to the prior application version while retaining
+migration 027 and all published history. Any later schema reversal must be a separately
+reviewed compensating forward migration; never rewrite shared migration history,
+delete schedule history, or reinterpret old assignments under current timezone/grace
+settings.
 
 The remaining dependency is independent Lead/QA approval and merge. After that,
 BM-009 may own recurrence materialization and application behavior using only the

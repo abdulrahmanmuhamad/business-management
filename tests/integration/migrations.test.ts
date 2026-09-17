@@ -64,7 +64,7 @@ const bm009BridgeChecksum = "bebb43e86e4461e1c48591cfd2d87d84ad4372d60022d89ca8b
 const bm009ReadReplayMigrations = ["029_bm009_schedule_read_replay_hardening.sql"];
 const bm009ReadReplayChecksum = "af078938873c854f516f8efd2b23df92d2fdbf2db9be2f2616230eaf1a75106d";
 const bm010LiveAccessMigrations = ["030_bm010_live_access_foundation.sql"];
-const bm010LiveAccessChecksum = "53f9fd63cf840d326373430723802a7cf63602cacfdbbeb24763f8618cf005db";
+const bm010LiveAccessChecksum = "07626fdde5b4e6b229ae86651772786280f3abf23e7892867c1b8eb36bd1f274";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

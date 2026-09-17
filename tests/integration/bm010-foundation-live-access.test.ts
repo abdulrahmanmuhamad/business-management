@@ -8,6 +8,7 @@ import {
   assignLocation,
   createDatabasePool,
   createScheduleVersion,
+  createTemporaryCoverageGrant,
   createTemporaryCoverageGrantForSubject,
   createTenantFoundation,
   delegatePermission,
@@ -72,7 +73,10 @@ async function identity(label: string): Promise<string> {
   });
 }
 
-async function fixture(label: string): Promise<Fixture> {
+async function fixture(
+  label: string,
+  timezone = "America/New_York"
+): Promise<Fixture> {
   const tenantId = randomUUID();
   const legalEntityId = randomUUID();
   const locationA = randomUUID();
@@ -85,7 +89,7 @@ async function fixture(label: string): Promise<Fixture> {
     legalEntityName: `Synthetic ${label} entity`,
     locationName: `Synthetic ${label} A`,
     locationType: "gas_station",
-    timezone: "America/New_York",
+    timezone,
     currency: "USD",
     currencyPrecision: 2,
     pncWindowCutoff: "22:00:00",
@@ -95,8 +99,8 @@ async function fixture(label: string): Promise<Fixture> {
     `INSERT INTO bm.locations
        (tenant_id,id,legal_entity_id,name,location_type,timezone,currency,
         currency_precision,pnc_window_cutoff,business_day_cutoff)
-     VALUES ($1,$2,$3,$4,'restaurant','America/New_York','USD',2,'22:00','04:00')`,
-    [tenantId, locationB, legalEntityId, `Synthetic ${label} B`]
+       VALUES ($1,$2,$3,$4,'restaurant',$5,'USD',2,'22:00','04:00')`,
+    [tenantId, locationB, legalEntityId, `Synthetic ${label} B`, timezone]
   ));
   const ownerUserId = await identity(`${label}-owner`);
   const ownerMembershipId = await provisionTenantPrimaryOwner(pool, tenantId, ownerUserId);
@@ -165,6 +169,15 @@ async function grantSchedules(
     grant: { locationId, feature: "schedules", actions, fields, canDelegate },
     idempotencyKey: randomUUID()
   });
+}
+
+async function grantLiveScope(
+  target: Fixture,
+  subjectMembershipId: string,
+  actions: readonly ("view" | "create" | "edit" | "cancel" | "approve" | "export" | "manage_settings")[],
+  fields: readonly string[]
+): Promise<string> {
+  return grantSchedules(target, subjectMembershipId, target.locationA, actions, fields, false);
 }
 
 function assignment(
@@ -273,6 +286,7 @@ describe("BM-010 Foundation live assignment authority", () => {
     const target = await fixture("live-boundaries");
     const employee = await actor(target, "employee", "live-boundaries-employee", target.locationA);
     if (employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    await grantLiveScope(target, employee.membershipId, ["create"], ["amount"]);
     const published = await publish(target, [assignment(employee.employeeLocationId)]);
 
     await expect(evaluateAt(target, employee, "2026-09-17T09:29:59.999Z"))
@@ -285,10 +299,30 @@ describe("BM-010 Foundation live assignment authority", () => {
       .resolves.toMatchObject({ allowed: false });
   });
 
+  it("requires one current assignment permission grant for the complete action and field scope", async () => {
+    const target = await fixture("live-assignment-scope");
+    const employee = await actor(target, "employee", "live-assignment-scope-employee", target.locationA);
+    if (employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    await grantLiveScope(target, employee.membershipId, ["view", "create"], ["amount"]);
+    await publish(target, [assignment(employee.employeeLocationId)]);
+
+    await expect(evaluateAt(target, employee, "2026-09-17T12:00:00Z", "create", ["amount"]))
+      .resolves.toMatchObject({ allowed: true, authority: "published_assignment" });
+    await expect(evaluateAt(target, employee, "2026-09-17T12:00:00Z", "settings", ["amount"]))
+      .resolves.toMatchObject({ allowed: false });
+    await expect(evaluateAt(target, employee, "2026-09-17T12:00:00Z", "create", ["payroll_amount"]))
+      .resolves.toMatchObject({ allowed: false });
+    await expect(evaluateAt(target, employee, "2026-09-17T12:00:00Z", "settings", ["payroll_amount"]))
+      .resolves.toMatchObject({ allowed: false });
+    await expect(evaluateAt(target, employee, "2026-09-17T12:00:00Z", "view", []))
+      .resolves.toMatchObject({ allowed: true, authority: "published_assignment" });
+  });
+
   it("uses non-default snapshotted grace and persisted DST-crossing instants", async () => {
     const target = await fixture("configured-grace-dst");
     const employee = await actor(target, "employee", "configured-grace-dst-employee", target.locationA);
     if (employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    await grantLiveScope(target, employee.membershipId, ["create"], ["amount"]);
     await updateScheduleLocationSettings(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationA,
@@ -315,6 +349,112 @@ describe("BM-010 Foundation live assignment authority", () => {
       .resolves.toMatchObject({ allowed: true });
     await expect(evaluateAt(target, employee, "2026-03-08T09:13:00.000Z"))
       .resolves.toMatchObject({ allowed: false });
+  });
+
+  it("derives New York relationship dates from the evaluated instant and preserves session TimeZone", async () => {
+    const target = await fixture("live-new-york-date");
+    const valid = await actor(
+      target, "employee", "live-new-york-date-valid", target.locationA,
+      "2026-09-17", "2026-09-17"
+    );
+    const future = await actor(
+      target, "employee", "live-new-york-date-future", target.locationA,
+      "2026-09-17"
+    );
+    if (valid.employeeLocationId === undefined || future.employeeLocationId === undefined) {
+      throw new Error("Employee locations missing.");
+    }
+    await grantLiveScope(target, valid.membershipId, ["create"], ["amount"]);
+    await grantLiveScope(target, future.membershipId, ["create"], ["amount"]);
+    const overnight = {
+      localDate: "2026-09-17",
+      localStartAt: "2026-09-17T20:00:00",
+      localEndAt: "2026-09-18T01:00:00",
+      resolvedStartAt: "2026-09-18T00:00:00Z",
+      resolvedEndAt: "2026-09-18T05:00:00Z",
+      startUtcOffsetSeconds: -14400,
+      endUtcOffsetSeconds: -14400
+    } as const;
+    await publish(target, [
+      assignment(valid.employeeLocationId, overnight),
+      assignment(future.employeeLocationId, overnight)
+    ]);
+    await inspector.query(
+      `UPDATE bm.employee_location_assignments
+          SET active_from='2026-09-18',version=version+1,updated_at=transaction_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, future.employeeLocationId]
+    );
+
+    await expect(evaluateAt(target, valid, "2026-09-18T02:00:00Z"))
+      .resolves.toMatchObject({ allowed: true });
+    await expect(evaluateAt(target, future, "2026-09-18T02:00:00Z"))
+      .resolves.toMatchObject({ allowed: false });
+    await expect(evaluateAt(target, valid, "2026-09-18T03:59:59.999Z"))
+      .resolves.toMatchObject({ allowed: true });
+    await expect(evaluateAt(target, valid, "2026-09-18T04:00:00.000Z"))
+      .resolves.toMatchObject({ allowed: false });
+    await expect(evaluateWorkCoverage(pool, {
+      sessionId: valid.sessionId,
+      locationId: target.locationA,
+      workStartAt: "2026-09-18T03:00:00Z",
+      workEndAt: "2026-09-18T03:30:00Z",
+      action: "create",
+      fields: ["amount"]
+    })).resolves.toMatchObject({ covered: true });
+    await expect(evaluateWorkCoverage(pool, {
+      sessionId: valid.sessionId,
+      locationId: target.locationA,
+      workStartAt: "2026-09-18T03:30:00Z",
+      workEndAt: "2026-09-18T04:30:00Z",
+      action: "create",
+      fields: ["amount"]
+    })).resolves.toMatchObject({ covered: false });
+
+    const client = await inspector.connect();
+    try {
+      await client.query("SET TIME ZONE 'Asia/Tokyo'");
+      const before = (await client.query<{ TimeZone: string }>("SHOW TimeZone")).rows[0]?.TimeZone;
+      const decision = await client.query<{ result: LiveLocationAccessDecision }>(
+        "SELECT bm.evaluate_live_subject_fact_at($1,$2,$3,'create',ARRAY['amount']::text[],$4::timestamptz) AS result",
+        [target.tenantId, valid.membershipId, target.locationA, "2026-09-18T02:00:00Z"]
+      );
+      const after = (await client.query<{ TimeZone: string }>("SHOW TimeZone")).rows[0]?.TimeZone;
+      expect(decision.rows[0]?.result).toMatchObject({ allowed: true });
+      expect({ before, after }).toEqual({ before: "Asia/Tokyo", after: "Asia/Tokyo" });
+    } finally {
+      client.release();
+    }
+  });
+
+  it("uses a positive-offset location date for live and work relationship validity", async () => {
+    const target = await fixture("live-kathmandu-date", "Asia/Kathmandu");
+    const employee = await actor(
+      target, "employee", "live-kathmandu-date-employee", target.locationA,
+      "2026-09-18", "2026-09-18"
+    );
+    if (employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    await grantLiveScope(target, employee.membershipId, ["create"], ["amount", "time_log"]);
+    await publish(target, [assignment(employee.employeeLocationId, {
+      localDate: "2026-09-18",
+      localStartAt: "2026-09-18T00:30:00",
+      localEndAt: "2026-09-18T03:00:00",
+      resolvedStartAt: "2026-09-17T18:45:00Z",
+      resolvedEndAt: "2026-09-17T21:15:00Z",
+      startUtcOffsetSeconds: 20700,
+      endUtcOffsetSeconds: 20700
+    })]);
+
+    await expect(evaluateAt(target, employee, "2026-09-17T20:00:00Z", "create", ["amount"]))
+      .resolves.toMatchObject({ allowed: true, authority: "published_assignment" });
+    await expect(evaluateWorkCoverage(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      workStartAt: "2026-09-17T19:00:00Z",
+      workEndAt: "2026-09-17T21:00:00Z",
+      action: "create",
+      fields: ["time_log"]
+    })).resolves.toMatchObject({ covered: true, authority: "published_assignment" });
   });
 
   it("denies draft, prior, revoked, wrong-location, inactive, future, and foreign facts", async () => {
@@ -819,6 +959,22 @@ describe("BM-010 subject coverage persistence and policy", () => {
       .resolves.toMatchObject({ allowed: false });
     await expect(evaluateAt(target, employee, "2026-11-01T12:00:00Z", "edit", ["*"]))
       .resolves.toMatchObject({ allowed: true });
+
+    await createTemporaryCoverageGrant(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      employeeLocationId: employee.employeeLocationId ?? "",
+      startsAt: "2026-12-01T10:00:00Z",
+      endsAt: "2026-12-01T18:00:00Z",
+      allowedActions: ["create"],
+      responsibilities: [],
+      overlapApproved: false,
+      idempotencyKey: randomUUID()
+    });
+    await expect(evaluateAt(target, employee, "2026-12-01T12:00:00Z", "create", ["amount"]))
+      .resolves.toMatchObject({ allowed: false });
+    await expect(evaluateAt(target, employee, "2026-12-01T12:00:00Z", "create", []))
+      .resolves.toMatchObject({ allowed: true, authority: "temporary_coverage" });
   });
 });
 
@@ -957,6 +1113,7 @@ describe("BM-010 work coverage", () => {
     const target = await fixture("work-assignment");
     const employee = await actor(target, "employee", "work-assignment-employee", target.locationA);
     if (employee.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    await grantLiveScope(target, employee.membershipId, ["create"], ["time_log"]);
     await publish(target, [assignment(employee.employeeLocationId)]);
     await expect(evaluateWorkCoverage(pool, {
       sessionId: employee.sessionId,
@@ -966,6 +1123,22 @@ describe("BM-010 work coverage", () => {
       action: "create",
       fields: ["time_log"]
     })).resolves.toMatchObject({ covered: true, authority: "published_assignment" });
+    await expect(evaluateWorkCoverage(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      workStartAt: "2026-09-17T10:00:00Z",
+      workEndAt: "2026-09-17T22:00:00Z",
+      action: "settings",
+      fields: ["time_log"]
+    })).resolves.toMatchObject({ covered: false });
+    await expect(evaluateWorkCoverage(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      workStartAt: "2026-09-17T10:00:00Z",
+      workEndAt: "2026-09-17T22:00:00Z",
+      action: "create",
+      fields: ["payroll_amount"]
+    })).resolves.toMatchObject({ covered: false });
     await expect(evaluateWorkCoverage(pool, {
       sessionId: employee.sessionId,
       locationId: target.locationA,
@@ -982,7 +1155,7 @@ describe("BM-010 work coverage", () => {
       action: "create",
       fields: ["time_log"]
     })).resolves.toMatchObject({ covered: false });
-    await publish(target, [assignment(employee.employeeLocationId, {
+    const replacement = await publish(target, [assignment(employee.employeeLocationId, {
       localDate: "2026-09-18",
       localStartAt: "2026-09-18T06:00:00",
       localEndAt: "2026-09-18T18:00:00",
@@ -994,6 +1167,52 @@ describe("BM-010 work coverage", () => {
       locationId: target.locationA,
       workStartAt: "2026-09-17T10:00:00Z",
       workEndAt: "2026-09-17T22:00:00Z",
+      action: "create",
+      fields: ["time_log"]
+    })).resolves.toMatchObject({ covered: false });
+    await expect(evaluateWorkCoverage(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      workStartAt: "2026-09-18T10:00:00Z",
+      workEndAt: "2026-09-18T22:00:00Z",
+      action: "create",
+      fields: ["time_log"]
+    })).resolves.toMatchObject({ covered: true });
+    await inspector.query(
+      `UPDATE bm.employee_location_assignments
+          SET status='inactive',version=version+1,updated_at=transaction_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, employee.employeeLocationId]
+    );
+    await expect(evaluateWorkCoverage(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      workStartAt: "2026-09-18T10:00:00Z",
+      workEndAt: "2026-09-18T22:00:00Z",
+      action: "create",
+      fields: ["time_log"]
+    })).resolves.toMatchObject({ covered: false });
+    await inspector.query(
+      `UPDATE bm.employee_location_assignments
+          SET status='active',version=version+1,updated_at=transaction_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, employee.employeeLocationId]
+    );
+    const replacementAssignmentId = replacement.assignmentIds[0];
+    if (replacementAssignmentId === undefined) throw new Error("Replacement assignment missing.");
+    await revokeShiftAssignment(pool, {
+      sessionId: target.owner.sessionId,
+      assignmentId: replacementAssignmentId,
+      expectedAssignmentVersion: 1,
+      expectedScheduleVersion: replacement.version,
+      reason: "Synthetic work assignment revoke",
+      idempotencyKey: randomUUID()
+    });
+    await expect(evaluateWorkCoverage(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      workStartAt: "2026-09-18T10:00:00Z",
+      workEndAt: "2026-09-18T22:00:00Z",
       action: "create",
       fields: ["time_log"]
     })).resolves.toMatchObject({ covered: false });
@@ -1081,7 +1300,11 @@ describe("BM-010 private storage and capability ACLs", () => {
       worker_table_read: boolean;
       app_live_execute: boolean;
       app_clock_execute: boolean;
+      app_scope_execute: boolean;
+      app_work_execute: boolean;
       worker_live_execute: boolean;
+      worker_work_execute: boolean;
+      timezone_setting_count: number;
     }>(
       `SELECT relation.relforcerowsecurity AS forced_rls,
               has_table_privilege('bm_app','bm.personal_schedule_projection_versions','SELECT')
@@ -1094,9 +1317,29 @@ describe("BM-010 private storage and capability ACLs", () => {
               has_function_privilege('bm_app',
                 'bm.evaluate_live_location_access_at(uuid,uuid,uuid,text,text[],timestamptz)','EXECUTE')
                 AS app_clock_execute,
+              has_function_privilege('bm_app',
+                'bm.schedule_scope_authorized(uuid,uuid,uuid,uuid,uuid,text[],text[],timestamptz,boolean,boolean)',
+                'EXECUTE') AS app_scope_execute,
+              has_function_privilege('bm_app',
+                'bm.evaluate_work_coverage(uuid,uuid,timestamptz,timestamptz,text,text[])','EXECUTE')
+                AS app_work_execute,
               has_function_privilege('bm_worker',
                 'bm.evaluate_live_location_access(uuid,uuid,uuid,text,text[])','EXECUTE')
-                AS worker_live_execute
+                AS worker_live_execute,
+              has_function_privilege('bm_worker',
+                'bm.evaluate_work_coverage(uuid,uuid,timestamptz,timestamptz,text,text[])','EXECUTE')
+                AS worker_work_execute,
+              (SELECT count(*)::int
+                 FROM pg_proc function
+                 JOIN pg_namespace function_namespace ON function_namespace.oid=function.pronamespace
+                 CROSS JOIN LATERAL unnest(COALESCE(function.proconfig, ARRAY[]::text[])) AS setting(value)
+                WHERE function_namespace.nspname='bm'
+                  AND function.proname IN (
+                    'schedule_scope_authorized','evaluate_live_subject_fact_at',
+                    'evaluate_live_location_access_at','evaluate_live_location_access',
+                    'evaluate_work_coverage'
+                  )
+                  AND lower(setting.value) LIKE 'timezone=%') AS timezone_setting_count
          FROM pg_class relation
          JOIN pg_namespace namespace ON namespace.oid=relation.relnamespace
         WHERE namespace.nspname='bm'
@@ -1108,7 +1351,11 @@ describe("BM-010 private storage and capability ACLs", () => {
       worker_table_read: false,
       app_live_execute: true,
       app_clock_execute: false,
-      worker_live_execute: false
+      app_scope_execute: false,
+      app_work_execute: true,
+      worker_live_execute: false,
+      worker_work_execute: false,
+      timezone_setting_count: 0
     });
   });
 });

@@ -11,11 +11,45 @@ add an HTTP route, operation-entry storage, an unscheduled-work exception,
 attendance evidence, physical-presence claims, payroll behavior, or a platform
 administrator bypass.
 
+## R1 rejection and remediation
+
+Independent R1 QA rejected candidate
+`1b9785736b4825aae9924b5e171b78c3abbc718b`. That rejection remains historical
+evidence and invalidates the earlier approval state. The rejected candidate had
+three defects:
+
+- the published-assignment live branch treated assignment/time eligibility as
+  sufficient and did not apply current action/field scope;
+- the published-assignment work branch had the same fail-open scope omission;
+- live and work relationship effectiveness used database `CURRENT_DATE` rather
+  than the evaluated instant's calendar date in the exact location timezone.
+
+The remediation implementation candidate is
+`1ae2d8a852a2f6f15635fffd3b3f0841c49e9a92` (the code/test tip before this
+evidence-only handoff update). Published assignments now require both a temporal
+fact and one complete current `schedules` permission grant covering the requested
+action and every requested field. The implementation reuses the Foundation
+`schedule_scope_authorized` grant-chain predicate; it does not derive authority
+from a role, responsibility, route name, or assignment, and it does not duplicate
+an action/field matrix. Public `settings` continues to map to the canonical
+internal `manage_settings` action. Internal grant field `*` remains the existing
+wildcard; an empty requested field set follows the existing subset semantics.
+
+Relationship effectiveness is now evaluated with explicit field-level timezone
+conversion. Live uses
+`(evaluated_at AT TIME ZONE location.timezone)::date`. Work requires the
+relationship to contain the whole half-open interval, from
+`(requested_work_start_at AT TIME ZONE location.timezone)::date` through
+`((requested_work_end_at - interval '1 microsecond') AT TIME ZONE
+location.timezone)::date`. No function changes session `TimeZone`. Production
+still supplies `statement_timestamp()`; the private `_at` function remains
+unavailable to application and worker roles.
+
 ## Migration and stored facts
 
 `030_bm010_live_access_foundation.sql` is the only forward migration. Its
 canonical SHA-256 is
-`53f9fd63cf840d326373430723802a7cf63602cacfdbbeb24763f8618cf005db`.
+`07626fdde5b4e6b229ae86651772786280f3abf23e7892867c1b8eb36bd1f274`.
 Migrations 001-029 remain byte-for-byte identical to the approved base.
 
 Migration 030 is expand-only:
@@ -47,8 +81,11 @@ The new indexes are:
 Live/work assignment lookups reuse
 `shift_assignments_employee_window_current_idx` and current-schedule indexes.
 Temporary coverage lookups reuse `temporary_coverage_active_window_idx`. Each
-decision is one set-based database capability with `LIMIT 1`; there is no calendar
-scan, date probing, or per-row application query.
+decision is one set-based database capability with one scope-helper evaluation
+and `LIMIT 1`; there is no calendar scan, date probing, per-row policy call, or
+per-row application query. R1 remediation added no schema object or index; the
+existing permission-grant, relationship, assignment, schedule, and coverage
+indexes remain the bounded plan support.
 
 The projection-version table has ENABLE and FORCE RLS. Only the reviewed NOLOGIN
 `bm_queue_executor` owns table policy/access. `bm_app`, `bm_worker`, and PUBLIC
@@ -119,8 +156,11 @@ An assignment grants live time authority only when both assignment state and its
 schedule version are currently `published`, and the subject's account, membership,
 session, location relationship, and effective dates remain current. A draft,
 revoked assignment, prior/superseded schedule, inactive/future relationship, or
-historical membership denies. Assignment responsibilities remain descriptive and
-never authorize a field or action.
+historical membership denies. In addition, one current Foundation `schedules`
+permission grant applicable to the exact location must contain the requested
+action and every requested field. Action and field authority must come from that
+same grant; grants are not unioned. Assignment responsibilities remain descriptive
+and never authorize a field or action.
 
 Temporary coverage uses exactly
 `starts_at <= statement_timestamp() AND statement_timestamp() < ends_at`, with no
@@ -171,7 +211,10 @@ the public Assignment object.
 `evaluateWorkCoverage` requires a valid nonempty proposed interval. One current
 published assignment covers only when
 `assignment.resolved_start_at <= work_start` and
-`work_end <= assignment.resolved_end_at`. Live grace is deliberately excluded.
+`work_end <= assignment.resolved_end_at`, the active exact-location relationship
+covers every location-local date touched by that half-open work interval, and one
+current applicable `schedules` permission grant contains the complete action/field
+request. Live grace is deliberately excluded.
 
 Alternatively, one active exact-subject temporary grant must contain the entire
 interval and the complete action/field request. Adjacent or overlapping partial
@@ -210,16 +253,20 @@ contract is required.
 
 Verified locally against PostgreSQL 18.6:
 
-- focused BM-010 Foundation: 14/14 passed;
+- focused BM-010 Foundation: 17/17 passed, including published-assignment
+  action/field allow and deny, New York and Kathmandu date divergence,
+  effective-through, DST, and unchanged session `TimeZone` cases;
 - migration integrity: 35/35 passed, including clean 001-030 apply and unchanged
   replay;
 - named BM-009 Foundation/Workforce, MG-03, BM-007, MG-02, BM-008, and support /
   access regressions: 12 files, 284/284 passed;
-- frozen install passed with the lockfile unchanged and zero downloads;
+- the first sandboxed frozen-install attempt failed because pnpm could not remove
+  the modules-directory contents (`Access is denied`); the identical approved
+  retry passed with the lockfile unchanged and dependencies already current;
 - environment validation, repository lint, full typecheck, and frozen contract
   validation passed;
 - full unit suite: 16 files, 220/220 passed;
-- full integration suite: 15 files, 344/344 passed;
+- full integration suite: 15 files, 347/347 passed;
 - production build passed. Next static collection emitted the repository's local
   Better Auth schema diagnostic, but compilation/page generation completed and
   the subsequent migrated auth browser flow passed;
@@ -227,6 +274,13 @@ Verified locally against PostgreSQL 18.6:
 - aggregate `corepack pnpm check` passed, including a second complete run of the
   unit, integration, build, and E2E gates;
 - `git diff --check` passed.
+
+The focused regressions also preserve temporary-coverage single-grant scope,
+literal-star and legacy-empty-field behavior, immediate revocation, create/revoke
+idempotency and duplication bounds, subject-self personal history, inactive and
+revoked denial, work full containment, grace exclusion, and partial-fact
+non-union. No independent approval is claimed; a new full independent QA pass is
+mandatory before merge or BM-010 Workforce handoff.
 
 Before merge, rollback is a narrow revert of the new commits. Once migration 030
 is shared, rollback is operational: disable/revert BM-010 consumers while retaining

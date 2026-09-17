@@ -742,6 +742,11 @@ describe("BM-009 current published schedule projection", () => {
     const foreign = await fixture("projection-empty-foreign");
     const manager = await actor(target, "manager", "projection-empty-manager", target.locationA);
     const employee = await actor(target, "employee", "projection-empty-employee", target.locationA);
+    const partner = await actor(target, "partner", "projection-empty-partner");
+    await expect(getCurrentPublishedScheduleProjection(pool, {
+      sessionId: partner.sessionId, locationId: target.locationA
+    })).resolves.toBeNull();
+    await grantSchedules(target, partner.membershipId, target.locationA, ["view"]);
     await grantSchedules(target, manager.membershipId, target.locationA, ["view"]);
     await grantSchedules(target, employee.membershipId, target.locationA, ["view"]);
 
@@ -761,9 +766,14 @@ describe("BM-009 current published schedule projection", () => {
     await expect(getCurrentPublishedScheduleProjection(pool, {
       sessionId: manager.sessionId, locationId: target.locationA
     })).resolves.toMatchObject({ locationId: target.locationA, assignments: [] });
+    await expect(getCurrentPublishedScheduleProjection(pool, {
+      sessionId: partner.sessionId, locationId: target.locationA
+    })).resolves.toMatchObject({ locationId: target.locationA, assignments: [] });
+    const unassignedSession = await session(await identity("projection-unassigned"), target.tenantId);
     for (const input of [
       { sessionId: manager.sessionId, locationId: target.locationB },
       { sessionId: employee.sessionId, locationId: target.locationA },
+      { sessionId: unassignedSession, locationId: target.locationA },
       { sessionId: foreign.owner.sessionId, locationId: target.locationA },
       { sessionId: target.owner.sessionId, locationId: foreign.locationA }
     ]) {
@@ -797,6 +807,22 @@ describe("BM-009 current published schedule projection", () => {
       })).resolves.toMatchObject({ locationId: target.locationA, assignments: [] });
       await expect(getCurrentPublishedScheduleProjection(pool, {
         sessionId: supportSessionId, supportGrantId: grantId, locationId: target.locationB
+      })).resolves.toBeNull();
+      await inspector.query(
+        `UPDATE bm.support_grants SET starts_at = statement_timestamp() - interval '2 hours',
+                ends_at = statement_timestamp() - interval '1 hour'
+          WHERE tenant_id = $1 AND id = $2`, [target.tenantId, grantId]
+      );
+      await expect(getCurrentPublishedScheduleProjection(pool, {
+        sessionId: supportSessionId, supportGrantId: grantId, locationId: target.locationA
+      })).resolves.toBeNull();
+      await inspector.query(
+        `UPDATE bm.support_grants SET ends_at = statement_timestamp() + interval '1 hour',
+                status = 'revoked', revoked_at = statement_timestamp(), revoked_by_membership_id = $3
+          WHERE tenant_id = $1 AND id = $2`, [target.tenantId, grantId, target.owner.membershipId]
+      );
+      await expect(getCurrentPublishedScheduleProjection(pool, {
+        sessionId: supportSessionId, supportGrantId: grantId, locationId: target.locationA
       })).resolves.toBeNull();
     }
   });
@@ -1005,9 +1031,76 @@ describe("BM-009 current published schedule projection", () => {
 });
 
 describe("BM-009 timestamp portability", () => {
+  it.each(["tomorrow", "through-today"] as const)(
+    "keeps manager %s effective dates session-local inside both authorized reads",
+    async (boundary) => {
+      const target = await fixture(`timezone-manager-${boundary}`);
+      const manager = await actor(target, "manager", `timezone-${boundary}`, target.locationA);
+      const employee = await actor(target, "employee", `timezone-subject-${boundary}`, target.locationA);
+      const { template, draft } = await templateAndDraft(target, employee);
+      const published = await publishScheduleDraftIntent(pool, {
+        sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId,
+        expectedScheduleVersion: draft.version,
+        assignments: [materialized(employee, template.locationShiftTemplateId)],
+        idempotencyKey: randomUUID()
+      });
+      await withApplicationTransaction(pool, async (client) => {
+        // These zones are 26 hours apart: at least one differs from UTC at every hour.
+        const zone = (await client.query<{ zone: string }>(
+          `SELECT zone FROM unnest(ARRAY['Etc/GMT+12', 'Pacific/Kiritimati']) AS zones(zone)
+            WHERE (CURRENT_TIMESTAMP AT TIME ZONE zone)::date <>
+                  (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date
+            ORDER BY (CURRENT_TIMESTAMP AT TIME ZONE zone)::date LIMIT 1`
+        )).rows[0]?.zone;
+        if (zone === undefined) throw new Error("A differing session date is required");
+        await client.query("SELECT set_config('TimeZone', $1, true)", [zone]);
+        const settings = async () => (await client.query<{
+          timezone: string; today: string; tomorrow: string; utc_date: string;
+        }>(`SELECT current_setting('TimeZone') AS timezone,
+                   to_char(CURRENT_DATE, 'YYYY-MM-DD') AS today,
+                   to_char(CURRENT_DATE + 1, 'YYYY-MM-DD') AS tomorrow,
+                   to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS utc_date`
+        )).rows[0];
+        const before = await settings();
+        if (before === undefined) throw new Error("Missing session settings");
+        expect(before.today).not.toBe(before.utc_date);
+        // Exact fixture only. Today's inclusive interval detects date substitution in
+        // either direction; the independent tomorrow case checks early activation.
+        const updated = await inspector.query(
+          `UPDATE bm.employee_location_assignments SET active_from = $3::date,
+                  active_until = $4::date WHERE tenant_id = $1 AND employee_membership_id = $2`,
+          [target.tenantId, manager.membershipId,
+            boundary === "tomorrow" ? before.tomorrow : before.today,
+            boundary === "tomorrow" ? null : before.today]
+        );
+        expect(updated.rowCount).toBe(1);
+        // Date edits reconcile existing grants; delegate after setting the fixture boundary.
+        await grantSchedules(target, manager.membershipId, target.locationA, ["view"]);
+        const projection = (await client.query<{ result: CurrentPublishedScheduleProjection | null }>(
+          "SELECT bm.get_current_published_schedule_projection($1,NULL,$2) AS result",
+          [manager.sessionId, target.locationA]
+        )).rows[0]?.result;
+        expect(await settings()).toEqual(before);
+        const context = (await client.query<{ result: ScheduleAssignmentContext | null }>(
+          "SELECT bm.get_schedule_assignment_context($1,NULL,$2,$3,$4) AS result",
+          [manager.sessionId, target.locationA, draft.scheduleVersionId, published.assignmentIds[0]]
+        )).rows[0]?.result;
+        expect(await settings()).toEqual(before);
+        if (boundary === "tomorrow") {
+          expect(projection).toBeNull();
+          expect(context).toBeNull();
+        } else {
+          expect(projection?.assignments, JSON.stringify(before)).toHaveLength(1);
+          expect(context?.assignmentId).toBe(published.assignmentIds[0]);
+        }
+      });
+    }
+  );
+
   it.each([
     { precision: "whole seconds", startFraction: "", endFraction: "", revocation: "membership" },
-    { precision: "microseconds", startFraction: ".123456", endFraction: ".654321", revocation: "employee-location" }
+    { precision: "microseconds", startFraction: ".123456", endFraction: ".654321", revocation: "employee-location" },
+    { precision: "trimmed fractions", startFraction: ".12", endFraction: ".000001", revocation: "membership" }
   ])("preserves exact UTC $precision, local facts, replay and caller settings across timezones", async ({
     startFraction, endFraction, revocation
   }) => {
@@ -1086,11 +1179,14 @@ describe("BM-009 timestamp portability", () => {
         await client.query("SELECT set_config('TimeZone', $1, true)", [timezone]);
         // JSON timestamp output must also remain ISO under non-ISO DateStyle.
         await client.query("SET LOCAL DateStyle = 'SQL, DMY'");
-        const settings = async () => (await client.query<{ timezone: string; datestyle: string }>(
-          "SELECT current_setting('TimeZone') AS timezone, current_setting('DateStyle') AS datestyle"
+        const settings = async () => (await client.query<{ timezone: string; datestyle: string; today: string }>(
+          `SELECT current_setting('TimeZone') AS timezone, current_setting('DateStyle') AS datestyle,
+                  to_char(CURRENT_DATE, 'YYYY-MM-DD') AS today`
         )).rows[0];
         const callerSettings = await settings();
-        expect(callerSettings).toEqual({ timezone, datestyle: "SQL, DMY" });
+        expect(callerSettings).toEqual({
+          timezone, datestyle: "SQL, DMY", today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/u)
+        });
         const projection = (await client.query<{ result: CurrentPublishedScheduleProjection }>(
           "SELECT bm.get_current_published_schedule_projection($1,NULL,$2) AS result",
           [target.owner.sessionId, target.locationA]
@@ -1115,6 +1211,24 @@ describe("BM-009 timestamp portability", () => {
           responsibilities: context.responsibilities, overlapApproved: false
         };
         expect(reconstructed).toEqual(replacement);
+        const payload = (facts: typeof replacement) => JSON.stringify({
+          targetAssignmentId: input.targetAssignmentId,
+          expectedTargetVersion: input.expectedTargetVersion,
+          expectedScheduleVersion: input.expectedScheduleVersion,
+          replacement: facts, reason: null
+        });
+        const fingerprints = await inspector.query<{ original: string; reconstructed: string; stored: string }>(
+          `SELECT bm.schedule_command_hash($1::jsonb) AS original,
+                  bm.schedule_command_hash($2::jsonb) AS reconstructed, request_hash AS stored
+             FROM bm.idempotency_records
+            WHERE tenant_id = $3 AND actor_id = $4 AND operation = 'schedule.override.apply'
+              AND idempotency_key = $5`,
+          [payload(replacement), payload(reconstructed), target.tenantId, target.owner.userId, input.idempotencyKey]
+        );
+        expect(fingerprints.rows).toEqual([{
+          original: expect.any(String), reconstructed: fingerprints.rows[0]?.original,
+          stored: fingerprints.rows[0]?.original
+        }]);
         const replay = await client.query<{ result: unknown }>(
           "SELECT bm.apply_schedule_override($1,NULL,$2,$3,$4,$5::jsonb,NULL,$6) AS result",
           [input.sessionId, input.targetAssignmentId, input.expectedTargetVersion,
@@ -1134,6 +1248,18 @@ describe("BM-009 timestamp portability", () => {
           [target.owner.sessionId, target.locationB, draft.scheduleVersionId, first.resultingAssignmentId]
         );
         expect(denied.rows[0]?.result).toBeNull();
+        expect(await settings()).toEqual(callerSettings);
+        const deniedProjection = await client.query<{ result: null }>(
+          "SELECT bm.get_current_published_schedule_projection($1,NULL,$2) AS result",
+          [randomUUID(), target.locationA]
+        );
+        expect(deniedProjection.rows[0]?.result).toBeNull();
+        expect(await settings()).toEqual(callerSettings);
+        const missingContext = await client.query<{ result: null }>(
+          "SELECT bm.get_schedule_assignment_context($1,NULL,$2,$3,$4) AS result",
+          [target.owner.sessionId, target.locationA, draft.scheduleVersionId, randomUUID()]
+        );
+        expect(missingContext.rows[0]?.result).toBeNull();
         expect(await settings()).toEqual(callerSettings);
       });
     }
@@ -1305,13 +1431,14 @@ describe("BM-009 override replay hardening", () => {
   it("keeps the new read and replaced functions on the hardened capability boundary", async () => {
     const rows = await inspector.query<{
       proname: string; owner: string; secure: boolean; fixed_path: boolean;
-      app_execute: boolean; worker_execute: boolean; public_execute: boolean; canonical_utc: boolean;
+      app_execute: boolean; worker_execute: boolean; public_execute: boolean; has_timezone: boolean;
     }>(
       `SELECT procedure.proname,
               pg_get_userbyid(procedure.proowner) AS owner,
               procedure.prosecdef AS secure,
               procedure.proconfig @> ARRAY['search_path=pg_catalog']::text[] AS fixed_path,
-              procedure.proconfig @> ARRAY['TimeZone=UTC']::text[] AS canonical_utc,
+              EXISTS (SELECT 1 FROM unnest(procedure.proconfig) AS config(setting)
+                       WHERE lower(split_part(setting, '=', 1)) = 'timezone') AS has_timezone,
               has_function_privilege('bm_app', procedure.oid, 'EXECUTE') AS app_execute,
               has_function_privilege('bm_worker', procedure.oid, 'EXECUTE') AS worker_execute,
               has_function_privilege('public', procedure.oid, 'EXECUTE') AS public_execute
@@ -1331,7 +1458,14 @@ describe("BM-009 override replay hardening", () => {
         owner: "bm_queue_executor", secure: true, fixed_path: true,
         app_execute: true, worker_execute: false, public_execute: false
       });
-      expect(row.canonical_utc).toBe(row.proname !== "apply_schedule_override");
+      expect(row.has_timezone).toBe(false);
     }
+    // Include nested helpers: no Foundation function may alter CURRENT_DATE via a GUC.
+    expect((await inspector.query(
+      `SELECT proname FROM pg_proc JOIN pg_namespace ON pg_namespace.oid = pronamespace
+        WHERE nspname = 'bm' AND EXISTS (
+          SELECT 1 FROM unnest(proconfig) AS config(setting)
+           WHERE lower(split_part(setting, '=', 1)) = 'timezone')`
+    )).rows).toEqual([]);
   });
 });

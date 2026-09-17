@@ -11,6 +11,7 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   requestSupportGrant,
+  resolvePolicyContext,
   revokePermission,
   revokeSupportGrant
 } from "@bm/database";
@@ -128,7 +129,8 @@ describe("BM-011 Support Grant Management", () => {
       notes: "Owner review requested."
     });
 
-    const approved = await approveOrExtendSupportGrant(pool, {
+    const approvalKey = randomUUID();
+    const approvalInput = {
       sessionId: target.ownerSessionId,
       grantId: requested.id,
       expectedVersion: 1,
@@ -138,8 +140,10 @@ describe("BM-011 Support Grant Management", () => {
       fields: ["*"],
       mode: "READ_ONLY",
       recordTypes: ["locations"],
-      idempotencyKey: randomUUID()
-    });
+      idempotencyKey: approvalKey
+    } as const;
+    const approved = await approveOrExtendSupportGrant(pool, approvalInput);
+    expect(await approveOrExtendSupportGrant(pool, approvalInput)).toEqual(approved);
     expect(approved).toMatchObject({
       id: requested.id,
       version: 2,
@@ -157,7 +161,8 @@ describe("BM-011 Support Grant Management", () => {
 
     const extensionStart = new Date(Date.parse(endsAt) + 1000).toISOString();
     const extensionEnd = new Date(Date.parse(endsAt) + 600_000).toISOString();
-    const extension = await approveOrExtendSupportGrant(pool, {
+    const extensionKey = randomUUID();
+    const extensionInput = {
       sessionId: target.ownerSessionId,
       grantId: requested.id,
       expectedVersion: 2,
@@ -167,8 +172,10 @@ describe("BM-011 Support Grant Management", () => {
       fields: ["*"],
       mode: "READ_ONLY",
       recordTypes: ["locations"],
-      idempotencyKey: randomUUID()
-    });
+      idempotencyKey: extensionKey
+    } as const;
+    const extension = await approveOrExtendSupportGrant(pool, extensionInput);
+    expect(await approveOrExtendSupportGrant(pool, extensionInput)).toEqual(extension);
     expect(extension).toMatchObject({ version: 1, state: "approved", approved_by: target.ownerUserId });
     expect(extension.id).not.toBe(requested.id);
     expect((await inspector.query(
@@ -179,6 +186,50 @@ describe("BM-011 Support Grant Management", () => {
       "SELECT version,status FROM bm.support_grants WHERE id=$1",
       [requested.id]
     )).rows[0]).toEqual({ version: 2, status: "approved" });
+
+    const ownerRevokeKey = randomUUID();
+    const ownerRevokeInput = {
+      sessionId: target.ownerSessionId,
+      grantId: requested.id,
+      expectedVersion: 2,
+      notes: "Owner ended the active predecessor early.",
+      idempotencyKey: ownerRevokeKey
+    } as const;
+    const ownerReceipt = await revokeSupportGrant(pool, ownerRevokeInput);
+    expect(await revokeSupportGrant(pool, ownerRevokeInput)).toEqual(ownerReceipt);
+    await expect(resolvePolicyContext(pool, target.administratorUserId, {
+      selectedTenantId: target.tenantId,
+      supportGrantId: requested.id
+    })).rejects.toThrow("Support grant is not active");
+
+    const audit = await inspector.query<{ action: string; actor_id: string; record_id: string }>(
+      `SELECT action,actor_id,record_id FROM bm.audit_events
+        WHERE record_type='support_grant' AND record_id=ANY($1::uuid[])
+        ORDER BY recorded_at,id`,
+      [[requested.id, extension.id]]
+    );
+    expect(audit.rows).toHaveLength(4);
+    expect(audit.rows).toEqual(expect.arrayContaining([
+      { action: "support_grant.requested", actor_id: target.administratorUserId, record_id: requested.id },
+      { action: "support_grant.approved", actor_id: target.ownerUserId, record_id: requested.id },
+      { action: "support_grant.extended", actor_id: target.ownerUserId, record_id: extension.id },
+      { action: "support_grant.revoked", actor_id: target.ownerUserId, record_id: requested.id }
+    ]));
+    const evidenceCounts = await inspector.query<{
+      history_count: number;
+      audit_count: number;
+      outbox_count: number;
+    }>(
+      `SELECT
+         (SELECT count(*)::int FROM bm.support_grant_history
+           WHERE support_grant_id=ANY($1::uuid[])) AS history_count,
+         (SELECT count(*)::int FROM bm.audit_events
+           WHERE record_type='support_grant' AND record_id=ANY($1::uuid[])) AS audit_count,
+         (SELECT count(*)::int FROM bm.outbox_events
+           WHERE aggregate_type='support_grant' AND aggregate_id=ANY($1::uuid[])) AS outbox_count`,
+      [[requested.id, extension.id]]
+    );
+    expect(evidenceCounts.rows[0]).toEqual({ history_count: 4, audit_count: 4, outbox_count: 4 });
 
     await inspector.query(
       `UPDATE bm.support_grants SET ends_at=statement_timestamp()-interval '1 second'
@@ -274,6 +325,19 @@ describe("BM-011 Support Grant Management", () => {
       revoked_by_user_id: target.administratorUserId,
       revoked_by_membership_id: null,
       revoked_actor_kind: "support"
+    });
+    const selfRelinquishAudit = await inspector.query<{
+      actor_id: string;
+      actor_representation: string;
+    }>(
+      `SELECT actor_id,details->>'actor_representation' AS actor_representation
+         FROM bm.audit_events
+        WHERE record_type='support_grant' AND record_id=$1 AND action='support_grant.revoked'`,
+      [requested.id]
+    );
+    expect(selfRelinquishAudit.rows[0]).toEqual({
+      actor_id: target.administratorUserId,
+      actor_representation: "platform_administrator"
     });
   });
 

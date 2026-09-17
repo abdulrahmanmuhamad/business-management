@@ -27,6 +27,8 @@ LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog
+-- Canonical RFC3339 UTC JSON, retaining PostgreSQL microseconds; restored on return.
+SET TimeZone = 'UTC'
 AS $$
 DECLARE
   context record;
@@ -141,6 +143,8 @@ LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog
+-- Retained replay facts use the same canonical instants as the projection.
+SET TimeZone = 'UTC'
 AS $$
 DECLARE
   context record;

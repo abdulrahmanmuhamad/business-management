@@ -62,7 +62,7 @@ const scheduleFoundationMigrations = ["027_schedule_foundation.sql"];
 const bm009BridgeMigrations = ["028_bm009_schedule_contract_bridge.sql"];
 const bm009BridgeChecksum = "bebb43e86e4461e1c48591cfd2d87d84ad4372d60022d89ca8b9e6e61e75c73b";
 const bm009ReadReplayMigrations = ["029_bm009_schedule_read_replay_hardening.sql"];
-const bm009ReadReplayChecksum = "8d37757ed295bef2d539048e8f3295aac319aa0d932861fedda143aa71086f39";
+const bm009ReadReplayChecksum = "af078938873c854f516f8efd2b23df92d2fdbf2db9be2f2616230eaf1a75106d";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

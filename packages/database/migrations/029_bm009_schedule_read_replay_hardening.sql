@@ -27,8 +27,6 @@ LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog
--- Canonical RFC3339 UTC JSON, retaining PostgreSQL microseconds; restored on return.
-SET TimeZone = 'UTC'
 AS $$
 DECLARE
   context record;
@@ -105,8 +103,14 @@ BEGIN
         'localDate', assignment.local_assignment_date,
         'localStartAt', assignment.local_start_at,
         'localEndAt', assignment.local_end_at,
-        'resolvedStartAt', assignment.resolved_start_at,
-        'resolvedEndAt', assignment.resolved_end_at,
+        -- Format only instants. Authorization must retain the caller's CURRENT_DATE.
+        -- US always supplies six digits; trim fractional zeros, then an empty point.
+        'resolvedStartAt', pg_catalog.rtrim(pg_catalog.rtrim(pg_catalog.to_char(
+          assignment.resolved_start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'
+        ), '0'), '.') || '+00:00',
+        'resolvedEndAt', pg_catalog.rtrim(pg_catalog.rtrim(pg_catalog.to_char(
+          assignment.resolved_end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'
+        ), '0'), '.') || '+00:00',
         'graceBeforeSeconds', assignment.grace_before_seconds,
         'graceAfterSeconds', assignment.grace_after_seconds,
         'responsibilities', COALESCE((
@@ -143,8 +147,6 @@ LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog
--- Retained replay facts use the same canonical instants as the projection.
-SET TimeZone = 'UTC'
 AS $$
 DECLARE
   context record;
@@ -191,8 +193,13 @@ BEGIN
     'localDate', assignment_row.local_assignment_date,
     'localStartAt', assignment_row.local_start_at,
     'localEndAt', assignment_row.local_end_at,
-    'resolvedStartAt', assignment_row.resolved_start_at,
-    'resolvedEndAt', assignment_row.resolved_end_at,
+    -- Match first-command canonical spelling without changing authorization's date.
+    'resolvedStartAt', pg_catalog.rtrim(pg_catalog.rtrim(pg_catalog.to_char(
+      assignment_row.resolved_start_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'
+    ), '0'), '.') || '+00:00',
+    'resolvedEndAt', pg_catalog.rtrim(pg_catalog.rtrim(pg_catalog.to_char(
+      assignment_row.resolved_end_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'
+    ), '0'), '.') || '+00:00',
     'timezone', assignment_row.timezone_snapshot,
     'startUtcOffsetSeconds', assignment_row.start_utc_offset_seconds,
     'endUtcOffsetSeconds', assignment_row.end_utc_offset_seconds,

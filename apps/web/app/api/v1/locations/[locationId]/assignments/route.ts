@@ -3,7 +3,6 @@ import {
   parseAssignmentLimit,
   scheduleDatabaseError,
   scheduleError,
-  scheduleLocationLabel,
   schedulingSession
 } from "../../../../../../lib/scheduling-api";
 import {
@@ -42,11 +41,23 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
     if (cursorValue !== null && cursor === null) {
       return scheduleError("INVALID_REQUEST", 400, "Assignment query is invalid.");
     }
-    const items = await listLocationScheduleAssignments(policyPool(), {
-      ...schedulingSession(current), locationId,
-      locationLabel: scheduleLocationLabel(current.policy, locationId)
+    const projection = await listLocationScheduleAssignments(policyPool(), {
+      ...schedulingSession(current), locationId
     });
-    const page = paginateAssignmentProjection({ items, limit, cursor, secret, scope });
+    const page = paginateAssignmentProjection({
+      items: projection.assignments,
+      snapshotIdentity: {
+        locationId: projection.locationId,
+        locationLabel: projection.locationLabel,
+        timezone: projection.timezone,
+        currentScheduleVersionId: projection.currentScheduleVersionId,
+        currentScheduleVersion: projection.currentScheduleVersion,
+        scheduleStatus: projection.scheduleStatus,
+        fromDate: projection.fromDate,
+        throughDate: projection.throughDate
+      },
+      limit, cursor, secret, scope
+    });
     return Response.json({
       items: page.items,
       next_cursor: page.nextCursor

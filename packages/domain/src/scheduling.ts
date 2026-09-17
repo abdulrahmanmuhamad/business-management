@@ -54,6 +54,13 @@ interface LocalDateTimeParts extends DateParts {
   readonly millisecond: number;
 }
 
+interface ParsedRfc3339Instant {
+  readonly canonicalUtc: string;
+  readonly epochMicroseconds: bigint;
+  readonly epochMilliseconds: number;
+  readonly fractionalDigits: string;
+}
+
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function dateFormatter(timezone: string): Intl.DateTimeFormat {
@@ -170,8 +177,9 @@ function resolveLocalDateTime(parts: LocalDateTimeParts, timezone: string): {
   return candidate;
 }
 
-function localDateTimeString(parts: LocalDateTimeParts): string {
+function localDateTimeString(parts: LocalDateTimeParts, fractionalDigits?: string): string {
   const base = `${parts.year.toString().padStart(4, "0")}-${parts.month.toString().padStart(2, "0")}-${parts.day.toString().padStart(2, "0")}T${parts.hour.toString().padStart(2, "0")}:${parts.minute.toString().padStart(2, "0")}:${parts.second.toString().padStart(2, "0")}`;
+  if (fractionalDigits !== undefined) return fractionalDigits.length === 0 ? base : `${base}.${fractionalDigits}`;
   return parts.millisecond === 0 ? base : `${base}.${parts.millisecond.toString().padStart(3, "0")}`;
 }
 
@@ -241,13 +249,91 @@ export function materializeScheduleDraft(input: ScheduleMaterializationInput): r
   );
 }
 
-function parseInstant(value: string): number {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)) {
+function leapYear(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return leapYear(year) ? 29 : 28;
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+// Howard Hinnant's civil-calendar algorithms keep offset conversion exact without
+// routing Foundation command identity through millisecond-only JavaScript Dates.
+function daysFromCivil(year: number, month: number, day: number): number {
+  const adjustedYear = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(adjustedYear / 400);
+  const yearOfEra = adjustedYear - era * 400;
+  const shiftedMonth = month + (month > 2 ? -3 : 9);
+  const dayOfYear = Math.floor((153 * shiftedMonth + 2) / 5) + day - 1;
+  const dayOfEra = yearOfEra * 365 + Math.floor(yearOfEra / 4) -
+    Math.floor(yearOfEra / 100) + dayOfYear;
+  return era * 146_097 + dayOfEra - 719_468;
+}
+
+function civilFromDays(epochDay: number): DateParts {
+  const shifted = epochDay + 719_468;
+  const era = Math.floor(shifted / 146_097);
+  const dayOfEra = shifted - era * 146_097;
+  const yearOfEra = Math.floor((dayOfEra - Math.floor(dayOfEra / 1460) +
+    Math.floor(dayOfEra / 36_524) - Math.floor(dayOfEra / 146_096)) / 365);
+  let year = yearOfEra + era * 400;
+  const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) -
+    Math.floor(yearOfEra / 100));
+  const monthPrime = Math.floor((5 * dayOfYear + 2) / 153);
+  const day = dayOfYear - Math.floor((153 * monthPrime + 2) / 5) + 1;
+  const month = monthPrime + (monthPrime < 10 ? 3 : -9);
+  year += month <= 2 ? 1 : 0;
+  return { year, month, day };
+}
+
+function floorDivide(value: bigint, divisor: bigint): bigint {
+  const quotient = value / divisor;
+  return value < 0n && value % divisor !== 0n ? quotient - 1n : quotient;
+}
+
+function parseInstant(value: string): ParsedRfc3339Instant {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:\.(\d+))?(Z|([+-])(\d{2}):([0-5]\d))$/u.exec(value);
+  if (match === null) {
     throw new TypeError("Schedule override instant must include an explicit UTC offset.");
   }
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) throw new TypeError("Schedule override instant is invalid.");
-  return parsed;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const hour = Number(match[4]), minute = Number(match[5]), second = Number(match[6]);
+  const offsetHour = match[8] === "Z" ? 0 : Number(match[10]);
+  const offsetMinute = match[8] === "Z" ? 0 : Number(match[11]);
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) ||
+      offsetHour > 23) throw new TypeError("Schedule override instant is invalid.");
+  const suppliedFraction = match[7] ?? "";
+  const fractionalDigits = suppliedFraction.replace(/0+$/u, "");
+  if (fractionalDigits.length > 6) {
+    throw new TypeError("Schedule override instant exceeds Foundation microsecond precision.");
+  }
+  const offsetSign = match[9] === "-" ? -1 : 1;
+  const offsetSeconds = offsetSign * (offsetHour * 3600 + offsetMinute * 60);
+  const utcSeconds = daysFromCivil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second -
+    offsetSeconds;
+  const utcDay = Math.floor(utcSeconds / 86_400);
+  const secondOfDay = utcSeconds - utcDay * 86_400;
+  const utcDate = civilFromDays(utcDay);
+  if (utcDate.year < 1 || utcDate.year > 9999) {
+    throw new TypeError("Schedule override instant is outside the supported calendar.");
+  }
+  const utcHour = Math.floor(secondOfDay / 3600);
+  const utcMinute = Math.floor((secondOfDay % 3600) / 60);
+  const utcSecond = secondOfDay % 60;
+  const base = `${utcDate.year.toString().padStart(4, "0")}-${utcDate.month.toString().padStart(2, "0")}-${utcDate.day.toString().padStart(2, "0")}T${utcHour.toString().padStart(2, "0")}:${utcMinute.toString().padStart(2, "0")}:${utcSecond.toString().padStart(2, "0")}`;
+  const microseconds = BigInt((fractionalDigits.length === 0 ? "0" : fractionalDigits).padEnd(6, "0"));
+  const epochMicroseconds = BigInt(utcSeconds) * 1_000_000n + microseconds;
+  return {
+    canonicalUtc: `${base}${fractionalDigits.length === 0 ? "" : `.${fractionalDigits}`}+00:00`,
+    epochMicroseconds,
+    epochMilliseconds: Number(floorDivide(epochMicroseconds, 1000n)),
+    fractionalDigits
+  };
+}
+
+export function canonicalizeRfc3339Utc(value: string): string {
+  return parseInstant(value).canonicalUtc;
 }
 
 export function materializeOverrideInterval(input: {
@@ -257,26 +343,30 @@ export function materializeOverrideInterval(input: {
   readonly endsAt: string;
 }): MaterializedOverrideInterval {
   const target = parseDate(input.localDate);
-  const startMilliseconds = parseInstant(input.startsAt), endMilliseconds = parseInstant(input.endsAt);
-  if (endMilliseconds <= startMilliseconds) throw new TypeError("Schedule override end must follow its start.");
-  const start = localParts(startMilliseconds, input.timezone);
-  const end = localParts(endMilliseconds, input.timezone);
-  const startDate = parseDate(localDateTimeString(start).slice(0, 10));
-  const endDate = parseDate(localDateTimeString(end).slice(0, 10));
+  const startInstant = parseInstant(input.startsAt), endInstant = parseInstant(input.endsAt);
+  if (endInstant.epochMicroseconds <= startInstant.epochMicroseconds) {
+    throw new TypeError("Schedule override end must follow its start.");
+  }
+  const start = localParts(startInstant.epochMilliseconds, input.timezone);
+  const end = localParts(endInstant.epochMilliseconds, input.timezone);
+  const startLocal = localDateTimeString(start, startInstant.fractionalDigits);
+  const endLocal = localDateTimeString(end, endInstant.fractionalDigits);
+  const startDate = parseDate(startLocal.slice(0, 10));
+  const endDate = parseDate(endLocal.slice(0, 10));
   if (startDate.epochDay !== target.epochDay || endDate.epochDay < target.epochDay ||
       endDate.epochDay > target.epochDay + 1) {
     throw new TypeError("Schedule override must remain on its target local date or end the following day.");
   }
-  const startOffset = (utcMilliseconds(start) - startMilliseconds) / 1000;
-  const endOffset = (utcMilliseconds(end) - endMilliseconds) / 1000;
+  const startOffset = (utcMilliseconds(start) - startInstant.epochMilliseconds) / 1000;
+  const endOffset = (utcMilliseconds(end) - endInstant.epochMilliseconds) / 1000;
   if (!Number.isInteger(startOffset) || !Number.isInteger(endOffset)) {
     throw new TypeError("Schedule override timezone offset is invalid.");
   }
   return {
-    localStartAt: localDateTimeString(start),
-    localEndAt: localDateTimeString(end),
-    resolvedStartAt: instantString(startMilliseconds),
-    resolvedEndAt: instantString(endMilliseconds),
+    localStartAt: startLocal,
+    localEndAt: endLocal,
+    resolvedStartAt: startInstant.canonicalUtc,
+    resolvedEndAt: endInstant.canonicalUtc,
     startUtcOffsetSeconds: startOffset,
     endUtcOffsetSeconds: endOffset
   };

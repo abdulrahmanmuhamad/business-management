@@ -71,8 +71,11 @@ export function canonicalAssignmentProjection<T extends { readonly id: string }>
   return [...items].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 }
 
-export function assignmentSnapshotFingerprint(items: readonly unknown[]): string {
-  return createHash("sha256").update(canonicalJson(items), "utf8").digest("base64url");
+export function assignmentSnapshotFingerprint(items: readonly unknown[], snapshotIdentity: unknown = null): string {
+  return createHash("sha256").update(canonicalJson({
+    projection: snapshotIdentity,
+    items
+  }), "utf8").digest("base64url");
 }
 
 export function encodeAssignmentCursor(
@@ -131,13 +134,14 @@ export function parseAssignmentCursor(
 
 export function paginateAssignmentProjection<T extends { readonly id: string }>(input: {
   readonly items: readonly T[];
+  readonly snapshotIdentity?: unknown;
   readonly limit: number;
   readonly cursor: AssignmentCursorState | null;
   readonly secret: string;
   readonly scope: AssignmentCursorScope;
 }): { readonly items: readonly T[]; readonly nextCursor: string | null } {
   const items = canonicalAssignmentProjection(input.items);
-  const fingerprint = assignmentSnapshotFingerprint(items);
+  const fingerprint = assignmentSnapshotFingerprint(items, input.snapshotIdentity);
   if (input.cursor !== null && input.cursor.snapshotFingerprint !== fingerprint) {
     throw new AssignmentSnapshotConflictError();
   }

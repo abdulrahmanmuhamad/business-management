@@ -1,11 +1,13 @@
 import {
   applyScheduleOverride,
+  getCurrentPublishedScheduleProjection,
   getScheduleAssignmentContext,
   getScheduleDraftIntent,
   listDatedShiftAssignments,
   publishScheduleDraftIntent,
   resolveSchedulingEmployeeLocations,
   type DatabasePool,
+  type CurrentPublishedScheduleProjectionAssignment,
   type DatedShiftAssignment,
   type PublishedDraftAssignmentInput,
   type ScheduleAssignmentContext,
@@ -56,6 +58,18 @@ export interface PublicSchedule {
   readonly state: "draft" | "published" | "superseded";
   readonly from_date: string;
   readonly through_date: string;
+  readonly assignments: readonly PublicScheduleAssignment[];
+}
+
+export interface PublicCurrentScheduleProjection {
+  readonly locationId: string;
+  readonly locationLabel: string;
+  readonly timezone: string;
+  readonly currentScheduleVersionId: string | null;
+  readonly currentScheduleVersion: number | null;
+  readonly scheduleStatus: "published" | null;
+  readonly fromDate: string | null;
+  readonly throughDate: string | null;
   readonly assignments: readonly PublicScheduleAssignment[];
 }
 
@@ -158,40 +172,83 @@ export async function applyPersistedScheduleOverride(
   });
   if (context === null || context.locationId !== input.locationId ||
       context.scheduleVersionId !== input.scheduleVersionId) throw new SchedulingNotFoundError();
-  const resolution = await resolveSchedulingEmployeeLocations(pool, {
-    ...session,
-    locationId: input.locationId,
-    subjects: [{ subjectMembershipId: input.subjectMembershipId, localDate: context.localDate }]
-  });
-  const employeeLocationId = resolution?.[0]?.employeeLocationId;
-  if (resolution?.length !== 1 || employeeLocationId === undefined ||
-      resolution[0]?.subjectMembershipId !== input.subjectMembershipId ||
-      resolution[0]?.localDate !== context.localDate) throw new SchedulingNotFoundError();
-  const interval = materializeOverrideInterval({
-    localDate: context.localDate,
-    timezone: context.timezone,
-    startsAt: input.startsAt,
-    endsAt: input.endsAt
-  });
-  const result = await applyScheduleOverride(pool, {
-    ...session,
-    targetAssignmentId: input.assignmentId,
-    expectedTargetVersion: context.state === "superseded" && context.version > 1
-      ? context.version - 1 : context.version,
-    expectedScheduleVersion: input.expectedScheduleVersion,
-    replacement: {
+  let expectedTargetVersion: number;
+  let replacement: Parameters<typeof applyScheduleOverride>[1]["replacement"];
+  if (context.state === "published" && context.supersededByAssignmentId === null) {
+    const resolution = await resolveSchedulingEmployeeLocations(pool, {
+      ...session,
+      locationId: input.locationId,
+      subjects: [{ subjectMembershipId: input.subjectMembershipId, localDate: context.localDate }]
+    });
+    const employeeLocationId = resolution?.[0]?.employeeLocationId;
+    if (resolution?.length !== 1 || employeeLocationId === undefined ||
+        resolution[0]?.subjectMembershipId !== input.subjectMembershipId ||
+        resolution[0]?.localDate !== context.localDate) throw new SchedulingNotFoundError();
+    const interval = materializeOverrideInterval({
+      localDate: context.localDate,
+      timezone: context.timezone,
+      startsAt: input.startsAt,
+      endsAt: input.endsAt
+    });
+    expectedTargetVersion = context.version;
+    replacement = {
       employeeLocationId,
       ...interval,
       responsibilities: context.responsibilities,
       overlapApproved: false
-    },
+    };
+  } else if (context.state === "superseded" && context.supersededByAssignmentId !== null &&
+      context.version > 1) {
+    const resulting = await getScheduleAssignmentContext(pool, {
+      ...session,
+      locationId: input.locationId,
+      scheduleVersionId: input.scheduleVersionId,
+      assignmentId: context.supersededByAssignmentId
+    });
+    if (resulting === null || resulting.locationId !== input.locationId ||
+        resulting.scheduleVersionId !== input.scheduleVersionId) throw new SchedulingNotFoundError();
+    const requestedInterval = materializeOverrideInterval({
+      localDate: context.localDate,
+      timezone: context.timezone,
+      startsAt: input.startsAt,
+      endsAt: input.endsAt
+    });
+    if (resulting.subjectMembershipId !== input.subjectMembershipId ||
+        resulting.resolvedStartAt !== requestedInterval.resolvedStartAt ||
+        resulting.resolvedEndAt !== requestedInterval.resolvedEndAt) {
+      throw new SchedulingStateConflictError();
+    }
+    expectedTargetVersion = context.version - 1;
+    replacement = {
+      employeeLocationId: resulting.employeeLocationId,
+      localStartAt: resulting.localStartAt,
+      localEndAt: resulting.localEndAt,
+      resolvedStartAt: resulting.resolvedStartAt,
+      resolvedEndAt: resulting.resolvedEndAt,
+      startUtcOffsetSeconds: resulting.startUtcOffsetSeconds,
+      endUtcOffsetSeconds: resulting.endUtcOffsetSeconds,
+      responsibilities: resulting.responsibilities,
+      overlapApproved: false
+    };
+  } else {
+    throw new SchedulingStateConflictError();
+  }
+  const result = await applyScheduleOverride(pool, {
+    ...session,
+    targetAssignmentId: input.assignmentId,
+    expectedTargetVersion,
+    expectedScheduleVersion: input.expectedScheduleVersion,
+    replacement,
     ...(input.notes === undefined ? {} : { reason: input.notes }),
     idempotencyKey: input.idempotencyKey
   });
   return { context, result };
 }
 
-function publicAssignment(context: ScheduleAssignmentContext, locationLabel: string): PublicScheduleAssignment {
+function publicAssignment(
+  context: ScheduleAssignmentContext | CurrentPublishedScheduleProjectionAssignment,
+  locationLabel: string
+): PublicScheduleAssignment {
   if (context.graceBeforeSeconds % 60 !== 0 || context.graceAfterSeconds % 60 !== 0) {
     throw new TypeError("Assignment grace cannot be represented by the public minute contract.");
   }
@@ -245,22 +302,13 @@ export async function listLocationScheduleAssignmentsForRange(
   }
 ): Promise<readonly PublicScheduleAssignment[]> {
   const session = sessionInput(input);
-  const rows: DatedShiftAssignment[] = [];
-  let chunkStart = isoDateMilliseconds(input.fromDate);
-  const finalDate = isoDateMilliseconds(input.throughDate);
-  if (finalDate < chunkStart) throw new TypeError("Assignment date range is reversed.");
-  while (chunkStart <= finalDate) {
-    const chunkEnd = Math.min(chunkStart + 366 * 86_400_000, finalDate);
-    const chunk = await listDatedShiftAssignments(pool, {
-      ...session,
-      locationId: input.locationId,
-      fromDate: millisecondsIsoDate(chunkStart),
-      throughDate: millisecondsIsoDate(chunkEnd)
-    });
-    if (chunk === null) throw new SchedulingNotFoundError();
-    rows.push(...chunk);
-    chunkStart = chunkEnd + 86_400_000;
-  }
+  const rows: readonly DatedShiftAssignment[] | null = await listDatedShiftAssignments(pool, {
+    ...session,
+    locationId: input.locationId,
+    fromDate: input.fromDate,
+    throughDate: input.throughDate
+  });
+  if (rows === null) throw new SchedulingNotFoundError();
   const contexts = await Promise.all(rows.map((row) => getScheduleAssignmentContext(pool, {
     ...session,
     locationId: input.locationId,
@@ -273,86 +321,42 @@ export async function listLocationScheduleAssignmentsForRange(
   );
 }
 
-const FIRST_SUPPORTED_SCHEDULE_YEAR = 1;
-const LAST_SUPPORTED_SCHEDULE_YEAR = 9999;
-const SCHEDULE_SEARCH_BATCH_SIZE = 16;
-
-function scheduleSearchYears(referenceYear: number): readonly number[] {
-  const years: number[] = [];
-  for (let distance = 0; years.length < LAST_SUPPORTED_SCHEDULE_YEAR; distance += 1) {
-    const earlier = referenceYear - distance;
-    const later = referenceYear + distance;
-    if (earlier >= FIRST_SUPPORTED_SCHEDULE_YEAR) years.push(earlier);
-    if (distance > 0 && later <= LAST_SUPPORTED_SCHEDULE_YEAR) years.push(later);
-  }
-  return years;
-}
-
-async function locateCurrentPublishedScheduleId(
-  pool: DatabasePool,
-  input: ScheduleSessionContext & { readonly locationId: string }
-): Promise<string | null> {
-  const session = sessionInput(input);
-  const referenceYear = Math.min(LAST_SUPPORTED_SCHEDULE_YEAR,
-    Math.max(FIRST_SUPPORTED_SCHEDULE_YEAR, new Date().getUTCFullYear()));
-  const years = scheduleSearchYears(referenceYear);
-  for (let offset = 0; offset < years.length; offset += SCHEDULE_SEARCH_BATCH_SIZE) {
-    const batch = years.slice(offset, offset + SCHEDULE_SEARCH_BATCH_SIZE);
-    const results = await Promise.all(batch.map((year) => listDatedShiftAssignments(pool, {
-      ...session,
-      locationId: input.locationId,
-      fromDate: `${year.toString().padStart(4, "0")}-01-01`,
-      throughDate: `${year.toString().padStart(4, "0")}-12-31`
-    })));
-    if (results.some((result) => result === null)) throw new SchedulingNotFoundError();
-    const row = results.flatMap((result) => result ?? []).at(0);
-    if (row !== undefined) return row.scheduleVersionId;
-  }
-  return null;
-}
-
 export async function listLocationScheduleAssignments(
   pool: DatabasePool,
   input: ScheduleSessionContext & {
     readonly locationId: string;
-    readonly locationLabel: string;
   }
-): Promise<readonly PublicScheduleAssignment[]> {
+): Promise<PublicCurrentScheduleProjection> {
   const session = sessionInput(input);
-  const scheduleVersionId = await locateCurrentPublishedScheduleId(pool, input);
-  if (scheduleVersionId === null) return [];
-  const before = await getScheduleDraftIntent(pool, { ...session, scheduleVersionId });
-  if (before === null || before.locationId !== input.locationId) throw new SchedulingNotFoundError();
-  if (before.state !== "published") throw new SchedulingStateConflictError();
-  const assignments = await listLocationScheduleAssignmentsForRange(pool, {
+  const projection = await getCurrentPublishedScheduleProjection(pool, {
     ...session,
-    locationId: input.locationId,
-    locationLabel: input.locationLabel,
-    fromDate: before.fromDate,
-    throughDate: before.throughDate
+    locationId: input.locationId
   });
-  if (assignments.some((assignment) => assignment.schedule_version_id !== scheduleVersionId)) {
+  if (projection === null || projection.locationId !== input.locationId) throw new SchedulingNotFoundError();
+  const empty = projection.currentScheduleVersionId === null && projection.currentScheduleVersion === null &&
+    projection.scheduleStatus === null && projection.fromDate === null && projection.throughDate === null &&
+    projection.assignments.length === 0;
+  const populated = projection.currentScheduleVersionId !== null && projection.currentScheduleVersion !== null &&
+    projection.scheduleStatus === "published" && projection.fromDate !== null && projection.throughDate !== null &&
+    projection.assignments.every((assignment) => assignment.locationId === projection.locationId &&
+      assignment.locationLabel === projection.locationLabel && assignment.timezone === projection.timezone &&
+      assignment.scheduleVersionId === projection.currentScheduleVersionId && assignment.state === "published");
+  if (!empty && !populated) {
     throw new SchedulingStateConflictError();
   }
-  const after = await getScheduleDraftIntent(pool, { ...session, scheduleVersionId });
-  if (after === null || after.locationId !== input.locationId) throw new SchedulingNotFoundError();
-  if (after.state !== "published" || after.version !== before.version) throw new SchedulingStateConflictError();
-  return assignments;
-}
-
-function isoDateMilliseconds(value: string): number {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value);
-  if (match === null) throw new TypeError("Assignment date is invalid.");
-  const date = new Date(0);
-  date.setUTCFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
-  date.setUTCHours(0, 0, 0, 0);
-  if (millisecondsIsoDate(date.getTime()) !== value) throw new TypeError("Assignment date is invalid.");
-  return date.getTime();
-}
-
-function millisecondsIsoDate(value: number): string {
-  const date = new Date(value);
-  return `${date.getUTCFullYear().toString().padStart(4, "0")}-${(date.getUTCMonth() + 1).toString().padStart(2, "0")}-${date.getUTCDate().toString().padStart(2, "0")}`;
+  return {
+    locationId: projection.locationId,
+    locationLabel: projection.locationLabel,
+    timezone: projection.timezone,
+    currentScheduleVersionId: projection.currentScheduleVersionId,
+    currentScheduleVersion: projection.currentScheduleVersion,
+    scheduleStatus: projection.scheduleStatus,
+    fromDate: projection.fromDate,
+    throughDate: projection.throughDate,
+    assignments: projection.assignments
+      .map((assignment) => publicAssignment(assignment, assignment.locationLabel))
+      .sort((left, right) => left.id.localeCompare(right.id))
+  };
 }
 
 export function draftScheduleProjection(draft: {

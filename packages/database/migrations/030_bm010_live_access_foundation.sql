@@ -279,6 +279,7 @@ CREATE FUNCTION bm.schedule_scope_authorized(
   requested_location_id uuid,
   requested_public_actions text[],
   requested_fields text[],
+  policy_instant timestamptz,
   requested_mutation boolean,
   requested_delegation boolean DEFAULT false
 )
@@ -288,7 +289,12 @@ STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
-  WITH mapped AS (
+  WITH location_context AS (
+    SELECT (policy_instant AT TIME ZONE location.timezone)::date AS effective_date
+      FROM bm.locations AS location
+     WHERE location.tenant_id = resolved_tenant_id
+       AND location.id = requested_location_id
+  ), mapped AS (
     SELECT COALESCE(array_agg(
       CASE WHEN requested.action = 'settings' THEN 'manage_settings' ELSE requested.action END
       ORDER BY CASE requested.action
@@ -354,13 +360,15 @@ AS $$
            child.membership_role = 'partner' OR
            EXISTS (
              SELECT 1 FROM bm.employee_location_assignments AS manager_assignment
+             CROSS JOIN location_context
               WHERE manager_assignment.tenant_id = child.tenant_id
                 AND manager_assignment.employee_membership_id = child.membership_id
                 AND manager_assignment.location_id = child.location_id
-                AND manager_assignment.location_role = 'manager'
                 AND manager_assignment.status = 'active'
-                AND manager_assignment.active_from <= CURRENT_DATE
-                AND (manager_assignment.active_until IS NULL OR manager_assignment.active_until >= CURRENT_DATE)
+                AND manager_assignment.active_from <= location_context.effective_date
+                AND (manager_assignment.active_until IS NULL OR
+                     manager_assignment.active_until >= location_context.effective_date)
+                AND (NOT requested_delegation OR manager_assignment.location_role = 'manager')
            )
          )
       )
@@ -448,7 +456,7 @@ BEGIN
   IF NOT bm.schedule_scope_authorized(
     context.tenant_id, context.actor_id, context.membership_id,
     context.support_grant_id, requested_location_id, normalized_actions,
-    normalized_fields, true, true
+    normalized_fields, statement_timestamp(), true, true
   ) THEN
     RAISE EXCEPTION 'temporary coverage delegation exceeds current authority'
       USING ERRCODE = '42501';
@@ -711,7 +719,26 @@ SET search_path = pg_catalog
 AS $$
 DECLARE
   authority_row record;
+  subject_user_id uuid;
+  assignment_scope_authorized boolean;
 BEGIN
+  SELECT membership.user_id INTO subject_user_id
+    FROM bm.tenant_memberships AS membership
+    JOIN bm_auth.users AS identity
+      ON identity.id = membership.user_id AND identity.status = 'active'
+   WHERE membership.tenant_id = resolved_tenant_id
+     AND membership.id = resolved_membership_id
+     AND membership.status = 'active';
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('allowed', false, 'authority', NULL,
+      'authorityId', NULL, 'employeeLocationId', NULL);
+  END IF;
+  assignment_scope_authorized := bm.schedule_scope_authorized(
+    resolved_tenant_id, subject_user_id, resolved_membership_id, NULL,
+    requested_location_id, ARRAY[requested_action]::text[], normalized_fields,
+    evaluated_at, false, false
+  );
+
   SELECT candidate.authority, candidate.authority_id,
          candidate.employee_location_assignment_id
     INTO authority_row
@@ -731,12 +758,18 @@ BEGIN
          AND schedule.location_id = assignment.location_id
          AND schedule.id = assignment.schedule_version_id
          AND schedule.status = 'published'
+        JOIN bm.locations AS location
+          ON location.tenant_id = employee_location.tenant_id
+         AND location.id = employee_location.location_id
        WHERE employee_location.tenant_id = resolved_tenant_id
          AND employee_location.employee_membership_id = resolved_membership_id
          AND employee_location.location_id = requested_location_id
          AND employee_location.status = 'active'
-         AND employee_location.active_from <= CURRENT_DATE
-         AND (employee_location.active_until IS NULL OR employee_location.active_until >= CURRENT_DATE)
+         AND employee_location.active_from <=
+             (evaluated_at AT TIME ZONE location.timezone)::date
+         AND (employee_location.active_until IS NULL OR employee_location.active_until >=
+             (evaluated_at AT TIME ZONE location.timezone)::date)
+         AND assignment_scope_authorized
          AND assignment.resolved_start_at - assignment.grace_before_seconds * interval '1 second' <= evaluated_at
          AND evaluated_at < assignment.resolved_end_at + assignment.grace_after_seconds * interval '1 second'
       UNION ALL
@@ -750,12 +783,17 @@ BEGIN
          AND coverage.location_id = employee_location.location_id
          AND coverage.employee_location_assignment_id = employee_location.id
          AND coverage.status = 'active'
+        JOIN bm.locations AS location
+          ON location.tenant_id = employee_location.tenant_id
+         AND location.id = employee_location.location_id
        WHERE employee_location.tenant_id = resolved_tenant_id
          AND employee_location.employee_membership_id = resolved_membership_id
          AND employee_location.location_id = requested_location_id
          AND employee_location.status = 'active'
-         AND employee_location.active_from <= CURRENT_DATE
-         AND (employee_location.active_until IS NULL OR employee_location.active_until >= CURRENT_DATE)
+         AND employee_location.active_from <=
+             (evaluated_at AT TIME ZONE location.timezone)::date
+         AND (employee_location.active_until IS NULL OR employee_location.active_until >=
+             (evaluated_at AT TIME ZONE location.timezone)::date)
          AND coverage.starts_at <= evaluated_at
          AND evaluated_at < coverage.ends_at
          AND requested_action = ANY(coverage.allowed_actions)
@@ -1014,6 +1052,7 @@ DECLARE
   context record;
   normalized_fields text[];
   authority_row record;
+  assignment_scope_authorized boolean;
 BEGIN
   IF requested_work_start_at IS NULL OR requested_work_end_at IS NULL OR
      requested_work_end_at <= requested_work_start_at OR
@@ -1038,6 +1077,11 @@ BEGIN
     RETURN jsonb_build_object('covered', false, 'authority', NULL,
       'authorityId', NULL, 'employeeLocationId', NULL);
   END IF;
+  assignment_scope_authorized := bm.schedule_scope_authorized(
+    context.tenant_id, context.actor_id, context.membership_id, NULL,
+    requested_location_id, ARRAY[requested_action]::text[], normalized_fields,
+    requested_work_start_at, false, false
+  );
 
   SELECT candidate.authority, candidate.authority_id,
          candidate.employee_location_assignment_id
@@ -1058,12 +1102,18 @@ BEGIN
          AND schedule.location_id = assignment.location_id
          AND schedule.id = assignment.schedule_version_id
          AND schedule.status = 'published'
+        JOIN bm.locations AS location
+          ON location.tenant_id = employee_location.tenant_id
+         AND location.id = employee_location.location_id
        WHERE employee_location.tenant_id = context.tenant_id
          AND employee_location.employee_membership_id = context.membership_id
          AND employee_location.location_id = requested_location_id
          AND employee_location.status = 'active'
-         AND employee_location.active_from <= CURRENT_DATE
-         AND (employee_location.active_until IS NULL OR employee_location.active_until >= CURRENT_DATE)
+         AND employee_location.active_from <=
+             (requested_work_start_at AT TIME ZONE location.timezone)::date
+         AND (employee_location.active_until IS NULL OR employee_location.active_until >=
+             ((requested_work_end_at - interval '1 microsecond') AT TIME ZONE location.timezone)::date)
+         AND assignment_scope_authorized
          AND assignment.resolved_start_at <= requested_work_start_at
          AND requested_work_end_at <= assignment.resolved_end_at
       UNION ALL
@@ -1077,12 +1127,17 @@ BEGIN
          AND coverage.location_id = employee_location.location_id
          AND coverage.employee_location_assignment_id = employee_location.id
          AND coverage.status = 'active'
+        JOIN bm.locations AS location
+          ON location.tenant_id = employee_location.tenant_id
+         AND location.id = employee_location.location_id
        WHERE employee_location.tenant_id = context.tenant_id
          AND employee_location.employee_membership_id = context.membership_id
          AND employee_location.location_id = requested_location_id
          AND employee_location.status = 'active'
-         AND employee_location.active_from <= CURRENT_DATE
-         AND (employee_location.active_until IS NULL OR employee_location.active_until >= CURRENT_DATE)
+         AND employee_location.active_from <=
+             (requested_work_start_at AT TIME ZONE location.timezone)::date
+         AND (employee_location.active_until IS NULL OR employee_location.active_until >=
+             ((requested_work_end_at - interval '1 microsecond') AT TIME ZONE location.timezone)::date)
          AND coverage.starts_at <= requested_work_start_at
          AND requested_work_end_at <= coverage.ends_at
          AND requested_action = ANY(coverage.allowed_actions)
@@ -1111,7 +1166,7 @@ ALTER FUNCTION bm.bump_personal_schedule_from_assignment() OWNER TO bm_queue_exe
 ALTER FUNCTION bm.bump_personal_schedule_from_responsibility() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.bump_personal_schedule_from_location() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.bump_personal_schedule_from_schedule() OWNER TO bm_queue_executor;
-ALTER FUNCTION bm.schedule_scope_authorized(uuid, uuid, uuid, uuid, uuid, text[], text[], boolean, boolean)
+ALTER FUNCTION bm.schedule_scope_authorized(uuid, uuid, uuid, uuid, uuid, text[], text[], timestamptz, boolean, boolean)
   OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.create_subject_temporary_coverage_grant(uuid, uuid, uuid, uuid, timestamptz, timestamptz, text[], text[], uuid, boolean, text, text)
   OWNER TO bm_queue_executor;
@@ -1139,7 +1194,7 @@ REVOKE EXECUTE ON FUNCTION
   bm.bump_personal_schedule_from_responsibility(),
   bm.bump_personal_schedule_from_location(),
   bm.bump_personal_schedule_from_schedule(),
-  bm.schedule_scope_authorized(uuid, uuid, uuid, uuid, uuid, text[], text[], boolean, boolean),
+  bm.schedule_scope_authorized(uuid, uuid, uuid, uuid, uuid, text[], text[], timestamptz, boolean, boolean),
   bm.create_subject_temporary_coverage_grant(uuid, uuid, uuid, uuid, timestamptz, timestamptz, text[], text[], uuid, boolean, text, text),
   bm.revoke_subject_temporary_coverage_grant(uuid, uuid, uuid, uuid, integer, text, text),
   bm.evaluate_live_subject_fact_at(uuid, uuid, uuid, text, text[], timestamptz),

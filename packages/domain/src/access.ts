@@ -92,3 +92,95 @@ export function canDelegateGrant(
     (!proposed.canDelegate || grant.canDelegate)
   );
 }
+
+export const OWN_ENTRY_CORRECTION_WINDOW_HOURS = 36;
+const OWN_ENTRY_CORRECTION_WINDOW_MILLISECONDS =
+  OWN_ENTRY_CORRECTION_WINDOW_HOURS * 60 * 60 * 1000;
+
+export interface OwnEntryPolicyFacts {
+  readonly subjectMembershipId: string;
+  readonly originalAuthorMembershipId: string;
+  readonly originalCreatedAt: string;
+  readonly source: "manual" | "extracted" | "system";
+  readonly state: "active" | "cancelled";
+}
+
+export interface OwnEntryPolicySubject {
+  readonly currentMembershipId: string;
+  readonly membershipActive: boolean;
+}
+
+export type OwnEntryReadDecision =
+  | { readonly allowed: true; readonly reason: "original_author_self" }
+  | {
+    readonly allowed: false;
+    readonly reason: "membership_inactive" | "not_subject_self" | "not_original_author";
+  };
+
+export type OwnEntryCorrectionDecision =
+  | {
+    readonly allowed: true;
+    readonly reason: "within_original_window";
+    readonly editableUntil: string;
+  }
+  | {
+    readonly allowed: false;
+    readonly reason:
+      | OwnEntryReadDecision["reason"]
+      | "not_manual"
+      | "already_cancelled"
+      | "invalid_original_created_at"
+      | "invalid_evaluation_time"
+      | "before_original_save"
+      | "original_window_expired";
+    readonly editableUntil: string | null;
+  };
+
+export function evaluateOwnEntryRead(
+  subject: OwnEntryPolicySubject,
+  entry: OwnEntryPolicyFacts
+): OwnEntryReadDecision {
+  if (!subject.membershipActive) return { allowed: false, reason: "membership_inactive" };
+  if (entry.subjectMembershipId !== subject.currentMembershipId) {
+    return { allowed: false, reason: "not_subject_self" };
+  }
+  if (entry.originalAuthorMembershipId !== subject.currentMembershipId) {
+    return { allowed: false, reason: "not_original_author" };
+  }
+  return { allowed: true, reason: "original_author_self" };
+}
+
+export function evaluateOwnEntryCorrection(input: {
+  readonly subject: OwnEntryPolicySubject;
+  readonly entry: OwnEntryPolicyFacts;
+  /** A server-derived instant. Never populate this from an untrusted request body. */
+  readonly evaluatedAt: string;
+}): OwnEntryCorrectionDecision {
+  const read = evaluateOwnEntryRead(input.subject, input.entry);
+  if (!read.allowed) return { ...read, editableUntil: null };
+  if (input.entry.source !== "manual") {
+    return { allowed: false, reason: "not_manual", editableUntil: null };
+  }
+  if (input.entry.state === "cancelled") {
+    return { allowed: false, reason: "already_cancelled", editableUntil: null };
+  }
+  const createdAt = Date.parse(input.entry.originalCreatedAt);
+  if (!Number.isFinite(createdAt)) {
+    return { allowed: false, reason: "invalid_original_created_at", editableUntil: null };
+  }
+  const evaluatedAt = Date.parse(input.evaluatedAt);
+  const editableUntilMilliseconds = createdAt + OWN_ENTRY_CORRECTION_WINDOW_MILLISECONDS;
+  if (!Number.isFinite(editableUntilMilliseconds)) {
+    return { allowed: false, reason: "invalid_original_created_at", editableUntil: null };
+  }
+  const editableUntil = new Date(editableUntilMilliseconds).toISOString();
+  if (!Number.isFinite(evaluatedAt)) {
+    return { allowed: false, reason: "invalid_evaluation_time", editableUntil };
+  }
+  if (evaluatedAt < createdAt) {
+    return { allowed: false, reason: "before_original_save", editableUntil };
+  }
+  return evaluatedAt < editableUntilMilliseconds
+    ? { allowed: true, reason: "within_original_window", editableUntil }
+    : { allowed: false, reason: "original_window_expired", editableUntil };
+}

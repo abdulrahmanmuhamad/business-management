@@ -37,6 +37,25 @@ export interface ScheduleOverrideBody {
   readonly notes?: string;
 }
 
+const COVERAGE_ACTIONS = [
+  "view", "create", "edit", "cancel", "approve", "export", "settings"
+] as const;
+
+export type CoverageAction = typeof COVERAGE_ACTIONS[number];
+
+export interface CoverageGrantBody {
+  readonly subject_membership_id: string;
+  readonly starts_at: string;
+  readonly ends_at: string;
+  readonly actions: readonly CoverageAction[];
+  readonly fields: readonly string[];
+}
+
+export interface CoverageRevokeBody {
+  readonly expected_version: number;
+  readonly notes?: string;
+}
+
 function strictObject(value: unknown, keys: readonly string[]): Record<string, unknown> | null {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
   const object = value as Record<string, unknown>;
@@ -109,6 +128,38 @@ export function parseScheduleOverrideBody(value: unknown): ScheduleOverrideBody 
       !uuid(body.subject_membership_id) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;
   return body as unknown as ScheduleOverrideBody;
+}
+
+export function parseCoverageGrantBody(value: unknown): CoverageGrantBody | null {
+  const body = strictObject(value, [
+    "subject_membership_id", "starts_at", "ends_at", "actions", "fields"
+  ]);
+  if (body === null || !uuid(body.subject_membership_id) || !isRfc3339Instant(body.starts_at) ||
+      !isRfc3339Instant(body.ends_at) || !Array.isArray(body.actions) || body.actions.length < 1 ||
+      new Set(body.actions).size !== body.actions.length ||
+      body.actions.some((action) => typeof action !== "string" ||
+        !COVERAGE_ACTIONS.includes(action as CoverageAction)) ||
+      !Array.isArray(body.fields) || new Set(body.fields).size !== body.fields.length ||
+      body.fields.some((field) => typeof field !== "string" || field.length < 1 || field.length > 100)) {
+    return null;
+  }
+  return body as unknown as CoverageGrantBody;
+}
+
+export function coverageGrantIntervalIsValid(body: CoverageGrantBody): boolean {
+  return Date.parse(body.ends_at) > Date.parse(body.starts_at);
+}
+
+export function parseCoverageRevokeBody(value: unknown): CoverageRevokeBody | null {
+  const body = strictObject(value, ["expected_version", "notes"]);
+  if (body === null || !positiveVersion(body.expected_version) ||
+      (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;
+  return body as unknown as CoverageRevokeBody;
+}
+
+export function coverageRevocationReason(body: CoverageRevokeBody): string | null {
+  if (body.notes === undefined) return "Coverage revoked through the public API.";
+  return body.notes.trim().length === 0 ? null : body.notes;
 }
 
 export function isRfc3339Instant(value: unknown): value is string {
@@ -219,6 +270,41 @@ export function scheduleDatabaseError(error: unknown): Response {
       return scheduleError("INVALID_FIELDS", 422, "Schedule fields are not semantically valid.");
     default:
       return scheduleError("UNAVAILABLE", 503, "Scheduling is temporarily unavailable.");
+  }
+}
+
+export function coverageDatabaseError(error: unknown): Response {
+  if (error instanceof TypeError) {
+    return scheduleError("INVALID_FIELDS", 422, "Coverage fields are not semantically valid.");
+  }
+  switch (databaseErrorCode(error)) {
+    case "42501":
+      return scheduleError("FORBIDDEN", 403, "Temporary coverage is not authorized.");
+    case "BM404":
+    case "P0002":
+    case "BM422":
+      return scheduleError("NOT_FOUND", 404, "The requested coverage scope was not found.");
+    case "23505":
+      return scheduleError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.");
+    case "40001":
+      return scheduleError("VERSION_CONFLICT", 409, "Temporary coverage changed concurrently.");
+    case "BM409":
+    case "55000":
+      return scheduleError("STATE_CONFLICT", 409, "Temporary coverage is not in the required state.");
+    default:
+      return scheduleError("UNAVAILABLE", 503, "Temporary coverage is temporarily unavailable.");
+  }
+}
+
+export function personalScheduleDatabaseError(error: unknown): Response {
+  switch (databaseErrorCode(error)) {
+    case "42501":
+      return scheduleError("UNAUTHENTICATED", 401, "Personal schedule authorization is no longer active.");
+    case "BM422":
+    case "22023":
+      return scheduleError("INVALID_REQUEST", 400, "Personal schedule pagination is invalid.");
+    default:
+      return scheduleError("UNAVAILABLE", 503, "Personal schedule is temporarily unavailable.");
   }
 }
 

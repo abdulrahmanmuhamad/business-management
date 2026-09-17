@@ -215,14 +215,21 @@ Verified locally against PostgreSQL 18.6:
   replay;
 - named BM-009 Foundation/Workforce, MG-03, BM-007, MG-02, BM-008, and support /
   access regressions: 12 files, 284/284 passed;
-- repository lint and full typecheck passed.
-
-The final common-gate results are recorded in the task completion report rather
-than pre-declared here.
+- frozen install passed with the lockfile unchanged and zero downloads;
+- environment validation, repository lint, full typecheck, and frozen contract
+  validation passed;
+- full unit suite: 16 files, 220/220 passed;
+- full integration suite: 15 files, 344/344 passed;
+- production build passed. Next static collection emitted the repository's local
+  Better Auth schema diagnostic, but compilation/page generation completed and
+  the subsequent migrated auth browser flow passed;
+- browser E2E: 13/13 passed;
+- aggregate `corepack pnpm check` passed, including a second complete run of the
+  unit, integration, build, and E2E gates;
+- `git diff --check` passed.
 
 Before merge, rollback is a narrow revert of the new commits. Once migration 030
 is shared, rollback is operational: disable/revert BM-010 consumers while retaining
 migration 030, coverage/schedule history, audit, outbox, and idempotency records.
 Any schema reversal requires a separately reviewed compensating forward migration;
 never rewrite migrations 001-030 or delete retained history.
-

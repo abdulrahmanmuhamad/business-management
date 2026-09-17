@@ -3,7 +3,7 @@
 Status: implemented and developer-validated locally on
 `codex/bm-011-support-grants` from approved base
 `172cbd5a565472d584bd3e49129f923fbb190567`. The implementation/test tip before
-this evidence-only handoff is `1c777f081efc4595114798d139c5ea6ae955a47e`.
+this evidence-only handoff is `bb58a705d9c181be03b05c1684b1378f77186001`.
 Independent Foundation QA and merge approval remain required. This handoff does
 not authorize a push, pull request, merge, deployment, BM-012, or later work.
 

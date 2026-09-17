@@ -7,7 +7,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
-  approveSupportGrant,
   assignLocation,
   claimNextEvidenceVerificationJob,
   commitEvidenceContent,
@@ -23,14 +22,17 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   recordEvidenceReconciliationMarker,
-  requestSupportGrant,
-  revokeSupportGrant,
   settleEvidenceVerificationFailure,
   startEvidenceIntake,
   type EvidenceCommitResult,
   type EvidenceIntakeResult,
   type EvidenceVerificationClaim
 } from "@bm/database";
+import {
+  approveSupportGrant,
+  requestSupportGrant,
+  revokeSupportGrant
+} from "../legacy-support-fixture.js";
 import {
   buildPrivateEvidenceObjectKey,
   createLocalPrivateObjectStorage,

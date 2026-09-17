@@ -6,7 +6,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   StaleJobLeaseError,
   addTenantMembership,
-  approveSupportGrant,
   assignLocation,
   claimNextEvidenceVerificationJob,
   commitEvidenceContent,
@@ -21,8 +20,6 @@ import {
   quarantineEvidenceContent,
   recordEvidenceReconciliationMarker,
   rejectEvidenceContent,
-  requestSupportGrant,
-  revokeSupportGrant,
   settleEvidenceVerificationFailure,
   settleEvidenceVerificationSuccess,
   startEvidenceIntake,
@@ -31,6 +28,11 @@ import {
   type EvidenceVerificationClaim
 } from "@bm/database";
 import { withPolicyTransaction } from "../../packages/database/src/pool.js";
+import {
+  approveSupportGrant,
+  requestSupportGrant,
+  revokeSupportGrant
+} from "../legacy-support-fixture.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);

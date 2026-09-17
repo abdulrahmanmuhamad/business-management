@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
-  approveSupportGrant,
   assignLocation,
   changeLocationAssignment,
   changeMembership,
@@ -14,14 +13,17 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   readAuthorizedLocationAbout,
-  requestSupportGrant,
   requirePermission,
   resolvePolicyContext,
   revokePermission,
-  revokeSupportGrant,
   withTenantTransaction
 } from "@bm/database";
 import { withPolicyTransaction } from "../../packages/database/src/pool.js";
+import {
+  approveSupportGrant,
+  requestSupportGrant,
+  revokeSupportGrant
+} from "../legacy-support-fixture.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -393,9 +395,7 @@ describe("BM-007 support RLS and fresh service authorization", () => {
         idempotencyKey: randomUUID()
       })).rejects.toThrow("enumerate at least one location");
       const emptyRequestedId = randomUUID();
-      await withPolicyTransaction(pool, {
-        actorId: adminUserId, tenantId: fixture.tenantId
-      }, (client) => client.query(
+      await migrator.query(
         `INSERT INTO bm.support_grants
          (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
           starts_at, ends_at, requested_by_user_id)
@@ -403,7 +403,7 @@ describe("BM-007 support RLS and fresh service authorization", () => {
           ARRAY['name']::text[], transaction_timestamp() - interval '1 minute',
           transaction_timestamp() + interval '10 minutes', $3)`,
         [fixture.tenantId, emptyRequestedId, adminUserId, mode]
-      ));
+      );
       await expect(approveSupportGrant(pool, {
         tenantId: fixture.tenantId, grantId: emptyRequestedId, ownerUserId: fixture.ownerUserId,
         authMethod: "passkey", expectedVersion: 1, idempotencyKey: randomUUID()
@@ -486,8 +486,10 @@ describe("BM-007 support RLS and fresh service authorization", () => {
     })).rejects.toThrow();
 
     const narrowedId = await createGrant([fixture.locationA, fixture.locationB], allFields);
-    await withPolicyTransaction(pool, { actorId: fixture.ownerUserId, tenantId: fixture.tenantId },
-      (client) => client.query("UPDATE bm.support_grants SET locations = ARRAY[$2]::uuid[] WHERE id = $1", [narrowedId, fixture.locationA]));
+    await migrator.query(
+      "UPDATE bm.support_grants SET locations = ARRAY[$2]::uuid[] WHERE id = $1",
+      [narrowedId, fixture.locationA]
+    );
     await expect(readAuthorizedLocationAbout(pool, {
       tenantId: fixture.tenantId, actorUserId: adminUserId,
       locationId: fixture.locationB, supportGrantId: narrowedId
@@ -510,11 +512,11 @@ describe("BM-007 support RLS and fresh service authorization", () => {
     })).rejects.toThrow("not active");
 
     const expiredId = await createGrant([fixture.locationA], allFields);
-    await withPolicyTransaction(pool, { actorId: fixture.ownerUserId, tenantId: fixture.tenantId },
-      (client) => client.query(
-        `UPDATE bm.support_grants SET starts_at = transaction_timestamp() - interval '2 minutes',
-         ends_at = transaction_timestamp() - interval '1 minute' WHERE id = $1`, [expiredId]
-      ));
+    await migrator.query(
+      `UPDATE bm.support_grants SET starts_at = transaction_timestamp() - interval '2 minutes',
+       ends_at = transaction_timestamp() - interval '1 minute' WHERE id = $1`,
+      [expiredId]
+    );
     await expect(readAuthorizedLocationAbout(pool, {
       tenantId: fixture.tenantId, actorUserId: adminUserId,
       locationId: fixture.locationA, supportGrantId: expiredId

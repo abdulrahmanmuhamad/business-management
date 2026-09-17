@@ -302,7 +302,7 @@ describe("MG-02 evidence metadata foundation", () => {
     expect(noGrant.rowCount).toBe(0);
 
     const supportGrantId = randomUUID();
-    await withPolicyTransaction(pool, { actorId: tenantB.actorId, tenantId: tenantB.tenantId }, (client) => client.query(
+    await inspectorPool.query(
       `INSERT INTO bm.support_grants
         (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
          starts_at, ends_at, status, requested_by_user_id, approved_by_membership_id, approved_at)
@@ -310,7 +310,7 @@ describe("MG-02 evidence metadata foundation", () => {
          statement_timestamp() - interval '1 minute', statement_timestamp() + interval '1 hour',
          'approved', $3, $5, statement_timestamp())`,
       [tenantB.tenantId, supportGrantId, administratorId, tenantB.locationId, tenantB.membershipId]
-    ));
+    );
     const supportScoped = await withPolicyTransaction(
       pool,
       { actorId: administratorId, tenantId: tenantB.tenantId, supportGrantId },

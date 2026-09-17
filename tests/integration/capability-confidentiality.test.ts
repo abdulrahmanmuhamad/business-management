@@ -150,10 +150,7 @@ beforeAll(async () => {
     "INSERT INTO bm_auth.platform_administrators (user_id, status) VALUES ($1, 'active')",
     [administratorId]
   );
-  await withPolicyTransaction(
-    pool,
-    { actorId: tenantA.actorId, tenantId: tenantA.tenantId },
-    (client) => client.query(
+  await inspectorPool.query(
       `INSERT INTO bm.support_grants
         (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
          starts_at, ends_at, status, requested_by_user_id, approved_by_membership_id, approved_at)
@@ -164,9 +161,8 @@ beforeAll(async () => {
         ($1, $3, $4, 'FULL', ARRAY[$5]::uuid[], ARRAY['evidence'], ARRAY['view'], ARRAY['*'],
          statement_timestamp() - interval '1 minute', statement_timestamp() + interval '1 hour',
          'approved', $4, $6, statement_timestamp())`,
-      [tenantA.tenantId, readOnlyGrantId, fullGrantId, administratorId,
-        tenantA.locationId, tenantA.membershipId]
-    )
+    [tenantA.tenantId, readOnlyGrantId, fullGrantId, administratorId,
+      tenantA.locationId, tenantA.membershipId]
   );
 });
 

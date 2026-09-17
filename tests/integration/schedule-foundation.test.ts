@@ -20,17 +20,19 @@ import {
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
   putShiftTemplate,
-  requestSupportGrant,
-  approveSupportGrant,
   resolvePolicyContext,
   revokePermission,
-  revokeSupportGrant,
   revokeShiftAssignment,
   revokeTemporaryCoverageGrant,
   updateScheduleLocationSettings,
   withTenantTransaction,
   type PublishedAssignmentInput
 } from "@bm/database";
+import {
+  approveSupportGrant,
+  requestSupportGrant,
+  revokeSupportGrant
+} from "../legacy-support-fixture.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);

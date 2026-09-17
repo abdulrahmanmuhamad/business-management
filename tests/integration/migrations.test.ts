@@ -13,6 +13,7 @@ import {
   executeClaimedDurableJob,
   getEvidenceUploadContext,
   processOneEvidenceVerificationJobEnqueue,
+  provisionIdentity,
   provisionTenantPrimaryOwner,
   settleEvidenceVerificationFailure,
   settleEvidenceVerificationSuccess,
@@ -65,11 +66,13 @@ const bm009ReadReplayMigrations = ["029_bm009_schedule_read_replay_hardening.sql
 const bm009ReadReplayChecksum = "af078938873c854f516f8efd2b23df92d2fdbf2db9be2f2616230eaf1a75106d";
 const bm010LiveAccessMigrations = ["030_bm010_live_access_foundation.sql"];
 const bm010LiveAccessChecksum = "07626fdde5b4e6b229ae86651772786280f3abf23e7892867c1b8eb36bd1f274";
+const bm011SupportMigrations = ["031_bm011_support_grants.sql"];
+const bm011SupportChecksum = "81791f1f68daa1e9e1fdaf04111edfb0be6b899fbadc94e744e4d9aba7b499ee";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
   ...scheduleFoundationMigrations, ...bm009BridgeMigrations, ...bm009ReadReplayMigrations,
-  ...bm010LiveAccessMigrations
+  ...bm010LiveAccessMigrations, ...bm011SupportMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -560,6 +563,93 @@ describe("forward migration discipline", () => {
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
   }));
+  it("upgrades 030 support rows conservatively and installs the BM-011 command boundary", () =>
+    disposable(async (url) => {
+      await applyExactMigrations(url, allMigrations.slice(0, -1));
+      const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
+      runtimeConnection.pathname = new URL(url).pathname;
+      const runtime = createDatabasePool(runtimeConnection.toString());
+      const database = createDatabasePool(url);
+      const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID();
+      try {
+        await createTenantFoundation(runtime, {
+          tenantId,
+          tenantName: "Synthetic BM-011 upgrade tenant",
+          legalEntityId,
+          legalEntityName: "Synthetic BM-011 upgrade entity",
+          locationId,
+          locationName: "Synthetic BM-011 upgrade location",
+          locationType: "gas_station",
+          timezone: "America/New_York",
+          currency: "USD",
+          currencyPrecision: 2,
+          pncWindowCutoff: "22:00:00",
+          businessDayCutoff: "04:00:00"
+        });
+        const ownerId = await provisionIdentity(runtime, {
+          email: `bm011-upgrade-owner-${randomUUID()}@example.test`,
+          name: "Synthetic BM-011 upgrade owner",
+          emailVerified: true
+        });
+        const ownerMembershipId = await provisionTenantPrimaryOwner(runtime, tenantId, ownerId);
+        const administratorId = await provisionIdentity(runtime, {
+          email: `bm011-upgrade-admin-${randomUUID()}@example.test`,
+          name: "Synthetic BM-011 upgrade administrator",
+          emailVerified: true
+        });
+        await runtime.query(
+          "INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)",
+          [administratorId]
+        );
+        const approvedId = randomUUID(), rejectedId = randomUUID();
+        await database.query(
+          `INSERT INTO bm.support_grants
+           (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
+            starts_at,ends_at,status,requested_by_user_id,approved_by_membership_id,approved_at)
+           VALUES
+           ($1,$2,$4,'READ_ONLY',ARRAY[$5]::uuid[],ARRAY['about','integration_settings'],
+            ARRAY['view'],ARRAY['*'],statement_timestamp()-interval '1 minute',
+            statement_timestamp()+interval '1 hour','approved',$4,$6,statement_timestamp()),
+           ($1,$3,$4,'READ_ONLY',ARRAY[$5]::uuid[],ARRAY['support_grants'],
+            ARRAY['view'],ARRAY['secret'],statement_timestamp()-interval '1 minute',
+            statement_timestamp()+interval '1 hour','rejected',$4,NULL,NULL)`,
+          [tenantId, approvedId, rejectedId, administratorId, locationId, ownerMembershipId]
+        );
+        const migrated = run("migrate.mjs", url);
+        expect(migrated.status, migrated.stderr).toBe(0);
+        expect(migrated.stdout.trim().split(/\r?\n/u).at(-1))
+          .toBe("applied 031_bm011_support_grants.sql");
+        const rows = await database.query<{
+          id: string;
+          status: string;
+          record_types: string[];
+          public_actions: string[];
+          public_fields: string[];
+          scope_contract_version: number;
+        }>(
+          `SELECT id,status,record_types,public_actions,public_fields,scope_contract_version
+             FROM bm.support_grants WHERE tenant_id=$1 ORDER BY id`,
+          [tenantId]
+        );
+        expect(rows.rows.find((row) => row.id === approvedId)).toMatchObject({
+          status: "approved",
+          record_types: ["locations"],
+          public_actions: ["view"],
+          public_fields: [],
+          scope_contract_version: 0
+        });
+        expect(rows.rows.find((row) => row.id === rejectedId)).toMatchObject({
+          status: "rejected",
+          record_types: [],
+          scope_contract_version: 0
+        });
+        expect((await database.query(
+          `SELECT has_table_privilege('bm_app','bm.support_grants','INSERT,UPDATE,DELETE') AS mutates`
+        )).rows[0]?.mutates).toBe(false);
+      } finally {
+        await Promise.all([runtime.end(), database.end()]);
+      }
+    }));
   it("upgrades exact 001-025 without rewriting evidence or broadening table ACL", () =>
     disposable(async (url) => {
       const through025 = [...existingMigrations, ...foundationEvidenceMigrations.slice(0, -1)];
@@ -642,7 +732,8 @@ describe("forward migration discipline", () => {
           "applied 027_schedule_foundation.sql",
           "applied 028_bm009_schedule_contract_bridge.sql",
           "applied 029_bm009_schedule_read_replay_hardening.sql",
-          "applied 030_bm010_live_access_foundation.sql"
+          "applied 030_bm010_live_access_foundation.sql",
+          "applied 031_bm011_support_grants.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -885,7 +976,8 @@ describe("forward migration discipline", () => {
           "applied 027_schedule_foundation.sql",
           "applied 028_bm009_schedule_contract_bridge.sql",
           "applied 029_bm009_schedule_read_replay_hardening.sql",
-          "applied 030_bm010_live_access_foundation.sql"
+          "applied 030_bm010_live_access_foundation.sql",
+          "applied 031_bm011_support_grants.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1068,7 +1160,8 @@ describe("forward migration discipline", () => {
           "applied 027_schedule_foundation.sql",
           "applied 028_bm009_schedule_contract_bridge.sql",
           "applied 029_bm009_schedule_read_replay_hardening.sql",
-          "applied 030_bm010_live_access_foundation.sql"
+          "applied 030_bm010_live_access_foundation.sql",
+          "applied 031_bm011_support_grants.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -1304,7 +1397,8 @@ describe("forward migration discipline", () => {
           "applied 027_schedule_foundation.sql",
           "applied 028_bm009_schedule_contract_bridge.sql",
           "applied 029_bm009_schedule_read_replay_hardening.sql",
-          "applied 030_bm010_live_access_foundation.sql"
+          "applied 030_bm010_live_access_foundation.sql",
+          "applied 031_bm011_support_grants.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -1955,6 +2049,21 @@ describe("R2-01 clean checkout migration integrity", () => {
   it("pins the BM-010 live-access Foundation migration checksum", () => {
     const source = readFileSync(resolve(directory, bm010LiveAccessMigrations[0] ?? ""));
     expect(migrationChecksums(source).checksum).toBe(bm010LiveAccessChecksum);
+  });
+  it("pins the BM-011 support-grant migration checksum", () => {
+    const source = readFileSync(resolve(directory, bm011SupportMigrations[0] ?? ""));
+    expect(migrationChecksums(source).checksum).toBe(bm011SupportChecksum);
+  });
+  it("preserves migrations 001-030 byte-for-byte from the approved BM-011 base SHA", () => {
+    for (const name of [
+      ...existingMigrations, ...foundationEvidenceMigrations,
+      ...scheduleFoundationMigrations, ...bm009BridgeMigrations, ...bm009ReadReplayMigrations,
+      ...bm010LiveAccessMigrations
+    ]) {
+      const blob = spawnSync("git", ["show", `172cbd5a565472d584bd3e49129f923fbb190567:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
   });
   it("preserves migrations 001-029 byte-for-byte from the approved BM-010 base SHA", () => {
     for (const name of [

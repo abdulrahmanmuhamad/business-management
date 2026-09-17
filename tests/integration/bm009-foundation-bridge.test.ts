@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   applyScheduleOverride,
-  approveSupportGrant,
   assignLocation,
   createDatabasePool,
   createLocationShiftTemplate,
@@ -18,7 +17,6 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleDraftIntent,
-  requestSupportGrant,
   resolveSchedulingEmployeeLocations,
   revokePermission,
   revokeShiftAssignment,
@@ -29,6 +27,7 @@ import {
   type ScheduleAssignmentContext
 } from "@bm/database";
 import { withApplicationTransaction } from "../../packages/database/src/pool.js";
+import { approveSupportGrant, requestSupportGrant } from "../legacy-support-fixture.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -818,8 +817,10 @@ describe("BM-009 current published schedule projection", () => {
       })).resolves.toBeNull();
       await inspector.query(
         `UPDATE bm.support_grants SET ends_at = statement_timestamp() + interval '1 hour',
-                status = 'revoked', revoked_at = statement_timestamp(), revoked_by_membership_id = $3
-          WHERE tenant_id = $1 AND id = $2`, [target.tenantId, grantId, target.owner.membershipId]
+                status = 'revoked', revoked_at = statement_timestamp(), revoked_by_membership_id = $3,
+                revoked_by_user_id = $4, revoked_actor_kind = 'owner'
+          WHERE tenant_id = $1 AND id = $2`,
+        [target.tenantId, grantId, target.owner.membershipId, target.owner.userId]
       );
       await expect(getCurrentPublishedScheduleProjection(pool, {
         sessionId: supportSessionId, supportGrantId: grantId, locationId: target.locationA

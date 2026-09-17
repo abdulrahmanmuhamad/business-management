@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
-  approveSupportGrant,
   assignLocation,
   changeMembership,
   claimNextEvidenceVerificationJob,
@@ -16,13 +15,16 @@ import {
   processOneEvidenceVerificationJobEnqueue,
   provisionTenantPrimaryOwner,
   rejectEvidenceContent,
-  requestSupportGrant,
-  revokeSupportGrant,
   settleEvidenceVerificationSuccess,
   startEvidenceIntake,
   type EvidenceUploadContext
 } from "@bm/database";
 import { withPolicyTransaction } from "../../packages/database/src/pool.js";
+import {
+  approveSupportGrant,
+  requestSupportGrant,
+  revokeSupportGrant
+} from "../legacy-support-fixture.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);

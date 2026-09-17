@@ -1,13 +1,16 @@
 # BM-009 Foundation read and replay hardening handoff
 
 Status: implemented on `codex/bm009-foundation-read-replay` from approved starting
-SHA `97d04fd7beeaa8b3e51e61ed19fdadd34b29254b`. Independent Foundation QA is
+SHA `97d04fd7beeaa8b3e51e61ed19fdadd34b29254b`. Timestamp portability remediation
+starts at `8778a29f56454430f6fe3d374f7eb291b0dc4754`. Independent Foundation QA is
 required before merge. This handoff does not authorize a push, pull request,
 merge, deployment, Workforce resumption, or BM-010 work.
 
 ## Migration 029 and ownership boundary
 
-`029_bm009_schedule_read_replay_hardening.sql` is forward-only. Migrations
+`029_bm009_schedule_read_replay_hardening.sql` remains local and unmerged; this
+remediation modifies 029 directly and does not add 030. After approval/merge it is
+forward-only. Migrations
 001-028 remain byte-identical to the approved starting SHA. Public OpenAPI,
 JSON Schema, event, and example contracts are unchanged.
 
@@ -48,6 +51,37 @@ and superseded/revoked assignments are excluded. Rows are ordered by assignment
 UUID. The assignment-to-employee-location join returns the immutable subject
 membership fact without requiring that relationship or membership to remain
 active; current caller authority, not subject status, controls visibility.
+
+Both this projection and `getScheduleAssignmentContext` serialize resolved
+instants as RFC3339 UTC with `+00:00`, preserving PostgreSQL's fractional precision
+(up to six digits, trailing fractional zeros omitted; no decimal point for whole
+seconds). For example, the canonical pair is `2026-09-14T11:00:00+00:00` and
+`2026-09-14T19:00:00+00:00`. A microsecond pair is
+`2026-09-14T11:00:00.123456+00:00` and
+`2026-09-14T19:00:00.654321+00:00`. No JavaScript `Date` conversion is involved.
+`localDate`, `localStartAt`, `localEndAt`, the IANA location timezone, and persisted
+instants retain their original semantics and values.
+
+Migration 029 applies `SET TimeZone = 'UTC'` only to these two read functions,
+alongside `SET search_path = pg_catalog`. PostgreSQL's JSON timestamp encoder
+therefore produces ISO/RFC3339 output even under a non-ISO caller DateStyle; the
+function-local setting restores the caller timezone on return, including empty
+and denied reads. No role, database, host, CI, or environment timezone change is
+required. The native Windows PostgreSQL 18.6 regression starts with
+`America/New_York` and no role/database timezone override.
+
+Every JSON construction introduced/replaced by 029 was inspected:
+
+| Function / JSON structure | Timestamp audit |
+|---|---|
+| `get_current_published_schedule_projection`: empty projection | No instant fields. |
+| Same function: populated projection / assignment aggregate | Only `resolvedStartAt` and `resolvedEndAt` are `timestamptz`; both inherit function-local UTC. Range/local dates and local timestamps remain wall-clock facts. Responsibility aggregate contains text only. |
+| `get_schedule_assignment_context`: returned context | Only `resolvedStartAt` and `resolvedEndAt` are `timestamptz`; both inherit function-local UTC. All other time facts are local dates/timestamps or integer offsets/grace. Responsibility aggregate contains text only. |
+| `apply_schedule_override`: fingerprint JSON | Copies the supplied replacement JSON unchanged; it does not serialize the parsed `timestamptz` variables. Existing exact-payload identity remains unchanged. |
+| Same function: audit, outbox including affected periods, stored result/replay | IDs, strings, versions and a business date; no typed `timestamptz` serialization. Existing stored response and event definitions remain unchanged. |
+
+No unrelated historical function was modified, and the override function body,
+authorization/replay order, ACLs, RLS and schema are unchanged.
 
 No new index is required. Schedule discovery uses
 `schedule_versions_one_current_published_idx`; assignment selection uses the
@@ -134,6 +168,16 @@ For a superseded target with `supersededByAssignmentId`:
 Do not cache replay responses in process memory. Do not re-resolve an inactive
 subject merely to replay a completed command.
 
+Use the same canonical `+00:00` timestamp spelling on first submission and when
+reconstructing a command from context. Foundation fingerprints the supplied JSON;
+it does not reinterpret differently spelled timestamps as the same payload.
+In particular, an older command submitted with `Z` is not interchangeable with a
+reconstructed `+00:00` command under the same key. This remediation does not
+rewrite existing idempotency records or add semantic payload normalization.
+The portability regression submits canonical facts, revokes membership or
+employee-location status, reconstructs those exact facts from context under UTC,
+New York and Kathmandu, and verifies the original stored result is replayed.
+
 ## Security, rollout, and rollback
 
 All three affected functions are static, schema-qualified `SECURITY DEFINER`
@@ -148,3 +192,98 @@ consumer while retaining migration 029 and all immutable schedule, assignment,
 audit, outbox, and idempotency history. Any database correction must be a later
 reviewed forward migration; never remove 029 or rewrite migrations 001-028.
 
+## Timestamp portability remediation evidence (2026-09-16 local)
+
+Task: BM-009 Foundation Read + Replay Hardening, independent-QA timestamp finding.
+Requirements: assignment sections 4, 7-10, 12-23, 27-32; retained P1-01, P1-03,
+P1-04, P1-06, P1-19, P1-21 and permission invariants INV-01/02/05.
+Remediation starting SHA: `8778a29f56454430f6fe3d374f7eb291b0dc4754`.
+Approved main/base: `97d04fd7beeaa8b3e51e61ed19fdadd34b29254b`.
+Only this handoff, migration 029, its checksum assertion in `migrations.test.ts`,
+and `bm009-foundation-bridge.test.ts` change. No dependency, lockfile, public
+OpenAPI/schema/event/example, Workforce route or runtime wrapper changes.
+
+The root cause was PostgreSQL's session-sensitive `timestamptz` JSON encoder.
+The original 22-test focused suite reproduced 21 passes / 1 failure on native
+PostgreSQL: `07:00:00-04:00` / `15:00:00-04:00` instead of the exact expected UTC
+strings. Both newly added portability cases also failed against original 029,
+then passed with the two function-local settings. The runtime reports PostgreSQL
+18.6, x86_64-windows / MSVC; `TimeZone=America/New_York`, `DateStyle=ISO, MDY`.
+There are no `TimeZone` entries in `pg_db_role_setting`, and normal gate processes
+have no `PGOPTIONS`, `PGTZ`, or `TZ` override. The isolated cluster is this
+worktree's `.local/postgres-data`, loopback port 55440. The configured binary path
+is shared read-only; no other task's data directory was used.
+
+| Caller setting | Exact projection/context start | Exact projection/context end |
+|---|---|---|
+| Native America/New_York, ISO DateStyle | `2026-09-14T11:00:00+00:00` | `2026-09-14T19:00:00+00:00` |
+| UTC, SQL/DMY DateStyle | `2026-09-14T11:00:00+00:00` | `2026-09-14T19:00:00+00:00` |
+| America/New_York, SQL/DMY DateStyle | `2026-09-14T11:00:00+00:00` | `2026-09-14T19:00:00+00:00` |
+| Asia/Kathmandu (+05:45), SQL/DMY DateStyle | `2026-09-14T11:00:00+00:00` | `2026-09-14T19:00:00+00:00` |
+
+The same four configurations preserve `.123456` on the start and `.654321` on the
+end exactly. Assertions compare complete JSON serialization as strings in
+addition to exact fields; they do not parse timestamps into JS Dates or substitute
+epoch equality for representation checks. Separate SQL equality assertions check
+the persisted instants. Whole-second reconstruction replays after membership
+revocation; microsecond reconstruction replays after employee-location
+inactivation. Each read is followed by a separate query on the same connection
+checking caller TimeZone and DateStyle. Empty projection and denied context paths
+also restore settings. Full retained assignment/schedule/override/audit/outbox/
+idempotency snapshots remain unchanged by reads and stored replays.
+
+Local evidence logs are retained under ignored
+`.local/bm009-portability-evidence/`. Commands below ran from this worktree.
+No test expectation, timeout, skip, or environment default was weakened.
+
+| Actual command / gate | Result |
+|---|---|
+| `node --version` | PASS: v24.21.0. |
+| `corepack pnpm --version` | PASS: 12.3.4. |
+| `corepack pnpm install --frozen-lockfile` | PASS on access-authorized retry; initial sandbox attempt could not remove existing module contents (access denied). No dependency/lockfile change. |
+| `corepack pnpm env:check` | PASS, development configuration. |
+| `corepack pnpm dev:infra` | Initial restricted-token native startup failed; authorized retry auto-selected existing worktree Docker service. |
+| `corepack pnpm dev:infra:stop` | PASS: stopped only this worktree Docker project and retained volume. |
+| `$env:BM_INFRA_MODE='native'; corepack pnpm dev:infra` | PASS: native 18.6 cluster in this worktree; no timezone override. |
+| `node .local/bm009-portability-evidence/native-config.mjs` | PASS before/after diagnostic: native New York, no persistent timezone settings or normal-process timezone environment override. |
+| `corepack pnpm db:migrate:test` before edit | PASS: clean 001-029 original baseline on native 18.6. |
+| `corepack pnpm exec vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/bm009-foundation-bridge.test.ts` before fix | Expected FAIL: 21/22; reproduced exact independent-QA finding. |
+| Same focused command with `-t 'timestamp portability'`, before fix | Expected FAIL: both new cases fail against original 029 (22 unrelated cases excluded by name filter). |
+| `corepack pnpm db:reset:test` after edit | PASS: reset only disposable local test fixture schema/history and applied 001-modified 029. No applied checksum was manually edited. |
+| `corepack pnpm db:migrate:test` after edit | PASS: all 29 unchanged on immediate replay. |
+| `corepack pnpm exec vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/bm009-foundation-bridge.test.ts tests/integration/migrations.test.ts` | PASS: 57/57, comprising BM-009 24 and migrations 33; native configuration. Includes separate clean database 001-029 installation/replay and exact 001-028 byte comparisons to approved base. |
+| `corepack pnpm lint` | PASS, including intended lint-diagnostic probe. |
+| `corepack pnpm typecheck` | PASS for all workspaces. |
+| `corepack pnpm contracts:check` | PASS: OpenAPI 3.1, JSON Schema 2020-12, 17 event bindings, 80 examples (51 valid / 29 expected invalid). |
+| `corepack pnpm test:unit` | Initial run: 197/198, unrelated auth-module-load test exceeded existing 20-second timeout while gates overlapped. Unchanged rerun: PASS 198/198 across 12 files. |
+| `corepack pnpm test:integration` | PASS: 313/313 across 13 files, normal native configuration. |
+| `$env:PGOPTIONS='-c TimeZone=UTC'; node .local/bm009-portability-evidence/native-config.mjs; corepack pnpm exec vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/bm009-foundation-bridge.test.ts` | Diagnostic only: verified UTC session startup; PASS 24/24. Environment scoped to this shell/child process only; no role/database/host/.env change. Subsequent normal connection verified New York again. |
+| `corepack pnpm build` | PASS on access-authorized retry; initial sandbox attempt hit EPERM on existing `packages/contracts/dist` files. |
+| `corepack pnpm test:e2e` | PASS: 11/11 on local headless Chrome, including auth, evidence, health and database-outage recovery. |
+| `corepack pnpm check` | PASS, exit 0 under unchanged native configuration: env/lint/type/contracts, 198 unit, 313 integration, build, 11 E2E. Access-authorized execution allows existing build-output writes; no timezone override. Final connection again reports New York and no role/database timezone settings. |
+| `git diff --check` | PASS. |
+
+Core acceptance remains green: authorized-empty and 1,000-row wrapper tests each
+use exactly one capability; the real database returns 1,000 ordered assignments.
+No calendar scan or context-per-assignment loop was introduced. Current-only
+filtering, retained membership/location facts, immediate replay, membership-revoked
+replay, employee-location-revoked replay, caller-authority-revoked `42501`,
+same-key changed-payload `BM409`, new-key stale-target `BM409`, and revoked-target
+no-mutation behavior all passed. MG-03 (`schedule-foundation`), BM-007 (`auth-*`),
+MG-02 (`evidence-queue`, `capability-confidentiality`) and BM-008
+(`evidence-foundation`, `evidence-upload-context`, `bm008-ingestion-foundation`)
+passed in the complete native integration run. No new security/privacy failure
+was observed; this is local synthetic evidence, not production validation.
+
+Migration 029 SHA-256:
+`8d37757ed295bef2d539048e8f3295aac319aa0d932861fedda143aa71086f39`.
+Migrations 001-028 remain byte-identical to approved base; no 030 exists.
+No configuration change is needed by consumers. Existing disposable databases
+with the earlier local 029 checksum need the documented test reset; approved
+environments at 028 apply the modified 029 after independent approval.
+
+The next dependency-ready action is independent QA of the final remediation SHA.
+Only after approval and merge may the separate Workforce owner consume the
+canonical projection/context contract. Workforce has not resumed and BM-010 has
+not started. Nothing has been pushed, PR'd, merged or deployed. The rollout and
+history-preserving rollback rules above remain unchanged.

@@ -224,6 +224,68 @@ export interface TemporaryCoverageResult {
   readonly responsibilityAuthority?: "descriptive_labels_only";
 }
 
+export const temporaryCoverageActions = [
+  "view", "create", "edit", "cancel", "approve", "export", "settings"
+] as const;
+
+export type TemporaryCoverageAction = typeof temporaryCoverageActions[number];
+
+export interface SubjectTemporaryCoverageResult extends TemporaryCoverageResult {
+  readonly subjectMembershipId: string;
+  readonly actions: readonly TemporaryCoverageAction[];
+  readonly fields: readonly string[];
+}
+
+export interface LiveLocationAccessDecision {
+  readonly allowed: boolean;
+  readonly authority: "published_assignment" | "temporary_coverage" | null;
+  readonly authorityId: string | null;
+  readonly employeeLocationId: string | null;
+}
+
+export interface PersonalScheduleKeyset {
+  readonly localDate: string;
+  readonly resolvedStartAt: string;
+  readonly assignmentId: string;
+}
+
+export interface PersonalScheduleAssignment {
+  readonly assignmentId: string;
+  readonly version: number;
+  readonly scheduleVersionId: string;
+  readonly subjectMembershipId: string;
+  readonly locationId: string;
+  readonly locationLabel: string;
+  readonly timezone: string;
+  readonly localDate: string;
+  readonly localStartAt: string;
+  readonly localEndAt: string;
+  readonly resolvedStartAt: string;
+  readonly resolvedEndAt: string;
+  readonly graceBeforeSeconds: number;
+  readonly graceAfterSeconds: number;
+  readonly responsibilities: readonly string[];
+  readonly state: "published" | "superseded" | "revoked";
+}
+
+export interface PersonalSchedulePage {
+  readonly snapshot: {
+    readonly membershipId: string;
+    readonly membershipVersion: number;
+    readonly projectionVersion: number;
+  };
+  readonly items: readonly PersonalScheduleAssignment[];
+  readonly hasMore: boolean;
+  readonly nextKey: PersonalScheduleKeyset | null;
+}
+
+export interface WorkCoverageDecision {
+  readonly covered: boolean;
+  readonly authority: "published_assignment" | "temporary_coverage" | null;
+  readonly authorityId: string | null;
+  readonly employeeLocationId: string | null;
+}
+
 export interface DatedShiftAssignment {
   readonly assignmentId: string;
   readonly employeeLocationId: string;
@@ -304,6 +366,25 @@ function assertUniqueNonBlank(values: readonly string[], label: string): void {
       new Set(values.map((value) => value.trim())).size !== values.length) {
     throw new TypeError(`${label} must contain unique non-blank values.`);
   }
+}
+
+function normalizeTemporaryCoverageActions(
+  values: readonly TemporaryCoverageAction[]
+): readonly TemporaryCoverageAction[] {
+  if (values.length === 0 || new Set(values).size !== values.length ||
+      values.some((value) => !temporaryCoverageActions.includes(value))) {
+    throw new TypeError("Temporary coverage actions must be unique, non-empty contract actions.");
+  }
+  return temporaryCoverageActions.filter((action) => values.includes(action));
+}
+
+function normalizeCoverageFields(values: readonly string[]): readonly string[] {
+  const normalized = values.map((value) => value.trim());
+  if (normalized.some((value) => value.length === 0 || value.length > 100) ||
+      new Set(normalized).size !== normalized.length) {
+    throw new TypeError("Coverage fields must contain unique non-blank values of at most 100 characters.");
+  }
+  return [...normalized].sort((left, right) => left.localeCompare(right, "en"));
 }
 
 function assertIsoWeekdays(values: readonly number[], label: string): void {
@@ -637,6 +718,112 @@ export function revokeTemporaryCoverageGrant(
     client, "SELECT bm.revoke_temporary_coverage_grant($1,$2,$3,$4,$5,$6) AS result",
     [input.sessionId, supportId(input), input.temporaryCoverageGrantId,
       input.expectedVersion, input.reason, input.idempotencyKey]
+  ));
+}
+
+export function createTemporaryCoverageGrantForSubject(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly subjectMembershipId: string;
+    readonly startsAt: string;
+    readonly endsAt: string;
+    readonly actions: readonly TemporaryCoverageAction[];
+    readonly fields: readonly string[];
+    readonly supersedesGrantId?: string;
+    readonly overlapApproved?: boolean;
+    readonly reason?: string;
+    readonly idempotencyKey: string;
+  }
+): Promise<SubjectTemporaryCoverageResult> {
+  const actions = normalizeTemporaryCoverageActions(input.actions);
+  const fields = normalizeCoverageFields(input.fields);
+  if (input.reason !== undefined) assertNonBlank(input.reason, "Coverage reason");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.create_subject_temporary_coverage_grant($1,$2,$3,$4,$5::timestamptz,$6::timestamptz,$7::text[],$8::text[],$9,$10,$11,$12) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.subjectMembershipId,
+      input.startsAt, input.endsAt, [...actions], [...fields],
+      input.supersedesGrantId ?? null, input.overlapApproved ?? false,
+      input.reason ?? null, input.idempotencyKey]
+  ));
+}
+
+export function revokeTemporaryCoverageGrantForSubject(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly temporaryCoverageGrantId: string;
+    readonly expectedVersion: number;
+    readonly reason: string;
+    readonly idempotencyKey: string;
+  }
+): Promise<TemporaryCoverageResult> {
+  assertPositiveInteger(input.expectedVersion, "Expected coverage version");
+  assertNonBlank(input.reason, "Coverage revocation reason");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.revoke_subject_temporary_coverage_grant($1,$2,$3,$4,$5,$6,$7) AS result",
+    [input.sessionId, supportId(input), input.locationId,
+      input.temporaryCoverageGrantId, input.expectedVersion,
+      input.reason, input.idempotencyKey]
+  ));
+}
+
+export function evaluateLiveLocationAccess(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly action: TemporaryCoverageAction;
+    readonly fields: readonly string[];
+  }
+): Promise<LiveLocationAccessDecision> {
+  const actions = normalizeTemporaryCoverageActions([input.action]);
+  const fields = normalizeCoverageFields(input.fields);
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.evaluate_live_location_access($1,$2,$3,$4,$5::text[]) AS result",
+    [input.sessionId, supportId(input), input.locationId, actions[0], [...fields]]
+  ));
+}
+
+export function listPersonalSchedulePage(
+  pool: DatabasePool,
+  input: {
+    readonly sessionId: string;
+    readonly after?: PersonalScheduleKeyset;
+    readonly limit: number;
+  }
+): Promise<PersonalSchedulePage | null> {
+  assertPositiveInteger(input.limit, "Personal schedule page limit");
+  if (input.limit > 100) throw new TypeError("Personal schedule page limit must be at most 100.");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.list_personal_schedule_page($1,$2::date,$3::timestamptz,$4,$5) AS result",
+    [input.sessionId, input.after?.localDate ?? null,
+      input.after?.resolvedStartAt ?? null, input.after?.assignmentId ?? null,
+      input.limit]
+  ));
+}
+
+export function evaluateWorkCoverage(
+  pool: DatabasePool,
+  input: {
+    readonly sessionId: string;
+    readonly locationId: string;
+    readonly workStartAt: string;
+    readonly workEndAt: string;
+    readonly action: TemporaryCoverageAction;
+    readonly fields: readonly string[];
+  }
+): Promise<WorkCoverageDecision> {
+  const actions = normalizeTemporaryCoverageActions([input.action]);
+  const fields = normalizeCoverageFields(input.fields);
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.evaluate_work_coverage($1,$2,$3::timestamptz,$4::timestamptz,$5,$6::text[]) AS result",
+    [input.sessionId, input.locationId, input.workStartAt, input.workEndAt,
+      actions[0], [...fields]]
   ));
 }
 

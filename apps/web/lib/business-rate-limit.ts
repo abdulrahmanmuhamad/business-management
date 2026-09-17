@@ -7,7 +7,9 @@ export type SchedulingMutationOperation =
   | "schedule.template.create"
   | "schedule.draft.create"
   | "schedule.publish"
-  | "schedule.override.apply";
+  | "schedule.override.apply"
+  | "schedule.coverage.create"
+  | "schedule.coverage.revoke";
 
 interface FixedWindowEntry {
   count: number;

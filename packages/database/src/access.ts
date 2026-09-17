@@ -174,16 +174,22 @@ export async function loadCurrentSupportAccess(
 ): Promise<ActiveSupportAccess> {
   const result = await client.query<{
     mode: "READ_ONLY" | "FULL"; locations: string[]; features: string[];
-    actions: PermissionAction[]; fields: string[];
+    actions: PermissionAction[]; fields: string[]; record_types: string[];
   }>(
-    `SELECT mode, locations, features, actions, fields FROM bm.support_grants
-     WHERE id = $1 AND administrator_user_id = $2 AND status = 'approved'
-       AND starts_at <= statement_timestamp() AND statement_timestamp() < ends_at`,
+    `SELECT support.mode, support.locations, support.features, support.actions,
+       support.fields, support.record_types
+     FROM bm.support_grants AS support
+     WHERE support.id = $1 AND support.administrator_user_id = $2 AND support.status = 'approved'
+       AND bm.is_active_platform_administrator(support.administrator_user_id)
+       AND support.starts_at <= statement_timestamp() AND statement_timestamp() < support.ends_at`,
     [grantId, userId]
   );
   const row = result.rows[0];
   if (row === undefined) throw new Error("Support grant is not active.");
-  return row;
+  return {
+    mode: row.mode, locations: row.locations, features: row.features,
+    actions: row.actions, fields: row.fields, recordTypes: row.record_types
+  };
 }
 
 export async function loadEffectiveGrants(
@@ -307,7 +313,12 @@ const allFields = ["*"];
 
 function roleTemplate(role: TenantRole, locationId: string | null): readonly EffectiveGrant[] {
   if (role === "primary_owner" || role === "partner") {
-    const roleFeatures = permissionFeatures.filter((feature) => feature !== "schedules");
+    // Later migrations seed their reviewed feature roots with database
+    // triggers. Keeping the original template list stable also lets current
+    // binaries operate while a rolling migration has applied only 001-026.
+    const roleFeatures = permissionFeatures.filter((feature) =>
+      !["schedules", "operations", "advances", "retention"].includes(feature)
+    );
     return roleFeatures.map((feature) => ({
       locationId: null, feature, actions: allActions, fields: allFields, canDelegate: true
     }));

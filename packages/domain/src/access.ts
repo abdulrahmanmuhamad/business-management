@@ -7,7 +7,8 @@ export type PermissionAction = typeof permissionActions[number];
 export const permissionFeatures = [
   "about", "profitability", "margins", "payroll", "employee_rates", "bank_card_data",
   "financial_reports", "tax_review_flags", "integration_settings", "support_grants",
-  "memberships", "location_assignments", "permissions", "evidence", "schedules"
+  "memberships", "location_assignments", "permissions", "evidence", "schedules",
+  "operations", "advances", "retention"
 ] as const;
 
 export type PermissionFeature = typeof permissionFeatures[number];
@@ -35,6 +36,7 @@ export interface ActiveSupportAccess {
   readonly features: readonly string[];
   readonly actions: readonly PermissionAction[];
   readonly fields: readonly string[];
+  readonly recordTypes?: readonly string[];
 }
 
 export interface AuthorizationSubject {
@@ -48,7 +50,10 @@ export interface AuthorizationDecision {
 }
 
 function fieldsAllowed(allowed: readonly string[], requested: readonly string[]): boolean {
-  return requested.length === 0 || requested.every((field) => allowed.includes("*") || allowed.includes(field));
+  return requested.length === 0 || requested.every((field) =>
+    allowed.includes("*") || allowed.includes(field) ||
+    (field === "*" && allowed.includes("public-literal:*"))
+  );
 }
 
 export function authorize(

@@ -201,9 +201,12 @@ export async function withPolicyTransaction<T>(
     if (context.supportGrantId !== undefined) {
       await client.query("SELECT set_config('app.support_grant_id', $1, true)", [context.supportGrantId]);
       const support = await client.query<{ mode: "READ_ONLY" | "FULL" }>(
-        `SELECT mode FROM bm.support_grants
-         WHERE id = $1 AND tenant_id = bm.current_tenant_id() AND administrator_user_id = bm.current_actor_id()
-           AND status = 'approved' AND starts_at <= statement_timestamp() AND statement_timestamp() < ends_at`,
+        `SELECT support.mode FROM bm.support_grants AS support
+         WHERE support.id = $1 AND support.tenant_id = bm.current_tenant_id()
+           AND support.administrator_user_id = bm.current_actor_id()
+           AND bm.is_active_platform_administrator(support.administrator_user_id)
+           AND support.status = 'approved' AND support.starts_at <= statement_timestamp()
+           AND statement_timestamp() < support.ends_at`,
         [context.supportGrantId]
       );
       if (support.rows[0] === undefined) throw new Error("Support grant is not active.");
@@ -212,9 +215,11 @@ export async function withPolicyTransaction<T>(
     const result = await callback(client);
     if (context.supportGrantId !== undefined) {
       const stillActive = await client.query(
-        `SELECT 1 FROM bm.support_grants
-         WHERE id = $1 AND administrator_user_id = bm.current_actor_id() AND status = 'approved'
-           AND starts_at <= statement_timestamp() AND statement_timestamp() < ends_at`,
+        `SELECT 1 FROM bm.support_grants AS support
+         WHERE support.id = $1 AND support.tenant_id = bm.current_tenant_id()
+           AND support.administrator_user_id = bm.current_actor_id() AND support.status = 'approved'
+           AND bm.is_active_platform_administrator(support.administrator_user_id)
+           AND support.starts_at <= statement_timestamp() AND statement_timestamp() < support.ends_at`,
         [context.supportGrantId]
       );
       if (stillActive.rowCount !== 1) throw new Error("Support grant expired or was revoked before commit.");

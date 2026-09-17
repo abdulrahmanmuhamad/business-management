@@ -130,7 +130,39 @@ export interface ScheduleAssignmentContext {
   readonly graceAfterSeconds: number;
   readonly sourceShiftTemplateId: string | null;
   readonly sourceLocationShiftTemplateId: string | null;
+  readonly supersededByAssignmentId: string | null;
   readonly responsibilities: readonly string[];
+}
+
+export interface CurrentPublishedScheduleProjectionAssignment {
+  readonly assignmentId: string;
+  readonly version: number;
+  readonly scheduleVersionId: string;
+  readonly subjectMembershipId: string;
+  readonly locationId: string;
+  readonly locationLabel: string;
+  readonly timezone: string;
+  readonly localDate: string;
+  readonly localStartAt: string;
+  readonly localEndAt: string;
+  readonly resolvedStartAt: string;
+  readonly resolvedEndAt: string;
+  readonly graceBeforeSeconds: number;
+  readonly graceAfterSeconds: number;
+  readonly responsibilities: readonly string[];
+  readonly state: "published";
+}
+
+export interface CurrentPublishedScheduleProjection {
+  readonly locationId: string;
+  readonly locationLabel: string;
+  readonly timezone: string;
+  readonly currentScheduleVersionId: string | null;
+  readonly currentScheduleVersion: number | null;
+  readonly scheduleStatus: "published" | null;
+  readonly fromDate: string | null;
+  readonly throughDate: string | null;
+  readonly assignments: readonly CurrentPublishedScheduleProjectionAssignment[];
 }
 
 export interface PublishedAssignmentInput {
@@ -480,6 +512,16 @@ export function getScheduleAssignmentContext(
     client, "SELECT bm.get_schedule_assignment_context($1,$2,$3,$4,$5) AS result",
     [input.sessionId, supportId(input), input.locationId,
       input.scheduleVersionId, input.assignmentId]
+  ));
+}
+
+export function getCurrentPublishedScheduleProjection(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & { readonly locationId: string }
+): Promise<CurrentPublishedScheduleProjection | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.get_current_published_schedule_projection($1,$2,$3) AS result",
+    [input.sessionId, supportId(input), input.locationId]
   ));
 }
 

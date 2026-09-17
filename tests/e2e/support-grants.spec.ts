@@ -147,6 +147,52 @@ test("BM-011 request, approval, extension, and revocation use the frozen HTTP co
     });
     expect(missingIdempotencyKey.status()).toBe(400);
 
+    const legacyGrantId = randomUUID();
+    const legacyInspector = createDatabasePool(migrationDatabaseUrl);
+    let administratorSessionId: string;
+    try {
+      await legacyInspector.query(
+        `INSERT INTO bm.support_grants
+         (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
+          starts_at,ends_at,status,requested_by_user_id,scope_contract_version)
+         VALUES ($1,$2,$3,'READ_ONLY',ARRAY[$4]::uuid[],ARRAY['about'],ARRAY['view'],ARRAY['*'],
+          statement_timestamp()-interval '1 minute',statement_timestamp()+interval '1 hour',
+          'rejected',$3,0)`,
+        [tenantId, legacyGrantId, administratorUserId, locationId]
+      );
+      administratorSessionId = String((await legacyInspector.query<{ id: string }>(
+        "SELECT id FROM bm_auth.sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1",
+        [administratorUserId]
+      )).rows[0]?.id);
+    } finally {
+      await legacyInspector.end();
+    }
+    const rejectedSelection = await administratorPage.request.post("/api/v1/session/support-grant", {
+      headers: { origin: "http://localhost:3100", "content-type": "application/json" },
+      data: { tenantId, grantId: legacyGrantId }
+    });
+    expect(rejectedSelection.status()).toBe(404);
+    const selectedLegacyInspector = createDatabasePool(migrationDatabaseUrl);
+    try {
+      await selectedLegacyInspector.query(
+        `UPDATE bm_auth.sessions SET selected_tenant_id=$1,selected_support_grant_id=$2
+          WHERE id=$3 AND user_id=$4`,
+        [tenantId, legacyGrantId, administratorSessionId, administratorUserId]
+      );
+      const deniedBusinessRead = await administratorPage.request.get(
+        `/api/v1/locations/${locationId}/about`
+      );
+      expect(deniedBusinessRead.status()).toBe(401);
+      expect(await deniedBusinessRead.json()).toEqual({ error: "unauthenticated" });
+      await selectedLegacyInspector.query(
+        `UPDATE bm_auth.sessions SET selected_tenant_id=NULL,selected_support_grant_id=NULL
+          WHERE id=$1 AND user_id=$2`,
+        [administratorSessionId, administratorUserId]
+      );
+    } finally {
+      await selectedLegacyInspector.end();
+    }
+
     const requestedResponse = await administratorPage.request.post("/api/v1/support-grants", {
       headers: mutationHeaders(requestKey),
       data: requestBody

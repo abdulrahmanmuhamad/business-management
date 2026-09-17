@@ -79,11 +79,12 @@ describe("BM-011 frozen support contracts", () => {
     expect(authorize({
       grants: [],
       support: {
+        scopeContractVersion: 1,
         mode: "READ_ONLY",
         locations: [locationId],
-        features: ["about"],
-        actions: ["view"],
-        fields: ["public-literal:*"]
+        recordTypes: ["locations"],
+        publicActions: ["view"],
+        publicFields: ["*"]
       }
     }, {
       locationId,
@@ -94,11 +95,12 @@ describe("BM-011 frozen support contracts", () => {
     expect(authorize({
       grants: [],
       support: {
+        scopeContractVersion: 1,
         mode: "READ_ONLY",
         locations: [locationId],
-        features: ["about"],
-        actions: ["view"],
-        fields: ["public-literal:*"]
+        recordTypes: ["locations"],
+        publicActions: ["view"],
+        publicFields: ["*"]
       }
     }, {
       locationId,

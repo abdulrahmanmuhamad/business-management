@@ -457,11 +457,16 @@ describe("BM-007 support RLS and fresh service authorization", () => {
     await pool.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [adminUserId]);
     await expect(resolvePolicyContext(pool, adminUserId, { selectedTenantId: fixture.tenantId }))
       .rejects.toThrow("not authorized");
-    const createGrant = async (locations: string[], fields: string[]) => {
+    const createGrant = async (
+      locations: string[],
+      fields: string[],
+      startsAt = new Date(Date.now() - 60_000),
+      endsAt = new Date(Date.now() + 600_000)
+    ) => {
       const grantId = await requestSupportGrant(pool, {
         tenantId: fixture.tenantId, administratorUserId: adminUserId, mode: "READ_ONLY",
         locations, features: ["about"], actions: ["view"], fields,
-        startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 600_000),
+        startsAt, endsAt,
         idempotencyKey: randomUUID()
       });
       await approveSupportGrant(pool, {
@@ -485,11 +490,7 @@ describe("BM-007 support RLS and fresh service authorization", () => {
       locationId: fixture.locationB, supportGrantId: grantId
     })).rejects.toThrow();
 
-    const narrowedId = await createGrant([fixture.locationA, fixture.locationB], allFields);
-    await migrator.query(
-      "UPDATE bm.support_grants SET locations = ARRAY[$2]::uuid[] WHERE id = $1",
-      [narrowedId, fixture.locationA]
-    );
+    const narrowedId = await createGrant([fixture.locationA], allFields);
     await expect(readAuthorizedLocationAbout(pool, {
       tenantId: fixture.tenantId, actorUserId: adminUserId,
       locationId: fixture.locationB, supportGrantId: narrowedId
@@ -511,11 +512,9 @@ describe("BM-007 support RLS and fresh service authorization", () => {
       locationId: fixture.locationA, supportGrantId: revokedId
     })).rejects.toThrow("not active");
 
-    const expiredId = await createGrant([fixture.locationA], allFields);
-    await migrator.query(
-      `UPDATE bm.support_grants SET starts_at = transaction_timestamp() - interval '2 minutes',
-       ends_at = transaction_timestamp() - interval '1 minute' WHERE id = $1`,
-      [expiredId]
+    const expiredId = await createGrant(
+      [fixture.locationA], allFields,
+      new Date(Date.now() - 120_000), new Date(Date.now() - 60_000)
     );
     await expect(readAuthorizedLocationAbout(pool, {
       tenantId: fixture.tenantId, actorUserId: adminUserId,

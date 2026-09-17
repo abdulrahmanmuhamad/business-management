@@ -15,6 +15,7 @@ import {
   processOneEvidenceVerificationJobEnqueue,
   provisionIdentity,
   provisionTenantPrimaryOwner,
+  resolvePolicyContext,
   settleEvidenceVerificationFailure,
   settleEvidenceVerificationSuccess,
   startEvidenceIntake,
@@ -67,7 +68,7 @@ const bm009ReadReplayChecksum = "af078938873c854f516f8efd2b23df92d2fdbf2db9be2f2
 const bm010LiveAccessMigrations = ["030_bm010_live_access_foundation.sql"];
 const bm010LiveAccessChecksum = "07626fdde5b4e6b229ae86651772786280f3abf23e7892867c1b8eb36bd1f274";
 const bm011SupportMigrations = ["031_bm011_support_grants.sql"];
-const bm011SupportChecksum = "81791f1f68daa1e9e1fdaf04111edfb0be6b899fbadc94e744e4d9aba7b499ee";
+const bm011SupportChecksum = "9c982a7575b766d41f8fa655434cfd25fa7e3f7a2e0826757d7f4d125cad2c73";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -90,9 +91,13 @@ async function disposable(check: (url: string) => Promise<void>) {
   const admin = createDatabasePool(baseUrl.toString());
   const url = new URL(baseUrl);
   url.pathname = "/" + name;
+  let checkError: unknown;
   try {
     await admin.query(`CREATE DATABASE "${name}"`);
     await check(url.toString());
+  } catch (error) {
+    checkError = error;
+    throw error;
   } finally {
     try {
       let activeConnections = 0;
@@ -105,7 +110,11 @@ async function disposable(check: (url: string) => Promise<void>) {
         await delay(50);
       }
       if (activeConnections !== 0) {
-        throw new Error(`Disposable migration database retained ${activeConnections} connection(s).`);
+        const leak = new Error(`Disposable migration database retained ${activeConnections} connection(s).`);
+        if (checkError !== undefined) {
+          throw new AggregateError([checkError, leak], "Migration regression failed and retained a connection.");
+        }
+        throw leak;
       }
       await admin.query(`DROP DATABASE IF EXISTS "${name}"`);
     } finally {
@@ -601,20 +610,31 @@ describe("forward migration discipline", () => {
           "INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)",
           [administratorId]
         );
-        const approvedId = randomUUID(), rejectedId = randomUUID();
-        await database.query(
-          `INSERT INTO bm.support_grants
-           (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
-            starts_at,ends_at,status,requested_by_user_id,approved_by_membership_id,approved_at)
-           VALUES
-           ($1,$2,$4,'READ_ONLY',ARRAY[$5]::uuid[],ARRAY['about','integration_settings'],
-            ARRAY['view'],ARRAY['*'],statement_timestamp()-interval '1 minute',
-            statement_timestamp()+interval '1 hour','approved',$4,$6,statement_timestamp()),
-           ($1,$3,$4,'READ_ONLY',ARRAY[$5]::uuid[],ARRAY['support_grants'],
-            ARRAY['view'],ARRAY['secret'],statement_timestamp()-interval '1 minute',
-            statement_timestamp()+interval '1 hour','rejected',$4,NULL,NULL)`,
-          [tenantId, approvedId, rejectedId, administratorId, locationId, ownerMembershipId]
-        );
+        const approvedId = randomUUID(), safeId = randomUUID(), multiId = randomUUID();
+        const wildcardId = randomUUID(), evidenceId = randomUUID(), scheduleId = randomUUID();
+        const rejectedId = randomUUID();
+        const legacyFixtures = [
+          { id: approvedId, features: ["some_unknown_feature"], fields: ["secret"], status: "approved" },
+          { id: safeId, features: ["about"], fields: ["name"], status: "approved" },
+          { id: multiId, features: ["about", "some_unknown_feature"], fields: ["name"], status: "approved" },
+          { id: wildcardId, features: ["about"], fields: ["*"], status: "approved" },
+          { id: evidenceId, features: ["evidence"], fields: ["*"], status: "approved" },
+          { id: scheduleId, features: ["schedules"], fields: ["*"], status: "approved" },
+          { id: rejectedId, features: ["support_grants"], fields: ["secret"], status: "rejected" }
+        ] as const;
+        for (const legacy of legacyFixtures) {
+          await database.query(
+            `INSERT INTO bm.support_grants
+             (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
+              starts_at,ends_at,status,requested_by_user_id,approved_by_membership_id,approved_at)
+             VALUES ($1,$2,$3,'READ_ONLY',ARRAY[$4]::uuid[],$5::text[],ARRAY['view'],$6::text[],
+              statement_timestamp()-interval '1 minute',statement_timestamp()+interval '1 hour',
+              $7,$3,$8,$9)`,
+            [tenantId, legacy.id, administratorId, locationId, [...legacy.features], [...legacy.fields],
+              legacy.status, legacy.status === "approved" ? ownerMembershipId : null,
+              legacy.status === "approved" ? new Date() : null]
+          );
+        }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
         expect(migrated.stdout.trim().split(/\r?\n/u).at(-1))
@@ -631,18 +651,95 @@ describe("forward migration discipline", () => {
              FROM bm.support_grants WHERE tenant_id=$1 ORDER BY id`,
           [tenantId]
         );
-        expect(rows.rows.find((row) => row.id === approvedId)).toMatchObject({
-          status: "approved",
-          record_types: ["locations"],
-          public_actions: ["view"],
-          public_fields: [],
-          scope_contract_version: 0
+        const sqlProbe = await database.connect();
+        const legacyResults: Record<string, boolean> = {};
+        try {
+          await sqlProbe.query("BEGIN");
+          await sqlProbe.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+          await sqlProbe.query("SELECT set_config('app.actor_id', $1, true)", [administratorId]);
+          const genericProbe = async (name: string, grantId: string, feature: string) => {
+            await sqlProbe.query("SELECT set_config('app.support_grant_id', $1, true)", [grantId]);
+            legacyResults[name] = (await sqlProbe.query<{ allowed: boolean }>(
+              "SELECT bm.support_scope_allows($1, $2, $3, 'view') AS allowed",
+              [tenantId, locationId, feature]
+            )).rows[0]?.allowed ?? false;
+          };
+          await genericProbe("unknown_feature", approvedId, "some_unknown_feature");
+          await genericProbe("safe_legacy", safeId, "about");
+          await genericProbe("known_plus_unknown", multiId, "about");
+          await genericProbe("legacy_wildcard_generic", wildcardId, "about");
+          await sqlProbe.query("SELECT set_config('app.support_grant_id', $1, true)", [evidenceId]);
+          legacyResults.evidence_wildcard = (await sqlProbe.query<{ allowed: boolean }>(
+            "SELECT bm.evidence_action_authorized($1,$2,'view','arbitrary_private_field','operational') AS allowed",
+            [tenantId, locationId]
+          )).rows[0]?.allowed ?? false;
+          legacyResults.scheduling = (await sqlProbe.query<{ allowed: boolean }>(
+            "SELECT bm.schedule_action_authorized($1,$2,NULL,$3,$4,'view',false,false) AS allowed",
+            [tenantId, administratorId, scheduleId, locationId]
+          )).rows[0]?.allowed ?? false;
+          legacyResults.live_access = (await sqlProbe.query<{ allowed: boolean }>(
+            `SELECT bm.schedule_scope_authorized(
+               $1,$2,NULL,$3,$4,ARRAY['view'],ARRAY['schedule'],statement_timestamp(),false,false
+             ) AS allowed`,
+            [tenantId, administratorId, scheduleId, locationId]
+          )).rows[0]?.allowed ?? false;
+        } finally {
+          await sqlProbe.query("ROLLBACK").catch(() => undefined);
+          sqlProbe.release();
+        }
+        expect(
+          legacyResults,
+          "BM-011 R1 legacy grants cannot bypass canonical support scope"
+        ).toEqual({
+          unknown_feature: false,
+          safe_legacy: false,
+          known_plus_unknown: false,
+          legacy_wildcard_generic: false,
+          evidence_wildcard: false,
+          scheduling: false,
+          live_access: false
         });
-        expect(rows.rows.find((row) => row.id === rejectedId)).toMatchObject({
-          status: "rejected",
-          record_types: [],
-          scope_contract_version: 0
-        });
+        await expect(resolvePolicyContext(runtime, administratorId, {
+          selectedTenantId: tenantId,
+          supportGrantId: approvedId
+        })).rejects.toThrow("Support grant is not active");
+        for (const legacy of legacyFixtures) {
+          expect(rows.rows.find((row) => row.id === legacy.id)).toMatchObject({
+            status: "rejected",
+            record_types: [],
+            public_actions: [],
+            public_fields: [],
+            scope_contract_version: 0
+          });
+        }
+        await expect(database.query(
+          `INSERT INTO bm.support_grants
+           (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
+            starts_at,ends_at,status,requested_by_user_id,scope_contract_version)
+           VALUES ($1,$2,$3,'READ_ONLY',ARRAY[$4]::uuid[],ARRAY['about'],ARRAY['view'],ARRAY['name'],
+            statement_timestamp(),statement_timestamp()+interval '1 hour','requested',$3,2)`,
+          [tenantId, randomUUID(), administratorId, locationId]
+        )).rejects.toThrow("support_grants_contract_version_check");
+        await expect(database.query(
+          `INSERT INTO bm.support_grants
+           (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
+            starts_at,ends_at,status,requested_by_user_id,approved_by_membership_id,approved_at,
+            scope_contract_version)
+           VALUES ($1,$2,$3,'READ_ONLY',ARRAY[$4]::uuid[],ARRAY['about'],ARRAY['view'],ARRAY['name'],
+            statement_timestamp(),statement_timestamp()+interval '1 hour','approved',$3,$5,
+            statement_timestamp(),0)`,
+          [tenantId, randomUUID(), administratorId, locationId, ownerMembershipId]
+        )).rejects.toThrow("support_grants_approved_contract_check");
+        await expect(database.query(
+          `INSERT INTO bm.support_grants
+           (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
+            starts_at,ends_at,status,requested_by_user_id,record_types,public_actions,public_fields,
+            scope_contract_version)
+           VALUES ($1,$2,$3,'READ_ONLY',ARRAY[$4]::uuid[],ARRAY['integration_settings'],ARRAY['view'],
+            ARRAY['name'],statement_timestamp(),statement_timestamp()+interval '1 hour','requested',$3,
+            ARRAY['locations'],ARRAY['view'],ARRAY['name'],1)`,
+          [tenantId, randomUUID(), administratorId, locationId]
+        )).rejects.toThrow("support_grants_canonical_projection_check");
         expect((await database.query(
           `SELECT has_table_privilege('bm_app','bm.support_grants','INSERT,UPDATE,DELETE') AS mutates`
         )).rows[0]?.mutates).toBe(false);
@@ -1917,10 +2014,19 @@ describe("forward migration discipline", () => {
     runtimeUrl.pathname = new URL(url).pathname;
     const runtime = createDatabasePool(runtimeUrl.toString());
     try {
-      const scoped = await withPolicyTransaction(runtime, {
-        actorId: ids.admin, tenantId: ids.tenant, supportGrantId: ids.supportGrant
-      }, (runtimeClient) => runtimeClient.query<{ id: string }>("SELECT id FROM bm.locations ORDER BY id"));
-      expect(scoped.rows.map((row) => row.id)).toEqual([ids.locationA]);
+      const legacyRuntime = await runtime.connect();
+      try {
+        await legacyRuntime.query("BEGIN");
+        await legacyRuntime.query("SET LOCAL ROLE bm_app");
+        await legacyRuntime.query("SELECT set_config('app.actor_id',$1,true)", [ids.admin]);
+        await legacyRuntime.query("SELECT set_config('app.tenant_id',$1,true)", [ids.tenant]);
+        await legacyRuntime.query("SELECT set_config('app.support_grant_id',$1,true)", [ids.supportGrant]);
+        const scoped = await legacyRuntime.query<{ id: string }>("SELECT id FROM bm.locations ORDER BY id");
+        expect(scoped.rows.map((row) => row.id)).toEqual([ids.locationA]);
+      } finally {
+        await legacyRuntime.query("ROLLBACK").catch(() => undefined);
+        legacyRuntime.release();
+      }
     } finally { await runtime.end(); }
     expect((await queryAsTenant<{ status: string }>(database, ids.tenant,
       "SELECT status FROM bm.support_grants WHERE id = $1", [ids.supportGrant]
@@ -1934,6 +2040,9 @@ describe("forward migration discipline", () => {
       ...mg02Migrations.map((name) => `applied ${name}`),
       ...allMigrations.slice(existingMigrations.length).map((name) => `applied ${name}`)
     ]);
+    expect((await queryAsTenant<{ status: string }>(database, ids.tenant,
+      "SELECT status FROM bm.support_grants WHERE id = $1", [ids.supportGrant]
+    ))[0]?.status).toBe("rejected");
     const canonicalScope = await database.connect();
     try {
       await canonicalScope.query("BEGIN");
@@ -1951,19 +2060,16 @@ describe("forward migration discipline", () => {
       await emptyGrant.query("BEGIN");
       await emptyGrant.query("SELECT set_config('app.tenant_id', $1, true)", [ids.tenant]);
       const emptyId = randomUUID();
-      await emptyGrant.query(
+      await expect(emptyGrant.query(
         `INSERT INTO bm.support_grants
          (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
-          starts_at, ends_at, status, requested_by_user_id)
+          starts_at, ends_at, status, requested_by_user_id,record_types,public_actions,
+          public_fields,scope_contract_version)
          VALUES ($1, $2, $3, 'READ_ONLY', ARRAY[]::uuid[], ARRAY['about'], ARRAY['view'], ARRAY['name'],
-          transaction_timestamp(), transaction_timestamp() + interval '1 hour', 'requested', $3)`,
+          transaction_timestamp(), transaction_timestamp() + interval '1 hour', 'requested', $3,
+          ARRAY['locations'],ARRAY['view'],ARRAY['name'],1)`,
         [ids.tenant, emptyId, ids.admin]
-      );
-      await expect(emptyGrant.query(
-        `UPDATE bm.support_grants SET status = 'approved', approved_by_membership_id = $2,
-         approved_at = transaction_timestamp() WHERE id = $1`,
-        [emptyId, ids.ownerMembership]
-      )).rejects.toThrow("support_grants_active_locations_nonempty");
+      )).rejects.toThrow("support_grants_public_scope_check");
     } finally { await emptyGrant.query("ROLLBACK").catch(() => undefined); emptyGrant.release(); }
     const replay = run("migrate.mjs", url);
     expect(replay.status, replay.stderr).toBe(0);

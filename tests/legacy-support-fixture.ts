@@ -1,13 +1,21 @@
 /**
- * Legacy BM-007 fixture writer used only by pre-BM-011 regression suites.
+ * Compatibility fixture writer used only by pre-BM-011 regression suites.
  * Production support management uses session-derived command capabilities.
- * These fixtures intentionally create contract-version-0 rows so old evidence
- * and scheduling authorization tests continue to exercise upgrade behavior.
+ * These fixtures create fully mapped canonical-v1 rows so historical consumer
+ * tests do not depend on the legacy authority path removed by BM-011 R1.
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabasePool } from "@bm/database";
 import { createDatabasePool } from "@bm/database";
-import type { PermissionAction } from "@bm/domain";
+import {
+  deriveSupportActions,
+  deriveSupportFeatures,
+  deriveSupportFields,
+  supportRecordTypeFeatures,
+  type PermissionAction,
+  type SupportAction,
+  type SupportRecordType
+} from "@bm/domain";
 
 interface LegacyRequestInput {
   readonly tenantId: string;
@@ -42,6 +50,42 @@ interface LegacyRevokeInput {
 }
 
 const replay = new Map<string, { readonly hash: string; readonly id: string }>();
+
+function canonicalScope(input: LegacyRequestInput): {
+  readonly recordTypes: readonly SupportRecordType[];
+  readonly features: readonly string[];
+  readonly publicActions: readonly SupportAction[];
+  readonly actions: readonly PermissionAction[];
+  readonly publicFields: readonly string[];
+  readonly fields: readonly string[];
+} {
+  const recordTypes = Object.entries(supportRecordTypeFeatures)
+    .filter(([, features]) => features.some((feature) => input.features.includes(feature)))
+    .map(([recordType]) => recordType as SupportRecordType)
+    .sort();
+  const features = [...deriveSupportFeatures(recordTypes)].sort();
+  if (features.length !== input.features.length ||
+      !features.every((feature) => input.features.includes(feature))) {
+    throw new TypeError("Compatibility support fixtures require a complete canonical feature mapping.");
+  }
+  if (input.actions.some((action) => action === "manage_assignments")) {
+    throw new TypeError("Compatibility support fixtures require public BM-011 actions.");
+  }
+  const publicActions = input.actions
+    .map((action) => action === "manage_settings" ? "settings" : action)
+    .sort() as SupportAction[];
+  if (input.fields.includes("*")) {
+    throw new TypeError("Legacy wildcard fields cannot be promoted to canonical support authority.");
+  }
+  return {
+    recordTypes,
+    features,
+    publicActions,
+    actions: deriveSupportActions(publicActions),
+    publicFields: [...input.fields].sort(),
+    fields: deriveSupportFields([...input.fields].sort())
+  };
+}
 
 function inspector(): DatabasePool {
   const url = process.env.TEST_MIGRATION_DATABASE_URL;
@@ -79,6 +123,7 @@ export async function requestSupportGrant(
 
   const database = inspector();
   try {
+    const scope = canonicalScope(input);
     const administrator = await database.query<{ active: boolean }>(
       "SELECT bm.is_active_platform_administrator($1) AS active",
       [input.administratorUserId]
@@ -108,11 +153,14 @@ export async function requestSupportGrant(
       await database.query(
         `INSERT INTO bm.support_grants
          (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
-          starts_at,ends_at,requested_by_user_id,supersedes_grant_id,scope_contract_version)
-         VALUES ($1,$2,$3,$4,$5::uuid[],$6::text[],$7::text[],$8::text[],$9,$10,$3,$11,0)`,
+          starts_at,ends_at,requested_by_user_id,supersedes_grant_id,record_types,
+          public_actions,public_fields,scope_contract_version)
+         VALUES ($1,$2,$3,$4,$5::uuid[],$6::text[],$7::text[],$8::text[],$9,$10,$3,$11,
+          $12::text[],$13::text[],$14::text[],1)`,
         [input.tenantId, id, input.administratorUserId, input.mode, [...input.locations],
-          [...input.features], [...input.actions], [...input.fields], input.startsAt, input.endsAt,
-          input.supersedesGrantId ?? null]
+          [...scope.features], [...scope.actions], [...scope.fields], input.startsAt, input.endsAt,
+          input.supersedesGrantId ?? null, [...scope.recordTypes], [...scope.publicActions],
+          [...scope.publicFields]]
       );
       await database.query(
         `INSERT INTO bm.support_grant_history

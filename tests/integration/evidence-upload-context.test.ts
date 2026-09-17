@@ -269,6 +269,7 @@ async function supportGrant(options: {
   readonly fields?: readonly string[];
   readonly startsAt?: Date;
   readonly endsAt?: Date;
+  readonly approve?: boolean;
 }, selectedAdministratorId = administratorId): Promise<string> {
   const id = await requestSupportGrant(pool, {
     tenantId: tenantA.tenantId,
@@ -282,14 +283,16 @@ async function supportGrant(options: {
     endsAt: options.endsAt ?? new Date(Date.now() + 3_600_000),
     idempotencyKey: randomUUID()
   });
-  await approveSupportGrant(pool, {
-    tenantId: tenantA.tenantId,
-    grantId: id,
-    ownerUserId: tenantA.ownerId,
-    authMethod: "passkey",
-    expectedVersion: 1,
-    idempotencyKey: randomUUID()
-  });
+  if (options.approve !== false) {
+    await approveSupportGrant(pool, {
+      tenantId: tenantA.tenantId,
+      grantId: id,
+      ownerUserId: tenantA.ownerId,
+      authMethod: "passkey",
+      expectedVersion: 1,
+      idempotencyKey: randomUUID()
+    });
+  }
   return id;
 }
 
@@ -505,7 +508,7 @@ beforeAll(async () => {
     expectedVersion: 2,
     idempotencyKey: randomUUID()
   });
-  boundaryGrantId = await supportGrant({ mode: "FULL" });
+  boundaryGrantId = await supportGrant({ mode: "FULL", approve: false });
   foreignAdministratorGrantId = await supportGrant({ mode: "FULL" }, otherAdministratorId);
 
   for (const grantId of [
@@ -547,22 +550,30 @@ beforeAll(async () => {
       IF requested_boundary = 'before_start' THEN
         UPDATE bm.support_grants
            SET starts_at = statement_timestamp() + interval '1 microsecond',
-               ends_at = statement_timestamp() + interval '1 hour'
+               ends_at = statement_timestamp() + interval '1 hour', status = 'approved',
+               approved_by_membership_id = '${tenantA.ownerMembershipId}'::uuid,
+               approved_at = statement_timestamp(), version = 2
          WHERE id = requested_grant_id;
       ELSIF requested_boundary = 'at_start' THEN
         UPDATE bm.support_grants
            SET starts_at = statement_timestamp(),
-               ends_at = statement_timestamp() + interval '1 hour'
+               ends_at = statement_timestamp() + interval '1 hour', status = 'approved',
+               approved_by_membership_id = '${tenantA.ownerMembershipId}'::uuid,
+               approved_at = statement_timestamp(), version = 2
          WHERE id = requested_grant_id;
       ELSIF requested_boundary = 'before_end' THEN
         UPDATE bm.support_grants
            SET starts_at = statement_timestamp() - interval '1 hour',
-               ends_at = statement_timestamp() + interval '1 microsecond'
+               ends_at = statement_timestamp() + interval '1 microsecond', status = 'approved',
+               approved_by_membership_id = '${tenantA.ownerMembershipId}'::uuid,
+               approved_at = statement_timestamp(), version = 2
          WHERE id = requested_grant_id;
       ELSIF requested_boundary = 'at_end' THEN
         UPDATE bm.support_grants
            SET starts_at = statement_timestamp() - interval '1 hour',
-               ends_at = statement_timestamp()
+               ends_at = statement_timestamp(), status = 'approved',
+               approved_by_membership_id = '${tenantA.ownerMembershipId}'::uuid,
+               approved_at = statement_timestamp(), version = 2
          WHERE id = requested_grant_id;
       ELSE
         RAISE EXCEPTION 'Unknown test boundary';

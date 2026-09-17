@@ -3,13 +3,16 @@ export const BUSINESS_MUTATION_WINDOW_MILLISECONDS = 60_000;
 
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
-export type SchedulingMutationOperation =
+export type BusinessMutationOperation =
   | "schedule.template.create"
   | "schedule.draft.create"
   | "schedule.publish"
   | "schedule.override.apply"
   | "schedule.coverage.create"
-  | "schedule.coverage.revoke";
+  | "schedule.coverage.revoke"
+  | "support.request"
+  | "support.approve_or_extend"
+  | "support.revoke";
 
 interface FixedWindowEntry {
   count: number;
@@ -52,7 +55,7 @@ function pruneAndBound(store: BusinessRateLimitStore, now: number): void {
 export function consumeBusinessMutationRateLimit(input: {
   readonly actorUserId: string;
   readonly tenantId: string;
-  readonly operation: SchedulingMutationOperation;
+  readonly operation: BusinessMutationOperation;
   readonly now?: number;
   readonly store?: BusinessRateLimitStore;
 }): BusinessRateLimitResult {

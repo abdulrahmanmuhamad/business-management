@@ -9,4 +9,3 @@ export type {
   OwnEntryPolicySubject,
   OwnEntryReadDecision
 } from "@bm/domain";
-

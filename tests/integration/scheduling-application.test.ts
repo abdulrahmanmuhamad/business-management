@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   assignLocation,
+  changeLocationAssignment,
   changeMembership,
   createDatabasePool,
   createLocationShiftTemplate,
@@ -16,6 +17,7 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   revokePermission,
+  revokeShiftAssignment,
   withTenantTransaction,
   type PublishedDraftAssignmentInput
 } from "@bm/database";
@@ -26,14 +28,18 @@ import {
   listLocationScheduleAssignmentsForRange,
   prepareSchedulePublication,
   projectScheduleAssignments,
-  SchedulingNotFoundError
+  SchedulingNotFoundError,
+  SchedulingStateConflictError
 } from "../../apps/web/lib/scheduling.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (testDatabaseUrl === undefined) throw new Error("TEST_DATABASE_URL is required.");
+const migrationDatabaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+if (migrationDatabaseUrl === undefined) throw new Error("TEST_MIGRATION_DATABASE_URL is required.");
 const pool = createDatabasePool(testDatabaseUrl);
+const inspector = createDatabasePool(migrationDatabaseUrl);
 
 interface Actor {
   readonly userId: string;
@@ -164,7 +170,7 @@ async function draft(target: Fixture, subject: Actor) {
   return { template, created };
 }
 
-afterAll(async () => pool.end());
+afterAll(async () => Promise.all([pool.end(), inspector.end()]));
 
 describe("BM-009 application publication bridge", () => {
   it("materializes persisted intent, resolves the exact employee-location, and preserves grace", async () => {
@@ -300,6 +306,18 @@ describe("BM-009 application publication bridge", () => {
     expect(replayed.result).toEqual(overridden.result);
     await expect(applyPersistedScheduleOverride(pool, {
       ...input, startsAt: "2026-09-14T10:00:00Z"
+    })).rejects.toBeInstanceOf(SchedulingStateConflictError);
+    await expect(applyPersistedScheduleOverride(pool, {
+      ...input, endsAt: "2026-09-14T20:00:00Z"
+    })).rejects.toBeInstanceOf(SchedulingStateConflictError);
+    await expect(applyPersistedScheduleOverride(pool, {
+      ...input, subjectMembershipId: original.membershipId
+    })).rejects.toBeInstanceOf(SchedulingStateConflictError);
+    await expect(applyPersistedScheduleOverride(pool, {
+      ...input, notes: "Changed public reason"
+    })).rejects.toMatchObject({ code: "BM409" });
+    await expect(applyPersistedScheduleOverride(pool, {
+      ...input, expectedScheduleVersion: published.version + 1
     })).rejects.toMatchObject({ code: "BM409" });
     await expect(applyPersistedScheduleOverride(pool, {
       ...input, idempotencyKey: randomUUID()
@@ -326,6 +344,189 @@ describe("BM-009 application publication bridge", () => {
       graceAfterSeconds: 2580,
       responsibilities: []
     });
+    const residue = await inspector.query<{
+      assignments: number; overrides: number; audits: number; outbox: number;
+    }>(
+      `SELECT
+         (SELECT count(*)::int FROM bm.shift_assignments
+           WHERE tenant_id = $1 AND (id = $2 OR supersedes_assignment_id = $2)) AS assignments,
+         (SELECT count(*)::int FROM bm.schedule_overrides
+           WHERE tenant_id = $1 AND target_assignment_id = $2) AS overrides,
+         (SELECT count(*)::int FROM bm.audit_events
+           WHERE tenant_id = $1 AND action = 'schedule.override.applied'
+             AND details->>'target_assignment_id' = $2::text) AS audits,
+         (SELECT count(*)::int FROM bm.outbox_events
+           WHERE tenant_id = $1 AND event_type = 'schedule.published.v1'
+             AND payload->>'change' = 'corrected'
+             AND aggregate_id = $3) AS outbox`,
+      [target.tenantId, assignmentId, setup.created.scheduleVersionId]
+    );
+    expect(residue.rows[0]).toEqual({ assignments: 2, overrides: 1, audits: 1, outbox: 1 });
+  });
+
+  it.each(["membership", "employee-location"] as const)(
+    "replays from retained lineage after replacement %s inactivation",
+    async (revocation) => {
+      const target = await fixture(`app-replay-${revocation}`);
+      const original = await employee(target, `app-replay-${revocation}-original`);
+      const replacement = await employee(target, `app-replay-${revocation}-replacement`);
+      const setup = await draft(target, original);
+      const prepared = await prepareSchedulePublication(pool, {
+        sessionId: target.owner.sessionId, locationId: target.locationA,
+        scheduleVersionId: setup.created.scheduleVersionId
+      });
+      const published = await commitSchedulePublication(pool, {
+        sessionId: target.owner.sessionId, prepared,
+        expectedScheduleVersion: setup.created.version, idempotencyKey: randomUUID()
+      });
+      const input = {
+        sessionId: target.owner.sessionId, locationId: target.locationA,
+        scheduleVersionId: setup.created.scheduleVersionId,
+        assignmentId: published.assignmentIds[0] ?? "",
+        expectedScheduleVersion: published.version,
+        startsAt: "2026-09-14T07:00:00-04:00",
+        endsAt: "2026-09-14T15:00:00-04:00",
+        subjectMembershipId: replacement.membershipId,
+        notes: "Retained replay",
+        idempotencyKey: randomUUID()
+      } as const;
+      const first = await applyPersistedScheduleOverride(pool, input);
+      if (revocation === "membership") {
+        await changeMembership(pool, {
+          tenantId: target.tenantId, actorUserId: target.owner.userId,
+          membershipId: replacement.membershipId, role: "employee", status: "revoked",
+          expectedVersion: 1, idempotencyKey: randomUUID()
+        });
+      } else {
+        await changeLocationAssignment(pool, {
+          tenantId: target.tenantId, actorUserId: target.owner.userId,
+          assignmentId: replacement.employeeLocationId ?? "", role: "employee", status: "inactive",
+          activeFrom: "2020-01-01", expectedVersion: 1, idempotencyKey: randomUUID()
+        });
+      }
+      const replay = await applyPersistedScheduleOverride(pool, input);
+      expect(replay.result).toEqual(first.result);
+      const counts = await inspector.query<{ assignments: number; overrides: number; audits: number }>(
+        `SELECT
+           (SELECT count(*)::int FROM bm.shift_assignments
+             WHERE tenant_id = $1 AND (id = $2 OR supersedes_assignment_id = $2)) AS assignments,
+           (SELECT count(*)::int FROM bm.schedule_overrides
+             WHERE tenant_id = $1 AND target_assignment_id = $2) AS overrides,
+           (SELECT count(*)::int FROM bm.audit_events
+             WHERE tenant_id = $1 AND action = 'schedule.override.applied'
+               AND details->>'target_assignment_id' = $2::text) AS audits`,
+        [target.tenantId, input.assignmentId]
+      );
+      expect(counts.rows[0]).toEqual({ assignments: 2, overrides: 1, audits: 1 });
+    }
+  );
+
+  it("canonicalizes equivalent offsets and preserves microseconds through retained replay", async () => {
+    const target = await fixture("app-replay-fractional");
+    const original = await employee(target, "app-replay-fractional-original");
+    const replacement = await employee(target, "app-replay-fractional-replacement");
+    const setup = await draft(target, original);
+    const prepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId
+    });
+    const published = await commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared,
+      expectedScheduleVersion: setup.created.version, idempotencyKey: randomUUID()
+    });
+    const key = randomUUID();
+    const base = {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId,
+      assignmentId: published.assignmentIds[0] ?? "",
+      expectedScheduleVersion: published.version,
+      subjectMembershipId: replacement.membershipId,
+      idempotencyKey: key
+    } as const;
+    const first = await applyPersistedScheduleOverride(pool, {
+      ...base,
+      startsAt: "2026-09-14T07:00:00.123456-04:00",
+      endsAt: "2026-09-14T15:00:00.654321-04:00"
+    });
+    const replay = await applyPersistedScheduleOverride(pool, {
+      ...base,
+      startsAt: "2026-09-14T11:00:00.123456+00:00",
+      endsAt: "2026-09-14T19:00:00.654321Z"
+    });
+    expect(replay.result).toEqual(first.result);
+    const retained = await getScheduleAssignmentContext(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId,
+      assignmentId: first.result.resultingAssignmentId
+    });
+    expect(retained).toMatchObject({
+      localStartAt: "2026-09-14T07:00:00.123456",
+      localEndAt: "2026-09-14T15:00:00.654321",
+      resolvedStartAt: "2026-09-14T11:00:00.123456+00:00",
+      resolvedEndAt: "2026-09-14T19:00:00.654321+00:00"
+    });
+  });
+
+  it("replays the original command after the resulting assignment is superseded again", async () => {
+    const target = await fixture("app-replay-lineage");
+    const original = await employee(target, "app-replay-lineage-a");
+    const middle = await employee(target, "app-replay-lineage-b");
+    const final = await employee(target, "app-replay-lineage-c");
+    const setup = await draft(target, original);
+    const prepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId
+    });
+    const published = await commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared,
+      expectedScheduleVersion: setup.created.version, idempotencyKey: randomUUID()
+    });
+    const firstInput = {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId,
+      assignmentId: published.assignmentIds[0] ?? "",
+      expectedScheduleVersion: published.version,
+      startsAt: "2026-09-14T11:00:00Z", endsAt: "2026-09-14T19:00:00Z",
+      subjectMembershipId: middle.membershipId, idempotencyKey: randomUUID()
+    } as const;
+    const first = await applyPersistedScheduleOverride(pool, firstInput);
+    await applyPersistedScheduleOverride(pool, {
+      ...firstInput,
+      assignmentId: first.result.resultingAssignmentId,
+      expectedScheduleVersion: first.result.scheduleVersion,
+      startsAt: "2026-09-14T12:00:00Z", endsAt: "2026-09-14T20:00:00Z",
+      subjectMembershipId: final.membershipId,
+      idempotencyKey: randomUUID()
+    });
+    const replay = await applyPersistedScheduleOverride(pool, firstInput);
+    expect(replay.result).toEqual(first.result);
+  });
+
+  it("rejects a revoked target without manufacturing replay lineage", async () => {
+    const target = await fixture("app-revoked-target");
+    const subject = await employee(target, "app-revoked-target-employee");
+    const setup = await draft(target, subject);
+    const prepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId
+    });
+    const published = await commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared,
+      expectedScheduleVersion: setup.created.version, idempotencyKey: randomUUID()
+    });
+    const assignmentId = published.assignmentIds[0] ?? "";
+    const revoked = await revokeShiftAssignment(pool, {
+      sessionId: target.owner.sessionId, assignmentId,
+      expectedAssignmentVersion: 1, expectedScheduleVersion: published.version,
+      reason: "Synthetic revocation", idempotencyKey: randomUUID()
+    });
+    await expect(applyPersistedScheduleOverride(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId, assignmentId,
+      expectedScheduleVersion: revoked.scheduleVersion,
+      startsAt: "2026-09-14T11:00:00Z", endsAt: "2026-09-14T19:00:00Z",
+      subjectMembershipId: subject.membershipId, idempotencyKey: randomUUID()
+    })).rejects.toBeInstanceOf(SchedulingStateConflictError);
   });
 
   it("reauthorizes an identical override retry after current manager authority is revoked", async () => {
@@ -356,11 +557,10 @@ describe("BM-009 application publication bridge", () => {
       idempotencyKey: randomUUID()
     } as const;
     await applyPersistedScheduleOverride(pool, input);
-    expect(await listLocationScheduleAssignments(pool, {
+    expect((await listLocationScheduleAssignments(pool, {
       sessionId: approver.sessionId,
-      locationId: target.locationA,
-      locationLabel: "Synthetic app-override-reauthorize A"
-    })).not.toHaveLength(0);
+      locationId: target.locationA
+    })).assignments).not.toHaveLength(0);
     await revokePermission(pool, {
       tenantId: target.tenantId,
       actorUserId: target.owner.userId,
@@ -371,8 +571,7 @@ describe("BM-009 application publication bridge", () => {
     await expect(applyPersistedScheduleOverride(pool, input)).rejects.toBeInstanceOf(SchedulingNotFoundError);
     await expect(listLocationScheduleAssignments(pool, {
       sessionId: approver.sessionId,
-      locationId: target.locationA,
-      locationLabel: "Synthetic app-override-reauthorize A"
+      locationId: target.locationA
     })).rejects.toBeInstanceOf(SchedulingNotFoundError);
   });
 
@@ -441,12 +640,12 @@ describe("BM-009 application publication bridge", () => {
     });
     const assignments = await listLocationScheduleAssignments(pool, {
       sessionId: target.owner.sessionId,
-      locationId: target.locationA,
-      locationLabel: "Synthetic app-complete-list A"
+      locationId: target.locationA
     });
-    expect(assignments[0]?.local_date).toBe(fromDate);
-    expect((assignments.at(-1)?.local_date ?? "") > shiftIsoDate(today, 365)).toBe(true);
-    expect(assignments.every((assignment) => assignment.state === "published" &&
+    expect(assignments.assignments.some((assignment) => assignment.local_date === fromDate)).toBe(true);
+    expect(assignments.assignments.some((assignment) =>
+      assignment.local_date > shiftIsoDate(today, 365))).toBe(true);
+    expect(assignments.assignments.every((assignment) => assignment.state === "published" &&
       assignment.timezone === "Pacific/Kiritimati")).toBe(true);
   });
 });

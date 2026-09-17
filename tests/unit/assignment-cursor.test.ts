@@ -64,10 +64,22 @@ describe("BM-009 assignment snapshot cursors", () => {
   });
 
   it("detects projected-fact changes instead of traversing a moving list", () => {
-    const first = paginateAssignmentProjection({ items, limit: 1, cursor: null, secret, scope });
+    const snapshotIdentity = { scheduleVersionId: "schedule-a", scheduleVersion: 2 };
+    const first = paginateAssignmentProjection({
+      items, snapshotIdentity, limit: 1, cursor: null, secret, scope
+    });
     const cursor = parseAssignmentCursor(first.nextCursor ?? "", secret, scope);
     expect(() => paginateAssignmentProjection({
       items: items.map((item) => item.id === "b" ? { ...item, version: 2 } : item),
+      snapshotIdentity,
+      limit: 1,
+      cursor,
+      secret,
+      scope
+    })).toThrow(AssignmentSnapshotConflictError);
+    expect(() => paginateAssignmentProjection({
+      items,
+      snapshotIdentity: { scheduleVersionId: "schedule-b", scheduleVersion: 2 },
       limit: 1,
       cursor,
       secret,

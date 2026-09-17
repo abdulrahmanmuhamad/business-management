@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canonicalizeRfc3339Utc,
   isoWeekday,
   materializeOverrideInterval,
   materializeScheduleDraft
@@ -113,8 +114,40 @@ describe("BM-009 single-date override materialization", () => {
     })).toEqual({
       localStartAt: "2026-09-14T07:00:00",
       localEndAt: "2026-09-14T15:00:00",
-      resolvedStartAt: "2026-09-14T11:00:00Z",
-      resolvedEndAt: "2026-09-14T19:00:00Z",
+      resolvedStartAt: "2026-09-14T11:00:00+00:00",
+      resolvedEndAt: "2026-09-14T19:00:00+00:00",
+      startUtcOffsetSeconds: -14_400,
+      endUtcOffsetSeconds: -14_400
+    });
+  });
+
+  it("canonicalizes equivalent offsets without losing Foundation microseconds", () => {
+    expect([
+      "2026-09-14T07:00:00.123456-04:00",
+      "2026-09-14T11:00:00.123456Z",
+      "2026-09-14T11:00:00.1234560+00:00"
+    ].map(canonicalizeRfc3339Utc)).toEqual([
+      "2026-09-14T11:00:00.123456+00:00",
+      "2026-09-14T11:00:00.123456+00:00",
+      "2026-09-14T11:00:00.123456+00:00"
+    ]);
+    expect(canonicalizeRfc3339Utc("2026-01-01T00:15:00+05:45"))
+      .toBe("2025-12-31T18:30:00+00:00");
+    expect(() => canonicalizeRfc3339Utc("2026-09-14T11:00:00.1234567Z"))
+      .toThrow(/microsecond precision/iu);
+  });
+
+  it("preserves fractional precision in local and resolved override facts", () => {
+    expect(materializeOverrideInterval({
+      localDate: "2026-09-14",
+      timezone: "America/New_York",
+      startsAt: "2026-09-14T07:00:00.123456-04:00",
+      endsAt: "2026-09-14T15:00:00.654321-04:00"
+    })).toEqual({
+      localStartAt: "2026-09-14T07:00:00.123456",
+      localEndAt: "2026-09-14T15:00:00.654321",
+      resolvedStartAt: "2026-09-14T11:00:00.123456+00:00",
+      resolvedEndAt: "2026-09-14T19:00:00.654321+00:00",
       startUtcOffsetSeconds: -14_400,
       endUtcOffsetSeconds: -14_400
     });

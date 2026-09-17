@@ -5,6 +5,23 @@ import {
   type CurrentPublishedScheduleProjectionAssignment,
   type DatabasePool
 } from "@bm/database";
+import {
+  paginateAssignmentProjection,
+  parseAssignmentCursor,
+  type AssignmentCursorScope
+} from "../../apps/web/lib/assignment-cursor.js";
+import {
+  listLocationScheduleAssignments,
+  type PublicCurrentScheduleProjection
+} from "../../apps/web/lib/scheduling.js";
+
+const secret = "synthetic-current-projection-cursor-secret-32-bytes";
+const scope: AssignmentCursorScope = {
+  actorUserId: "40000000-0000-0000-0000-000000000001",
+  tenantId: "40000000-0000-0000-0000-000000000002",
+  locationId: "30000000-0000-0000-0000-000000000000",
+  supportGrantId: null
+};
 
 function assignment(index: number): CurrentPublishedScheduleProjectionAssignment {
   const id = index.toString(16).padStart(32, "0");
@@ -46,6 +63,49 @@ function projection(assignmentCount: number): CurrentPublishedScheduleProjection
   };
 }
 
+function instrumentedPool(result: CurrentPublishedScheduleProjection) {
+  const query = vi.fn(async (statement: string) => ({
+    rows: statement.startsWith("SELECT bm.get_current_published_schedule_projection")
+      ? [{ result }]
+      : []
+  }));
+  const client = {
+    query,
+    on: vi.fn(),
+    off: vi.fn(),
+    release: vi.fn()
+  };
+  return {
+    pool: { connect: vi.fn(async () => client) } as unknown as DatabasePool,
+    query
+  };
+}
+
+function snapshotIdentity(value: PublicCurrentScheduleProjection) {
+  return {
+    locationId: value.locationId,
+    locationLabel: value.locationLabel,
+    timezone: value.timezone,
+    currentScheduleVersionId: value.currentScheduleVersionId,
+    currentScheduleVersion: value.currentScheduleVersion,
+    scheduleStatus: value.scheduleStatus,
+    fromDate: value.fromDate,
+    throughDate: value.throughDate
+  };
+}
+
+function capabilityStatements(query: ReturnType<typeof vi.fn>): string[] {
+  return query.mock.calls.map(([statement]) => String(statement)).filter((statement) =>
+    statement.startsWith("SELECT bm.get_current_published_schedule_projection")
+  );
+}
+
+function expectNoRejectedReads(query: ReturnType<typeof vi.fn>): void {
+  const statements = query.mock.calls.map(([statement]) => String(statement));
+  expect(statements.some((statement) => statement.includes("list_dated_shift_assignments"))).toBe(false);
+  expect(statements.some((statement) => statement.includes("get_schedule_assignment_context"))).toBe(false);
+}
+
 describe("current published schedule projection wrapper", () => {
   it.each([0, 1000])(
     "uses one Foundation capability call for a %i-assignment projection",
@@ -79,4 +139,60 @@ describe("current published schedule projection wrapper", () => {
       expect(statements.some((statement) => statement.includes("get_schedule_assignment_context"))).toBe(false);
     }
   );
+});
+
+describe("Workforce current assignment-list projection", () => {
+  it("returns authorized empty with exactly one Foundation projection and no probing", async () => {
+    const database = instrumentedPool(projection(0));
+    const result = await listLocationScheduleAssignments(database.pool, {
+      sessionId: "40000000-0000-0000-0000-000000000000",
+      locationId: scope.locationId
+    });
+
+    expect(result).toMatchObject({
+      currentScheduleVersionId: null,
+      currentScheduleVersion: null,
+      scheduleStatus: null,
+      assignments: []
+    });
+    expect(capabilityStatements(database.query)).toHaveLength(1);
+    expectNoRejectedReads(database.query);
+  });
+
+  it("uses one projection for each 1,000-row first/cursor page without N+1 reads", async () => {
+    const database = instrumentedPool(projection(1000));
+    const firstProjection = await listLocationScheduleAssignments(database.pool, {
+      sessionId: "40000000-0000-0000-0000-000000000000",
+      locationId: scope.locationId
+    });
+    const first = paginateAssignmentProjection({
+      items: firstProjection.assignments,
+      snapshotIdentity: snapshotIdentity(firstProjection),
+      limit: 50,
+      cursor: null,
+      secret,
+      scope
+    });
+    expect(first.items).toHaveLength(50);
+    expect(capabilityStatements(database.query)).toHaveLength(1);
+
+    const cursor = parseAssignmentCursor(first.nextCursor ?? "", secret, scope);
+    expect(cursor).not.toBeNull();
+    const secondProjection = await listLocationScheduleAssignments(database.pool, {
+      sessionId: "40000000-0000-0000-0000-000000000000",
+      locationId: scope.locationId
+    });
+    const second = paginateAssignmentProjection({
+      items: secondProjection.assignments,
+      snapshotIdentity: snapshotIdentity(secondProjection),
+      limit: 100,
+      cursor,
+      secret,
+      scope
+    });
+    expect(second.items).toHaveLength(100);
+    expect(new Set([...first.items, ...second.items].map((item) => item.id)).size).toBe(150);
+    expect(capabilityStatements(database.query)).toHaveLength(2);
+    expectNoRejectedReads(database.query);
+  });
 });

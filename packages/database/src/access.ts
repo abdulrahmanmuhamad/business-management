@@ -9,7 +9,9 @@ import {
   type EffectiveGrant,
   type PermissionAction,
   type PermissionFeature,
-  type PermissionRequest
+  type PermissionRequest,
+  type SupportAction,
+  type SupportRecordType
 } from "@bm/domain";
 import { executeIdempotentCommand } from "./command.js";
 import type { DatabasePool, TenantClient } from "./pool.js";
@@ -173,13 +175,14 @@ export async function loadCurrentSupportAccess(
   grantId: string
 ): Promise<ActiveSupportAccess> {
   const result = await client.query<{
-    mode: "READ_ONLY" | "FULL"; locations: string[]; features: string[];
-    actions: PermissionAction[]; fields: string[]; record_types: string[];
+    mode: "READ_ONLY" | "FULL"; locations: string[]; scope_contract_version: number;
+    public_actions: SupportAction[]; public_fields: string[]; record_types: SupportRecordType[];
   }>(
-    `SELECT support.mode, support.locations, support.features, support.actions,
-       support.fields, support.record_types
+    `SELECT support.mode, support.locations, support.scope_contract_version,
+       support.public_actions, support.public_fields, support.record_types
      FROM bm.support_grants AS support
      WHERE support.id = $1 AND support.administrator_user_id = $2 AND support.status = 'approved'
+       AND support.scope_contract_version = 1
        AND bm.is_active_platform_administrator(support.administrator_user_id)
        AND support.starts_at <= statement_timestamp() AND statement_timestamp() < support.ends_at`,
     [grantId, userId]
@@ -187,8 +190,12 @@ export async function loadCurrentSupportAccess(
   const row = result.rows[0];
   if (row === undefined) throw new Error("Support grant is not active.");
   return {
-    mode: row.mode, locations: row.locations, features: row.features,
-    actions: row.actions, fields: row.fields, recordTypes: row.record_types
+    scopeContractVersion: row.scope_contract_version,
+    mode: row.mode,
+    locations: row.locations,
+    recordTypes: row.record_types,
+    publicActions: row.public_actions,
+    publicFields: row.public_fields
   };
 }
 

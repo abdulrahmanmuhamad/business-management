@@ -81,33 +81,10 @@ ALTER TABLE bm.support_grants
   ADD COLUMN revoked_by_user_id uuid REFERENCES bm_auth.users(id) ON DELETE RESTRICT,
   ADD COLUMN revoked_actor_kind text;
 
-UPDATE bm.support_grants AS support
-   SET record_types = ARRAY(
-         SELECT DISTINCT mapped.record_type
-           FROM unnest(support.features) AS feature(name)
-           CROSS JOIN LATERAL (
-             VALUES
-               (CASE WHEN feature.name = 'about' THEN 'locations' END),
-               (CASE WHEN feature.name IN ('payroll','employee_rates') THEN 'payroll' END),
-               (CASE WHEN feature.name = 'financial_reports' THEN 'reports' END),
-               (CASE WHEN feature.name IN ('memberships','location_assignments','permissions')
-                     THEN 'business_roles' END),
-               (CASE WHEN feature.name = 'evidence' THEN 'evidence' END),
-               (CASE WHEN feature.name = 'schedules' THEN 'scheduling' END)
-           ) AS mapped(record_type)
-          WHERE mapped.record_type IS NOT NULL
-          ORDER BY mapped.record_type
-       ),
-       public_actions = ARRAY(
-         SELECT DISTINCT CASE WHEN action.name = 'manage_settings' THEN 'settings' ELSE action.name END
-           FROM unnest(support.actions) AS action(name)
-          WHERE action.name IN ('view','create','edit','cancel','approve','export','manage_settings')
-          ORDER BY CASE WHEN action.name = 'manage_settings' THEN 'settings' ELSE action.name END
-       ),
-       public_fields = ARRAY(
-         SELECT field.name FROM unnest(support.fields) AS field(name)
-          WHERE field.name <> '*' ORDER BY field.name
-       );
+-- Pre-v1 support rows are retained as historical evidence, but are not
+-- partially promoted. There is no reviewed proof that every legacy feature,
+-- field, action, and wildcard has an exact public BM-011 meaning. Their empty
+-- canonical columns and contract version 0 therefore remain fail-closed.
 
 UPDATE bm.support_grants AS support
    SET revoked_by_user_id = membership.user_id,
@@ -169,11 +146,22 @@ BEGIN
 END
 $drop_legacy_checks$;
 
+-- A legacy row may have been historically approved, but after BM-011 it must
+-- not advertise or carry current usable authority. The frozen public mapping
+-- already projects the retained internal rejected state as revoked.
+UPDATE bm.support_grants
+   SET status = 'rejected'
+ WHERE scope_contract_version = 0
+   AND status = 'approved';
+
 ALTER TABLE bm.support_grants
+  ADD CONSTRAINT support_grants_approved_contract_check CHECK (
+    status <> 'approved' OR scope_contract_version = 1
+  ),
   ADD CONSTRAINT support_grants_approval_metadata_check CHECK (
     (approved_by_membership_id IS NULL) = (approved_at IS NULL) AND
     (status <> 'approved' OR approved_by_membership_id IS NOT NULL) AND
-    (status NOT IN ('requested','rejected') OR approved_by_membership_id IS NULL)
+    (status <> 'requested' OR approved_by_membership_id IS NULL)
   ),
   ADD CONSTRAINT support_grants_revocation_metadata_check CHECK (
     (status = 'revoked') =
@@ -247,6 +235,7 @@ AS $$
        AND support.administrator_user_id = bm.current_actor_id()
        AND bm.is_active_platform_administrator(support.administrator_user_id)
        AND support.status = 'approved'
+       AND support.scope_contract_version = 1
        AND support.starts_at <= statement_timestamp()
        AND statement_timestamp() < support.ends_at
        AND required_feature = ANY(support.features)
@@ -302,6 +291,17 @@ AS $$
                                  ELSE field.name END ORDER BY field.name), ARRAY[]::text[])
     FROM unnest(requested_fields) AS field(name)
 $$;
+
+-- Compatibility arrays exist only for older consumers. For canonical grants
+-- they are an exact immutable projection, never an independent authority path.
+ALTER TABLE bm.support_grants
+  ADD CONSTRAINT support_grants_canonical_projection_check CHECK (
+    scope_contract_version <> 1 OR (
+      features = bm.support_internal_features(record_types) AND
+      actions = bm.support_internal_actions(public_actions) AND
+      fields = bm.support_internal_fields(public_fields)
+    )
+  );
 
 CREATE FUNCTION bm.support_public_grant(support_row bm.support_grants)
 RETURNS jsonb

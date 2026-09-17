@@ -205,7 +205,8 @@ export async function withPolicyTransaction<T>(
          WHERE support.id = $1 AND support.tenant_id = bm.current_tenant_id()
            AND support.administrator_user_id = bm.current_actor_id()
            AND bm.is_active_platform_administrator(support.administrator_user_id)
-           AND support.status = 'approved' AND support.starts_at <= statement_timestamp()
+           AND support.status = 'approved' AND support.scope_contract_version = 1
+           AND support.starts_at <= statement_timestamp()
            AND statement_timestamp() < support.ends_at`,
         [context.supportGrantId]
       );
@@ -218,6 +219,7 @@ export async function withPolicyTransaction<T>(
         `SELECT 1 FROM bm.support_grants AS support
          WHERE support.id = $1 AND support.tenant_id = bm.current_tenant_id()
            AND support.administrator_user_id = bm.current_actor_id() AND support.status = 'approved'
+           AND support.scope_contract_version = 1
            AND bm.is_active_platform_administrator(support.administrator_user_id)
            AND support.starts_at <= statement_timestamp() AND statement_timestamp() < support.ends_at`,
         [context.supportGrantId]

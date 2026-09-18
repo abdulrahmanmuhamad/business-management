@@ -320,7 +320,8 @@
           "$ref": "#/$defs/Version"
         },
         "original_author_id": {
-          "$ref": "#/$defs/Id"
+          "$ref": "#/$defs/Id",
+          "description": "Opaque immutable origin-principal ID chosen by the server: tenant-membership ID for a normal authenticated tenant-user manual record, actual platform-administrator user ID for owner-approved support without tenant membership, or a reviewed service/import origin ID. Internal provenance retains actor kind; never infer namespace from the UUID. Provenance is not authority and only tenant-membership origin kind may qualify for personal correction under current policy."
         },
         "created_at": {
           "$ref": "#/$defs/Instant"
@@ -4899,12 +4900,17 @@
               "type": "null"
             }
           ]
+        },
+        "safe_drop_totals": {
+          "$ref": "#/$defs/SafeDropTotals"
         }
       },
       "required": [
         "items",
-        "next_cursor"
-      ]
+        "next_cursor",
+        "safe_drop_totals"
+      ],
+      "description": "Paginated authorized rows plus all authorized active/current Safe Drop totals for the requested business date. Totals are independent of cursor, limit and current-page row count; cursor pages retain the same SafeDropTotals snapshot_id/as_of."
     },
     "PayoutPage": {
       "type": "object",
@@ -6860,7 +6866,7 @@
         "liquid_cash",
         "total"
       ],
-      "description": "Full authorized business-day active sums from one snapshot, independent of paginated rows. Total is operational safe-drop category sum, not available cash."
+      "description": "All authorized active/current Safe Drop sums for the requested business date from one list/totals snapshot, independent of cursor, limit and current-page rows. Total is PNC Safe + Reg Safe + Liquid Cash, not available cash, revenue, profit or operating expense. An authorized empty day returns explicit zero category totals and total in that business day's/location's currency."
     },
     "FuelCoverageCommand": {
       "type": "object",

@@ -3038,7 +3038,7 @@
       "get": {
         "operationId": "listSafedrops",
         "summary": "listSafedrops",
-        "description": "Employee live interval and current/previous authorized business day; scoped manager/owner. No complete hidden payroll totals. PNC Safe requires stable configured machine ID valid for occurrence. Liquid Cash is existing-cash movement/classification, not revenue/operating expense; P2 destination deferred.",
+        "description": "Employee live interval and current/previous authorized business day; scoped manager/owner. Response includes full authorized active/current business-day Safe Drop totals independent of cursor, limit and paginated rows. business_date uses the configured business-cutoff start-date convention: D begins at D's local cutoff and ends at the next local date's independently resolved cutoff. The list and totals are one snapshot identified by SafeDropTotals.snapshot_id/as_of, and later cursor pages remain bound to it or return the existing 409 state conflict. No complete hidden payroll totals. PNC Safe requires stable configured machine ID valid for occurrence. Liquid Cash is existing-cash movement/classification, not revenue/operating expense; P2 destination deferred.",
         "parameters": [
           {
             "name": "locationId",

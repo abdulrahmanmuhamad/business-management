@@ -371,6 +371,119 @@ async function insertSuccessorRevision(
   return revisionId;
 }
 
+async function insertRevisionWithBusinessDay(
+  target: Fixture,
+  recordId: string,
+  businessDayId: string,
+  occurredAt: string
+): Promise<void> {
+  await queueQuery(
+    `INSERT INTO bm.operation_record_revisions
+       (tenant_id,id,location_id,operation_record_id,version,predecessor_revision_id,
+        actor_user_id,actor_kind,support_grant_id,saved_at,state,change,business_day_id,
+        occurred_at,source_utc_offset_minutes,employee_location_assignment_id,
+        permission_grant_id,permission_grant_version,work_authority_kind,
+        work_authority_id,work_authority_version,asserted_shift_assignment_id,command_id,notes)
+     SELECT revision.tenant_id,gen_random_uuid(),revision.location_id,
+            revision.operation_record_id,revision.version+1,revision.id,
+            revision.actor_user_id,revision.actor_kind,revision.support_grant_id,
+            statement_timestamp(),'active','corrected',$3,$4::timestamptz,
+            revision.source_utc_offset_minutes,revision.employee_location_assignment_id,
+            revision.permission_grant_id,revision.permission_grant_version,
+            revision.work_authority_kind,revision.work_authority_id,
+            revision.work_authority_version,revision.asserted_shift_assignment_id,
+            gen_random_uuid(),revision.notes
+       FROM bm.operation_records AS record
+       JOIN bm.operation_record_revisions AS revision
+         ON revision.tenant_id=record.tenant_id
+        AND revision.id=record.current_revision_id
+      WHERE record.tenant_id=$1 AND record.id=$2`,
+    [target.tenantId, recordId, businessDayId, occurredAt]
+  );
+}
+
+async function advanceSafeDropRevision(
+  target: Fixture,
+  recordId: string,
+  input: {
+    readonly businessDate: string;
+    readonly occurredAt: string;
+    readonly state?: "active" | "cancelled";
+    readonly category: "PNC Safe" | "Reg Safe" | "Liquid Cash";
+    readonly minorUnits: string;
+  }
+): Promise<string> {
+  const revisionId = randomUUID();
+  const state = input.state ?? "active";
+  const client = await inspector.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_queue_executor");
+    await client.query("SET CONSTRAINTS ALL DEFERRED");
+    const day = await client.query<{ id: string }>(
+      `SELECT id FROM bm.operations_business_day_for_date($1,$2,$3::date,true)`,
+      [target.tenantId, target.locationId, input.businessDate]
+    );
+    const businessDayId = day.rows[0]?.id;
+    if (businessDayId === undefined) throw new Error("Correction business day fixture missing.");
+    await client.query(
+      `INSERT INTO bm.operation_record_revisions
+         (tenant_id,id,location_id,operation_record_id,version,predecessor_revision_id,
+          actor_user_id,actor_kind,support_grant_id,saved_at,state,change,business_day_id,
+          occurred_at,source_utc_offset_minutes,employee_location_assignment_id,
+          permission_grant_id,permission_grant_version,work_authority_kind,
+          work_authority_id,work_authority_version,asserted_shift_assignment_id,command_id,notes)
+       SELECT revision.tenant_id,$3,revision.location_id,revision.operation_record_id,
+              revision.version+1,revision.id,revision.actor_user_id,revision.actor_kind,
+              revision.support_grant_id,statement_timestamp(),$4,
+              CASE WHEN $4='cancelled' THEN 'cancelled' ELSE 'corrected' END,
+              $5,$6::timestamptz,revision.source_utc_offset_minutes,
+              revision.employee_location_assignment_id,revision.permission_grant_id,
+              revision.permission_grant_version,revision.work_authority_kind,
+              revision.work_authority_id,revision.work_authority_version,
+              revision.asserted_shift_assignment_id,gen_random_uuid(),revision.notes
+         FROM bm.operation_records AS record
+         JOIN bm.operation_record_revisions AS revision
+           ON revision.tenant_id=record.tenant_id
+          AND revision.id=record.current_revision_id
+        WHERE record.tenant_id=$1 AND record.id=$2`,
+      [target.tenantId, recordId, revisionId, state, businessDayId, input.occurredAt]
+    );
+    await client.query(
+      `INSERT INTO bm.safe_drop_revisions
+         (tenant_id,operation_revision_id,operation_record_id,location_id,business_day_id,
+          category,amount_minor_units,currency,occurred_at,pnc_machine_id,pnc_machine_version,
+          pnc_machine_label_snapshot,pnc_machine_external_reference_snapshot,
+          pnc_machine_active_from_snapshot,pnc_machine_active_until_snapshot)
+       SELECT $1,$3,$2,$4,$5,$6,$7::bigint,'USD',$8::timestamptz,
+              CASE WHEN $6='PNC Safe' THEN machine.id END,
+              CASE WHEN $6='PNC Safe' THEN machine.version END,
+              CASE WHEN $6='PNC Safe' THEN machine.label END,
+              CASE WHEN $6='PNC Safe' THEN machine.external_reference END,
+              CASE WHEN $6='PNC Safe' THEN machine.active_from END,
+              CASE WHEN $6='PNC Safe' THEN machine.active_until END
+         FROM bm.pnc_machines AS machine
+        WHERE machine.tenant_id=$1 AND machine.location_id=$4 AND machine.id=$9`,
+      [target.tenantId, recordId, revisionId, target.locationId, businessDayId,
+        input.category, input.minorUnits, input.occurredAt, target.machineId]
+    );
+    await client.query(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=current_version+1,current_state=$4,
+              updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, recordId, revisionId, state]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+  return revisionId;
+}
+
 async function queueQuery<T extends Record<string, unknown>>(
   statement: string,
   parameters: readonly unknown[] = []
@@ -576,6 +689,60 @@ afterAll(async () => {
 });
 
 describe("MG-04 Operations Foundation business-day model", () => {
+  it("structurally enforces half-open containment for privileged revision inserts", async () => {
+    const target = await fixture("structural-containment");
+    const exactStart = await createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-17T04:00:00-04:00",
+      category: "Reg Safe",
+      pncMachineId: null
+    }));
+    const beforeEnd = await createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-18T03:59:59.999999-04:00",
+      category: "Liquid Cash",
+      pncMachineId: null
+    }));
+    expect(exactStart.businessDate).toBe("2026-09-17");
+    expect(beforeEnd.businessDate).toBe("2026-09-17");
+
+    const day = await queueQuery<{ id: string; starts_at: string; ends_at: string }>(
+      `SELECT day.id,day.starts_at::text,day.ends_at::text
+         FROM bm.business_days AS day
+        WHERE day.tenant_id=$1 AND day.location_id=$2 AND day.business_date='2026-09-17'`,
+      [target.tenantId, target.locationId]
+    );
+    const businessDayId = day.rows[0]?.id;
+    if (businessDayId === undefined) throw new Error("Structural containment day missing.");
+
+    await assertRejectedCode(insertRevisionWithBusinessDay(
+      target, exactStart.id, businessDayId, "2026-09-17T03:59:59.999999-04:00"
+    ), "23514");
+    await assertRejectedCode(insertRevisionWithBusinessDay(
+      target, exactStart.id, businessDayId, "2026-09-18T04:00:00-04:00"
+    ), "23514");
+
+    const foreign = await fixture("structural-containment-foreign");
+    const foreignRecord = await createSafeDrop(pool, createInput(foreign, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+    const foreignDay = await queueQuery<{ business_day_id: string }>(
+      `SELECT business_day_id FROM bm.operation_record_revisions
+        WHERE tenant_id=$1 AND operation_record_id=$2 AND version=1`,
+      [foreign.tenantId, foreignRecord.id]
+    );
+    const foreignBusinessDayId = foreignDay.rows[0]?.business_day_id;
+    if (foreignBusinessDayId === undefined) throw new Error("Foreign business day missing.");
+    await assertRejectedCode(insertRevisionWithBusinessDay(
+      target, exactStart.id, foreignBusinessDayId, "2026-09-17T12:00:00-04:00"
+    ), "23503");
+
+    const persisted = await getSafeDrop(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      recordId: exactStart.id
+    });
+    expect(persisted).toMatchObject({ id: exactStart.id, version: 1, businessDate: "2026-09-17" });
+  });
+
   it("uses a start-label cutoff, not midnight or the independent PNC cutoff", async () => {
     const target = await fixture("business-boundaries");
     const instants = [
@@ -1182,6 +1349,155 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
     });
     expect(fresh.items).toEqual([]);
     expect(fresh.totals.total.minorUnits).toBe("0");
+  });
+
+  it("selects the global head before day filtering and preserves a pre-correction snapshot", async () => {
+    const target = await fixture("cross-day-same-amount");
+    const created = await createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe", pncMachineId: null,
+      amount: { currency: "USD", minorUnits: "100" }
+    }));
+    const beforeCorrection = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17"
+    });
+    const revision2 = await advanceSafeDropRevision(target, created.id, {
+      businessDate: "2026-09-18",
+      occurredAt: "2026-09-18T12:00:00-04:00",
+      category: "Reg Safe",
+      minorUnits: "100"
+    });
+
+    const historicalA = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17",
+      continuation: {
+        snapshotId: beforeCorrection.snapshotId,
+        asOf: beforeCorrection.asOf
+      }
+    });
+    expect(historicalA.items.map((item) => [item.id, item.version, item.businessDate]))
+      .toEqual([[created.id, 1, "2026-09-17"]]);
+    expect(historicalA.totals.total.minorUnits).toBe("100");
+    expect(historicalA.snapshotId).toBe(beforeCorrection.snapshotId);
+
+    const [freshA, freshB, current] = await Promise.all([
+      listSafeDrops(pool, {
+        sessionId: target.owner.sessionId,
+        locationId: target.locationId,
+        businessDate: "2026-09-17"
+      }),
+      listSafeDrops(pool, {
+        sessionId: target.owner.sessionId,
+        locationId: target.locationId,
+        businessDate: "2026-09-18"
+      }),
+      getSafeDrop(pool, {
+        sessionId: target.owner.sessionId,
+        locationId: target.locationId,
+        recordId: created.id
+      })
+    ]);
+    expect(freshA.items).toEqual([]);
+    expect(freshA.totals.total.minorUnits).toBe("0");
+    expect(freshB.items.map((item) => [item.id, item.version, item.amount.minorUnits]))
+      .toEqual([[created.id, 2, "100"]]);
+    expect(freshB.totals.total.minorUnits).toBe("100");
+    expect(current).toMatchObject({
+      id: created.id, version: 2, businessDate: "2026-09-18", status: "active"
+    });
+    const storedHead = await queueQuery<{ current_revision_id: string }>(
+      "SELECT current_revision_id FROM bm.operation_records WHERE tenant_id=$1 AND id=$2",
+      [target.tenantId, created.id]
+    );
+    expect(storedHead.rows[0]?.current_revision_id).toBe(revision2);
+  });
+
+  it("uses only the changed-amount/category global head for totals and PNC selection", async () => {
+    const target = await fixture("cross-day-changed-facts");
+    const created = await createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-17T12:00:00-04:00",
+      category: "PNC Safe",
+      amount: { currency: "USD", minorUnits: "100" }
+    }));
+    await advanceSafeDropRevision(target, created.id, {
+      businessDate: "2026-09-18",
+      occurredAt: "2026-09-18T12:00:00-04:00",
+      category: "Reg Safe",
+      minorUnits: "250"
+    });
+    const [dayA, dayB] = await Promise.all([
+      listSafeDrops(pool, {
+        sessionId: target.owner.sessionId,
+        locationId: target.locationId,
+        businessDate: "2026-09-17"
+      }),
+      listSafeDrops(pool, {
+        sessionId: target.owner.sessionId,
+        locationId: target.locationId,
+        businessDate: "2026-09-18"
+      })
+    ]);
+    expect(dayA.items).toEqual([]);
+    expect(dayA.totals).toMatchObject({
+      pncSafe: { minorUnits: "0" }, regSafe: { minorUnits: "0" }, total: { minorUnits: "0" }
+    });
+    expect(dayB.items).toHaveLength(1);
+    expect(dayB.items[0]).toMatchObject({
+      id: created.id, version: 2, category: "Reg Safe", amount: { minorUnits: "250" }
+    });
+    expect(dayB.totals).toMatchObject({
+      pncSafe: { minorUnits: "0" }, regSafe: { minorUnits: "250" }, total: { minorUnits: "250" }
+    });
+
+    const historicalPnc = await queueQuery<{ operation_record_id: string }>(
+      `SELECT safe_drop.operation_record_id
+         FROM bm.safe_drop_revisions AS safe_drop
+         JOIN bm.operation_records AS record
+           ON record.tenant_id=safe_drop.tenant_id
+          AND record.id=safe_drop.operation_record_id
+          AND record.current_revision_id=safe_drop.operation_revision_id
+          AND record.current_state='active'
+        WHERE safe_drop.tenant_id=$1 AND safe_drop.location_id=$2
+          AND safe_drop.pnc_machine_id=$3 AND safe_drop.category='PNC Safe'
+          AND safe_drop.occurred_at >= '2026-09-17T04:00:00-04:00'::timestamptz
+          AND safe_drop.occurred_at < '2026-09-18T04:00:00-04:00'::timestamptz`,
+      [target.tenantId, target.locationId, target.machineId]
+    );
+    expect(historicalPnc.rows).toEqual([]);
+  });
+
+  it("does not resurrect an active historical day when the global head is cancelled", async () => {
+    const target = await fixture("cross-day-cancelled-head");
+    const created = await createSafeDrop(pool, createInput(target, {
+      category: "Liquid Cash", pncMachineId: null,
+      amount: { currency: "USD", minorUnits: "100" }
+    }));
+    await advanceSafeDropRevision(target, created.id, {
+      businessDate: "2026-09-18",
+      occurredAt: "2026-09-18T12:00:00-04:00",
+      state: "cancelled",
+      category: "Liquid Cash",
+      minorUnits: "100"
+    });
+    const [dayA, dayB] = await Promise.all([
+      listSafeDrops(pool, {
+        sessionId: target.owner.sessionId,
+        locationId: target.locationId,
+        businessDate: "2026-09-17"
+      }),
+      listSafeDrops(pool, {
+        sessionId: target.owner.sessionId,
+        locationId: target.locationId,
+        businessDate: "2026-09-18"
+      })
+    ]);
+    expect(dayA.items).toEqual([]);
+    expect(dayA.totals.total.minorUnits).toBe("0");
+    expect(dayB.items).toEqual([]);
+    expect(dayB.totals.total.minorUnits).toBe("0");
   });
 
   it("projects a many-row evidence-linked page with the set-based list path", async () => {
@@ -1866,29 +2182,38 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
           WHERE tenant_id=$1 AND location_id=$2 AND id=$3`,
         [target.tenantId, target.locationId, created.id]
       );
-      const currentPlan = await client.query<{ "QUERY PLAN": string }>(
+      const dayPagePlan = await client.query<{ "QUERY PLAN": string }>(
         `EXPLAIN (COSTS OFF)
-         SELECT DISTINCT ON (operation_record_id) operation_record_id,id,version,state
-           FROM bm.operation_record_revisions
-          WHERE tenant_id=$1 AND location_id=$2 AND business_day_id=$3
-            AND saved_at <= statement_timestamp()
-          ORDER BY operation_record_id,version DESC,id DESC`,
+         WITH global_heads AS MATERIALIZED (
+           SELECT DISTINCT ON (operation_record_id)
+                  operation_record_id,id,version,state,business_day_id,occurred_at
+             FROM bm.operation_record_revisions
+            WHERE tenant_id=$1 AND location_id=$2
+              AND saved_at <= statement_timestamp()
+            ORDER BY operation_record_id,version DESC,id DESC
+         )
+         SELECT operation_record_id,id,version,state,occurred_at
+           FROM global_heads
+          WHERE business_day_id=$3 AND state='active'
+          ORDER BY occurred_at,operation_record_id
+          LIMIT 101`,
         [target.tenantId, target.locationId, businessDayId]
       );
       const totalsPlan = await client.query<{ "QUERY PLAN": string }>(
         `EXPLAIN (COSTS OFF)
-         WITH heads AS (
+         WITH global_heads AS MATERIALIZED (
            SELECT DISTINCT ON (revision.operation_record_id)
-                  revision.operation_record_id,revision.id,revision.state
+                  revision.operation_record_id,revision.id,revision.state,
+                  revision.business_day_id
              FROM bm.operation_record_revisions AS revision
-            WHERE revision.tenant_id=$1 AND revision.location_id=$2
-              AND revision.business_day_id=$3 AND revision.saved_at <= statement_timestamp()
-            ORDER BY revision.operation_record_id,revision.version DESC,revision.id DESC
+             WHERE revision.tenant_id=$1 AND revision.location_id=$2
+               AND revision.saved_at <= statement_timestamp()
+             ORDER BY revision.operation_record_id,revision.version DESC,revision.id DESC
          )
          SELECT sum(safe_drop.amount_minor_units)
-           FROM heads JOIN bm.safe_drop_revisions AS safe_drop
-             ON safe_drop.tenant_id=$1 AND safe_drop.operation_revision_id=heads.id
-          WHERE heads.state='active'`,
+           FROM global_heads JOIN bm.safe_drop_revisions AS safe_drop
+             ON safe_drop.tenant_id=$1 AND safe_drop.operation_revision_id=global_heads.id
+          WHERE global_heads.business_day_id=$3 AND global_heads.state='active'`,
         [target.tenantId, target.locationId, businessDayId]
       );
       const pncRows = await client.query<{ operation_record_id: string }>(
@@ -1928,10 +2253,17 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       expect(plannerDefaults.rows[0]).toEqual({ enable_seqscan: "on", enable_sort: "on" });
       expect(lookupPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
         .toMatch(/Index (?:Only )?Scan using operation_records_/u);
-      expect(currentPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
-        .toContain("operation_revisions_day_snapshot_idx");
-      expect(totalsPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
-        .toContain("operation_revisions_day_snapshot_idx");
+      const dayPlanText = dayPagePlan.rows.map((row) => row["QUERY PLAN"]).join("\n");
+      const totalsPlanText = totalsPlan.rows.map((row) => row["QUERY PLAN"]).join("\n");
+      expect(dayPlanText).toContain("CTE global_heads");
+      expect(dayPlanText).toMatch(/operation_revisions_visible_head_idx|Seq Scan on operation_record_revisions/u);
+      expect(dayPlanText.indexOf("saved_at <= statement_timestamp()"))
+        .toBeLessThan(dayPlanText.indexOf("business_day_id"));
+      expect(totalsPlanText).toContain("CTE global_heads");
+      expect(totalsPlanText)
+        .toMatch(/operation_revisions_visible_head_idx|Seq Scan on operation_record_revisions/u);
+      expect(totalsPlanText.indexOf("saved_at <= statement_timestamp()"))
+        .toBeLessThan(totalsPlanText.indexOf("business_day_id"));
       expect(pncPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
         .toContain("safe_drop_pnc_window_idx");
       await client.query("COMMIT");

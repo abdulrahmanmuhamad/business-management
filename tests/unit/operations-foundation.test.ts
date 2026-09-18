@@ -129,4 +129,24 @@ describe("MG-04 Safe Drop Foundation input boundary", () => {
     expect(listBody).toContain("evidence_by_revision AS");
     expect(listBody).toContain("GROUP BY link.operation_revision_id");
   });
+
+  it("defines containment and global-visible-head ordering below application orchestration", () => {
+    const migration = readFileSync(
+      "packages/database/migrations/032_mg04_operations_safe_drops.sql",
+      "utf8"
+    );
+    const guardBody = migration.split("CREATE FUNCTION bm.guard_operation_revision_lineage()")[1]
+      ?.split("CREATE TRIGGER business_days_immutable")[0];
+    const visibleHeadsBody = migration.split("CREATE FUNCTION bm.operation_visible_heads_at(")[1]
+      ?.split("CREATE FUNCTION bm.list_safe_drops(")[0];
+    const listBody = migration.split("CREATE FUNCTION bm.list_safe_drops(")[1]
+      ?.split("ALTER FUNCTION bm.reject_operations_immutable_change()")[0];
+    expect(guardBody).toContain("NEW.occurred_at < referenced_day.starts_at");
+    expect(guardBody).toContain("NEW.occurred_at >= referenced_day.ends_at");
+    expect(visibleHeadsBody).toContain("record.current_revision_id");
+    expect(visibleHeadsBody).toContain("revision.saved_at <= snapshot_as_of");
+    expect(visibleHeadsBody).not.toContain("business_day_id =");
+    expect(listBody?.match(/bm\.operation_visible_heads_at\(/gu)).toHaveLength(3);
+    expect(listBody).toContain("SELECT * FROM global_heads WHERE business_day_id = day_row.id");
+  });
 });

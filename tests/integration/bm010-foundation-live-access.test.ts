@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
-  approveSupportGrant,
   assignLocation,
   createDatabasePool,
   createScheduleVersion,
@@ -18,7 +17,6 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
-  requestSupportGrant,
   revokeShiftAssignment,
   revokeTemporaryCoverageGrantForSubject,
   updateScheduleLocationSettings,
@@ -26,6 +24,7 @@ import {
   type LiveLocationAccessDecision,
   type PublishedAssignmentInput
 } from "@bm/database";
+import { approveSupportGrant, requestSupportGrant } from "../legacy-support-fixture.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);

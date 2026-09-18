@@ -1,3 +1,10 @@
+import {
+  deriveSupportActions,
+  deriveSupportFeatures,
+  type SupportAction,
+  type SupportRecordType
+} from "./support.js";
+
 export const permissionActions = [
   "view", "create", "edit", "cancel", "approve", "export", "manage_settings", "manage_assignments"
 ] as const;
@@ -7,7 +14,8 @@ export type PermissionAction = typeof permissionActions[number];
 export const permissionFeatures = [
   "about", "profitability", "margins", "payroll", "employee_rates", "bank_card_data",
   "financial_reports", "tax_review_flags", "integration_settings", "support_grants",
-  "memberships", "location_assignments", "permissions", "evidence", "schedules"
+  "memberships", "location_assignments", "permissions", "evidence", "schedules",
+  "operations", "advances", "retention"
 ] as const;
 
 export type PermissionFeature = typeof permissionFeatures[number];
@@ -30,11 +38,12 @@ export interface PermissionRequest {
 }
 
 export interface ActiveSupportAccess {
+  readonly scopeContractVersion: number;
   readonly mode: "READ_ONLY" | "FULL";
   readonly locations: readonly string[];
-  readonly features: readonly string[];
-  readonly actions: readonly PermissionAction[];
-  readonly fields: readonly string[];
+  readonly recordTypes: readonly SupportRecordType[];
+  readonly publicActions: readonly SupportAction[];
+  readonly publicFields: readonly string[];
 }
 
 export interface AuthorizationSubject {
@@ -48,7 +57,14 @@ export interface AuthorizationDecision {
 }
 
 function fieldsAllowed(allowed: readonly string[], requested: readonly string[]): boolean {
-  return requested.length === 0 || requested.every((field) => allowed.includes("*") || allowed.includes(field));
+  return requested.length === 0 || requested.every((field) =>
+    allowed.includes("*") || allowed.includes(field) ||
+    (field === "*" && allowed.includes("public-literal:*"))
+  );
+}
+
+function supportFieldsAllowed(allowed: readonly string[], requested: readonly string[]): boolean {
+  return requested.length === 0 || requested.every((field) => allowed.includes(field));
 }
 
 export function authorize(
@@ -57,13 +73,17 @@ export function authorize(
 ): AuthorizationDecision {
   if (request.protectedOwnerMutation === true) return { allowed: false, reason: "protected_owner" };
   if (subject.support !== undefined) {
+    if (subject.support.scopeContractVersion !== 1) {
+      return { allowed: false, reason: "denied_by_default" };
+    }
     if (subject.support.mode === "READ_ONLY" && (request.mutation === true || !["view", "export"].includes(request.action))) {
       return { allowed: false, reason: "read_only" };
     }
     const locationAllowed = request.locationId !== undefined &&
       subject.support.locations.includes(request.locationId);
-    const allowed = locationAllowed && subject.support.features.includes(request.feature) &&
-      subject.support.actions.includes(request.action) && fieldsAllowed(subject.support.fields, request.fields ?? []);
+    const allowed = locationAllowed && deriveSupportFeatures(subject.support.recordTypes).includes(request.feature) &&
+      deriveSupportActions(subject.support.publicActions).includes(request.action) &&
+      supportFieldsAllowed(subject.support.publicFields, request.fields ?? []);
     return { allowed, reason: allowed ? "support_granted" : "denied_by_default" };
   }
   const allowed = subject.grants.some((grant) =>

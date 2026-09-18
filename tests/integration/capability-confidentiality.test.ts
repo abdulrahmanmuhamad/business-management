@@ -150,23 +150,20 @@ beforeAll(async () => {
     "INSERT INTO bm_auth.platform_administrators (user_id, status) VALUES ($1, 'active')",
     [administratorId]
   );
-  await withPolicyTransaction(
-    pool,
-    { actorId: tenantA.actorId, tenantId: tenantA.tenantId },
-    (client) => client.query(
-      `INSERT INTO bm.support_grants
-        (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
-         starts_at, ends_at, status, requested_by_user_id, approved_by_membership_id, approved_at)
-       VALUES
-        ($1, $2, $4, 'READ_ONLY', ARRAY[$5]::uuid[], ARRAY['evidence'], ARRAY['view'], ARRAY['*'],
-         statement_timestamp() - interval '1 minute', statement_timestamp() + interval '1 hour',
-         'approved', $4, $6, statement_timestamp()),
-        ($1, $3, $4, 'FULL', ARRAY[$5]::uuid[], ARRAY['evidence'], ARRAY['view'], ARRAY['*'],
-         statement_timestamp() - interval '1 minute', statement_timestamp() + interval '1 hour',
-         'approved', $4, $6, statement_timestamp())`,
-      [tenantA.tenantId, readOnlyGrantId, fullGrantId, administratorId,
-        tenantA.locationId, tenantA.membershipId]
-    )
+  await inspectorPool.query(
+        `INSERT INTO bm.support_grants
+         (tenant_id, id, administrator_user_id, mode, locations, features, actions, fields,
+          starts_at, ends_at, status, requested_by_user_id, approved_by_membership_id, approved_at,
+          record_types,public_actions,public_fields,scope_contract_version)
+        VALUES
+         ($1, $2, $4, 'READ_ONLY', ARRAY[$5]::uuid[], ARRAY['evidence'], ARRAY['view'], ARRAY['evidence'],
+          statement_timestamp() - interval '1 minute', statement_timestamp() + interval '1 hour',
+          'approved', $4, $6, statement_timestamp(),ARRAY['evidence'],ARRAY['view'],ARRAY['evidence'],1),
+         ($1, $3, $4, 'FULL', ARRAY[$5]::uuid[], ARRAY['evidence'], ARRAY['view'], ARRAY['evidence'],
+          statement_timestamp() - interval '1 minute', statement_timestamp() + interval '1 hour',
+          'approved', $4, $6, statement_timestamp(),ARRAY['evidence'],ARRAY['view'],ARRAY['evidence'],1)`,
+    [tenantA.tenantId, readOnlyGrantId, fullGrantId, administratorId,
+      tenantA.locationId, tenantA.membershipId]
   );
 });
 

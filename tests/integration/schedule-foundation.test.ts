@@ -20,17 +20,19 @@ import {
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
   putShiftTemplate,
-  requestSupportGrant,
-  approveSupportGrant,
   resolvePolicyContext,
   revokePermission,
-  revokeSupportGrant,
   revokeShiftAssignment,
   revokeTemporaryCoverageGrant,
   updateScheduleLocationSettings,
   withTenantTransaction,
   type PublishedAssignmentInput
 } from "@bm/database";
+import {
+  approveSupportGrant,
+  requestSupportGrant,
+  revokeSupportGrant
+} from "../legacy-support-fixture.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -866,12 +868,15 @@ describe("MG-03 overlap, coverage, revocation, and ACLs", () => {
     const startsAt = new Date(Date.now() - 60_000);
     const endsAt = new Date(Date.now() + 3_600_000);
     const approveGrant = async (
-      mode: "READ_ONLY" | "FULL", actions: readonly ("view" | "approve" | "export")[]
+      mode: "READ_ONLY" | "FULL",
+      actions: readonly ("view" | "approve" | "export")[],
+      window: { readonly startsAt?: Date; readonly endsAt?: Date } = {}
     ): Promise<{ grantId: string; sessionId: string }> => {
       const grantId = await requestSupportGrant(pool, {
         tenantId: target.tenantId, administratorUserId, mode,
         locations: [target.locationA], features: ["schedules"], actions,
-        fields: ["schedule"], startsAt, endsAt, idempotencyKey: randomUUID()
+        fields: ["schedule"], startsAt: window.startsAt ?? startsAt,
+        endsAt: window.endsAt ?? endsAt, idempotencyKey: randomUUID()
       });
       await approveSupportGrant(pool, {
         tenantId: target.tenantId, grantId, ownerUserId: target.owner.userId,
@@ -921,12 +926,10 @@ describe("MG-03 overlap, coverage, revocation, and ACLs", () => {
       idempotencyKey: randomUUID()
     })).rejects.toMatchObject({ code: "42501" });
 
-    const expired = await approveGrant("FULL", ["approve", "export"]);
-    await inspector.query(
-      `UPDATE bm.support_grants SET ends_at = statement_timestamp() - interval '1 second'
-       WHERE tenant_id = $1 AND id = $2`,
-      [target.tenantId, expired.grantId]
-    );
+    const expired = await approveGrant("FULL", ["approve", "export"], {
+      startsAt: new Date(Date.now() - 120_000),
+      endsAt: new Date(Date.now() - 60_000)
+    });
     await expect(createTemporaryCoverageGrant(pool, {
       sessionId: expired.sessionId, supportGrantId: expired.grantId,
       ...input, startsAt: "2026-09-16T16:00:00Z", endsAt: "2026-09-16T17:00:00Z",

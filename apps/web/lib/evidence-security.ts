@@ -70,8 +70,9 @@ export function evidenceSensitivityAllowed(
   if (sensitivity === "unknown") return false;
   if (sensitivity === "operational") return true;
   if (policy.support !== undefined) {
-    return policy.support.locations.includes(locationId) && policy.support.features.includes("payroll") &&
-      (policy.support.fields.includes("*") || policy.support.fields.includes("evidence"));
+    return authorize({ grants: [], support: policy.support }, {
+      locationId, feature: "payroll", action: "view", fields: ["evidence"]
+    }).allowed;
   }
   return policy.membership?.role === "primary_owner" || policy.membership?.role === "partner";
 }

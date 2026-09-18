@@ -74,8 +74,12 @@ describe("BM-008 evidence API security", () => {
       tenantId: "10000000-0000-4000-8000-000000000003",
       supportGrantId: "10000000-0000-4000-8000-000000000005",
       support: {
-        mode: "READ_ONLY", locations: [locationA], features: ["evidence"],
-        actions: ["view", "create"], fields: ["evidence"]
+        scopeContractVersion: 1,
+        mode: "READ_ONLY",
+        locations: [locationA],
+        recordTypes: ["evidence"],
+        publicActions: ["view", "create"],
+        publicFields: ["evidence"]
       }
     });
     expect(evidenceLocationActionAllowed(support, locationA, "view")).toBe(true);

@@ -23,10 +23,15 @@ describe("BM-007 deny-by-default authorization", () => {
   });
 
   it("keeps READ_ONLY support technically read-only and FULL explicitly scoped", () => {
-    const readOnly = { grants: [], support: { mode: "READ_ONLY" as const, locations: [locationA], features: ["about"], actions: ["view" as const], fields: ["name"] } };
+    const readOnly = { grants: [], support: {
+      scopeContractVersion: 1, mode: "READ_ONLY" as const, locations: [locationA],
+      recordTypes: ["locations" as const], publicActions: ["view" as const], publicFields: ["name"]
+    } };
     expect(authorize(readOnly, { feature: "about", action: "view", locationId: locationA, fields: ["name"] }).allowed).toBe(true);
     expect(authorize(readOnly, { feature: "about", action: "edit", locationId: locationA, mutation: true }).reason).toBe("read_only");
-    const full = { grants: [], support: { ...readOnly.support, mode: "FULL" as const, actions: ["view" as const, "edit" as const] } };
+    const full = { grants: [], support: {
+      ...readOnly.support, mode: "FULL" as const, publicActions: ["view" as const, "edit" as const]
+    } };
     expect(authorize(full, { feature: "about", action: "edit", locationId: locationA, mutation: true }).allowed).toBe(true);
     expect(authorize(full, { feature: "about", action: "edit", locationId: locationB, mutation: true }).allowed).toBe(false);
     expect(authorize(full, { feature: "payroll", action: "view", locationId: locationA }).allowed).toBe(false);
@@ -34,8 +39,8 @@ describe("BM-007 deny-by-default authorization", () => {
 
   it.each(["READ_ONLY", "FULL"] as const)("treats an empty %s support location scope as no locations", (mode) => {
     const support = {
-      mode, locations: [], features: ["about"],
-      actions: ["view" as const], fields: ["name"]
+      scopeContractVersion: 1, mode, locations: [], recordTypes: ["locations" as const],
+      publicActions: ["view" as const], publicFields: ["name"]
     };
     expect(authorize({ grants: [], support }, {
       feature: "about", action: "view", locationId: locationA, fields: ["name"]
@@ -47,8 +52,8 @@ describe("BM-007 deny-by-default authorization", () => {
 
   it.each(["READ_ONLY", "FULL"] as const)("requires explicit enumeration for %s support", (mode) => {
     const subject = { grants: [], support: {
-      mode, locations: [locationA, locationB], features: ["about"],
-      actions: ["view" as const], fields: ["name"]
+      scopeContractVersion: 1, mode, locations: [locationA, locationB], recordTypes: ["locations" as const],
+      publicActions: ["view" as const], publicFields: ["name"]
     } };
     expect(authorize(subject, { feature: "about", action: "view", locationId: locationA, fields: ["name"] }).allowed)
       .toBe(true);
@@ -56,6 +61,43 @@ describe("BM-007 deny-by-default authorization", () => {
       .toBe(true);
     expect(authorize({ ...subject, support: { ...subject.support, locations: [locationA] } }, {
       feature: "about", action: "view", locationId: locationB, fields: ["name"]
+    }).allowed).toBe(false);
+  });
+
+  it("BM-011 R1 legacy grants cannot bypass canonical support scope", () => {
+    const legacy = { grants: [], support: {
+      scopeContractVersion: 0,
+      mode: "READ_ONLY" as const,
+      locations: [locationA],
+      recordTypes: [],
+      publicActions: ["view" as const],
+      publicFields: ["*"],
+      features: ["about"],
+      actions: ["view" as const],
+      fields: ["*"]
+    } };
+    expect(authorize(legacy, {
+      feature: "about", action: "view", locationId: locationA, fields: ["arbitrary_private_field"]
+    }).allowed).toBe(false);
+    expect(authorize({ grants: [], support: { ...legacy.support, scopeContractVersion: 2 } }, {
+      feature: "about", action: "view", locationId: locationA, fields: ["*"]
+    }).allowed).toBe(false);
+    expect(authorize({ grants: [], support: {
+      ...legacy.support,
+      scopeContractVersion: 1,
+      recordTypes: ["locations" as const],
+      publicFields: []
+    } }, {
+      feature: "about", action: "view", locationId: locationA, fields: ["name"]
+    }).allowed).toBe(false);
+    expect(authorize({ grants: [], support: {
+      ...legacy.support,
+      scopeContractVersion: 1,
+      recordTypes: ["locations" as const],
+      publicFields: ["name"],
+      features: ["about", "integration_settings"]
+    } }, {
+      feature: "integration_settings", action: "view", locationId: locationA, fields: ["name"]
     }).allowed).toBe(false);
   });
 
@@ -80,5 +122,8 @@ describe("BM-007 deny-by-default authorization", () => {
       fields: ["evidence"], canDelegate: false
     };
     expect(canDelegateGrant("owner", "manager", [ownerEvidence], managerEvidence)).toBe(true);
+    expect(authorize({ grants: [ownerEvidence] }, {
+      locationId: locationA, feature: "evidence", action: "view", fields: ["unrelated_internal_field"]
+    }).allowed).toBe(true);
   });
 });

@@ -1,30 +1,67 @@
-import { approveSupportGrant } from "@bm/database";
-import { commandErrorResponse, idempotencyKey, requireSameOrigin, strictObjectBody, uuidString } from "../../../../../../lib/api-security";
+import { approveOrExtendSupportGrant } from "@bm/database";
+import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
+import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
+import {
+  isSupportJsonRequest,
+  parseSupportApprovalBody,
+  readSupportJson,
+  supportDatabaseError,
+  supportError,
+  supportIdempotencyKey,
+  supportRateLimitError
+} from "../../../../../../lib/support-api";
 
 export async function POST(request: Request, context: { params: Promise<{ grantId: string }> }) {
-  if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403 });
+  if (!requireSameOrigin(request)) {
+    return supportError("FORBIDDEN", 403, "Same-origin support approval required.");
+  }
+  if (!isSupportJsonRequest(request)) {
+    return supportError("INVALID_REQUEST", 400, "A JSON support approval is required.");
+  }
   const current = await authenticatedContext();
-  if (current === null) return Response.json({ error: "unauthenticated" }, { status: 401 });
-  if (current.policy.tenantId === undefined) return Response.json({ error: "not_found" }, { status: 404 });
-  const commandKey = idempotencyKey(request);
-  const body = strictObjectBody(await request.json().catch(() => null), ["expectedVersion"]);
-  if (commandKey === null || body === null || !Number.isInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) {
-    return Response.json({ error: "invalid_request" }, { status: 400 });
+  if (current === null) {
+    return supportError("UNAUTHENTICATED", 401, "Authentication is required.");
+  }
+  if (current.policy.tenantId === undefined || current.policy.supportGrantId !== undefined) {
+    return supportError("FORBIDDEN", 403, "Independent business-owner authority is required.");
   }
   const { grantId } = await context.params;
-  if (uuidString(grantId) === null) return Response.json({ error: "invalid_request" }, { status: 400 });
+  const commandKey = supportIdempotencyKey(request);
+  let value: unknown;
   try {
-    await approveSupportGrant(policyPool(), {
-      tenantId: current.policy.tenantId,
+    value = await readSupportJson(request);
+  } catch {
+    return supportError("INVALID_REQUEST", 400, "The support approval body is invalid.");
+  }
+  const body = parseSupportApprovalBody(value);
+  if (uuidString(grantId) === null || commandKey === null || body === null) {
+    return supportError("INVALID_REQUEST", 400, "The support approval is invalid.");
+  }
+  const rateLimit = consumeBusinessMutationRateLimit({
+    actorUserId: current.session.user.id,
+    tenantId: current.policy.tenantId,
+    operation: "support.approve_or_extend"
+  });
+  if (!rateLimit.allowed) return supportRateLimitError(rateLimit.retryAfterSeconds);
+
+  try {
+    const result = await approveOrExtendSupportGrant(policyPool(), {
+      sessionId: current.session.session.id,
       grantId,
-      ownerUserId: current.session.user.id,
-      authMethod: current.session.session.authMethod,
-      expectedVersion: Number(body.expectedVersion),
+      expectedVersion: body.expected_version,
+      startsAt: body.starts_at,
+      endsAt: body.ends_at,
+      actions: body.actions,
+      fields: body.fields,
+      mode: body.mode,
+      recordTypes: body.record_types,
       idempotencyKey: commandKey
     });
-    return Response.json({ grantId, status: "approved" });
+    return Response.json(result, {
+      headers: { "cache-control": "no-store, private", pragma: "no-cache" }
+    });
   } catch (error) {
-    return commandErrorResponse(error);
+    return supportDatabaseError(error);
   }
 }

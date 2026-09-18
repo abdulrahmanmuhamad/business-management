@@ -4,12 +4,12 @@ import {
   BUSINESS_MUTATION_WINDOW_MILLISECONDS,
   consumeBusinessMutationRateLimit,
   createBusinessRateLimitStore,
-  type SchedulingMutationOperation
+  type BusinessMutationOperation
 } from "../../apps/web/lib/business-rate-limit.js";
 
 const actor = "10000000-0000-4000-8000-000000000001";
 const tenant = "10000000-0000-4000-8000-000000000002";
-const operation: SchedulingMutationOperation = "schedule.template.create";
+const operation: BusinessMutationOperation = "schedule.template.create";
 
 describe("BM-009 service-instance business mutation rate limit", () => {
   it("allows 30 attempts, rejects the 31st with Retry-After data, and resets next window", () => {
@@ -43,6 +43,9 @@ describe("BM-009 service-instance business mutation rate limit", () => {
       .toBe(true);
     expect(consumeBusinessMutationRateLimit({
       actorUserId: actor, tenantId: tenant, operation: "schedule.draft.create", now, store
+    }).allowed).toBe(true);
+    expect(consumeBusinessMutationRateLimit({
+      actorUserId: actor, tenantId: tenant, operation: "support.request", now, store
     }).allowed).toBe(true);
   });
 

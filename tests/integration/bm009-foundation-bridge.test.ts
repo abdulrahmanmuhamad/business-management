@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   applyScheduleOverride,
-  approveSupportGrant,
   assignLocation,
   createDatabasePool,
   createLocationShiftTemplate,
@@ -18,7 +17,6 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleDraftIntent,
-  requestSupportGrant,
   resolveSchedulingEmployeeLocations,
   revokePermission,
   revokeShiftAssignment,
@@ -29,6 +27,11 @@ import {
   type ScheduleAssignmentContext
 } from "@bm/database";
 import { withApplicationTransaction } from "../../packages/database/src/pool.js";
+import {
+  approveSupportGrant,
+  requestSupportGrant,
+  revokeSupportGrant
+} from "../legacy-support-fixture.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -808,19 +811,26 @@ describe("BM-009 current published schedule projection", () => {
       await expect(getCurrentPublishedScheduleProjection(pool, {
         sessionId: supportSessionId, supportGrantId: grantId, locationId: target.locationB
       })).resolves.toBeNull();
-      await inspector.query(
-        `UPDATE bm.support_grants SET starts_at = statement_timestamp() - interval '2 hours',
-                ends_at = statement_timestamp() - interval '1 hour'
-          WHERE tenant_id = $1 AND id = $2`, [target.tenantId, grantId]
+      const expiredGrantId = await requestSupportGrant(pool, {
+        tenantId: target.tenantId, administratorUserId, mode,
+        locations: [target.locationA], features: ["schedules"], actions: ["view"],
+        fields: ["schedule"], startsAt: new Date(Date.now() - 7_200_000),
+        endsAt: new Date(Date.now() - 3_600_000), idempotencyKey: randomUUID()
+      });
+      await approveSupportGrant(pool, {
+        tenantId: target.tenantId, grantId: expiredGrantId, ownerUserId: target.owner.userId,
+        authMethod: "passkey", expectedVersion: 1, idempotencyKey: randomUUID()
+      });
+      const expiredSessionId = await session(
+        administratorUserId, target.tenantId, expiredGrantId
       );
       await expect(getCurrentPublishedScheduleProjection(pool, {
-        sessionId: supportSessionId, supportGrantId: grantId, locationId: target.locationA
+        sessionId: expiredSessionId, supportGrantId: expiredGrantId, locationId: target.locationA
       })).resolves.toBeNull();
-      await inspector.query(
-        `UPDATE bm.support_grants SET ends_at = statement_timestamp() + interval '1 hour',
-                status = 'revoked', revoked_at = statement_timestamp(), revoked_by_membership_id = $3
-          WHERE tenant_id = $1 AND id = $2`, [target.tenantId, grantId, target.owner.membershipId]
-      );
+      await revokeSupportGrant(pool, {
+        tenantId: target.tenantId, grantId, ownerUserId: target.owner.userId,
+        expectedVersion: 2, idempotencyKey: randomUUID()
+      });
       await expect(getCurrentPublishedScheduleProjection(pool, {
         sessionId: supportSessionId, supportGrantId: grantId, locationId: target.locationA
       })).resolves.toBeNull();

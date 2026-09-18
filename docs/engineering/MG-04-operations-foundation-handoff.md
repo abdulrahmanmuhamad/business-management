@@ -199,8 +199,20 @@ Verified locally with Node 24.21.0, pnpm 12.3.4, and PostgreSQL 18.6. Focused
 Operations tests pass: 17/17 unit and 14/14 integration. Migration coverage includes
 clean 001-032 application, unchanged replay, exact approved-base 001-031 byte
 identity, populated 031-to-032 upgrade, pinned migration checksum, and explicit
-migration-033 absence. The full repository gate evidence is recorded in the final
-developer report for this branch.
+migration-033 absence. The full migration file passes 42/42 tests. Full repository
+results are 19 unit files / 257 tests, 18 integration files / 376 tests, production
+build, 15/15 browser tests, frozen contracts, lint, typecheck, frozen install, and
+the aggregate `corepack pnpm check`; `git diff --check` also passes.
+
+Environment-only first attempts are retained honestly: restricted native PostgreSQL
+startup could initialize but not launch until the approved host retry; the first
+frozen install could not remove pnpm's modules directory until its approved retry;
+one full-unit authentication import timed out once at 20 seconds and passed on the
+identical retry; and the first browser run found its BM-010 live-coverage fixture
+overlapping a date hard-coded as today. That fixture now derives history/future
+dates around the test clock, and the complete browser suite plus aggregate check
+pass. The build emits the repository's existing Better Auth schema diagnostic
+during static page collection, but compilation and page generation complete.
 
 Before merge, rollback is a narrow revert of the new commits. Once migration 032
 is shared, rollback is operational: disable/revert consumers while retaining

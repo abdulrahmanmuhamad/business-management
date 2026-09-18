@@ -34,6 +34,14 @@ function mutationHeaders(key: string) {
   };
 }
 
+function utcDateAtOffset(anchor: Date, offsetDays: number): string {
+  return new Date(Date.UTC(
+    anchor.getUTCFullYear(),
+    anchor.getUTCMonth(),
+    anchor.getUTCDate() + offsetDays
+  )).toISOString().slice(0, 10);
+}
+
 async function commandSession(
   databaseUrl: string,
   userId: string,
@@ -63,6 +71,10 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
   if (databaseUrl === undefined || migrationDatabaseUrl === undefined) {
     throw new Error("TEST_DATABASE_URL and TEST_MIGRATION_DATABASE_URL are required.");
   }
+  const scheduleDateAnchor = new Date();
+  const firstScheduleDate = utcDateAtOffset(scheduleDateAnchor, -7);
+  const secondScheduleDate = utcDateAtOffset(scheduleDateAnchor, 7);
+  const changedProjectionDate = utcDateAtOffset(scheduleDateAnchor, 14);
   const tenantId = randomUUID();
   const legalEntityId = randomUUID();
   const locationId = randomUUID();
@@ -130,11 +142,11 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
       assignments: [
         {
           employeeLocationId,
-          localDate: "2026-09-16",
-          localStartAt: "2026-09-16T06:00:00",
-          localEndAt: "2026-09-16T14:00:00",
-          resolvedStartAt: "2026-09-16T06:00:00Z",
-          resolvedEndAt: "2026-09-16T14:00:00Z",
+          localDate: firstScheduleDate,
+          localStartAt: `${firstScheduleDate}T06:00:00`,
+          localEndAt: `${firstScheduleDate}T14:00:00`,
+          resolvedStartAt: `${firstScheduleDate}T06:00:00Z`,
+          resolvedEndAt: `${firstScheduleDate}T14:00:00Z`,
           startUtcOffsetSeconds: 0,
           endUtcOffsetSeconds: 0,
           responsibilities: ["operations"],
@@ -142,11 +154,11 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
         },
         {
           employeeLocationId,
-          localDate: "2026-09-18",
-          localStartAt: "2026-09-18T06:00:00",
-          localEndAt: "2026-09-18T14:00:00",
-          resolvedStartAt: "2026-09-18T06:00:00Z",
-          resolvedEndAt: "2026-09-18T14:00:00Z",
+          localDate: secondScheduleDate,
+          localStartAt: `${secondScheduleDate}T06:00:00`,
+          localEndAt: `${secondScheduleDate}T14:00:00`,
+          resolvedStartAt: `${secondScheduleDate}T06:00:00Z`,
+          resolvedEndAt: `${secondScheduleDate}T14:00:00Z`,
           startUtcOffsetSeconds: 0,
           endUtcOffsetSeconds: 0,
           responsibilities: [],
@@ -264,11 +276,11 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
         expectedScheduleVersion: changedDraft.version,
         assignments: [{
           employeeLocationId,
-          localDate: "2026-09-19",
-          localStartAt: "2026-09-19T06:00:00",
-          localEndAt: "2026-09-19T14:00:00",
-          resolvedStartAt: "2026-09-19T06:00:00Z",
-          resolvedEndAt: "2026-09-19T14:00:00Z",
+          localDate: changedProjectionDate,
+          localStartAt: `${changedProjectionDate}T06:00:00`,
+          localEndAt: `${changedProjectionDate}T14:00:00`,
+          resolvedStartAt: `${changedProjectionDate}T06:00:00Z`,
+          resolvedEndAt: `${changedProjectionDate}T14:00:00Z`,
           startUtcOffsetSeconds: 0,
           endUtcOffsetSeconds: 0,
           responsibilities: [],

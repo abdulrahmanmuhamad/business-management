@@ -105,7 +105,7 @@ export function canDelegateGrant(
   return actorGrants.some((grant) =>
     grant.canDelegate && grant.feature === proposed.feature &&
     (grant.locationId === proposed.locationId ||
-      (["evidence", "schedules"].includes(grant.feature) &&
+      (["evidence", "schedules", "operations"].includes(grant.feature) &&
         grant.locationId === null && proposed.locationId !== null)) &&
     proposed.actions.every((action) => grant.actions.includes(action)) &&
     proposed.fields.every((field) => grant.fields.includes("*") || grant.fields.includes(field)) &&

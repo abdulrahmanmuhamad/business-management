@@ -196,11 +196,11 @@ placeholder in this slice authorizes those implementations.
 ## Verification and rollback
 
 Verified locally with Node 24.21.0, pnpm 12.3.4, and PostgreSQL 18.6. Focused
-Operations tests pass: 17/17 unit and 14/14 integration. Migration coverage includes
+Operations tests pass: 17/17 unit and 17/17 integration. Migration coverage includes
 clean 001-032 application, unchanged replay, exact approved-base 001-031 byte
 identity, populated 031-to-032 upgrade, pinned migration checksum, and explicit
 migration-033 absence. The full migration file passes 42/42 tests. Full repository
-results are 19 unit files / 257 tests, 18 integration files / 376 tests, production
+results are 19 unit files / 257 tests, 18 integration files / 379 tests, production
 build, 15/15 browser tests, frozen contracts, lint, typecheck, frozen install, and
 the aggregate `corepack pnpm check`; `git diff --check` also passes.
 

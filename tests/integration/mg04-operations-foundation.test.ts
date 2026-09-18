@@ -1206,6 +1206,7 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       await client.query("BEGIN");
       await client.query("SET LOCAL ROLE bm_queue_executor");
       await client.query("SET LOCAL enable_seqscan=off");
+      await client.query("SET LOCAL enable_sort=off");
       const lookupPlan = await client.query<{ "QUERY PLAN": string }>(
         `EXPLAIN (COSTS OFF)
          SELECT current_revision_id FROM bm.operation_records

@@ -24,6 +24,17 @@ ALTER TABLE bm.pnc_machines
   ADD CONSTRAINT pnc_machines_tenant_location_id_key
   UNIQUE (tenant_id, location_id, id);
 
+-- The legacy outbox stores the frozen event envelope across relational columns.
+-- MG-04 adds the two envelope fields that were not previously persisted. Earlier
+-- event families remain nullable; every operation.changed.v1 row is complete.
+ALTER TABLE bm.outbox_events
+  ADD COLUMN actor jsonb,
+  ADD COLUMN causation_id uuid,
+  ADD CONSTRAINT outbox_operation_changed_envelope_check CHECK (
+    event_type <> 'operation.changed.v1' OR
+    (actor IS NOT NULL AND causation_id IS NOT NULL)
+  );
+
 CREATE TABLE bm.business_days (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
@@ -235,6 +246,8 @@ RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog
 AS $$
+DECLARE
+  successor record;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'operation records cannot be deleted' USING ERRCODE = '55000';
@@ -256,7 +269,50 @@ BEGIN
     RAISE EXCEPTION 'operation head must advance by one immutable revision'
       USING ERRCODE = '40001';
   END IF;
+  SELECT revision.tenant_id, revision.location_id,
+         revision.operation_record_id, revision.id, revision.version,
+         revision.predecessor_revision_id, revision.state
+    INTO successor
+    FROM bm.operation_record_revisions AS revision
+   WHERE revision.tenant_id = OLD.tenant_id
+     AND revision.operation_record_id = OLD.id
+     AND revision.id = NEW.current_revision_id
+     AND revision.version = NEW.current_version;
+  IF NOT FOUND OR
+     successor.location_id IS DISTINCT FROM OLD.location_id OR
+     successor.predecessor_revision_id IS DISTINCT FROM OLD.current_revision_id OR
+     successor.state IS DISTINCT FROM NEW.current_state THEN
+    RAISE EXCEPTION 'operation head must use the direct successor revision with matching state'
+      USING ERRCODE = '40001';
+  END IF;
   NEW.updated_at := transaction_timestamp();
+  RETURN NEW;
+END
+$$;
+
+CREATE FUNCTION bm.guard_operation_revision_lineage()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  predecessor record;
+BEGIN
+  IF NEW.version = 1 THEN
+    RETURN NEW;
+  END IF;
+  SELECT revision.location_id, revision.version
+    INTO predecessor
+    FROM bm.operation_record_revisions AS revision
+   WHERE revision.tenant_id = NEW.tenant_id
+     AND revision.operation_record_id = NEW.operation_record_id
+     AND revision.id = NEW.predecessor_revision_id;
+  IF NOT FOUND OR
+     predecessor.location_id IS DISTINCT FROM NEW.location_id OR
+     predecessor.version IS DISTINCT FROM NEW.version - 1 THEN
+    RAISE EXCEPTION 'operation revision must directly supersede the prior version'
+      USING ERRCODE = '40001';
+  END IF;
   RETURN NEW;
 END
 $$;
@@ -270,6 +326,9 @@ FOR EACH ROW EXECUTE FUNCTION bm.reject_operations_immutable_change();
 CREATE TRIGGER operation_records_head_guard
 BEFORE UPDATE OR DELETE ON bm.operation_records
 FOR EACH ROW EXECUTE FUNCTION bm.guard_operation_record_head();
+CREATE TRIGGER operation_record_revisions_lineage_guard
+BEFORE INSERT ON bm.operation_record_revisions
+FOR EACH ROW EXECUTE FUNCTION bm.guard_operation_revision_lineage();
 CREATE TRIGGER operation_record_revisions_immutable
 BEFORE UPDATE OR DELETE ON bm.operation_record_revisions
 FOR EACH ROW EXECUTE FUNCTION bm.reject_operations_immutable_change();
@@ -503,6 +562,31 @@ BEGIN
 END
 $$;
 
+CREATE FUNCTION bm.operations_resolve_local(
+  requested_local_date date,
+  requested_local_time time,
+  requested_timezone text
+)
+RETURNS timestamptz
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF requested_local_date IS NULL OR requested_local_time IS NULL OR
+     requested_timezone IS NULL THEN
+    RAISE EXCEPTION 'location business calendar unavailable' USING ERRCODE = 'BM503';
+  END IF;
+
+  -- PostgreSQL resolves an ordinary wall time to its unique instant, uses the
+  -- pre-transition offset for a nonexistent time (thereby shifting it forward
+  -- by the exact gap), and the post-transition standard offset for an overlap
+  -- (the later absolute occurrence). Those are the frozen D-20 rules.
+  RETURN (requested_local_date + requested_local_time) AT TIME ZONE requested_timezone;
+END
+$$;
+
 CREATE FUNCTION bm.operations_business_day_for_date(
   resolved_tenant_id uuid,
   requested_location_id uuid,
@@ -545,21 +629,38 @@ BEGIN
     FROM bm.locations AS location
    WHERE location.tenant_id = resolved_tenant_id
      AND location.id = requested_location_id;
-  IF NOT FOUND OR NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_timezone_names AS zone WHERE zone.name = location_row.timezone
-  ) THEN
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'location business calendar unavailable' USING ERRCODE = 'BM503';
   END IF;
 
   resolved_id := bm.operations_deterministic_uuid(
     'business-day', resolved_tenant_id::text || ':' || requested_location_id::text || ':' || requested_business_date::text
   );
-  resolved_start := (requested_business_date + location_row.business_day_cutoff)
-    AT TIME ZONE location_row.timezone;
-  resolved_end := (requested_business_date + 1 + location_row.business_day_cutoff)
-    AT TIME ZONE location_row.timezone;
+  resolved_start := bm.operations_resolve_local(
+    requested_business_date, location_row.business_day_cutoff, location_row.timezone
+  );
+  resolved_end := bm.operations_resolve_local(
+    requested_business_date + 1, location_row.business_day_cutoff, location_row.timezone
+  );
 
   IF persist_snapshot THEN
+    IF EXISTS (
+         SELECT 1 FROM bm.business_days AS adjacent
+          WHERE adjacent.tenant_id = resolved_tenant_id
+            AND adjacent.location_id = requested_location_id
+            AND (
+              (adjacent.business_date = requested_business_date - 1 AND
+               adjacent.ends_at <> resolved_start) OR
+              (adjacent.business_date = requested_business_date + 1 AND
+               adjacent.starts_at <> resolved_end) OR
+              (adjacent.business_date <> requested_business_date AND
+               tstzrange(adjacent.starts_at, adjacent.ends_at, '[)') &&
+               tstzrange(resolved_start, resolved_end, '[)'))
+            )
+       ) THEN
+      RAISE EXCEPTION 'business calendar configuration conflicts with persisted history'
+        USING ERRCODE = 'BM422';
+    END IF;
     INSERT INTO bm.business_days
       (tenant_id, id, location_id, business_date, starts_at, ends_at,
        timezone_snapshot, business_day_cutoff_snapshot, currency_snapshot,
@@ -620,37 +721,155 @@ SET search_path = pg_catalog
 AS $$
 DECLARE
   location_row record;
+  existing_day record;
+  containing_count integer;
+  local_date date;
   resolved_date date;
+  resolved_id uuid;
+  resolved_start timestamptz;
+  resolved_end timestamptz;
 BEGIN
-  RETURN QUERY
-  SELECT day.tenant_id, day.id, day.location_id, day.business_date,
-         day.starts_at, day.ends_at, day.timezone_snapshot,
-         day.business_day_cutoff_snapshot, day.currency_snapshot,
-         day.currency_precision_snapshot, day.location_configuration_version,
-         day.snapshot_version
+  SELECT count(*)::integer
+    INTO containing_count
     FROM bm.business_days AS day
    WHERE day.tenant_id = resolved_tenant_id
      AND day.location_id = requested_location_id
      AND day.starts_at <= requested_occurred_at
-     AND requested_occurred_at < day.ends_at
-   ORDER BY day.business_date
-   LIMIT 1;
-  IF FOUND THEN RETURN; END IF;
+     AND requested_occurred_at < day.ends_at;
+  IF containing_count > 1 THEN
+    RAISE EXCEPTION 'persisted business calendar intervals overlap'
+      USING ERRCODE = 'BM422';
+  END IF;
+  IF containing_count = 1 THEN
+    RETURN QUERY
+    SELECT day.tenant_id, day.id, day.location_id, day.business_date,
+           day.starts_at, day.ends_at, day.timezone_snapshot,
+           day.business_day_cutoff_snapshot, day.currency_snapshot,
+           day.currency_precision_snapshot, day.location_configuration_version,
+           day.snapshot_version
+      FROM bm.business_days AS day
+     WHERE day.tenant_id = resolved_tenant_id
+       AND day.location_id = requested_location_id
+       AND day.starts_at <= requested_occurred_at
+       AND requested_occurred_at < day.ends_at;
+    RETURN;
+  END IF;
 
-  SELECT location.timezone, location.business_day_cutoff
+  SELECT location.timezone, location.business_day_cutoff, location.currency,
+         location.currency_precision, location.version
     INTO location_row
     FROM bm.locations AS location
    WHERE location.tenant_id = resolved_tenant_id
      AND location.id = requested_location_id;
-  IF NOT FOUND THEN RAISE EXCEPTION 'location not found' USING ERRCODE = 'BM404'; END IF;
-
-  resolved_date := (requested_occurred_at AT TIME ZONE location_row.timezone)::date;
-  IF (requested_occurred_at AT TIME ZONE location_row.timezone)::time < location_row.business_day_cutoff THEN
-    resolved_date := resolved_date - 1;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'location business calendar unavailable' USING ERRCODE = 'BM503';
   END IF;
-  RETURN QUERY SELECT * FROM bm.operations_business_day_for_date(
-    resolved_tenant_id, requested_location_id, resolved_date, persist_snapshot
+
+  local_date := (requested_occurred_at AT TIME ZONE location_row.timezone)::date;
+  resolved_date := local_date;
+  resolved_start := bm.operations_resolve_local(
+    resolved_date, location_row.business_day_cutoff, location_row.timezone
   );
+  resolved_end := bm.operations_resolve_local(
+    resolved_date + 1, location_row.business_day_cutoff, location_row.timezone
+  );
+  IF NOT (resolved_start <= requested_occurred_at AND requested_occurred_at < resolved_end) THEN
+    resolved_date := local_date - 1;
+    resolved_start := bm.operations_resolve_local(
+      resolved_date, location_row.business_day_cutoff, location_row.timezone
+    );
+    resolved_end := bm.operations_resolve_local(
+      resolved_date + 1, location_row.business_day_cutoff, location_row.timezone
+    );
+  END IF;
+  IF NOT (resolved_start <= requested_occurred_at AND requested_occurred_at < resolved_end) THEN
+    RAISE EXCEPTION 'occurrence is not contained by the current business calendar'
+      USING ERRCODE = 'BM422';
+  END IF;
+
+  SELECT day.* INTO existing_day
+    FROM bm.business_days AS day
+   WHERE day.tenant_id = resolved_tenant_id
+     AND day.location_id = requested_location_id
+     AND day.business_date = resolved_date;
+  IF FOUND THEN
+    RAISE EXCEPTION 'business calendar label conflicts with its persisted interval'
+      USING ERRCODE = 'BM422';
+  END IF;
+
+  IF EXISTS (
+       SELECT 1 FROM bm.business_days AS adjacent
+        WHERE adjacent.tenant_id = resolved_tenant_id
+          AND adjacent.location_id = requested_location_id
+          AND (
+            (adjacent.business_date = resolved_date - 1 AND
+             adjacent.ends_at <> resolved_start) OR
+            (adjacent.business_date = resolved_date + 1 AND
+             adjacent.starts_at <> resolved_end) OR
+            (adjacent.business_date <> resolved_date AND
+             tstzrange(adjacent.starts_at, adjacent.ends_at, '[)') &&
+             tstzrange(resolved_start, resolved_end, '[)'))
+          )
+     ) THEN
+    RAISE EXCEPTION 'business calendar configuration conflicts with persisted history'
+      USING ERRCODE = 'BM422';
+  END IF;
+
+  resolved_id := bm.operations_deterministic_uuid(
+    'business-day', resolved_tenant_id::text || ':' || requested_location_id::text || ':' || resolved_date::text
+  );
+  IF persist_snapshot THEN
+    INSERT INTO bm.business_days
+      (tenant_id, id, location_id, business_date, starts_at, ends_at,
+       timezone_snapshot, business_day_cutoff_snapshot, currency_snapshot,
+       currency_precision_snapshot, location_configuration_version)
+    VALUES
+      (resolved_tenant_id, resolved_id, requested_location_id, resolved_date,
+       resolved_start, resolved_end, location_row.timezone,
+       location_row.business_day_cutoff, location_row.currency,
+       location_row.currency_precision, location_row.version)
+    ON CONFLICT ON CONSTRAINT business_days_tenant_id_location_id_business_date_key
+    DO NOTHING;
+
+    SELECT day.* INTO existing_day
+      FROM bm.business_days AS day
+     WHERE day.tenant_id = resolved_tenant_id
+       AND day.location_id = requested_location_id
+       AND day.business_date = resolved_date;
+    IF NOT FOUND OR existing_day.starts_at IS DISTINCT FROM resolved_start OR
+       existing_day.ends_at IS DISTINCT FROM resolved_end OR
+       existing_day.timezone_snapshot IS DISTINCT FROM location_row.timezone OR
+       existing_day.business_day_cutoff_snapshot IS DISTINCT FROM location_row.business_day_cutoff OR
+       existing_day.currency_snapshot IS DISTINCT FROM location_row.currency OR
+       existing_day.currency_precision_snapshot IS DISTINCT FROM location_row.currency_precision OR
+       existing_day.location_configuration_version IS DISTINCT FROM location_row.version OR
+       NOT (existing_day.starts_at <= requested_occurred_at AND
+            requested_occurred_at < existing_day.ends_at) THEN
+      RAISE EXCEPTION 'concurrent business calendar configuration conflict'
+        USING ERRCODE = 'BM422';
+    END IF;
+    RETURN QUERY
+    SELECT existing_day.tenant_id, existing_day.id, existing_day.location_id,
+           existing_day.business_date, existing_day.starts_at, existing_day.ends_at,
+           existing_day.timezone_snapshot, existing_day.business_day_cutoff_snapshot,
+           existing_day.currency_snapshot, existing_day.currency_precision_snapshot,
+           existing_day.location_configuration_version, existing_day.snapshot_version;
+    RETURN;
+  END IF;
+
+  tenant_id := resolved_tenant_id;
+  id := resolved_id;
+  location_id := requested_location_id;
+  business_date := resolved_date;
+  starts_at := resolved_start;
+  ends_at := resolved_end;
+  timezone_snapshot := location_row.timezone;
+  business_day_cutoff_snapshot := location_row.business_day_cutoff;
+  currency_snapshot := location_row.currency;
+  currency_precision_snapshot := location_row.currency_precision;
+  location_configuration_version := location_row.version;
+  snapshot_version := 1;
+  RETURN NEXT;
 END
 $$;
 
@@ -810,7 +1029,7 @@ AS $$
 DECLARE
   context record;
   operations_authority jsonb;
-  live_authority jsonb;
+  work_coverage jsonb;
   permission_grant_id uuid;
   permission_grant_version integer;
   employee_location_id uuid;
@@ -899,22 +1118,23 @@ BEGIN
     work_authority_version := permission_grant_version;
 
     IF context.membership_role = 'employee' OR requested_shift_assignment_id IS NOT NULL THEN
-      live_authority := bm.evaluate_live_subject_fact_at(
-        context.tenant_id, context.membership_id, requested_location_id,
-        'create', ARRAY['operations.*']::text[], statement_timestamp()
+      work_coverage := bm.evaluate_work_coverage(
+        requested_session_id, requested_location_id,
+        requested_occurred_at, requested_occurred_at + interval '1 microsecond',
+        'create', ARRAY['operations.*']::text[]
       );
-      IF COALESCE((live_authority->>'allowed')::boolean, false) IS NOT TRUE THEN
-        RAISE EXCEPTION 'current live work authority required' USING ERRCODE = '42501';
+      IF COALESCE((work_coverage->>'covered')::boolean, false) IS NOT TRUE THEN
+        RAISE EXCEPTION 'approved work coverage required' USING ERRCODE = '42501';
       END IF;
       IF requested_shift_assignment_id IS NOT NULL AND (
-        live_authority->>'authority' IS DISTINCT FROM 'published_assignment' OR
-        NULLIF(live_authority->>'authorityId','')::uuid IS DISTINCT FROM requested_shift_assignment_id
+        work_coverage->>'authority' IS DISTINCT FROM 'published_assignment' OR
+        NULLIF(work_coverage->>'authorityId','')::uuid IS DISTINCT FROM requested_shift_assignment_id
       ) THEN
-        RAISE EXCEPTION 'asserted shift assignment does not match current authority' USING ERRCODE = 'BM422';
+        RAISE EXCEPTION 'asserted shift assignment does not match work authority' USING ERRCODE = 'BM422';
       END IF;
-      work_authority_kind := live_authority->>'authority';
-      work_authority_id := NULLIF(live_authority->>'authorityId','')::uuid;
-      employee_location_id := NULLIF(live_authority->>'employeeLocationId','')::uuid;
+      work_authority_kind := work_coverage->>'authority';
+      work_authority_id := NULLIF(work_coverage->>'authorityId','')::uuid;
+      employee_location_id := NULLIF(work_coverage->>'employeeLocationId','')::uuid;
       IF work_authority_kind = 'published_assignment' THEN
         SELECT assignment.version INTO work_authority_version
           FROM bm.shift_assignments AS assignment
@@ -929,7 +1149,7 @@ BEGIN
            AND coverage.id = work_authority_id;
       END IF;
       IF work_authority_version IS NULL THEN
-        RAISE EXCEPTION 'live authority unavailable' USING ERRCODE = '42501';
+        RAISE EXCEPTION 'work authority unavailable' USING ERRCODE = '42501';
       END IF;
     END IF;
   END IF;
@@ -1096,11 +1316,18 @@ BEGIN
 
   INSERT INTO bm.outbox_events
     (tenant_id, id, location_id, aggregate_type, aggregate_id,
-     aggregate_version, event_type, schema_version, payload, occurred_at)
+     aggregate_version, event_type, schema_version, actor, causation_id,
+     payload, occurred_at)
   VALUES
     (context.tenant_id, outbox_event_id, requested_location_id, 'safe_drop',
      record_id, 1, 'operation.changed.v1', 1,
-     jsonb_build_object(
+      jsonb_build_object(
+        'id', context.actor_id,
+        'kind', actor_kind,
+        'support_grant_id', context.support_grant_id
+      ),
+      command_id,
+      jsonb_build_object(
        'record_id', record_id,
        'record_kind', 'safe_drop',
        'previous_version', NULL,
@@ -1324,20 +1551,73 @@ BEGIN
        AND (after_occurred_at IS NULL OR
             (heads.occurred_at, heads.operation_record_id) >
             (after_occurred_at, after_record_id))
-     ORDER BY heads.occurred_at, heads.operation_record_id
-     LIMIT requested_limit + 1
+      ORDER BY heads.occurred_at, heads.operation_record_id
+      LIMIT requested_limit + 1
+  ), selected AS (
+    SELECT page.*
+      FROM page
+     WHERE page.page_number <= requested_limit
+  ), evidence_by_revision AS (
+    SELECT link.operation_revision_id,
+           jsonb_agg(link.evidence_id ORDER BY link.evidence_id) AS evidence_ids
+      FROM bm.operation_revision_evidence AS link
+     WHERE link.tenant_id = context.tenant_id
+       AND link.operation_revision_id IN (SELECT selected.id FROM selected)
+     GROUP BY link.operation_revision_id
+  ), item_rows AS (
+    SELECT selected.page_number, selected.occurred_at,
+           selected.operation_record_id,
+           jsonb_build_object(
+             'id', record.id,
+             'tenantId', record.tenant_id,
+             'locationId', record.location_id,
+             'version', selected.version,
+             'originalAuthorId', record.original_author_id,
+             'createdAt', bm.operations_utc_text(record.first_saved_at),
+             'updatedAt', bm.operations_utc_text(revision.saved_at),
+             'occurredAt', bm.operations_utc_text(selected.occurred_at),
+             'businessDate', to_char(day.business_date, 'YYYY-MM-DD'),
+             'shiftAssignmentId', revision.asserted_shift_assignment_id,
+             'editableUntil', bm.operations_utc_text(record.first_saved_at + interval '36 hours'),
+             'sourceKind', record.source_kind,
+             'status', selected.state,
+             'economicEventId', record.economic_event_id,
+             'notes', revision.notes,
+             'evidenceIds', COALESCE(evidence.evidence_ids, '[]'::jsonb),
+             'category', safe_drop.category,
+             'amount', jsonb_build_object(
+               'currency', safe_drop.currency,
+               'minorUnits', safe_drop.amount_minor_units::text
+             ),
+             'pncMachineId', safe_drop.pnc_machine_id
+           ) AS item
+      FROM selected
+      JOIN bm.operation_records AS record
+        ON record.tenant_id = context.tenant_id
+       AND record.id = selected.operation_record_id
+      JOIN bm.operation_record_revisions AS revision
+        ON revision.tenant_id = context.tenant_id
+       AND revision.id = selected.id
+      JOIN bm.safe_drop_revisions AS safe_drop
+        ON safe_drop.tenant_id = context.tenant_id
+       AND safe_drop.operation_revision_id = selected.id
+      JOIN bm.business_days AS day
+        ON day.tenant_id = context.tenant_id
+       AND day.id = revision.business_day_id
+      LEFT JOIN evidence_by_revision AS evidence
+        ON evidence.operation_revision_id = selected.id
   )
-  SELECT COALESCE(jsonb_agg(
-           bm.project_safe_drop_revision(context.tenant_id, page.operation_record_id, page.id)
-           ORDER BY page.occurred_at, page.operation_record_id
-         ) FILTER (WHERE page.page_number <= requested_limit), '[]'::jsonb),
-         count(*) > requested_limit,
-         (array_agg(page.occurred_at ORDER BY page.page_number)
-           FILTER (WHERE page.page_number = requested_limit))[1],
-         (array_agg(page.operation_record_id ORDER BY page.page_number)
-           FILTER (WHERE page.page_number = requested_limit))[1]
+  SELECT COALESCE((
+           SELECT jsonb_agg(item_rows.item ORDER BY item_rows.page_number)
+             FROM item_rows
+         ), '[]'::jsonb),
+         (SELECT count(*) > requested_limit FROM page),
+         (SELECT page.occurred_at FROM page
+           WHERE page.page_number = requested_limit),
+         (SELECT page.operation_record_id FROM page
+           WHERE page.page_number = requested_limit)
     INTO page_items, page_has_more, next_occurred_at, next_record_id
-    FROM page;
+  ;
 
   WITH heads AS (
     SELECT DISTINCT ON (revision.operation_record_id)
@@ -1406,11 +1686,13 @@ $$;
 
 ALTER FUNCTION bm.reject_operations_immutable_change() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.guard_operation_record_head() OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.guard_operation_revision_lineage() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_utc_text(timestamptz) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_deterministic_uuid(text, text) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_command_hash(jsonb) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.resolve_operations_authority(uuid, uuid, uuid, text, uuid, uuid, text, text[], boolean, timestamptz)
   OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.operations_resolve_local(date, time, text) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_business_day_for_date(uuid, uuid, date, boolean)
   OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_business_day_for_instant(uuid, uuid, timestamptz, boolean)
@@ -1430,10 +1712,13 @@ ALTER FUNCTION bm.list_safe_drops(uuid, uuid, uuid, date, uuid, timestamptz, tim
 
 REVOKE ALL ON FUNCTION bm.reject_operations_immutable_change() FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.guard_operation_record_head() FROM PUBLIC, bm_app, bm_worker;
+REVOKE ALL ON FUNCTION bm.guard_operation_revision_lineage() FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.operations_utc_text(timestamptz) FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.operations_deterministic_uuid(text, text) FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.operations_command_hash(jsonb) FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.resolve_operations_authority(uuid, uuid, uuid, text, uuid, uuid, text, text[], boolean, timestamptz)
+  FROM PUBLIC, bm_app, bm_worker;
+REVOKE ALL ON FUNCTION bm.operations_resolve_local(date, time, text)
   FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.operations_business_day_for_date(uuid, uuid, date, boolean)
   FROM PUBLIC, bm_app, bm_worker;

@@ -1055,6 +1055,12 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
   it("enforces money, currency, and category/machine invariants inside PostgreSQL", async () => {
     const target = await fixture("database-validation");
     const foreign = await fixture("database-validation-foreign");
+    const aboveJsSafe = await createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe",
+      amount: { currency: "USD", minorUnits: "9007199254740993" },
+      pncMachineId: null
+    }));
+    expect(aboveJsSafe.amount.minorUnits).toBe("9007199254740993");
     for (const minorUnits of ["0", "-1", "1.2", "1e3", "9223372036854775808"]) {
       await assertRejectedCode(unsafeCreateSafeDrop(target, {
         category: "Reg Safe", currency: "USD", minorUnits, pncMachineId: null

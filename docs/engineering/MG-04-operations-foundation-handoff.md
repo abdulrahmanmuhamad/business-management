@@ -1,21 +1,23 @@
 # MG-04 Operations Foundation handoff
 
-Status: implemented locally on `codex/mg04-operations-foundation` from approved
-base `c0d9eaa922824d5eb1010e2facc5b75ddaefda51`. Independent Foundation QA and
+Status: remediated locally on `codex/mg04-operations-foundation` with approved
+main `a3bbd4680fe9e4d8cbaeecfebb4d569bffd45c07` merged and rejected R1
+`379224a07f9124df4a8fcee8ad75dc5806126db9` preserved in ancestry. Independent Foundation R2 QA and
 merge approval remain required. This handoff does not authorize a push, pull
 request, merge, deployment, BM-012 application/API work, or a later MG-04 slice.
 
 This slice establishes only the Foundation prerequisite for BM-012 Safe Drops.
 It covers the persistence and typed database portions of AT-08 and AT-11 plus the
-Operations access handoff from MX-02. It creates no HTTP route, UI, worker,
+precision and invalid-value requirements in MX-02. It creates no HTTP route, UI, worker,
 payout/workforce/allocation/advance behavior, PNC reconciliation, accounting
 mapping, journal, ledger, P&L behavior, or physical-attendance claim.
 
 ## Forward migration and schema
 
 `032_mg04_operations_safe_drops.sql` is the only forward migration. Its canonical
-SHA-256 is `05cd965886f3f0c21906c475485ef6c7cbd568c3b4f0c7d416763f527e1ad76c`.
-Migrations 001-031 are byte-for-byte identical to the approved base; migration
+SHA-256 is `85a02db0feb5ff67887070276500aedcc24c8eca8aa8aa008d1b292dec08bf75`
+(replacing rejected R1 checksum `05cd965886f3f0c21906c475485ef6c7cbd568c3b4f0c7d416763f527e1ad76c`).
+Migrations 001-031 are byte-for-byte identical to approved main; migration
 033 does not exist.
 
 Migration 032 adds six tenant-owned tables:
@@ -42,6 +44,11 @@ same-tenant/same-location foreign key. It adds no independent source system or
 provider endpoint. Existing fixture data is not represented as live integration
 evidence.
 
+The existing outbox gains nullable `actor` and `causation_id` envelope columns for
+backward compatibility with earlier event families. Migration 032 requires both
+for every `operation.changed.v1`, so the persisted relational envelope plus its
+inner payload validates against the frozen Event1 schema.
+
 Every new table has ENABLE and FORCE RLS. Its only row policy is for the reviewed
 NOLOGIN `bm_queue_executor`; `bm_app`, `bm_worker`, and PUBLIC have no direct table
 access. The capability owner has read-only RLS policies on the two pre-existing
@@ -53,9 +60,11 @@ schema-qualified static SQL, owner `bm_queue_executor`, and
 
 The migration is expand-only. Operation/economic/business-day/revision/evidence
 facts cannot be updated or deleted. The operation head alone can advance exactly
-one revision while immutable identity, first save, original author, economic event,
-and retention facts remain fixed. No destructive rollback or history rewrite is
-defined.
+one revision. Its successor must belong to the same tenant/location/stable record,
+directly name the old head as predecessor, have exactly the next version, and match
+the record's new current state. Revision insertion also requires a direct prior
+version. Immutable identity, first save, original author, economic event, and
+retention facts remain fixed. No destructive rollback or history rewrite is defined.
 
 ## Business date and exact money
 
@@ -64,8 +73,19 @@ defined.
 independently resolved cutoff)`. An occurrence before the cutoff belongs to the
 previous label; an occurrence at the cutoff belongs to the new label. Midnight
 does not define the boundary. The location's PNC window cutoff is deliberately not
-consulted. New York spring/fall transition tests prove 23- and 25-elapsed-hour
-business days rather than a `+24 hours` approximation.
+consulted. `resolve_local` uses PostgreSQL transition resolution matching D-20:
+the unique ordinary instant, the pre-transition offset for a nonexistent wall time
+(shifting forward by the exact gap while preserving minute/second), and the
+post-transition offset for an overlap (the later absolute occurrence). New York
+`02:30` resolves to `03:30 EDT`/`07:30Z`; the repeated `01:30` resolves to the
+second `01:30 EST`/`06:30Z`. A Lord Howe 30-minute gap fixture preserves `:15`
+as `02:45`, proving the implementation is not hard-coded to a one-hour change.
+
+Assignment is by absolute `starts_at <= occurred_at < ends_at` containment. An
+already-persisted containing interval wins before current mutable settings are
+consulted. A current-settings label colliding with a non-containing persisted row,
+or a new interval that overlaps or leaves a boundary gap beside persisted history,
+raises `BM422`; no row is reused, mutated, duplicated, stretched, shrunk, or bridged.
 
 Once persisted, a business day retains the timezone, cutoff, currency, precision,
 location version, and exact endpoints that created it. A concurrent first use has
@@ -100,12 +120,16 @@ support-origin personal-correction entitlement.
 Ordinary commands consume the existing `operations` permission chain. The shared
 delegation helper now recognizes the BM-011 tenant-wide owner Operations root as
 able to delegate a bounded location grant, matching the database grant-chain model.
-Employees additionally require current BM-010 live work authority. Historical
-membership or an occurrence timestamp is not authority. A supplied shift ID must
-equal the server-resolved current published-assignment authority; it cannot act as
-a bearer token. Temporary coverage may authorize a null public shift ID, while its
-actual grant and employee-location identities are retained internally. No schedule
-or coverage fact is treated as geolocation, physical presence, or attendance.
+Employees additionally require BM-010 work coverage for the submitted occurrence:
+the actual published-assignment interval or current valid temporary coverage with
+the requested action/fields. BM-010 live visibility grace is deliberately not work
+authority; tests deny creation 15 minutes before and after the actual assignment
+while live access remains allowed. Historical membership is not authority. A
+supplied shift ID must equal the server-resolved published-assignment work authority;
+it cannot act as a bearer token. Temporary coverage may authorize a null public
+shift ID, while its actual grant/version and employee-location identities are
+retained internally. Expired and revoked coverage deny. No schedule or coverage
+fact is treated as geolocation, physical presence, or attendance.
 
 Support authority uses the BM-011 canonical public record type `operations`, exact
 public field literal `operations.*`, location, action, mode, grant window/version,
@@ -168,7 +192,8 @@ row.
 Create writes one immutable audit row with the actual actor, internal origin kind,
 permission/work authority and versions, submitted source offset, business date,
 evidence IDs, and hashed idempotency identity. It emits the already-frozen
-`operation.changed.v1` with record ID/kind, previous/new version, `created`, and one
+`operation.changed.v1` with the actual actor object, immutable command causation ID,
+server transaction `recorded_at`, record ID/kind, previous/new version, `created`, and one
 affected period containing location, business date, null PNC window ID, and the
 exact PNC machine list. PNC business-window calculation remains a later consumer;
 the business-day and PNC cutoffs are not conflated here.
@@ -176,11 +201,17 @@ the business-day and PNC cutoffs are not conflated here.
 ## Query strategy and later boundaries
 
 List/head reconstruction is set-based and bounded by one business day and snapshot.
+The page query joins records/revisions/Safe Drops once and aggregates all evidence
+for selected revision IDs in one grouped batch; it never invokes the single-record
+projection/evidence helper per page row. Full-day totals remain a separate set-based
+aggregate independent of page limit.
 The day-snapshot index matches tenant/location/day plus operation/version head
 ordering; the personal-history index supports later record-bound author history.
 The partial PNC index supports a future selector by tenant/location/machine and
-half-open occurrence interval. EXPLAIN tests with sequential scans disabled prove
-the day-head and PNC interval shapes use their intended indexes. No unbounded
+half-open occurrence interval. Primary EXPLAIN evidence uses default planner settings
+after seeding thousands of representative history rows across many business days;
+it covers current-record lookup, day page/head reconstruction, full-day totals, and
+the machine/time PNC selector without forced scan or sort switches. No unbounded
 calendar scan, row-by-row application query, or PNC reconciliation query was added.
 
 After independent approval and merge, BM-012 may add the authenticated HTTP/API
@@ -196,11 +227,15 @@ placeholder in this slice authorizes those implementations.
 ## Verification and rollback
 
 Verified locally with Node 24.21.0, pnpm 12.3.4, and PostgreSQL 18.6. Focused
-Operations tests pass: 17/17 unit and 17/17 integration. Migration coverage includes
+Operations tests pass: 18/18 unit and 24/24 integration. The ten documented R1
+negative controls now reject or resolve correctly: spring gap, fall overlap,
+same-label configuration collision, pre-grace write, post-grace write, wrong
+predecessor, record/revision state mismatch, incomplete event envelope, per-row
+evidence projection, and forced-plan-only evidence. Migration coverage includes
 clean 001-032 application, unchanged replay, exact approved-base 001-031 byte
 identity, populated 031-to-032 upgrade, pinned migration checksum, and explicit
 migration-033 absence. The full migration file passes 42/42 tests. Full repository
-results are 19 unit files / 257 tests, 18 integration files / 379 tests, production
+results are 19 unit files / 258 tests, 18 integration files / 386 tests, production
 build, 15/15 browser tests, frozen contracts, lint, typecheck, frozen install, and
 the aggregate `corepack pnpm check`; `git diff --check` also passes.
 
@@ -208,7 +243,9 @@ Environment-only first attempts are retained honestly: restricted native Postgre
 startup could initialize but not launch until the approved host retry; the first
 frozen install could not remove pnpm's modules directory until its approved retry;
 one full-unit authentication import timed out once at 20 seconds and passed on the
-identical retry; and the first browser run found its BM-010 live-coverage fixture
+identical retry; the first concurrent full-integration attempt observed a transient
+worker-readiness 503 and passed all 386 tests when rerun in isolation; and the earlier
+R1 browser run found its BM-010 live-coverage fixture
 overlapping a date hard-coded as today. That fixture now derives history/future
 dates around the test clock, and the complete browser suite plus aggregate check
 pass. The build emits the repository's existing Better Auth schema diagnostic

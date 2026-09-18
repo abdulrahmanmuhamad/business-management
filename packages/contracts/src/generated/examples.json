@@ -17,6 +17,124 @@
       }
     },
     {
+      "name": "paginated safe drop page carries full-day snapshot totals",
+      "schema": "SafeDropPage",
+      "valid": true,
+      "value": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000031",
+            "tenant_id": "00000000-0000-4000-8000-000000000032",
+            "location_id": "00000000-0000-4000-8000-000000000033",
+            "version": 1,
+            "original_author_id": "00000000-0000-4000-8000-000000000034",
+            "created_at": "2026-09-18T02:31:00Z",
+            "updated_at": "2026-09-18T02:31:00Z",
+            "occurred_at": "2026-09-18T02:30:00Z",
+            "business_date": "2026-09-17",
+            "shift_assignment_id": "00000000-0000-4000-8000-000000000035",
+            "editable_until": "2026-09-19T14:31:00Z",
+            "source_kind": "manual",
+            "status": "active",
+            "economic_event_id": "00000000-0000-4000-8000-000000000036",
+            "notes": "Synthetic PNC first-page row",
+            "evidence_ids": [],
+            "category": "PNC Safe",
+            "amount": {
+              "currency": "USD",
+              "minor_units": "90000"
+            },
+            "pnc_machine_id": "00000000-0000-4000-8000-000000000037"
+          },
+          {
+            "id": "00000000-0000-4000-8000-000000000038",
+            "tenant_id": "00000000-0000-4000-8000-000000000032",
+            "location_id": "00000000-0000-4000-8000-000000000033",
+            "version": 1,
+            "original_author_id": "00000000-0000-4000-8000-000000000034",
+            "created_at": "2026-09-18T03:01:00Z",
+            "updated_at": "2026-09-18T03:01:00Z",
+            "occurred_at": "2026-09-18T03:00:00Z",
+            "business_date": "2026-09-17",
+            "shift_assignment_id": "00000000-0000-4000-8000-000000000035",
+            "editable_until": "2026-09-19T15:01:00Z",
+            "source_kind": "manual",
+            "status": "active",
+            "economic_event_id": "00000000-0000-4000-8000-000000000039",
+            "notes": "Synthetic first-page row",
+            "evidence_ids": [],
+            "category": "Reg Safe",
+            "amount": {
+              "currency": "USD",
+              "minor_units": "50000"
+            },
+            "pnc_machine_id": null
+          }
+        ],
+        "next_cursor": "synthetic-safe-drop-snapshot-page-2",
+        "safe_drop_totals": {
+          "business_date": "2026-09-17",
+          "as_of": "2026-09-19T02:00:00Z",
+          "snapshot_id": "00000000-0000-4000-8000-000000000040",
+          "pnc_safe": {
+            "currency": "USD",
+            "minor_units": "165000"
+          },
+          "reg_safe": {
+            "currency": "USD",
+            "minor_units": "50000"
+          },
+          "liquid_cash": {
+            "currency": "USD",
+            "minor_units": "20000"
+          },
+          "total": {
+            "currency": "USD",
+            "minor_units": "235000"
+          }
+        }
+      }
+    },
+    {
+      "name": "empty safe drop page carries explicit zero totals",
+      "schema": "SafeDropPage",
+      "valid": true,
+      "value": {
+        "items": [],
+        "next_cursor": null,
+        "safe_drop_totals": {
+          "business_date": "2026-09-18",
+          "as_of": "2026-09-20T02:00:00Z",
+          "snapshot_id": "00000000-0000-4000-8000-000000000041",
+          "pnc_safe": {
+            "currency": "USD",
+            "minor_units": "0"
+          },
+          "reg_safe": {
+            "currency": "USD",
+            "minor_units": "0"
+          },
+          "liquid_cash": {
+            "currency": "USD",
+            "minor_units": "0"
+          },
+          "total": {
+            "currency": "USD",
+            "minor_units": "0"
+          }
+        }
+      }
+    },
+    {
+      "name": "safe drop page missing totals rejected",
+      "schema": "SafeDropPage",
+      "valid": false,
+      "value": {
+        "items": [],
+        "next_cursor": null
+      }
+    },
+    {
       "name": "unknown client author rejected",
       "schema": "SafeDropCreate",
       "valid": false,

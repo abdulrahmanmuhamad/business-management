@@ -217,9 +217,10 @@ CREATE INDEX operation_records_current_location_idx
 CREATE INDEX operation_records_original_author_idx
   ON bm.operation_records
     (tenant_id, original_author_kind, original_author_id, first_saved_at, id);
-CREATE INDEX operation_revisions_day_snapshot_idx
+CREATE INDEX operation_revisions_visible_head_idx
   ON bm.operation_record_revisions
-    (tenant_id, location_id, business_day_id, operation_record_id, version DESC, id DESC, saved_at);
+    (tenant_id, location_id, operation_record_id, version DESC, id DESC)
+  INCLUDE (saved_at, business_day_id, state, occurred_at);
 CREATE INDEX operation_revisions_lineage_idx
   ON bm.operation_record_revisions
     (tenant_id, operation_record_id, predecessor_revision_id, version);
@@ -297,22 +298,44 @@ SET search_path = pg_catalog
 AS $$
 DECLARE
   predecessor record;
+  referenced_day record;
 BEGIN
-  IF NEW.version = 1 THEN
-    RETURN NEW;
+  IF NEW.version > 1 THEN
+    SELECT revision.location_id, revision.version
+      INTO predecessor
+      FROM bm.operation_record_revisions AS revision
+     WHERE revision.tenant_id = NEW.tenant_id
+       AND revision.operation_record_id = NEW.operation_record_id
+       AND revision.id = NEW.predecessor_revision_id;
+    IF NOT FOUND OR
+       predecessor.location_id IS DISTINCT FROM NEW.location_id OR
+       predecessor.version IS DISTINCT FROM NEW.version - 1 THEN
+      RAISE EXCEPTION 'operation revision must directly supersede the prior version'
+        USING ERRCODE = '40001';
+    END IF;
   END IF;
-  SELECT revision.location_id, revision.version
-    INTO predecessor
-    FROM bm.operation_record_revisions AS revision
-   WHERE revision.tenant_id = NEW.tenant_id
-     AND revision.operation_record_id = NEW.operation_record_id
-     AND revision.id = NEW.predecessor_revision_id;
-  IF NOT FOUND OR
-     predecessor.location_id IS DISTINCT FROM NEW.location_id OR
-     predecessor.version IS DISTINCT FROM NEW.version - 1 THEN
-    RAISE EXCEPTION 'operation revision must directly supersede the prior version'
-      USING ERRCODE = '40001';
+
+  -- The generic revision spine may eventually admit operation kinds without a
+  -- business-day reference. Whenever both facts are present, however, the
+  -- referenced immutable day must contain the occurrence at the database layer.
+  IF NEW.business_day_id IS NOT NULL AND NEW.occurred_at IS NOT NULL THEN
+    SELECT day.starts_at, day.ends_at
+      INTO referenced_day
+      FROM bm.business_days AS day
+     WHERE day.tenant_id = NEW.tenant_id
+       AND day.location_id = NEW.location_id
+       AND day.id = NEW.business_day_id;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'operation revision business day does not match tenant and location'
+        USING ERRCODE = '23503';
+    END IF;
+    IF NEW.occurred_at < referenced_day.starts_at OR
+       NEW.occurred_at >= referenced_day.ends_at THEN
+      RAISE EXCEPTION 'operation revision occurrence is outside its business day'
+        USING ERRCODE = '23514';
+    END IF;
   END IF;
+
   RETURN NEW;
 END
 $$;
@@ -1426,6 +1449,66 @@ AS $$
   )
 $$;
 
+-- One global-head definition is shared by snapshot fencing, page projection,
+-- and totals. Fresh reads consume the stable record's authoritative current
+-- head. Bound reads reconstruct the globally visible head under the original
+-- as-of fence before any business-day or active-state filter is applied.
+CREATE FUNCTION bm.operation_visible_heads_at(
+  resolved_tenant_id uuid,
+  requested_location_id uuid,
+  snapshot_as_of timestamptz,
+  use_authoritative_current boolean
+)
+RETURNS TABLE (
+  operation_record_id uuid,
+  revision_id uuid,
+  version integer,
+  state text,
+  business_day_id uuid,
+  occurred_at timestamptz
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+  SELECT record.id, revision.id, revision.version, revision.state,
+         revision.business_day_id, revision.occurred_at
+    FROM bm.operation_records AS record
+    JOIN bm.operation_record_revisions AS revision
+      ON revision.tenant_id = record.tenant_id
+     AND revision.operation_record_id = record.id
+     AND revision.id = record.current_revision_id
+     AND revision.version = record.current_version
+   WHERE use_authoritative_current
+     AND record.tenant_id = resolved_tenant_id
+     AND record.location_id = requested_location_id
+
+  UNION ALL
+
+  SELECT historical.operation_record_id, historical.revision_id,
+         historical.version, historical.state,
+         historical.business_day_id, historical.occurred_at
+    FROM (
+      SELECT DISTINCT ON (record.id)
+             record.id AS operation_record_id,
+             revision.id AS revision_id,
+             revision.version,
+             revision.state,
+             revision.business_day_id,
+             revision.occurred_at
+        FROM bm.operation_records AS record
+        JOIN bm.operation_record_revisions AS revision
+          ON revision.tenant_id = record.tenant_id
+         AND revision.operation_record_id = record.id
+       WHERE NOT use_authoritative_current
+         AND record.tenant_id = resolved_tenant_id
+         AND record.location_id = requested_location_id
+         AND revision.saved_at <= snapshot_as_of
+       ORDER BY record.id, revision.version DESC, revision.id DESC
+    ) AS historical
+$$;
+
 CREATE FUNCTION bm.list_safe_drops(
   requested_session_id uuid,
   requested_support_grant_id uuid,
@@ -1461,6 +1544,7 @@ DECLARE
   page_has_more boolean;
   next_occurred_at timestamptz;
   next_record_id uuid;
+  use_authoritative_current boolean;
 BEGIN
   IF requested_limit IS NULL OR requested_limit < 1 OR requested_limit > 100 OR
      (requested_snapshot_id IS NULL) <> (requested_as_of IS NULL) OR
@@ -1506,23 +1590,24 @@ BEGIN
     context.tenant_id, requested_location_id, requested_business_date, false
   );
   IF NOT FOUND THEN RAISE EXCEPTION 'business day unavailable' USING ERRCODE = 'BM503'; END IF;
+  use_authoritative_current := requested_as_of IS NULL;
   snapshot_as_of := COALESCE(requested_as_of, statement_timestamp());
 
-  WITH heads AS (
-    SELECT DISTINCT ON (revision.operation_record_id)
-           revision.operation_record_id, revision.id, revision.version, revision.state
-      FROM bm.operation_record_revisions AS revision
-     WHERE revision.tenant_id = context.tenant_id
-       AND revision.location_id = requested_location_id
-       AND revision.business_day_id = day_row.id
-       AND revision.saved_at <= snapshot_as_of
-     ORDER BY revision.operation_record_id, revision.version DESC, revision.id DESC
+  WITH global_heads AS MATERIALIZED (
+    SELECT *
+      FROM bm.operation_visible_heads_at(
+        context.tenant_id, requested_location_id, snapshot_as_of,
+        use_authoritative_current
+      )
+  ), day_heads AS (
+    SELECT * FROM global_heads WHERE business_day_id = day_row.id
   )
   SELECT encode(sha256(convert_to(COALESCE(string_agg(
-           heads.operation_record_id::text || ':' || heads.version::text || ':' ||
-           heads.id::text || ':' || heads.state, ',' ORDER BY heads.operation_record_id
+           day_heads.operation_record_id::text || ':' || day_heads.version::text || ':' ||
+           day_heads.revision_id::text || ':' || day_heads.state,
+           ',' ORDER BY day_heads.operation_record_id
          ), ''), 'UTF8')), 'hex')
-    INTO head_fence FROM heads;
+    INTO head_fence FROM day_heads;
 
   resolved_snapshot_id := bm.operations_snapshot_id(
     context.tenant_id, requested_location_id, day_row.id, day_row.snapshot_version,
@@ -1532,27 +1617,25 @@ BEGIN
     RAISE EXCEPTION 'safe drop snapshot conflict' USING ERRCODE = 'BM409';
   END IF;
 
-  WITH heads AS (
-    SELECT DISTINCT ON (revision.operation_record_id)
-           revision.operation_record_id, revision.id, revision.version,
-           revision.state, revision.occurred_at
-      FROM bm.operation_record_revisions AS revision
-     WHERE revision.tenant_id = context.tenant_id
-       AND revision.location_id = requested_location_id
-       AND revision.business_day_id = day_row.id
-       AND revision.saved_at <= snapshot_as_of
-     ORDER BY revision.operation_record_id, revision.version DESC, revision.id DESC
+  WITH global_heads AS MATERIALIZED (
+    SELECT *
+      FROM bm.operation_visible_heads_at(
+        context.tenant_id, requested_location_id, snapshot_as_of,
+        use_authoritative_current
+      )
+  ), day_heads AS (
+    SELECT * FROM global_heads WHERE business_day_id = day_row.id
   ), page AS (
-    SELECT heads.*, row_number() OVER (
-             ORDER BY heads.occurred_at, heads.operation_record_id
+    SELECT day_heads.*, row_number() OVER (
+             ORDER BY day_heads.occurred_at, day_heads.operation_record_id
            ) AS page_number
-      FROM heads
-     WHERE heads.state = 'active'
+      FROM day_heads
+     WHERE day_heads.state = 'active'
        AND (after_occurred_at IS NULL OR
-            (heads.occurred_at, heads.operation_record_id) >
-            (after_occurred_at, after_record_id))
-      ORDER BY heads.occurred_at, heads.operation_record_id
-      LIMIT requested_limit + 1
+             (day_heads.occurred_at, day_heads.operation_record_id) >
+             (after_occurred_at, after_record_id))
+       ORDER BY day_heads.occurred_at, day_heads.operation_record_id
+       LIMIT requested_limit + 1
   ), selected AS (
     SELECT page.*
       FROM page
@@ -1562,7 +1645,7 @@ BEGIN
            jsonb_agg(link.evidence_id ORDER BY link.evidence_id) AS evidence_ids
       FROM bm.operation_revision_evidence AS link
      WHERE link.tenant_id = context.tenant_id
-       AND link.operation_revision_id IN (SELECT selected.id FROM selected)
+       AND link.operation_revision_id IN (SELECT selected.revision_id FROM selected)
      GROUP BY link.operation_revision_id
   ), item_rows AS (
     SELECT selected.page_number, selected.occurred_at,
@@ -1597,15 +1680,15 @@ BEGIN
        AND record.id = selected.operation_record_id
       JOIN bm.operation_record_revisions AS revision
         ON revision.tenant_id = context.tenant_id
-       AND revision.id = selected.id
+       AND revision.id = selected.revision_id
       JOIN bm.safe_drop_revisions AS safe_drop
         ON safe_drop.tenant_id = context.tenant_id
-       AND safe_drop.operation_revision_id = selected.id
+       AND safe_drop.operation_revision_id = selected.revision_id
       JOIN bm.business_days AS day
         ON day.tenant_id = context.tenant_id
        AND day.id = revision.business_day_id
       LEFT JOIN evidence_by_revision AS evidence
-        ON evidence.operation_revision_id = selected.id
+        ON evidence.operation_revision_id = selected.revision_id
   )
   SELECT COALESCE((
            SELECT jsonb_agg(item_rows.item ORDER BY item_rows.page_number)
@@ -1619,27 +1702,26 @@ BEGIN
     INTO page_items, page_has_more, next_occurred_at, next_record_id
   ;
 
-  WITH heads AS (
-    SELECT DISTINCT ON (revision.operation_record_id)
-           revision.operation_record_id, revision.id, revision.state
-      FROM bm.operation_record_revisions AS revision
-     WHERE revision.tenant_id = context.tenant_id
-       AND revision.location_id = requested_location_id
-       AND revision.business_day_id = day_row.id
-       AND revision.saved_at <= snapshot_as_of
-     ORDER BY revision.operation_record_id, revision.version DESC, revision.id DESC
+  WITH global_heads AS MATERIALIZED (
+    SELECT *
+      FROM bm.operation_visible_heads_at(
+        context.tenant_id, requested_location_id, snapshot_as_of,
+        use_authoritative_current
+      )
+  ), day_heads AS (
+    SELECT * FROM global_heads WHERE business_day_id = day_row.id
   )
   SELECT COALESCE(sum(safe_drop.amount_minor_units) FILTER (
-           WHERE safe_drop.category = 'PNC Safe' AND heads.state = 'active'), 0),
+           WHERE safe_drop.category = 'PNC Safe' AND day_heads.state = 'active'), 0),
          COALESCE(sum(safe_drop.amount_minor_units) FILTER (
-           WHERE safe_drop.category = 'Reg Safe' AND heads.state = 'active'), 0),
+           WHERE safe_drop.category = 'Reg Safe' AND day_heads.state = 'active'), 0),
          COALESCE(sum(safe_drop.amount_minor_units) FILTER (
-           WHERE safe_drop.category = 'Liquid Cash' AND heads.state = 'active'), 0)
+           WHERE safe_drop.category = 'Liquid Cash' AND day_heads.state = 'active'), 0)
     INTO pnc_total, reg_total, liquid_total
-    FROM heads
+    FROM day_heads
     JOIN bm.safe_drop_revisions AS safe_drop
       ON safe_drop.tenant_id = context.tenant_id
-     AND safe_drop.operation_revision_id = heads.id;
+     AND safe_drop.operation_revision_id = day_heads.revision_id;
   grand_total := pnc_total + reg_total + liquid_total;
   IF pnc_total > 9223372036854775807 OR reg_total > 9223372036854775807 OR
      liquid_total > 9223372036854775807 OR grand_total > 9223372036854775807 THEN
@@ -1707,6 +1789,8 @@ ALTER FUNCTION bm.create_safe_drop(uuid, uuid, uuid, timestamptz, smallint, uuid
 ALTER FUNCTION bm.get_safe_drop(uuid, uuid, uuid, uuid) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_snapshot_id(uuid, uuid, uuid, integer, uuid, text, timestamptz, text)
   OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.operation_visible_heads_at(uuid, uuid, timestamptz, boolean)
+  OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.list_safe_drops(uuid, uuid, uuid, date, uuid, timestamptz, timestamptz, uuid, integer)
   OWNER TO bm_queue_executor;
 
@@ -1734,6 +1818,8 @@ REVOKE ALL ON FUNCTION bm.create_safe_drop(uuid, uuid, uuid, timestamptz, smalli
   FROM PUBLIC, bm_worker;
 REVOKE ALL ON FUNCTION bm.get_safe_drop(uuid, uuid, uuid, uuid) FROM PUBLIC, bm_worker;
 REVOKE ALL ON FUNCTION bm.operations_snapshot_id(uuid, uuid, uuid, integer, uuid, text, timestamptz, text)
+  FROM PUBLIC, bm_app, bm_worker;
+REVOKE ALL ON FUNCTION bm.operation_visible_heads_at(uuid, uuid, timestamptz, boolean)
   FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.list_safe_drops(uuid, uuid, uuid, date, uuid, timestamptz, timestamptz, uuid, integer)
   FROM PUBLIC, bm_worker;

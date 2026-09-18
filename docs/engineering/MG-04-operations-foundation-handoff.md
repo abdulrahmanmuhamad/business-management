@@ -2,8 +2,9 @@
 
 Status: remediated locally on `codex/mg04-operations-foundation` with approved
 main `a3bbd4680fe9e4d8cbaeecfebb4d569bffd45c07` merged and rejected R1
-`379224a07f9124df4a8fcee8ad75dc5806126db9` preserved in ancestry. Independent Foundation R2 QA and
-merge approval remain required. This handoff does not authorize a push, pull
+`379224a07f9124df4a8fcee8ad75dc5806126db9` and rejected R2
+`4444eb145700432431e1e6fd5bea1c54ccdbe771` preserved in ancestry. Fresh
+independent exact-SHA R3 QA and merge approval remain required. This handoff does not authorize a push, pull
 request, merge, deployment, BM-012 application/API work, or a later MG-04 slice.
 
 This slice establishes only the Foundation prerequisite for BM-012 Safe Drops.
@@ -15,8 +16,10 @@ mapping, journal, ledger, P&L behavior, or physical-attendance claim.
 ## Forward migration and schema
 
 `032_mg04_operations_safe_drops.sql` is the only forward migration. Its canonical
-SHA-256 is `85a02db0feb5ff67887070276500aedcc24c8eca8aa8aa008d1b292dec08bf75`
-(replacing rejected R1 checksum `05cd965886f3f0c21906c475485ef6c7cbd568c3b4f0c7d416763f527e1ad76c`).
+SHA-256 is `56363b774867534283b231e95d58ca2c46eb63cf1497f24fb07bf0e3bfb9b2a0`.
+It retires rejected R2 checksum
+`85a02db0feb5ff67887070276500aedcc24c8eca8aa8aa008d1b292dec08bf75`
+and rejected R1 checksum `05cd965886f3f0c21906c475485ef6c7cbd568c3b4f0c7d416763f527e1ad76c`.
 Migrations 001-031 are byte-for-byte identical to approved main; migration
 033 does not exist.
 
@@ -66,6 +69,16 @@ the record's new current state. Revision insertion also requires a direct prior
 version. Immutable identity, first save, original author, economic event, and
 retention facts remain fixed. No destructive rollback or history rewrite is defined.
 
+Every insert into `operation_record_revisions` that carries a business-day ID and
+occurrence time is guarded below the TypeScript command layer. The trigger first
+preserves the reviewed direct-predecessor/version/location lineage denial, then
+resolves the referenced day by the same tenant and location and requires
+`starts_at <= occurred_at < ends_at`. A missing foreign/cross-tenant day fails
+with a foreign-key-class database error; a before-start or exact-end occurrence
+fails with check-violation `23514`. The generic guard is conditional on both facts
+being present so a hypothetical later operation kind is not forced to acquire a
+business day merely by this slice. Safe Drops continue to require both columns.
+
 ## Business date and exact money
 
 `business_date = D` is the start label for the half-open location interval
@@ -86,6 +99,11 @@ already-persisted containing interval wins before current mutable settings are
 consulted. A current-settings label colliding with a non-containing persisted row,
 or a new interval that overlaps or leaves a boundary gap beside persisted history,
 raises `BM422`; no row is reused, mutated, duplicated, stretched, shrunk, or bridged.
+The insert trigger independently enforces that same half-open interval for direct
+`bm_queue_executor` revision writes. Exact start and the final PostgreSQL
+microsecond before end are accepted; one microsecond before start and exact end
+for that day are rejected. Containment is never repaired by reassigning or
+mutating an immutable day.
 
 Once persisted, a business day retains the timezone, cutoff, currency, precision,
 location version, and exact endpoints that created it. A concurrent first use has
@@ -151,8 +169,8 @@ raw Operations SQL:
 2. `getSafeDrop(pool, input)` derives caller context and returns one authorized
    current projection or null for inaccessible/missing identity.
 3. `listSafeDrops(pool, input)` returns a bounded 1-100 keyset page, immutable
-   business-day facts, snapshot ID/as-of, and complete authorized current/active
-   category totals independent of page size and rows.
+   business-day facts, snapshot ID/as-of, and complete authorized globally-current,
+   active category totals independent of page size and rows.
 4. `validateSafeDropCreateInput` and exported exact types preserve integer money,
    category/machine rules, source offset, evidence uniqueness/bounds, and the
    200-character idempotency-key bound before database execution.
@@ -174,13 +192,19 @@ resource.
 
 The first list computes one `asOf` and deterministic snapshot ID bound to tenant,
 location, business-day identity/version, actor and current policy fence, and the
-revision-head fence as of that instant. Ordering/keyset is
+revision-head fence as of that instant. A fresh read uses each stable operation
+record's authoritative `current_revision_id`; a bound continuation reconstructs
+the globally visible revision per stable record under its original `asOf`. Only
+after that global head is selected does list/totals apply active state and the
+requested business day. Ordering/keyset is
 `(occurred_at, operation_record_id)` ascending. Continuation supplies the same
 snapshot ID/as-of plus the prior key. A mismatch returns `BM409`; a fresh request
-selects a newer snapshot. Later creates/corrections/cancellations cannot mix newer
-rows with older totals. Totals include all authorized active/current records for
-the day, not just page rows; an empty day returns four explicit USD-equivalent
-zero-money objects in the day currency.
+selects a newer snapshot. A coherent old snapshot can therefore retain version 1
+on day A after version 2 moves the stable record to day B, while a fresh snapshot
+excludes A and includes B exactly once. Later creates/corrections/cancellations
+cannot mix newer rows with older totals. Totals include all authorized globally
+visible active records whose selected head belongs to the day, not just page rows;
+an empty day returns four explicit zero-money objects in the day currency.
 
 The command reservation is tenant/actual-actor/operation/key scoped and hashes the
 normalized command. Same key plus same payload, including parallel attempts,
@@ -200,19 +224,28 @@ the business-day and PNC cutoffs are not conflated here.
 
 ## Query strategy and later boundaries
 
-List/head reconstruction is set-based and bounded by one business day and snapshot.
+List/head reconstruction is set-based. One internal global-visible-head function
+is shared by snapshot fencing, page projection, and totals so none can select the
+latest revision only within the requested day. The business-day predicate is
+applied to that global result. Fresh reads use the authoritative stable-record
+head; historical reads apply the existing as-of fence globally before day/state
+filtering.
 The page query joins records/revisions/Safe Drops once and aggregates all evidence
 for selected revision IDs in one grouped batch; it never invokes the single-record
 projection/evidence helper per page row. Full-day totals remain a separate set-based
 aggregate independent of page limit.
-The day-snapshot index matches tenant/location/day plus operation/version head
-ordering; the personal-history index supports later record-bound author history.
+The visible-head index matches tenant/location/stable-record plus descending
+version/head ordering and includes the bounded snapshot/day/state/order facts;
+the personal-history index supports later record-bound author history.
 The partial PNC index supports a future selector by tenant/location/machine and
 half-open occurrence interval. Primary EXPLAIN evidence uses default planner settings
 after seeding thousands of representative history rows across many business days;
-it covers current-record lookup, day page/head reconstruction, full-day totals, and
-the machine/time PNC selector without forced scan or sort switches. No unbounded
-calendar scan, row-by-row application query, or PNC reconciliation query was added.
+it covers current-record lookup, global-head-first day paging, full-day totals, and
+the machine/time PNC selector without forced scan or sort switches. The PNC
+selector and single-record GET already join the authoritative stable-record head;
+regression coverage proves that an old matching PNC revision is excluded after a
+current head changes day/category. No unbounded calendar scan, row-by-row
+application query, or PNC reconciliation query was added.
 
 After independent approval and merge, BM-012 may add the authenticated HTTP/API
 mapping, opaque signed cursor, contract serialization, response/error mapping, and
@@ -226,32 +259,22 @@ placeholder in this slice authorizes those implementations.
 
 ## Verification and rollback
 
-Verified locally with Node 24.21.0, pnpm 12.3.4, and PostgreSQL 18.6. Focused
-Operations tests pass: 18/18 unit and 24/24 integration. The ten documented R1
-negative controls now reject or resolve correctly: spring gap, fall overlap,
+Focused R3 developer validation uses Node 24.21.0, pnpm 12.3.4, and PostgreSQL
+18.6. Operations tests pass: 19/19 focused unit and 28/28 MG-04 integration.
+Migration coverage passes 42/42, including clean 001-032 application, unchanged
+replay, exact approved-base 001-031 byte identity, populated 031-to-032 upgrade,
+pinned corrected checksum, and explicit migration-033 absence. The two R2 negative
+controls prove that direct privileged before-start/exact-end revision inserts fail
+and a legitimate version-1 day-A to version-2 day-B head advance appears only on
+the globally current day in fresh rows/totals. The ten documented R1 negative
+controls continue to reject or resolve correctly: spring gap, fall overlap,
 same-label configuration collision, pre-grace write, post-grace write, wrong
 predecessor, record/revision state mismatch, incomplete event envelope, per-row
-evidence projection, and forced-plan-only evidence. Migration coverage includes
-clean 001-032 application, unchanged replay, exact approved-base 001-031 byte
-identity, populated 031-to-032 upgrade, pinned migration checksum, and explicit
-migration-033 absence. The full migration file passes 42/42 tests. Full repository
-results are 19 unit files / 258 tests, 18 integration files / 386 tests, production
-build, 15/15 browser tests, frozen contracts, lint, typecheck, frozen install, and
-the aggregate `corepack pnpm check`; `git diff --check` also passes.
+evidence projection, and forced-plan-only evidence. R2 validation results are not
+reused as R3 evidence; full final-SHA repository gates are recorded in the exact-SHA
+developer report after this handoff commit.
 
-Environment-only first attempts are retained honestly: restricted native PostgreSQL
-startup could initialize but not launch until the approved host retry; the first
-frozen install could not remove pnpm's modules directory until its approved retry;
-one full-unit authentication import timed out once at 20 seconds and passed on the
-identical retry; the first concurrent full-integration attempt observed a transient
-worker-readiness 503 and passed all 386 tests when rerun in isolation; and the earlier
-R1 browser run found its BM-010 live-coverage fixture
-overlapping a date hard-coded as today. That fixture now derives history/future
-dates around the test clock, and the complete browser suite plus aggregate check
-pass. The build emits the repository's existing Better Auth schema diagnostic
-during static page collection, but compilation and page generation complete.
-
-Before merge, rollback is a narrow revert of the new commits. Once migration 032
+Before merge, rollback is a narrow revert of the R3 remediation commits. Once migration 032
 is shared, rollback is operational: disable/revert consumers while retaining
 migration 032, business-day snapshots, operation/economic/revision/evidence history,
 audit, outbox, and idempotency records. Any schema reversal requires a separately

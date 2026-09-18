@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   safeDropCategories,
@@ -114,5 +115,18 @@ describe("MG-04 Safe Drop Foundation input boundary", () => {
       fields: ["operations.*"],
       canDelegate: false
     })).toBe(true);
+  });
+
+  it("keeps list evidence projection set-based in migration 032", () => {
+    const migration = readFileSync(
+      "packages/database/migrations/032_mg04_operations_safe_drops.sql",
+      "utf8"
+    );
+    const listBody = migration.split("CREATE FUNCTION bm.list_safe_drops(")[1]
+      ?.split("ALTER FUNCTION bm.reject_operations_immutable_change()")[0];
+    expect(listBody).toBeDefined();
+    expect(listBody).not.toContain("bm.project_safe_drop_revision(");
+    expect(listBody).toContain("evidence_by_revision AS");
+    expect(listBody).toContain("GROUP BY link.operation_revision_id");
   });
 });

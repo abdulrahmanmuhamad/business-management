@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import Ajv2020 from "../../packages/contracts/node_modules/ajv/dist/2020.js";
+import addFormats from "../../packages/contracts/node_modules/ajv-formats/dist/index.js";
 import type { QueryResult } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -20,6 +23,7 @@ import {
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
   requestSupportGrant,
+  revokeTemporaryCoverageGrantForSubject,
   revokeSupportGrant,
   withApplicationTransaction,
   withTenantTransaction,
@@ -35,6 +39,20 @@ if (testDatabaseUrl === undefined || testMigrationDatabaseUrl === undefined) {
 }
 const pool = createDatabasePool(testDatabaseUrl);
 const inspector = createDatabasePool(testMigrationDatabaseUrl);
+const eventSchemaPath = resolve(process.cwd(), "docs/m0/contracts/schemas.json");
+const eventSchema = JSON.parse(readFileSync(eventSchemaPath, "utf8")) as object;
+const eventSchemaUri = pathToFileURL(eventSchemaPath).href;
+const eventAjv = new Ajv2020({
+  allErrors: true,
+  strict: true,
+  strictRequired: false,
+  strictTypes: false
+});
+addFormats(eventAjv);
+eventAjv.addSchema(eventSchema, eventSchemaUri);
+const validateOperationChangedEvent = eventAjv.compile({
+  $ref: `${eventSchemaUri}#/$defs/Event1`
+});
 
 interface Actor {
   readonly userId: string;
@@ -321,6 +339,38 @@ async function cancelAsFixture(target: Fixture, recordId: string): Promise<void>
   }
 }
 
+async function insertSuccessorRevision(
+  target: Fixture,
+  recordId: string,
+  version: number,
+  predecessorRevisionId: string,
+  state: "active" | "cancelled" = "active",
+  locationId = target.locationId
+): Promise<string> {
+  const revisionId = randomUUID();
+  await queueQuery(
+    `INSERT INTO bm.operation_record_revisions
+       (tenant_id,id,location_id,operation_record_id,version,predecessor_revision_id,
+        actor_user_id,actor_kind,support_grant_id,saved_at,state,change,business_day_id,
+        occurred_at,source_utc_offset_minutes,employee_location_assignment_id,
+        permission_grant_id,permission_grant_version,work_authority_kind,
+        work_authority_id,work_authority_version,asserted_shift_assignment_id,command_id,notes)
+     SELECT revision.tenant_id,$3,$6,revision.operation_record_id,$4,$5,
+            revision.actor_user_id,revision.actor_kind,revision.support_grant_id,
+            statement_timestamp(),$7,
+            CASE WHEN $7='cancelled' THEN 'cancelled' ELSE 'corrected' END,
+            revision.business_day_id,revision.occurred_at,revision.source_utc_offset_minutes,
+            revision.employee_location_assignment_id,revision.permission_grant_id,
+            revision.permission_grant_version,revision.work_authority_kind,
+            revision.work_authority_id,revision.work_authority_version,
+            revision.asserted_shift_assignment_id,gen_random_uuid(),revision.notes
+       FROM bm.operation_record_revisions AS revision
+      WHERE revision.tenant_id=$1 AND revision.operation_record_id=$2 AND revision.version=1`,
+    [target.tenantId, recordId, revisionId, version, predecessorRevisionId, locationId, state]
+  );
+  return revisionId;
+}
+
 async function queueQuery<T extends Record<string, unknown>>(
   statement: string,
   parameters: readonly unknown[] = []
@@ -334,6 +384,107 @@ async function queueQuery<T extends Record<string, unknown>>(
     return result;
   } catch (error) {
     await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function seedRepresentativePlanRows(target: Fixture, templateRecordId: string): Promise<void> {
+  const client = await inspector.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_queue_executor");
+    await client.query(
+      `INSERT INTO bm.business_days
+         (tenant_id,id,location_id,business_date,starts_at,ends_at,timezone_snapshot,
+          business_day_cutoff_snapshot,currency_snapshot,currency_precision_snapshot,
+          location_configuration_version)
+       SELECT $1,gen_random_uuid(),$2,calendar_date,
+              bm.operations_resolve_local(calendar_date,location.business_day_cutoff,location.timezone),
+              bm.operations_resolve_local(calendar_date+1,location.business_day_cutoff,location.timezone),
+              location.timezone,location.business_day_cutoff,location.currency,
+              location.currency_precision,location.version
+         FROM bm.locations AS location
+         CROSS JOIN generate_series('2026-07-20'::date,'2026-09-30'::date,interval '1 day')
+           AS generated(value)
+         CROSS JOIN LATERAL (SELECT generated.value::date AS calendar_date) AS date_value
+        WHERE location.tenant_id=$1 AND location.id=$2
+          AND calendar_date <> '2026-09-17'::date
+       ON CONFLICT ON CONSTRAINT business_days_tenant_id_location_id_business_date_key DO NOTHING`,
+      [target.tenantId, target.locationId]
+    );
+    await client.query(
+      `CREATE TEMP TABLE mg04_plan_seed ON COMMIT DROP AS
+       SELECT gen_random_uuid() AS record_id,gen_random_uuid() AS revision_id,
+              gen_random_uuid() AS economic_event_id,day.id AS business_day_id,
+              day.starts_at + ((ordinal % 100) * interval '5 minutes') AS occurred_at,
+              CASE ordinal % 3 WHEN 0 THEN 'PNC Safe'
+                   WHEN 1 THEN 'Reg Safe' ELSE 'Liquid Cash' END AS category
+         FROM bm.business_days AS day
+         CROSS JOIN generate_series(1,80) AS item(ordinal)
+        WHERE day.tenant_id=$1 AND day.location_id=$2
+          AND day.business_date <> '2026-09-17'`,
+      [target.tenantId, target.locationId]
+    );
+    await client.query(
+      `INSERT INTO bm.economic_events
+         (tenant_id,id,location_id,occurred_at,currency)
+       SELECT $1,economic_event_id,$2,occurred_at,'USD' FROM mg04_plan_seed`,
+      [target.tenantId, target.locationId]
+    );
+    await client.query(
+      `INSERT INTO bm.operation_records
+         (tenant_id,id,location_id,kind,economic_event_id,original_author_kind,
+          original_author_id,first_saved_at,source_kind,current_revision_id,current_version,
+          current_state,retention_record_type,retention_policy_version,created_at,updated_at)
+       SELECT $1,record_id,$2,'safe_drop',economic_event_id,'tenant_membership',$3,
+              statement_timestamp(),'manual',revision_id,1,'active','safe_drop',1,
+              statement_timestamp(),statement_timestamp()
+         FROM mg04_plan_seed`,
+      [target.tenantId, target.locationId, target.owner.membershipId]
+    );
+    await client.query(
+      `INSERT INTO bm.operation_record_revisions
+         (tenant_id,id,location_id,operation_record_id,version,actor_user_id,actor_kind,
+          saved_at,state,change,business_day_id,occurred_at,source_utc_offset_minutes,
+          permission_grant_id,permission_grant_version,work_authority_kind,
+          work_authority_id,work_authority_version,command_id,notes)
+       SELECT $1,seed.revision_id,$2,seed.record_id,1,template.actor_user_id,'user',
+              statement_timestamp(),'active','created',seed.business_day_id,seed.occurred_at,0,
+              template.permission_grant_id,template.permission_grant_version,
+              template.work_authority_kind,template.work_authority_id,
+              template.work_authority_version,gen_random_uuid(),''
+         FROM mg04_plan_seed AS seed
+         CROSS JOIN LATERAL (
+           SELECT revision.* FROM bm.operation_record_revisions AS revision
+            WHERE revision.tenant_id=$1 AND revision.operation_record_id=$3
+            LIMIT 1
+         ) AS template`,
+      [target.tenantId, target.locationId, templateRecordId]
+    );
+    await client.query(
+      `INSERT INTO bm.safe_drop_revisions
+         (tenant_id,operation_revision_id,operation_record_id,location_id,business_day_id,
+          category,amount_minor_units,currency,occurred_at,pnc_machine_id,pnc_machine_version,
+          pnc_machine_label_snapshot,pnc_machine_external_reference_snapshot,
+          pnc_machine_active_from_snapshot,pnc_machine_active_until_snapshot)
+       SELECT $1,seed.revision_id,seed.record_id,$2,seed.business_day_id,seed.category,1,'USD',
+              seed.occurred_at,
+              CASE WHEN seed.category='PNC Safe' THEN machine.id END,
+              CASE WHEN seed.category='PNC Safe' THEN machine.version END,
+              CASE WHEN seed.category='PNC Safe' THEN machine.label END,
+              CASE WHEN seed.category='PNC Safe' THEN machine.external_reference END,
+              CASE WHEN seed.category='PNC Safe' THEN machine.active_from END,
+              CASE WHEN seed.category='PNC Safe' THEN machine.active_until END
+         FROM mg04_plan_seed AS seed
+         CROSS JOIN bm.pnc_machines AS machine
+        WHERE machine.tenant_id=$1 AND machine.location_id=$2 AND machine.id=$3`,
+      [target.tenantId, target.locationId, target.machineId]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
     throw error;
   } finally {
     client.release();
@@ -507,6 +658,197 @@ describe("MG-04 Operations Foundation business-day model", () => {
       }
     ]);
   });
+
+  it("resolves D-20 spring gaps, fall overlaps, and absolute containment", async () => {
+    const spring = await fixture("business-spring-gap", "America/New_York", "02:30:00");
+    const fall = await fixture("business-fall-overlap", "America/New_York", "01:30:00");
+    const springResult = await queueQuery<{
+      resolved_local: string;
+      containing_date: string;
+      containing_end: string;
+    }>(
+      `WITH prior AS (
+         SELECT * FROM bm.operations_business_day_for_date($1,$2,'2026-03-07',true)
+       ), resolved AS (
+         SELECT bm.operations_resolve_local('2026-03-08','02:30','America/New_York') AS instant
+       ), containing AS (
+         SELECT * FROM bm.operations_business_day_for_instant(
+           $1,$2,'2026-03-08T07:00:00Z',true
+         )
+       )
+       SELECT to_char(resolved.instant AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') AS resolved_local,
+              containing.business_date::text AS containing_date,
+              to_char(containing.ends_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') AS containing_end
+         FROM resolved, containing`,
+      [spring.tenantId, spring.locationId]
+    );
+    expect(springResult.rows[0]).toEqual({
+      resolved_local: "2026-03-08 07:30:00",
+      containing_date: "2026-03-07",
+      containing_end: "2026-03-08 07:30:00"
+    });
+
+    const fallResult = await queueQuery<{
+      resolved_local: string;
+      containing_date: string;
+      containing_end: string;
+    }>(
+      `WITH prior AS (
+         SELECT * FROM bm.operations_business_day_for_date($1,$2,'2026-10-31',true)
+       ), resolved AS (
+         SELECT bm.operations_resolve_local('2026-11-01','01:30','America/New_York') AS instant
+       ), containing AS (
+         SELECT * FROM bm.operations_business_day_for_instant(
+           $1,$2,'2026-11-01T05:45:00Z',true
+         )
+       )
+       SELECT to_char(resolved.instant AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') AS resolved_local,
+              containing.business_date::text AS containing_date,
+              to_char(containing.ends_at AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') AS containing_end
+         FROM resolved, containing`,
+      [fall.tenantId, fall.locationId]
+    );
+    expect(fallResult.rows[0]).toEqual({
+      resolved_local: "2026-11-01 06:30:00",
+      containing_date: "2026-10-31",
+      containing_end: "2026-11-01 06:30:00"
+    });
+  });
+
+  it("preserves the configured minute across a stable non-one-hour DST gap", async () => {
+    const target = await fixture("business-lord-howe", "Australia/Lord_Howe", "02:15:00");
+    const resolved = await queueQuery<{ local_value: string; utc_value: string }>(
+      `SELECT to_char(instant AT TIME ZONE 'Australia/Lord_Howe','YYYY-MM-DD HH24:MI:SS') AS local_value,
+              to_char(instant AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') AS utc_value
+         FROM bm.operations_business_day_for_date($1,$2,'2026-10-04',false) AS day
+         CROSS JOIN LATERAL (SELECT day.starts_at AS instant) AS value`,
+      [target.tenantId, target.locationId]
+    );
+    expect(resolved.rows[0]).toEqual({
+      local_value: "2026-10-04 02:45:00",
+      utc_value: "2026-10-03 15:45:00"
+    });
+  });
+
+  it("honors containing persisted days and fails closed on same-label configuration collisions", async () => {
+    const target = await fixture("business-config-change");
+    const original = await queueQuery<{
+      id: string;
+      starts_at: Date;
+      ends_at: Date;
+      timezone_snapshot: string;
+      business_day_cutoff_snapshot: string;
+      currency_snapshot: string;
+      currency_precision_snapshot: number;
+      location_configuration_version: number;
+    }>(
+      "SELECT * FROM bm.operations_business_day_for_date($1,$2,'2026-09-17',true)",
+      [target.tenantId, target.locationId]
+    );
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `UPDATE bm.locations
+          SET business_day_cutoff='22:00',currency='EUR',
+              currency_precision=3,version=version+1,updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, target.locationId]
+    ));
+
+    const retained = await queueQuery<{
+      id: string;
+      timezone_snapshot: string;
+      business_day_cutoff_snapshot: string;
+      currency_snapshot: string;
+      currency_precision_snapshot: number;
+      location_configuration_version: number;
+    }>(
+      `SELECT id,timezone_snapshot,business_day_cutoff_snapshot::text,
+              currency_snapshot,currency_precision_snapshot,location_configuration_version
+         FROM bm.operations_business_day_for_instant($1,$2,'2026-09-17T20:00:00-04:00',true)`,
+      [target.tenantId, target.locationId]
+    );
+    expect(retained.rows[0]).toEqual({
+      id: original.rows[0]?.id,
+      timezone_snapshot: "America/New_York",
+      business_day_cutoff_snapshot: "04:00:00",
+      currency_snapshot: "USD",
+      currency_precision_snapshot: 2,
+      location_configuration_version: 1
+    });
+
+    await assertRejectedCode(queueQuery(
+      `SELECT * FROM bm.operations_business_day_for_instant(
+         $1,$2,'2026-09-18T20:00:00-04:00',true
+       )`,
+      [target.tenantId, target.locationId]
+    ), "BM422");
+    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-18T20:00:00-04:00",
+      category: "Reg Safe",
+      amount: { currency: "EUR", minorUnits: "100" },
+      pncMachineId: null
+    })), "BM422");
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `UPDATE bm.locations
+          SET timezone='UTC',version=version+1,updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, target.locationId]
+    ));
+    const timezoneRetained = await queueQuery<{ id: string; timezone_snapshot: string }>(
+      `SELECT id,timezone_snapshot
+         FROM bm.operations_business_day_for_instant(
+           $1,$2,'2026-09-17T20:00:00-04:00',true
+         )`,
+      [target.tenantId, target.locationId]
+    );
+    expect(timezoneRetained.rows[0]).toEqual({
+      id: original.rows[0]?.id,
+      timezone_snapshot: "America/New_York"
+    });
+    await assertRejectedCode(queueQuery(
+      `SELECT * FROM bm.operations_business_day_for_instant(
+         $1,$2,'2026-09-18T23:00:00Z',true
+       )`,
+      [target.tenantId, target.locationId]
+    ), "BM422");
+    const unchanged = await queueQuery<{
+      count: number;
+      starts_at: Date;
+      ends_at: Date;
+    }>(
+      `SELECT count(*)::int, min(starts_at) AS starts_at, min(ends_at) AS ends_at
+         FROM bm.business_days
+        WHERE tenant_id=$1 AND location_id=$2 AND business_date='2026-09-17'`,
+      [target.tenantId, target.locationId]
+    );
+    expect(unchanged.rows[0]).toMatchObject({
+      count: 1,
+      starts_at: original.rows[0]?.starts_at,
+      ends_at: original.rows[0]?.ends_at
+    });
+    expect((await queueQuery<{ count: number }>(
+      "SELECT count(*)::int FROM bm.operation_records WHERE tenant_id=$1",
+      [target.tenantId]
+    )).rows[0]?.count).toBe(0);
+  });
+
+  it("converges same-configuration commands on one not-yet-materialized day", async () => {
+    const target = await fixture("business-day-concurrency", "UTC", "04:00:00");
+    const [first, second] = await Promise.all([
+      createSafeDrop(pool, createInput(target, {
+        occurredAt: "2026-09-17T12:00:00Z", category: "Reg Safe", pncMachineId: null
+      })),
+      createSafeDrop(pool, createInput(target, {
+        occurredAt: "2026-09-17T13:00:00Z", category: "Liquid Cash", pncMachineId: null
+      }))
+    ]);
+    expect(first.businessDate).toBe("2026-09-17");
+    expect(second.businessDate).toBe("2026-09-17");
+    expect((await queueQuery<{ count: number }>(
+      `SELECT count(*)::int FROM bm.business_days
+        WHERE tenant_id=$1 AND location_id=$2 AND business_date='2026-09-17'`,
+      [target.tenantId, target.locationId]
+    )).rows[0]?.count).toBe(1);
+  });
 });
 
 describe("MG-04 Operations Foundation Safe Drop commands and projections", () => {
@@ -559,12 +901,26 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
       audit_support: string | null;
       event_type: string;
       payload: Record<string, unknown>;
+      event_envelope: Record<string, unknown>;
     }>(
       `SELECT record.original_author_kind,revision.actor_kind,
               revision.source_utc_offset_minutes,safe_drop.pnc_machine_label_snapshot,
               evidence.evidence_object_version,audit.actor_id AS audit_actor,
               audit.actor_kind AS audit_kind,audit.support_grant_id AS audit_support,
-              outbox.event_type,outbox.payload
+              outbox.event_type,outbox.payload,
+              jsonb_build_object(
+                'event_id',outbox.id,
+                'type',outbox.event_type,
+                'schema_version',outbox.schema_version,
+                'tenant_id',outbox.tenant_id,
+                'location_id',outbox.location_id,
+                'aggregate_id',outbox.aggregate_id,
+                'aggregate_version',outbox.aggregate_version,
+                'recorded_at',bm.operations_utc_text(outbox.occurred_at),
+                'actor',outbox.actor,
+                'causation_id',outbox.causation_id,
+                'payload',outbox.payload
+              ) AS event_envelope
          FROM bm.operation_records AS record
          JOIN bm.operation_record_revisions AS revision
            ON revision.tenant_id=record.tenant_id AND revision.id=record.current_revision_id
@@ -602,6 +958,20 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
           pnc_machine_ids: [target.machineId]
         }]
       }
+    });
+    const eventEnvelope = facts.rows[0]?.event_envelope;
+    expect(validateOperationChangedEvent(eventEnvelope), eventAjv.errorsText(
+      validateOperationChangedEvent.errors
+    )).toBe(true);
+    expect(eventEnvelope).toMatchObject({
+      event_id: created.outboxEventId,
+      actor: {
+        id: target.owner.userId,
+        kind: "user",
+        support_grant_id: null
+      },
+      causation_id: created.commandId,
+      recorded_at: created.createdAt
     });
     await withTenantTransaction(pool, target.tenantId, (client) => client.query(
       "UPDATE bm.pnc_machines SET label='Renamed after drop',version=version+1 WHERE tenant_id=$1 AND id=$2",
@@ -808,6 +1178,30 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
     expect(fresh.totals.total.minorUnits).toBe("0");
   });
 
+  it("projects a many-row evidence-linked page with the set-based list path", async () => {
+    const target = await fixture("set-based-page", "UTC");
+    const evidenceId = await cleanEvidence(target);
+    await Promise.all(Array.from({ length: 12 }, (_, index) => createSafeDrop(pool, createInput(target, {
+      occurredAt: `2026-09-17T${String(8 + Math.floor(index / 4)).padStart(2, "0")}:${String(
+        (index % 4) * 10
+      ).padStart(2, "0")}:00Z`,
+      category: index % 2 === 0 ? "Reg Safe" : "Liquid Cash",
+      pncMachineId: null,
+      evidenceIds: [evidenceId],
+      amount: { currency: "USD", minorUnits: String(index + 1) }
+    }))));
+    const listed = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17",
+      limit: 10
+    });
+    expect(listed.items).toHaveLength(10);
+    expect(listed.items.every((item) =>
+      item.evidenceIds.length === 1 && item.evidenceIds[0] === evidenceId
+    )).toBe(true);
+  });
+
   it("fails explicitly when an exact aggregate cannot fit the frozen money bound", async () => {
     const target = await fixture("totals-overflow");
     await createSafeDrop(pool, createInput(target, {
@@ -868,7 +1262,7 @@ describe("MG-04 Operations Foundation authority", () => {
     if (assignmentId === undefined) throw new Error("Published assignment missing.");
     const employeeRecord = await createSafeDrop(pool, createInput(target, {
       sessionId: scheduled.sessionId,
-      occurredAt: "2020-01-02T12:00:00Z",
+      occurredAt: new Date(now).toISOString(),
       category: "Reg Safe",
       pncMachineId: null,
       shiftAssignmentId: assignmentId
@@ -903,14 +1297,111 @@ describe("MG-04 Operations Foundation authority", () => {
     ]));
   });
 
+  it("denies pre- and post-shift live grace as Safe Drop work authority", async () => {
+    const target = await fixture("live-grace-negative", "UTC");
+    const preShift = await employee(target, "mg04-pre-grace-employee");
+    const postShift = await employee(target, "mg04-post-grace-employee");
+    if (preShift.employeeLocationId === undefined || postShift.employeeLocationId === undefined) {
+      throw new Error("Employee location missing.");
+    }
+    for (const actor of [preShift, postShift]) {
+      await grant(target, actor.membershipId, "operations", ["create"]);
+      await grant(target, actor.membershipId, "schedules", ["create"]);
+    }
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const preStart = new Date(now + 15 * 60_000);
+    const preEnd = new Date(now + 45 * 60_000);
+    const postStart = new Date(now - 45 * 60_000);
+    const postEnd = new Date(now - 15 * 60_000);
+    const draft = await createScheduleVersion(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      label: "Synthetic MG-04 grace negative control",
+      idempotencyKey: randomUUID()
+    });
+    const published = await publishScheduleVersion(pool, {
+      sessionId: target.owner.sessionId,
+      scheduleVersionId: draft.scheduleVersionId,
+      expectedScheduleVersion: draft.version,
+      assignments: [
+        {
+          employeeLocationId: preShift.employeeLocationId,
+          localDate: preStart.toISOString().slice(0, 10),
+          localStartAt: preStart.toISOString().slice(0, 19),
+          localEndAt: preEnd.toISOString().slice(0, 19),
+          resolvedStartAt: preStart.toISOString(),
+          resolvedEndAt: preEnd.toISOString(),
+          startUtcOffsetSeconds: 0,
+          endUtcOffsetSeconds: 0,
+          responsibilities: ["operations"],
+          overlapApproved: false
+        },
+        {
+          employeeLocationId: postShift.employeeLocationId,
+          localDate: postStart.toISOString().slice(0, 10),
+          localStartAt: postStart.toISOString().slice(0, 19),
+          localEndAt: postEnd.toISOString().slice(0, 19),
+          resolvedStartAt: postStart.toISOString(),
+          resolvedEndAt: postEnd.toISOString(),
+          startUtcOffsetSeconds: 0,
+          endUtcOffsetSeconds: 0,
+          responsibilities: ["operations"],
+          overlapApproved: false
+        }
+      ],
+      idempotencyKey: randomUUID()
+    });
+    const live = await queueQuery<{ pre_allowed: boolean; post_allowed: boolean }>(
+      `SELECT
+         COALESCE((bm.evaluate_live_subject_fact_at(
+           $1,$2,$4,'create',ARRAY['operations.*']::text[],statement_timestamp()
+         )->>'allowed')::boolean,false) AS pre_allowed,
+         COALESCE((bm.evaluate_live_subject_fact_at(
+           $1,$3,$4,'create',ARRAY['operations.*']::text[],statement_timestamp()
+         )->>'allowed')::boolean,false) AS post_allowed`,
+      [target.tenantId, preShift.membershipId, postShift.membershipId, target.locationId]
+    );
+    expect(live.rows[0]).toEqual({ pre_allowed: true, post_allowed: true });
+    for (const actor of [preShift, postShift]) {
+      await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+        sessionId: actor.sessionId,
+        occurredAt: new Date(now).toISOString(),
+        category: "Reg Safe",
+        pncMachineId: null
+      })), "42501");
+    }
+    const preAssignmentId = published.assignmentIds[0];
+    const postAssignmentId = published.assignmentIds[1];
+    if (preAssignmentId === undefined || postAssignmentId === undefined) {
+      throw new Error("Published assignments missing.");
+    }
+    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+      sessionId: preShift.sessionId,
+      occurredAt: new Date(preStart.getTime() + 60_000).toISOString(),
+      shiftAssignmentId: postAssignmentId,
+      category: "Reg Safe",
+      pncMachineId: null
+    })), "BM422");
+  });
+
   it("requires current employee work coverage and records temporary coverage instead of inventing a shift", async () => {
     const target = await fixture("employee-coverage");
     const covered = await employee(target, "mg04-covered-employee");
     const uncovered = await employee(target, "mg04-uncovered-employee");
+    const historical = await employee(target, "mg04-historical-employee");
     await grant(target, covered.membershipId, "operations", ["view", "create"]);
     await grant(target, covered.membershipId, "schedules", ["view", "create"]);
     await grant(target, uncovered.membershipId, "operations", ["create"]);
     await grant(target, uncovered.membershipId, "schedules", ["create"]);
+    await grant(target, historical.membershipId, "operations", ["create"]);
+    await grant(target, historical.membershipId, "schedules", ["create"]);
+    await inspector.query(
+      `UPDATE bm.employee_location_assignments
+          SET status='inactive',active_until='2020-12-31',version=version+1,
+              updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3`,
+      [target.tenantId, historical.membershipId, target.locationId]
+    );
     const coverage = await createTemporaryCoverageGrantForSubject(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationId,
@@ -925,7 +1416,7 @@ describe("MG-04 Operations Foundation authority", () => {
 
     const created = await createSafeDrop(pool, createInput(target, {
       sessionId: covered.sessionId,
-      occurredAt: "2020-01-02T12:00:00-05:00",
+      occurredAt: new Date().toISOString(),
       category: "Reg Safe",
       pncMachineId: null
     }));
@@ -949,12 +1440,39 @@ describe("MG-04 Operations Foundation authority", () => {
     });
     await assertRejectedCode(createSafeDrop(pool, createInput(target, {
       sessionId: covered.sessionId,
+      occurredAt: new Date().toISOString(),
       category: "Reg Safe",
       pncMachineId: null,
       shiftAssignmentId: randomUUID()
     })), "BM422");
     await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+      sessionId: covered.sessionId,
+      occurredAt: new Date(Date.now() + 31 * 60_000).toISOString(),
+      category: "Reg Safe",
+      pncMachineId: null
+    })), "42501");
+    await revokeTemporaryCoverageGrantForSubject(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      temporaryCoverageGrantId: coverage.temporaryCoverageGrantId,
+      expectedVersion: coverage.version,
+      reason: "Synthetic MG-04 work-coverage revocation",
+      idempotencyKey: randomUUID()
+    });
+    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+      sessionId: covered.sessionId,
+      occurredAt: new Date().toISOString(),
+      category: "Reg Safe",
+      pncMachineId: null
+    })), "42501");
+    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
       sessionId: uncovered.sessionId,
+      category: "Reg Safe",
+      pncMachineId: null
+    })), "42501");
+    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+      sessionId: historical.sessionId,
+      occurredAt: "2020-06-01T12:00:00-04:00",
       category: "Reg Safe",
       pncMachineId: null
     })), "42501");
@@ -994,16 +1512,21 @@ describe("MG-04 Operations Foundation authority", () => {
       support_grant_id: string;
       audit_actor: string;
       audit_kind: string;
+      event_actor: { id: string; kind: string; support_grant_id: string };
+      causation_id: string;
     }>(
       `SELECT record.original_author_kind,revision.actor_user_id,revision.actor_kind,
-              revision.support_grant_id,audit.actor_id AS audit_actor,audit.actor_kind AS audit_kind
+              revision.support_grant_id,audit.actor_id AS audit_actor,audit.actor_kind AS audit_kind,
+              outbox.actor AS event_actor,outbox.causation_id
          FROM bm.operation_records AS record
          JOIN bm.operation_record_revisions AS revision
            ON revision.tenant_id=record.tenant_id AND revision.id=record.current_revision_id
-         JOIN bm.audit_events AS audit
-           ON audit.tenant_id=record.tenant_id AND audit.record_id=record.id
-        WHERE record.tenant_id=$1 AND record.id=$2`,
-      [target.tenantId, supportRecord.id]
+          JOIN bm.audit_events AS audit
+            ON audit.tenant_id=record.tenant_id AND audit.record_id=record.id
+          JOIN bm.outbox_events AS outbox
+            ON outbox.tenant_id=record.tenant_id AND outbox.id=$3
+         WHERE record.tenant_id=$1 AND record.id=$2`,
+      [target.tenantId, supportRecord.id, supportRecord.outboxEventId]
     );
     expect(provenance.rows[0]).toEqual({
       original_author_kind: "support_user",
@@ -1011,7 +1534,13 @@ describe("MG-04 Operations Foundation authority", () => {
       actor_kind: "support",
       support_grant_id: full.grantId,
       audit_actor: full.administratorId,
-      audit_kind: "support"
+      audit_kind: "support",
+      event_actor: {
+        id: full.administratorId,
+        kind: "support",
+        support_grant_id: full.grantId
+      },
+      causation_id: supportRecord.commandId
     });
 
     await revokeSupportGrant(pool, {
@@ -1149,6 +1678,119 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
     ), "42501");
   });
 
+  it("structurally enforces direct head lineage, record identity, version, and state", async () => {
+    const target = await fixture("head-lineage");
+    const first = await createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+    const secondRecord = await createSafeDrop(pool, createInput(target, {
+      category: "Liquid Cash", pncMachineId: null
+    }));
+    const foreignTarget = await fixture("head-lineage-foreign");
+    const foreignRecord = await createSafeDrop(pool, createInput(foreignTarget, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+    const current = await queueQuery<{ revision_id: string }>(
+      `SELECT current_revision_id AS revision_id FROM bm.operation_records
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id]
+    );
+    const other = await queueQuery<{ revision_id: string }>(
+      `SELECT current_revision_id AS revision_id FROM bm.operation_records
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, secondRecord.id]
+    );
+    const crossTenant = await queueQuery<{ revision_id: string }>(
+      `SELECT current_revision_id AS revision_id FROM bm.operation_records
+        WHERE tenant_id=$1 AND id=$2`,
+      [foreignTarget.tenantId, foreignRecord.id]
+    );
+    const revision1 = current.rows[0]?.revision_id;
+    const foreignRevision = other.rows[0]?.revision_id;
+    const crossTenantRevision = crossTenant.rows[0]?.revision_id;
+    if (revision1 === undefined || foreignRevision === undefined || crossTenantRevision === undefined) {
+      throw new Error("Head fixtures missing.");
+    }
+    const revision2 = await insertSuccessorRevision(target, first.id, 2, revision1);
+    const revision3 = await insertSuccessorRevision(target, first.id, 3, revision2);
+
+    await assertRejectedCode(queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=3,current_state='active'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id, revision3]
+    ), "40001");
+    await assertRejectedCode(queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=current_revision_id,current_version=2,current_state='active'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id]
+    ), "40001");
+    await assertRejectedCode(queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=2,current_state='cancelled'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id, revision2]
+    ), "40001");
+    await assertRejectedCode(queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=2,current_state='active'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id, foreignRevision]
+    ), "40001");
+    await assertRejectedCode(queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=2,current_state='active'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id, crossTenantRevision]
+    ), "40001");
+    await assertRejectedCode(insertSuccessorRevision(
+      target, first.id, 2, revision1, "active", target.otherLocationId
+    ), "40001");
+
+    await queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=2,current_state='active'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id, revision2]
+    );
+    await assertRejectedCode(insertSuccessorRevision(
+      target, first.id, 3, revision1
+    ), "40001");
+    await assertRejectedCode(queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=3,current_state='cancelled'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id, revision3]
+    ), "40001");
+    await queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=3,current_state='active'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id, revision3]
+    );
+    await assertRejectedCode(queueQuery(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=2,current_state='active'
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id, revision2]
+    ), "40001");
+    const finalHead = await queueQuery<{
+      current_revision_id: string;
+      current_version: number;
+      current_state: string;
+    }>(
+      `SELECT current_revision_id,current_version,current_state
+         FROM bm.operation_records WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, first.id]
+    );
+    expect(finalHead.rows[0]).toEqual({
+      current_revision_id: revision3,
+      current_version: 3,
+      current_state: "active"
+    });
+  });
+
   it("uses the current-head and future PNC interval indexes for their intended shapes", async () => {
     const target = await fixture("query-plans");
     const machineB = randomUUID();
@@ -1201,12 +1843,17 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       [target.tenantId, created.id]
     )).rows[0]?.business_day_id;
     if (businessDayId === undefined) throw new Error("Business day fixture missing.");
+    await seedRepresentativePlanRows(target, created.id);
     const client = await inspector.connect();
     try {
       await client.query("BEGIN");
+      await client.query(
+        "ANALYZE bm.operation_records,bm.operation_record_revisions,bm.safe_drop_revisions"
+      );
       await client.query("SET LOCAL ROLE bm_queue_executor");
-      await client.query("SET LOCAL enable_seqscan=off");
-      await client.query("SET LOCAL enable_sort=off");
+      const plannerDefaults = await client.query<{ enable_seqscan: string; enable_sort: string }>(
+        "SELECT current_setting('enable_seqscan') AS enable_seqscan,current_setting('enable_sort') AS enable_sort"
+      );
       const lookupPlan = await client.query<{ "QUERY PLAN": string }>(
         `EXPLAIN (COSTS OFF)
          SELECT current_revision_id FROM bm.operation_records
@@ -1220,6 +1867,22 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
           WHERE tenant_id=$1 AND location_id=$2 AND business_day_id=$3
             AND saved_at <= statement_timestamp()
           ORDER BY operation_record_id,version DESC,id DESC`,
+        [target.tenantId, target.locationId, businessDayId]
+      );
+      const totalsPlan = await client.query<{ "QUERY PLAN": string }>(
+        `EXPLAIN (COSTS OFF)
+         WITH heads AS (
+           SELECT DISTINCT ON (revision.operation_record_id)
+                  revision.operation_record_id,revision.id,revision.state
+             FROM bm.operation_record_revisions AS revision
+            WHERE revision.tenant_id=$1 AND revision.location_id=$2
+              AND revision.business_day_id=$3 AND revision.saved_at <= statement_timestamp()
+            ORDER BY revision.operation_record_id,revision.version DESC,revision.id DESC
+         )
+         SELECT sum(safe_drop.amount_minor_units)
+           FROM heads JOIN bm.safe_drop_revisions AS safe_drop
+             ON safe_drop.tenant_id=$1 AND safe_drop.operation_revision_id=heads.id
+          WHERE heads.state='active'`,
         [target.tenantId, target.locationId, businessDayId]
       );
       const pncRows = await client.query<{ operation_record_id: string }>(
@@ -1256,9 +1919,12 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
           "2026-09-17T14:00:00Z", "2026-09-17T15:00:00Z"]
       );
       expect(pncRows.rows).toEqual([{ operation_record_id: created.id }]);
+      expect(plannerDefaults.rows[0]).toEqual({ enable_seqscan: "on", enable_sort: "on" });
       expect(lookupPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
         .toMatch(/Index (?:Only )?Scan using operation_records_/u);
       expect(currentPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
+        .toContain("operation_revisions_day_snapshot_idx");
+      expect(totalsPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
         .toContain("operation_revisions_day_snapshot_idx");
       expect(pncPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
         .toContain("safe_drop_pnc_window_idx");

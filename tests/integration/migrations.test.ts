@@ -72,7 +72,7 @@ const bm010LiveAccessChecksum = "07626fdde5b4e6b229ae86651772786280f3abf23e78928
 const bm011SupportMigrations = ["031_bm011_support_grants.sql"];
 const bm011SupportChecksum = "9c982a7575b766d41f8fa655434cfd25fa7e3f7a2e0826757d7f4d125cad2c73";
 const mg04OperationsMigrations = ["032_mg04_operations_safe_drops.sql"];
-const mg04OperationsChecksum = "05cd965886f3f0c21906c475485ef6c7cbd568c3b4f0c7d416763f527e1ad76c";
+const mg04OperationsChecksum = "85a02db0feb5ff67887070276500aedcc24c8eca8aa8aa008d1b292dec08bf75";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -414,6 +414,7 @@ async function mg02UpgradeSnapshot(url: string, tenantId: string) {
              FROM bm.evidence_object_versions version
             WHERE version.tenant_id = bm.current_tenant_id()) AS versions,
           (SELECT jsonb_agg(to_jsonb(event) - 'recovery_operation_id' - 'recovery_source_event_id'
+              - 'actor' - 'causation_id'
               ORDER BY event.id) FROM bm.outbox_events event
             WHERE event.tenant_id = bm.current_tenant_id()) AS outbox,
           (SELECT jsonb_agg(to_jsonb(delivery) - 'lease_token' - 'lease_expires_at' - 'claimed_by_service'
@@ -543,6 +544,7 @@ async function r4UpgradeSnapshot(url: string, tenantId: string) {
     const snapshot = await client.query(
       `SELECT
         (SELECT jsonb_agg(to_jsonb(event) - 'recovery_operation_id' - 'recovery_source_event_id'
+            - 'actor' - 'causation_id'
             ORDER BY event.id)
            FROM bm.outbox_events event WHERE event.tenant_id = $1) AS events,
         (SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.event_id, delivery.consumer)
@@ -1359,6 +1361,7 @@ describe("forward migration discipline", () => {
         const snapshot = async () => (await database.query(
           `SELECT
             (SELECT jsonb_agg(to_jsonb(event) - 'recovery_operation_id' - 'recovery_source_event_id'
+                - 'actor' - 'causation_id'
                 ORDER BY event.id) FROM bm.outbox_events event
               WHERE event.aggregate_id=ANY($1::uuid[])) AS events,
             (SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.event_id) FROM bm.outbox_deliveries delivery
@@ -1589,6 +1592,7 @@ describe("forward migration discipline", () => {
         const snapshot = async () => (await database.query(
           `SELECT
             (SELECT jsonb_agg(to_jsonb(event) - 'recovery_operation_id' - 'recovery_source_event_id'
+              - 'actor' - 'causation_id'
               ORDER BY event.id) FROM bm.outbox_events event
               WHERE event.aggregate_id=ANY($1::uuid[])) AS events,
             (SELECT jsonb_agg(to_jsonb(delivery) ORDER BY delivery.event_id)
@@ -2303,7 +2307,7 @@ describe("R2-01 clean checkout migration integrity", () => {
   });
   it("preserves migrations 001-031 byte-for-byte from the approved MG-04 base SHA", () => {
     for (const name of allMigrations.slice(0, -1)) {
-      const blob = spawnSync("git", ["show", `c0d9eaa922824d5eb1010e2facc5b75ddaefda51:packages/database/migrations/${name}`], { cwd: root });
+      const blob = spawnSync("git", ["show", `a3bbd4680fe9e4d8cbaeecfebb4d569bffd45c07:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }

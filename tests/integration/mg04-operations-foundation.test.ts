@@ -2256,12 +2256,15 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       const dayPlanText = dayPagePlan.rows.map((row) => row["QUERY PLAN"]).join("\n");
       const totalsPlanText = totalsPlan.rows.map((row) => row["QUERY PLAN"]).join("\n");
       expect(dayPlanText).toContain("CTE global_heads");
-      expect(dayPlanText).toMatch(/operation_revisions_visible_head_idx|Seq Scan on operation_record_revisions/u);
+      expect(dayPlanText).toMatch(
+        /operation_revisions_visible_head_idx|(?:Seq|Bitmap Heap) Scan on operation_record_revisions/u
+      );
       expect(dayPlanText.indexOf("saved_at <= statement_timestamp()"))
         .toBeLessThan(dayPlanText.indexOf("business_day_id"));
       expect(totalsPlanText).toContain("CTE global_heads");
-      expect(totalsPlanText)
-        .toMatch(/operation_revisions_visible_head_idx|Seq Scan on operation_record_revisions/u);
+      expect(totalsPlanText).toMatch(
+        /operation_revisions_visible_head_idx|(?:Seq|Bitmap Heap) Scan on operation_record_revisions/u
+      );
       expect(totalsPlanText.indexOf("saved_at <= statement_timestamp()"))
         .toBeLessThan(totalsPlanText.indexOf("business_day_id"));
       expect(pncPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))

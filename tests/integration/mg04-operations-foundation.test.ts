@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { QueryResult } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -8,6 +9,7 @@ import {
   approveOrExtendSupportGrant,
   assignLocation,
   createDatabasePool,
+  createScheduleVersion,
   createSafeDrop,
   createTemporaryCoverageGrantForSubject,
   createTenantFoundation,
@@ -16,7 +18,10 @@ import {
   listSafeDrops,
   provisionIdentity,
   provisionTenantPrimaryOwner,
+  publishScheduleVersion,
   requestSupportGrant,
+  revokeSupportGrant,
+  withApplicationTransaction,
   withTenantTransaction,
   type CreateSafeDropInput,
 } from "@bm/database";
@@ -169,6 +174,32 @@ async function employee(target: Fixture, label: string): Promise<Actor> {
   };
 }
 
+async function manager(target: Fixture, label: string): Promise<Actor> {
+  const userId = await identity(label);
+  const membershipId = await addTenantMembership(pool, {
+    tenantId: target.tenantId,
+    actorUserId: target.owner.userId,
+    subjectUserId: userId,
+    role: "manager",
+    idempotencyKey: randomUUID()
+  });
+  const employeeLocationId = await assignLocation(pool, {
+    tenantId: target.tenantId,
+    actorUserId: target.owner.userId,
+    membershipId,
+    locationId: target.locationId,
+    role: "manager",
+    activeFrom: "2020-01-01",
+    idempotencyKey: randomUUID()
+  });
+  return {
+    userId,
+    membershipId,
+    employeeLocationId,
+    sessionId: await session(userId, target.tenantId)
+  };
+}
+
 async function grant(
   target: Fixture,
   subjectMembershipId: string,
@@ -309,11 +340,37 @@ async function queueQuery<T extends Record<string, unknown>>(
   }
 }
 
+async function unsafeCreateSafeDrop(
+  target: Fixture,
+  input: {
+    readonly category: string;
+    readonly currency: string;
+    readonly minorUnits: string;
+    readonly pncMachineId: string | null;
+  }
+): Promise<unknown> {
+  return withApplicationTransaction(pool, async (client) => (await client.query(
+    `SELECT bm.create_safe_drop(
+       $1::uuid,NULL::uuid,$2::uuid,'2026-09-17T12:00:00-04:00'::timestamptz,
+       -240::smallint,NULL::uuid,''::text,ARRAY[]::uuid[],$3::text,$4::text,
+       $5::text,$6::uuid,$7::text
+     ) AS result`,
+    [target.owner.sessionId, target.locationId, input.category, input.currency,
+      input.minorUnits, input.pncMachineId, randomUUID()]
+  )).rows[0]?.result);
+}
+
 async function supportGrant(
   target: Fixture,
   mode: "READ_ONLY" | "FULL",
-  actions: readonly ("view" | "create")[]
-): Promise<{ readonly administratorId: string; readonly sessionId: string; readonly grantId: string }> {
+  actions: readonly ("view" | "create")[],
+  windowMilliseconds = 30 * 60_000
+): Promise<{
+  readonly administratorId: string;
+  readonly sessionId: string;
+  readonly grantId: string;
+  readonly grantVersion: number;
+}> {
   const administratorId = await identity(`mg04-${mode.toLowerCase()}-administrator`);
   await pool.query(
     "INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)",
@@ -321,7 +378,7 @@ async function supportGrant(
   );
   const administratorRequestSession = await session(administratorId, null, null, "email_otp");
   const startsAt = new Date(Date.now() - 60_000).toISOString();
-  const endsAt = new Date(Date.now() + 30 * 60_000).toISOString();
+  const endsAt = new Date(Date.now() + windowMilliseconds).toISOString();
   const requested = await requestSupportGrant(pool, {
     sessionId: administratorRequestSession,
     administratorId,
@@ -349,6 +406,7 @@ async function supportGrant(
   return {
     administratorId,
     grantId: approved.id,
+    grantVersion: approved.version,
     sessionId: await session(administratorId, target.tenantId, approved.id, "email_otp")
   };
 }
@@ -384,6 +442,35 @@ describe("MG-04 Operations Foundation business-day model", () => {
     );
     expect(result.rows.map((row) => row.business_date)).toEqual([
       "2026-09-17", "2026-09-18", "2026-09-18", "2026-09-18"
+    ]);
+  });
+
+  it("treats exact 00:00 and 22:00 business cutoffs as half-open boundaries", async () => {
+    const midnight = await fixture("midnight-boundary", "America/New_York", "00:00:00");
+    const late = await fixture("late-boundary", "America/New_York", "22:00:00");
+    const midnightRows = await queueQuery<{ business_date: string }>(
+      `SELECT derived.business_date::text
+         FROM unnest($3::timestamptz[]) WITH ORDINALITY AS input(instant, position)
+         CROSS JOIN LATERAL bm.operations_business_day_for_instant($1,$2,input.instant,false) AS derived
+        ORDER BY input.position`,
+      [midnight.tenantId, midnight.locationId,
+        ["2026-09-16T23:59:59.999-04:00", "2026-09-17T00:00:00-04:00"]]
+    );
+    expect(midnightRows.rows.map((row) => row.business_date)).toEqual([
+      "2026-09-16", "2026-09-17"
+    ]);
+    const lateRows = await queueQuery<{ business_date: string }>(
+      `SELECT derived.business_date::text
+         FROM unnest($3::timestamptz[]) WITH ORDINALITY AS input(instant, position)
+         CROSS JOIN LATERAL bm.operations_business_day_for_instant($1,$2,input.instant,false) AS derived
+        ORDER BY input.position`,
+      [late.tenantId, late.locationId, [
+        "2026-09-17T21:59:59.999-04:00", "2026-09-17T22:00:00-04:00",
+        "2026-09-18T21:59:59.999-04:00", "2026-09-18T22:00:00-04:00"
+      ]]
+    );
+    expect(lateRows.rows.map((row) => row.business_date)).toEqual([
+      "2026-09-16", "2026-09-17", "2026-09-17", "2026-09-18"
     ]);
   });
 
@@ -525,6 +612,25 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
         WHERE tenant_id=$1 AND operation_record_id=$2`,
       [target.tenantId, created.id]
     )).rows[0]?.label).toBe("Synthetic create-projection machine");
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `UPDATE bm.locations
+          SET timezone='UTC',business_day_cutoff='06:00',currency='CAD',
+              version=version+1,updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, target.locationId]
+    ));
+    const retainedDay = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17"
+    });
+    expect(retainedDay.businessDay).toMatchObject({
+      timezone: "America/New_York",
+      businessDayCutoff: "04:00:00",
+      currency: "USD",
+      minorUnitPrecision: 2,
+      locationConfigurationVersion: 1
+    });
   });
 
   it("replays one command exactly, conflicts on changed payload, and separates distinct keys", async () => {
@@ -576,12 +682,35 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
     )).rows[0]?.count).toBe(0);
   });
 
+  it("enforces money, currency, and category/machine invariants inside PostgreSQL", async () => {
+    const target = await fixture("database-validation");
+    const foreign = await fixture("database-validation-foreign");
+    for (const minorUnits of ["0", "-1", "1.2", "1e3", "9223372036854775808"]) {
+      await assertRejectedCode(unsafeCreateSafeDrop(target, {
+        category: "Reg Safe", currency: "USD", minorUnits, pncMachineId: null
+      }), "BM422");
+    }
+    await assertRejectedCode(unsafeCreateSafeDrop(target, {
+      category: "Reg Safe", currency: "EUR", minorUnits: "1", pncMachineId: null
+    }), "BM422");
+    await assertRejectedCode(unsafeCreateSafeDrop(target, {
+      category: "PNC Safe", currency: "USD", minorUnits: "1", pncMachineId: null
+    }), "BM422");
+    await assertRejectedCode(unsafeCreateSafeDrop(target, {
+      category: "Reg Safe", currency: "USD", minorUnits: "1", pncMachineId: target.machineId
+    }), "BM422");
+    await assertRejectedCode(unsafeCreateSafeDrop(target, {
+      category: "PNC Safe", currency: "USD", minorUnits: "1", pncMachineId: foreign.machineId
+    }), "BM422");
+  });
+
   it("keeps full-day totals independent of page size and binds continuation to one snapshot", async () => {
     const target = await fixture("snapshot-totals");
     for (const input of [
-      createInput(target, { occurredAt: "2026-09-17T10:00:00-04:00", amount: { currency: "USD", minorUnits: "100" } }),
-      createInput(target, { occurredAt: "2026-09-17T11:00:00-04:00", category: "Reg Safe", amount: { currency: "USD", minorUnits: "200" }, pncMachineId: null }),
-      createInput(target, { occurredAt: "2026-09-17T12:00:00-04:00", category: "Liquid Cash", amount: { currency: "USD", minorUnits: "300" }, pncMachineId: null })
+      createInput(target, { occurredAt: "2026-09-17T10:00:00-04:00", amount: { currency: "USD", minorUnits: "90000" } }),
+      createInput(target, { occurredAt: "2026-09-17T11:00:00-04:00", category: "Reg Safe", amount: { currency: "USD", minorUnits: "50000" }, pncMachineId: null }),
+      createInput(target, { occurredAt: "2026-09-17T12:00:00-04:00", amount: { currency: "USD", minorUnits: "75000" } }),
+      createInput(target, { occurredAt: "2026-09-17T13:00:00-04:00", category: "Liquid Cash", amount: { currency: "USD", minorUnits: "20000" }, pncMachineId: null })
     ]) await createSafeDrop(pool, input);
 
     const first = await listSafeDrops(pool, {
@@ -597,16 +726,16 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
       businessDate: "2026-09-17",
       asOf: first.asOf,
       snapshotId: first.snapshotId,
-      pncSafe: { currency: "USD", minorUnits: "100" },
-      regSafe: { currency: "USD", minorUnits: "200" },
-      liquidCash: { currency: "USD", minorUnits: "300" },
-      total: { currency: "USD", minorUnits: "600" }
+      pncSafe: { currency: "USD", minorUnits: "165000" },
+      regSafe: { currency: "USD", minorUnits: "50000" },
+      liquidCash: { currency: "USD", minorUnits: "20000" },
+      total: { currency: "USD", minorUnits: "235000" }
     });
 
     await createSafeDrop(pool, createInput(target, {
-      occurredAt: "2026-09-17T13:00:00-04:00",
+      occurredAt: "2026-09-17T14:00:00-04:00",
       category: "Reg Safe",
-      amount: { currency: "USD", minorUnits: "400" },
+      amount: { currency: "USD", minorUnits: "40000" },
       pncMachineId: null
     }));
     if (first.nextKey === null) throw new Error("Expected keyset continuation.");
@@ -617,7 +746,7 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
       limit: 2,
       continuation: { snapshotId: first.snapshotId, asOf: first.asOf, after: first.nextKey }
     });
-    expect(second.items).toHaveLength(1);
+    expect(second.items).toHaveLength(2);
     expect(second.snapshotId).toBe(first.snapshotId);
     expect(second.asOf).toBe(first.asOf);
     expect(second.totals).toEqual(first.totals);
@@ -628,9 +757,9 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
       businessDate: "2026-09-17",
       limit: 100
     });
-    expect(fresh.items).toHaveLength(4);
+    expect(fresh.items).toHaveLength(5);
     expect(fresh.snapshotId).not.toBe(first.snapshotId);
-    expect(fresh.totals.total.minorUnits).toBe("1000");
+    expect(fresh.totals.total.minorUnits).toBe("275000");
 
     await assertRejectedCode(listSafeDrops(pool, {
       sessionId: target.owner.sessionId,
@@ -698,6 +827,82 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
 });
 
 describe("MG-04 Operations Foundation authority", () => {
+  it("allows current published-shift employee creation and bounded manager scope", async () => {
+    const target = await fixture("assignment-and-manager", "UTC");
+    const scheduled = await employee(target, "mg04-scheduled-employee");
+    const scopedManager = await manager(target, "mg04-scoped-manager");
+    if (scheduled.employeeLocationId === undefined) throw new Error("Employee location missing.");
+    await grant(target, scheduled.membershipId, "operations", ["create"]);
+    await grant(target, scheduled.membershipId, "schedules", ["create"]);
+    await grant(target, scopedManager.membershipId, "operations", ["create"]);
+
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const start = new Date(now - 10 * 60_000);
+    const end = new Date(now + 10 * 60_000);
+    const localDate = start.toISOString().slice(0, 10);
+    const draft = await createScheduleVersion(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      label: "Synthetic MG-04 live assignment",
+      idempotencyKey: randomUUID()
+    });
+    const published = await publishScheduleVersion(pool, {
+      sessionId: target.owner.sessionId,
+      scheduleVersionId: draft.scheduleVersionId,
+      expectedScheduleVersion: draft.version,
+      assignments: [{
+        employeeLocationId: scheduled.employeeLocationId,
+        localDate,
+        localStartAt: start.toISOString().slice(0, 19),
+        localEndAt: end.toISOString().slice(0, 19),
+        resolvedStartAt: start.toISOString(),
+        resolvedEndAt: end.toISOString(),
+        startUtcOffsetSeconds: 0,
+        endUtcOffsetSeconds: 0,
+        responsibilities: ["operations"],
+        overlapApproved: false
+      }],
+      idempotencyKey: randomUUID()
+    });
+    const assignmentId = published.assignmentIds[0];
+    if (assignmentId === undefined) throw new Error("Published assignment missing.");
+    const employeeRecord = await createSafeDrop(pool, createInput(target, {
+      sessionId: scheduled.sessionId,
+      occurredAt: "2020-01-02T12:00:00Z",
+      category: "Reg Safe",
+      pncMachineId: null,
+      shiftAssignmentId: assignmentId
+    }));
+    const managerRecord = await createSafeDrop(pool, createInput(target, {
+      sessionId: scopedManager.sessionId,
+      category: "Liquid Cash",
+      pncMachineId: null
+    }));
+    const authorities = await queueQuery<{
+      operation_record_id: string;
+      work_authority_kind: string;
+      asserted_shift_assignment_id: string | null;
+    }>(
+      `SELECT operation_record_id,work_authority_kind,asserted_shift_assignment_id
+         FROM bm.operation_record_revisions
+        WHERE tenant_id=$1 AND operation_record_id=ANY($2::uuid[])
+        ORDER BY operation_record_id`,
+      [target.tenantId, [employeeRecord.id, managerRecord.id]]
+    );
+    expect(authorities.rows).toEqual(expect.arrayContaining([
+      {
+        operation_record_id: employeeRecord.id,
+        work_authority_kind: "published_assignment",
+        asserted_shift_assignment_id: assignmentId
+      },
+      {
+        operation_record_id: managerRecord.id,
+        work_authority_kind: "operations_permission",
+        asserted_shift_assignment_id: null
+      }
+    ]));
+  });
+
   it("requires current employee work coverage and records temporary coverage instead of inventing a shift", async () => {
     const target = await fixture("employee-coverage");
     const covered = await employee(target, "mg04-covered-employee");
@@ -809,15 +1014,36 @@ describe("MG-04 Operations Foundation authority", () => {
       audit_kind: "support"
     });
 
-    await inspector.query(
-      "UPDATE bm_auth.platform_administrators SET status='suspended' WHERE user_id=$1",
-      [full.administratorId]
-    );
+    await revokeSupportGrant(pool, {
+      sessionId: target.owner.sessionId,
+      grantId: full.grantId,
+      expectedVersion: full.grantVersion,
+      notes: "Synthetic MG-04 revocation",
+      idempotencyKey: randomUUID()
+    });
     await expect(getSafeDrop(pool, {
       sessionId: full.sessionId,
       supportGrantId: full.grantId,
       locationId: target.locationId,
       recordId: supportRecord.id
+    })).resolves.toBeNull();
+    await inspector.query(
+      "UPDATE bm_auth.platform_administrators SET status='suspended' WHERE user_id=$1",
+      [readOnly.administratorId]
+    );
+    await expect(getSafeDrop(pool, {
+      sessionId: readOnly.sessionId,
+      supportGrantId: readOnly.grantId,
+      locationId: target.locationId,
+      recordId: ownerRecord.id
+    })).resolves.toBeNull();
+    const expiring = await supportGrant(target, "READ_ONLY", ["view"], 500);
+    await delay(600);
+    await expect(getSafeDrop(pool, {
+      sessionId: expiring.sessionId,
+      supportGrantId: expiring.grantId,
+      locationId: target.locationId,
+      recordId: ownerRecord.id
     })).resolves.toBeNull();
   });
 
@@ -850,6 +1076,23 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
     );
     expect(tables.rows).toHaveLength(6);
     expect(tables.rows.every((row) => row.relrowsecurity && row.relforcerowsecurity)).toBe(true);
+    const directDml = await inspector.query<{ role_name: string; has_dml: boolean }>(
+      `SELECT role_scope.role_name,
+              bool_or(has_table_privilege(role_scope.role_name,'bm.' || table_scope.table_name,'INSERT') OR
+                      has_table_privilege(role_scope.role_name,'bm.' || table_scope.table_name,'UPDATE') OR
+                      has_table_privilege(role_scope.role_name,'bm.' || table_scope.table_name,'DELETE')) AS has_dml
+         FROM unnest(ARRAY['bm_app','bm_worker','public']) AS role_scope(role_name)
+        CROSS JOIN unnest($1::text[]) AS table_scope(table_name)
+        GROUP BY role_scope.role_name
+        ORDER BY role_scope.role_name`,
+      [["business_days", "economic_events", "operation_records",
+        "operation_record_revisions", "operation_revision_evidence", "safe_drop_revisions"]]
+    );
+    expect(directDml.rows).toEqual([
+      { role_name: "bm_app", has_dml: false },
+      { role_name: "bm_worker", has_dml: false },
+      { role_name: "public", has_dml: false }
+    ]);
 
     const client = await pool.connect();
     try {
@@ -908,7 +1151,50 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
 
   it("uses the current-head and future PNC interval indexes for their intended shapes", async () => {
     const target = await fixture("query-plans");
-    const created = await createSafeDrop(pool, createInput(target));
+    const machineB = randomUUID();
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `INSERT INTO bm.pnc_machines
+         (tenant_id,id,location_id,label,active_from)
+       VALUES ($1,$2,$3,'Synthetic machine B','2020-01-01T00:00:00Z')`,
+      [target.tenantId, machineB, target.locationId]
+    ));
+    const created = await createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-17T10:00:00-04:00",
+      amount: { currency: "USD", minorUnits: "10" }
+    }));
+    const cancelledA = await createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-17T10:30:00-04:00",
+      amount: { currency: "USD", minorUnits: "11" }
+    }));
+    await cancelAsFixture(target, cancelledA.id);
+    await createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-17T10:15:00-04:00",
+      amount: { currency: "USD", minorUnits: "20" },
+      pncMachineId: machineB
+    }));
+    await createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-17T10:20:00-04:00",
+      category: "Reg Safe",
+      amount: { currency: "USD", minorUnits: "30" },
+      pncMachineId: null
+    }));
+    await createSafeDrop(pool, createInput(target, {
+      occurredAt: "2026-09-17T10:25:00-04:00",
+      category: "Liquid Cash",
+      amount: { currency: "USD", minorUnits: "40" },
+      pncMachineId: null
+    }));
+    const totals = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17"
+    });
+    expect(totals.totals).toMatchObject({
+      pncSafe: { minorUnits: "30" },
+      regSafe: { minorUnits: "30" },
+      liquidCash: { minorUnits: "40" },
+      total: { minorUnits: "100" }
+    });
     const businessDayId = (await queueQuery<{ business_day_id: string }>(
       `SELECT business_day_id FROM bm.operation_record_revisions
         WHERE tenant_id=$1 AND operation_record_id=$2`,
@@ -920,6 +1206,12 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       await client.query("BEGIN");
       await client.query("SET LOCAL ROLE bm_queue_executor");
       await client.query("SET LOCAL enable_seqscan=off");
+      const lookupPlan = await client.query<{ "QUERY PLAN": string }>(
+        `EXPLAIN (COSTS OFF)
+         SELECT current_revision_id FROM bm.operation_records
+          WHERE tenant_id=$1 AND location_id=$2 AND id=$3`,
+        [target.tenantId, target.locationId, created.id]
+      );
       const currentPlan = await client.query<{ "QUERY PLAN": string }>(
         `EXPLAIN (COSTS OFF)
          SELECT DISTINCT ON (operation_record_id) operation_record_id,id,version,state
@@ -929,16 +1221,42 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
           ORDER BY operation_record_id,version DESC,id DESC`,
         [target.tenantId, target.locationId, businessDayId]
       );
+      const pncRows = await client.query<{ operation_record_id: string }>(
+        `SELECT safe_drop.operation_record_id
+           FROM bm.safe_drop_revisions AS safe_drop
+           JOIN bm.operation_records AS record
+             ON record.tenant_id=safe_drop.tenant_id
+            AND record.id=safe_drop.operation_record_id
+            AND record.current_revision_id=safe_drop.operation_revision_id
+            AND record.current_state='active'
+          WHERE safe_drop.tenant_id=$1 AND safe_drop.location_id=$2
+            AND safe_drop.pnc_machine_id=$3 AND safe_drop.category='PNC Safe'
+            AND safe_drop.occurred_at >= $4::timestamptz
+            AND safe_drop.occurred_at < $5::timestamptz
+          ORDER BY safe_drop.occurred_at,safe_drop.operation_record_id`,
+        [target.tenantId, target.locationId, target.machineId,
+          "2026-09-17T14:00:00Z", "2026-09-17T15:00:00Z"]
+      );
       const pncPlan = await client.query<{ "QUERY PLAN": string }>(
         `EXPLAIN (COSTS OFF)
-         SELECT operation_record_id FROM bm.safe_drop_revisions
-          WHERE tenant_id=$1 AND location_id=$2 AND pnc_machine_id=$3
-            AND category='PNC Safe' AND occurred_at >= $4::timestamptz
-            AND occurred_at < $5::timestamptz
-          ORDER BY occurred_at,operation_record_id`,
+         SELECT safe_drop.operation_record_id
+           FROM bm.safe_drop_revisions AS safe_drop
+           JOIN bm.operation_records AS record
+             ON record.tenant_id=safe_drop.tenant_id
+            AND record.id=safe_drop.operation_record_id
+            AND record.current_revision_id=safe_drop.operation_revision_id
+            AND record.current_state='active'
+          WHERE safe_drop.tenant_id=$1 AND safe_drop.location_id=$2
+            AND safe_drop.pnc_machine_id=$3 AND safe_drop.category='PNC Safe'
+            AND safe_drop.occurred_at >= $4::timestamptz
+            AND safe_drop.occurred_at < $5::timestamptz
+          ORDER BY safe_drop.occurred_at,safe_drop.operation_record_id`,
         [target.tenantId, target.locationId, target.machineId,
-          "2026-09-17T00:00:00Z", "2026-09-18T00:00:00Z"]
+          "2026-09-17T14:00:00Z", "2026-09-17T15:00:00Z"]
       );
+      expect(pncRows.rows).toEqual([{ operation_record_id: created.id }]);
+      expect(lookupPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
+        .toMatch(/Index (?:Only )?Scan using operation_records_/u);
       expect(currentPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
         .toContain("operation_revisions_day_snapshot_idx");
       expect(pncPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))

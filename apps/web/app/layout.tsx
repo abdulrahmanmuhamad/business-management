@@ -4,7 +4,7 @@ import "./styles.css";
 
 export const metadata: Metadata = {
   title: "Business Management",
-  description: "Secure identity and access foundation"
+  description: "Securely manage authorized business locations and daily work."
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

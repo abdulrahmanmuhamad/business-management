@@ -1544,6 +1544,9 @@ describe("MG-04 Operations Foundation business-day model", () => {
            $1,$2,'2033-06-15T12:00:00Z'::timestamptz,true
          )`,
         [target.tenantId, target.locationId]
+      ).then(
+        () => ({ status: "fulfilled" as const }),
+        (reason: unknown) => ({ status: "rejected" as const, reason })
       );
       let observedUniqueWait = false;
       for (let attempt = 0; attempt < 200; attempt += 1) {
@@ -1559,7 +1562,10 @@ describe("MG-04 Operations Foundation business-day model", () => {
       }
       await staleClient.query("COMMIT");
       expect(observedUniqueWait).toBe(true);
-      await assertRejectedCode(incompatibleCall, "BM422");
+      expect(await incompatibleCall).toMatchObject({
+        status: "rejected",
+        reason: { code: "BM422" }
+      });
       await currentClient.query("ROLLBACK");
 
       const retained = await queueQuery<{

@@ -340,6 +340,100 @@ BEGIN
 END
 $$;
 
+-- A Safe Drop record is not valid merely because its generic revision spine is
+-- valid. The authoritative head must also resolve to exactly one complete,
+-- identity-consistent Safe Drop subtype. This is deferred so initial creation
+-- and head advancement may write the generic revision, subtype, and stable head
+-- in their normal transactional order while still rejecting an invalid commit.
+CREATE FUNCTION bm.enforce_safe_drop_current_head()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  stable_record record;
+  matching_rows integer;
+  consistent_rows boolean;
+BEGIN
+  SELECT record.id, record.location_id, record.kind,
+         record.current_revision_id, record.current_version,
+         record.current_state
+    INTO stable_record
+    FROM bm.operation_records AS record
+   WHERE record.tenant_id = NEW.tenant_id
+     AND record.id = NEW.id;
+
+  IF NOT FOUND OR stable_record.kind <> 'safe_drop' THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT count(*)::integer,
+         COALESCE(bool_and(
+           revision.operation_record_id = stable_record.id AND
+           revision.location_id = stable_record.location_id AND
+           revision.version = stable_record.current_version AND
+           revision.state = stable_record.current_state AND
+           safe_drop.operation_record_id = stable_record.id AND
+           safe_drop.location_id = stable_record.location_id AND
+           safe_drop.business_day_id = revision.business_day_id AND
+           safe_drop.occurred_at = revision.occurred_at
+         ), false)
+    INTO matching_rows, consistent_rows
+    FROM bm.operation_record_revisions AS revision
+    JOIN bm.safe_drop_revisions AS safe_drop
+      ON safe_drop.tenant_id = revision.tenant_id
+     AND safe_drop.operation_revision_id = revision.id
+   WHERE revision.tenant_id = NEW.tenant_id
+     AND revision.id = stable_record.current_revision_id;
+
+  IF matching_rows <> 1 OR NOT consistent_rows THEN
+    RAISE EXCEPTION 'safe drop current head requires exactly one consistent subtype revision'
+      USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END
+$$;
+
+-- Subtype identity is independently guarded even while a complete future
+-- revision is not yet the stable record's head. That keeps every committed
+-- subtype internally consistent without requiring incomplete draft revisions to
+-- acquire a subtype before they become current.
+CREATE FUNCTION bm.enforce_safe_drop_revision_consistency()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  matching_rows integer;
+  consistent_rows boolean;
+BEGIN
+  SELECT count(*)::integer,
+         COALESCE(bool_and(
+           record.kind = 'safe_drop' AND
+           revision.operation_record_id = NEW.operation_record_id AND
+           revision.location_id = NEW.location_id AND
+           record.location_id = NEW.location_id AND
+           revision.business_day_id = NEW.business_day_id AND
+           revision.occurred_at = NEW.occurred_at
+         ), false)
+    INTO matching_rows, consistent_rows
+    FROM bm.operation_record_revisions AS revision
+    JOIN bm.operation_records AS record
+      ON record.tenant_id = revision.tenant_id
+     AND record.id = NEW.operation_record_id
+   WHERE revision.tenant_id = NEW.tenant_id
+     AND revision.id = NEW.operation_revision_id;
+
+  IF matching_rows <> 1 OR NOT consistent_rows THEN
+    RAISE EXCEPTION 'safe drop subtype must match its generic revision and stable record'
+      USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END
+$$;
+
 CREATE TRIGGER business_days_immutable
 BEFORE UPDATE OR DELETE ON bm.business_days
 FOR EACH ROW EXECUTE FUNCTION bm.reject_operations_immutable_change();
@@ -358,6 +452,14 @@ FOR EACH ROW EXECUTE FUNCTION bm.reject_operations_immutable_change();
 CREATE TRIGGER safe_drop_revisions_immutable
 BEFORE UPDATE OR DELETE ON bm.safe_drop_revisions
 FOR EACH ROW EXECUTE FUNCTION bm.reject_operations_immutable_change();
+CREATE CONSTRAINT TRIGGER operation_records_safe_drop_head_complete
+AFTER INSERT OR UPDATE ON bm.operation_records
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION bm.enforce_safe_drop_current_head();
+CREATE CONSTRAINT TRIGGER safe_drop_revisions_identity_consistent
+AFTER INSERT ON bm.safe_drop_revisions
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION bm.enforce_safe_drop_revision_consistency();
 CREATE TRIGGER operation_revision_evidence_immutable
 BEFORE UPDATE OR DELETE ON bm.operation_revision_evidence
 FOR EACH ROW EXECUTE FUNCTION bm.reject_operations_immutable_change();
@@ -1769,6 +1871,8 @@ $$;
 ALTER FUNCTION bm.reject_operations_immutable_change() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.guard_operation_record_head() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.guard_operation_revision_lineage() OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.enforce_safe_drop_current_head() OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.enforce_safe_drop_revision_consistency() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_utc_text(timestamptz) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_deterministic_uuid(text, text) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.operations_command_hash(jsonb) OWNER TO bm_queue_executor;
@@ -1797,6 +1901,8 @@ ALTER FUNCTION bm.list_safe_drops(uuid, uuid, uuid, date, uuid, timestamptz, tim
 REVOKE ALL ON FUNCTION bm.reject_operations_immutable_change() FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.guard_operation_record_head() FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.guard_operation_revision_lineage() FROM PUBLIC, bm_app, bm_worker;
+REVOKE ALL ON FUNCTION bm.enforce_safe_drop_current_head() FROM PUBLIC, bm_app, bm_worker;
+REVOKE ALL ON FUNCTION bm.enforce_safe_drop_revision_consistency() FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.operations_utc_text(timestamptz) FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.operations_deterministic_uuid(text, text) FROM PUBLIC, bm_app, bm_worker;
 REVOKE ALL ON FUNCTION bm.operations_command_hash(jsonb) FROM PUBLIC, bm_app, bm_worker;

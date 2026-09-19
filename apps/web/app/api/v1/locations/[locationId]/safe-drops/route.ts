@@ -1,0 +1,124 @@
+import { isSafeDropBusinessDate, parseSafeDropCreate } from "@bm/domain";
+import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
+import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
+import {
+  createSafeDropApplication,
+  listSafeDropsApplication,
+  operationsSession
+} from "../../../../../../lib/operations";
+import {
+  isOperationsJsonRequest,
+  operationsDatabaseError,
+  operationsError,
+  operationsRateLimitError,
+  parseSafeDropLimit,
+  readOperationsJson,
+  safeDropIdempotencyKey
+} from "../../../../../../lib/operations-api";
+import {
+  encodeSafeDropCursor,
+  parseSafeDropCursor,
+  safeDropCursorMatchesPage,
+  safeDropCursorSecret,
+  type SafeDropCursorScope
+} from "../../../../../../lib/safe-drop-cursor";
+import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
+
+const PRIVATE_HEADERS = { "cache-control": "no-store, private", pragma: "no-cache" } as const;
+
+export async function POST(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  if (!requireSameOrigin(request)) {
+    return operationsError("FORBIDDEN", 403, "Request origin is not authorized.");
+  }
+  const current = await authenticatedContext();
+  if (current === null) return operationsError("UNAUTHENTICATED", 401, "Authentication is required.");
+  if (current.policy.tenantId === undefined) {
+    return operationsError("NOT_FOUND", 404, "The requested Safe Drop scope was not found.");
+  }
+  const rateLimit = consumeBusinessMutationRateLimit({
+    actorUserId: current.session.user.id,
+    tenantId: current.policy.tenantId,
+    operation: "operations.safe_drop.create"
+  });
+  if (!rateLimit.allowed) return operationsRateLimitError(rateLimit.retryAfterSeconds);
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) {
+    return operationsError("NOT_FOUND", 404, "The requested Safe Drop scope was not found.");
+  }
+  const key = safeDropIdempotencyKey(request);
+  if (key === null || !isOperationsJsonRequest(request)) {
+    return operationsError("INVALID_REQUEST", 400, "A valid idempotency key and JSON content type are required.");
+  }
+  const body = parseSafeDropCreate(await readOperationsJson(request).catch(() => null));
+  if (body === null) return operationsError("INVALID_REQUEST", 400, "Safe Drop input is invalid.");
+  try {
+    const result = await createSafeDropApplication(policyPool(), {
+      ...operationsSession(current), locationId, body, idempotencyKey: key
+    });
+    return Response.json(result, { status: 201, headers: PRIVATE_HEADERS });
+  } catch (error) {
+    return operationsDatabaseError(error, "create");
+  }
+}
+
+export async function GET(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const current = await authenticatedContext();
+  if (current === null) return operationsError("UNAUTHENTICATED", 401, "Authentication is required.");
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null || current.policy.tenantId === undefined) {
+    return operationsError("NOT_FOUND", 404, "The requested Safe Drop scope was not found.");
+  }
+  const url = new URL(request.url);
+  const allowed = ["business_date", "cursor", "limit"];
+  if ([...url.searchParams.keys()].some((key) => !allowed.includes(key)) ||
+      allowed.some((key) => url.searchParams.getAll(key).length > 1)) {
+    return operationsError("INVALID_REQUEST", 400, "Safe Drop query is invalid.");
+  }
+  const businessDate = url.searchParams.get("business_date");
+  if (!isSafeDropBusinessDate(businessDate)) {
+    return operationsError("INVALID_REQUEST", 400, "A valid business_date is required.");
+  }
+  const requestedLimit = url.searchParams.has("limit")
+    ? parseSafeDropLimit(url.searchParams.get("limit")) : null;
+  if (url.searchParams.has("limit") && requestedLimit === null) {
+    return operationsError("INVALID_REQUEST", 400, "Safe Drop query is invalid.");
+  }
+  try {
+    const secret = safeDropCursorSecret();
+    const scope: SafeDropCursorScope = {
+      actorUserId: current.session.user.id,
+      sessionId: current.session.session.id,
+      tenantId: current.policy.tenantId,
+      locationId,
+      supportGrantId: current.policy.supportGrantId ?? null,
+      businessDate
+    };
+    const cursorValue = url.searchParams.get("cursor");
+    const cursor = cursorValue === null ? null : parseSafeDropCursor(cursorValue, secret, scope);
+    if (cursorValue !== null && cursor === null) {
+      return operationsError("INVALID_REQUEST", 400, "Safe Drop cursor is invalid.");
+    }
+    const limit = cursor?.limit ?? requestedLimit ?? 50;
+    if (cursor !== null && requestedLimit !== null && requestedLimit !== cursor.limit) {
+      return operationsError("INVALID_REQUEST", 400, "Safe Drop cursor limit cannot change.");
+    }
+    const result = await listSafeDropsApplication(policyPool(), {
+      ...operationsSession(current), locationId, businessDate, limit,
+      ...(cursor === null ? {} : {
+        continuation: { snapshotId: cursor.snapshotId, asOf: cursor.asOf, after: cursor.after }
+      })
+    });
+    if (cursor !== null && !safeDropCursorMatchesPage(cursor, result.foundation)) {
+      return operationsError("STATE_CONFLICT", 409, "The Safe Drop snapshot changed. Restart pagination.");
+    }
+    const nextCursor = result.foundation.nextKey === null ? null : encodeSafeDropCursor(secret, scope, {
+      snapshotId: result.foundation.snapshotId,
+      asOf: result.foundation.asOf,
+      limit,
+      after: result.foundation.nextKey
+    });
+    return Response.json(result.project(nextCursor), { headers: PRIVATE_HEADERS });
+  } catch (error) {
+    return operationsDatabaseError(error, "list");
+  }
+}

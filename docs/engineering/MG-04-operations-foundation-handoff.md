@@ -3,8 +3,9 @@
 Status: remediated locally on `codex/mg04-operations-foundation` with approved
 main `a3bbd4680fe9e4d8cbaeecfebb4d569bffd45c07` merged and rejected R1
 `379224a07f9124df4a8fcee8ad75dc5806126db9` and rejected R2
-`4444eb145700432431e1e6fd5bea1c54ccdbe771` preserved in ancestry. Fresh
-independent exact-SHA R3 QA and merge approval remain required. This handoff does not authorize a push, pull
+`4444eb145700432431e1e6fd5bea1c54ccdbe771` plus rejected R3
+`b86eb4f6143131727dd731c1774778fe06f258e5` preserved in ancestry. Fresh
+independent exact-SHA R4 QA and merge approval remain required. This handoff does not authorize a push, pull
 request, merge, deployment, BM-012 application/API work, or a later MG-04 slice.
 
 This slice establishes only the Foundation prerequisite for BM-012 Safe Drops.
@@ -16,8 +17,9 @@ mapping, journal, ledger, P&L behavior, or physical-attendance claim.
 ## Forward migration and schema
 
 `032_mg04_operations_safe_drops.sql` is the only forward migration. Its canonical
-SHA-256 is `56363b774867534283b231e95d58ca2c46eb63cf1497f24fb07bf0e3bfb9b2a0`.
-It retires rejected R2 checksum
+SHA-256 is `6b951143016502eef63d42e8a6c0e69f0a16bcc045891bab54a9a3fbbf5196b8`.
+It retires rejected R3 checksum
+`56363b774867534283b231e95d58ca2c46eb63cf1497f24fb07bf0e3bfb9b2a0`, rejected R2 checksum
 `85a02db0feb5ff67887070276500aedcc24c8eca8aa8aa008d1b292dec08bf75`
 and rejected R1 checksum `05cd965886f3f0c21906c475485ef6c7cbd568c3b4f0c7d416763f527e1ad76c`.
 Migrations 001-031 are byte-for-byte identical to approved main; migration
@@ -68,6 +70,37 @@ directly name the old head as predecessor, have exactly the next version, and ma
 the record's new current state. Revision insertion also requires a direct prior
 version. Immutable identity, first save, original author, economic event, and
 retention facts remain fixed. No destructive rollback or history rewrite is defined.
+
+Every committed `safe_drop` current head is now structurally required to resolve
+to exactly one `safe_drop_revisions` row. The subtype primary key continues to
+prove at most one row; deferred constraint trigger
+`operation_records_safe_drop_head_complete` supplies the missing at-least-one
+guarantee and validates the stable record ID/location/current version/current
+state against the generic revision plus subtype record ID/location/business day
+and occurrence time. Constraint trigger
+`safe_drop_revisions_identity_consistent` independently validates every inserted
+subtype, including a complete future revision before it becomes current. Both are
+`DEFERRABLE INITIALLY DEFERRED`, so the final transaction state is checked without
+forcing an arbitrary generic-revision/subtype/head statement order. Explicit
+`SET CONSTRAINTS bm.operation_records_safe_drop_head_complete IMMEDIATE` surfaces
+the same incomplete state before commit. A draft generic revision may remain
+incomplete while it is not current; once a subtype exists it is internally
+consistent and immutable.
+
+Tenant, stable-record, revision, location, business-day, occurrence, version,
+state, and Safe Drop kind relationships are all covered by the deferred checks
+plus the existing composite foreign keys, current-head foreign key, primary key,
+and kind check. `safe_drop_revisions` has no redundant version/state columns, so
+there is no second copy to compare; the stable head's version/state must match its
+generic revision. Category, amount, currency, and PNC-machine completeness remain
+enforced by existing NOT NULL/CHECK/foreign-key constraints. Evidence remains
+optional and revision-linked.
+
+Both new trigger functions are static, schema-qualified, security-invoker
+functions owned by NOLOGIN `bm_queue_executor` with
+`search_path = pg_catalog`. PUBLIC, `bm_app`, and `bm_worker` cannot execute them.
+The constraint itself emits no audit, outbox, economic-event, or idempotency side
+effect.
 
 Every insert into `operation_record_revisions` that carries a business-day ID and
 occurrence time is guarded below the TypeScript command layer. The trigger first
@@ -259,8 +292,8 @@ placeholder in this slice authorizes those implementations.
 
 ## Verification and rollback
 
-Focused R3 developer validation uses Node 24.21.0, pnpm 12.3.4, and PostgreSQL
-18.6. Operations tests pass: 19/19 focused unit and 28/28 MG-04 integration.
+Focused R4 developer validation uses Node 24.21.0, pnpm 12.3.4, and PostgreSQL
+18.6. Operations tests pass: 19/19 focused unit and 31/31 MG-04 integration.
 Migration coverage passes 42/42, including clean 001-032 application, unchanged
 replay, exact approved-base 001-031 byte identity, populated 031-to-032 upgrade,
 pinned corrected checksum, and explicit migration-033 absence. The two R2 negative
@@ -270,11 +303,18 @@ the globally current day in fresh rows/totals. The ten documented R1 negative
 controls continue to reject or resolve correctly: spring gap, fall overlap,
 same-label configuration collision, pre-grace write, post-grace write, wrong
 predecessor, record/revision state mismatch, incomplete event envelope, per-row
-evidence projection, and forced-plan-only evidence. R2 validation results are not
-reused as R3 evidence; full final-SHA repository gates are recorded in the exact-SHA
+evidence projection, and forced-plan-only evidence. The dedicated R3 negative
+control advances a structurally valid generic Safe Drop revision to current while
+omitting its subtype: explicit constraint evaluation and COMMIT both fail with
+`23514`, and the complete transaction rolls back without a version-2 revision or
+head change. Wrong-record, wrong-business-day, and wrong-occurrence subtypes fail
+with `23514`; the wrong-location subtype is rejected by the existing composite
+foreign key with `23503`. A complete v2 subtype/head succeeds, appears once in the
+fresh list, and contributes once to exact totals. R3 validation results are not
+reused as R4 evidence; full final-SHA repository gates are recorded in the exact-SHA
 developer report after this handoff commit.
 
-Before merge, rollback is a narrow revert of the R3 remediation commits. Once migration 032
+Before merge, rollback is a narrow revert of the R4 remediation commits. Once migration 032
 is shared, rollback is operational: disable/revert consumers while retaining
 migration 032, business-day snapshots, operation/economic/revision/evidence history,
 audit, outbox, and idempotency records. Any schema reversal requires a separately

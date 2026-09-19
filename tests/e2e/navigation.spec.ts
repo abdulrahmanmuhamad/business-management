@@ -59,7 +59,12 @@ function contrastRatio(first: string, second: string): number {
 
 async function expectFocusContrast(control: Locator, background: Locator): Promise<void> {
   await control.focus();
+  if (!await control.evaluate((element) => element.matches(":focus-visible"))) {
+    await control.page().keyboard.press("Tab");
+    await control.page().keyboard.press("Shift+Tab");
+  }
   await expect(control).toBeFocused();
+  expect(await control.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
   const colors = await Promise.all([
     control.evaluate((element) => getComputedStyle(element).outlineColor),
     background.evaluate((element) => getComputedStyle(element).backgroundColor)

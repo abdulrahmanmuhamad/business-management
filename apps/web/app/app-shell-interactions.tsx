@@ -1,7 +1,7 @@
 "use client";
 
 import { NavigationItem, RoleBadge } from "@bm/ui";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { ShellNavigationItem } from "../lib/ui-shell";
 
@@ -74,17 +74,28 @@ export interface MobileNavigationProps {
 export function MobileNavigation({ items, homeHref, userName, role }: MobileNavigationProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const close = () => setOpen(false);
+  const restoreTriggerFocusRef = useRef(false);
+
+  const closeNavigation = useCallback(() => {
+    restoreTriggerFocusRef.current = true;
+    setOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (open || !restoreTriggerFocusRef.current) return;
+    restoreTriggerFocusRef.current = false;
+    triggerRef.current?.focus();
+  }, [open]);
+
   useEffect(() => {
     if (!open) return undefined;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setOpen(false);
-      triggerRef.current?.focus();
+      closeNavigation();
     };
     document.addEventListener("keydown", closeOnEscape);
     return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [open]);
+  }, [closeNavigation, open]);
   return (
     <div className="mobile-navigation">
       <button
@@ -94,7 +105,7 @@ export function MobileNavigation({ items, homeHref, userName, role }: MobileNavi
         aria-label={open ? "Close navigation menu" : "Open navigation menu"}
         aria-expanded={open}
         aria-controls="mobile-navigation-panel"
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => open ? closeNavigation() : setOpen(true)}
       >
         <span aria-hidden="true" />
         <span aria-hidden="true" />
@@ -104,7 +115,7 @@ export function MobileNavigation({ items, homeHref, userName, role }: MobileNavi
         className="mobile-navigation__backdrop"
         type="button"
         hidden={!open}
-        onClick={close}
+        onClick={closeNavigation}
         aria-label="Close navigation menu"
         tabIndex={-1}
       />
@@ -114,7 +125,7 @@ export function MobileNavigation({ items, homeHref, userName, role }: MobileNavi
             <p>Signed in as</p>
             <strong>{userName}</strong>
           </div>
-          <button type="button" className="mobile-navigation__close" onClick={close} aria-label="Close navigation menu">
+          <button type="button" className="mobile-navigation__close" onClick={closeNavigation} aria-label="Close navigation menu">
             <span aria-hidden="true">×</span>
           </button>
         </div>
@@ -127,12 +138,12 @@ export function MobileNavigation({ items, homeHref, userName, role }: MobileNavi
               {...(item.id === "home" ? { href: homeHref } : item.href === undefined ? {} : { href: item.href })}
               active={item.id === "home"}
               {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
-              onNavigate={close}
+              onNavigate={closeNavigation}
             />
           ))}
         </nav>
         <nav className="account-navigation account-navigation--mobile" aria-label="Mobile account navigation">
-          <NavigationItem label="Account security" href="/account/security" onNavigate={close} />
+          <NavigationItem label="Account security" href="/account/security" onNavigate={closeNavigation} />
         </nav>
       </aside>
     </div>

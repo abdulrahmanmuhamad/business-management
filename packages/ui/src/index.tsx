@@ -25,7 +25,7 @@ export function AppShell({ sidebar, topBar, children }: AppShellProps) {
       {sidebar}
       <div className="app-shell__workspace">
         {topBar}
-        <main className="app-shell__main" id="main-content">
+        <main className="app-shell__main" id="main-content" tabIndex={-1}>
           {children}
         </main>
       </div>

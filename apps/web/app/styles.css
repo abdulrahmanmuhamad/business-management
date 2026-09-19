@@ -1,4 +1,6 @@
 :root {
+  --focus-ring: #1478cc;
+  --muted-text: #5f7085;
   color-scheme: light;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   background: #f4f7fb;
@@ -11,7 +13,7 @@ html { min-width: 20rem; background: #f4f7fb; }
 body { min-width: 20rem; min-height: 100vh; margin: 0; overflow-x: hidden; background: #f4f7fb; }
 a { color: inherit; }
 button, input, select { font: inherit; }
-:focus-visible { outline: 3px solid #61a9ff; outline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
 
 .skip-link {
   position: fixed; z-index: 100; top: .75rem; left: .75rem; padding: .7rem 1rem;
@@ -25,6 +27,7 @@ button, input, select { font: inherit; }
 .app-shell__main { width: min(100%, 91rem); margin-inline: auto; padding: clamp(2rem, 4vw, 3.75rem); }
 
 .sidebar {
+  --focus-ring: #76bfff;
   position: sticky; top: 0; display: grid; grid-template-rows: auto 1fr auto; align-self: start;
   width: 17.5rem; height: 100vh; padding: 1.35rem 1rem 1rem; overflow-y: auto;
   background: #0c2546; color: #d9e7f8; border-right: 1px solid #17375e;
@@ -81,7 +84,7 @@ a.navigation-item:hover { background: #14365d; color: #fff; }
 .top-bar-profile__avatar { width: 2.25rem; height: 2.25rem; background: #e6f0fc; color: #174879; font-size: .72rem; }
 .top-bar-profile__copy { max-width: 13rem; }
 .top-bar-profile__copy strong { color: #1d2d44; font-size: .8rem; }
-.top-bar-profile__copy span { color: #697a90; font-size: .72rem; }
+.top-bar-profile__copy span { color: var(--muted-text); font-size: .72rem; }
 
 .location-switcher { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .65rem; margin: 0; }
 .location-switcher--empty {
@@ -118,6 +121,7 @@ a.navigation-item:hover { background: #14365d; color: #fff; }
 .role-badge { border: 1px solid #bcd5f0; background: #eaf4ff; color: #19588d; }
 
 .welcome-panel {
+  --focus-ring: #76bfff;
   position: relative; overflow: hidden; padding: clamp(1.75rem, 4vw, 3rem); border: 1px solid #173c68;
   border-radius: 1.1rem; background: #12345c; color: #fff; box-shadow: 0 1rem 2.5rem rgb(17 48 84 / 13%);
 }
@@ -137,12 +141,12 @@ a.navigation-item:hover { background: #14365d; color: #fff; }
 .section-card { min-width: 0; padding: 1.35rem; border: 1px solid #dce4ee; border-radius: .9rem; background: #fff; box-shadow: 0 .45rem 1.4rem rgb(31 54 82 / 5%); }
 .section-card__heading { margin-bottom: 1.15rem; }
 .section-card__heading h2 { margin: 0; color: #182942; font-size: 1.05rem; letter-spacing: -.01em; }
-.section-card__heading p { margin: .35rem 0 0; color: #708096; font-size: .82rem; line-height: 1.45; }
+.section-card__heading p { margin: .35rem 0 0; color: var(--muted-text); font-size: .82rem; line-height: 1.45; }
 .current-context, .security-summary { display: flex; align-items: center; gap: .8rem; }
 .current-context__marker { width: .7rem; height: .7rem; flex: 0 0 auto; border: 3px solid #d5e9ff; border-radius: 50%; background: #2879cb; box-shadow: 0 0 0 1px #2879cb; }
 .current-context > div, .security-summary > div { display: grid; }
 .current-context strong, .security-summary strong { color: #1d304a; font-size: .9rem; }
-.current-context span, .security-summary p, .context-note { color: #718096; font-size: .78rem; }
+.current-context span, .security-summary p, .context-note { color: var(--muted-text); font-size: .78rem; }
 .context-note { margin: 1.15rem 0 0; padding-top: 1rem; border-top: 1px solid #e7edf4; line-height: 1.55; }
 .security-summary__icon { display: grid; width: 2.25rem; height: 2.25rem; flex: 0 0 auto; place-items: center; border-radius: .65rem; background: #eaf7ef; color: #25734b; font-weight: 900; }
 .security-summary p { margin: .2rem 0 0; line-height: 1.45; }
@@ -160,11 +164,11 @@ a.navigation-item:hover { background: #14365d; color: #fff; }
 .location-card__mark { display: grid; width: 2.55rem; height: 2.55rem; place-items: center; border-radius: .72rem; background: #e5f0fb; color: #2467a5; font-weight: 900; }
 .location-card__copy { display: grid; min-width: 0; }
 .location-card__copy strong { overflow: hidden; color: #1e3048; font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; }
-.location-card__copy span { margin-top: .15rem; color: #718096; font-size: .74rem; }
+.location-card__copy span { margin-top: .15rem; color: var(--muted-text); font-size: .74rem; }
 .location-card__status { color: #296cae; font-size: .71rem; font-weight: 800; }
 .empty-locations { padding: 1rem; border: 1px dashed #bdcad8; border-radius: .7rem; background: #f8fafc; }
 .empty-locations strong { color: #27394f; font-size: .88rem; }
-.empty-locations p { margin: .35rem 0 0; color: #6d7c90; font-size: .8rem; line-height: 1.5; }
+.empty-locations p { margin: .35rem 0 0; color: var(--muted-text); font-size: .8rem; line-height: 1.5; }
 
 .page-card {
   width: min(calc(100% - 2rem), 50rem); margin: 8vh auto; padding: clamp(1.5rem, 5vw, 3rem);
@@ -207,6 +211,7 @@ a.navigation-item:hover { background: #14365d; color: #fff; }
   .mobile-navigation__trigger span { display: block; height: 2px; border-radius: 1px; background: currentColor; }
   .mobile-navigation__backdrop { position: fixed; z-index: 40; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: rgb(5 20 37 / 52%); cursor: default; }
   .mobile-navigation__panel {
+    --focus-ring: #76bfff;
     position: fixed; z-index: 50; inset: 0 auto 0 0; width: min(88vw, 22rem); padding: 1rem; overflow-y: auto;
     background: #0c2546; color: #d9e7f8; box-shadow: 1rem 0 3rem rgb(3 18 34 / 28%);
   }
@@ -233,8 +238,11 @@ a.navigation-item:hover { background: #14365d; color: #fff; }
   .top-bar__account { display: none; }
   .top-bar-profile { padding-inline: 0; }
   .top-bar-profile__avatar { width: 2.1rem; height: 2.1rem; }
-  .location-switcher select { padding-left: .55rem; font-size: .78rem; }
-  .location-switcher__apply { min-width: 3.2rem; font-size: .7rem; }
+  .location-switcher__control { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+  .location-switcher select { width: 100%; padding-left: .65rem; font-size: .78rem; }
+  .location-switcher__apply {
+    width: 100%; min-width: 0; min-height: 2.35rem; border-top: 1px solid #d8e1eb; border-left: 0; font-size: .72rem;
+  }
   .welcome-panel, .section-card { padding: 1.15rem; }
   .location-card { grid-template-columns: auto minmax(0, 1fr); }
   .location-card__status { grid-column: 2; }

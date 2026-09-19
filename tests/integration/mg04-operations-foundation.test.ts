@@ -612,6 +612,204 @@ async function queueQuery<T extends Record<string, unknown>>(
   }
 }
 
+interface MachineSnapshot {
+  readonly id: string;
+  readonly version: number;
+  readonly label: string;
+  readonly externalReference: string | null;
+  readonly activeFrom: string;
+  readonly activeUntil: string | null;
+}
+
+interface RawSubtypeValues {
+  readonly category: "PNC Safe" | "Reg Safe" | "Liquid Cash";
+  readonly currency: string;
+  readonly occurredAt: string;
+  readonly pncMachineId: string | null;
+  readonly pncMachineVersion: number | null;
+  readonly pncMachineLabel: string | null;
+  readonly pncMachineExternalReference: string | null;
+  readonly pncMachineActiveFrom: string | null;
+  readonly pncMachineActiveUntil: string | null;
+}
+
+interface RawRollbackWitnesses {
+  readonly revisionId: string;
+  readonly economicEventId: string;
+  readonly auditId: string;
+  readonly outboxId: string;
+  readonly idempotencyKey: string;
+}
+
+async function readMachineSnapshot(
+  target: Fixture,
+  machineId = target.machineId
+): Promise<MachineSnapshot> {
+  const result = await queueQuery<{
+    id: string;
+    version: number;
+    label: string;
+    external_reference: string | null;
+    active_from: string;
+    active_until: string | null;
+  }>(
+    `SELECT id,version,label,external_reference,
+            active_from::text,active_until::text
+       FROM bm.pnc_machines
+      WHERE tenant_id=$1 AND location_id=$2 AND id=$3`,
+    [target.tenantId, target.locationId, machineId]
+  );
+  const row = result.rows[0];
+  if (row === undefined) throw new Error("PNC machine snapshot fixture missing.");
+  return {
+    id: row.id,
+    version: row.version,
+    label: row.label,
+    externalReference: row.external_reference,
+    activeFrom: row.active_from,
+    activeUntil: row.active_until
+  };
+}
+
+function rawPncSubtype(
+  machine: MachineSnapshot,
+  occurredAt = "2026-09-17T12:00:00-04:00",
+  overrides: Partial<RawSubtypeValues> = {}
+): RawSubtypeValues {
+  return {
+    category: "PNC Safe",
+    currency: "USD",
+    occurredAt,
+    pncMachineId: machine.id,
+    pncMachineVersion: machine.version,
+    pncMachineLabel: machine.label,
+    pncMachineExternalReference: machine.externalReference,
+    pncMachineActiveFrom: machine.activeFrom,
+    pncMachineActiveUntil: machine.activeUntil,
+    ...overrides
+  };
+}
+
+function rawNonPncSubtype(
+  category: "Reg Safe" | "Liquid Cash",
+  overrides: Partial<RawSubtypeValues> = {}
+): RawSubtypeValues {
+  return {
+    category,
+    currency: "USD",
+    occurredAt: "2026-09-17T12:00:00-04:00",
+    pncMachineId: null,
+    pncMachineVersion: null,
+    pncMachineLabel: null,
+    pncMachineExternalReference: null,
+    pncMachineActiveFrom: null,
+    pncMachineActiveUntil: null,
+    ...overrides
+  };
+}
+
+async function commitRawSuccessor(
+  target: Fixture,
+  recordId: string,
+  subtype: RawSubtypeValues,
+  witnesses?: RawRollbackWitnesses
+): Promise<string> {
+  const revisionId = witnesses?.revisionId ?? randomUUID();
+  const client = await inspector.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_queue_executor");
+    await client.query("SET CONSTRAINTS ALL DEFERRED");
+    await client.query(
+      `INSERT INTO bm.operation_record_revisions
+         (tenant_id,id,location_id,operation_record_id,version,predecessor_revision_id,
+          actor_user_id,actor_kind,support_grant_id,saved_at,state,change,business_day_id,
+          occurred_at,source_utc_offset_minutes,employee_location_assignment_id,
+          permission_grant_id,permission_grant_version,work_authority_kind,
+          work_authority_id,work_authority_version,asserted_shift_assignment_id,command_id,notes)
+       SELECT revision.tenant_id,$3,revision.location_id,revision.operation_record_id,
+              revision.version+1,revision.id,revision.actor_user_id,revision.actor_kind,
+              revision.support_grant_id,statement_timestamp(),'active','corrected',
+              revision.business_day_id,$4::timestamptz,revision.source_utc_offset_minutes,
+              revision.employee_location_assignment_id,revision.permission_grant_id,
+              revision.permission_grant_version,revision.work_authority_kind,
+              revision.work_authority_id,revision.work_authority_version,
+              revision.asserted_shift_assignment_id,gen_random_uuid(),revision.notes
+         FROM bm.operation_records AS record
+         JOIN bm.operation_record_revisions AS revision
+           ON revision.tenant_id=record.tenant_id
+          AND revision.id=record.current_revision_id
+        WHERE record.tenant_id=$1 AND record.id=$2`,
+      [target.tenantId, recordId, revisionId, subtype.occurredAt]
+    );
+    await client.query(
+      `INSERT INTO bm.safe_drop_revisions
+         (tenant_id,operation_revision_id,operation_record_id,location_id,business_day_id,
+          category,amount_minor_units,currency,occurred_at,pnc_machine_id,pnc_machine_version,
+          pnc_machine_label_snapshot,pnc_machine_external_reference_snapshot,
+          pnc_machine_active_from_snapshot,pnc_machine_active_until_snapshot)
+       SELECT revision.tenant_id,revision.id,revision.operation_record_id,revision.location_id,
+              revision.business_day_id,$4,200,$5,revision.occurred_at,$6,$7,$8,$9,$10,$11
+         FROM bm.operation_record_revisions AS revision
+        WHERE revision.tenant_id=$1 AND revision.operation_record_id=$2 AND revision.id=$3`,
+      [target.tenantId, recordId, revisionId, subtype.category, subtype.currency,
+        subtype.pncMachineId, subtype.pncMachineVersion, subtype.pncMachineLabel,
+        subtype.pncMachineExternalReference, subtype.pncMachineActiveFrom,
+        subtype.pncMachineActiveUntil]
+    );
+    await client.query(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=current_version+1,
+              current_state='active',updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, recordId, revisionId]
+    );
+    if (witnesses !== undefined) {
+      await client.query(
+        `INSERT INTO bm.economic_events
+           (tenant_id,id,location_id,occurred_at,currency)
+         VALUES ($1,$2,$3,$4::timestamptz,'USD')`,
+        [target.tenantId, witnesses.economicEventId, target.locationId, subtype.occurredAt]
+      );
+      await client.query(
+        `INSERT INTO bm.audit_events
+           (tenant_id,id,location_id,actor_id,actor_kind,action,record_type,
+            record_id,record_version,details)
+         SELECT $1,$3,record.location_id,$4,'user','operations.safe_drop.corrected',
+                'safe_drop',record.id,record.current_version,'{}'::jsonb
+           FROM bm.operation_records AS record
+          WHERE record.tenant_id=$1 AND record.id=$2`,
+        [target.tenantId, recordId, witnesses.auditId, target.owner.userId]
+      );
+      await client.query(
+        `INSERT INTO bm.outbox_events
+           (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,
+            event_type,schema_version,actor,causation_id,payload)
+         SELECT $1,$3,record.location_id,'safe_drop',record.id,record.current_version,
+                'operation.changed.v1',1,
+                jsonb_build_object('id',$4::uuid,'kind','user','support_grant_id',NULL),
+                gen_random_uuid(),jsonb_build_object('change','corrected')
+           FROM bm.operation_records AS record
+          WHERE record.tenant_id=$1 AND record.id=$2`,
+        [target.tenantId, recordId, witnesses.outboxId, target.owner.userId]
+      );
+      await client.query(
+        `INSERT INTO bm.idempotency_records
+           (tenant_id,actor_id,operation,idempotency_key,request_hash,status,response,completed_at)
+         VALUES ($1,$2,'operations.safe_drop.correct',$3,$4,'completed','{}',statement_timestamp())`,
+        [target.tenantId, target.owner.userId, witnesses.idempotencyKey, "a".repeat(64)]
+      );
+    }
+    await client.query("COMMIT");
+    return revisionId;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function seedRepresentativePlanRows(target: Fixture, templateRecordId: string): Promise<void> {
   const client = await inspector.connect();
   try {
@@ -1372,6 +1570,8 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
       limit: 2
     });
     expect(first.items).toHaveLength(2);
+    expect(first.businessDay.currency).toBe("USD");
+    expect(first.items.every((item) => item.amount.currency === "USD")).toBe(true);
     expect(first.hasMore).toBe(true);
     expect(first.nextKey).not.toBeNull();
     expect(first.totals).toEqual({
@@ -1410,6 +1610,7 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
       limit: 100
     });
     expect(fresh.items).toHaveLength(5);
+    expect(fresh.items.every((item) => item.amount.currency === "USD")).toBe(true);
     expect(fresh.snapshotId).not.toBe(first.snapshotId);
     expect(fresh.totals.total.minorUnits).toBe("275000");
 
@@ -2024,14 +2225,31 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
     const triggers = await inspector.query<{
       trigger_name: string;
       table_name: string;
+      constraint_bound: boolean;
+      function_bound: boolean;
+      trigger_type: number;
+      enabled: string;
       deferrable: boolean;
       initially_deferred: boolean;
     }>(
       `SELECT trigger.tgname AS trigger_name,class.relname AS table_name,
-              trigger.tgdeferrable AS deferrable,
-              trigger.tginitdeferred AS initially_deferred
+              trigger.tgconstraint <> 0 AND constraint_record.oid=trigger.tgconstraint AND
+                constraint_record.conrelid=trigger.tgrelid AND
+                constraint_record.conname=trigger.tgname AS constraint_bound,
+              trigger.tgfoid=CASE trigger.tgname
+                WHEN 'operation_records_safe_drop_head_complete'
+                  THEN 'bm.enforce_safe_drop_current_head()'::regprocedure
+                WHEN 'safe_drop_revisions_identity_consistent'
+                  THEN 'bm.enforce_safe_drop_revision_consistency()'::regprocedure
+              END AS function_bound,
+              trigger.tgtype::integer AS trigger_type,
+              trigger.tgenabled AS enabled,
+              trigger.tgdeferrable AND constraint_record.condeferrable AS deferrable,
+              trigger.tginitdeferred AND constraint_record.condeferred AS initially_deferred
          FROM pg_trigger AS trigger
          JOIN pg_class AS class ON class.oid=trigger.tgrelid
+         JOIN pg_constraint AS constraint_record
+           ON constraint_record.oid=trigger.tgconstraint
         WHERE class.relnamespace='bm'::regnamespace
           AND trigger.tgname=ANY($1::text[])
         ORDER BY trigger.tgname`,
@@ -2042,12 +2260,20 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       {
         trigger_name: "operation_records_safe_drop_head_complete",
         table_name: "operation_records",
+        constraint_bound: true,
+        function_bound: true,
+        trigger_type: 21,
+        enabled: "O",
         deferrable: true,
         initially_deferred: true
       },
       {
         trigger_name: "safe_drop_revisions_identity_consistent",
         table_name: "safe_drop_revisions",
+        constraint_bound: true,
+        function_bound: true,
+        trigger_type: 5,
+        enabled: "O",
         deferrable: true,
         initially_deferred: true
       }
@@ -2060,6 +2286,7 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       security_definer: boolean;
       search_path: string;
       runtime_executable: boolean;
+      direct_runtime_execute_acl: boolean;
     }>(
       `SELECT procedure.proname AS function_name,
               pg_get_userbyid(procedure.proowner) AS owner,
@@ -2068,7 +2295,17 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
               array_to_string(procedure.proconfig,',') AS search_path,
               has_function_privilege('bm_app',procedure.oid,'EXECUTE') OR
               has_function_privilege('bm_worker',procedure.oid,'EXECUTE') OR
-              has_function_privilege('public',procedure.oid,'EXECUTE') AS runtime_executable
+              has_function_privilege('public',procedure.oid,'EXECUTE') AS runtime_executable,
+              EXISTS (
+                SELECT 1
+                  FROM aclexplode(COALESCE(
+                    procedure.proacl,acldefault('f',procedure.proowner)
+                  )) AS acl
+                 WHERE acl.privilege_type='EXECUTE'
+                   AND acl.grantee=ANY(ARRAY[
+                     0::oid,'bm_app'::regrole::oid,'bm_worker'::regrole::oid
+                   ])
+              ) AS direct_runtime_execute_acl
          FROM pg_proc AS procedure
          JOIN pg_roles AS role ON role.oid=procedure.proowner
         WHERE procedure.pronamespace='bm'::regnamespace
@@ -2083,7 +2320,8 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
         owner_can_login: false,
         security_definer: false,
         search_path: "search_path=pg_catalog",
-        runtime_executable: false
+        runtime_executable: false,
+        direct_runtime_execute_acl: false
       },
       {
         function_name: "enforce_safe_drop_revision_consistency",
@@ -2091,9 +2329,290 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
         owner_can_login: false,
         security_definer: false,
         search_path: "search_path=pg_catalog",
-        runtime_executable: false
+        runtime_executable: false,
+        direct_runtime_execute_acl: false
       }
     ]);
+  });
+
+  it("rejects a raw EUR subtype for a frozen USD day and rolls back every witness", async () => {
+    const target = await fixture("raw-currency-integrity");
+    const record = await createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+    const originalHead = (await queueQuery<{ current_revision_id: string }>(
+      `SELECT current_revision_id FROM bm.operation_records
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, record.id]
+    )).rows[0]?.current_revision_id;
+    if (originalHead === undefined) throw new Error("Raw currency fixture head missing.");
+    const witnesses: RawRollbackWitnesses = {
+      revisionId: randomUUID(),
+      economicEventId: randomUUID(),
+      auditId: randomUUID(),
+      outboxId: randomUUID(),
+      idempotencyKey: randomUUID()
+    };
+    await expect(commitRawSuccessor(target, record.id, rawNonPncSubtype("Reg Safe", {
+      currency: "EUR"
+    }), witnesses)).rejects.toMatchObject({
+      code: "23514",
+      message: "safe drop subtype currency must match its frozen business day and economic event"
+    });
+
+    const rollback = await queueQuery<{
+      current_version: number;
+      current_revision_id: string;
+      revision_rows: number;
+      subtype_rows: number;
+      economic_rows: number;
+      audit_rows: number;
+      outbox_rows: number;
+      idempotency_rows: number;
+    }>(
+      `SELECT record.current_version,record.current_revision_id,
+              (SELECT count(*)::int FROM bm.operation_record_revisions
+                WHERE tenant_id=$1 AND id=$3) AS revision_rows,
+              (SELECT count(*)::int FROM bm.safe_drop_revisions
+                WHERE tenant_id=$1 AND operation_revision_id=$3) AS subtype_rows,
+              (SELECT count(*)::int FROM bm.economic_events
+                WHERE tenant_id=$1 AND id=$4) AS economic_rows,
+              (SELECT count(*)::int FROM bm.audit_events
+                WHERE tenant_id=$1 AND id=$5) AS audit_rows,
+              (SELECT count(*)::int FROM bm.outbox_events
+                WHERE tenant_id=$1 AND id=$6) AS outbox_rows,
+              (SELECT count(*)::int FROM bm.idempotency_records
+                WHERE tenant_id=$1 AND actor_id=$7
+                  AND operation='operations.safe_drop.correct'
+                  AND idempotency_key=$8) AS idempotency_rows
+         FROM bm.operation_records AS record
+        WHERE record.tenant_id=$1 AND record.id=$2`,
+      [target.tenantId, record.id, witnesses.revisionId, witnesses.economicEventId,
+        witnesses.auditId, witnesses.outboxId, target.owner.userId, witnesses.idempotencyKey]
+    );
+    expect(rollback.rows[0]).toEqual({
+      current_version: 1,
+      current_revision_id: originalHead,
+      revision_rows: 0,
+      subtype_rows: 0,
+      economic_rows: 0,
+      audit_rows: 0,
+      outbox_rows: 0,
+      idempotency_rows: 0
+    });
+
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `UPDATE bm.locations
+          SET currency='CAD',version=version+1,updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, target.locationId]
+    ));
+    await expect(commitRawSuccessor(
+      target, record.id, rawNonPncSubtype("Reg Safe")
+    )).resolves.toEqual(expect.any(String));
+    await expect(commitRawSuccessor(target, record.id, rawNonPncSubtype("Reg Safe", {
+      currency: "EUR"
+    }))).rejects.toMatchObject({ code: "23514" });
+
+    const projection = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17"
+    });
+    expect(projection.businessDay.currency).toBe("USD");
+    expect(projection.items).toHaveLength(1);
+    expect(projection.items.every((item) => item.amount.currency === "USD")).toBe(true);
+    expect([
+      projection.totals.pncSafe.currency,
+      projection.totals.regSafe.currency,
+      projection.totals.liquidCash.currency,
+      projection.totals.total.currency
+    ]).toEqual(["USD", "USD", "USD", "USD"]);
+  });
+
+  it("rejects every forged PNC snapshot fact and irrelevant non-PNC machine metadata", async () => {
+    const target = await fixture("raw-pnc-snapshot-integrity");
+    const machine = await readMachineSnapshot(target);
+    const snapshotAttacks: readonly Partial<RawSubtypeValues>[] = [
+      { pncMachineVersion: machine.version + 1 },
+      { pncMachineLabel: "Forged machine label" },
+      { pncMachineExternalReference: "forged-provider-reference" },
+      { pncMachineActiveFrom: "2020-01-02T00:00:00Z" },
+      { pncMachineActiveUntil: "2026-09-18T00:00:00Z" }
+    ];
+    for (const attack of snapshotAttacks) {
+      const record = await createSafeDrop(pool, createInput(target, {
+        category: "Reg Safe", pncMachineId: null
+      }));
+      await expect(commitRawSuccessor(
+        target, record.id, rawPncSubtype(machine, undefined, attack)
+      )).rejects.toMatchObject({
+        code: "23514",
+        message: "PNC Safe subtype snapshot must match the authoritative machine"
+      });
+    }
+
+    const futureMachineId = randomUUID();
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `INSERT INTO bm.pnc_machines
+         (tenant_id,id,location_id,label,external_reference,active_from)
+       VALUES ($1,$2,$3,'Future PNC','future-pnc','2026-09-17T16:00:00Z')`,
+      [target.tenantId, futureMachineId, target.locationId]
+    ));
+    const futureMachine = await readMachineSnapshot(target, futureMachineId);
+    const ineffectiveRecord = await createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+    await expect(commitRawSuccessor(target, ineffectiveRecord.id, rawPncSubtype(
+      futureMachine, "2026-09-17T15:59:59.999999Z"
+    ))).rejects.toMatchObject({
+      code: "23514",
+      message: "PNC Safe machine must be effective at the generic revision occurrence"
+    });
+
+    const wrongLocationMachineId = randomUUID();
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `INSERT INTO bm.pnc_machines
+         (tenant_id,id,location_id,label,external_reference,active_from)
+       VALUES ($1,$2,$3,'Wrong location PNC','wrong-location','2020-01-01T00:00:00Z')`,
+      [target.tenantId, wrongLocationMachineId, target.otherLocationId]
+    ));
+    const wrongLocationRecord = await createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+    await expect(commitRawSuccessor(target, wrongLocationRecord.id, rawPncSubtype({
+      id: wrongLocationMachineId,
+      version: 1,
+      label: "Wrong location PNC",
+      externalReference: "wrong-location",
+      activeFrom: "2020-01-01T00:00:00Z",
+      activeUntil: null
+    }))).rejects.toMatchObject({ code: "23503" });
+
+    const foreign = await fixture("raw-pnc-snapshot-foreign");
+    const foreignMachine = await readMachineSnapshot(foreign);
+    const crossTenantRecord = await createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+    await expect(commitRawSuccessor(
+      target, crossTenantRecord.id, rawPncSubtype(foreignMachine)
+    )).rejects.toMatchObject({ code: "23503" });
+
+    for (const category of ["Reg Safe", "Liquid Cash"] as const) {
+      const record = await createSafeDrop(pool, createInput(target, {
+        category, pncMachineId: null
+      }));
+      await expect(commitRawSuccessor(target, record.id, rawNonPncSubtype(category, {
+        pncMachineVersion: 999,
+        pncMachineLabel: "Stray PNC metadata"
+      }))).rejects.toMatchObject({ code: "23514" });
+    }
+    const incompleteRecord = await createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+    await expect(commitRawSuccessor(target, incompleteRecord.id, rawPncSubtype(machine, undefined, {
+      pncMachineVersion: null,
+      pncMachineLabel: null,
+      pncMachineActiveFrom: null
+    }))).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("enforces PNC half-open machine windows and preserves historical snapshots", async () => {
+    const target = await fixture("raw-pnc-boundaries");
+    const boundedMachineId = randomUUID();
+    const unboundedMachineId = randomUUID();
+    await withTenantTransaction(pool, target.tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO bm.pnc_machines
+           (tenant_id,id,location_id,label,external_reference,active_from,active_until)
+         VALUES ($1,$2,$3,'Bounded PNC','bounded-provider',
+                 '2026-09-17T16:00:00Z','2026-09-17T18:00:00Z')`,
+        [target.tenantId, boundedMachineId, target.locationId]
+      );
+      await client.query(
+        `INSERT INTO bm.pnc_machines
+           (tenant_id,id,location_id,label,external_reference,active_from,active_until)
+         VALUES ($1,$2,$3,'Unbounded PNC','unbounded-provider',
+                 '2026-09-17T16:00:00Z',NULL)`,
+        [target.tenantId, unboundedMachineId, target.locationId]
+      );
+    });
+    const bounded = await readMachineSnapshot(target, boundedMachineId);
+    const unbounded = await readMachineSnapshot(target, unboundedMachineId);
+    const base = async () => createSafeDrop(pool, createInput(target, {
+      category: "Reg Safe", pncMachineId: null
+    }));
+
+    const beforeStart = await base();
+    await expect(commitRawSuccessor(target, beforeStart.id, rawPncSubtype(
+      bounded, "2026-09-17T15:59:59.999999Z"
+    ))).rejects.toMatchObject({ code: "23514" });
+
+    const exactStart = await base();
+    const exactStartRevision = await commitRawSuccessor(target, exactStart.id, rawPncSubtype(
+      bounded, "2026-09-17T16:00:00Z"
+    ));
+    const beforeEnd = await base();
+    await expect(commitRawSuccessor(target, beforeEnd.id, rawPncSubtype(
+      bounded, "2026-09-17T17:59:59.999999Z"
+    ))).resolves.toEqual(expect.any(String));
+
+    const exactEnd = await base();
+    await expect(commitRawSuccessor(target, exactEnd.id, rawPncSubtype(
+      bounded, "2026-09-17T18:00:00Z"
+    ))).rejects.toMatchObject({ code: "23514" });
+
+    const noUpperBound = await base();
+    await expect(commitRawSuccessor(target, noUpperBound.id, rawPncSubtype(
+      unbounded, "2026-09-18T07:59:59.999999Z"
+    ))).resolves.toEqual(expect.any(String));
+
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `UPDATE bm.pnc_machines
+          SET version=version+1,label='Bounded PNC renamed',
+              external_reference='bounded-provider-v2',
+              active_until='2026-09-17T17:00:00Z',updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, boundedMachineId]
+    ));
+    const historical = await queueQuery<{
+      version: number;
+      label: string;
+      external_reference: string | null;
+      active_from: string;
+      active_until: string | null;
+    }>(
+      `SELECT pnc_machine_version AS version,pnc_machine_label_snapshot AS label,
+              pnc_machine_external_reference_snapshot AS external_reference,
+              pnc_machine_active_from_snapshot::text AS active_from,
+              pnc_machine_active_until_snapshot::text AS active_until
+         FROM bm.safe_drop_revisions
+        WHERE tenant_id=$1 AND operation_revision_id=$2`,
+      [target.tenantId, exactStartRevision]
+    );
+    expect(historical.rows[0]).toEqual({
+      version: bounded.version,
+      label: bounded.label,
+      external_reference: bounded.externalReference,
+      active_from: bounded.activeFrom,
+      active_until: bounded.activeUntil
+    });
+
+    const updatedMachine = await readMachineSnapshot(target, boundedMachineId);
+    await expect(commitRawSuccessor(target, exactStart.id, rawPncSubtype(
+      updatedMachine, "2026-09-17T16:30:00Z"
+    ))).resolves.toEqual(expect.any(String));
+    const allSnapshots = await queueQuery<{ version: number; label: string }>(
+      `SELECT pnc_machine_version AS version,pnc_machine_label_snapshot AS label
+         FROM bm.safe_drop_revisions
+        WHERE tenant_id=$1 AND operation_record_id=$2
+        ORDER BY operation_revision_id`,
+      [target.tenantId, exactStart.id]
+    );
+    expect(allSnapshots.rows).toEqual(expect.arrayContaining([
+      { version: bounded.version, label: bounded.label },
+      { version: updatedMachine.version, label: updatedMachine.label }
+    ]));
   });
 
   it("rejects an incomplete privileged current head at SET CONSTRAINTS and COMMIT", async () => {

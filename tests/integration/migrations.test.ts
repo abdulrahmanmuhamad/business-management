@@ -72,7 +72,7 @@ const bm010LiveAccessChecksum = "07626fdde5b4e6b229ae86651772786280f3abf23e78928
 const bm011SupportMigrations = ["031_bm011_support_grants.sql"];
 const bm011SupportChecksum = "9c982a7575b766d41f8fa655434cfd25fa7e3f7a2e0826757d7f4d125cad2c73";
 const mg04OperationsMigrations = ["032_mg04_operations_safe_drops.sql"];
-const mg04OperationsChecksum = "6b951143016502eef63d42e8a6c0e69f0a16bcc045891bab54a9a3fbbf5196b8";
+const mg04OperationsChecksum = "7dfb7207aaf627cd7c43989d3dd463405a7c829b3879d60cf348b573981a4731";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -175,6 +175,66 @@ async function checkApplied(url: string) {
     expect(currentScheduleIndex).toContain("UNIQUE INDEX");
     expect(currentScheduleIndex).toContain("(tenant_id, location_id)");
     expect(currentScheduleIndex).toMatch(/WHERE \(status = 'published'::text\)/u);
+    const safeDropTriggers = await pool.query<{
+      trigger_name: string;
+      table_bound: boolean;
+      constraint_bound: boolean;
+      function_bound: boolean;
+      trigger_type: number;
+      enabled: string;
+      deferrable: boolean;
+      initially_deferred: boolean;
+    }>(
+      `SELECT trigger.tgname AS trigger_name,
+              trigger.tgrelid=CASE trigger.tgname
+                WHEN 'operation_records_safe_drop_head_complete'
+                  THEN 'bm.operation_records'::regclass
+                WHEN 'safe_drop_revisions_identity_consistent'
+                  THEN 'bm.safe_drop_revisions'::regclass
+              END AS table_bound,
+              trigger.tgconstraint <> 0 AND constraint_record.oid=trigger.tgconstraint AND
+                constraint_record.conrelid=trigger.tgrelid AND
+                constraint_record.conname=trigger.tgname AS constraint_bound,
+              trigger.tgfoid=CASE trigger.tgname
+                WHEN 'operation_records_safe_drop_head_complete'
+                  THEN 'bm.enforce_safe_drop_current_head()'::regprocedure
+                WHEN 'safe_drop_revisions_identity_consistent'
+                  THEN 'bm.enforce_safe_drop_revision_consistency()'::regprocedure
+              END AS function_bound,
+              trigger.tgtype::integer AS trigger_type,
+              trigger.tgenabled AS enabled,
+              trigger.tgdeferrable AND constraint_record.condeferrable AS deferrable,
+              trigger.tginitdeferred AND constraint_record.condeferred AS initially_deferred
+         FROM pg_trigger AS trigger
+         JOIN pg_constraint AS constraint_record
+           ON constraint_record.oid=trigger.tgconstraint
+        WHERE trigger.tgname=ANY($1::text[])
+        ORDER BY trigger.tgname`,
+      [["operation_records_safe_drop_head_complete",
+        "safe_drop_revisions_identity_consistent"]]
+    );
+    expect(safeDropTriggers.rows).toEqual([
+      {
+        trigger_name: "operation_records_safe_drop_head_complete",
+        table_bound: true,
+        constraint_bound: true,
+        function_bound: true,
+        trigger_type: 21,
+        enabled: "O",
+        deferrable: true,
+        initially_deferred: true
+      },
+      {
+        trigger_name: "safe_drop_revisions_identity_consistent",
+        table_bound: true,
+        constraint_bound: true,
+        function_bound: true,
+        trigger_type: 5,
+        enabled: "O",
+        deferrable: true,
+        initially_deferred: true
+      }
+    ]);
   } finally { await pool.end(); }
 }
 async function queryAsTenant<T extends Record<string, unknown>>(

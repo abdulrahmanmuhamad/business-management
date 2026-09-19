@@ -4,8 +4,9 @@ Status: remediated locally on `codex/mg04-operations-foundation` with approved
 main `a3bbd4680fe9e4d8cbaeecfebb4d569bffd45c07` merged and rejected R1
 `379224a07f9124df4a8fcee8ad75dc5806126db9` and rejected R2
 `4444eb145700432431e1e6fd5bea1c54ccdbe771` plus rejected R3
-`b86eb4f6143131727dd731c1774778fe06f258e5` preserved in ancestry. Fresh
-independent exact-SHA R4 QA and merge approval remain required. This handoff does not authorize a push, pull
+`b86eb4f6143131727dd731c1774778fe06f258e5` and rejected R4
+`cea1acf788241a663ceeecdb0800cdeaaa7d537f` preserved in ancestry. Fresh
+independent exact-SHA R5 QA and merge approval remain required. This handoff does not authorize a push, pull
 request, merge, deployment, BM-012 application/API work, or a later MG-04 slice.
 
 This slice establishes only the Foundation prerequisite for BM-012 Safe Drops.
@@ -17,8 +18,9 @@ mapping, journal, ledger, P&L behavior, or physical-attendance claim.
 ## Forward migration and schema
 
 `032_mg04_operations_safe_drops.sql` is the only forward migration. Its canonical
-SHA-256 is `6b951143016502eef63d42e8a6c0e69f0a16bcc045891bab54a9a3fbbf5196b8`.
-It retires rejected R3 checksum
+SHA-256 is `7dfb7207aaf627cd7c43989d3dd463405a7c829b3879d60cf348b573981a4731`.
+It retires rejected R4 checksum
+`6b951143016502eef63d42e8a6c0e69f0a16bcc045891bab54a9a3fbbf5196b8`, rejected R3 checksum
 `56363b774867534283b231e95d58ca2c46eb63cf1497f24fb07bf0e3bfb9b2a0`, rejected R2 checksum
 `85a02db0feb5ff67887070276500aedcc24c8eca8aa8aa008d1b292dec08bf75`
 and rejected R1 checksum `05cd965886f3f0c21906c475485ef6c7cbd568c3b4f0c7d416763f527e1ad76c`.
@@ -87,14 +89,35 @@ the same incomplete state before commit. A draft generic revision may remain
 incomplete while it is not current; once a subtype exists it is internally
 consistent and immutable.
 
+The subtype constraint also enforces semantic consistency at commit. Its currency
+must equal both the referenced immutable business day's frozen currency and the
+stable record's authoritative economic-event currency. A later location currency
+change cannot relabel the historical day: a new revision for that day must still
+use the frozen day currency. Invalid currency is rejected as state, never repaired
+or hidden by projection code.
+
+For `PNC Safe`, the constraint resolves the referenced machine by the subtype's
+tenant and location, then compares every duplicated authoritative fact: version,
+label, external/provider reference, `active_from`, and nullable `active_until`.
+It validates the half-open machine interval against the generic operation
+revision's authoritative occurrence: `active_from <= occurred_at < active_until`,
+with null `active_until` unbounded. `Reg Safe` and `Liquid Cash` prohibit the
+machine ID and every machine snapshot field. These checks run only when the new
+immutable subtype revision is established, so a later machine rename, version
+change, provider-reference change, or deactivation cannot rewrite or retroactively
+invalidate a historical snapshot. A complete future revision is checked against
+the machine facts applicable when that new subtype is committed, without mutating
+the prior revision.
+
 Tenant, stable-record, revision, location, business-day, occurrence, version,
 state, and Safe Drop kind relationships are all covered by the deferred checks
 plus the existing composite foreign keys, current-head foreign key, primary key,
 and kind check. `safe_drop_revisions` has no redundant version/state columns, so
 there is no second copy to compare; the stable head's version/state must match its
-generic revision. Category, amount, currency, and PNC-machine completeness remain
-enforced by existing NOT NULL/CHECK/foreign-key constraints. Evidence remains
-optional and revision-linked.
+generic revision. Category, amount, non-PNC nullness, and PNC minimum completeness
+remain enforced by NOT NULL/CHECK/foreign-key constraints; the deferred subtype
+trigger adds the cross-table currency, machine snapshot, and effective-window
+checks. Evidence remains optional and revision-linked.
 
 Both new trigger functions are static, schema-qualified, security-invoker
 functions owned by NOLOGIN `bm_queue_executor` with
@@ -150,10 +173,12 @@ out-of-range values. Category and grand totals use exact PostgreSQL aggregation;
 any frozen-money overflow fails with `22003` rather than wrapping or coercing.
 
 The exact category labels are `PNC Safe`, `Reg Safe`, and `Liquid Cash`. Only PNC
-Safe requires a stable configured same-location machine active at the occurrence;
-the other categories require null machine identity. The stored machine snapshot
-survives later label/version changes. Liquid Cash remains movement/classification
-of existing cash, not new revenue or operating expense.
+Safe requires a stable configured same-tenant/same-location machine active at the
+generic revision occurrence, with its complete persisted snapshot exactly matching
+that machine. The other categories require null machine identity and null machine
+snapshot fields. The stored machine snapshot survives later configuration changes.
+Liquid Cash remains movement/classification of existing cash, not new revenue or
+operating expense.
 
 ## Provenance, work authority, and support
 
@@ -292,8 +317,8 @@ placeholder in this slice authorizes those implementations.
 
 ## Verification and rollback
 
-Focused R4 developer validation uses Node 24.21.0, pnpm 12.3.4, and PostgreSQL
-18.6. Operations tests pass: 19/19 focused unit and 31/31 MG-04 integration.
+Focused R5 developer validation uses Node 24.21.0, pnpm 12.3.4, and PostgreSQL
+18.6. Operations tests pass: 19/19 focused unit and 34/34 MG-04 integration.
 Migration coverage passes 42/42, including clean 001-032 application, unchanged
 replay, exact approved-base 001-031 byte identity, populated 031-to-032 upgrade,
 pinned corrected checksum, and explicit migration-033 absence. The two R2 negative
@@ -311,10 +336,37 @@ head change. Wrong-record, wrong-business-day, and wrong-occurrence subtypes fai
 with `23514`; the wrong-location subtype is rejected by the existing composite
 foreign key with `23503`. A complete v2 subtype/head succeeds, appears once in the
 fresh list, and contributes once to exact totals. R3 validation results are not
-reused as R4 evidence; full final-SHA repository gates are recorded in the exact-SHA
+reused as R5 evidence.
+
+Dedicated R4 negative controls now insert through `bm_queue_executor`. A EUR
+subtype beside a frozen USD business day/economic event fails at COMMIT with
+`23514` and message `safe drop subtype currency must match its frozen business day
+and economic event`; its generic revision, subtype, head advancement, audit,
+outbox, economic-event rollback witness, and idempotency receipt are absent after
+rollback. Every valid projected row and all category/grand totals remain USD. A
+later location change to CAD does not alter the historical USD day: a USD successor
+commits and a forged EUR successor fails.
+
+Wrong PNC version, label, external/provider reference, `active_from`, and
+`active_until` snapshots each fail with `23514`; a matching machine whose
+authoritative start is after the generic revision occurrence also fails. Raw
+cross-tenant and wrong-location machine references fail structurally. Exact
+`active_from`, the final microsecond before `active_until`, and a null upper bound
+commit; one microsecond before `active_from` and exact `active_until` fail. A valid
+historical snapshot remains fact-for-fact unchanged after the machine is renamed,
+versioned, re-referenced, and deactivated, while a later complete revision uses the
+new authoritative snapshot. Stray machine snapshot data on Reg Safe and Liquid
+Cash, and an ID-only incomplete PNC snapshot, fail structurally.
+
+Catalog controls bind each constraint trigger to its table OID, nonzero matching
+`tgconstraint`, intended `tgfoid`, exact `tgtype` bitmask, enabled state,
+deferrability, and initially-deferred state. They also re-prove NOLOGIN ownership,
+security-invoker mode, fixed `pg_catalog` search path, and absence of direct or
+effective EXECUTE for PUBLIC, `bm_app`, and `bm_worker`. Full final-SHA repository
+gates are recorded in the exact-SHA
 developer report after this handoff commit.
 
-Before merge, rollback is a narrow revert of the R4 remediation commits. Once migration 032
+Before merge, rollback is a narrow revert of the R5 remediation commits. Once migration 032
 is shared, rollback is operational: disable/revert consumers while retaining
 migration 032, business-day snapshots, operation/economic/revision/evidence history,
 audit, outbox, and idempotency records. Any schema reversal requires a separately

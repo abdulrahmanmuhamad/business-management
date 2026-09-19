@@ -1,7 +1,10 @@
 # BM-012 Operations / Safe Drops handoff
 
-Status: developer-validated candidate on `codex/bm012-safe-drops` from approved
-base `4f3ef8aa581c350755782929d55e2cdf2fa85288`. Fresh independent exact-SHA QA
+Status: developer-revalidated candidate on `codex/bm012-safe-drops`. Original
+frozen application candidate `d867930455cef73051a990c12ef44c4a81a5cdf5`
+and approved repaired main `33ef3e80d9440f99eca1d3e862f742a7136b7382`
+are preserved as parents of merge commit
+`a1f39022f809c417df9e95a5d9d7e76e14302d51`. Fresh independent exact-SHA QA
 and merge approval remain required. This handoff does not authorize a push, pull
 request, merge, deployment, BM-014, BM-024A, or another MG-04 consumer slice.
 
@@ -21,7 +24,11 @@ The web layer calls the approved `createSafeDrop`, `getSafeDrop`, and
 `listSafeDrops` Foundation exports through `apps/web/lib/operations.ts`. It has
 no Safe Drop SQL and does not reproduce schedule, live-access, temporary
 coverage, role/delegation, support, business-calendar, money, evidence, or PNC
-machine policy. Migration 032 remains immutable and no migration 033 exists.
+machine policy. Migration 032 remains immutable. BM-012 now depends on approved
+Foundation migration `033_mg04_business_day_concurrency.sql`, SHA-256
+`26a36da3b4d79999481460872759cfa3a34904475c4b43da3231189003e1ae10`.
+No migration 034 exists, and no BM-012 application code changed after the main
+merge.
 
 ## Request and response boundary
 
@@ -82,15 +89,25 @@ machine shape, 201 create/replay, 409 changed payload, 422 exact-storage
 overflow, list query bounds, private caching, signed cursor continuation and
 tampering, exact public shapes, GET, and non-disclosing 404 behavior.
 
-Focused evidence before the final aggregate gate:
+Repaired-Foundation validation evidence:
 
 | Scope | Result |
 |---|---|
 | Operations/cursor unit | PASS: 2 files / 40 tests |
 | Safe Drop PostgreSQL application integration | PASS: 1 file / 12 tests on PostgreSQL 18.6 |
 | Safe Drop browser/API journey | PASS: 1 test |
-| MG-04 Foundation regression | PASS: 1 file / 34 tests |
+| Original BM-012 two-create race | PASS: Reg and Liquid both succeeded; one business day and two distinct operation records |
+| Repeated BM-012 race before broad gates | PASS: 25/25 fresh randomized fixtures; no 23505, false BM409, or false BM422 |
+| MG-04 Foundation regression | PASS: 1 file / 37 tests before and after aggregate validation |
 | BM-011 through BM-007, MG-03/MG-02, access/auth/evidence/scheduling sweep | PASS: 16 files / 320 tests |
+| Clean install and replay | PASS: PostgreSQL 18.6 migrations 001-033 applied, then replayed unchanged |
+| Populated upgrade | PASS: exact 032 state upgraded through only 033 without data or function-security drift |
+| Full unit | PASS: 21 files / 300 tests |
+| Full integration | PASS: 19 files / 414 tests |
+| Full E2E | PASS: 16 tests |
+| Contracts | PASS: OpenAPI 3.1, JSON Schema 2020-12, 17 events, 83 examples |
+| Aggregate `pnpm check` | PASS |
+| Post-aggregate BM-012 race | PASS: 10/10 fresh randomized fixtures |
 
 The exact final-SHA individual and aggregate gate evidence is reported in the
 terminal handoff. The first broad unit invocation found a test-fixture attempt
@@ -102,16 +119,35 @@ route-equivalent async boundary corrected the harness, and the suite passed.
 The first lint invocation found one unused test type import; removing it made
 lint pass. These were test-only corrections, not weakened production behavior.
 
+The former completion blocker was reproduced by the original candidate as an
+intermittent `business_days_pkey` conflict during two distinct valid creates for
+one previously unmaterialized day. Approved Foundation commit
+`35db2d44883b1d8bc559cff8dd5ec5dc8a19d726` and migration 033 converge every
+equivalent uniqueness race before re-reading and validating the authoritative
+day. Revalidation observed one shared business-day row, two operation records,
+and no false 23505/BM409/BM422 across the original probe, 25 pre-gate repetitions,
+the complete suites, and 10 post-check repetitions. The blocker is resolved.
+
+Initial revalidation environment failures are retained: Windows denied the
+native PostgreSQL background start under the restricted token, while the same
+documented worktree-scoped start succeeded under the approved host token. The
+first frozen install attempt hit the recurring restricted-token
+`ERR_PNPM_PACKAGE_MANAGER_REMOVE_MODULES_DIR`; the unchanged out-of-sandbox
+rerun passed with an up-to-date lockfile. Neither failure changed source or test
+expectations.
+
 ## Configuration, deployment, and rollback
 
-There are no new dependencies, environment variables, schema changes,
-migrations, event versions, contract changes, background jobs, or production
-service requirements. Tests used the repository-documented portable PostgreSQL
-18.6 runtime in ignored `.local` state on an isolated loopback port; this is not
-a deployable artifact.
+BM-012 adds no dependencies, environment variables, event versions, contract
+changes, background jobs, or production service requirements. The only new
+database prerequisite is the already-approved Foundation migration 033; BM-012
+does not own or modify it. Tests used the repository-documented portable
+PostgreSQL 18.6 runtime in ignored `.local` state on an isolated loopback port;
+this is not a deployable artifact.
 
-Deployment requires the already-approved MG-04 migration 032 and normal web
-application release only. Rollback is application-code revert/disable of these
-three routes. Do not delete Safe Drop records, rewrite migration 032, or remove
-retained audit/outbox history. Any later database semantic gap requires a
-separately reviewed Foundation follow-up.
+Deployment requires approved MG-04 migrations 032 and 033 before the normal web
+application release. Rollback is application-code revert/disable of these three
+routes; migration 033 should be retained because restoring the 032 function
+bodies would reintroduce the concurrency race. Do not delete Safe Drop records,
+rewrite migrations 032/033, or remove retained audit/outbox history. Any later
+database semantic gap requires a separately reviewed Foundation follow-up.

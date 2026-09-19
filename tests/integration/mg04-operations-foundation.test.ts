@@ -371,6 +371,115 @@ async function insertSuccessorRevision(
   return revisionId;
 }
 
+async function insertMatchingSafeDropSubtype(
+  target: Fixture,
+  recordId: string,
+  revisionId: string
+): Promise<void> {
+  await queueQuery(
+    `INSERT INTO bm.safe_drop_revisions
+       (tenant_id,operation_revision_id,operation_record_id,location_id,business_day_id,
+        category,amount_minor_units,currency,occurred_at,pnc_machine_id,pnc_machine_version,
+        pnc_machine_label_snapshot,pnc_machine_external_reference_snapshot,
+        pnc_machine_active_from_snapshot,pnc_machine_active_until_snapshot)
+     SELECT safe_drop.tenant_id,$3,safe_drop.operation_record_id,safe_drop.location_id,
+            revision.business_day_id,safe_drop.category,safe_drop.amount_minor_units,
+            safe_drop.currency,revision.occurred_at,safe_drop.pnc_machine_id,
+            safe_drop.pnc_machine_version,safe_drop.pnc_machine_label_snapshot,
+            safe_drop.pnc_machine_external_reference_snapshot,
+            safe_drop.pnc_machine_active_from_snapshot,
+            safe_drop.pnc_machine_active_until_snapshot
+       FROM bm.safe_drop_revisions AS safe_drop
+       JOIN bm.operation_record_revisions AS revision
+         ON revision.tenant_id=safe_drop.tenant_id
+        AND revision.id=$3
+      WHERE safe_drop.tenant_id=$1
+        AND safe_drop.operation_record_id=$2
+        AND safe_drop.operation_revision_id=(
+          SELECT current_revision_id FROM bm.operation_records
+           WHERE tenant_id=$1 AND id=$2
+        )`,
+    [target.tenantId, recordId, revisionId]
+  );
+}
+
+async function advanceWithSubtypeOverrides(
+  target: Fixture,
+  recordId: string,
+  overrides: {
+    readonly operationRecordId?: string;
+    readonly locationId?: string;
+    readonly businessDayId?: string;
+    readonly occurredAt?: string;
+  } = {}
+): Promise<string> {
+  const revisionId = randomUUID();
+  const client = await inspector.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_queue_executor");
+    await client.query(
+      `INSERT INTO bm.operation_record_revisions
+         (tenant_id,id,location_id,operation_record_id,version,predecessor_revision_id,
+          actor_user_id,actor_kind,support_grant_id,saved_at,state,change,business_day_id,
+          occurred_at,source_utc_offset_minutes,employee_location_assignment_id,
+          permission_grant_id,permission_grant_version,work_authority_kind,
+          work_authority_id,work_authority_version,asserted_shift_assignment_id,command_id,notes)
+       SELECT revision.tenant_id,$3,revision.location_id,revision.operation_record_id,
+              revision.version+1,revision.id,revision.actor_user_id,revision.actor_kind,
+              revision.support_grant_id,statement_timestamp(),'active','corrected',
+              revision.business_day_id,revision.occurred_at,revision.source_utc_offset_minutes,
+              revision.employee_location_assignment_id,revision.permission_grant_id,
+              revision.permission_grant_version,revision.work_authority_kind,
+              revision.work_authority_id,revision.work_authority_version,
+              revision.asserted_shift_assignment_id,gen_random_uuid(),revision.notes
+         FROM bm.operation_records AS record
+         JOIN bm.operation_record_revisions AS revision
+           ON revision.tenant_id=record.tenant_id
+          AND revision.id=record.current_revision_id
+        WHERE record.tenant_id=$1 AND record.id=$2`,
+      [target.tenantId, recordId, revisionId]
+    );
+    const generic = (await client.query<{
+      location_id: string;
+      business_day_id: string;
+      occurred_at: string;
+    }>(
+      `SELECT location_id,business_day_id,occurred_at
+         FROM bm.operation_record_revisions
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, revisionId]
+    )).rows[0];
+    if (generic === undefined) throw new Error("Successor revision fixture missing.");
+    await client.query(
+      `INSERT INTO bm.safe_drop_revisions
+         (tenant_id,operation_revision_id,operation_record_id,location_id,business_day_id,
+          category,amount_minor_units,currency,occurred_at,pnc_machine_id,pnc_machine_version,
+          pnc_machine_label_snapshot,pnc_machine_external_reference_snapshot,
+          pnc_machine_active_from_snapshot,pnc_machine_active_until_snapshot)
+       VALUES ($1,$2,$3,$4,$5,'Reg Safe',200,'USD',$6,NULL,NULL,NULL,NULL,NULL,NULL)`,
+      [target.tenantId, revisionId, overrides.operationRecordId ?? recordId,
+        overrides.locationId ?? generic.location_id,
+        overrides.businessDayId ?? generic.business_day_id,
+        overrides.occurredAt ?? generic.occurred_at]
+    );
+    await client.query(
+      `UPDATE bm.operation_records
+          SET current_revision_id=$3,current_version=current_version+1,
+              current_state='active',updated_at=statement_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, recordId, revisionId]
+    );
+    await client.query("COMMIT");
+    return revisionId;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function insertRevisionWithBusinessDay(
   target: Fixture,
   recordId: string,
@@ -1911,6 +2020,238 @@ describe("MG-04 Operations Foundation authority", () => {
 });
 
 describe("MG-04 Operations Foundation storage security and plans", () => {
+  it("installs deferred Safe Drop head and subtype integrity constraints", async () => {
+    const triggers = await inspector.query<{
+      trigger_name: string;
+      table_name: string;
+      deferrable: boolean;
+      initially_deferred: boolean;
+    }>(
+      `SELECT trigger.tgname AS trigger_name,class.relname AS table_name,
+              trigger.tgdeferrable AS deferrable,
+              trigger.tginitdeferred AS initially_deferred
+         FROM pg_trigger AS trigger
+         JOIN pg_class AS class ON class.oid=trigger.tgrelid
+        WHERE class.relnamespace='bm'::regnamespace
+          AND trigger.tgname=ANY($1::text[])
+        ORDER BY trigger.tgname`,
+      [["operation_records_safe_drop_head_complete",
+        "safe_drop_revisions_identity_consistent"]]
+    );
+    expect(triggers.rows).toEqual([
+      {
+        trigger_name: "operation_records_safe_drop_head_complete",
+        table_name: "operation_records",
+        deferrable: true,
+        initially_deferred: true
+      },
+      {
+        trigger_name: "safe_drop_revisions_identity_consistent",
+        table_name: "safe_drop_revisions",
+        deferrable: true,
+        initially_deferred: true
+      }
+    ]);
+
+    const functions = await inspector.query<{
+      function_name: string;
+      owner: string;
+      owner_can_login: boolean;
+      security_definer: boolean;
+      search_path: string;
+      runtime_executable: boolean;
+    }>(
+      `SELECT procedure.proname AS function_name,
+              pg_get_userbyid(procedure.proowner) AS owner,
+              role.rolcanlogin AS owner_can_login,
+              procedure.prosecdef AS security_definer,
+              array_to_string(procedure.proconfig,',') AS search_path,
+              has_function_privilege('bm_app',procedure.oid,'EXECUTE') OR
+              has_function_privilege('bm_worker',procedure.oid,'EXECUTE') OR
+              has_function_privilege('public',procedure.oid,'EXECUTE') AS runtime_executable
+         FROM pg_proc AS procedure
+         JOIN pg_roles AS role ON role.oid=procedure.proowner
+        WHERE procedure.pronamespace='bm'::regnamespace
+          AND procedure.proname=ANY($1::text[])
+        ORDER BY procedure.proname`,
+      [["enforce_safe_drop_current_head", "enforce_safe_drop_revision_consistency"]]
+    );
+    expect(functions.rows).toEqual([
+      {
+        function_name: "enforce_safe_drop_current_head",
+        owner: "bm_queue_executor",
+        owner_can_login: false,
+        security_definer: false,
+        search_path: "search_path=pg_catalog",
+        runtime_executable: false
+      },
+      {
+        function_name: "enforce_safe_drop_revision_consistency",
+        owner: "bm_queue_executor",
+        owner_can_login: false,
+        security_definer: false,
+        search_path: "search_path=pg_catalog",
+        runtime_executable: false
+      }
+    ]);
+  });
+
+  it("rejects an incomplete privileged current head at SET CONSTRAINTS and COMMIT", async () => {
+    const target = await fixture("head-completeness-negative-control");
+
+    const attack = async (forceImmediate: boolean): Promise<void> => {
+      const record = await createSafeDrop(pool, createInput(target, {
+        category: "Reg Safe", pncMachineId: null
+      }));
+      const original = await queueQuery<{ current_revision_id: string }>(
+        `SELECT current_revision_id FROM bm.operation_records
+          WHERE tenant_id=$1 AND id=$2`,
+        [target.tenantId, record.id]
+      );
+      const originalRevisionId = original.rows[0]?.current_revision_id;
+      if (originalRevisionId === undefined) throw new Error("Original head fixture missing.");
+      const invalidRevisionId = randomUUID();
+      const client = await inspector.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL ROLE bm_queue_executor");
+        await client.query(
+          `INSERT INTO bm.operation_record_revisions
+             (tenant_id,id,location_id,operation_record_id,version,predecessor_revision_id,
+              actor_user_id,actor_kind,support_grant_id,saved_at,state,change,business_day_id,
+              occurred_at,source_utc_offset_minutes,employee_location_assignment_id,
+              permission_grant_id,permission_grant_version,work_authority_kind,
+              work_authority_id,work_authority_version,asserted_shift_assignment_id,command_id,notes)
+           SELECT revision.tenant_id,$3,revision.location_id,revision.operation_record_id,
+                  revision.version+1,revision.id,revision.actor_user_id,revision.actor_kind,
+                  revision.support_grant_id,statement_timestamp(),'active','corrected',
+                  revision.business_day_id,revision.occurred_at,
+                  revision.source_utc_offset_minutes,revision.employee_location_assignment_id,
+                  revision.permission_grant_id,revision.permission_grant_version,
+                  revision.work_authority_kind,revision.work_authority_id,
+                  revision.work_authority_version,revision.asserted_shift_assignment_id,
+                  gen_random_uuid(),revision.notes
+             FROM bm.operation_record_revisions AS revision
+            WHERE revision.tenant_id=$1
+              AND revision.operation_record_id=$2
+              AND revision.id=$4`,
+          [target.tenantId, record.id, invalidRevisionId, originalRevisionId]
+        );
+        await client.query(
+          `UPDATE bm.operation_records
+              SET current_revision_id=$3,current_version=2,current_state='active',
+                  updated_at=statement_timestamp()
+            WHERE tenant_id=$1 AND id=$2`,
+          [target.tenantId, record.id, invalidRevisionId]
+        );
+        if (forceImmediate) {
+          await expect(client.query(
+            "SET CONSTRAINTS bm.operation_records_safe_drop_head_complete IMMEDIATE"
+          )).rejects.toMatchObject({ code: "23514" });
+        } else {
+          await expect(client.query("COMMIT")).rejects.toMatchObject({ code: "23514" });
+        }
+      } finally {
+        await client.query("ROLLBACK").catch(() => undefined);
+        client.release();
+      }
+      const retained = await queueQuery<{ current_revision_id: string; version_two_rows: number }>(
+        `SELECT record.current_revision_id,
+                (SELECT count(*)::int FROM bm.operation_record_revisions AS revision
+                  WHERE revision.tenant_id=record.tenant_id
+                    AND revision.operation_record_id=record.id
+                    AND revision.version=2) AS version_two_rows
+           FROM bm.operation_records AS record
+          WHERE record.tenant_id=$1 AND record.id=$2`,
+        [target.tenantId, record.id]
+      );
+      expect(retained.rows[0]).toEqual({
+        current_revision_id: originalRevisionId,
+        version_two_rows: 0
+      });
+    };
+
+    await attack(true);
+    await attack(false);
+  });
+
+  it("rejects inconsistent subtype identity and accepts a complete future head", async () => {
+    const target = await fixture("subtype-consistency");
+    const records: Awaited<ReturnType<typeof createSafeDrop>>[] = [];
+    for (let index = 0; index < 6; index += 1) {
+      records.push(await createSafeDrop(pool, createInput(target, {
+        category: "Reg Safe", pncMachineId: null
+      })));
+    }
+    const [recordA, recordB, recordC, recordD, recordE, recordF] = records;
+    if (recordA === undefined || recordB === undefined || recordC === undefined ||
+        recordD === undefined || recordE === undefined || recordF === undefined) {
+      throw new Error("Subtype consistency fixtures missing.");
+    }
+    const nextDay = await queueQuery<{ id: string }>(
+      `SELECT id FROM bm.operations_business_day_for_date($1,$2,'2026-09-18'::date,true)`,
+      [target.tenantId, target.locationId]
+    );
+    const nextDayId = nextDay.rows[0]?.id;
+    if (nextDayId === undefined) throw new Error("Next business day fixture missing.");
+
+    await assertRejectedCode(advanceWithSubtypeOverrides(target, recordA.id, {
+      operationRecordId: recordB.id
+    }), "23514");
+    await assertRejectedCode(advanceWithSubtypeOverrides(target, recordC.id, {
+      locationId: target.otherLocationId
+    }), "23503");
+    await assertRejectedCode(advanceWithSubtypeOverrides(target, recordD.id, {
+      businessDayId: nextDayId
+    }), "23514");
+    await assertRejectedCode(advanceWithSubtypeOverrides(target, recordE.id, {
+      occurredAt: "2026-09-17T12:01:00-04:00"
+    }), "23514");
+
+    const rolledBack = await queueQuery<{
+      advanced_records: number;
+      successor_revisions: number;
+    }>(
+      `SELECT count(*) FILTER (WHERE record.current_version <> 1)::int AS advanced_records,
+              (SELECT count(*)::int FROM bm.operation_record_revisions AS revision
+                WHERE revision.tenant_id=$1 AND revision.version=2) AS successor_revisions
+         FROM bm.operation_records AS record
+        WHERE record.tenant_id=$1`,
+      [target.tenantId]
+    );
+    expect(rolledBack.rows[0]).toEqual({ advanced_records: 0, successor_revisions: 0 });
+
+    const validRevisionId = await advanceWithSubtypeOverrides(target, recordF.id);
+    const current = await queueQuery<{
+      current_revision_id: string;
+      current_version: number;
+      subtype_count: number;
+    }>(
+      `SELECT record.current_revision_id,record.current_version,
+              count(safe_drop.operation_revision_id)::int AS subtype_count
+         FROM bm.operation_records AS record
+         JOIN bm.safe_drop_revisions AS safe_drop
+           ON safe_drop.tenant_id=record.tenant_id
+          AND safe_drop.operation_revision_id=record.current_revision_id
+        WHERE record.tenant_id=$1 AND record.id=$2
+        GROUP BY record.current_revision_id,record.current_version`,
+      [target.tenantId, recordF.id]
+    );
+    expect(current.rows[0]).toEqual({
+      current_revision_id: validRevisionId,
+      current_version: 2,
+      subtype_count: 1
+    });
+    const projection = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17"
+    });
+    expect(projection.items).toHaveLength(6);
+    expect(projection.items.filter((item) => item.id === recordF.id)).toHaveLength(1);
+    expect(projection.totals.total.minorUnits).toBe("700");
+  });
+
   it("forces RLS, denies bm_app table access, and exposes only reviewed entry points", async () => {
     const tables = await inspector.query<{
       relname: string;
@@ -1991,6 +2332,10 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       [target.tenantId, record.id]
     ), "55000");
     await assertRejectedCode(queueQuery(
+      "UPDATE bm.operation_records SET kind='payout' WHERE tenant_id=$1 AND id=$2",
+      [target.tenantId, record.id]
+    ), "55000");
+    await assertRejectedCode(queueQuery(
       "UPDATE bm.operation_record_revisions SET notes='overwrite' WHERE tenant_id=$1 AND operation_record_id=$2",
       [target.tenantId, record.id]
     ), "42501");
@@ -1998,6 +2343,21 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       "DELETE FROM bm.operation_records WHERE tenant_id=$1 AND id=$2",
       [target.tenantId, record.id]
     ), "42501");
+    await assertRejectedCode(queueQuery(
+      `UPDATE bm.safe_drop_revisions SET amount_minor_units=1
+        WHERE tenant_id=$1 AND operation_record_id=$2`,
+      [target.tenantId, record.id]
+    ), "42501");
+    await assertRejectedCode(queueQuery(
+      "DELETE FROM bm.safe_drop_revisions WHERE tenant_id=$1 AND operation_record_id=$2",
+      [target.tenantId, record.id]
+    ), "42501");
+    await assertRejectedCode(queueQuery(
+      `INSERT INTO bm.safe_drop_revisions
+       SELECT * FROM bm.safe_drop_revisions
+        WHERE tenant_id=$1 AND operation_record_id=$2`,
+      [target.tenantId, record.id]
+    ), "23505");
   });
 
   it("structurally enforces direct head lineage, record identity, version, and state", async () => {
@@ -2035,6 +2395,7 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
     }
     const revision2 = await insertSuccessorRevision(target, first.id, 2, revision1);
     const revision3 = await insertSuccessorRevision(target, first.id, 3, revision2);
+    await insertMatchingSafeDropSubtype(target, first.id, revision2);
 
     await assertRejectedCode(queueQuery(
       `UPDATE bm.operation_records
@@ -2085,6 +2446,7 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
         WHERE tenant_id=$1 AND id=$2`,
       [target.tenantId, first.id, revision3]
     ), "40001");
+    await insertMatchingSafeDropSubtype(target, first.id, revision3);
     await queueQuery(
       `UPDATE bm.operation_records
           SET current_revision_id=$3,current_version=3,current_state='active'

@@ -72,7 +72,7 @@ const bm010LiveAccessChecksum = "07626fdde5b4e6b229ae86651772786280f3abf23e78928
 const bm011SupportMigrations = ["031_bm011_support_grants.sql"];
 const bm011SupportChecksum = "9c982a7575b766d41f8fa655434cfd25fa7e3f7a2e0826757d7f4d125cad2c73";
 const mg04OperationsMigrations = ["032_mg04_operations_safe_drops.sql"];
-const mg04OperationsChecksum = "56363b774867534283b231e95d58ca2c46eb63cf1497f24fb07bf0e3bfb9b2a0";
+const mg04OperationsChecksum = "6b951143016502eef63d42e8a6c0e69f0a16bcc045891bab54a9a3fbbf5196b8";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

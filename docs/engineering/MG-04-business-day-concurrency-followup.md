@@ -1,9 +1,9 @@
 # MG-04 business-day concurrency follow-up
 
-Date: 2026-09-19  
-Ticket: MG-04 — Business-Day Concurrent Materialization Hardening  
-Ownership: Foundation  
-Approved base: `4f3ef8aa581c350755782929d55e2cdf2fa85288`  
+Date: 2026-09-19
+Ticket: MG-04 — Business-Day Concurrent Materialization Hardening
+Ownership: Foundation
+Approved base: `4f3ef8aa581c350755782929d55e2cdf2fa85288`
 Requirements preserved: P1-07, P1-21, D-20
 
 ## Boundary and root cause
@@ -122,6 +122,8 @@ Initial investigations retained in the developer record:
 - The first successful build emitted non-fatal auth-schema diagnostics because only
   the test database had been migrated. The isolated development database was then
   migrated through 033 before the final aggregate gate.
+- The post-commit whitespace gate found four Markdown hard-break spaces in this
+  handoff; they were removed before final status verification.
 
 ## Dependency and rollback
 

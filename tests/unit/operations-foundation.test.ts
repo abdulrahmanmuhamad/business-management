@@ -149,4 +149,32 @@ describe("MG-04 Safe Drop Foundation input boundary", () => {
     expect(listBody?.match(/bm\.operation_visible_heads_at\(/gu)).toHaveLength(3);
     expect(listBody).toContain("SELECT * FROM global_heads WHERE business_day_id = day_row.id");
   });
+
+  it("limits migration 033 to validated uniqueness convergence for both business-day helpers", () => {
+    const migration = readFileSync(
+      "packages/database/migrations/033_mg04_business_day_concurrency.sql",
+      "utf8"
+    );
+    expect(migration.match(/CREATE OR REPLACE FUNCTION bm\.operations_business_day_for_/gu))
+      .toHaveLength(2);
+    expect(migration.match(/ON CONFLICT DO NOTHING;/gu)).toHaveLength(2);
+    expect(migration).not.toContain("ON CONFLICT ON CONSTRAINT");
+    expect(migration).not.toMatch(/WHEN\s+OTHERS/iu);
+    const forDate = migration.split(
+      "CREATE OR REPLACE FUNCTION bm.operations_business_day_for_date("
+    )[1]?.split("CREATE OR REPLACE FUNCTION bm.operations_business_day_for_instant(")[0];
+    const forInstant = migration.split(
+      "CREATE OR REPLACE FUNCTION bm.operations_business_day_for_instant("
+    )[1]?.split("ALTER FUNCTION bm.operations_business_day_for_date(")[0];
+    expect(forDate?.match(/SELECT day\.\* INTO existing_day/gu)).toHaveLength(1);
+    expect(forInstant?.match(/SELECT day\.\* INTO existing_day/gu)).toHaveLength(2);
+    expect(migration.match(/existing_day\.id IS DISTINCT FROM resolved_id/gu)).toHaveLength(2);
+    expect(migration).toContain("existing_day.id IS NOT DISTINCT FROM resolved_id");
+    expect(migration).toContain("existing_day.starts_at <= requested_occurred_at");
+    expect(migration).toContain("requested_occurred_at < existing_day.ends_at");
+    expect(migration.match(/SECURITY DEFINER/gu)).toHaveLength(2);
+    expect(migration.match(/SET search_path = pg_catalog/gu)).toHaveLength(2);
+    expect(migration.match(/OWNER TO bm_queue_executor/gu)).toHaveLength(2);
+    expect(migration.match(/FROM PUBLIC, bm_app, bm_worker/gu)).toHaveLength(2);
+  });
 });

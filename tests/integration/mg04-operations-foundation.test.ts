@@ -612,6 +612,30 @@ async function queueQuery<T extends Record<string, unknown>>(
   }
 }
 
+async function concurrentQueueQueries<T extends Record<string, unknown>>(
+  statement: string,
+  parameterSets: readonly (readonly unknown[])[]
+): Promise<readonly QueryResult<T>[]> {
+  const clients = await Promise.all(parameterSets.map(() => inspector.connect()));
+  try {
+    await Promise.all(clients.map(async (client) => {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE bm_queue_executor");
+    }));
+    const results = await Promise.all(clients.map(async (client, index) => {
+      const result = await client.query<T>(statement, [...(parameterSets[index] ?? [])]);
+      await client.query("COMMIT");
+      return result;
+    }));
+    return results;
+  } catch (error) {
+    await Promise.all(clients.map((client) => client.query("ROLLBACK").catch(() => undefined)));
+    throw error;
+  } finally {
+    for (const client of clients) client.release();
+  }
+}
+
 interface MachineSnapshot {
   readonly id: string;
   readonly version: number;
@@ -1227,6 +1251,28 @@ describe("MG-04 Operations Foundation business-day model", () => {
       [target.tenantId, target.locationId]
     ));
 
+    const retainedByDate = await queueQuery<{
+      id: string;
+      timezone_snapshot: string;
+      business_day_cutoff_snapshot: string;
+      currency_snapshot: string;
+      currency_precision_snapshot: number;
+      location_configuration_version: number;
+    }>(
+      `SELECT id,timezone_snapshot,business_day_cutoff_snapshot::text,
+              currency_snapshot,currency_precision_snapshot,location_configuration_version
+         FROM bm.operations_business_day_for_date($1,$2,'2026-09-17',true)`,
+      [target.tenantId, target.locationId]
+    );
+    expect(retainedByDate.rows[0]).toEqual({
+      id: original.rows[0]?.id,
+      timezone_snapshot: "America/New_York",
+      business_day_cutoff_snapshot: "04:00:00",
+      currency_snapshot: "USD",
+      currency_precision_snapshot: 2,
+      location_configuration_version: 1
+    });
+
     const retained = await queueQuery<{
       id: string;
       timezone_snapshot: string;
@@ -1322,6 +1368,229 @@ describe("MG-04 Operations Foundation business-day model", () => {
         WHERE tenant_id=$1 AND location_id=$2 AND business_date='2026-09-17'`,
       [target.tenantId, target.locationId]
     )).rows[0]?.count).toBe(1);
+  });
+
+  it("regresses the BM-012 discovered business-day race with distinct Safe Drop commands", async () => {
+    const target = await fixture("bm012-business-day-race", "UTC", "04:00:00");
+    const firstKey = `bm012-reg-${randomUUID()}`;
+    const secondKey = `bm012-liquid-${randomUUID()}`;
+    const [first, second] = await Promise.all([
+      createSafeDrop(pool, createInput(target, {
+        occurredAt: "2027-01-12T12:00:00Z",
+        category: "Reg Safe",
+        amount: { currency: "USD", minorUnits: "125" },
+        pncMachineId: null,
+        idempotencyKey: firstKey
+      })),
+      createSafeDrop(pool, createInput(target, {
+        occurredAt: "2027-01-12T13:00:00Z",
+        category: "Liquid Cash",
+        amount: { currency: "USD", minorUnits: "275" },
+        pncMachineId: null,
+        idempotencyKey: secondKey
+      }))
+    ]);
+    expect(first.id).not.toBe(second.id);
+    expect([first.category, second.category].sort()).toEqual(["Liquid Cash", "Reg Safe"]);
+    const witnesses = await queueQuery<{
+      business_day_count: number;
+      record_count: number;
+      shared_day_count: number;
+      audit_count: number;
+      outbox_count: number;
+    }>(
+      `SELECT
+         (SELECT count(*)::int FROM bm.business_days
+           WHERE tenant_id=$1 AND location_id=$2 AND business_date='2027-01-12') AS business_day_count,
+         (SELECT count(*)::int FROM bm.operation_records
+           WHERE tenant_id=$1 AND id=ANY($3::uuid[])) AS record_count,
+         (SELECT count(DISTINCT revision.business_day_id)::int
+            FROM bm.operation_record_revisions AS revision
+           WHERE revision.tenant_id=$1 AND revision.operation_record_id=ANY($3::uuid[])) AS shared_day_count,
+         (SELECT count(*)::int FROM bm.audit_events
+           WHERE tenant_id=$1 AND record_id=ANY($3::uuid[]) AND record_type='safe_drop') AS audit_count,
+         (SELECT count(*)::int FROM bm.outbox_events
+           WHERE tenant_id=$1 AND aggregate_id=ANY($3::uuid[])
+             AND event_type='operation.changed.v1') AS outbox_count`,
+      [target.tenantId, target.locationId, [first.id, second.id]]
+    );
+    expect(witnesses.rows[0]).toEqual({
+      business_day_count: 1,
+      record_count: 2,
+      shared_day_count: 1,
+      audit_count: 2,
+      outbox_count: 2
+    });
+  });
+
+  it("stress-converges both business-day helpers across separate PostgreSQL clients", async () => {
+    const dateTarget = await fixture("business-day-for-date-stress", "UTC", "04:00:00");
+    const instantTarget = await fixture("business-day-for-instant-stress", "UTC", "04:00:00");
+    const dateStatement =
+      `SELECT id,business_date::text,starts_at::text,ends_at::text,timezone_snapshot,
+              business_day_cutoff_snapshot::text,currency_snapshot,
+              currency_precision_snapshot,location_configuration_version,snapshot_version
+         FROM bm.operations_business_day_for_date($1,$2,$3::date,true)`;
+    const instantStatement =
+      `SELECT id,business_date::text,starts_at::text,ends_at::text,timezone_snapshot,
+              business_day_cutoff_snapshot::text,currency_snapshot,
+              currency_precision_snapshot,location_configuration_version,snapshot_version
+         FROM bm.operations_business_day_for_instant($1,$2,$3::timestamptz,true)`;
+    type DaySnapshot = {
+      id: string;
+      business_date: string;
+      starts_at: string;
+      ends_at: string;
+      timezone_snapshot: string;
+      business_day_cutoff_snapshot: string;
+      currency_snapshot: string;
+      currency_precision_snapshot: number;
+      location_configuration_version: number;
+      snapshot_version: number;
+    };
+
+    for (let round = 1; round <= 25; round += 1) {
+      const date = `2031-04-${String(round).padStart(2, "0")}`;
+      const results = await concurrentQueueQueries<DaySnapshot>(dateStatement, [
+        [dateTarget.tenantId, dateTarget.locationId, date],
+        [dateTarget.tenantId, dateTarget.locationId, date]
+      ]);
+      expect(results[0]?.rows).toHaveLength(1);
+      expect(results[1]?.rows).toEqual(results[0]?.rows);
+    }
+    expect((await queueQuery<{ count: number }>(
+      `SELECT count(*)::int FROM bm.business_days
+        WHERE tenant_id=$1 AND location_id=$2
+          AND business_date BETWEEN '2031-04-01' AND '2031-04-25'`,
+      [dateTarget.tenantId, dateTarget.locationId]
+    )).rows[0]?.count).toBe(25);
+
+    for (let round = 1; round <= 25; round += 1) {
+      const day = String(round).padStart(2, "0");
+      const occurredAt = `2032-03-${day}T12:00:00Z`;
+      const results = await concurrentQueueQueries<DaySnapshot>(instantStatement, [
+        [instantTarget.tenantId, instantTarget.locationId, occurredAt],
+        [instantTarget.tenantId, instantTarget.locationId, occurredAt]
+      ]);
+      expect(results[0]?.rows).toHaveLength(1);
+      expect(results[1]?.rows).toEqual(results[0]?.rows);
+    }
+    expect((await queueQuery<{ count: number }>(
+      `SELECT count(*)::int FROM bm.business_days
+        WHERE tenant_id=$1 AND location_id=$2
+          AND business_date BETWEEN '2032-03-01' AND '2032-03-25'`,
+      [instantTarget.tenantId, instantTarget.locationId]
+    )).rows[0]?.count).toBe(25);
+
+    const fanOutOccurredAt = "2032-05-10T12:00:00Z";
+    const fanOut = await concurrentQueueQueries<DaySnapshot>(instantStatement,
+      Array.from({ length: 8 }, () => [
+        instantTarget.tenantId, instantTarget.locationId, fanOutOccurredAt
+      ]));
+    expect(fanOut).toHaveLength(8);
+    expect(new Set(fanOut.map((result) => result.rows[0]?.id)).size).toBe(1);
+    expect(fanOut.every((result) => result.rows[0] !== undefined &&
+      JSON.stringify(result.rows[0]) === JSON.stringify(fanOut[0]?.rows[0]))).toBe(true);
+    expect((await queueQuery<{ count: number }>(
+      `SELECT count(*)::int FROM bm.business_days
+        WHERE tenant_id=$1 AND location_id=$2 AND business_date='2032-05-10'`,
+      [instantTarget.tenantId, instantTarget.locationId]
+    )).rows[0]?.count).toBe(1);
+  }, 20_000);
+
+  it("fails a concurrent incompatible calendar establishment closed with BM422", async () => {
+    const target = await fixture("business-day-config-race", "UTC", "04:00:00");
+    const staleClient = await inspector.connect();
+    const currentClient = await inspector.connect();
+    const applicationName = `mg04-config-race-${randomUUID()}`;
+    try {
+      await staleClient.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await staleClient.query("SET LOCAL ROLE bm_queue_executor");
+      expect((await staleClient.query<{ version: number }>(
+        "SELECT version FROM bm.locations WHERE tenant_id=$1 AND id=$2",
+        [target.tenantId, target.locationId]
+      )).rows[0]?.version).toBe(1);
+      await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+        `UPDATE bm.locations
+            SET business_day_cutoff='05:00',currency='EUR',currency_precision=3,
+                version=version+1,updated_at=statement_timestamp()
+          WHERE tenant_id=$1 AND id=$2`,
+        [target.tenantId, target.locationId]
+      ));
+      const staleWinner = await staleClient.query<{
+        id: string;
+        business_day_cutoff_snapshot: string;
+        currency_snapshot: string;
+        location_configuration_version: number;
+      }>(
+        `SELECT id,business_day_cutoff_snapshot::text,currency_snapshot,
+                location_configuration_version
+           FROM bm.operations_business_day_for_instant(
+             $1,$2,'2033-06-15T12:00:00Z'::timestamptz,true
+           )`,
+        [target.tenantId, target.locationId]
+      );
+      expect(staleWinner.rows[0]).toMatchObject({
+        business_day_cutoff_snapshot: "04:00:00",
+        currency_snapshot: "USD",
+        location_configuration_version: 1
+      });
+
+      await currentClient.query("BEGIN");
+      await currentClient.query("SET LOCAL ROLE bm_queue_executor");
+      await currentClient.query("SELECT set_config('application_name',$1,true)", [applicationName]);
+      const incompatibleCall = currentClient.query(
+        `SELECT * FROM bm.operations_business_day_for_instant(
+           $1,$2,'2033-06-15T12:00:00Z'::timestamptz,true
+         )`,
+        [target.tenantId, target.locationId]
+      );
+      let observedUniqueWait = false;
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const activity = await inspector.query<{ wait_event_type: string | null }>(
+          `SELECT wait_event_type FROM pg_stat_activity
+            WHERE application_name=$1 AND state='active'`,
+          [applicationName]
+        );
+        if (activity.rows[0]?.wait_event_type === "Lock") {
+          observedUniqueWait = true;
+          break;
+        }
+      }
+      await staleClient.query("COMMIT");
+      expect(observedUniqueWait).toBe(true);
+      await assertRejectedCode(incompatibleCall, "BM422");
+      await currentClient.query("ROLLBACK");
+
+      const retained = await queueQuery<{
+        count: number;
+        id: string;
+        business_day_cutoff_snapshot: string;
+        currency_snapshot: string;
+        currency_precision_snapshot: number;
+        location_configuration_version: number;
+      }>(
+        `SELECT count(*) OVER()::int AS count,id::text,
+                business_day_cutoff_snapshot::text,currency_snapshot,
+                currency_precision_snapshot::int,location_configuration_version::int
+           FROM bm.business_days
+          WHERE tenant_id=$1 AND location_id=$2 AND business_date='2033-06-15'`,
+        [target.tenantId, target.locationId]
+      );
+      expect(retained.rows[0]).toEqual({
+        count: 1,
+        id: staleWinner.rows[0]?.id,
+        business_day_cutoff_snapshot: "04:00:00",
+        currency_snapshot: "USD",
+        currency_precision_snapshot: 2,
+        location_configuration_version: 1
+      });
+    } finally {
+      await staleClient.query("ROLLBACK").catch(() => undefined);
+      await currentClient.query("ROLLBACK").catch(() => undefined);
+      staleClient.release();
+      currentClient.release();
+    }
   });
 });
 

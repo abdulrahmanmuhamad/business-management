@@ -405,29 +405,77 @@ LANGUAGE plpgsql
 SET search_path = pg_catalog
 AS $$
 DECLARE
-  matching_rows integer;
-  consistent_rows boolean;
+  authoritative record;
+  machine_row record;
 BEGIN
-  SELECT count(*)::integer,
-         COALESCE(bool_and(
-           record.kind = 'safe_drop' AND
-           revision.operation_record_id = NEW.operation_record_id AND
-           revision.location_id = NEW.location_id AND
-           record.location_id = NEW.location_id AND
-           revision.business_day_id = NEW.business_day_id AND
-           revision.occurred_at = NEW.occurred_at
-         ), false)
-    INTO matching_rows, consistent_rows
+  SELECT record.kind, record.location_id AS record_location_id,
+         record.economic_event_id,
+         revision.operation_record_id, revision.location_id,
+         revision.business_day_id, revision.occurred_at,
+         day.currency_snapshot AS business_day_currency,
+         economic_event.currency AS economic_event_currency
+    INTO authoritative
     FROM bm.operation_record_revisions AS revision
     JOIN bm.operation_records AS record
       ON record.tenant_id = revision.tenant_id
      AND record.id = NEW.operation_record_id
+    JOIN bm.business_days AS day
+      ON day.tenant_id = revision.tenant_id
+     AND day.location_id = revision.location_id
+     AND day.id = revision.business_day_id
+    JOIN bm.economic_events AS economic_event
+      ON economic_event.tenant_id = record.tenant_id
+     AND economic_event.location_id = record.location_id
+     AND economic_event.id = record.economic_event_id
    WHERE revision.tenant_id = NEW.tenant_id
      AND revision.id = NEW.operation_revision_id;
 
-  IF matching_rows <> 1 OR NOT consistent_rows THEN
+  IF NOT FOUND OR authoritative.kind <> 'safe_drop' OR
+     authoritative.operation_record_id <> NEW.operation_record_id OR
+     authoritative.location_id <> NEW.location_id OR
+     authoritative.record_location_id <> NEW.location_id OR
+     authoritative.business_day_id <> NEW.business_day_id OR
+     authoritative.occurred_at <> NEW.occurred_at THEN
     RAISE EXCEPTION 'safe drop subtype must match its generic revision and stable record'
       USING ERRCODE = '23514';
+  END IF;
+
+  IF NEW.currency <> authoritative.business_day_currency OR
+     NEW.currency <> authoritative.economic_event_currency THEN
+    RAISE EXCEPTION 'safe drop subtype currency must match its frozen business day and economic event'
+      USING ERRCODE = '23514';
+  END IF;
+
+  IF NEW.category = 'PNC Safe' THEN
+    SELECT machine.id, machine.version, machine.label, machine.external_reference,
+           machine.active_from, machine.active_until
+      INTO machine_row
+      FROM bm.pnc_machines AS machine
+     WHERE machine.tenant_id = NEW.tenant_id
+       AND machine.location_id = NEW.location_id
+       AND machine.id = NEW.pnc_machine_id;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'PNC Safe subtype machine must match its tenant and location'
+        USING ERRCODE = '23514';
+    END IF;
+
+    IF machine_row.version IS DISTINCT FROM NEW.pnc_machine_version OR
+       machine_row.label IS DISTINCT FROM NEW.pnc_machine_label_snapshot OR
+       machine_row.external_reference IS DISTINCT FROM
+         NEW.pnc_machine_external_reference_snapshot OR
+       machine_row.active_from IS DISTINCT FROM NEW.pnc_machine_active_from_snapshot OR
+       machine_row.active_until IS DISTINCT FROM NEW.pnc_machine_active_until_snapshot THEN
+      RAISE EXCEPTION 'PNC Safe subtype snapshot must match the authoritative machine'
+        USING ERRCODE = '23514';
+    END IF;
+
+    IF machine_row.active_from > authoritative.occurred_at OR
+       (machine_row.active_until IS NOT NULL AND
+        authoritative.occurred_at >= machine_row.active_until) THEN
+      RAISE EXCEPTION 'PNC Safe machine must be effective at the generic revision occurrence'
+        USING ERRCODE = '23514';
+    END IF;
   END IF;
 
   RETURN NEW;

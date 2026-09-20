@@ -17,6 +17,82 @@ $migration$;
 GRANT CREATE ON SCHEMA bm TO bm_queue_executor;
 GRANT USAGE ON SCHEMA bm_auth TO bm_queue_executor;
 
+-- Preserve the approved evidence authorization model while allowing the same
+-- exact-location owner delegation for its payroll-sensitivity prerequisite that
+-- the helper already recognizes for Evidence. All other chain, actor, assignment,
+-- action, field, and freshness constraints remain unchanged.
+CREATE OR REPLACE FUNCTION bm.evidence_business_permission_allows(
+  row_tenant_id uuid,
+  row_location_id uuid,
+  required_feature text,
+  required_action text,
+  required_field text
+)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+  WITH RECURSIVE candidate AS (
+    SELECT grant_row.*, membership.user_id, membership.role AS membership_role,
+           membership.protected_primary, membership.status AS membership_status
+      FROM bm.permission_grants AS grant_row
+      JOIN bm.tenant_memberships AS membership
+        ON membership.tenant_id = grant_row.tenant_id
+       AND membership.id = grant_row.membership_id
+     WHERE grant_row.tenant_id = row_tenant_id
+       AND membership.status = 'active'
+       AND grant_row.revoked_at IS NULL
+       AND grant_row.starts_at <= statement_timestamp()
+       AND (grant_row.ends_at IS NULL OR statement_timestamp() < grant_row.ends_at)
+  ), effective AS (
+    SELECT grant_row.*
+      FROM candidate AS grant_row
+     WHERE grant_row.grant_source = 'role_template'
+       AND grant_row.location_id IS NULL
+       AND ((grant_row.protected_primary AND grant_row.membership_role = 'primary_owner') OR
+            grant_row.membership_role = 'partner')
+    UNION
+    SELECT child.*
+      FROM candidate AS child
+      JOIN effective AS parent
+        ON parent.membership_id = child.granted_by_membership_id
+     WHERE child.grant_source = 'owner_delegation'
+       AND parent.can_delegate
+       AND parent.feature = child.feature
+       AND (
+         parent.location_id IS NOT DISTINCT FROM child.location_id OR
+         (parent.location_id IS NULL AND child.feature IN ('evidence','payroll') AND
+          child.location_id IS NOT NULL)
+       )
+       AND child.actions <@ parent.actions
+       AND (ARRAY['*']::text[] <@ parent.fields OR child.fields <@ parent.fields)
+       AND (
+         (child.location_id IS NULL AND child.membership_role IN ('primary_owner', 'partner')) OR
+         EXISTS (
+           SELECT 1 FROM bm.employee_location_assignments AS assignment
+            WHERE assignment.tenant_id = child.tenant_id
+              AND assignment.employee_membership_id = child.membership_id
+              AND assignment.location_id = child.location_id
+              AND assignment.location_role = 'manager'
+              AND assignment.status = 'active'
+              AND assignment.active_from <= CURRENT_DATE
+              AND (assignment.active_until IS NULL OR assignment.active_until >= CURRENT_DATE)
+         )
+       )
+  )
+  SELECT EXISTS (
+    SELECT 1 FROM effective AS grant_row
+     WHERE grant_row.user_id = bm.current_actor_id()
+       AND grant_row.membership_role IN ('primary_owner', 'partner', 'manager')
+       AND grant_row.feature = required_feature
+       AND required_action = ANY(grant_row.actions)
+       AND (grant_row.location_id IS NULL OR grant_row.location_id = row_location_id)
+       AND ('*' = ANY(grant_row.fields) OR required_field = ANY(grant_row.fields))
+  )
+$$;
+
 ALTER TABLE bm.operation_records
   DROP CONSTRAINT operation_records_kind_check,
   ADD CONSTRAINT operation_records_kind_check
@@ -249,6 +325,8 @@ DECLARE
   work_authority_version integer;
   normalized_notes text := COALESCE(requested_notes, '');
   normalized_evidence_ids uuid[];
+  validated_evidence_ids uuid[];
+  validated_evidence_object_versions integer[];
   normalized_other_vendor_name text := NULLIF(btrim(requested_other_vendor_name), '');
   normalized_invoice_number text := NULLIF(btrim(requested_invoice_number), '');
   normalized_check_number text := NULLIF(btrim(requested_check_number), '');
@@ -269,6 +347,9 @@ DECLARE
   retention_version integer;
   check_required boolean;
   result jsonb;
+  prior_actor_setting text;
+  prior_tenant_setting text;
+  prior_support_setting text;
 BEGIN
   IF requested_occurred_at IS NULL OR requested_source_utc_offset_minutes IS NULL OR
      requested_method NOT IN ('Cash','Check') OR
@@ -392,6 +473,47 @@ BEGIN
     END IF;
   END IF;
 
+  -- The payout entry point resolves its principal from the authoritative session
+  -- parameter. Bridge that resolved identity into the approved evidence policy's
+  -- transaction-local context only for the evidence decision, then restore it.
+  prior_actor_setting := current_setting('app.actor_id', true);
+  prior_tenant_setting := current_setting('app.tenant_id', true);
+  prior_support_setting := current_setting('app.support_grant_id', true);
+  PERFORM set_config('app.actor_id', context.actor_id::text, true);
+  PERFORM set_config('app.tenant_id', context.tenant_id::text, true);
+  PERFORM set_config(
+    'app.support_grant_id', COALESCE(context.support_grant_id::text, ''), true
+  );
+  SELECT
+      COALESCE(array_agg(candidate.evidence_id ORDER BY candidate.evidence_id), ARRAY[]::uuid[]),
+      COALESCE(array_agg(candidate.object_version ORDER BY candidate.evidence_id), ARRAY[]::integer[])
+    INTO validated_evidence_ids, validated_evidence_object_versions
+    FROM (
+      SELECT evidence.id AS evidence_id,
+             evidence.current_object_version AS object_version
+        FROM bm.evidence_objects AS evidence
+        JOIN bm.evidence_object_versions AS version
+          ON version.tenant_id = evidence.tenant_id
+         AND version.evidence_id = evidence.id
+         AND version.object_version = evidence.current_object_version
+       WHERE evidence.tenant_id = context.tenant_id
+         AND evidence.location_id = requested_location_id
+         AND evidence.id = ANY(normalized_evidence_ids)
+         AND evidence.purpose = 'entry_attachment'
+         AND evidence.sensitivity IN ('operational','payroll','mixed')
+         AND evidence.status = 'clean'
+         AND bm.evidence_action_authorized(
+               evidence.tenant_id, evidence.location_id,
+               'view', 'evidence', evidence.sensitivity
+             )
+    ) AS candidate;
+  PERFORM set_config('app.actor_id', COALESCE(prior_actor_setting, ''), true);
+  PERFORM set_config('app.tenant_id', COALESCE(prior_tenant_setting, ''), true);
+  PERFORM set_config('app.support_grant_id', COALESCE(prior_support_setting, ''), true);
+  IF cardinality(validated_evidence_ids) <> cardinality(normalized_evidence_ids) THEN
+    RAISE EXCEPTION 'evidence is unavailable for this operation' USING ERRCODE = 'BM404';
+  END IF;
+
   command_payload := jsonb_build_object(
     'location_id', requested_location_id,
     'occurred_at', bm.operations_utc_text(requested_occurred_at),
@@ -457,23 +579,6 @@ BEGIN
     RAISE EXCEPTION 'pay subject is unavailable for this location' USING ERRCODE = 'BM404';
   END IF;
 
-  IF cardinality(normalized_evidence_ids) > 0 AND (
-    SELECT count(*)
-      FROM bm.evidence_objects AS evidence
-      JOIN bm.evidence_object_versions AS version
-        ON version.tenant_id = evidence.tenant_id
-       AND version.evidence_id = evidence.id
-       AND version.object_version = evidence.current_object_version
-     WHERE evidence.tenant_id = context.tenant_id
-       AND evidence.location_id = requested_location_id
-       AND evidence.id = ANY(normalized_evidence_ids)
-       AND evidence.purpose = 'entry_attachment'
-       AND evidence.sensitivity IN ('operational','payroll','mixed')
-       AND evidence.status = 'clean'
-  ) <> cardinality(normalized_evidence_ids) THEN
-    RAISE EXCEPTION 'evidence is unavailable for this operation' USING ERRCODE = 'BM404';
-  END IF;
-
   SELECT COALESCE((
     SELECT policy.version FROM bm.retention_policies AS policy
      WHERE policy.tenant_id = context.tenant_id
@@ -525,11 +630,10 @@ BEGIN
     (tenant_id, location_id, operation_revision_id, evidence_id,
      evidence_object_version)
   SELECT context.tenant_id, requested_location_id, revision_id,
-         evidence.id, evidence.current_object_version
-    FROM bm.evidence_objects AS evidence
-   WHERE evidence.tenant_id = context.tenant_id
-     AND evidence.id = ANY(normalized_evidence_ids)
-   ORDER BY evidence.id;
+         validated.evidence_id, validated.evidence_object_version
+    FROM unnest(validated_evidence_ids, validated_evidence_object_versions)
+      AS validated(evidence_id, evidence_object_version)
+   ORDER BY validated.evidence_id;
 
   -- Generic audit metadata deliberately omits payout amount, pay subject,
   -- notes, evidence, vendor, invoice, and check number.
@@ -609,6 +713,7 @@ DECLARE
   authority jsonb;
   live_authority jsonb;
   record_row record;
+  current_business_date date;
 BEGIN
   SELECT * INTO context FROM bm.resolve_schedule_session(
     requested_session_id, requested_support_grant_id
@@ -625,20 +730,36 @@ BEGIN
     'view', ARRAY['operations.*']::text[], false, statement_timestamp()
   );
   IF COALESCE((authority->>'allowed')::boolean, false) IS NOT TRUE THEN RETURN NULL; END IF;
+  SELECT record.id, record.current_revision_id, day.business_date INTO record_row
+    FROM bm.operation_records AS record
+    JOIN bm.operation_record_revisions AS revision
+      ON revision.tenant_id = record.tenant_id
+     AND revision.operation_record_id = record.id
+     AND revision.id = record.current_revision_id
+     AND revision.version = record.current_version
+    JOIN bm.business_days AS day
+      ON day.tenant_id = revision.tenant_id
+     AND day.location_id = revision.location_id
+     AND day.id = revision.business_day_id
+   WHERE record.tenant_id = context.tenant_id
+     AND record.location_id = requested_location_id
+     AND record.id = requested_record_id
+     AND record.kind = 'payout';
+  IF NOT FOUND THEN RETURN NULL; END IF;
   IF context.support_grant_id IS NULL AND context.membership_role = 'employee' THEN
     live_authority := bm.evaluate_live_subject_fact_at(
       context.tenant_id, context.membership_id, requested_location_id,
       'view', ARRAY['operations.*']::text[], statement_timestamp()
     );
     IF COALESCE((live_authority->>'allowed')::boolean, false) IS NOT TRUE THEN RETURN NULL; END IF;
+    SELECT derived.business_date INTO current_business_date
+      FROM bm.operations_business_day_for_instant(
+        context.tenant_id, requested_location_id, statement_timestamp(), false
+      ) AS derived;
+    IF record_row.business_date NOT IN (current_business_date, current_business_date - 1) THEN
+      RETURN NULL;
+    END IF;
   END IF;
-  SELECT record.id, record.current_revision_id INTO record_row
-    FROM bm.operation_records AS record
-   WHERE record.tenant_id = context.tenant_id
-     AND record.location_id = requested_location_id
-     AND record.id = requested_record_id
-     AND record.kind = 'payout';
-  IF NOT FOUND THEN RETURN NULL; END IF;
   RETURN bm.project_payout_revision(
     context.tenant_id, record_row.id, record_row.current_revision_id,
     context.actor_id, context.membership_id, context.membership_role,

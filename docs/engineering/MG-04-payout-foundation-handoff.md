@@ -1,17 +1,35 @@
 # MG-04 Payout Foundation handoff
 
-Status: developer implementation and validation complete locally on
+Status: R1 remediation and developer validation complete locally on
 `codex/mg04-payout-foundation`. The approved base is
-`d5b024b7538fa144db244087f3a51dfc07cd6aa2`. The developer-validated
-implementation commit before this handoff document is
-`9db9cbd84712cdc76d5f8d9fbb5cfd65b0350e2e`. The final branch SHA including
-this document is reported in the final developer report; a Git commit cannot
-embed its own SHA in its contents.
+`d5b024b7538fa144db244087f3a51dfc07cd6aa2`. Independent R1 rejected
+`3e839fe857847830d4203ea9d45d7b2736c13a49`; that SHA remains an ancestor.
+The new remediation commits before this handoff update are `99daf4f` (database
+authorization) and `30d612f` (regressions). The final branch SHA including this
+document is reported in the final developer report; a Git commit cannot embed
+its own SHA in its contents.
 
 Fresh detached exact-SHA independent Foundation QA and approval remain required.
 This handoff does not authorize a push, pull request, merge, deployment, BM-013
 application/API work, BM-014 correction/cancellation work, BM-015/016 payroll
 settlement work, payout UI, or client demo seed work.
+
+## R1 rejection and remediation disposition
+
+Independent R1 returned **DO NOT PROCEED** with 0 blockers, 2 HIGH, 1 MEDIUM,
+and 3 LOW findings. HIGH-1 was an evidence existence/authorization oracle:
+`create_payout` validated evidence lifecycle and location but did not call the
+approved `bm.evidence_action_authorized(...)` control, and replay returned before
+an evidence recheck. HIGH-2 was an employee direct-GET history bypass: GET
+rechecked live authority but never bounded the persisted current-head business
+date, unlike LIST.
+
+The MEDIUM finding was this handoff's inaccurate green/security claim. The LOW
+findings were a substring-based privacy assertion, an exact-index-name planner
+oracle, and missing permanent-vendor concurrency coverage. All six have local
+remediations and regression evidence described below. This is developer evidence,
+not independent approval; fresh detached exact-SHA R2 remains mandatory and
+BM-013 remains blocked until R2 and lead/QA approval.
 
 ## Scope and contract identity
 
@@ -31,7 +49,7 @@ added or upgraded. The frozen purposes remain exactly `Vendor`, `Payroll`, and
 
 The only new migration is `034_mg04_operations_payouts.sql`. Its canonical
 SHA-256 is
-`4549acd22e27753f1e9d7177e294fd9a66ef29aa5e700a976a1f656df4aa5c8d`.
+`66cb651474fc700fa329de0b73a30b7e02faffb23d497a6747d6c60140849976`.
 Migration regression tests compare migrations 001-033 byte-for-byte with the
 approved base SHA. Migration 034 is expand-only and safely upgrades populated
 033 state.
@@ -62,6 +80,13 @@ partial payments produce distinct operation and economic-event identities.
 Other never creates vendor-master state. A permanent vendor can be referenced
 only at a linked same-tenant location. Vendor creation checks explicit settings
 authority for every selected location and is independently idempotent.
+
+The concurrency regression uses parallel PostgreSQL-backed application
+transactions. Twenty fresh same-actor/same-key/same-normalized-payload rounds
+each converge on one vendor, one exact location-link set, and one completed
+idempotency record. A concurrent same-key/different-name-and-location payload
+race produces one valid winner and one bounded BM409; the persisted vendor name
+and link set exactly match the winner, with no mixed/partial state.
 
 `pay_subject_id` is exactly `bm.employee_location_assignments.id`, enforced with
 a same-tenant/same-location composite foreign key. It is not a user ID,
@@ -102,6 +127,35 @@ type, action, and fields. Every create, read, and replay re-evaluates current
 authority. Explicit tenant/location anchors prevent a foreign-tenant owner from
 reaching calendar or mutation behavior.
 
+Payout evidence now reuses `bm.evidence_action_authorized(...)` for the exact
+row's immutable sensitivity. The payout entry resolves the caller from its
+authoritative session and temporarily bridges that result into the approved
+evidence policy context; caller-authored GUCs are neither trusted nor retained.
+An evidence row must be same-tenant, exact-location, `entry_attachment`, clean,
+backed by its exact current object version, and authorized for Evidence `view`.
+Payroll and mixed rows additionally require Payroll authority. Migration 034
+updates the existing evidence permission-chain helper so an owner's tenant-wide
+Payroll root can narrow to an active manager's exact location under the same
+delegation checks already used for Evidence; it does not add a second evidence
+authorization model.
+
+Operations permission alone cannot attach operational evidence. Evidence without
+Payroll cannot attach payroll or mixed evidence, and Payroll without Evidence
+cannot attach any evidence. Evidence/Payroll authority at location A grants no
+right at B. Support must independently include the Evidence record type/action/
+field, and payroll/mixed also requires Payroll scope. Random, real inaccessible,
+foreign-tenant, wrong-location, wrong-purpose, revoked, and expired-scope evidence
+all converge on the same bounded BM404 evidence-unavailable behavior after payout
+authority succeeds.
+
+The authorized IDs and their reviewed current object versions are captured once
+as parallel normalized arrays. `operation_revision_evidence` inserts only from
+that validated set—there is no broader second evidence lookup. A later current
+object version therefore does not retarget an existing payout link. Validation
+runs before idempotency reservation/replay, so revoking Evidence, Payroll, or
+support authority prevents an identical retry from returning stale privileged
+data while the original business effect remains exactly once.
+
 Payroll privacy is projected inside the database before serialization:
 
 - `authorized` is the full projection and requires current payroll-private view
@@ -118,6 +172,12 @@ hidden payroll differences do not affect cursor metadata. Generic audit details
 and `operation.changed.v1` payloads omit amount, pay subject, notes, evidence,
 vendor, invoice, and check number.
 
+Restricted payroll privacy is now asserted structurally: the exact seven-key
+projection is checked, and two otherwise equivalent hidden payouts with different
+amount, pay subject, notes, and evidence produce identical visible fields except
+their intentional stable record IDs. Audit and Event1 tests assert exact key sets
+instead of searching serialized JSON for incidental numeric/string substrings.
+
 ## Commands, evidence, reads, and indexes
 
 `createPayout`, `getPayout`, `listPayouts`, and `createPermanentVendor` extend
@@ -130,10 +190,11 @@ semantics, UUIDs, page bounds, and idempotency keys before calling the database.
 Payout creation uses the existing operation command reservation. Same actor/key
 and normalized payload returns the same record, revision, and economic event;
 changed payload returns BM409; parallel same-key requests commit one effect.
-Replay performs current authorization and current payroll projection before
-returning. Evidence is same-tenant/same-location, clean, revision-linked, and
-deduplicated; no amount threshold makes evidence mandatory. The public projection
-contains evidence IDs only, never storage provider/key details.
+Replay performs current Operations, Evidence, sensitivity, support, and payroll
+projection authorization before returning. Evidence is exact-tenant/location,
+clean, current-version-frozen, revision-linked, and deduplicated; no amount
+threshold makes evidence mandatory. The public projection contains evidence IDs
+only, never storage provider/key details.
 
 GET resolves the stable record's global current head before projection and uses
 null/non-disclosing semantics for unavailable records. LIST requires business
@@ -142,13 +203,26 @@ active heads, applies server-side projection per row, accepts limit 1-100, and
 returns a deterministic `(occurred_at, record_id)` continuation key for BM-013 to
 wrap in its opaque cursor. It returns no totals.
 
+For an ordinary employee, direct GET now joins the stable record to its exact
+current revision and frozen business day before any payout projection. It then
+requires the existing current live-view fact and derives the authoritative current
+business date through the D-19/D-20 helper. Only current or immediately prior
+business day can reach projection. Older real IDs, random IDs, foreign IDs, and
+wrong-location IDs all return null. Manager, owner/partner, and properly scoped
+support reads retain their prior historical policy. If a privileged fixture moves
+a stable record's current head from an old day to the current day, the employee
+decision follows the new current head; historical revisions never drive it.
+
 Indexes cover current operation heads, payout day/order continuation, payroll
-subject/location, vendor/location validation, and normalized vendor name. An
-unforced `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` test with 252 payout rows chose
-`operation_records_current_location_idx` for global heads and
-`payout_revisions_business_day_idx` for the day page; the payout-specific partial
-current-head index is also available as the payout population grows. No reporting
-index was added.
+subject/location, vendor/location validation, and normalized vendor name. The
+planner regression now proves the invariant rather than naming an allowed-index
+list: no sequential scan of the target relation, indexed/index-only/bitmap access,
+no explicit day-page Sort, and at most 64 actual-plus-filtered relation rows on
+the representative population. PostgreSQL 18.6 actually chose an `Index Scan`
+on `operation_records_current_location_idx` (12 rows, 0 filtered, 7 shared hits,
+0 reads) and an `Index Only Scan` on `payout_revisions_business_day_idx` (12 rows,
+3 shared hits, 0 reads, no Sort). Equivalent efficient planner choices remain
+accepted. No reporting index was added and `enable_seqscan` was not disabled.
 
 ## Migration and regression evidence
 
@@ -157,17 +231,27 @@ The migration suite proves clean 001-034 apply, replay with all migrations
 unchanged, populated exact 033 to 034 upgrade, unchanged pre-existing Safe Drop
 record/revision/subtype/audit/outbox state, and exact base identity for 001-033.
 
-Focused final results before this handoff commit:
+Final developer results before this handoff commit:
 
 - payout unit: 1 file, 18 passed;
-- payout + legacy MG-04 Operations + migration integration: 3 files, 99 passed;
+- payout Foundation: 1 file, 17 passed;
+- evidence and employee-GET attack batch: 10/10 fresh runs, 2 passed per run;
+- permanent-vendor same-key concurrency: 20 fresh two-caller rounds passed;
+- migration + MG-04 Operations + Safe Drop application batch: 3 files, 97 passed;
+- post-full Safe Drop application/Foundation: 2 files, 49 passed;
+- core MG-04 Safe Drop Foundation: 1 file, 37 passed;
 - full unit: 23 files, 327 passed;
-- full integration: 20 files, 431 passed;
+- full integration: 20 files, 434 passed;
 - full E2E: 26 passed;
 - lint, monorepo typecheck, contract validation, production build: passed;
 - contract validation: OpenAPI 3.1, JSON Schema 2020-12, 17 event bindings,
   83 examples (53 valid, 30 expected invalid);
-- Node `v24.21.0`, pnpm `12.3.4`, frozen install: passed.
+- aggregate `corepack pnpm check`: passed end-to-end unchanged;
+- post-full payout unit/Foundation, evidence attack, GET attack, vendor race,
+  Safe Drop, and business-day concurrency reruns: passed;
+- AT-09 and AT-10 remain green;
+- Node `v24.21.0`, pnpm `12.3.4`, frozen install: passed after the initial
+  sandbox failure recorded below.
 
 The production build exited successfully. Better Auth emitted its known build-time
 schema-mismatch diagnostics while static page workers had no application request
@@ -175,18 +259,25 @@ context; the build still compiled, typechecked, generated all pages, and exited
 zero. E2E emitted expected negative-authentication and client-IP fallback log
 messages while all 26 journeys passed. No payout browser route exists by design.
 
-Initial development failures are retained honestly: the first frozen install was
-blocked by sandbox network policy and passed after approved execution; an initial
-unit test syntax error was corrected; early payout fixtures exposed PostgreSQL
-version-column naming, deferred evidence transaction, employee-assignment
-privilege, and payroll-grant fixture issues; migration tests initially encoded
-033 as the final migration; the schedule fixture initially requested the wrong
-field; and the first cross-tenant list negative reached BM503. That last result
-caused explicit tenant/location anchoring in all payout/vendor entries. The first
-query-plan assertion expected the new partial index, while PostgreSQL correctly
-selected the smaller-cost existing global-head index; the final assertion accepts
-either reviewed current-head index and still requires the payout day index. All
-corrected focused and full suites are green.
+Initial failures are retained honestly. In R1, the exact-name query-plan assertion
+made full `pnpm check` fail 430/431 despite an efficient plan, and independent QA
+then found the two HIGH authorization defects above. During remediation, the first
+focused evidence run denied even the owner because the session-based payout entry
+had not yet bridged its authoritative principal into the evidence policy context;
+the next run exposed that the existing evidence helper did not permit exact-
+location Payroll delegation to a manager. Both causes were fixed and covered.
+
+The first exact frozen install attempt failed with Windows access denied while the
+sandbox tried to clean `node_modules`; the immediately following lint could not
+find ESLint. An approved unrestricted frozen-install retry reported the lockfile
+unchanged/already up to date, and lint then passed. An accidentally broad early
+unit invocation passed 326/327 with one authentication module-load timeout; the
+exact full unit gate later passed 327/327. The first full integration gate passed
+433/434 but a pre-existing absolute-session expiry timing assertion briefly saw a
+session; its unchanged isolated rerun passed 8/8 and the unchanged full rerun and
+aggregate check both passed 434/434. The first local commit attempt could not write
+the shared worktree Git metadata from the sandbox; approved execution then created
+new commits without amend/rebase. All final and post-full gates are green.
 
 ## Configuration, rollback, risks, and next dependency
 
@@ -202,9 +293,9 @@ first prove the new tables and payout operation kind are empty, then use a
 separately reviewed forward remediation. After use, recovery is restore/forward
 fix only.
 
-No known Foundation security or payroll-privacy blocker remains from developer
-validation. Remaining release gates are fresh detached exact-SHA Foundation QA,
-lead/QA merge approval, and human production approval. After those gates, BM-013
-is dependency-ready to add the already-frozen domain/API parsing, HTTP projection,
-error mapping, signed cursor, routes, and browser acceptance without direct SQL.
-BM-014 and BM-015/016 remain out of scope.
+R1's two HIGH security defects, privacy assertion defect, planner defect, and
+vendor-race gap are remediated in local developer evidence. They are not declared
+independently closed. Fresh detached exact-SHA R2, lead/QA merge approval, and
+human production approval remain blockers. BM-013 is **not ready to start** until
+R2 approves this SHA; after those gates it becomes dependency-ready for the
+already-frozen application/API work. BM-014 and BM-015/016 remain out of scope.

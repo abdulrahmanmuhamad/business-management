@@ -140,7 +140,19 @@ describe("BM-013 typed errors, rate buckets, and cursors", () => {
     const cursor = encodePayoutCursor(secret, scope, state);
     expect(parsePayoutCursor(cursor, secret, scope)).toEqual({ ...state, authorityChanged: false });
     expect(parsePayoutCursor(cursor, `${secret}-rotated`, scope)).toBeNull();
-    expect(parsePayoutCursor(`${cursor.slice(0, -1)}A`, secret, scope)).toBeNull();
+    const parts = cursor.split(".");
+    expect(parts).toHaveLength(3);
+    const [version = "", payload = "", tag = ""] = parts;
+    expect(tag).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    const decodedTag = Buffer.from(tag, "base64url");
+    expect(decodedTag).toHaveLength(32);
+    expect(decodedTag.toString("base64url")).toBe(tag);
+    const tamperedTag = `${tag[0] === "A" ? "B" : "A"}${tag.slice(1)}`;
+    const tamperedCursor = `${version}.${payload}.${tamperedTag}`;
+    expect(tamperedCursor).not.toBe(cursor);
+    expect(tamperedCursor).toMatch(/^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/u);
+    expect(Buffer.from(tamperedTag, "base64url")).not.toEqual(decodedTag);
+    expect(parsePayoutCursor(tamperedCursor, secret, scope)).toBeNull();
     expect(parsePayoutCursor(cursor, secret, { ...scope, businessDate: "2026-09-19" })).toBeNull();
   });
 

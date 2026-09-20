@@ -1,5 +1,28 @@
 export const safeDropCategoryValues = ["PNC Safe", "Reg Safe", "Liquid Cash"] as const;
 
+export interface PermanentVendorNameIdentity {
+  /** Approved human-facing value. Internal Unicode whitespace is preserved. */
+  readonly displayName: string;
+  /** Server-owned identity. Never include this value in a public projection. */
+  readonly normalizedName: string;
+}
+
+/**
+ * Canonical D-29 permanent-vendor identity boundary.
+ * Keep this as JavaScript: PostgreSQL normalization/case folding is not equivalent.
+ */
+export function normalizePermanentVendorName(name: string): PermanentVendorNameIdentity {
+  const displayName = name.trim();
+  const normalizedName = name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+  if (displayName.length === 0 || normalizedName.length === 0) {
+    throw new TypeError("name must not be empty after normalization.");
+  }
+  if (displayName.length > 200 || normalizedName.length > 200) {
+    throw new TypeError("name must contain at most 200 characters.");
+  }
+  return { displayName, normalizedName };
+}
+
 export type SafeDropCategoryValue = typeof safeDropCategoryValues[number];
 
 export interface SafeDropCreateCommand {

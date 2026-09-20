@@ -11,8 +11,11 @@ if (existsSync(envFile)) process.loadEnvFile(envFile);
 const databaseUrl = process.env.TEST_DATABASE_URL;
 if (databaseUrl === undefined) throw new Error("BM-013 application tests require TEST_DATABASE_URL.");
 const pool = createDatabasePool(databaseUrl);
+const inspectionUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+if (inspectionUrl === undefined) throw new Error("BM-013 application tests require TEST_MIGRATION_DATABASE_URL.");
+const inspector = createDatabasePool(inspectionUrl);
 
-afterAll(async () => pool.end());
+afterAll(async () => { await pool.end(); await inspector.end(); });
 
 async function fixture() {
   const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID();
@@ -67,5 +70,64 @@ describe("BM-013 six-operation application layer", () => {
       locationId: target.locationId, businessDate, limit: 50 });
     expect(payouts.project(null)).toEqual({ items: [created], next_cursor: null });
     expect(Object.keys(payouts.project(null))).toEqual(["items", "next_cursor"]);
+  });
+
+  it("preserves vendor idempotency and atomic normalized-name conflict semantics", async () => {
+    const target = await fixture(), key = randomUUID();
+    const command = { sessionId: target.sessionId, pathLocationId: target.locationId,
+      name: "  Concurrent Vendor  ", locationIds: [target.locationId], idempotencyKey: key };
+    const first = await createPermanentVendorApplication(pool, command);
+    await expect(createPermanentVendorApplication(pool, command)).resolves.toEqual(first);
+    await expect(createPermanentVendorApplication(pool, { ...command, name: "Changed Vendor" }))
+      .rejects.toMatchObject({ conflictKind: "IDEMPOTENCY_CONFLICT" });
+    const attempts = await Promise.allSettled([
+      createPermanentVendorApplication(pool, { ...command, name: "Race Vendor", idempotencyKey: randomUUID() }),
+      createPermanentVendorApplication(pool, { ...command, name: " RACE  VENDOR ", idempotencyKey: randomUUID() })
+    ]);
+    expect(attempts.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(attempts.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(attempts.find((result) => result.status === "rejected")).toMatchObject({
+      status: "rejected", reason: { conflictKind: "STATE_CONFLICT" }
+    });
+    const state = await inspector.query<{ vendors: string; commands: string; audits: string }>(
+      `SELECT (SELECT count(*) FROM bm.permanent_vendors WHERE tenant_id=$1)::text AS vendors,
+              (SELECT count(*) FROM bm.idempotency_records WHERE tenant_id=$1)::text AS commands,
+              (SELECT count(*) FROM bm.audit_events WHERE tenant_id=$1 AND record_type='vendor')::text AS audits`, [target.tenantId]);
+    expect(state.rows[0]).toEqual({ vendors: "2", commands: "2", audits: "2" });
+  });
+
+  it("deduplicates payout replay and freezes multi-page application traversal", async () => {
+    const target = await fixture(), key = randomUUID();
+    const body = (occurredAt: string, minorUnits = "9007199254740993") => ({ occurredAt,
+      shiftAssignmentId: null, method: "Cash" as const, purpose: "Owner Expense" as const,
+      amount: { currency: "USD", minorUnits } });
+    const command = { sessionId: target.sessionId, locationId: target.locationId,
+      idempotencyKey: key, body: body("2026-09-18T12:00:00-04:00") };
+    const first = await createPayoutApplication(pool, command);
+    await expect(createPayoutApplication(pool, command)).resolves.toEqual(first);
+    await expect(createPayoutApplication(pool, { ...command, body: body("2026-09-18T12:00:00-04:00", "2") }))
+      .rejects.toMatchObject({ conflictKind: "IDEMPOTENCY_CONFLICT" });
+    await createPayoutApplication(pool, { ...command, idempotencyKey: randomUUID(),
+      body: body("2026-09-18T13:00:00-04:00") });
+    const page1 = await listPayoutsApplication(pool, { sessionId: target.sessionId,
+      locationId: target.locationId, businessDate: "2026-09-18", limit: 1 });
+    const projected1 = page1.project("cursor-1");
+    expect(projected1.items).toHaveLength(1);
+    const later = await createPayoutApplication(pool, { ...command, idempotencyKey: randomUUID(),
+      body: body("2026-09-18T14:00:00-04:00") });
+    const page2 = await listPayoutsApplication(pool, { sessionId: target.sessionId,
+      locationId: target.locationId, businessDate: "2026-09-18", limit: 1,
+      continuation: { snapshotId: page1.foundation.snapshotId, asOf: page1.foundation.asOf,
+        after: page1.foundation.nextKey ?? undefined } });
+    expect([...projected1.items, ...page2.project(null).items].map((item) => item.id)).not.toContain(later.id);
+    const state = await inspector.query<{ payouts: string; commands: string; audits: string; outbox: string }>(
+      `SELECT (SELECT count(*) FROM bm.operation_records WHERE tenant_id=$1 AND kind='payout')::text AS payouts,
+              (SELECT count(*) FROM bm.idempotency_records WHERE tenant_id=$1)::text AS commands,
+              (SELECT count(*) FROM bm.audit_events WHERE tenant_id=$1 AND record_type='payout')::text AS audits,
+              (SELECT count(*) FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_type='payout')::text AS outbox`, [target.tenantId]);
+    expect(state.rows[0]).toEqual({ payouts: "3", commands: "3", audits: "3", outbox: "3" });
+    const eventRows = await inspector.query<{ payload: unknown }>(
+      `SELECT payload FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_type='payout' ORDER BY occurred_at`, [target.tenantId]);
+    expect(JSON.stringify(eventRows.rows)).not.toMatch(/9007199254740993|normalized|snapshot|storage|provider/iu);
   });
 });

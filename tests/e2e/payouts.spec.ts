@@ -46,13 +46,25 @@ test("BM-013 payout and permanent-vendor six-route API journey", async ({ page, 
     "idempotency-key": randomUUID() }, data: { name: "Denied", location_ids: [locationId] } })).status()).toBe(403);
   expect((await page.request.post(vendors, { headers: headers(), data: {
     name: "Bad", location_ids: [locationId], normalized_name: "bad" } })).status()).toBe(422);
-  const vendorResponse = await page.request.post(vendors, { headers: headers(),
+  const vendorKey = randomUUID();
+  const vendorResponse = await page.request.post(vendors, { headers: headers(vendorKey),
     data: { name: " API Vendor ", location_ids: [locationId] } });
   expect(vendorResponse.status()).toBe(201);
+  expect(vendorResponse.headers()["cache-control"]).toContain("no-store");
   const vendor = await vendorResponse.json() as Record<string, unknown>;
   expect(Object.keys(vendor)).toEqual(["id", "version", "name", "location_bindings"]);
   expect(vendor).toMatchObject({ name: "API Vendor", location_bindings: [{ location_id: locationId }] });
   expect(vendor).not.toHaveProperty("normalized_name");
+  expect((await page.request.post(vendors, { headers: headers(vendorKey),
+    data: { name: " API Vendor ", location_ids: [locationId] } })).status()).toBe(201);
+  const vendorReplayConflict = await page.request.post(vendors, { headers: headers(vendorKey),
+    data: { name: "Changed", location_ids: [locationId] } });
+  expect(vendorReplayConflict.status()).toBe(409);
+  expect(await vendorReplayConflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  const duplicate = await page.request.post(vendors, { headers: headers(),
+    data: { name: " api   vendor ", location_ids: [locationId] } });
+  expect(duplicate.status()).toBe(409);
+  expect(await duplicate.json()).toMatchObject({ code: "STATE_CONFLICT" });
   const vendorList = await (await page.request.get(`${vendors}?limit=1`)).json() as Record<string, unknown>;
   expect(Object.keys(vendorList)).toEqual(["items", "next_cursor"]);
   expect((await page.request.get(`${vendors}/${String(vendor.id)}`)).status()).toBe(200);
@@ -68,6 +80,7 @@ test("BM-013 payout and permanent-vendor six-route API journey", async ({ page, 
   const key = randomUUID();
   const payoutResponse = await page.request.post(payouts, { headers: headers(key), data: payoutBody });
   expect(payoutResponse.status()).toBe(201);
+  expect(payoutResponse.headers()["cache-control"]).toContain("no-store");
   const payout = await payoutResponse.json() as Record<string, unknown>;
   expect(payout).toMatchObject({ location_id: locationId, purpose: "Vendor",
     amount: { currency: "USD", minor_units: "9007199254740993" }, projection: "authorized" });
@@ -83,4 +96,19 @@ test("BM-013 payout and permanent-vendor six-route API journey", async ({ page, 
   expect((await page.request.get(`${payouts}/${String(payout.id)}`)).status()).toBe(200);
   expect((await page.request.get(`${payouts}/${randomUUID()}`)).status()).toBe(404);
   expect((await page.request.get(`${payouts}?business_date=${businessDate}&extra=true`)).status()).toBe(400);
+  for (const cursor of ["", "x", "x".repeat(2001)]) {
+    const response = await page.request.get(`${payouts}?business_date=${businessDate}&cursor=${encodeURIComponent(cursor)}`);
+    expect(response.status()).toBe(400);
+  }
+  expect((await page.request.post(payouts, { headers: { ...headers(), "content-type": "text/plain" },
+    data: JSON.stringify(payoutBody) })).status()).toBe(400);
+  const malformed = await page.request.post(payouts, { headers: headers(), data: Buffer.from("{") });
+  expect(malformed.status()).toBe(400);
+  const malformedBody = await malformed.json() as Record<string, unknown>;
+  expect(malformedBody).toMatchObject({ code: "INVALID_REQUEST" });
+  expect(malformedBody.request_id).toEqual(expect.any(String));
+  expect((await page.request.post(payouts, { headers: { ...headers(), "idempotency-key": "x".repeat(129) },
+    data: payoutBody })).status()).toBe(400);
+  expect((await page.request.post(payouts, { headers: headers(), data: { ...payoutBody,
+    amount: { currency: "USD", minor_units: "9223372036854775808" } } })).status()).toBe(422);
 });

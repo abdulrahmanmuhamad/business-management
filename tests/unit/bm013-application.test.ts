@@ -1,8 +1,10 @@
+import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { OperationsConflictError } from "@bm/database";
 import { parsePayoutCreate, parsePermanentVendorCreate, projectPayout, projectPermanentVendor } from "@bm/domain";
 import { consumeBusinessMutationRateLimit, createBusinessRateLimitStore } from "../../apps/web/lib/business-rate-limit.js";
-import { payoutDatabaseError, permanentVendorDatabaseError } from "../../apps/web/lib/operations-api.js";
+import { isOperationsJsonRequest, operationsIdempotencyKey, payoutDatabaseError,
+  permanentVendorDatabaseError, readOperationsJson } from "../../apps/web/lib/operations-api.js";
 import { encodePayoutCursor, parsePayoutCursor, type PayoutCursorScope } from "../../apps/web/lib/payout-cursor.js";
 import { encodePermanentVendorCursor, parsePermanentVendorCursor,
   type PermanentVendorCursorScope } from "../../apps/web/lib/permanent-vendor-cursor.js";
@@ -38,6 +40,27 @@ describe("BM-013 strict application requests", () => {
     expect(parsePayoutCreate({ ...common, purpose: "Owner Expense" })).not.toBeNull();
     expect(parsePayoutCreate({ ...common, purpose: "Owner Expense", other_name: "x" })).toBeNull();
   });
+
+  it.each([
+    ["Vendor cash", { ...base, method: "Cash", check_number: undefined }],
+    ["Payroll check", { occurred_at: base.occurred_at, shift_assignment_id: null, method: "Check",
+      purpose: "Payroll", amount: { currency: "USD", minor_units: "9223372036854775807" },
+      pay_subject_id: id(12), check_number: "PAY-1" }],
+    ["Owner Expense check", { occurred_at: base.occurred_at, shift_assignment_id: null, method: "Check",
+      purpose: "Owner Expense", amount: { currency: "USD", minor_units: "9223372036854775807" },
+      check_number: "OWNER-1" }]
+  ])("accepts the %s conditional form", (_label, value) => expect(parsePayoutCreate(value)).not.toBeNull());
+
+  it.each([
+    { ...base, evidence_ids: [id(1), id(1)] },
+    { ...base, evidence_ids: { 0: id(1) } },
+    { ...base, amount: { currency: "USD", minor_units: "9223372036854775808" } },
+    { ...base, amount: { currency: "USD", minor_units: "-9223372036854775809" } },
+    { ...base, amount: { currency: "USD", minor_units: "01" } },
+    { ...base, vendor_id: { value: id(10) } },
+    { ...base, amount: { currency: "USD", minor_units: "1", nested: true } }
+  ])("rejects duplicate evidence, malformed nesting, and out-of-range money", (value) =>
+    expect(parsePayoutCreate(value)).toBeNull());
 
   it("accepts only unique location IDs and server-owned vendor fields", () => {
     expect(parsePermanentVendorCreate({ name: " Acme ", location_ids: [id(1), id(2)] }))
@@ -96,6 +119,17 @@ describe("BM-013 typed errors, rate buckets, and cursors", () => {
     expect(consumeBusinessMutationRateLimit({ ...input, operation: "operations.vendor.create" }).allowed).toBe(true);
   });
 
+  it("isolates rate limits by actor, tenant, and operation and returns an exact retry window", () => {
+    const store = createBusinessRateLimitStore(), now = 10_000;
+    const consume = (actorUserId: string, tenantId: string, operation: "operations.payout.create" |
+      "operations.vendor.create") => consumeBusinessMutationRateLimit({ actorUserId, tenantId, operation, now, store });
+    for (let index = 0; index < 30; index += 1) expect(consume(id(1), id(2), "operations.payout.create").allowed).toBe(true);
+    expect(consume(id(1), id(2), "operations.payout.create")).toEqual({ allowed: false, retryAfterSeconds: 50 });
+    expect(consume(id(3), id(2), "operations.payout.create").allowed).toBe(true);
+    expect(consume(id(1), id(4), "operations.payout.create").allowed).toBe(true);
+    expect(consume(id(1), id(2), "operations.vendor.create").allowed).toBe(true);
+  });
+
   it("authenticates payout scope, state, canonical encoding, tampering, and secret rotation", () => {
     const hash = "a".repeat(64), secret = "payout-secret-that-is-longer-than-thirty-two-encoded-bytes";
     const scope: PayoutCursorScope = { actorUserId: id(1), sessionId: id(2), tenantId: id(3), locationId: id(4),
@@ -119,5 +153,110 @@ describe("BM-013 typed errors, rate buckets, and cursors", () => {
       authorityChanged: false });
     expect(parsePermanentVendorCursor(cursor, secret, { ...scope, locationId: id(8) })).toBeNull();
     expect(Buffer.from(cursor.split(".")[1] ?? "", "base64url").toString()).not.toContain("Acme");
+  });
+
+  it("rejects every payout scope substitution and malformed token class", () => {
+    const secret = "payout-secret-that-is-longer-than-thirty-two-encoded-bytes", hash = "a".repeat(64);
+    const scope: PayoutCursorScope = { actorUserId: id(1), sessionId: id(2), tenantId: id(3), locationId: id(4),
+      supportGrantId: id(5), businessDate: "2026-09-18", operationsAuthority: hash,
+      payrollAuthority: hash, employeeAuthority: hash };
+    const cursor = encodePayoutCursor(secret, scope, { snapshotId: id(6), asOf: "2026-09-20T00:00:00Z",
+      limit: 2, after: { occurredAt: "2026-09-18T17:00:00Z", recordId: id(7) } });
+    const substitutions: PayoutCursorScope[] = [
+      { ...scope, actorUserId: id(8) }, { ...scope, sessionId: id(8) }, { ...scope, tenantId: id(8) },
+      { ...scope, locationId: id(8) }, { ...scope, supportGrantId: null },
+      { ...scope, businessDate: "2026-09-19" }
+    ];
+    for (const changed of substitutions) expect(parsePayoutCursor(cursor, secret, changed)).toBeNull();
+    for (const malformed of ["", cursor.slice(0, -1), `${cursor}x`, `${cursor}.x`, "x".repeat(2001),
+      cursor.replace(/\./u, ".="), cursor.replace(/^v1/u, "v2")]) {
+      expect(parsePayoutCursor(malformed, secret, scope)).toBeNull();
+    }
+    expect(parsePayoutCursor(cursor, secret, { ...scope, operationsAuthority: "b".repeat(64) }))
+      .toMatchObject({ authorityChanged: true });
+    expect(parsePayoutCursor(cursor, secret, { ...scope, payrollAuthority: "b".repeat(64) }))
+      .toMatchObject({ authorityChanged: true });
+    expect(parsePayoutCursor(cursor, secret, { ...scope, employeeAuthority: "b".repeat(64) }))
+      .toMatchObject({ authorityChanged: true });
+  });
+
+  it("rejects signed payout state mutations, cursor-domain substitution, and noncanonical base64url", () => {
+    const secret = "payout-secret-that-is-longer-than-thirty-two-encoded-bytes", hash = "a".repeat(64);
+    const scope: PayoutCursorScope = { actorUserId: id(1), sessionId: id(2), tenantId: id(3), locationId: id(4),
+      supportGrantId: null, businessDate: "2026-09-18", operationsAuthority: hash,
+      payrollAuthority: hash, employeeAuthority: hash };
+    const cursor = encodePayoutCursor(secret, scope, { snapshotId: id(5), asOf: "2026-09-20T00:00:00Z",
+      limit: 2, after: { occurredAt: "2026-09-18T17:00:00Z", recordId: id(6) } });
+    const resign = (change: (payload: Record<string, unknown>) => void) => {
+      const payload = JSON.parse(Buffer.from(cursor.split(".")[1] as string, "base64url").toString()) as Record<string, unknown>;
+      change(payload);
+      const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url"), signed = `v1.${encoded}`;
+      const key = createHmac("sha256", secret).update("bm:payout-cursor:v1").digest();
+      return `${signed}.${createHmac("sha256", key).update(signed).digest("base64url")}`;
+    };
+    for (const mutation of [
+      (p: Record<string, unknown>) => { p.f = "complete"; },
+      (p: Record<string, unknown>) => { p.n = 101; },
+      (p: Record<string, unknown>) => { p.z = "invalid"; },
+      (p: Record<string, unknown>) => { p.k = { o: "invalid", r: id(6) }; },
+      (p: Record<string, unknown>) => { p.extra = true; }
+    ]) expect(parsePayoutCursor(resign(mutation), secret, scope)).toBeNull();
+    const vendorCursor = encodePermanentVendorCursor(secret, { actorUserId: id(1), sessionId: id(2),
+      tenantId: id(3), locationId: id(4), supportGrantId: null, authorityVersion: hash },
+    { limit: 2, lastVendorId: id(6) });
+    expect(parsePayoutCursor(vendorCursor, secret, scope)).toBeNull();
+    const [version, payload, signature] = cursor.split(".");
+    expect(parsePayoutCursor(`${version}.${payload}=.${signature}`, secret, scope)).toBeNull();
+  });
+
+  it("rejects vendor scope substitutions, authority changes, and malformed tokens", () => {
+    const secret = "vendor-secret-that-is-longer-than-thirty-two-encoded-bytes", hash = "b".repeat(64);
+    const scope: PermanentVendorCursorScope = { actorUserId: id(1), sessionId: id(2), tenantId: id(3),
+      locationId: id(4), supportGrantId: id(5), authorityVersion: hash };
+    const cursor = encodePermanentVendorCursor(secret, scope, { limit: 50, lastVendorId: id(7) });
+    for (const changed of [{ ...scope, actorUserId: id(8) }, { ...scope, sessionId: id(8) },
+      { ...scope, tenantId: id(8) }, { ...scope, locationId: id(8) }, { ...scope, supportGrantId: null }]) {
+      expect(parsePermanentVendorCursor(cursor, secret, changed)).toBeNull();
+    }
+    expect(parsePermanentVendorCursor(cursor, secret, { ...scope, authorityVersion: "c".repeat(64) }))
+      .toMatchObject({ authorityChanged: true });
+    for (const malformed of ["", cursor.slice(0, -1), `${cursor}x`, `${cursor}.x`, "x".repeat(2001),
+      cursor.replace(/^v1/u, "v2")]) expect(parsePermanentVendorCursor(malformed, secret, scope)).toBeNull();
+    expect(Buffer.from(cursor.split(".")[1] as string, "base64url").toString()).not.toMatch(/normalized|name|count/iu);
+  });
+});
+
+describe("BM-013 HTTP request boundary helpers", () => {
+  const request = (body: BodyInit, contentType = "application/json") => new Request("http://localhost/test", {
+    method: "POST", headers: { "content-type": contentType }, body, duplex: "half"
+  } as RequestInit & { duplex: "half" });
+
+  it.each(["application/json", "application/json; charset=utf-8", "Application/JSON ; Charset=UTF-8"])(
+    "accepts supported JSON content type %s", (contentType) => expect(isOperationsJsonRequest(request("{}", contentType))).toBe(true));
+  it.each(["text/plain", "application/problem+json", "application/jsonp", "application/json; boundary=x"])(
+    "rejects unsupported content type %s", (contentType) => expect(isOperationsJsonRequest(request("{}", contentType))).toBe(false));
+
+  it("enforces the exact 65,536-byte limit for declared and chunked bodies", async () => {
+    const exact = JSON.stringify({ value: "x".repeat(65_524) });
+    expect(Buffer.byteLength(exact)).toBe(65_536);
+    await expect(readOperationsJson(request(exact))).resolves.toEqual({ value: "x".repeat(65_524) });
+    const oversized = JSON.stringify({ value: "x".repeat(65_525) });
+    await expect(readOperationsJson(request(oversized))).rejects.toThrow();
+    const stream = new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(new TextEncoder().encode("x".repeat(40_000)));
+      controller.enqueue(new TextEncoder().encode("x".repeat(25_537)));
+      controller.close();
+    } });
+    await expect(readOperationsJson(request(stream))).rejects.toThrow();
+  });
+
+  it("rejects malformed JSON and invalid idempotency keys", async () => {
+    await expect(readOperationsJson(request("{"))).rejects.toThrow();
+    for (const key of [null, "", "x".repeat(129), "control\u0001key"]) {
+      const headers = new Headers(); if (key !== null) headers.set("idempotency-key", key);
+      expect(operationsIdempotencyKey(new Request("http://localhost", { headers }))).toBeNull();
+    }
+    expect(operationsIdempotencyKey(new Request("http://localhost", {
+      headers: { "idempotency-key": "x".repeat(128) } }))).toBe("x".repeat(128));
   });
 });

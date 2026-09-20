@@ -335,7 +335,7 @@ export function parsePayoutCreate(value: unknown): PayoutCreateCommand | null {
       !["Vendor", "Payroll", "Owner Expense"].includes(body.purpose as string) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;
   const amount = parsePositiveMoney(body.amount);
-  if (amount === null) return null;
+  if (amount === null || (amount.minorUnits.length === 19 && amount.minorUnits > "9223372036854775807")) return null;
   let evidenceIds: readonly string[] | undefined;
   if (body.evidence_ids !== undefined) {
     if (!Array.isArray(body.evidence_ids) || body.evidence_ids.length > 20 ||
@@ -393,7 +393,8 @@ export function parsePermanentVendorCreate(value: unknown): PermanentVendorCreat
 }
 
 function validMoney(value: { readonly currency: string; readonly minorUnits: string }): boolean {
-  return /^[A-Z]{3}$/u.test(value.currency) && /^[1-9][0-9]{0,18}$/u.test(value.minorUnits);
+  return /^[A-Z]{3}$/u.test(value.currency) && /^[1-9][0-9]{0,18}$/u.test(value.minorUnits) &&
+    (value.minorUnits.length < 19 || value.minorUnits <= "9223372036854775807");
 }
 
 function projectPayoutCommon(value: PayoutSourceCommon) {

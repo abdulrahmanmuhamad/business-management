@@ -4,6 +4,8 @@ Date: 2026-09-20
 
 Ticket: BM-013 HTTP/Application layer
 
+Remediation: QA R1; the final remediation SHA is recorded in the delivery report.
+
 Branch: `codex/bm013-application`
 
 Approved base: `2aeb05e19f2fc12cad78154aa43b9e6a09f94ac5`
@@ -135,3 +137,25 @@ Deferred: UI, Owner Demo, demo data/accounts, deployment, lifecycle/binding
 management, correction/cancellation, totals/exports, BM-014+, push, pull request,
 merge, and production release. Lead or QA approval remains required before merge,
 and human approval remains required before production release.
+
+## QA remediation R1
+
+R1 adds application-boundary matrices without changing the six-route surface.
+Unit coverage now exercises all conditional payout forms, exact signed-bigint
+limits, malformed nested values, duplicate evidence identifiers, identity-isolated
+rate buckets, strict JSON/body/idempotency boundaries, and systematic payout and
+vendor cursor scope, authority, domain, encoding, truncation, extension, signing,
+key-rotation, keyset and length failures. PostgreSQL application coverage proves
+vendor and payout replay, changed-payload conflicts, concurrent normalized vendor
+uniqueness, exact committed side-effect counts, reference-only event privacy and
+frozen payout traversal. The browser/API journey proves authentication, origin,
+content-type, malformed JSON, idempotency-key, public conflict mapping, no-store,
+request-ID error envelopes, cursor rejection, signed-bigint rejection and canonical
+vendor/payout projections through the built application.
+
+The new adversarial money case found one production defect: payout parsing accepted
+a positive decimal string above PostgreSQL's signed-bigint ceiling and deferred the
+failure to Foundation. The request parser now rejects such values before database
+access; the shared Safe Drop behavior is unchanged. No contract, migration,
+database Foundation operation, dependency, lockfile, workflow, worker, UI or later
+ticket file changed.

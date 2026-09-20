@@ -1,5 +1,6 @@
-import { databaseErrorCode } from "@bm/database";
-import { SafeDropProjectionConflictError } from "./operations";
+import { createHash } from "node:crypto";
+import { databaseErrorCode, OperationsConflictError } from "@bm/database";
+import { OperationsProjectionConflictError, SafeDropProjectionConflictError } from "./operations";
 import {
   isScheduleJsonRequest,
   readScheduleJson,
@@ -10,10 +11,25 @@ import {
 export const isOperationsJsonRequest = isScheduleJsonRequest;
 export const readOperationsJson = readScheduleJson;
 export const safeDropIdempotencyKey = scheduleIdempotencyKey;
+export const operationsIdempotencyKey = scheduleIdempotencyKey;
 
 export function parseSafeDropLimit(value: string | null): number | null {
   if (value === null) return 50;
   return /^\d{1,3}$/u.test(value) && Number(value) >= 1 && Number(value) <= 100 ? Number(value) : null;
+}
+export const parseOperationsLimit = parseSafeDropLimit;
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).sort().join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object).sort().map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function operationsAuthorityVersion(policy: unknown, domain: string): string {
+  return createHash("sha256").update(domain).update("\0").update(canonical(policy)).digest("hex");
 }
 
 export function operationsError(
@@ -27,12 +43,20 @@ export function operationsError(
 }
 
 export function operationsRateLimitError(retryAfterSeconds: number): Response {
-  return operationsError("RATE_LIMITED", 429, "Too many Safe Drop mutation attempts.", {
+  return operationsError("RATE_LIMITED", 429, "Too many Operations mutation attempts.", {
     "retry-after": Math.max(1, Math.ceil(retryAfterSeconds)).toString()
   });
 }
 
 export function operationsDatabaseError(error: unknown, operation: "create" | "get" | "list"): Response {
+  if (error instanceof OperationsConflictError) {
+    return error.conflictKind === "STATE_CONFLICT"
+      ? operationsError("STATE_CONFLICT", 409, "The requested operation conflicts with current state.")
+      : operationsError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.");
+  }
+  if (error instanceof OperationsProjectionConflictError) {
+    return operationsError("UNAVAILABLE", 503, "Operations are temporarily unavailable.");
+  }
   if (error instanceof SafeDropProjectionConflictError) {
     return operationsError("STATE_CONFLICT", 409, "The Safe Drop snapshot changed. Restart pagination.");
   }
@@ -65,5 +89,50 @@ export function operationsDatabaseError(error: unknown, operation: "create" | "g
     case "BM503":
     default:
       return operationsError("UNAVAILABLE", 503, "Safe Drops are temporarily unavailable.");
+  }
+}
+
+export function payoutDatabaseError(error: unknown, operation: "create" | "get" | "list"): Response {
+  if (error instanceof OperationsConflictError) {
+    return error.conflictKind === "IDEMPOTENCY_CONFLICT"
+      ? operationsError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.")
+      : operationsError("STATE_CONFLICT", 409, "The payout state changed. Restart pagination.");
+  }
+  if (error instanceof OperationsProjectionConflictError) {
+    return operationsError("UNAVAILABLE", 503, "Payouts are temporarily unavailable.");
+  }
+  if (error instanceof TypeError || error instanceof RangeError) {
+    return operationsError("INVALID_FIELDS", 422, "Payout fields are not semantically valid.");
+  }
+  switch (databaseErrorCode(error)) {
+    case "42501": return operationsError("FORBIDDEN", 403, "Payout access is not authorized.");
+    case "BM404": case "P0002": case "23503":
+      return operationsError("NOT_FOUND", 404, "The requested payout was not found.");
+    case "40001": case "55000": return operation === "list"
+      ? operationsError("STATE_CONFLICT", 409, "The payout state changed. Restart pagination.")
+      : operationsError("UNAVAILABLE", 503, "Payouts are temporarily unavailable.");
+    case "BM422": case "22003": case "22023": case "23514":
+      return operationsError("INVALID_FIELDS", 422, "Payout fields are not semantically valid.");
+    default: return operationsError("UNAVAILABLE", 503, "Payouts are temporarily unavailable.");
+  }
+}
+
+export function permanentVendorDatabaseError(error: unknown): Response {
+  if (error instanceof OperationsConflictError) {
+    return error.conflictKind === "STATE_CONFLICT"
+      ? operationsError("STATE_CONFLICT", 409, "The vendor conflicts with current state.")
+      : operationsError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.");
+  }
+  if (error instanceof OperationsProjectionConflictError) {
+    return operationsError("UNAVAILABLE", 503, "Vendors are temporarily unavailable.");
+  }
+  if (error instanceof TypeError || error instanceof RangeError) {
+    return operationsError("INVALID_FIELDS", 422, "Vendor fields are not semantically valid.");
+  }
+  switch (databaseErrorCode(error)) {
+    case "42501": return operationsError("FORBIDDEN", 403, "Vendor access is not authorized.");
+    case "BM404": case "P0002": case "23503":
+      return operationsError("NOT_FOUND", 404, "The requested vendor was not found.");
+    default: return operationsError("UNAVAILABLE", 503, "Vendors are temporarily unavailable.");
   }
 }

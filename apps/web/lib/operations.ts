@@ -1,18 +1,31 @@
 import {
+  createPayout,
+  createPermanentVendor,
   createSafeDrop,
+  getPayout,
+  getPermanentVendor,
   getSafeDrop,
+  listPayouts,
+  listPermanentVendors,
   listSafeDrops,
   type DatabasePool,
   type OperationsSessionContext,
+  type PayoutPage,
+  type PermanentVendorPage,
   type SafeDropContinuation,
   type SafeDropKeyset,
   type SafeDropPage
 } from "@bm/database";
 import {
+  projectPayout,
+  projectPayoutPage,
+  projectPermanentVendor,
+  projectPermanentVendorPage,
   projectSafeDrop,
   projectSafeDropPage,
   type PublicSafeDrop,
   type PublicSafeDropPage,
+  type PayoutCreateCommand,
   type SafeDropCreateCommand
 } from "@bm/domain";
 
@@ -103,4 +116,85 @@ export function safeDropContinuation(input: {
   return input.after === undefined
     ? { snapshotId: input.snapshotId, asOf: input.asOf }
     : { snapshotId: input.snapshotId, asOf: input.asOf, after: input.after };
+}
+
+export class OperationsProjectionConflictError extends Error {
+  public constructor() {
+    super("Operations projection is inconsistent.");
+    this.name = "OperationsProjectionConflictError";
+  }
+}
+
+function safeProject<T>(project: () => T): T {
+  try { return project(); } catch { throw new OperationsProjectionConflictError(); }
+}
+
+export function createPayoutApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly body: PayoutCreateCommand; readonly idempotencyKey: string;
+}): Promise<Record<string, unknown>> {
+  return createPayout(pool, {
+    sessionId: input.sessionId,
+    ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
+    locationId: input.locationId,
+    ...input.body,
+    idempotencyKey: input.idempotencyKey
+  })
+    .then((result) => safeProject(() => projectPayout(result)));
+}
+
+export async function getPayoutApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly recordId: string;
+}): Promise<Record<string, unknown> | null> {
+  const result = await getPayout(pool, input);
+  return result === null ? null : safeProject(() => projectPayout(result));
+}
+
+export interface PayoutApplicationPage {
+  readonly foundation: PayoutPage;
+  readonly project: (nextCursor: string | null) => ReturnType<typeof projectPayoutPage>;
+}
+
+export async function listPayoutsApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly businessDate: string; readonly limit: number;
+  readonly continuation?: Parameters<typeof listPayouts>[1]["continuation"];
+}): Promise<PayoutApplicationPage> {
+  const foundation = await listPayouts(pool, {
+    sessionId: input.sessionId,
+    ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
+    locationId: input.locationId,
+    businessDate: input.businessDate,
+    limit: input.limit,
+    ...(input.continuation === undefined ? {} : { continuation: input.continuation })
+  });
+  if (foundation.hasMore !== (foundation.nextKey !== null)) throw new OperationsProjectionConflictError();
+  safeProject(() => foundation.items.map(projectPayout));
+  return { foundation, project: (nextCursor) => safeProject(() => projectPayoutPage(foundation.items, nextCursor)) };
+}
+
+export function createPermanentVendorApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly pathLocationId: string; readonly name: string; readonly locationIds: readonly string[];
+  readonly idempotencyKey: string;
+}) {
+  return createPermanentVendor(pool, input).then((result) => safeProject(() => projectPermanentVendor(result)));
+}
+
+export async function getPermanentVendorApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly pathLocationId: string; readonly vendorId: string;
+}) {
+  const result = await getPermanentVendor(pool, input);
+  return result === null ? null : safeProject(() => projectPermanentVendor(result));
+}
+
+export interface PermanentVendorApplicationPage {
+  readonly foundation: PermanentVendorPage;
+  readonly project: (nextCursor: string | null) => ReturnType<typeof projectPermanentVendorPage>;
+}
+
+export async function listPermanentVendorsApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly pathLocationId: string; readonly limit: number; readonly afterVendorId?: string;
+}): Promise<PermanentVendorApplicationPage> {
+  const foundation = await listPermanentVendors(pool, input);
+  safeProject(() => foundation.items.map(projectPermanentVendor));
+  return { foundation,
+    project: (nextCursor) => safeProject(() => projectPermanentVendorPage(foundation.items, nextCursor)) };
 }

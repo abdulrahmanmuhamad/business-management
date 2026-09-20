@@ -78,12 +78,14 @@ const mg04ConcurrencyMigrations = ["033_mg04_business_day_concurrency.sql"];
 const mg04ConcurrencyChecksum = "26a36da3b4d79999481460872759cfa3a34904475c4b43da3231189003e1ae10";
 const mg04PayoutMigrations = ["034_mg04_operations_payouts.sql"];
 const mg04PayoutChecksum = "66cb651474fc700fa329de0b73a30b7e02faffb23d497a6747d6c60140849976";
+const bm013FoundationMigrations = ["035_bm013_foundation_followup.sql"];
+const bm013FoundationChecksum = "d8254bae1761b6947fe0c019373e818c49ee6aac388fc1bb0fa0cd46d55aaad7";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
   ...scheduleFoundationMigrations, ...bm009BridgeMigrations, ...bm009ReadReplayMigrations,
   ...bm010LiveAccessMigrations, ...bm011SupportMigrations, ...mg04OperationsMigrations,
-  ...mg04ConcurrencyMigrations, ...mg04PayoutMigrations
+  ...mg04ConcurrencyMigrations, ...mg04PayoutMigrations, ...bm013FoundationMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -644,9 +646,67 @@ describe("forward migration discipline", () => {
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
   }));
+  it("atomically rejects migration 035 when migration-034 vendor state is nonempty", () =>
+    disposable(async (url) => {
+      await applyExactMigrations(url, allMigrations.slice(0, -1));
+      const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
+      runtimeConnection.pathname = new URL(url).pathname;
+      const runtime = createDatabasePool(runtimeConnection.toString());
+      const database = createDatabasePool(url);
+      const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID();
+      const actorId = await provisionIdentity(runtime, {
+        email: `migration-035-${randomUUID()}@example.test`,
+        name: "Synthetic migration 035 actor", emailVerified: true
+      });
+      try {
+        await createTenantFoundation(runtime, {
+          tenantId, legalEntityId, locationId,
+          tenantName: "Synthetic 035 guard tenant",
+          legalEntityName: "Synthetic 035 guard entity",
+          locationName: "Synthetic 035 guard location",
+          locationType: "gas_station", timezone: "America/New_York",
+          currency: "USD", currencyPrecision: 2,
+          pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
+        });
+        const client = await database.connect();
+        try {
+          await client.query("BEGIN");
+          await client.query("SET LOCAL ROLE bm_queue_executor");
+          await client.query(
+            `INSERT INTO bm.permanent_vendors
+               (tenant_id,id,name,created_by_actor_id)
+             VALUES ($1,$2,'Legacy vendor must not be disclosed',$3)`,
+            [tenantId, randomUUID(), actorId]
+          );
+          await client.query("COMMIT");
+        } finally { client.release(); }
+        const rejected = run("migrate.mjs", url);
+        expect(rejected.status).not.toBe(0);
+        expect(rejected.stderr).toContain("035 requires empty permanent-vendor state");
+        expect(rejected.stderr).not.toContain("Legacy vendor");
+        const verifyClient = await database.connect();
+        try {
+          await verifyClient.query("BEGIN");
+          await verifyClient.query("SET LOCAL ROLE bm_queue_executor");
+          expect((await verifyClient.query(
+            "SELECT count(*)::int AS count FROM bm.permanent_vendors"
+          )).rows[0]).toEqual({ count: 1 });
+          await verifyClient.query("ROLLBACK");
+        } finally { verifyClient.release(); }
+        expect((await database.query(
+          `SELECT count(*)::int AS count FROM information_schema.columns
+            WHERE table_schema='bm' AND table_name='permanent_vendors'
+              AND column_name='normalized_name'`
+        )).rows[0]).toEqual({ count: 0 });
+        expect((await database.query(
+          "SELECT count(*)::int AS count FROM bm_migrations.applied WHERE name=$1",
+          [bm013FoundationMigrations[0]]
+        )).rows[0]).toEqual({ count: 0 });
+      } finally { await runtime.end(); await database.end(); }
+    }));
   it("upgrades 030 support rows conservatively and installs the BM-011 command boundary", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -4));
+      await applyExactMigrations(url, allMigrations.slice(0, -5));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -709,11 +769,12 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-4)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-5)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql"
+          "applied 034_mg04_operations_payouts.sql",
+          "applied 035_bm013_foundation_followup.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -825,7 +886,7 @@ describe("forward migration discipline", () => {
     }));
   it("upgrades seeded identity, access, schedule, support, and PNC data from exact 031 to current", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -3));
+      await applyExactMigrations(url, allMigrations.slice(0, -4));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -903,10 +964,11 @@ describe("forward migration discipline", () => {
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
-          ...allMigrations.slice(0, -3).map((name) => `unchanged ${name}`),
+          ...allMigrations.slice(0, -4).map((name) => `unchanged ${name}`),
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql"
+          "applied 034_mg04_operations_payouts.sql",
+          "applied 035_bm013_foundation_followup.sql"
         ]);
         const retainedClient = await database.connect();
         await retainedClient.query("BEGIN");
@@ -950,7 +1012,7 @@ describe("forward migration discipline", () => {
     }));
   it("upgrades populated exact 032 state through 033/034 without data or function-security drift", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -2));
+      await applyExactMigrations(url, allMigrations.slice(0, -3));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -1109,9 +1171,10 @@ describe("forward migration discipline", () => {
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
-          ...allMigrations.slice(0, -2).map((name) => `unchanged ${name}`),
+          ...allMigrations.slice(0, -3).map((name) => `unchanged ${name}`),
           "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql"
+          "applied 034_mg04_operations_payouts.sql",
+          "applied 035_bm013_foundation_followup.sql"
         ]);
         expect(await functionIdentity()).toEqual(securityBefore);
         expect(securityBefore).toEqual([
@@ -1142,7 +1205,7 @@ describe("forward migration discipline", () => {
     }));
   it("upgrades populated exact 033 state through only 034 and replays unchanged", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -1));
+      await applyExactMigrations(url, allMigrations.slice(0, -2));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -1214,8 +1277,9 @@ describe("forward migration discipline", () => {
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
-          ...allMigrations.slice(0, -1).map((name) => `unchanged ${name}`),
-          "applied 034_mg04_operations_payouts.sql"
+          ...allMigrations.slice(0, -2).map((name) => `unchanged ${name}`),
+          "applied 034_mg04_operations_payouts.sql",
+          "applied 035_bm013_foundation_followup.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         const payoutFoundation = await database.query<{
@@ -1332,7 +1396,8 @@ describe("forward migration discipline", () => {
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql"
+          "applied 034_mg04_operations_payouts.sql",
+          "applied 035_bm013_foundation_followup.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1579,7 +1644,8 @@ describe("forward migration discipline", () => {
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql"
+          "applied 034_mg04_operations_payouts.sql",
+          "applied 035_bm013_foundation_followup.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1767,7 +1833,8 @@ describe("forward migration discipline", () => {
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql"
+          "applied 034_mg04_operations_payouts.sql",
+          "applied 035_bm013_foundation_followup.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2008,7 +2075,8 @@ describe("forward migration discipline", () => {
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql"
+          "applied 034_mg04_operations_payouts.sql",
+          "applied 035_bm013_foundation_followup.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2685,6 +2753,10 @@ describe("R2-01 clean checkout migration integrity", () => {
     const source = readFileSync(resolve(directory, mg04PayoutMigrations[0] ?? ""));
     expect(migrationChecksums(source).checksum).toBe(mg04PayoutChecksum);
   });
+  it("pins the BM-013 Foundation follow-up migration checksum", () => {
+    const source = readFileSync(resolve(directory, bm013FoundationMigrations[0] ?? ""));
+    expect(migrationChecksums(source).checksum).toBe(bm013FoundationChecksum);
+  });
   it("recognizes the authorized Operations slice through migration 034", () => {
     expect(readdirSync(directory).filter((name) => /^03[234]_.*\.sql$/u.test(name)))
       .toEqual([
@@ -2694,21 +2766,21 @@ describe("R2-01 clean checkout migration integrity", () => {
       ]);
   });
   it("preserves migrations 001-032 byte-for-byte from the approved MG-04 base SHA", () => {
-    for (const name of allMigrations.slice(0, -2)) {
+    for (const name of allMigrations.slice(0, -3)) {
       const blob = spawnSync("git", ["show", `4f3ef8aa581c350755782929d55e2cdf2fa85288:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it("preserves migrations 001-033 byte-for-byte from the approved payout base SHA", () => {
-    for (const name of allMigrations.slice(0, -1)) {
+    for (const name of allMigrations.slice(0, -2)) {
       const blob = spawnSync("git", ["show", `d5b024b7538fa144db244087f3a51dfc07cd6aa2:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it("preserves migrations 001-031 byte-for-byte from the pre-Operations base SHA", () => {
-    for (const name of allMigrations.slice(0, -3)) {
+    for (const name of allMigrations.slice(0, -4)) {
       const blob = spawnSync("git", ["show", `a3bbd4680fe9e4d8cbaeecfebb4d569bffd45c07:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);

@@ -6,6 +6,7 @@ import {
   validatePayoutCreateInput,
   type CreatePayoutInput
 } from "../../packages/database/src/operations.js";
+import { normalizePermanentVendorName } from "../../packages/domain/src/operations.js";
 
 const ids = {
   session: "20000000-0000-4000-8000-000000000001",
@@ -14,6 +15,34 @@ const ids = {
   subject: "20000000-0000-4000-8000-000000000004",
   evidence: "20000000-0000-4000-8000-000000000005"
 } as const;
+
+describe("BM-013 permanent-vendor identity", () => {
+  it.each([
+    ["  ACME\t\n Supply  ", "acme supply"],
+    ["ＡＣＭＥ", "acme"],
+    ["Cafe\u0301", "café"],
+    ["\u00a0Straße\u2028WAREHOUSE\u3000", "straße warehouse"],
+    ["İSTANBUL", "i̇stanbul"]
+  ])("uses exact ECMAScript NFKC/whitespace/default-case semantics", (input, expected) => {
+    expect(normalizePermanentVendorName(input)).toMatchObject({ normalizedName: expected });
+  });
+
+  it("keeps the display name separate from internal identity", () => {
+    expect(normalizePermanentVendorName("  ACME\t Supply  ")).toEqual({
+      displayName: "ACME\t Supply",
+      normalizedName: "acme supply"
+    });
+  });
+
+  it.each(["", " \t\r\n\u00a0", "\u3000"])("rejects empty normalized input", (input) => {
+    expect(() => normalizePermanentVendorName(input)).toThrow(/empty/iu);
+  });
+
+  it("enforces the 200-code-unit contract boundary", () => {
+    expect(normalizePermanentVendorName("x".repeat(200)).normalizedName).toHaveLength(200);
+    expect(() => normalizePermanentVendorName("x".repeat(201))).toThrow(/200/iu);
+  });
+});
 
 function validInput(overrides: Partial<CreatePayoutInput> = {}): CreatePayoutInput {
   return {

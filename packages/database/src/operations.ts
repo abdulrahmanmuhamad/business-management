@@ -1,5 +1,6 @@
 import type { DatabasePool, TenantClient } from "./pool.js";
 import { withApplicationTransaction } from "./pool.js";
+import { normalizePermanentVendorName } from "@bm/domain";
 
 export const safeDropCategories = ["PNC Safe", "Reg Safe", "Liquid Cash"] as const;
 export type SafeDropCategory = typeof safeDropCategories[number];
@@ -477,14 +478,24 @@ export interface PayoutKeyset {
   readonly recordId: string;
 }
 
+export interface PayoutTraversalContinuation {
+  readonly snapshotId: string;
+  readonly asOf: string;
+  readonly after?: PayoutKeyset;
+}
+
 export interface ListPayoutsInput extends OperationsSessionContext {
   readonly locationId: string;
   readonly businessDate: string;
   readonly limit?: number;
+  readonly continuation?: PayoutTraversalContinuation;
+  /** @deprecated Migration-034 compatibility only; new callers use continuation. */
   readonly after?: PayoutKeyset;
 }
 
 export interface PayoutPage {
+  readonly snapshotId: string;
+  readonly asOf: string;
   readonly items: readonly PayoutProjection[];
   readonly hasMore: boolean;
   readonly nextKey: PayoutKeyset | null;
@@ -502,21 +513,48 @@ export function listPayouts(
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
     throw new TypeError("limit must be an integer from 1 through 100.");
   }
+  if (input.continuation !== undefined) {
+    assertUuid(input.continuation.snapshotId, "continuation.snapshotId");
+    assertInstant(input.continuation.asOf, "continuation.asOf");
+    if (input.continuation.after !== undefined) {
+      assertInstant(input.continuation.after.occurredAt, "continuation.after.occurredAt");
+      assertUuid(input.continuation.after.recordId, "continuation.after.recordId");
+    }
+  }
   if (input.after !== undefined) {
     assertInstant(input.after.occurredAt, "after.occurredAt");
     assertUuid(input.after.recordId, "after.recordId");
   }
+  if (input.after !== undefined && input.continuation === undefined) {
+    const after = input.after;
+    return withApplicationTransaction(pool, async (client) => {
+      const legacy = await selectJson<Omit<PayoutPage, "snapshotId" | "asOf">>(client,
+        "SELECT bm.list_payouts($1,$2,$3,$4::date,$5::timestamptz,$6,$7) AS result",
+        [input.sessionId, input.supportGrantId ?? null, input.locationId,
+          input.businessDate, after.occurredAt, after.recordId, limit]
+      );
+      return {
+        snapshotId: "00000000-0000-5000-8000-000000000000",
+        asOf: after.occurredAt,
+        ...legacy
+      };
+    });
+  }
   return withApplicationTransaction(pool, (client) => selectJson(client,
-    `SELECT bm.list_payouts(
-       $1,$2,$3,$4::date,$5::timestamptz,$6,$7
+    `SELECT bm.list_payouts_frozen(
+       $1,$2,$3,$4::date,$5,$6::timestamptz,$7::timestamptz,$8,$9
      ) AS result`,
     [input.sessionId, input.supportGrantId ?? null, input.locationId,
-      input.businessDate, input.after?.occurredAt ?? null,
-      input.after?.recordId ?? null, limit]
+      input.businessDate, input.continuation?.snapshotId ?? null,
+      input.continuation?.asOf ?? null,
+      input.continuation?.after?.occurredAt ?? null,
+      input.continuation?.after?.recordId ?? null, limit]
   ));
 }
 
 export interface CreatePermanentVendorInput extends OperationsSessionContext {
+  /** Exact path location used as the non-composable authority anchor. */
+  readonly pathLocationId?: string;
   readonly name: string;
   readonly locationIds: readonly string[];
   readonly idempotencyKey: string;
@@ -524,10 +562,25 @@ export interface CreatePermanentVendorInput extends OperationsSessionContext {
 
 export interface PermanentVendorResult {
   readonly id: string;
-  readonly tenantId: string;
-  readonly name: string;
-  readonly locationIds: readonly string[];
   readonly version: number;
+  readonly name: string;
+  readonly locationBindings: readonly { readonly locationId: string }[];
+}
+
+export interface GetPermanentVendorInput extends OperationsSessionContext {
+  readonly pathLocationId: string;
+  readonly vendorId: string;
+}
+
+export interface ListPermanentVendorsInput extends OperationsSessionContext {
+  readonly pathLocationId: string;
+  readonly limit?: number;
+  readonly afterVendorId?: string;
+}
+
+export interface PermanentVendorPage {
+  readonly items: readonly PermanentVendorResult[];
+  readonly nextVendorId: string | null;
 }
 
 export function createPermanentVendor(
@@ -536,10 +589,7 @@ export function createPermanentVendor(
 ): Promise<PermanentVendorResult> {
   assertUuid(input.sessionId, "sessionId");
   if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
-  const name = input.name.trim();
-  if (name.length === 0 || name.length > 200) {
-    throw new TypeError("name must contain 1 to 200 nonblank characters.");
-  }
+  const name = normalizePermanentVendorName(input.name);
   if (input.locationIds.length === 0) throw new TypeError("locationIds must not be empty.");
   for (const locationId of input.locationIds) assertUuid(locationId, "locationId");
   const locationIds = [...new Set(input.locationIds)].sort();
@@ -547,8 +597,50 @@ export function createPermanentVendor(
     throw new TypeError("locationIds must be unique.");
   }
   assertPayoutIdempotencyKey(input.idempotencyKey);
+  const pathLocationId = input.pathLocationId ?? locationIds[0];
+  if (pathLocationId === undefined || !locationIds.includes(pathLocationId)) {
+    throw new TypeError("pathLocationId must occur in locationIds.");
+  }
+  assertUuid(pathLocationId, "pathLocationId");
   return withApplicationTransaction(pool, (client) => selectJson(client,
-    "SELECT bm.create_permanent_vendor($1,$2,$3,$4::uuid[],$5) AS result",
-    [input.sessionId, input.supportGrantId ?? null, name, locationIds, input.idempotencyKey]
+    "SELECT bm.create_permanent_vendor($1,$2,$3,$4,$5::uuid[],$6,$7) AS result",
+    [input.sessionId, input.supportGrantId ?? null, pathLocationId,
+      name.displayName, locationIds, name.normalizedName, input.idempotencyKey]
+  ));
+}
+
+export function getPermanentVendor(
+  pool: DatabasePool,
+  input: GetPermanentVendorInput
+): Promise<PermanentVendorResult | null> {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.pathLocationId, "pathLocationId");
+  assertUuid(input.vendorId, "vendorId");
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: PermanentVendorResult | null }>(
+      "SELECT bm.get_permanent_vendor($1,$2,$3,$4) AS result",
+      [input.sessionId, input.supportGrantId ?? null, input.pathLocationId, input.vendorId]
+    );
+    return result.rows[0]?.result ?? null;
+  });
+}
+
+export function listPermanentVendors(
+  pool: DatabasePool,
+  input: ListPermanentVendorsInput
+): Promise<PermanentVendorPage> {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.pathLocationId, "pathLocationId");
+  if (input.afterVendorId !== undefined) assertUuid(input.afterVendorId, "afterVendorId");
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError("limit must be an integer from 1 through 100.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    "SELECT bm.list_permanent_vendors($1,$2,$3,$4,$5) AS result",
+    [input.sessionId, input.supportGrantId ?? null, input.pathLocationId,
+      input.afterVendorId ?? null, limit]
   ));
 }

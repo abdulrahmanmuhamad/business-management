@@ -475,9 +475,9 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       idempotencyKey: randomUUID()
     });
     expect(vendor).toMatchObject({
-      tenantId: target.tenantId,
       name: "Synthetic Supplier",
-      locationIds: [target.locationA, target.locationB].sort(),
+      locationBindings: [target.locationA, target.locationB].sort()
+        .map((locationId) => ({ locationId })),
       version: 1
     });
 
@@ -780,7 +780,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     }))).rejects.toMatchObject({ code: "BM404" });
   });
 
-  it("uses employee-location payroll identity and preserves inactive history", async () => {
+  it("uses effective employee-location payroll identity and rejects expired assignments", async () => {
     const target = await fixture("subject");
     const subjectA = await actorAt(target, "employee", [target.locationA]);
     const subjectB = await actorAt(target, "employee", [target.locationB]);
@@ -790,16 +790,11 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
         WHERE tenant_id=$1 AND id=$2`,
       [target.tenantId, subjectA.employeeLocationIds[0]]
     ));
-    const payroll = await createPayout(pool, payoutInput(target, {
+    await expect(createPayout(pool, payoutInput(target, {
       purpose: "Payroll",
       paySubjectId: subjectA.employeeLocationIds[0],
       amount: { currency: "USD", minorUnits: "5000" }
-    }));
-    expect(payroll).toMatchObject({
-      projection: "authorized", purpose: "Payroll",
-      paySubjectId: subjectA.employeeLocationIds[0],
-      amount: { minorUnits: "5000" }
-    });
+    }))).rejects.toMatchObject({ code: "BM404" });
     await expect(createPayout(pool, payoutInput(target, {
       purpose: "Payroll", paySubjectId: subjectB.employeeLocationIds[0]
     }))).rejects.toMatchObject({ code: "BM404" });
@@ -962,7 +957,11 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       locationId: target.locationA,
       businessDate: "2026-09-17",
       limit: 1,
-      after: page1.nextKey ?? undefined
+      continuation: {
+        snapshotId: page1.snapshotId,
+        asOf: page1.asOf,
+        after: page1.nextKey ?? undefined
+      }
     });
     expect(page2.items).toHaveLength(1);
     expect(page2.items[0]?.id).not.toBe(page1.items[0]?.id);
@@ -1207,9 +1206,12 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       locationIds: [target.locationB, target.locationA],
       idempotencyKey: key
     } as const;
-    const created = await createPermanentVendor(pool, command);
-    expect(await createPermanentVendor(pool, command)).toEqual(created);
-    await expect(createPermanentVendor(pool, { ...command, name: "Changed Vendor" }))
+    await expect(createPermanentVendor(pool, command))
+      .rejects.toMatchObject({ code: "42501" });
+    const ownerCommand = { ...command, sessionId: target.owner.sessionId };
+    const created = await createPermanentVendor(pool, ownerCommand);
+    expect(await createPermanentVendor(pool, ownerCommand)).toEqual(created);
+    await expect(createPermanentVendor(pool, { ...ownerCommand, name: "Changed Vendor" }))
       .rejects.toMatchObject({ code: "BM409" });
     const employee = await actorAt(target, "employee", [target.locationA]);
     await expect(createPermanentVendor(pool, {
@@ -1230,7 +1232,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       name: "Support Scoped Vendor",
       locationIds: [target.locationA],
       idempotencyKey: randomUUID()
-    })).resolves.toMatchObject({ locationIds: [target.locationA] });
+    })).resolves.toMatchObject({ locationBindings: [{ locationId: target.locationA }] });
     await expect(createPermanentVendor(pool, {
       sessionId: support.sessionId,
       supportGrantId: support.grantId,

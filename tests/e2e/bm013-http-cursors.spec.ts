@@ -13,6 +13,17 @@ import {
   type HttpActor
 } from "./bm013-http-helpers.js";
 
+const CURSOR_SHAPE = /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/u;
+
+function tamperCursorTag(cursor: string): string {
+  const parts = cursor.split(".");
+  if (parts.length !== 3 || parts[2] === undefined || !CURSOR_SHAPE.test(cursor)) {
+    throw new Error("Cursor fixture is malformed.");
+  }
+  const tag = parts[2];
+  return `${parts[0]}.${parts[1]}.${tag[0] === "A" ? "B" : "A"}${tag.slice(1)}`;
+}
+
 function resignCursor(cursor: string, domain: string, mutate: (payload: Record<string, unknown>) => void,
   secret = process.env.BETTER_AUTH_SECRET ?? ""): string {
   const parts = cursor.split(".");
@@ -45,6 +56,14 @@ async function secondSession(runtime: ReturnType<typeof runtimePool>, actor: Htt
 }
 
 test.describe("BM-013 route-level cursor security", () => {
+  test("cursor tag tampering stays deterministic when the selected character is already A", () => {
+    const cursor = `v1.eyJ2IjoxfQ.${"A".repeat(43)}`;
+    const tampered = tamperCursorTag(cursor);
+    expect(tampered).not.toBe(cursor);
+    expect(tampered).toMatch(CURSOR_SHAPE);
+    expect(tampered.split(".")[2]?.at(0)).toBe("B");
+  });
+
   test("HTTP-CURSOR-01 binds payout cursor scope and keeps frozen traversal private", async ({ browser }) => {
     const runtime = runtimePool();
     const inspector = inspectionPool();
@@ -132,7 +151,10 @@ test.describe("BM-013 route-level cursor security", () => {
         `/api/v1/locations/${foreign.locations[0]}/payouts?business_date=${date}&cursor=${encodeURIComponent(cursor)}`
       ), 400, "INVALID_REQUEST");
 
-      const malformed = ["", "x", cursor.slice(0, -1), `${cursor}x`, cursor.replace(/.$/u, "A"),
+      const tamperedTag = tamperCursorTag(cursor);
+      expect(tamperedTag).not.toBe(cursor);
+      expect(tamperedTag).toMatch(CURSOR_SHAPE);
+      const malformed = ["", "x", cursor.slice(0, -1), `${cursor}x`, tamperedTag,
         cursor.replace(/./u, "=."), "x".repeat(2001),
         resignCursor(cursor, domain, () => {}, "rotated-secret-which-is-long-enough-000000000")];
       for (const value of malformed) {
@@ -217,9 +239,10 @@ test.describe("BM-013 route-level cursor security", () => {
         `/api/v1/locations/${target.locations[0]}/payouts?business_date=${payoutBody.business_date}&cursor=${encodeURIComponent(cursor)}`
       ), 400, "INVALID_REQUEST");
 
-      const lastCharacter = cursor.at(-1);
-      const changedLastCharacter = `${cursor.slice(0, -1)}${lastCharacter === "A" ? "B" : "A"}`;
-      for (const value of ["", "x", cursor.slice(0, -1), `${cursor}x`, changedLastCharacter,
+      const tamperedTag = tamperCursorTag(cursor);
+      expect(tamperedTag).not.toBe(cursor);
+      expect(tamperedTag).toMatch(CURSOR_SHAPE);
+      for (const value of ["", "x", cursor.slice(0, -1), `${cursor}x`, tamperedTag,
         cursor.replace(/./u, "=."), "x".repeat(2001),
         resignCursor(cursor, domain, () => {}, "rotated-secret-which-is-long-enough-000000000")]) {
         await expectErrorEnvelope(await context.request.get(`${vendorUrl}?cursor=${encodeURIComponent(value)}`),

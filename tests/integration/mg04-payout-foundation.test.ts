@@ -454,8 +454,10 @@ function payoutInput(
 }
 
 beforeAll(async () => {
-  const version = await inspector.query<{ server_version: string }>("SHOW server_version");
-  expect(version.rows[0]?.server_version).toBe("18.6");
+  const version = await inspector.query<{ server_version_num: number }>(
+    "SELECT current_setting('server_version_num')::integer AS server_version_num"
+  );
+  expect(version.rows[0]?.server_version_num).toBe(180006);
 });
 
 afterAll(async () => {

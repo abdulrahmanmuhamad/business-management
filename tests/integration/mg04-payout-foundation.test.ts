@@ -20,6 +20,7 @@ import {
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
   requestSupportGrant,
+  revokePermission,
   revokeSupportGrant,
   revokeTemporaryCoverageGrantForSubject,
   withTenantTransaction,
@@ -156,11 +157,11 @@ async function grant(
   target: Fixture,
   actor: Actor,
   locationId: string,
-  feature: "operations" | "payroll" | "schedules",
+  feature: "operations" | "payroll" | "schedules" | "evidence",
   actions: readonly ("view" | "create" | "manage_settings")[],
   fields: readonly string[]
-): Promise<void> {
-  await delegatePermission(pool, {
+): Promise<string> {
+  return delegatePermission(pool, {
     tenantId: target.tenantId,
     actorUserId: target.owner.userId,
     subjectMembershipId: actor.membershipId,
@@ -184,7 +185,12 @@ async function queueQuery(statement: string, values: readonly unknown[] = []): P
   }
 }
 
-async function cleanEvidence(target: Fixture, locationId: string): Promise<string> {
+async function cleanEvidence(
+  target: Fixture,
+  locationId: string,
+  sensitivity: "operational" | "payroll" | "mixed" = "operational",
+  purpose: "entry_attachment" | "pos_report" | "pnc_report" = "entry_attachment"
+): Promise<string> {
   const evidenceId = randomUUID();
   const client = await inspector.connect();
   try {
@@ -195,8 +201,8 @@ async function cleanEvidence(target: Fixture, locationId: string): Promise<strin
       `INSERT INTO bm.evidence_objects
          (tenant_id,id,location_id,purpose,source_kind,sensitivity,status,
           current_object_version,created_by_actor_id)
-       VALUES ($1,$2,$3,'entry_attachment','manual_upload','operational','clean',1,$4)`,
-      [target.tenantId, evidenceId, locationId, target.owner.userId]
+        VALUES ($1,$2,$3,$4,'manual_upload',$5,'clean',1,$6)`,
+      [target.tenantId, evidenceId, locationId, purpose, sensitivity, target.owner.userId]
     );
     await client.query(
       `INSERT INTO bm.evidence_object_versions
@@ -217,20 +223,83 @@ async function cleanEvidence(target: Fixture, locationId: string): Promise<strin
   return evidenceId;
 }
 
+async function advanceCleanEvidenceVersion(target: Fixture, evidenceId: string): Promise<void> {
+  const client = await inspector.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_queue_executor");
+    await client.query("SET CONSTRAINTS ALL DEFERRED");
+    await client.query(
+      `INSERT INTO bm.evidence_object_versions
+         (tenant_id,evidence_id,object_version,original_filename,media_type,byte_size,
+          checksum_sha256,storage_provider,storage_key,created_by_actor_id)
+       VALUES ($1,$2,2,'payout-v2.pdf','application/pdf',48,$3,'local_private',$4,$5)`,
+      [target.tenantId, evidenceId, "c".repeat(64),
+        `tenants/${target.tenantId}/evidence/${evidenceId}/versions/2/original`,
+        target.owner.userId]
+    );
+    await client.query(
+      `UPDATE bm.evidence_objects
+          SET current_object_version=2,version=version+1
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, evidenceId]
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function rejectionShape(promise: Promise<unknown>): Promise<{
+  readonly code: string | undefined;
+  readonly message: string;
+}> {
+  try {
+    await promise;
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    const code = (error as Error & { readonly code?: unknown }).code;
+    return { code: typeof code === "string" ? code : undefined, message: error.message };
+  }
+  throw new Error("Expected command rejection.");
+}
+
+function isoDatePlusDays(value: string, days: number): string {
+  const date = new Date(`${value}T12:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+async function currentBusinessDate(target: Fixture): Promise<string> {
+  const result = await inspector.query<{ business_date: string }>(
+    `SELECT to_char(derived.business_date,'YYYY-MM-DD') AS business_date
+       FROM bm.operations_business_day_for_instant($1,$2,statement_timestamp(),false) AS derived`,
+    [target.tenantId, target.locationA]
+  );
+  const value = result.rows[0]?.business_date;
+  if (value === undefined) throw new Error("Current business-date fixture missing.");
+  return value;
+}
+
 async function rawPayrollGrant(
   target: Fixture,
   actor: Actor,
   locationId: string
-): Promise<void> {
+): Promise<string> {
+  const grantId = randomUUID();
   await withTenantTransaction(pool, target.tenantId, (client) => client.query(
     `INSERT INTO bm.permission_grants
        (tenant_id,id,membership_id,location_id,feature,actions,fields,
         can_delegate,granted_by_membership_id,grant_source)
-     VALUES ($1,$2,$3,$4,'payroll',ARRAY['view'],ARRAY['payroll.*'],
+       VALUES ($1,$2,$3,$4,'payroll',ARRAY['view'],ARRAY['*'],
              false,$5,'owner_delegation')`,
-    [target.tenantId, randomUUID(), actor.membershipId, locationId,
+    [target.tenantId, grantId, actor.membershipId, locationId,
       target.owner.membershipId]
   ));
+  return grantId;
 }
 
 async function supportGrant(
@@ -240,7 +309,7 @@ async function supportGrant(
     readonly locationIds: readonly string[];
     readonly actions: readonly ("view" | "create" | "settings")[];
     readonly fields?: readonly string[];
-    readonly recordTypes?: readonly ("operations" | "payroll")[];
+    readonly recordTypes?: readonly ("operations" | "payroll" | "evidence")[];
     readonly windowMilliseconds?: number;
   }
 ): Promise<{
@@ -477,6 +546,198 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     expect(links.rows[0]?.count).toBe("1");
   });
 
+  it("authorizes every exact evidence version without disclosing inaccessible IDs", async () => {
+    const target = await fixture("evidence-authority");
+    const foreign = await fixture("evidence-foreign");
+    const manager = await actorAt(target, "manager", [target.locationA, target.locationB]);
+    await grant(target, manager, target.locationA, "operations", ["create"], ["operations.*"]);
+    const operational = await cleanEvidence(target, target.locationA, "operational");
+    const payroll = await cleanEvidence(target, target.locationA, "payroll");
+    const mixed = await cleanEvidence(target, target.locationA, "mixed");
+    const wrongLocation = await cleanEvidence(target, target.locationB, "operational");
+    const wrongPurpose = await cleanEvidence(
+      target, target.locationA, "operational", "pos_report"
+    );
+    const foreignEvidence = await cleanEvidence(foreign, foreign.locationA, "operational");
+    const randomEvidence = randomUUID();
+    const denied = await rejectionShape(createPayout(pool, payoutInput(target, {
+      sessionId: manager.sessionId, evidenceIds: [randomEvidence]
+    })));
+    expect(denied).toEqual({
+      code: "BM404",
+      message: "evidence is unavailable for this operation"
+    });
+
+    for (let repetition = 0; repetition < 10; repetition += 1) {
+      for (const evidenceId of [operational, payroll, mixed]) {
+        await expect(rejectionShape(createPayout(pool, payoutInput(target, {
+          sessionId: manager.sessionId,
+          evidenceIds: [evidenceId]
+        })))).resolves.toEqual(denied);
+      }
+    }
+    for (const evidenceId of [wrongLocation, wrongPurpose, foreignEvidence, randomEvidence]) {
+      await expect(rejectionShape(createPayout(pool, payoutInput(target, {
+        sessionId: manager.sessionId,
+        evidenceIds: [evidenceId]
+      })))).resolves.toEqual(denied);
+    }
+
+    const evidenceGrantId = await grant(
+      target, manager, target.locationA, "evidence", ["view"], ["evidence"]
+    );
+    for (const evidenceId of [wrongLocation, wrongPurpose, foreignEvidence, randomEvidence]) {
+      await expect(rejectionShape(createPayout(pool, payoutInput(target, {
+        sessionId: manager.sessionId,
+        evidenceIds: [evidenceId]
+      })))).resolves.toEqual(denied);
+    }
+    const frozenInput = payoutInput(target, {
+      sessionId: manager.sessionId,
+      evidenceIds: [operational]
+    });
+    const frozen = await createPayout(pool, frozenInput);
+    await advanceCleanEvidenceVersion(target, operational);
+    const afterAdvance = await createPayout(pool, payoutInput(target, {
+      sessionId: manager.sessionId,
+      evidenceIds: [operational]
+    }));
+    const versions = await inspector.query<{
+      operation_record_id: string;
+      evidence_object_version: number;
+    }>(
+      `SELECT revision.operation_record_id,link.evidence_object_version
+         FROM bm.operation_revision_evidence AS link
+         JOIN bm.operation_record_revisions AS revision
+           ON revision.tenant_id=link.tenant_id
+          AND revision.id=link.operation_revision_id
+        WHERE link.tenant_id=$1 AND link.evidence_id=$2
+        ORDER BY revision.operation_record_id`,
+      [target.tenantId, operational]
+    );
+    expect(new Map(versions.rows.map((row) => [row.operation_record_id, row.evidence_object_version])))
+      .toEqual(new Map([[frozen.id, 1], [afterAdvance.id, 2]]));
+
+    for (const evidenceId of [payroll, mixed]) {
+      await expect(rejectionShape(createPayout(pool, payoutInput(target, {
+        sessionId: manager.sessionId,
+        evidenceIds: [evidenceId]
+      })))).resolves.toEqual(denied);
+    }
+    const payrollOnly = await actorAt(target, "manager", [target.locationA]);
+    await grant(target, payrollOnly, target.locationA, "operations", ["create"], ["operations.*"]);
+    await rawPayrollGrant(target, payrollOnly, target.locationA);
+    for (const evidenceId of [payroll, mixed]) {
+      await expect(rejectionShape(createPayout(pool, payoutInput(target, {
+        sessionId: payrollOnly.sessionId,
+        evidenceIds: [evidenceId]
+      })))).resolves.toEqual(denied);
+    }
+
+    await rawPayrollGrant(target, manager, target.locationA);
+    await expect(createPayout(pool, payoutInput(target, {
+      sessionId: manager.sessionId,
+      evidenceIds: [payroll]
+    }))).resolves.toMatchObject({ evidenceIds: [payroll] });
+    await expect(createPayout(pool, payoutInput(target, {
+      sessionId: manager.sessionId,
+      evidenceIds: [mixed]
+    }))).resolves.toMatchObject({ evidenceIds: [mixed] });
+
+    const evidenceReplayInput = payoutInput(target, {
+      sessionId: manager.sessionId,
+      evidenceIds: [operational]
+    });
+    const evidenceReplayCreated = await createPayout(pool, evidenceReplayInput);
+    await revokePermission(pool, {
+      tenantId: target.tenantId,
+      actorUserId: target.owner.userId,
+      grantId: evidenceGrantId,
+      expectedVersion: 1,
+      idempotencyKey: randomUUID()
+    });
+    await expect(rejectionShape(createPayout(pool, evidenceReplayInput))).resolves.toEqual(denied);
+
+    const replayActor = await actorAt(target, "manager", [target.locationA]);
+    await grant(target, replayActor, target.locationA, "operations", ["create"], ["operations.*"]);
+    await grant(target, replayActor, target.locationA, "evidence", ["view"], ["evidence"]);
+    const replayPayrollGrant = await rawPayrollGrant(target, replayActor, target.locationA);
+    const payrollReplayInput = payoutInput(target, {
+      sessionId: replayActor.sessionId,
+      evidenceIds: [payroll]
+    });
+    const payrollReplayCreated = await createPayout(pool, payrollReplayInput);
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `UPDATE bm.permission_grants
+          SET revoked_at=transaction_timestamp(),version=version+1
+        WHERE tenant_id=$1 AND id=$2`,
+      [target.tenantId, replayPayrollGrant]
+    ));
+    await expect(rejectionShape(createPayout(pool, payrollReplayInput))).resolves.toEqual(denied);
+    const replayCounts = await inspector.query<{ count: string }>(
+      `SELECT count(*)::text AS count FROM bm.operation_records
+        WHERE tenant_id=$1 AND id=ANY($2::uuid[])`,
+      [target.tenantId, [evidenceReplayCreated.id, payrollReplayCreated.id]]
+    );
+    expect(replayCounts.rows[0]?.count).toBe("2");
+
+    const noEvidenceSupport = await supportGrant(target, {
+      mode: "FULL",
+      locationIds: [target.locationA],
+      actions: ["view", "create"],
+      fields: ["operations.*"],
+      recordTypes: ["operations"]
+    });
+    await expect(rejectionShape(createPayout(pool, payoutInput(target, {
+      sessionId: noEvidenceSupport.sessionId,
+      supportGrantId: noEvidenceSupport.grantId,
+      evidenceIds: [operational]
+    })))).resolves.toEqual(denied);
+
+    const evidenceSupport = await supportGrant(target, {
+      mode: "FULL",
+      locationIds: [target.locationA],
+      actions: ["view", "create"],
+      fields: ["operations.*", "evidence"],
+      recordTypes: ["operations", "evidence"]
+    });
+    const supportReplayInput = payoutInput(target, {
+      sessionId: evidenceSupport.sessionId,
+      supportGrantId: evidenceSupport.grantId,
+      evidenceIds: [operational]
+    });
+    const supportCreated = await createPayout(pool, supportReplayInput);
+    await revokeSupportGrant(pool, {
+      sessionId: target.owner.sessionId,
+      grantId: evidenceSupport.grantId,
+      expectedVersion: evidenceSupport.grantVersion,
+      notes: "Revoke synthetic evidence scope",
+      idempotencyKey: randomUUID()
+    });
+    await expect(createPayout(pool, supportReplayInput)).rejects.toMatchObject({ code: "42501" });
+    expect(await getPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: supportCreated.id
+    })).toMatchObject({ id: supportCreated.id, evidenceIds: [operational] });
+
+    const expiredEvidenceSupport = await supportGrant(target, {
+      mode: "FULL",
+      locationIds: [target.locationA],
+      actions: ["view", "create"],
+      fields: ["operations.*", "evidence"],
+      recordTypes: ["operations", "evidence"],
+      windowMilliseconds: 150
+    });
+    await delay(200);
+    await expect(createPayout(pool, payoutInput(target, {
+      sessionId: expiredEvidenceSupport.sessionId,
+      supportGrantId: expiredEvidenceSupport.grantId,
+      occurredAt: new Date().toISOString(),
+      evidenceIds: [operational]
+    }))).rejects.toMatchObject({ code: "42501" });
+  });
+
   it("enforces default/explicit check policy and tenant/location references", async () => {
     const target = await fixture("policy");
     const foreign = await fixture("foreign");
@@ -554,8 +815,9 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     const target = await fixture("privacy");
     const subjectA = await actorAt(target, "employee", [target.locationA]);
     const subjectB = await actorAt(target, "employee", [target.locationB]);
-    const subjectAId = subjectA.employeeLocationIds[0];
-    if (subjectAId === undefined) throw new Error("Payroll subject fixture missing.");
+    const subjectBVariant = await actorAt(target, "employee", [target.locationB]);
+    const evidenceB = await cleanEvidence(target, target.locationB, "payroll");
+    const evidenceBVariant = await cleanEvidence(target, target.locationB, "mixed");
     const payrollA = await createPayout(pool, payoutInput(target, {
       purpose: "Payroll", paySubjectId: subjectA.employeeLocationIds[0],
       notes: "A private note", amount: { currency: "USD", minorUnits: "111" }
@@ -563,7 +825,14 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     const payrollB = await createPayout(pool, payoutInput(target, {
       locationId: target.locationB,
       purpose: "Payroll", paySubjectId: subjectB.employeeLocationIds[0],
-      notes: "B private note", amount: { currency: "USD", minorUnits: "999" }
+      notes: "B private note", amount: { currency: "USD", minorUnits: "999" },
+      evidenceIds: [evidenceB]
+    }));
+    const payrollBVariant = await createPayout(pool, payoutInput(target, {
+      locationId: target.locationB,
+      purpose: "Payroll", paySubjectId: subjectBVariant.employeeLocationIds[0],
+      notes: "Different hidden note", amount: { currency: "USD", minorUnits: "54321" },
+      evidenceIds: [evidenceBVariant]
     }));
     const manager = await actorAt(target, "manager", [target.locationA, target.locationB]);
     await grant(target, manager, target.locationA, "operations", ["view"], ["operations.*"]);
@@ -578,7 +847,20 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     const restricted = await getPayout(pool, {
       sessionId: manager.sessionId, locationId: target.locationB, recordId: payrollB.id
     });
-    expect(restricted).toEqual({
+    const restrictedVariant = await getPayout(pool, {
+      sessionId: manager.sessionId,
+      locationId: target.locationB,
+      recordId: payrollBVariant.id
+    });
+    if (restricted === null || restrictedVariant === null) {
+      throw new Error("Restricted payroll projection fixture missing.");
+    }
+    const restrictedKeys = [
+      "businessDate", "id", "originalAuthorId", "projection", "purpose", "status", "version"
+    ];
+    expect(Object.keys(restricted).sort()).toEqual(restrictedKeys);
+    expect(Object.keys(restrictedVariant).sort()).toEqual(restrictedKeys);
+    const expectedRestricted = {
       id: payrollB.id,
       version: 1,
       originalAuthorId: target.owner.membershipId,
@@ -586,7 +868,17 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       status: "active",
       purpose: "Payroll",
       projection: "restricted"
+    } as const;
+    expect(restricted).toEqual(expectedRestricted);
+    expect(restrictedVariant).toEqual({
+      ...expectedRestricted,
+      id: payrollBVariant.id
     });
+    const { id: restrictedId, ...restrictedVisible } = restricted;
+    const { id: restrictedVariantId, ...restrictedVariantVisible } = restrictedVariant;
+    expect(restrictedId).toBe(payrollB.id);
+    expect(restrictedVariantId).toBe(payrollBVariant.id);
+    expect(restrictedVariantVisible).toEqual(restrictedVisible);
 
     const creator = await actorAt(target, "manager", [target.locationB]);
     await grant(target, creator, target.locationB, "operations", ["view", "create"], ["operations.*"]);
@@ -619,12 +911,24 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     expect(genericEvidence.rows[0]).toMatchObject({
       event_type: "operation.changed.v1", schema_version: 1
     });
-    const serializedGenericEvidence = JSON.stringify(genericEvidence.rows[0]);
-    expect(serializedGenericEvidence).not.toContain("111");
-    expect(serializedGenericEvidence).not.toContain(subjectAId);
-    expect(serializedGenericEvidence).not.toContain("A private note");
-    expect(serializedGenericEvidence).not.toContain("amount_minor_units");
-    expect(serializedGenericEvidence).not.toContain("pay_subject_id");
+    const details = genericEvidence.rows[0]?.details as Record<string, unknown>;
+    const payload = genericEvidence.rows[0]?.payload as Record<string, unknown>;
+    expect(Object.keys(details).sort()).toEqual([
+      "actual_actor_id", "actor_kind", "business_date", "command_id",
+      "idempotency_key_hash", "location_id", "original_author_id",
+      "original_author_kind", "permission_grant_id", "permission_grant_version",
+      "record_id", "revision_id", "shift_assignment_id", "support_grant_id",
+      "tenant_id", "version", "work_authority_id", "work_authority_kind",
+      "work_authority_version"
+    ].sort());
+    expect(Object.keys(payload).sort()).toEqual([
+      "affected_periods", "change", "new_version", "previous_version", "record_id", "record_kind"
+    ].sort());
+    const affectedPeriods = payload.affected_periods as readonly Record<string, unknown>[];
+    expect(affectedPeriods).toHaveLength(1);
+    expect(Object.keys(affectedPeriods[0] ?? {}).sort()).toEqual([
+      "business_date", "location_id", "pnc_machine_ids", "pnc_window_id"
+    ].sort());
   });
 
   it("replays one effect, conflicts changed payload, and paginates without totals", async () => {
@@ -934,6 +1238,84 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     })).rejects.toMatchObject({ code: "42501" });
   });
 
+  it("converges parallel vendor idempotency and atomically rejects changed payload", async () => {
+    const target = await fixture("vendor-parallel");
+    const convergedVendorIds: string[] = [];
+    for (let round = 0; round < 20; round += 1) {
+      const input = {
+        sessionId: target.owner.sessionId,
+        name: `Parallel Vendor ${round}`,
+        locationIds: [target.locationB, target.locationA],
+        idempotencyKey: randomUUID()
+      } as const;
+      const [first, second] = await Promise.all([
+        createPermanentVendor(pool, input),
+        createPermanentVendor(pool, input)
+      ]);
+      expect(second).toEqual(first);
+      convergedVendorIds.push(first.id);
+    }
+    expect(new Set(convergedVendorIds).size).toBe(20);
+
+    const changedKey = randomUUID();
+    const changedInputs = [{
+      sessionId: target.owner.sessionId,
+      name: "Parallel Changed A",
+      locationIds: [target.locationA],
+      idempotencyKey: changedKey
+    }, {
+      sessionId: target.owner.sessionId,
+      name: "Parallel Changed B",
+      locationIds: [target.locationB],
+      idempotencyKey: changedKey
+    }] as const;
+    const changedResults = await Promise.allSettled(changedInputs.map((input) =>
+      createPermanentVendor(pool, input)
+    ));
+    const winners = changedResults.filter((result) => result.status === "fulfilled");
+    const losers = changedResults.filter((result) => result.status === "rejected");
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+    const winner = winners[0];
+    const loser = losers[0];
+    if (winner?.status !== "fulfilled" || loser?.status !== "rejected") {
+      throw new Error("Parallel changed-payload vendor result shape was invalid.");
+    }
+    expect(loser.reason).toMatchObject({ code: "BM409" });
+    const winningInput = changedInputs.find((input) => input.name === winner.value.name);
+    if (winningInput === undefined) throw new Error("Parallel vendor winner was not recognized.");
+    const persisted = await inspector.query<{
+      name: string;
+      location_ids: string[];
+      vendor_count: string;
+      link_count: string;
+      completed_commands: string;
+    }>(
+      `SELECT vendor.name,
+              ARRAY(SELECT link.location_id::text
+                      FROM bm.permanent_vendor_locations AS link
+                     WHERE link.tenant_id=vendor.tenant_id AND link.vendor_id=vendor.id
+                     ORDER BY link.location_id) AS location_ids,
+              (SELECT count(*)::text FROM bm.permanent_vendors
+                WHERE tenant_id=$1) AS vendor_count,
+              (SELECT count(*)::text FROM bm.permanent_vendor_locations
+                WHERE tenant_id=$1) AS link_count,
+              (SELECT count(*)::text FROM bm.idempotency_records
+                WHERE tenant_id=$1 AND actor_id=$3
+                  AND operation='operations.vendor.create' AND status='completed') AS completed_commands
+         FROM bm.permanent_vendors AS vendor
+        WHERE vendor.tenant_id=$1 AND vendor.id=$2`,
+      [target.tenantId, winner.value.id, target.owner.userId]
+    );
+    expect(persisted.rows[0]).toEqual({
+      name: winningInput.name,
+      location_ids: [...winningInput.locationIds].sort(),
+      vendor_count: "21",
+      link_count: "41",
+      completed_commands: "21"
+    });
+  });
+
   it("enforces support mode, location, expiry, revocation, and payroll scope", async () => {
     const target = await fixture("support-scope");
     const subject = await actorAt(target, "employee", [target.locationA]);
@@ -1048,6 +1430,129 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       { version: 1, id: expect.any(String) },
       { version: 2, id: revisionId }
     ]);
+  });
+
+  it("bounds employee direct GET by the current head day and current live authority", async () => {
+    const target = await fixture("employee-get-day", "UTC");
+    const foreign = await fixture("employee-get-foreign", "UTC");
+    const currentDate = await currentBusinessDate(target);
+    const priorDate = isoDatePlusDays(currentDate, -1);
+    const oldDate = isoDatePlusDays(currentDate, -2);
+    const current = await createPayout(pool, payoutInput(target, {
+      occurredAt: `${currentDate}T12:00:00.000Z`
+    }));
+    const prior = await createPayout(pool, payoutInput(target, {
+      occurredAt: `${priorDate}T12:00:00.000Z`
+    }));
+    const old = await createPayout(pool, payoutInput(target, {
+      occurredAt: `${oldDate}T12:00:00.000Z`
+    }));
+    const wrongLocation = await createPayout(pool, payoutInput(target, {
+      locationId: target.locationB,
+      occurredAt: `${currentDate}T12:00:00.000Z`
+    }));
+    const foreignRecord = await createPayout(pool, payoutInput(foreign, {
+      occurredAt: `${currentDate}T12:00:00.000Z`
+    }));
+
+    const employee = await actorAt(target, "employee", [target.locationA]);
+    await grant(target, employee, target.locationA, "operations", ["view"], ["operations.*"]);
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      subjectMembershipId: employee.membershipId,
+      startsAt: new Date(Date.now() - 60_000).toISOString(),
+      endsAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+      actions: ["view"],
+      fields: ["operations.*"],
+      reason: "Synthetic direct GET coverage",
+      idempotencyKey: randomUUID()
+    });
+    await expect(getPayout(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      recordId: current.id
+    })).resolves.toMatchObject({ id: current.id, businessDate: currentDate });
+    await expect(getPayout(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      recordId: prior.id
+    })).resolves.toMatchObject({ id: prior.id, businessDate: priorDate });
+
+    for (let repetition = 0; repetition < 10; repetition += 1) {
+      expect(await getPayout(pool, {
+        sessionId: employee.sessionId,
+        locationId: target.locationA,
+        recordId: old.id
+      })).toBeNull();
+      expect(await getPayout(pool, {
+        sessionId: employee.sessionId,
+        locationId: target.locationA,
+        recordId: randomUUID()
+      })).toBeNull();
+    }
+    for (const recordId of [wrongLocation.id, foreignRecord.id]) {
+      expect(await getPayout(pool, {
+        sessionId: employee.sessionId,
+        locationId: target.locationA,
+        recordId
+      })).toBeNull();
+    }
+
+    const uncovered = await actorAt(target, "employee", [target.locationA]);
+    await grant(target, uncovered, target.locationA, "operations", ["view"], ["operations.*"]);
+    expect(await getPayout(pool, {
+      sessionId: uncovered.sessionId,
+      locationId: target.locationA,
+      recordId: current.id
+    })).toBeNull();
+
+    const manager = await actorAt(target, "manager", [target.locationA]);
+    await grant(target, manager, target.locationA, "operations", ["view"], ["operations.*"]);
+    await expect(getPayout(pool, {
+      sessionId: manager.sessionId,
+      locationId: target.locationA,
+      recordId: old.id
+    })).resolves.toMatchObject({ id: old.id, businessDate: oldDate });
+    await expect(getPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: old.id
+    })).resolves.toMatchObject({ id: old.id, businessDate: oldDate });
+
+    const support = await supportGrant(target, {
+      mode: "READ_ONLY",
+      locationIds: [target.locationA],
+      actions: ["view"]
+    });
+    await expect(getPayout(pool, {
+      sessionId: support.sessionId,
+      supportGrantId: support.grantId,
+      locationId: target.locationA,
+      recordId: old.id
+    })).resolves.toMatchObject({ id: old.id, businessDate: oldDate });
+    const wrongScopeSupport = await supportGrant(target, {
+      mode: "READ_ONLY",
+      locationIds: [target.locationB],
+      actions: ["view"]
+    });
+    expect(await getPayout(pool, {
+      sessionId: wrongScopeSupport.sessionId,
+      supportGrantId: wrongScopeSupport.grantId,
+      locationId: target.locationA,
+      recordId: old.id
+    })).toBeNull();
+
+    await advancePayoutHead(target, old.id, `${currentDate}T13:00:00.000Z`);
+    await expect(getPayout(pool, {
+      sessionId: employee.sessionId,
+      locationId: target.locationA,
+      recordId: old.id
+    })).resolves.toMatchObject({
+      id: old.id,
+      version: 2,
+      businessDate: currentDate
+    });
   });
 
   it("does not disclose payout existence across tenant boundaries", async () => {
@@ -1173,9 +1678,42 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
         LIMIT 51`,
       [target.tenantId, target.locationA, dayId]
     );
-    expect(JSON.stringify(heads.rows))
-      .toMatch(/operation_records_(?:payout_current|current_location)_idx/u);
-    expect(JSON.stringify(page.rows)).toContain("payout_revisions_business_day_idx");
+    const collectPlanNodes = (result: typeof heads): Record<string, unknown>[] => {
+      const root = (result.rows[0] as Record<string, unknown> | undefined)?.["QUERY PLAN"];
+      const document = Array.isArray(root) ? root[0] : undefined;
+      const plan = document !== null && typeof document === "object"
+        ? (document as Record<string, unknown>).Plan
+        : undefined;
+      const nodes: Record<string, unknown>[] = [];
+      const visit = (candidate: unknown): void => {
+        if (candidate === null || typeof candidate !== "object") return;
+        const node = candidate as Record<string, unknown>;
+        nodes.push(node);
+        const children = node.Plans;
+        if (Array.isArray(children)) children.forEach(visit);
+      };
+      visit(plan);
+      return nodes;
+    };
+    const assertBoundedIndexedAccess = (
+      nodes: readonly Record<string, unknown>[],
+      relation: string
+    ): void => {
+      const relationNodes = nodes.filter((node) => node["Relation Name"] === relation);
+      expect(relationNodes.length).toBeGreaterThan(0);
+      expect(relationNodes.some((node) => node["Node Type"] === "Seq Scan")).toBe(false);
+      expect(relationNodes.some((node) => [
+        "Index Scan", "Index Only Scan", "Bitmap Heap Scan", "Bitmap Index Scan"
+      ].includes(String(node["Node Type"])))).toBe(true);
+      const examined = relationNodes.reduce((sum, node) =>
+        sum + Number(node["Actual Rows"] ?? 0) + Number(node["Rows Removed by Filter"] ?? 0), 0);
+      expect(examined).toBeLessThanOrEqual(64);
+    };
+    const headNodes = collectPlanNodes(heads);
+    const pageNodes = collectPlanNodes(page);
+    assertBoundedIndexedAccess(headNodes, "operation_records");
+    assertBoundedIndexedAccess(pageNodes, "payout_revisions");
+    expect(pageNodes.some((node) => node["Node Type"] === "Sort")).toBe(false);
   });
 
   it("keeps executor ownership, fixed search paths, RLS, and runtime ACLs", async () => {

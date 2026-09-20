@@ -6993,7 +6993,7 @@
         "name",
         "location_ids"
       ],
-      "description": "Permanent-vendor creation body. The path location must appear in location_ids. The server verifies one non-composed authority context covers every unique active, accessible, same-tenant location before creating any state."
+      "description": "Permanent-vendor creation body. The path location must appear in location_ids. The server verifies one non-composed authority context covers every unique active, accessible, same-tenant location before creating any state. The server alone computes the tenant-wide identity with name.normalize(\"NFKC\").trim().replace(/\\s+/gu, \" \").toLowerCase(); no normalized identity is accepted from the client."
     },
     "PayoutCreatorAmount": {
       "type": "object",
@@ -8996,7 +8996,7 @@
         "name",
         "location_bindings"
       ],
-      "description": "Authorized selection/display projection for one active permanent vendor. It contains no tenant, command, audit, support, authorization, outbox or persistence details."
+      "description": "Authorized selection/display projection for one active permanent vendor. name is the approved human-facing display name, not the internal normalized identity. It contains no normalized identity, tenant, command, audit, support, authorization, outbox or persistence details."
     },
     "PermanentVendorPage": {
       "type": "object",

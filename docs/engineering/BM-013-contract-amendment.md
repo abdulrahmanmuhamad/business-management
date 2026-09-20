@@ -40,12 +40,23 @@ deployment. `operation.changed.v1` remains the existing reference-only event.
 8. Payout create/correction/full projection schemas structurally encode the
    Vendor/Payroll/Owner Expense and Cash/Check conditional exclusions, nonblank
    normalization and exact decimal-string money.
+9. Permanent-vendor identity is tenant-wide after the exact server operation
+   `name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase()` using
+   ECMAScript whitespace and locale-independent default Unicode lowercasing.
+   Location bindings do not participate. Distinct-key duplicates return generic
+   nondisclosing 409 `STATE_CONFLICT`; concurrent attempts commit exactly one
+   vendor through database uniqueness. Same-key replay remains unchanged and
+   changed-payload reuse remains `IDEMPOTENCY_CONFLICT`.
 
 Schema examples cover all local structural rules, including money above the
 JavaScript safe-integer range and the three Payroll projections. Explicit
 semantic fixtures cover path/body location equality, cross-tenant vendor scope,
 non-composable grants, exact-location Payroll subject and frozen-cursor binding;
 the contract validator checks their expected result and exact rejection reason.
+Additional permanent-vendor semantic fixtures cover the exact normalization,
+identical/overlapping/disjoint location sets, sequential and concurrent
+distinct-key conflicts, cross-tenant allowance, same-key replay, changed-payload
+idempotency conflict and nondisclosing public conflict envelope.
 
 ## Foundation follow-up required before BM-013 application work
 
@@ -62,6 +73,9 @@ The later Foundation branch must add forward-only capabilities for:
 - a frozen-snapshot payout traversal whose continuation is sufficient for the
   public authenticated opaque cursor; and
 - canonical vendor create/read results needed by the public representation.
+- internal normalized permanent-vendor identity plus a forward-only migration
+  that database-enforces unique `(tenant_id, normalized_name)` and maps the
+  losing concurrent insert to the canonical nondisclosing state conflict.
 
 That Foundation work must not implement HTTP routes or UI. BM-013 application
 work follows only after the Foundation follow-up and independent QA. BM-014 owns
@@ -80,7 +94,7 @@ PostgreSQL 18.6 cluster on loopback port 55432. The exact final results were:
   manifest changed;
 - `corepack pnpm contracts:check`: passed OpenAPI 3.1, JSON Schema 2020-12,
   17 unchanged event bindings, 104 schema examples (65 valid / 39 expected
-  invalid), and 8 semantic examples (3 valid / 5 expected invalid with exact
+  invalid), and 20 semantic examples (14 valid / 6 expected invalid with exact
   rejection reasons);
 - `corepack pnpm lint`: passed;
 - `corepack pnpm typecheck`: passed across all workspaces;

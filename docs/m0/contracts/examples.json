@@ -2476,7 +2476,8 @@
     "AM-14": "full, creator-amount and restricted Payroll projections",
     "AM-15": "opaque frozen payout cursor shape and binding fixtures",
     "AM-16": "strict payout purpose/method conditional examples",
-    "AM-17": "exact large money and reference-only privacy oracles"
+    "AM-17": "exact large money and reference-only privacy oracles",
+    "AM-18": "tenant-wide normalized permanent-vendor identity and conflict fixtures"
   },
   "semantic_cases": [
     {
@@ -2604,6 +2605,259 @@
           "00000000-0000-4000-8000-000000000102"
         ]
       ]
+    },
+    {
+      "name": "permanent vendor case and outer Unicode whitespace normalization",
+      "rule": "permanent_vendor_normalization",
+      "valid": true,
+      "name_input": "\u2003Synthetic Supplier\u00a0",
+      "equivalent_names": [
+        "synthetic supplier",
+        "SYNTHETIC SUPPLIER"
+      ],
+      "expected_normalized": "synthetic supplier"
+    },
+    {
+      "name": "permanent vendor repeated internal Unicode whitespace normalization",
+      "rule": "permanent_vendor_normalization",
+      "valid": true,
+      "name_input": "Synthetic\t\u00a0\nSupplier",
+      "equivalent_names": [
+        "Synthetic Supplier"
+      ],
+      "expected_normalized": "synthetic supplier"
+    },
+    {
+      "name": "permanent vendor Unicode NFKC normalization",
+      "rule": "permanent_vendor_normalization",
+      "valid": true,
+      "name_input": "\uff33\uff59\uff4e\uff54\uff48\uff45\uff54\uff49\uff43 \u212aupplier",
+      "equivalent_names": [
+        "Synthetic Kupplier"
+      ],
+      "expected_normalized": "synthetic kupplier"
+    },
+    {
+      "name": "distinct keys duplicate identical location sets",
+      "rule": "permanent_vendor_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-identical-1",
+          "body": {
+            "name": "Synthetic Supplier",
+            "location_ids": ["location-a", "location-b"]
+          }
+        },
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-identical-2",
+          "body": {
+            "name": " synthetic supplier ",
+            "location_ids": ["location-a", "location-b"]
+          }
+        }
+      ],
+      "expected_outcomes": [
+        {"status": 201, "code": null, "committed": true, "replay": false},
+        {"status": 409, "code": "STATE_CONFLICT", "committed": false, "replay": false}
+      ],
+      "expected_committed_vendor_count": 1
+    },
+    {
+      "name": "distinct keys duplicate overlapping location sets",
+      "rule": "permanent_vendor_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-overlap-1",
+          "body": {
+            "name": "Synthetic Supplier",
+            "location_ids": ["location-a", "location-b"]
+          }
+        },
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-overlap-2",
+          "body": {
+            "name": "SYNTHETIC  SUPPLIER",
+            "location_ids": ["location-b", "location-c"]
+          }
+        }
+      ],
+      "expected_outcomes": [
+        {"status": 201, "code": null, "committed": true, "replay": false},
+        {"status": 409, "code": "STATE_CONFLICT", "committed": false, "replay": false}
+      ],
+      "expected_committed_vendor_count": 1
+    },
+    {
+      "name": "distinct keys duplicate disjoint location sets",
+      "rule": "permanent_vendor_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-disjoint-1",
+          "body": {
+            "name": "Synthetic Supplier",
+            "location_ids": ["location-a"]
+          }
+        },
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-disjoint-2",
+          "body": {
+            "name": "\u2002synthetic\u00a0supplier\u2002",
+            "location_ids": ["location-c"]
+          }
+        }
+      ],
+      "expected_outcomes": [
+        {"status": 201, "code": null, "committed": true, "replay": false},
+        {"status": 409, "code": "STATE_CONFLICT", "committed": false, "replay": false}
+      ],
+      "expected_committed_vendor_count": 1
+    },
+    {
+      "name": "concurrent distinct keys duplicate commits exactly one vendor",
+      "rule": "permanent_vendor_command_sequence",
+      "valid": true,
+      "concurrent": true,
+      "database_enforced": true,
+      "commands": [
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-concurrent-1",
+          "body": {
+            "name": "Synthetic Supplier",
+            "location_ids": ["location-a"]
+          }
+        },
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-concurrent-2",
+          "body": {
+            "name": "SYNTHETIC SUPPLIER",
+            "location_ids": ["location-c"]
+          }
+        }
+      ],
+      "expected_outcomes": [
+        {"status": 201, "code": null, "committed": true, "replay": false},
+        {"status": 409, "code": "STATE_CONFLICT", "committed": false, "replay": false}
+      ],
+      "expected_committed_vendor_count": 1
+    },
+    {
+      "name": "same normalized permanent vendor name allowed in different tenants",
+      "rule": "permanent_vendor_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-cross-tenant-a",
+          "body": {
+            "name": "Synthetic Supplier",
+            "location_ids": ["location-a"]
+          }
+        },
+        {
+          "tenant_id": "tenant-b",
+          "idempotency_key": "vendor-cross-tenant-b",
+          "body": {
+            "name": " synthetic supplier ",
+            "location_ids": ["location-z"]
+          }
+        }
+      ],
+      "expected_outcomes": [
+        {"status": 201, "code": null, "committed": true, "replay": false},
+        {"status": 201, "code": null, "committed": true, "replay": false}
+      ],
+      "expected_committed_vendor_count": 2
+    },
+    {
+      "name": "same key same permanent vendor payload replays",
+      "rule": "permanent_vendor_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-replay",
+          "body": {
+            "name": "Synthetic Supplier",
+            "location_ids": ["location-a", "location-b"]
+          }
+        },
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-replay",
+          "body": {
+            "name": "Synthetic Supplier",
+            "location_ids": ["location-a", "location-b"]
+          }
+        }
+      ],
+      "expected_outcomes": [
+        {"status": 201, "code": null, "committed": true, "replay": false},
+        {"status": 201, "code": null, "committed": false, "replay": true}
+      ],
+      "expected_committed_vendor_count": 1
+    },
+    {
+      "name": "same key changed permanent vendor payload is idempotency conflict",
+      "rule": "permanent_vendor_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-changed-payload",
+          "body": {
+            "name": "Synthetic Supplier",
+            "location_ids": ["location-a"]
+          }
+        },
+        {
+          "tenant_id": "tenant-a",
+          "idempotency_key": "vendor-changed-payload",
+          "body": {
+            "name": "Different Supplier",
+            "location_ids": ["location-a"]
+          }
+        }
+      ],
+      "expected_outcomes": [
+        {"status": 201, "code": null, "committed": true, "replay": false},
+        {"status": 409, "code": "IDEMPOTENCY_CONFLICT", "committed": false, "replay": false}
+      ],
+      "expected_committed_vendor_count": 1
+    },
+    {
+      "name": "duplicate permanent vendor conflict response is nondisclosing",
+      "rule": "permanent_vendor_conflict_response",
+      "valid": true,
+      "public_response": {
+        "code": "STATE_CONFLICT",
+        "request_id": "request-synthetic-1",
+        "message": "The request conflicts with current state."
+      }
+    },
+    {
+      "name": "duplicate permanent vendor conflict detail leakage rejected",
+      "rule": "permanent_vendor_conflict_response",
+      "valid": false,
+      "rejection_reason": "permanent-vendor duplicate conflict must use the exact nondisclosing public envelope",
+      "public_response": {
+        "code": "STATE_CONFLICT",
+        "request_id": "request-synthetic-2",
+        "message": "Vendor synthetic supplier already exists.",
+        "existing_vendor_id": "00000000-0000-4000-8000-000000000110",
+        "normalized_name": "synthetic supplier",
+        "location_bindings": ["location-a"]
+      }
     },
     {
       "name": "Payroll subject exact-location active assignment",

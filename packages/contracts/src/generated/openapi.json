@@ -4223,7 +4223,7 @@
       "post": {
         "operationId": "createPermanentVendor",
         "summary": "createPermanentVendor",
-        "description": "Create a multi-location permanent vendor with the path location as authority/context anchor. locationId must occur in body location_ids. Every unique requested location must be active, accessible, in the same tenant, and covered for permanent-vendor/settings authority by one non-composed authority context; separate partial grants cannot be combined. Random, inaccessible, unauthorized and foreign-tenant identifiers remain nondisclosing. The committed vendor is discoverable from every authorized linked location. HTTP 201 returns the canonical PermanentVendor projection. Identical idempotent replay rechecks authority and returns the same authorized representation.",
+        "description": "Create a multi-location permanent vendor with the path location as authority/context anchor. locationId must occur in body location_ids. Every unique requested location must be active, accessible, in the same tenant, and covered for permanent-vendor/settings authority by one non-composed authority context; separate partial grants cannot be combined. Random, inaccessible, unauthorized and foreign-tenant identifiers remain nondisclosing. The server computes tenant-wide name identity with exact ECMAScript name.normalize(\"NFKC\").trim().replace(/\\s+/gu, \" \").toLowerCase() semantics; clients never submit it and location bindings do not change identity. A distinct-key duplicate, including a concurrent loser, returns generic nondisclosing 409 STATE_CONFLICT and is not reused, merged or expanded. Database uniqueness permits exactly one committed vendor. The same identity is allowed in a different tenant. HTTP 201 returns the canonical PermanentVendor projection. Identical idempotent replay rechecks authority and returns the same authorized representation; changed payload under the same key remains IDEMPOTENCY_CONFLICT.",
         "parameters": [
           {
             "name": "locationId",
@@ -4297,7 +4297,7 @@
             }
           },
           "409": {
-            "description": "Version/idempotency/state conflict",
+            "description": "Nondisclosing conflict. A distinct-key duplicate permanent-vendor identity returns STATE_CONFLICT without existing vendor or normalized-identity details; same-key changed payload returns IDEMPOTENCY_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {

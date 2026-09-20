@@ -89,6 +89,14 @@ active, accessible, same-tenant location set; separate partial grants do not
 compose. List/detail enforce the path location and current authority before
 returning only authorized bindings. Random, inaccessible, foreign-tenant,
 wrong-location and unauthorized vendor/location IDs remain nondisclosing.
+After authorization, the server computes the permanent-vendor identity from the
+submitted display name; clients cannot submit or select the normalized identity.
+Tenant-wide name uniqueness applies regardless of whether requested location
+sets are identical, overlap or are disjoint. A duplicate-name conflict cannot be
+used to discover the existing vendor, its display name, ID or bindings, and it
+does not authorize reuse, merge or binding expansion. The same display identity
+may exist in a different tenant without weakening any per-location authority
+check.
 
 Evidence downloads use an authorized streaming route by proposal, so support expiry/revocation stops subsequent access rather than leaving a long-lived bearer URL. Storage keys are private implementation details. Workers use narrowly scoped service identities; their permission to process a record does not grant a platform administrator permission to read it.
 

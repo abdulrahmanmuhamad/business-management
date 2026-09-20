@@ -79,6 +79,99 @@ function validateSemanticCase(example) {
     return { valid: true };
   }
 
+  if (example.rule === "permanent_vendor_normalization") {
+    const normalizeName = (value) =>
+      value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+    const candidates = [example.name_input, ...(example.equivalent_names ?? [])];
+    const valid = candidates.every(
+      (candidate) => normalizeName(candidate) === example.expected_normalized
+    );
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "permanent-vendor normalization must match the exact ECMAScript algorithm"
+        };
+  }
+
+  if (example.rule === "permanent_vendor_command_sequence") {
+    if (example.concurrent === true && example.database_enforced !== true) {
+      return {
+        valid: false,
+        reason: "concurrent permanent-vendor uniqueness must be database enforced"
+      };
+    }
+
+    const normalizeName = (value) =>
+      value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+    const idempotency = new Map();
+    const vendors = new Set();
+    const outcomes = [];
+
+    for (const command of example.commands ?? []) {
+      const idempotencyScope =
+        command.tenant_id + "\u0000" + command.idempotency_key;
+      const canonicalPayload = JSON.stringify(command.body);
+      const priorCommand = idempotency.get(idempotencyScope);
+      if (priorCommand) {
+        outcomes.push(
+          priorCommand.canonicalPayload === canonicalPayload
+            ? { status: 201, code: null, committed: false, replay: true }
+            : {
+                status: 409,
+                code: "IDEMPOTENCY_CONFLICT",
+                committed: false,
+                replay: false
+              }
+        );
+        continue;
+      }
+
+      idempotency.set(idempotencyScope, { canonicalPayload });
+      const identity =
+        command.tenant_id + "\u0000" + normalizeName(command.body.name);
+      if (vendors.has(identity)) {
+        outcomes.push({
+          status: 409,
+          code: "STATE_CONFLICT",
+          committed: false,
+          replay: false
+        });
+        continue;
+      }
+
+      vendors.add(identity);
+      outcomes.push({ status: 201, code: null, committed: true, replay: false });
+    }
+
+    const outcomesMatch =
+      JSON.stringify(outcomes) === JSON.stringify(example.expected_outcomes);
+    const countMatches = vendors.size === example.expected_committed_vendor_count;
+    return outcomesMatch && countMatches
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "permanent-vendor command outcomes must preserve tenant uniqueness and idempotency"
+        };
+  }
+
+  if (example.rule === "permanent_vendor_conflict_response") {
+    const response = example.public_response ?? {};
+    const exactKeys = ["code", "message", "request_id"];
+    const valid =
+      response.code === "STATE_CONFLICT" &&
+      response.message === "The request conflicts with current state." &&
+      typeof response.request_id === "string" &&
+      response.request_id.length > 0 &&
+      Object.keys(response).sort().join("\u0000") === exactKeys.sort().join("\u0000");
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "permanent-vendor duplicate conflict must use the exact nondisclosing public envelope"
+        };
+  }
+
   if (example.rule === "payroll_subject") {
     const valid = example.subject?.tenant_id === example.tenant_id &&
       example.subject?.location_id === example.location_id &&

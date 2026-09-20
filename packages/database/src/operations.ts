@@ -265,3 +265,290 @@ export function listSafeDrops(
       continuation?.after?.occurredAt ?? null, continuation?.after?.recordId ?? null, limit]
   ));
 }
+
+export const payoutMethods = ["Cash", "Check"] as const;
+export type PayoutMethod = typeof payoutMethods[number];
+export const payoutPurposes = ["Vendor", "Payroll", "Owner Expense"] as const;
+export type PayoutPurpose = typeof payoutPurposes[number];
+
+export type PayoutVendorChoice =
+  | { readonly kind: "permanent"; readonly vendorId: string }
+  | { readonly kind: "other"; readonly otherName: string };
+export type PayoutVendorProjection =
+  | { readonly vendorId: string }
+  | { readonly otherName: string };
+
+interface PayoutProjectionCommon {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly locationId: string;
+  readonly version: number;
+  readonly originalAuthorId: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly occurredAt: string;
+  readonly businessDate: string;
+  readonly shiftAssignmentId: string | null;
+  readonly editableUntil: string;
+  readonly sourceKind: "manual" | "validated_import";
+  readonly status: "active" | "cancelled";
+  readonly economicEventId: string | null;
+  readonly method: PayoutMethod;
+}
+
+export interface PayoutFullProjection extends PayoutProjectionCommon {
+  readonly projection: "authorized";
+  readonly purpose: PayoutPurpose;
+  readonly amount: ExactMoney;
+  readonly notes: string;
+  readonly evidenceIds: readonly string[];
+  readonly vendor?: PayoutVendorProjection;
+  readonly invoiceNumber?: string;
+  readonly checkNumber?: string;
+  readonly paySubjectId?: string;
+}
+
+export interface PayoutCreatorAmountProjection extends PayoutProjectionCommon {
+  readonly projection: "creator_amount";
+  readonly purpose: "Payroll";
+  readonly amount: ExactMoney;
+}
+
+export interface PayoutRestrictedProjection {
+  readonly projection: "restricted";
+  readonly id: string;
+  readonly version: number;
+  readonly originalAuthorId: string;
+  readonly businessDate: string;
+  readonly status: "active" | "cancelled";
+  readonly purpose: "Payroll";
+}
+
+export type PayoutProjection =
+  | PayoutFullProjection
+  | PayoutCreatorAmountProjection
+  | PayoutRestrictedProjection;
+
+export interface CreatePayoutInput extends OperationsSessionContext {
+  readonly locationId: string;
+  readonly occurredAt: string;
+  readonly shiftAssignmentId?: string | null;
+  readonly notes?: string;
+  readonly evidenceIds?: readonly string[];
+  readonly method: PayoutMethod;
+  readonly purpose: PayoutPurpose;
+  readonly amount: ExactMoney;
+  readonly vendor?: PayoutVendorChoice;
+  readonly invoiceNumber?: string;
+  readonly checkNumber?: string;
+  readonly paySubjectId?: string;
+  readonly idempotencyKey: string;
+}
+
+export interface ValidatedPayoutCreate {
+  readonly sourceUtcOffsetMinutes: number;
+  readonly notes: string;
+  readonly evidenceIds: readonly string[];
+  readonly vendorId: string | null;
+  readonly otherVendorName: string | null;
+  readonly invoiceNumber: string | null;
+  readonly checkNumber: string | null;
+  readonly paySubjectId: string | null;
+}
+
+function normalizedOptionalText(
+  value: string | undefined,
+  field: string,
+  maximumLength: number
+): string | null {
+  if (value === undefined) return null;
+  const normalized = value.trim();
+  if (normalized.length === 0 || normalized.length > maximumLength) {
+    throw new TypeError(`${field} must contain 1 to ${maximumLength} nonblank characters.`);
+  }
+  return normalized;
+}
+
+function assertPayoutIdempotencyKey(value: string): void {
+  if (value.trim().length === 0 || value.length > 128) {
+    throw new TypeError("idempotencyKey must contain 1 to 128 characters.");
+  }
+}
+
+export function validatePayoutCreateInput(input: CreatePayoutInput): ValidatedPayoutCreate {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.locationId, "locationId");
+  if (input.shiftAssignmentId !== undefined && input.shiftAssignmentId !== null) {
+    assertUuid(input.shiftAssignmentId, "shiftAssignmentId");
+  }
+  if (!payoutMethods.includes(input.method)) throw new TypeError("method is invalid.");
+  if (!payoutPurposes.includes(input.purpose)) throw new TypeError("purpose is invalid.");
+  assertExactMoney(input.amount);
+  const notes = input.notes ?? "";
+  if (notes.length > 4000) throw new TypeError("notes exceeds 4000 characters.");
+  const evidenceIds = [...new Set(input.evidenceIds ?? [])].sort();
+  if (evidenceIds.length > 20) throw new TypeError("evidenceIds exceeds 20 entries.");
+  for (const evidenceId of evidenceIds) assertUuid(evidenceId, "evidenceId");
+  const invoiceNumber = normalizedOptionalText(input.invoiceNumber, "invoiceNumber", 120);
+  const checkNumber = normalizedOptionalText(input.checkNumber, "checkNumber", 80);
+  if (input.method === "Cash" && checkNumber !== null) {
+    throw new TypeError("checkNumber is only valid for Check payouts.");
+  }
+  let vendorId: string | null = null;
+  let otherVendorName: string | null = null;
+  if (input.vendor?.kind === "permanent") {
+    assertUuid(input.vendor.vendorId, "vendor.vendorId");
+    vendorId = input.vendor.vendorId;
+  } else if (input.vendor?.kind === "other") {
+    otherVendorName = normalizedOptionalText(input.vendor.otherName, "vendor.otherName", 200);
+  } else if (input.vendor !== undefined) {
+    throw new TypeError("vendor choice is invalid.");
+  }
+  if (input.purpose === "Vendor") {
+    if ((vendorId === null) === (otherVendorName === null)) {
+      throw new TypeError("Vendor payout requires exactly one permanent vendor or Other name.");
+    }
+    if (invoiceNumber === null) throw new TypeError("Vendor payout requires invoiceNumber.");
+  } else if (vendorId !== null || otherVendorName !== null) {
+    throw new TypeError("vendor is only valid for Vendor payouts.");
+  }
+  const paySubjectId = input.paySubjectId ?? null;
+  if (paySubjectId !== null) assertUuid(paySubjectId, "paySubjectId");
+  if ((input.purpose === "Payroll") !== (paySubjectId !== null)) {
+    throw new TypeError("paySubjectId is required only for Payroll payouts.");
+  }
+  assertPayoutIdempotencyKey(input.idempotencyKey);
+  return {
+    sourceUtcOffsetMinutes: sourceUtcOffsetMinutes(input.occurredAt),
+    notes,
+    evidenceIds,
+    vendorId,
+    otherVendorName,
+    invoiceNumber,
+    checkNumber,
+    paySubjectId
+  };
+}
+
+export function createPayout(
+  pool: DatabasePool,
+  input: CreatePayoutInput
+): Promise<PayoutProjection> {
+  const validated = validatePayoutCreateInput(input);
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    `SELECT bm.create_payout(
+       $1,$2,$3,$4::timestamptz,$5::smallint,$6,$7,$8::uuid[],$9,$10,$11,$12,
+       $13,$14,$15,$16,$17,$18
+     ) AS result`,
+    [input.sessionId, input.supportGrantId ?? null, input.locationId, input.occurredAt,
+      validated.sourceUtcOffsetMinutes, input.shiftAssignmentId ?? null, validated.notes,
+      [...validated.evidenceIds], input.method, input.purpose, input.amount.currency,
+      input.amount.minorUnits, validated.vendorId, validated.otherVendorName,
+      validated.invoiceNumber, validated.checkNumber, validated.paySubjectId,
+      input.idempotencyKey]
+  ));
+}
+
+export interface GetPayoutInput extends OperationsSessionContext {
+  readonly locationId: string;
+  readonly recordId: string;
+}
+
+export function getPayout(
+  pool: DatabasePool,
+  input: GetPayoutInput
+): Promise<PayoutProjection | null> {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.locationId, "locationId");
+  assertUuid(input.recordId, "recordId");
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: PayoutProjection | null }>(
+      "SELECT bm.get_payout($1,$2,$3,$4) AS result",
+      [input.sessionId, input.supportGrantId ?? null, input.locationId, input.recordId]
+    );
+    return result.rows[0]?.result ?? null;
+  });
+}
+
+export interface PayoutKeyset {
+  readonly occurredAt: string;
+  readonly recordId: string;
+}
+
+export interface ListPayoutsInput extends OperationsSessionContext {
+  readonly locationId: string;
+  readonly businessDate: string;
+  readonly limit?: number;
+  readonly after?: PayoutKeyset;
+}
+
+export interface PayoutPage {
+  readonly items: readonly PayoutProjection[];
+  readonly hasMore: boolean;
+  readonly nextKey: PayoutKeyset | null;
+}
+
+export function listPayouts(
+  pool: DatabasePool,
+  input: ListPayoutsInput
+): Promise<PayoutPage> {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.locationId, "locationId");
+  assertBusinessDate(input.businessDate);
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError("limit must be an integer from 1 through 100.");
+  }
+  if (input.after !== undefined) {
+    assertInstant(input.after.occurredAt, "after.occurredAt");
+    assertUuid(input.after.recordId, "after.recordId");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    `SELECT bm.list_payouts(
+       $1,$2,$3,$4::date,$5::timestamptz,$6,$7
+     ) AS result`,
+    [input.sessionId, input.supportGrantId ?? null, input.locationId,
+      input.businessDate, input.after?.occurredAt ?? null,
+      input.after?.recordId ?? null, limit]
+  ));
+}
+
+export interface CreatePermanentVendorInput extends OperationsSessionContext {
+  readonly name: string;
+  readonly locationIds: readonly string[];
+  readonly idempotencyKey: string;
+}
+
+export interface PermanentVendorResult {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly name: string;
+  readonly locationIds: readonly string[];
+  readonly version: number;
+}
+
+export function createPermanentVendor(
+  pool: DatabasePool,
+  input: CreatePermanentVendorInput
+): Promise<PermanentVendorResult> {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  const name = input.name.trim();
+  if (name.length === 0 || name.length > 200) {
+    throw new TypeError("name must contain 1 to 200 nonblank characters.");
+  }
+  if (input.locationIds.length === 0) throw new TypeError("locationIds must not be empty.");
+  for (const locationId of input.locationIds) assertUuid(locationId, "locationId");
+  const locationIds = [...new Set(input.locationIds)].sort();
+  if (locationIds.length !== input.locationIds.length) {
+    throw new TypeError("locationIds must be unique.");
+  }
+  assertPayoutIdempotencyKey(input.idempotencyKey);
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    "SELECT bm.create_permanent_vendor($1,$2,$3,$4::uuid[],$5) AS result",
+    [input.sessionId, input.supportGrantId ?? null, name, locationIds, input.idempotencyKey]
+  ));
+}

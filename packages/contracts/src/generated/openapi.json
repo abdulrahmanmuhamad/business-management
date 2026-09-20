@@ -3566,7 +3566,7 @@
       "post": {
         "operationId": "createPayouts",
         "summary": "createPayouts",
-        "description": "Live employee create + assignment/field grants, or manager/owner action. Server assigns author/source/deadline. Payroll projection applied.",
+        "description": "Create an authorized payout at the exact path location. Owner, delegated partner, authorized manager, an employee with payout-create authority plus actual occurrence-time work coverage, or FULL support with exact active location/action/field/record-type/time scope may create Payroll; Payroll adds no separate create permission. READ_ONLY support cannot mutate. Payroll pay_subject_id is a stable active/effective employee-location assignment in the same tenant and exact path location; grace alone is not create authority and client identity/role/tenant claims are ignored. The response applies current Payroll projection privacy. Idempotent replay rechecks current authority and returns the same authorized result for the identical canonical payload.",
         "parameters": [
           {
             "name": "locationId",
@@ -3694,7 +3694,7 @@
       "get": {
         "operationId": "listPayouts",
         "summary": "listPayouts",
-        "description": "Employee live interval and current/previous authorized business day; scoped manager/owner. No complete hidden payroll totals.",
+        "description": "Authorized payout list with field projection applied before serialization. The first request establishes an immutable snapshot. Every opaque authenticated cursor remains bound to tenant, path location, business date, filters, effective limit rules, authorization/projection context and snapshot, excludes later inserts, and yields no duplicate or missing rows. Scope/filter/location/snapshot changes or tampering fail safely. Cursor metadata reveals no hidden Payroll values or derivable private counts. Payroll creation authority does not imply Payroll-view authority: exact-location Payroll viewers receive PayoutFull; an employee original creator without that authority receives PayoutCreatorAmount; another employee receives PayoutRestricted; support requires exact approved Operations and Payroll view scope. READ_ONLY support may read only its explicit current scope.",
         "parameters": [
           {
             "name": "locationId",
@@ -3718,7 +3718,8 @@
             "schema": {
               "type": "string",
               "maxLength": 2000
-            }
+            },
+            "description": "Opaque authenticated frozen-snapshot continuation; do not parse, alter or reuse across scope/filter/authorization changes."
           },
           {
             "name": "limit",
@@ -3829,7 +3830,7 @@
       "get": {
         "operationId": "getPayouts",
         "summary": "getPayouts",
-        "description": "Row/location and field authorization; employee live or use separate My Entries route.",
+        "description": "Nondisclosing detail read bound to the path location and current authority. Exact-location Payroll viewers receive PayoutFull; an employee original creator without Payroll-view authority receives PayoutCreatorAmount; another employee without that authority receives PayoutRestricted. Support requires current exact Operations and Payroll viewing scope; support origin never qualifies for creator projection. Inaccessible, foreign-tenant, wrong-location and unknown IDs are indistinguishable.",
         "parameters": [
           {
             "name": "locationId",
@@ -4222,7 +4223,7 @@
       "post": {
         "operationId": "createPermanentVendor",
         "summary": "createPermanentVendor",
-        "description": "Owner or manager for explicit permitted locations; employee Other is transaction-only.",
+        "description": "Create a multi-location permanent vendor with the path location as authority/context anchor. locationId must occur in body location_ids. Every unique requested location must be active, accessible, in the same tenant, and covered for permanent-vendor/settings authority by one non-composed authority context; separate partial grants cannot be combined. Random, inaccessible, unauthorized and foreign-tenant identifiers remain nondisclosing. The server computes tenant-wide name identity with exact ECMAScript name.normalize(\"NFKC\").trim().replace(/\\s+/gu, \" \").toLowerCase() semantics; clients never submit it and location bindings do not change identity. A distinct-key duplicate, including a concurrent loser, returns generic nondisclosing 409 STATE_CONFLICT and is not reused, merged or expanded. Database uniqueness permits exactly one committed vendor. The same identity is allowed in a different tenant. HTTP 201 returns the canonical PermanentVendor projection. Identical idempotent replay rechecks authority and returns the same authorized representation; changed payload under the same key remains IDEMPOTENCY_CONFLICT.",
         "parameters": [
           {
             "name": "locationId",
@@ -4245,12 +4246,12 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Authorized result",
+          "201": {
+            "description": "Created permanent vendor authorized representation",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationReceipt"
+                  "$ref": "#/components/schemas/PermanentVendor"
                 }
               }
             }
@@ -4296,7 +4297,7 @@
             }
           },
           "409": {
-            "description": "Version/idempotency/state conflict",
+            "description": "Nondisclosing conflict. A distinct-key duplicate permanent-vendor identity returns STATE_CONFLICT without existing vendor or normalized-identity details; same-key changed payload returns IDEMPOTENCY_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4342,6 +4343,132 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VendorInput"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listPermanentVendors",
+        "summary": "List active permanent vendors linked to a location",
+        "description": "Returns only active permanent vendors linked to the path location and visible under the caller's current authority. Authorized location bindings are projected without revealing hidden bindings or vendor existence. The cursor is opaque, authenticated and bound to the caller and path-location discovery scope.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "description": "Opaque authenticated continuation; do not parse or modify."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized permanent-vendor page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermanentVendorPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request or invalid/tampered cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Known action denied without private field detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, inaccessible, foreign-tenant or wrong-location object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version/idempotency/state or bound-snapshot continuation conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation, inactive assignment/location, or disabled module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -14500,6 +14627,123 @@
           }
         }
       }
+    },
+    "/locations/{locationId}/vendors/{vendorId}": {
+      "get": {
+        "operationId": "getPermanentVendor",
+        "summary": "Get one permanent vendor in an authorized location context",
+        "description": "Requires the vendor to be active, linked to the path location and visible under current authority. The path location is enforced before the authorized representation is returned. Unknown, inactive, inaccessible, foreign-tenant, wrong-location and unauthorized identifiers produce the same nondisclosing not-found behavior.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "vendorId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized permanent-vendor representation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermanentVendor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request or invalid/tampered cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Known action denied without private field detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, inaccessible, foreign-tenant or wrong-location object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version/idempotency/state or bound-snapshot continuation conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation, inactive assignment/location, or disabled module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15033,6 +15277,15 @@
       },
       "OwnEmployeeLocationPage": {
         "$ref": "schemas.json#/$defs/OwnEmployeeLocationPage"
+      },
+      "PermanentVendorLocationBinding": {
+        "$ref": "schemas.json#/$defs/PermanentVendorLocationBinding"
+      },
+      "PermanentVendor": {
+        "$ref": "schemas.json#/$defs/PermanentVendor"
+      },
+      "PermanentVendorPage": {
+        "$ref": "schemas.json#/$defs/PermanentVendorPage"
       }
     }
   }

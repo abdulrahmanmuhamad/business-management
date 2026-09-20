@@ -3,7 +3,8 @@
 Ticket: BM-013 Foundation follow-up (database/domain only)
 Branch: `codex/bm013-foundation-followup`
 Approved base: `42bef6c3330c4b67d398fc4e666e2050bd8a800e`
-Final SHA: recorded in the required delivery report after the commit is created (a commit cannot embed its own SHA).
+Reviewed candidate: `95bfe221ac434753d6625a33ef3602f69dcbe5da`
+Remediation: QA R1 follow-up; final SHA is recorded in the delivery report because a commit cannot embed itself.
 
 ## Scope and accepted owner decisions
 
@@ -49,12 +50,41 @@ and currently authorized `locationBindings`. Unknown, foreign, inactive,
 wrong-location and unauthorized vendor identities return the same null/empty
 outcome. Separate partial grants cannot compose for multi-location creation.
 
-The payout eligibility trigger locks the authoritative employee-location
-assignment and evaluates its employee role, tenant, exact location, membership,
-status and inclusive date range on the local date derived from payout
-`occurred_at` in the location timezone. Ordinary Operations create authority is
-still resolved before purpose; no Payroll-create permission was introduced.
-Payroll-view authority remains an independent projection fence.
+The payout eligibility trigger locks both the authoritative employee-location
+assignment and employee membership. It evaluates membership activation and
+revocation at the payout instant plus the assignment's employee role, tenant,
+exact location and inclusive effective dates on the local date derived from
+`occurred_at` in the location timezone. Current assignment or membership status
+alone cannot invalidate a historically valid subject. A revocation effective at
+or before occurrence, a future/expired assignment, wrong location, or foreign
+tenant still rejects. This supports legitimate backdated/final-pay records while
+later lifecycle changes serialize on both locked rows. Ordinary Operations create
+authority remains command-time, no Payroll-create permission was introduced,
+and Payroll-view stays an independent projection fence. Fixed tests cover the
+four-way historical-validity/current-activity matrix, membership and assignment
+ends after occurrence, future/expired/revoked subjects, local midnight, and both
+America/New_York DST transitions.
+
+## QA R1 conflict classification and adversarial matrices
+
+Migration 035 now gives its two reviewed `BM409` cases stable structured
+PostgreSQL constraint discriminants. The database TypeScript boundary translates
+only `permanent_vendor_normalized_name_state_conflict` to `STATE_CONFLICT` and
+`operations_idempotency_conflict` to `IDEMPOTENCY_CONFLICT`. It does not parse
+message text; an unrelated `23505` or unnamed `BM409` remains unclassified. The
+typed error is generic and contains no vendor identity, normalized name, binding,
+tenant, creator or timestamp detail. Same-key/same-payload replay remains a normal
+authorized result.
+
+The normalization suite explicitly enumerates every ECMAScript whitespace and
+line-terminator code point required by the pinned Node runtime: U+0009–000D,
+U+0020, U+00A0, U+1680, U+2000–200A, U+2028, U+2029, U+202F, U+205F, U+3000 and
+U+FEFF. U+200B is verified as a non-whitespace format character. Sequential and
+concurrent distinct-key duplicate tests cover identical, overlapping and disjoint
+binding sets. Each concurrent case commits one vendor and one command, returns
+one success and one `STATE_CONFLICT`, preserves only the winner's exact bindings,
+and leaves no partial vendor, lifecycle, link, idempotency, audit or outbox state.
+The same normalized identity remains valid in another tenant.
 
 Frozen traversal stores an internal snapshot ID, `asOf`/head fence, tenant,
 location, business day, complete-filter value, effective limit, actor/support
@@ -77,21 +107,18 @@ added, and frozen public contracts/generated copies are unchanged.
 ## Migration and files
 
 Migration: `035_bm013_foundation_followup.sql`
-SHA-256: `d8254bae1761b6947fe0c019373e818c49ee6aac388fc1bb0fa0cd46d55aaad7`
+SHA-256: `4b58582a5e44ee879549c9ee18c016a568bd36ba1e0be4158b346fe4e429b63b`
 Migration 034 remains `66cb651474fc700fa329de0b73a30b7e02faffb23d497a6747d6c60140849976`.
 Migrations 001–034 are byte-identical to the approved base.
 
-Changed implementation/test/governance files:
+QA R1 remediation changed files:
 
 - `packages/database/migrations/035_bm013_foundation_followup.sql`
 - `packages/database/src/operations.ts`
-- `packages/domain/src/operations.ts`
 - `tests/unit/payout-foundation.test.ts`
 - `tests/integration/mg04-payout-foundation.test.ts`
 - `tests/integration/bm013-foundation.test.ts`
 - `tests/integration/migrations.test.ts`
-- `docs/m0/05_DECISIONS.md`
-- `docs/m0/07_ACCEPTANCE.md`
 - this handoff
 
 ## Validation evidence
@@ -100,9 +127,9 @@ Changed implementation/test/governance files:
 - Contract validation: pass; OpenAPI 3.1, JSON Schema 2020-12, 17 event bindings, 104 schema examples and 20 semantic examples.
 - Lint: pass.
 - Typecheck: pass across all workspace projects.
-- Unit: 23 files, 337 tests passed, 0 skipped.
-- Focused BM-013/MG-04: 2 files, 21 tests passed, 0 skipped.
-- Full PostgreSQL integration: 21 files, 440 tests passed, 0 skipped.
+- Unit: 23 files, 364 tests passed, 0 skipped.
+- Focused BM-013/MG-04: 2 files, 37 tests passed, 0 skipped.
+- Full PostgreSQL integration: 21 files, 456 tests passed, 0 skipped.
 - Migration discipline: 50 tests passed after adding the 035 guard/identity checks.
 - Production build: pass. Known non-fatal static-generation diagnostics report
   Better Auth's `public`-schema table probe; runtime uses the reviewed

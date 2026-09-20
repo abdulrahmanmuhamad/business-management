@@ -15,6 +15,56 @@ $migration$;
 
 GRANT CREATE ON SCHEMA bm TO bm_queue_executor;
 
+CREATE OR REPLACE FUNCTION bm.reserve_operations_command(
+  context_tenant_id uuid,
+  context_actor_id uuid,
+  command_operation text,
+  command_key text,
+  command_payload jsonb
+)
+RETURNS TABLE (replayed boolean, stored_response jsonb)
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  request_hash text := bm.operations_command_hash(command_payload);
+  existing record;
+BEGIN
+  IF command_key IS NULL OR length(btrim(command_key)) = 0 OR length(command_key) > 200 THEN
+    RAISE EXCEPTION 'invalid operations idempotency key' USING ERRCODE = 'BM422';
+  END IF;
+  INSERT INTO bm.idempotency_records
+    (tenant_id, actor_id, operation, idempotency_key, request_hash, status)
+  VALUES
+    (context_tenant_id, context_actor_id, command_operation, command_key, request_hash, 'in_progress')
+  ON CONFLICT DO NOTHING;
+  IF FOUND THEN
+    replayed := false;
+    stored_response := NULL;
+    RETURN NEXT;
+    RETURN;
+  END IF;
+
+  SELECT command_record.request_hash AS prior_hash, command_record.response
+    INTO existing
+    FROM bm.idempotency_records AS command_record
+   WHERE command_record.tenant_id = context_tenant_id
+     AND command_record.actor_id = context_actor_id
+     AND command_record.operation = command_operation
+     AND command_record.idempotency_key = command_key
+   FOR UPDATE;
+  IF NOT FOUND OR existing.prior_hash <> request_hash OR existing.response IS NULL THEN
+    RAISE EXCEPTION 'operations idempotency conflict'
+      USING ERRCODE = 'BM409', CONSTRAINT = 'operations_idempotency_conflict';
+  END IF;
+  replayed := true;
+  stored_response := existing.response;
+  RETURN NEXT;
+END
+$$;
+
 ALTER TABLE bm.permanent_vendors
   ADD COLUMN normalized_name text NOT NULL,
   ADD CONSTRAINT permanent_vendors_tenant_normalized_name_key
@@ -252,8 +302,8 @@ BEGIN
     RAISE EXCEPTION 'vendor is unavailable for this location' USING ERRCODE = 'BM404';
   END IF;
   IF NEW.pay_subject_id IS NOT NULL THEN
-    SELECT assignment.id, assignment.status, assignment.active_from,
-           assignment.active_until, membership.status AS membership_status,
+    SELECT assignment.id, assignment.active_from, assignment.active_until,
+           membership.activated_at, membership.revoked_at,
            (NEW.occurred_at AT TIME ZONE location.timezone)::date AS local_date
       INTO assignment_row
       FROM bm.employee_location_assignments AS assignment
@@ -267,9 +317,11 @@ BEGIN
        AND assignment.location_id = NEW.location_id
        AND assignment.id = NEW.pay_subject_id
        AND assignment.location_role = 'employee'
-     FOR UPDATE OF assignment;
-    IF NOT FOUND OR assignment_row.status <> 'active' OR
-       assignment_row.membership_status <> 'active' OR
+     FOR UPDATE OF assignment, membership;
+    IF NOT FOUND OR assignment_row.activated_at IS NULL OR
+       assignment_row.activated_at > NEW.occurred_at OR
+       (assignment_row.revoked_at IS NOT NULL AND
+        NEW.occurred_at >= assignment_row.revoked_at) OR
        assignment_row.active_from > assignment_row.local_date OR
        (assignment_row.active_until IS NOT NULL AND
         assignment_row.active_until < assignment_row.local_date) THEN
@@ -288,6 +340,7 @@ CREATE POLICY bm013_executor_assignment_lock
   ON bm.employee_location_assignments
   FOR SELECT TO bm_queue_executor USING (true);
 GRANT SELECT, UPDATE ON bm.employee_location_assignments TO bm_queue_executor;
+GRANT UPDATE (id) ON bm.tenant_memberships TO bm_queue_executor;
 
 DROP FUNCTION bm.create_permanent_vendor(uuid, uuid, text, uuid[], text);
 
@@ -467,7 +520,9 @@ BEGIN
   EXCEPTION WHEN unique_violation THEN
     GET STACKED DIAGNOSTICS violated_constraint = CONSTRAINT_NAME;
     IF violated_constraint = 'permanent_vendors_tenant_normalized_name_key' THEN
-      RAISE EXCEPTION 'permanent vendor state conflict' USING ERRCODE = 'BM409';
+      RAISE EXCEPTION 'permanent vendor state conflict'
+        USING ERRCODE = 'BM409',
+              CONSTRAINT = 'permanent_vendor_normalized_name_state_conflict';
     END IF;
     RAISE;
   END;

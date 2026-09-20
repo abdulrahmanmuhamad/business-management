@@ -133,6 +133,13 @@ async function actorAt(
     role,
     idempotencyKey: randomUUID()
   });
+  // Fixed historical activation keeps payout occurrence tests independent of wall-clock test time.
+  await inspector.query(
+    `UPDATE bm.tenant_memberships
+        SET activated_at='2020-01-01T00:00:00Z', updated_at=statement_timestamp()
+      WHERE tenant_id=$1 AND id=$2`,
+    [target.tenantId, membershipId]
+  );
   const employeeLocationIds: string[] = [];
   for (const locationId of locations) {
     employeeLocationIds.push(await assignLocation(pool, {
@@ -938,7 +945,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     expect(second.id).toBe(first.id);
     expect(second.economicEventId).toBe(first.economicEventId);
     await expect(createPayout(pool, { ...input, notes: "changed" }))
-      .rejects.toMatchObject({ code: "BM409" });
+      .rejects.toMatchObject({ code: "BM409", conflictKind: "IDEMPOTENCY_CONFLICT" });
     await createPayout(pool, payoutInput(target, {
       occurredAt: "2026-09-17T13:00:00-04:00"
     }));
@@ -1285,7 +1292,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     if (winner?.status !== "fulfilled" || loser?.status !== "rejected") {
       throw new Error("Parallel changed-payload vendor result shape was invalid.");
     }
-    expect(loser.reason).toMatchObject({ code: "BM409" });
+    expect(loser.reason).toMatchObject({ code: "BM409", conflictKind: "IDEMPOTENCY_CONFLICT" });
     const winningInput = changedInputs.find((input) => input.name === winner.value.name);
     if (winningInput === undefined) throw new Error("Parallel vendor winner was not recognized.");
     const persisted = await inspector.query<{

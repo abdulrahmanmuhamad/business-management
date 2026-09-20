@@ -197,10 +197,38 @@ async function selectJson<T>(
   statement: string,
   parameters: readonly unknown[]
 ): Promise<T> {
-  const result = await client.query<{ result: T }>(statement, [...parameters]);
-  const value = result.rows[0]?.result;
-  if (value === undefined) throw new Error("Operations database capability returned no result.");
-  return value;
+  try {
+    const result = await client.query<{ result: T }>(statement, [...parameters]);
+    const value = result.rows[0]?.result;
+    if (value === undefined) throw new Error("Operations database capability returned no result.");
+    return value;
+  } catch (error) {
+    throw classifyOperationsConflict(error) ?? error;
+  }
+}
+
+export type OperationsConflictKind = "STATE_CONFLICT" | "IDEMPOTENCY_CONFLICT";
+
+export class OperationsConflictError extends Error {
+  readonly code = "BM409";
+
+  constructor(readonly conflictKind: OperationsConflictKind) {
+    super("Operations conflict.");
+    this.name = "OperationsConflictError";
+  }
+}
+
+/** Translate only reviewed, structured PostgreSQL discriminants; never inspect message text. */
+export function classifyOperationsConflict(error: unknown): OperationsConflictError | undefined {
+  if (error === null || typeof error !== "object" || !("code" in error) ||
+      !("constraint" in error) || error.code !== "BM409") return undefined;
+  if (error.constraint === "permanent_vendor_normalized_name_state_conflict") {
+    return new OperationsConflictError("STATE_CONFLICT");
+  }
+  if (error.constraint === "operations_idempotency_conflict") {
+    return new OperationsConflictError("IDEMPOTENCY_CONFLICT");
+  }
+  return undefined;
 }
 
 export function createSafeDrop(

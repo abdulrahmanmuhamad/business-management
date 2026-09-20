@@ -45,6 +45,8 @@ async function fixture(label: string) {
   const tenantId = randomUUID();
   const legalEntityId = randomUUID();
   const locationId = randomUUID();
+  const locationB = randomUUID();
+  const locationC = randomUUID();
   await createTenantFoundation(pool, {
     tenantId, legalEntityId, locationId,
     tenantName: `${label} tenant`, legalEntityName: `${label} entity`,
@@ -52,11 +54,20 @@ async function fixture(label: string) {
     timezone: "America/New_York", currency: "USD", currencyPrecision: 2,
     pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
   });
+  await inspector.query(
+    `INSERT INTO bm.locations
+       (tenant_id,id,legal_entity_id,name,location_type,timezone,currency,
+        currency_precision,pnc_window_cutoff,business_day_cutoff)
+     VALUES ($1,$2,$4,$5,'gas_station','America/New_York','USD',2,'22:00','04:00'),
+            ($1,$3,$4,$6,'restaurant','America/New_York','USD',2,'22:00','04:00')`,
+    [tenantId, locationB, locationC, legalEntityId,
+      `${label} second location`, `${label} third location`]
+  );
   const userId = await provisionIdentity(pool, {
     email: `${label}-${randomUUID()}@example.test`, name: `${label} owner`, emailVerified: true
   });
   const membershipId = await provisionTenantPrimaryOwner(pool, tenantId, userId);
-  return { tenantId, legalEntityId, locationId, userId, membershipId,
+  return { tenantId, legalEntityId, locationId, locationB, locationC, userId, membershipId,
     sessionId: await session(userId, tenantId) };
 }
 
@@ -85,6 +96,51 @@ function payoutInput(target: Awaited<ReturnType<typeof fixture>>, occurredAt: st
   };
 }
 
+async function payrollSubject(
+  target: Awaited<ReturnType<typeof fixture>>,
+  options: { locationId?: string; activeFrom?: string; activeUntil?: string } = {}
+) {
+  const userId = await provisionIdentity(pool, {
+    email: `subject-${randomUUID()}@example.test`, name: "Payroll subject", emailVerified: true
+  });
+  const membershipId = await addTenantMembership(pool, {
+    tenantId: target.tenantId, actorUserId: target.userId,
+    subjectUserId: userId, role: "employee", idempotencyKey: randomUUID()
+  });
+  const assignmentId = await assignLocation(pool, {
+    tenantId: target.tenantId, actorUserId: target.userId,
+    membershipId, locationId: options.locationId ?? target.locationId,
+    role: "employee", activeFrom: options.activeFrom ?? "2020-01-01",
+    activeUntil: options.activeUntil, idempotencyKey: randomUUID()
+  });
+  await inspector.query(
+    `UPDATE bm.tenant_memberships
+        SET activated_at='2020-01-01T00:00:00Z', updated_at=statement_timestamp()
+      WHERE tenant_id=$1 AND id=$2`,
+    [target.tenantId, membershipId]
+  );
+  return { userId, membershipId, assignmentId };
+}
+
+async function vendorState(tenantId: string) {
+  return (await inspector.query<{
+    vendors: number; links: number; vendor_facts: number; binding_facts: number;
+    commands: number; audits: number; outbox: number;
+  }>(
+    `SELECT
+       (SELECT count(*)::int FROM bm.permanent_vendors WHERE tenant_id=$1) AS vendors,
+       (SELECT count(*)::int FROM bm.permanent_vendor_locations WHERE tenant_id=$1) AS links,
+       (SELECT count(*)::int FROM bm.permanent_vendor_lifecycle_facts WHERE tenant_id=$1) AS vendor_facts,
+       (SELECT count(*)::int FROM bm.permanent_vendor_location_lifecycle_facts WHERE tenant_id=$1) AS binding_facts,
+       (SELECT count(*)::int FROM bm.idempotency_records
+         WHERE tenant_id=$1 AND operation='operations.vendor.create') AS commands,
+       (SELECT count(*)::int FROM bm.audit_events
+         WHERE tenant_id=$1 AND action='operations.vendor.created') AS audits,
+       (SELECT count(*)::int FROM bm.outbox_events
+         WHERE tenant_id=$1 AND aggregate_type='vendor') AS outbox`
+    , [tenantId])).rows[0];
+}
+
 afterAll(async () => { await pool.end(); await inspector.end(); });
 
 describe("BM-013 Foundation follow-up", () => {
@@ -104,7 +160,7 @@ describe("BM-013 Foundation follow-up", () => {
     expect(JSON.stringify(created)).not.toContain("normalized");
     await expect(createPermanentVendor(pool, {
       ...command, name: "acme\n supply", idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "BM409", message: "permanent vendor state conflict" });
+    })).rejects.toMatchObject({ code: "BM409", conflictKind: "STATE_CONFLICT" });
     const concurrent = await Promise.allSettled([
       createPermanentVendor(pool, { ...command, name: "Unique Vendor", idempotencyKey: randomUUID() }),
       createPermanentVendor(pool, { ...command, name: "unique  vendor", idempotencyKey: randomUUID() })
@@ -122,6 +178,93 @@ describe("BM-013 Foundation follow-up", () => {
       [target.tenantId, created.id]
     );
     expect(stored.rows).toEqual([{ normalized_name: "acme supply" }]);
+  });
+
+  it.each([
+    ["identical", ["A"], ["A"]],
+    ["overlapping", ["A", "B"], ["B", "C"]],
+    ["disjoint", ["A"], ["B"]]
+  ] as const)("rejects sequential distinct-key %s bindings without partial state", async (
+    relationship, firstLabels, secondLabels
+  ) => {
+    const target = await fixture(`sequential-${relationship}`);
+    const locations = { A: target.locationId, B: target.locationB, C: target.locationC };
+    const firstLocationIds = firstLabels.map((label) => locations[label]);
+    const secondLocationIds = secondLabels.map((label) => locations[label]);
+    const first = await createPermanentVendor(pool, {
+      sessionId: target.sessionId, pathLocationId: firstLocationIds[0],
+      name: `Matrix ${relationship}`, locationIds: firstLocationIds,
+      idempotencyKey: randomUUID()
+    });
+    await expect(createPermanentVendor(pool, {
+      sessionId: target.sessionId, pathLocationId: secondLocationIds[0],
+      name: `  MATRIX\t${relationship.toUpperCase()}  `, locationIds: secondLocationIds,
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "BM409", conflictKind: "STATE_CONFLICT" });
+    expect(first.locationBindings.map((binding) => binding.locationId).sort())
+      .toEqual([...firstLocationIds].sort());
+    expect(await vendorState(target.tenantId)).toEqual({
+      vendors: 1, links: firstLocationIds.length, vendor_facts: 1,
+      binding_facts: firstLocationIds.length, commands: 1, audits: 1, outbox: 0
+    });
+  });
+
+  it.each([
+    ["identical", ["A"], ["A"]],
+    ["overlapping", ["A", "B"], ["B", "C"]],
+    ["disjoint", ["A"], ["B"]]
+  ] as const)("serializes concurrent distinct-key %s bindings without merge", async (
+    relationship, firstLabels, secondLabels
+  ) => {
+    const target = await fixture(`concurrent-${relationship}`);
+    const locations = { A: target.locationId, B: target.locationB, C: target.locationC };
+    const attempts = [firstLabels, secondLabels].map((labels, index) => {
+      const locationIds = labels.map((label) => locations[label]);
+      return {
+        sessionId: target.sessionId, pathLocationId: locationIds[0],
+        name: index === 0 ? `Race ${relationship}` : ` RACE  ${relationship.toUpperCase()} `,
+        locationIds, idempotencyKey: randomUUID()
+      };
+    });
+    const results = await Promise.allSettled(attempts.map((attempt) =>
+      createPermanentVendor(pool, attempt)
+    ));
+    const successes = results.filter((result) => result.status === "fulfilled");
+    const conflicts = results.filter((result) => result.status === "rejected");
+    expect(successes).toHaveLength(1);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]).toMatchObject({
+      status: "rejected", reason: { code: "BM409", conflictKind: "STATE_CONFLICT" }
+    });
+    const winner = successes[0];
+    if (winner?.status !== "fulfilled") throw new Error("Expected one vendor winner.");
+    const winningAttempt = attempts.find((attempt) =>
+      [...attempt.locationIds].sort().join() ===
+      winner.value.locationBindings.map((binding) => binding.locationId).sort().join()
+    );
+    expect(winningAttempt).toBeDefined();
+    expect(await vendorState(target.tenantId)).toEqual({
+      vendors: 1, links: winningAttempt?.locationIds.length, vendor_facts: 1,
+      binding_facts: winningAttempt?.locationIds.length, commands: 1, audits: 1, outbox: 0
+    });
+  });
+
+  it("distinguishes idempotent replay, changed payload, and cross-tenant identity", async () => {
+    const target = await fixture("conflict-kinds");
+    const other = await fixture("conflict-other-tenant");
+    const key = randomUUID();
+    const command = {
+      sessionId: target.sessionId, pathLocationId: target.locationId,
+      name: "Shared identity", locationIds: [target.locationId], idempotencyKey: key
+    };
+    const first = await createPermanentVendor(pool, command);
+    await expect(createPermanentVendor(pool, command)).resolves.toEqual(first);
+    await expect(createPermanentVendor(pool, { ...command, name: "Changed payload" }))
+      .rejects.toMatchObject({ code: "BM409", conflictKind: "IDEMPOTENCY_CONFLICT" });
+    await expect(createPermanentVendor(pool, {
+      sessionId: other.sessionId, pathLocationId: other.locationId,
+      name: "shared identity", locationIds: [other.locationId], idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ name: "shared identity" });
   });
 
   it("uses append-only lifecycle facts and preserves historical payout snapshots", async () => {
@@ -183,21 +326,104 @@ describe("BM-013 Foundation follow-up", () => {
     })).items.map((item) => item.id)).toContain(later.id);
   });
 
-  it("evaluates payroll subject assignment on the payout's location-local date", async () => {
+  it("covers the complete historical/current Payroll eligibility matrix", async () => {
+    const target = await fixture("payroll-matrix");
+    const occurredAt = "2026-09-17T12:00:00-04:00";
+    const validNow = await payrollSubject(target);
+    const validInactive = await payrollSubject(target, { activeUntil: "2026-09-18" });
+    await inspector.query(
+      `UPDATE bm.tenant_memberships SET status='revoked', revoked_at='2026-09-18T16:00:00Z'
+        WHERE tenant_id=$1 AND id=$2`, [target.tenantId, validInactive.membershipId]
+    );
+    const invalidNow = await payrollSubject(target, { activeFrom: "2026-09-18" });
+    const invalidInactive = await payrollSubject(target, { activeUntil: "2026-09-16" });
+    await inspector.query(
+      `UPDATE bm.tenant_memberships SET status='revoked', revoked_at='2026-09-16T16:00:00Z'
+        WHERE tenant_id=$1 AND id=$2`, [target.tenantId, invalidInactive.membershipId]
+    );
+
+    for (const [label, subject, allowed] of [
+      ["valid then and active now", validNow, true],
+      ["valid then and inactive now", validInactive, true],
+      ["invalid then and active now", invalidNow, false],
+      ["invalid then and inactive now", invalidInactive, false]
+    ] as const) {
+      const outcome = expect(createPayout(pool, {
+        ...payoutInput(target, occurredAt), purpose: "Payroll",
+        paySubjectId: subject.assignmentId
+      }));
+      if (allowed) await outcome.resolves.toMatchObject({ paySubjectId: subject.assignmentId });
+      else await outcome.rejects.toMatchObject({ code: "BM404" });
+      expect(label).toBeTruthy();
+    }
+  });
+
+  it("supports final pay after membership and assignment end but rejects historical invalidity", async () => {
+    const target = await fixture("payroll-final");
+    const membershipEnded = await payrollSubject(target);
+    await inspector.query(
+      `UPDATE bm.tenant_memberships SET status='revoked', revoked_at='2026-09-18T00:00:00Z'
+        WHERE tenant_id=$1 AND id=$2`, [target.tenantId, membershipEnded.membershipId]
+    );
+    const assignmentEnded = await payrollSubject(target, { activeUntil: "2026-09-18" });
+    await inspector.query(
+      `UPDATE bm.employee_location_assignments SET status='inactive'
+        WHERE tenant_id=$1 AND id=$2`, [target.tenantId, assignmentEnded.assignmentId]
+    );
+    for (const subject of [membershipEnded, assignmentEnded]) {
+      await expect(createPayout(pool, {
+        ...payoutInput(target, "2026-09-17T12:00:00-04:00"),
+        purpose: "Payroll", paySubjectId: subject.assignmentId
+      })).resolves.toMatchObject({ paySubjectId: subject.assignmentId });
+    }
+
+    const future = await payrollSubject(target, { activeFrom: "2026-09-18" });
+    const expired = await payrollSubject(target, { activeUntil: "2026-09-16" });
+    const revoked = await payrollSubject(target);
+    await inspector.query(
+      `UPDATE bm.tenant_memberships SET status='revoked', revoked_at='2026-09-17T15:59:59Z'
+        WHERE tenant_id=$1 AND id=$2`, [target.tenantId, revoked.membershipId]
+    );
+    const wrongLocation = await payrollSubject(target, { locationId: target.locationB });
+    const foreign = await fixture("payroll-foreign");
+    const foreignSubject = await payrollSubject(foreign);
+    for (const assignmentId of [future.assignmentId, expired.assignmentId, revoked.assignmentId,
+      wrongLocation.assignmentId, foreignSubject.assignmentId]) {
+      await expect(createPayout(pool, {
+        ...payoutInput(target, "2026-09-17T12:00:00-04:00"),
+        purpose: "Payroll", paySubjectId: assignmentId
+      })).rejects.toMatchObject({ code: "BM404" });
+    }
+  });
+
+  it.each([
+    ["local date before midnight", "2026-09-01T03:59:59Z", false],
+    ["local midnight", "2026-09-01T04:00:00Z", true],
+    ["spring pre-midnight", "2026-03-08T04:59:59Z", false],
+    ["spring-forward before gap", "2026-03-08T06:59:59Z", true],
+    ["spring-forward after gap", "2026-03-08T07:00:00Z", true],
+    ["fall-back first 01:30", "2026-11-01T05:30:00Z", true],
+    ["fall-back second 01:30", "2026-11-01T06:30:00Z", true]
+  ] as const)("uses deterministic America/New_York boundary: %s", async (
+    label, occurredAt, allowed
+  ) => {
+    const target = await fixture(`payroll-boundary-${label.replaceAll(" ", "-")}`);
+    const localDate = occurredAt.startsWith("2026-03") ? "2026-03-08" :
+      occurredAt.startsWith("2026-11") ? "2026-11-01" : "2026-09-01";
+    const subject = await payrollSubject(target, { activeFrom: localDate, activeUntil: localDate });
+    const outcome = expect(createPayout(pool, {
+      ...payoutInput(target, occurredAt), purpose: "Payroll", paySubjectId: subject.assignmentId
+    }));
+    if (allowed) await outcome.resolves.toMatchObject({ paySubjectId: subject.assignmentId });
+    else await outcome.rejects.toMatchObject({ code: "BM404" });
+  });
+
+  it("serializes lifecycle changes and applies only facts effective by occurrence", async () => {
     const target = await fixture("payroll-subject");
-    const employeeUserId = await provisionIdentity(pool, {
-      email: `subject-${randomUUID()}@example.test`, name: "Payroll subject", emailVerified: true
+    const subject = await payrollSubject(target, {
+      activeFrom: "2026-09-01", activeUntil: "2026-09-30"
     });
-    const employeeMembershipId = await addTenantMembership(pool, {
-      tenantId: target.tenantId, actorUserId: target.userId,
-      subjectUserId: employeeUserId, role: "employee", idempotencyKey: randomUUID()
-    });
-    const assignmentId = await assignLocation(pool, {
-      tenantId: target.tenantId, actorUserId: target.userId,
-      membershipId: employeeMembershipId, locationId: target.locationId,
-      role: "employee", activeFrom: "2026-09-01", activeUntil: "2026-09-30",
-      idempotencyKey: randomUUID()
-    });
+    const assignmentId = subject.assignmentId;
     await expect(createPayout(pool, {
       ...payoutInput(target, "2026-09-17T23:30:00-04:00"),
       purpose: "Payroll", paySubjectId: assignmentId
@@ -234,6 +460,51 @@ describe("BM-013 Foundation follow-up", () => {
     expect(settled).toBe(false);
     releaseUpdate?.();
     await inactivation;
-    await expect(racingPayout).rejects.toMatchObject({ code: "BM404" });
+    await expect(racingPayout).resolves.toMatchObject({ paySubjectId: assignmentId });
+
+    const membershipRaceSubject = await payrollSubject(target, {
+      activeFrom: "2026-09-01", activeUntil: "2026-09-30"
+    });
+    let announceMembershipLock: (() => void) | undefined;
+    const membershipLockHeld = new Promise<void>((resolveLock) => {
+      announceMembershipLock = resolveLock;
+    });
+    let releaseMembershipUpdate: (() => void) | undefined;
+    const membershipUpdateGate = new Promise<void>((resolveUpdate) => {
+      releaseMembershipUpdate = resolveUpdate;
+    });
+    const membershipInactivation = withTenantTransaction(pool, target.tenantId, async (client) => {
+      await client.query(
+        `UPDATE bm.tenant_memberships
+            SET status='revoked',revoked_at=transaction_timestamp(),version=version+1
+          WHERE tenant_id=$1 AND id=$2`,
+        [target.tenantId, membershipRaceSubject.membershipId]
+      );
+      announceMembershipLock?.();
+      await membershipUpdateGate;
+    });
+    await membershipLockHeld;
+    let membershipPayoutSettled = false;
+    const membershipRacingPayout = createPayout(pool, {
+      ...payoutInput(target, "2026-09-18T12:00:00-04:00"),
+      purpose: "Payroll", paySubjectId: membershipRaceSubject.assignmentId
+    }).finally(() => { membershipPayoutSettled = true; });
+    await delay(150);
+    expect(membershipPayoutSettled).toBe(false);
+    releaseMembershipUpdate?.();
+    await membershipInactivation;
+    await expect(membershipRacingPayout).resolves.toMatchObject({
+      paySubjectId: membershipRaceSubject.assignmentId
+    });
+
+    await inspector.query(
+      `UPDATE bm.employee_location_assignments
+          SET active_until='2026-09-17',status='inactive',version=version+1
+        WHERE tenant_id=$1 AND id=$2`, [target.tenantId, assignmentId]
+    );
+    await expect(createPayout(pool, {
+      ...payoutInput(target, "2026-09-18T12:00:00-04:00"),
+      purpose: "Payroll", paySubjectId: assignmentId
+    })).rejects.toMatchObject({ code: "BM404" });
   });
 });

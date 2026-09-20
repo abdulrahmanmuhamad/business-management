@@ -539,9 +539,6 @@
         "amount": {
           "$ref": "#/$defs/PositiveMoney"
         },
-        "vendor": {
-          "$ref": "#/$defs/VendorChoice"
-        },
         "invoice_number": {
           "type": "string",
           "minLength": 1,
@@ -551,10 +548,20 @@
         "check_number": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80
+          "maxLength": 80,
+          "pattern": ".*\\S.*"
         },
         "pay_subject_id": {
           "$ref": "#/$defs/Id"
+        },
+        "vendor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "other_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": ".*\\S.*"
         }
       },
       "required": [
@@ -578,8 +585,52 @@
           },
           "then": {
             "required": [
-              "vendor",
               "invoice_number"
+            ],
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "vendor_id"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "other_name"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "other_name"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "vendor_id"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pay_subject_id"
+                      ]
+                    }
+                  ]
+                }
+              }
             ]
           }
         },
@@ -597,7 +648,87 @@
           "then": {
             "required": [
               "pay_subject_id"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "vendor_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "other_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "invoice_number"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "purpose": {
+                "const": "Owner Expense"
+              }
+            },
+            "required": [
+              "purpose"
             ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "vendor_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "other_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "invoice_number"
+                  ]
+                },
+                {
+                  "required": [
+                    "pay_subject_id"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "Cash"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "check_number"
+                  ]
+                }
+              ]
+            }
           }
         }
       ]
@@ -638,9 +769,6 @@
         "amount": {
           "$ref": "#/$defs/PositiveMoney"
         },
-        "vendor": {
-          "$ref": "#/$defs/VendorChoice"
-        },
         "invoice_number": {
           "type": "string",
           "minLength": 1,
@@ -650,13 +778,23 @@
         "check_number": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80
+          "maxLength": 80,
+          "pattern": ".*\\S.*"
         },
         "pay_subject_id": {
           "$ref": "#/$defs/Id"
         },
         "expected_version": {
           "$ref": "#/$defs/Version"
+        },
+        "vendor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "other_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": ".*\\S.*"
         }
       },
       "required": [
@@ -680,8 +818,52 @@
           },
           "then": {
             "required": [
-              "vendor",
               "invoice_number"
+            ],
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "vendor_id"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "other_name"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "other_name"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "vendor_id"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pay_subject_id"
+                      ]
+                    }
+                  ]
+                }
+              }
             ]
           }
         },
@@ -699,7 +881,87 @@
           "then": {
             "required": [
               "pay_subject_id"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "vendor_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "other_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "invoice_number"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "purpose": {
+                "const": "Owner Expense"
+              }
+            },
+            "required": [
+              "purpose"
             ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "vendor_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "other_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "invoice_number"
+                  ]
+                },
+                {
+                  "required": [
+                    "pay_subject_id"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "Cash"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "check_number"
+                  ]
+                }
+              ]
+            }
           }
         }
       ]
@@ -801,9 +1063,6 @@
         "amount": {
           "$ref": "#/$defs/PositiveMoney"
         },
-        "vendor": {
-          "$ref": "#/$defs/VendorChoice"
-        },
         "invoice_number": {
           "type": "string",
           "minLength": 1,
@@ -813,13 +1072,23 @@
         "check_number": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80
+          "maxLength": 80,
+          "pattern": ".*\\S.*"
         },
         "pay_subject_id": {
           "$ref": "#/$defs/Id"
         },
         "projection": {
           "const": "authorized"
+        },
+        "vendor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "other_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": ".*\\S.*"
         }
       },
       "required": [
@@ -856,8 +1125,52 @@
           },
           "then": {
             "required": [
-              "vendor",
               "invoice_number"
+            ],
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "vendor_id"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "other_name"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "required": [
+                      "other_name"
+                    ],
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "vendor_id"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "pay_subject_id"
+                      ]
+                    }
+                  ]
+                }
+              }
             ]
           }
         },
@@ -875,7 +1188,87 @@
           "then": {
             "required": [
               "pay_subject_id"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "vendor_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "other_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "invoice_number"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "purpose": {
+                "const": "Owner Expense"
+              }
+            },
+            "required": [
+              "purpose"
             ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "vendor_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "other_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "invoice_number"
+                  ]
+                },
+                {
+                  "required": [
+                    "pay_subject_id"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "Cash"
+              }
+            },
+            "required": [
+              "method"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "check_number"
+                  ]
+                }
+              ]
+            }
           }
         }
       ]
@@ -4932,13 +5325,15 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Opaque authenticated continuation. A non-null cursor binds tenant, path location, business date, filters, effective limit rules, authorization/projection context, immutable snapshot boundary and keyset. It carries no hidden Payroll values or derivable private counts."
         }
       },
       "required": [
         "items",
         "next_cursor"
-      ]
+      ],
+      "description": "Frozen-snapshot payout traversal. The first request fixes the authorized snapshot; every continuation uses the same scope and excludes later inserts, with no duplicates or omissions. Tampering or switching tenant, location, date, filters, limit rules, authorization/projection context or snapshot fails safely."
     },
     "LocationPage": {
       "type": "object",
@@ -6582,7 +6977,8 @@
         "name": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 200
+          "maxLength": 200,
+          "pattern": ".*\\S.*"
         },
         "location_ids": {
           "type": "array",
@@ -6596,7 +6992,8 @@
       "required": [
         "name",
         "location_ids"
-      ]
+      ],
+      "description": "Permanent-vendor creation body. The path location must appear in location_ids. The server verifies one non-composed authority context covers every unique active, accessible, same-tenant location before creating any state."
     },
     "PayoutCreatorAmount": {
       "type": "object",
@@ -8554,6 +8951,82 @@
         "items",
         "next_cursor"
       ]
+    },
+    "PermanentVendorLocationBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "location_id": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "location_id"
+      ],
+      "description": "A linked location the current caller is authorized to know. Hidden or unauthorized bindings are never serialized."
+    },
+    "PermanentVendor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": ".*\\S.*"
+        },
+        "location_bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermanentVendorLocationBinding"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "name",
+        "location_bindings"
+      ],
+      "description": "Authorized selection/display projection for one active permanent vendor. It contains no tenant, command, audit, support, authorization, outbox or persistence details."
+    },
+    "PermanentVendorPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PermanentVendor"
+          },
+          "maxItems": 100
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Opaque authenticated continuation bound to the caller and path-location discovery scope; clients must not inspect or alter it."
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "description": "Only active permanent vendors linked to the path location and visible to the current caller."
     }
   }
 }

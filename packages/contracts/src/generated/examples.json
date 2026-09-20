@@ -190,9 +190,7 @@
         "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
         "method": "Cash",
         "purpose": "Vendor",
-        "vendor": {
-          "other_name": "Synthetic Vendor"
-        },
+        "other_name": "Synthetic Vendor",
         "amount": {
           "currency": "USD",
           "minor_units": "12000"
@@ -208,9 +206,7 @@
         "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
         "method": "Cash",
         "purpose": "Vendor",
-        "vendor": {
-          "other_name": "Synthetic Vendor"
-        },
+        "other_name": "Synthetic Vendor",
         "invoice_number": "FIXTURE-001",
         "amount": {
           "currency": "USD",
@@ -1808,9 +1804,7 @@
         "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
         "method": "Check",
         "purpose": "Vendor",
-        "vendor": {
-          "other_name": "Synthetic Vendor"
-        },
+        "other_name": "Synthetic Vendor",
         "invoice_number": "FIXTURE-001",
         "amount": {
           "currency": "USD",
@@ -1827,9 +1821,7 @@
         "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
         "method": "Check",
         "purpose": "Vendor",
-        "vendor": {
-          "other_name": "Synthetic Vendor"
-        },
+        "other_name": "Synthetic Vendor",
         "invoice_number": "   ",
         "amount": {
           "currency": "USD",
@@ -2099,6 +2091,372 @@
           "ends_at": "2026-09-10T15:00:00Z"
         }
       }
+    },
+    {
+      "name": "multi-location permanent vendor representation",
+      "schema": "PermanentVendor",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000110",
+        "version": 1,
+        "name": "Synthetic Multi Location Supplier",
+        "location_bindings": [
+          {
+            "location_id": "00000000-0000-4000-8000-000000000101"
+          },
+          {
+            "location_id": "00000000-0000-4000-8000-000000000102"
+          }
+        ]
+      }
+    },
+    {
+      "name": "permanent vendor whitespace name rejected",
+      "schema": "VendorInput",
+      "valid": false,
+      "value": {
+        "name": "   ",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000101"
+        ]
+      }
+    },
+    {
+      "name": "permanent vendor page for selection",
+      "schema": "PermanentVendorPage",
+      "valid": true,
+      "value": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000110",
+            "version": 1,
+            "name": "Synthetic Multi Location Supplier",
+            "location_bindings": [
+              {
+                "location_id": "00000000-0000-4000-8000-000000000101"
+              }
+            ]
+          }
+        ],
+        "next_cursor": "opaque-authorized-vendor-page"
+      }
+    },
+    {
+      "name": "Vendor with permanent vendor and exact large money",
+      "schema": "PayoutCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Vendor",
+        "vendor_id": "00000000-0000-4000-8000-000000000110",
+        "invoice_number": "INV-9007199254740993"
+      }
+    },
+    {
+      "name": "Vendor with transaction-only Other",
+      "schema": "PayoutCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Vendor",
+        "other_name": "Synthetic One Time Vendor",
+        "invoice_number": "INV-OTHER-1"
+      }
+    },
+    {
+      "name": "Vendor with both choices rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Vendor",
+        "vendor_id": "00000000-0000-4000-8000-000000000110",
+        "other_name": "Other",
+        "invoice_number": "INV-XOR"
+      }
+    },
+    {
+      "name": "Vendor with pay subject rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Vendor",
+        "vendor_id": "00000000-0000-4000-8000-000000000110",
+        "invoice_number": "INV-SUBJECT",
+        "pay_subject_id": "00000000-0000-4000-8000-000000000112"
+      }
+    },
+    {
+      "name": "Payroll with stable pay subject",
+      "schema": "PayoutCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Payroll",
+        "pay_subject_id": "00000000-0000-4000-8000-000000000112"
+      }
+    },
+    {
+      "name": "Payroll with vendor and invoice rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Payroll",
+        "pay_subject_id": "00000000-0000-4000-8000-000000000112",
+        "vendor_id": "00000000-0000-4000-8000-000000000110",
+        "invoice_number": "PRIVATE-NO"
+      }
+    },
+    {
+      "name": "Owner Expense without conditional fields",
+      "schema": "PayoutCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Owner Expense"
+      }
+    },
+    {
+      "name": "Owner Expense with vendor field rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Owner Expense",
+        "other_name": "Forbidden"
+      }
+    },
+    {
+      "name": "Cash with check number rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Owner Expense",
+        "check_number": "CHK-1"
+      }
+    },
+    {
+      "name": "Check with optional check number",
+      "schema": "PayoutCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Check",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Owner Expense",
+        "check_number": "CHK-2"
+      }
+    },
+    {
+      "name": "Check without check number remains schema valid",
+      "schema": "PayoutCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Check",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Owner Expense"
+      }
+    },
+    {
+      "name": "whitespace Other rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Cash",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Vendor",
+        "other_name": "  ",
+        "invoice_number": "INV-WHITE"
+      }
+    },
+    {
+      "name": "whitespace check number rejected",
+      "schema": "PayoutCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "method": "Check",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "purpose": "Owner Expense",
+        "check_number": "  "
+      }
+    },
+    {
+      "name": "full Payroll projection",
+      "schema": "PayoutFull",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000113",
+        "tenant_id": "00000000-0000-4000-8000-000000000120",
+        "location_id": "00000000-0000-4000-8000-000000000101",
+        "version": 1,
+        "original_author_id": "00000000-0000-4000-8000-000000000111",
+        "created_at": "2026-09-20T14:01:00Z",
+        "updated_at": "2026-09-20T14:01:00Z",
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "business_date": "2026-09-20",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "editable_until": "2026-09-22T02:01:00Z",
+        "source_kind": "manual",
+        "status": "active",
+        "economic_event_id": "00000000-0000-4000-8000-000000000114",
+        "method": "Cash",
+        "purpose": "Payroll",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "pay_subject_id": "00000000-0000-4000-8000-000000000112",
+        "projection": "authorized"
+      }
+    },
+    {
+      "name": "creator amount Payroll projection",
+      "schema": "PayoutCreatorAmount",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000113",
+        "tenant_id": "00000000-0000-4000-8000-000000000120",
+        "location_id": "00000000-0000-4000-8000-000000000101",
+        "version": 1,
+        "original_author_id": "00000000-0000-4000-8000-000000000111",
+        "created_at": "2026-09-20T14:01:00Z",
+        "updated_at": "2026-09-20T14:01:00Z",
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "business_date": "2026-09-20",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "editable_until": "2026-09-22T02:01:00Z",
+        "source_kind": "manual",
+        "status": "active",
+        "economic_event_id": "00000000-0000-4000-8000-000000000114",
+        "method": "Cash",
+        "purpose": "Payroll",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9007199254740993"
+        },
+        "projection": "creator_amount"
+      }
+    },
+    {
+      "name": "restricted Payroll projection contains no private value",
+      "schema": "PayoutRestricted",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000113",
+        "version": 1,
+        "original_author_id": "00000000-0000-4000-8000-000000000111",
+        "business_date": "2026-09-20",
+        "status": "active",
+        "purpose": "Payroll",
+        "projection": "restricted"
+      }
+    },
+    {
+      "name": "frozen payout page exposes only opaque cursor",
+      "schema": "PayoutPage",
+      "valid": true,
+      "value": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000113",
+            "version": 1,
+            "original_author_id": "00000000-0000-4000-8000-000000000111",
+            "business_date": "2026-09-20",
+            "status": "active",
+            "purpose": "Payroll",
+            "projection": "restricted"
+          }
+        ],
+        "next_cursor": "opaque-authenticated-frozen-snapshot"
+      }
+    },
+    {
+      "name": "cursor metadata object rejected to prevent Payroll leakage",
+      "schema": "PayoutPage",
+      "valid": false,
+      "value": {
+        "items": [],
+        "next_cursor": {
+          "snapshot_id": "00000000-0000-4000-8000-000000000114",
+          "hidden_payroll_count": 1
+        }
+      }
     }
   ],
   "scenario_index": {
@@ -2110,6 +2468,216 @@
     "AM-06": "zero and +/-1 minor unit comparison examples",
     "AM-07": "support mode examples plus expiry oracle",
     "AM-08": "two employee-location rate/payday and separate exact pay examples",
-    "AM-09": "Vendor invoice negatives and Check optional positive"
-  }
+    "AM-09": "Vendor invoice negatives and Check optional positive",
+    "AM-10": "multi-location vendor semantic authority fixtures",
+    "AM-11": "vendor list/detail authorized representation examples",
+    "AM-12": "canonical permanent-vendor create response example",
+    "AM-13": "Payroll subject shape and exact-location semantic fixtures",
+    "AM-14": "full, creator-amount and restricted Payroll projections",
+    "AM-15": "opaque frozen payout cursor shape and binding fixtures",
+    "AM-16": "strict payout purpose/method conditional examples",
+    "AM-17": "exact large money and reference-only privacy oracles"
+  },
+  "semantic_cases": [
+    {
+      "name": "multi-location vendor create authority",
+      "rule": "permanent_vendor_create",
+      "valid": true,
+      "path_location_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_id": "tenant-a",
+      "body": {
+        "name": "Synthetic Multi Location Supplier",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000101",
+          "00000000-0000-4000-8000-000000000102"
+        ]
+      },
+      "locations": {
+        "00000000-0000-4000-8000-000000000101": {
+          "tenant_id": "tenant-a",
+          "active": true,
+          "accessible": true
+        },
+        "00000000-0000-4000-8000-000000000102": {
+          "tenant_id": "tenant-a",
+          "active": true,
+          "accessible": true
+        }
+      },
+      "authority_sets": [
+        [
+          "00000000-0000-4000-8000-000000000101",
+          "00000000-0000-4000-8000-000000000102"
+        ]
+      ]
+    },
+    {
+      "name": "path location missing from vendor bindings",
+      "rule": "permanent_vendor_create",
+      "valid": false,
+      "rejection_reason": "path location must be included in location_ids",
+      "path_location_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_id": "tenant-a",
+      "body": {
+        "name": "Synthetic Supplier",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000102"
+        ]
+      },
+      "locations": {
+        "00000000-0000-4000-8000-000000000102": {
+          "tenant_id": "tenant-a",
+          "active": true,
+          "accessible": true
+        }
+      },
+      "authority_sets": [
+        [
+          "00000000-0000-4000-8000-000000000102"
+        ]
+      ]
+    },
+    {
+      "name": "cross-tenant vendor location combination",
+      "rule": "permanent_vendor_create",
+      "valid": false,
+      "rejection_reason": "every location must belong to the path tenant",
+      "path_location_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_id": "tenant-a",
+      "body": {
+        "name": "Synthetic Supplier",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000101",
+          "00000000-0000-4000-8000-000000000103"
+        ]
+      },
+      "locations": {
+        "00000000-0000-4000-8000-000000000101": {
+          "tenant_id": "tenant-a",
+          "active": true,
+          "accessible": true
+        },
+        "00000000-0000-4000-8000-000000000103": {
+          "tenant_id": "tenant-b",
+          "active": true,
+          "accessible": false
+        }
+      },
+      "authority_sets": [
+        [
+          "00000000-0000-4000-8000-000000000101",
+          "00000000-0000-4000-8000-000000000103"
+        ]
+      ]
+    },
+    {
+      "name": "partial vendor grants cannot be composed",
+      "rule": "permanent_vendor_create",
+      "valid": false,
+      "rejection_reason": "one authority context must cover every requested location",
+      "path_location_id": "00000000-0000-4000-8000-000000000101",
+      "tenant_id": "tenant-a",
+      "body": {
+        "name": "Synthetic Supplier",
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000101",
+          "00000000-0000-4000-8000-000000000102"
+        ]
+      },
+      "locations": {
+        "00000000-0000-4000-8000-000000000101": {
+          "tenant_id": "tenant-a",
+          "active": true,
+          "accessible": true
+        },
+        "00000000-0000-4000-8000-000000000102": {
+          "tenant_id": "tenant-a",
+          "active": true,
+          "accessible": true
+        }
+      },
+      "authority_sets": [
+        [
+          "00000000-0000-4000-8000-000000000101"
+        ],
+        [
+          "00000000-0000-4000-8000-000000000102"
+        ]
+      ]
+    },
+    {
+      "name": "Payroll subject exact-location active assignment",
+      "rule": "payroll_subject",
+      "valid": true,
+      "tenant_id": "tenant-a",
+      "location_id": "00000000-0000-4000-8000-000000000101",
+      "subject": {
+        "tenant_id": "tenant-a",
+        "location_id": "00000000-0000-4000-8000-000000000101",
+        "active": true,
+        "effective": true
+      }
+    },
+    {
+      "name": "Payroll subject from wrong location",
+      "rule": "payroll_subject",
+      "valid": false,
+      "rejection_reason": "subject must be active and effective in the exact payout location",
+      "tenant_id": "tenant-a",
+      "location_id": "00000000-0000-4000-8000-000000000101",
+      "subject": {
+        "tenant_id": "tenant-a",
+        "location_id": "00000000-0000-4000-8000-000000000102",
+        "active": true,
+        "effective": true
+      }
+    },
+    {
+      "name": "frozen payout cursor continuation",
+      "rule": "payout_cursor",
+      "valid": true,
+      "bound": {
+        "tenant": "tenant-a",
+        "location": "00000000-0000-4000-8000-000000000101",
+        "business_date": "2026-09-20",
+        "filters": "all",
+        "limit_rule": "1-100",
+        "authorization": "restricted-v7",
+        "snapshot": "snapshot-1"
+      },
+      "request": {
+        "tenant": "tenant-a",
+        "location": "00000000-0000-4000-8000-000000000101",
+        "business_date": "2026-09-20",
+        "filters": "all",
+        "limit_rule": "1-100",
+        "authorization": "restricted-v7",
+        "snapshot": "snapshot-1"
+      }
+    },
+    {
+      "name": "payout cursor scope switch rejected",
+      "rule": "payout_cursor",
+      "valid": false,
+      "rejection_reason": "cursor continuation must preserve all bound scope and snapshot dimensions",
+      "bound": {
+        "tenant": "tenant-a",
+        "location": "00000000-0000-4000-8000-000000000101",
+        "business_date": "2026-09-20",
+        "filters": "all",
+        "limit_rule": "1-100",
+        "authorization": "restricted-v7",
+        "snapshot": "snapshot-1"
+      },
+      "request": {
+        "tenant": "tenant-a",
+        "location": "00000000-0000-4000-8000-000000000102",
+        "business_date": "2026-09-20",
+        "filters": "all",
+        "limit_rule": "1-100",
+        "authorization": "restricted-v7",
+        "snapshot": "snapshot-1"
+      }
+    }
+  ]
 }

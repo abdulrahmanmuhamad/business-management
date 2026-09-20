@@ -63,6 +63,15 @@ Fuel opening/sold/closing readings and lottery cells have contribution IDs and a
 
 ## Payroll field matrix
 
+Payout creation and Payroll viewing are separate decisions. Any actor who passes
+the ordinary exact-location payout-create policy may choose `purpose=Payroll`;
+the purpose adds no second create permission. Employee creation still requires
+actual occurrence-time work coverage rather than grace alone. The selected
+`pay_subject_id` must resolve server-side to an active/effective same-tenant
+employee-location assignment at the exact payout location. Creation success is
+then projected under the read rules below, so it does not upgrade the creator's
+future Payroll visibility.
+
 | Field/output | Shared employee operational projection | Creator's own eligible entry / own pay | Manager with payroll grant at this location | Owner-authority |
 |---|---|---|---|---|
 | Other employee payroll amount, payee/rate, note, invoice/evidence, before/after | Absent; restricted row stub may identify ordinary author/date/status only | Still absent for other employees | Authorized fields | Authorized fields |
@@ -72,6 +81,14 @@ Fuel opening/sold/closing readings and lottery cells have contribution IDs and a
 | Mixed-payroll raw original / historical report snapshot | Deny raw original; verified redacted derivative only if available | Entry-level permission is insufficient for mixed original | All underlying content must be authorized | All underlying content must be authorized |
 
 No amount masking in UI after sending private values to the browser. Redaction applies to API, server-rendered content, cached queries, notifications, audit diffs, error details, filenames, signed links and exports. A permissible payroll stub does not authorize full count/amount analytics. Compare two otherwise identical datasets with different hidden payroll amounts: the employee-visible totals and payloads must not change. All Managed Locations applies this rule separately for operational measures. Own payroll/paydays remain separate employee-location records; matching currency does not authorize combining payroll calculations.
+
+Permanent-vendor creation evaluates every requested location before any state is
+created. The path location must be one requested location, and one current
+authority context must cover permanent-vendor/settings authority across the full
+active, accessible, same-tenant location set; separate partial grants do not
+compose. List/detail enforce the path location and current authority before
+returning only authorized bindings. Random, inaccessible, foreign-tenant,
+wrong-location and unauthorized vendor/location IDs remain nondisclosing.
 
 Evidence downloads use an authorized streaming route by proposal, so support expiry/revocation stops subsequent access rather than leaving a long-lived bearer URL. Storage keys are private implementation details. Workers use narrowly scoped service identities; their permission to process a record does not grant a platform administrator permission to read it.
 

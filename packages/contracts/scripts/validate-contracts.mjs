@@ -53,6 +53,80 @@ for (const example of examples.cases) {
   else invalidCount += 1;
 }
 
+function validateSemanticCase(example) {
+  if (example.rule === "permanent_vendor_create") {
+    const requested = example.body?.location_ids ?? [];
+    if (!requested.includes(example.path_location_id)) {
+      return { valid: false, reason: "path location must be included in location_ids" };
+    }
+    for (const locationId of requested) {
+      const location = example.locations?.[locationId];
+      if (!location || location.tenant_id !== example.tenant_id) {
+        return { valid: false, reason: "every location must belong to the path tenant" };
+      }
+      if (!location.active) return { valid: false, reason: "every location must be active" };
+      if (!location.accessible) return { valid: false, reason: "every location must be accessible" };
+    }
+    const oneAuthorityCoversAll = (example.authority_sets ?? []).some((authoritySet) =>
+      requested.every((locationId) => authoritySet.includes(locationId))
+    );
+    if (!oneAuthorityCoversAll) {
+      return {
+        valid: false,
+        reason: "one authority context must cover every requested location"
+      };
+    }
+    return { valid: true };
+  }
+
+  if (example.rule === "payroll_subject") {
+    const valid = example.subject?.tenant_id === example.tenant_id &&
+      example.subject?.location_id === example.location_id &&
+      example.subject?.active === true && example.subject?.effective === true;
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "subject must be active and effective in the exact payout location"
+        };
+  }
+
+  if (example.rule === "payout_cursor") {
+    const dimensions = [
+      "tenant", "location", "business_date", "filters", "limit_rule", "authorization", "snapshot"
+    ];
+    const valid = dimensions.every((dimension) =>
+      example.bound?.[dimension] === example.request?.[dimension]
+    );
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "cursor continuation must preserve all bound scope and snapshot dimensions"
+        };
+  }
+
+  throw new Error(`Unknown semantic example rule ${JSON.stringify(example.rule)}`);
+}
+
+let semanticValidCount = 0;
+let semanticInvalidCount = 0;
+for (const example of examples.semantic_cases ?? []) {
+  const actual = validateSemanticCase(example);
+  if (actual.valid !== example.valid) {
+    throw new Error(
+      `Semantic example ${JSON.stringify(example.name)} expected valid=${example.valid}, got ${actual.valid}`
+    );
+  }
+  if (!actual.valid && actual.reason !== example.rejection_reason) {
+    throw new Error(
+      `Semantic example ${JSON.stringify(example.name)} expected reason ${JSON.stringify(example.rejection_reason)}, got ${JSON.stringify(actual.reason)}`
+    );
+  }
+  if (actual.valid) semanticValidCount += 1;
+  else semanticInvalidCount += 1;
+}
+
 for (const event of events.events) {
   const [schemaFile, fragment] = event.schema.split("#");
   const [payloadFile, payloadFragment] = event.payload_schema.split("#");
@@ -64,5 +138,5 @@ for (const event of events.events) {
 }
 
 console.log(
-  `Validated OpenAPI 3.1 document, JSON Schema 2020-12 definitions, ${events.events.length} event bindings, and ${examples.cases.length} examples (${validCount} valid, ${invalidCount} expected invalid).`
+  `Validated OpenAPI 3.1 document, JSON Schema 2020-12 definitions, ${events.events.length} event bindings, ${examples.cases.length} schema examples (${validCount} valid, ${invalidCount} expected invalid), and ${(examples.semantic_cases ?? []).length} semantic examples (${semanticValidCount} valid, ${semanticInvalidCount} expected invalid with exact reasons).`
 );

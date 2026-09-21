@@ -1,7 +1,12 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
 import { addTenantMembership } from "../../packages/database/dist/index.js";
+import {
+  BUSINESS_MUTATION_LIMIT,
+  BUSINESS_MUTATION_WINDOW_MILLISECONDS
+} from "../../apps/web/lib/business-rate-limit.js";
 import {
   actorContext,
   createExpiredSessionActor,
@@ -15,6 +20,46 @@ import {
   runtimePool,
   type HttpActor
 } from "./bm013-http-helpers.js";
+
+const RATE_LIMIT_BURST_SAFETY_MARGIN_MILLISECONDS = 10_000;
+const RATE_LIMIT_BOUNDARY_SETTLE_MILLISECONDS = 100;
+
+function businessMutationWindowId(now = Date.now()): number {
+  return Math.floor(now / BUSINESS_MUTATION_WINDOW_MILLISECONDS);
+}
+
+async function enterSafeBusinessMutationWindow(): Promise<void> {
+  const now = Date.now();
+  const elapsed = now % BUSINESS_MUTATION_WINDOW_MILLISECONDS;
+  const remaining = BUSINESS_MUTATION_WINDOW_MILLISECONDS - elapsed;
+  if (remaining >= RATE_LIMIT_BURST_SAFETY_MARGIN_MILLISECONDS) return;
+
+  // This one setup-only wait is derived from the production fixed window and is bounded
+  // to the safety margin plus a small allowance for crossing the process clock boundary.
+  await delay(remaining + RATE_LIMIT_BOUNDARY_SETTLE_MILLISECONDS);
+  const safeRemaining = BUSINESS_MUTATION_WINDOW_MILLISECONDS -
+    (Date.now() % BUSINESS_MUTATION_WINDOW_MILLISECONDS);
+  expect(safeRemaining, "rate-limit setup entered a window without the required safety margin")
+    .toBeGreaterThanOrEqual(RATE_LIMIT_BURST_SAFETY_MARGIN_MILLISECONDS);
+}
+
+function expectExactRetryAfter(input: {
+  readonly header: string | undefined;
+  readonly requestStartedAt: number;
+  readonly responseReceivedAt: number;
+  readonly windowId: number;
+  readonly label: string;
+}): void {
+  expect(input.header, `${input.label} Retry-After header`).toMatch(/^[1-9][0-9]*$/u);
+  const retryAfter = Number(input.header);
+  const resetAt = (input.windowId + 1) * BUSINESS_MUTATION_WINDOW_MILLISECONDS;
+  const minimum = Math.max(1, Math.ceil((resetAt - input.responseReceivedAt) / 1000));
+  const maximum = Math.max(1, Math.ceil((resetAt - input.requestStartedAt) / 1000));
+  expect(retryAfter, `${input.label} Retry-After fixed-window ceiling semantics`)
+    .toBeGreaterThanOrEqual(minimum);
+  expect(retryAfter, `${input.label} Retry-After fixed-window ceiling semantics`)
+    .toBeLessThanOrEqual(maximum);
+}
 
 function cookieHeader(actor: HttpActor): string {
   const secret = process.env.BETTER_AUTH_SECRET;
@@ -178,18 +223,33 @@ test.describe("BM-013 running-HTTP controls", () => {
       const payoutUrl = `/api/v1/locations/${target.locations[0]}/payouts`;
       const vendorUrl = `/api/v1/locations/${target.locations[0]}/vendors`;
       const invalidHeaders = { ...mutationHeaders(), "content-type": "text/plain" };
-      for (let attempt = 0; attempt < 30; attempt += 1) {
-        const response = await limitedContext.request.post(payoutUrl, {
+      await enterSafeBusinessMutationWindow();
+      const payoutWindowId = businessMutationWindowId();
+      const payoutResponses = await Promise.all(Array.from({ length: BUSINESS_MUTATION_LIMIT }, (_, attempt) =>
+        limitedContext.request.post(payoutUrl, {
           headers: { ...invalidHeaders, "idempotency-key": randomUUID() }, data: "{}"
-        });
+        }).then((response) => ({ attempt, response }))
+      ));
+      for (const { attempt, response } of payoutResponses) {
         expect(response.status(), `payout attempt ${attempt + 1}`).toBe(400);
       }
+      const payoutLimitRequestStartedAt = Date.now();
       const limitedResponse = await limitedContext.request.post(payoutUrl, {
         headers: { ...invalidHeaders, "idempotency-key": randomUUID() }, data: "{}"
       });
+      const payoutLimitResponseReceivedAt = Date.now();
+      const payoutEndWindowId = businessMutationWindowId();
+      expect(payoutEndWindowId,
+        `payout exhaustion crossed fixed windows ${payoutWindowId} -> ${payoutEndWindowId}`)
+        .toBe(payoutWindowId);
       await expectErrorEnvelope(limitedResponse, 429, "RATE_LIMITED");
-      expect(limitedResponse.headers()["retry-after"]).toMatch(/^[1-9][0-9]?$/u);
-      expect(Number(limitedResponse.headers()["retry-after"])).toBeLessThanOrEqual(60);
+      expectExactRetryAfter({
+        header: limitedResponse.headers()["retry-after"],
+        requestStartedAt: payoutLimitRequestStartedAt,
+        responseReceivedAt: payoutLimitResponseReceivedAt,
+        windowId: payoutWindowId,
+        label: "payout"
+      });
 
       expect((await limitedContext.request.post(vendorUrl, {
         headers: mutationHeaders(), data: { name: "Rate operation isolation", location_ids: [target.locations[0]] }
@@ -207,17 +267,33 @@ test.describe("BM-013 running-HTTP controls", () => {
       const vendorLimiterContext = await actorContext(browser, vendorLimiter);
       contexts.push(vendorLimiterContext);
       const vendorRateUrl = `/api/v1/locations/${target.locations[1]}/vendors`;
-      for (let attempt = 0; attempt < 30; attempt += 1) {
-        const response = await vendorLimiterContext.request.post(vendorRateUrl, {
+      await enterSafeBusinessMutationWindow();
+      const vendorWindowId = businessMutationWindowId();
+      const vendorResponses = await Promise.all(Array.from({ length: BUSINESS_MUTATION_LIMIT }, (_, attempt) =>
+        vendorLimiterContext.request.post(vendorRateUrl, {
           headers: { ...invalidHeaders, "idempotency-key": randomUUID() }, data: "{}"
-        });
-        expect(response.status()).toBe(400);
+        }).then((response) => ({ attempt, response }))
+      ));
+      for (const { attempt, response } of vendorResponses) {
+        expect(response.status(), `vendor attempt ${attempt + 1}`).toBe(400);
       }
+      const vendorLimitRequestStartedAt = Date.now();
       const vendorLimited = await vendorLimiterContext.request.post(vendorRateUrl, {
         headers: { ...invalidHeaders, "idempotency-key": randomUUID() }, data: "{}"
       });
+      const vendorLimitResponseReceivedAt = Date.now();
+      const vendorEndWindowId = businessMutationWindowId();
+      expect(vendorEndWindowId,
+        `vendor exhaustion crossed fixed windows ${vendorWindowId} -> ${vendorEndWindowId}`)
+        .toBe(vendorWindowId);
       await expectErrorEnvelope(vendorLimited, 429, "RATE_LIMITED");
-      expect(vendorLimited.headers()["retry-after"]).toMatch(/^[1-9][0-9]?$/u);
+      expectExactRetryAfter({
+        header: vendorLimited.headers()["retry-after"],
+        requestStartedAt: vendorLimitRequestStartedAt,
+        responseReceivedAt: vendorLimitResponseReceivedAt,
+        windowId: vendorWindowId,
+        label: "vendor"
+      });
       const sideEffects = await inspector.query<{ payout_count: string; vendor_count: string }>(
         `SELECT
           (SELECT count(*)::text FROM bm.operation_records WHERE tenant_id=$1 AND kind='payout') AS payout_count,

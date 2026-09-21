@@ -27,11 +27,11 @@
     "test:unit": "vitest run --config vitest.unit.config.ts",
     "test:integration": "node scripts/run-test-migrations.mjs && vitest run --config vitest.integration.config.ts --no-file-parallelism",
     "test:e2e": "node scripts/test-e2e.mjs",
-    "test:demo:e2e": "playwright test --config playwright.demo.config.ts",
+    "test:demo:e2e": "node scripts/test-owner-demo-e2e.mjs",
     "contracts:sync": "node scripts/sync-contracts.mjs",
     "contracts:check": "corepack pnpm --filter @bm/contracts validate",
     "build": "corepack pnpm -r --if-present build",
-    "check": "corepack pnpm env:check && corepack pnpm lint && corepack pnpm typecheck && corepack pnpm contracts:check && corepack pnpm test:unit && corepack pnpm test:integration && corepack pnpm build && corepack pnpm test:e2e"
+    "check": "corepack pnpm env:check && corepack pnpm lint && corepack pnpm typecheck && corepack pnpm contracts:check && corepack pnpm test:unit && corepack pnpm test:integration && corepack pnpm build && corepack pnpm test:e2e && corepack pnpm test:demo:e2e"
   },
   "devDependencies": {
     "@levischuck/tiny-cbor": "0.2.11",

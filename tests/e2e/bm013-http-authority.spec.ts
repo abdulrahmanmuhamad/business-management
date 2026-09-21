@@ -80,8 +80,8 @@ test.describe("BM-013 HTTP actor and authority composition", () => {
         ["platform administrator without grant", noGrant, 404, 404, 404],
         ["expired support", expired, 401, 401, 401],
         ["revoked support", revoked, 401, 401, 401],
-        ["wrong-tenant owner", foreign.owner, 403, 403, 404],
-        ["wrong-location manager", wrongLocation, 403, 403, 404],
+        ["wrong-tenant owner", foreign.owner, 404, 404, 404],
+        ["wrong-location manager", wrongLocation, 404, 404, 404],
         ["grace-only employee", graceOnly, 403, 403, 404],
         ["absolute-expired session", absoluteExpired, 401, 401, 401]
       ] as const;
@@ -121,8 +121,8 @@ test.describe("BM-013 HTTP actor and authority composition", () => {
         ["READ_ONLY support", readOnly, 200, 200],
         ["FULL support", full, 200, 200],
         ["no-grant support", noGrant, 404, 404],
-        ["wrong tenant", foreign.owner, 200, 404],
-        ["wrong location", wrongLocation, 200, 404]
+        ["wrong tenant", foreign.owner, 404, 404],
+        ["wrong location", wrongLocation, 404, 404]
       ] as const;
       for (const [label, actor, listStatus, detailStatus] of vendorReadMatrix) {
         const context = await actorContext(browser, actor);

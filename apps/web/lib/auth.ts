@@ -12,6 +12,8 @@ import { authenticationIpOptions, resolveAuthEnvironment } from "./auth-environm
 
 const globalAuth = globalThis as typeof globalThis & {
   bmAuthPool?: ReturnType<typeof createAuthDatabasePool>;
+  bmAuth?: ReturnType<typeof createBusinessAuth>;
+  bmAuthHandler?: (request: Request) => Promise<Response>;
 };
 
 export function authPool() {
@@ -193,7 +195,10 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
   });
 }
 
-export const auth = createBusinessAuth();
+export function businessAuth() {
+  globalAuth.bmAuth ??= createBusinessAuth();
+  return globalAuth.bmAuth;
+}
 
 export function createBusinessAuthRequestHandler(
   businessAuth: ReturnType<typeof createBusinessAuth>,
@@ -238,4 +243,7 @@ export function createBusinessAuthRequestHandler(
   };
 }
 
-export const businessAuthHandler = createBusinessAuthRequestHandler(auth, authPool());
+export async function businessAuthHandler(request: Request): Promise<Response> {
+  globalAuth.bmAuthHandler ??= createBusinessAuthRequestHandler(businessAuth(), authPool());
+  return globalAuth.bmAuthHandler(request);
+}

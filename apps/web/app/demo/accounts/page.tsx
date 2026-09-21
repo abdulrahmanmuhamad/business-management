@@ -21,7 +21,7 @@ export default async function DemoAccountsPage() {
     <header className="demo-utility__header"><div><p className="eyebrow">Loopback-only Owner Demo</p><h1>Account sheet</h1></div>
       <div className="demo-utility__links"><Link href="/sign-in">Sign in</Link><Link href="/demo/inbox">OTP inbox</Link></div></header>
     <p className="demo-notice">Use the fictional email, request a fresh one-time code, then retrieve it from the local inbox. No passwords or reusable credentials exist.</p>
-    <div className="table-scroll"><table className="data-table"><thead><tr><th>Name / email</th><th>Role</th><th>Landing</th><th>Scope</th><th>Show</th></tr></thead>
-      <tbody>{accounts.map((account) => <tr key={account[1]}><td><strong>{account[0]}</strong><span>{account[1]}</span></td><td>{account[2]}</td><td>{account[3]}</td><td>{account[4]}</td><td>{account[5]}</td></tr>)}</tbody></table></div>
+    <div className="table-scroll demo-account-table"><table className="data-table"><thead><tr><th>Name / email</th><th>Role</th><th>Landing</th><th>Scope</th><th>Show</th></tr></thead>
+      <tbody>{accounts.map((account) => <tr key={account[1]}><td data-label="Account"><strong>{account[0]}</strong><span>{account[1]}</span></td><td data-label="Role">{account[2]}</td><td data-label="Landing">{account[3]}</td><td data-label="Scope">{account[4]}</td><td data-label="Show">{account[5]}</td></tr>)}</tbody></table></div>
   </main>;
 }

@@ -15,7 +15,8 @@ vi.mock("../../apps/web/lib/server-context.js", () => ({
       user: { id: current.actorUserId },
       session: { id: current.sessionId }
     },
-    policy: { tenantId: current.tenantId, grants: [] }
+    policy: { tenantId: current.tenantId, grants: [],
+      locations: [{ locationId: "10000000-0000-4000-8000-000000000004", name: "Synthetic", role: "primary_owner" }] }
   })),
   policyPool
 }));

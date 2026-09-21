@@ -6,9 +6,9 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   reporter: "list",
-  outputDir: ".local/owner-demo/playwright",
+  outputDir: ".local/owner-demo-test/state/playwright",
   use: {
-    baseURL: "http://localhost:3200",
+    baseURL: process.env.BETTER_AUTH_URL ?? "http://127.0.0.1:3210",
     channel: "chrome",
     headless: true,
     trace: "retain-on-failure",

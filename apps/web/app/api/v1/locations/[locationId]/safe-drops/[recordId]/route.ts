@@ -1,6 +1,6 @@
 import { uuidString } from "../../../../../../../lib/api-security";
 import { getSafeDropApplication, operationsSession } from "../../../../../../../lib/operations";
-import { operationsDatabaseError, operationsError } from "../../../../../../../lib/operations-api";
+import { operationsDatabaseError, operationsError, operationsLocationAllowed } from "../../../../../../../lib/operations-api";
 import { authenticatedContext, policyPool } from "../../../../../../../lib/server-context";
 
 const PRIVATE_HEADERS = { "cache-control": "no-store, private", pragma: "no-cache" } as const;
@@ -13,7 +13,7 @@ export async function GET(
   if (current === null) return operationsError("UNAUTHENTICATED", 401, "Authentication is required.");
   const { locationId, recordId } = await context.params;
   if (uuidString(locationId) === null || uuidString(recordId) === null ||
-      current.policy.tenantId === undefined) {
+      current.policy.tenantId === undefined || !operationsLocationAllowed(current.policy, locationId)) {
     return operationsError("NOT_FOUND", 404, "The requested Safe Drop was not found.");
   }
   const url = new URL(request.url);

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { databaseErrorCode, OperationsConflictError } from "@bm/database";
+import { databaseErrorCode, OperationsConflictError, type AuthenticatedPolicyContext } from "@bm/database";
 import { OperationsProjectionConflictError, SafeDropProjectionConflictError } from "./operations";
 import {
   isScheduleJsonRequest,
@@ -18,6 +18,12 @@ export function parseSafeDropLimit(value: string | null): number | null {
   return /^\d{1,3}$/u.test(value) && Number(value) >= 1 && Number(value) <= 100 ? Number(value) : null;
 }
 export const parseOperationsLimit = parseSafeDropLimit;
+
+export function operationsLocationAllowed(policy: AuthenticatedPolicyContext, locationId: string): boolean {
+  return policy.support !== undefined
+    ? policy.support.locations.includes(locationId)
+    : policy.locations.some((location) => location.locationId === locationId);
+}
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).sort().join(",")}]`;

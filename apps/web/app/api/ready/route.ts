@@ -12,8 +12,9 @@ export async function GET() {
   }
   databasePool ??= createDatabasePool(databaseUrl);
   const ready = await databaseIsReady(databasePool);
+  const generation = process.env.BM_DEMO_GENERATION_TOKEN;
   return Response.json(
     { service: "web", status: ready ? "ready" : "unavailable", database: ready ? "ready" : "unavailable" },
-    { status: ready ? 200 : 503 }
+    { status: ready ? 200 : 503, ...(generation ? { headers: { "x-bm-demo-generation": generation } } : {}) }
   );
 }

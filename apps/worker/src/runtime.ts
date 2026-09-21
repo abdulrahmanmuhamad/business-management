@@ -94,6 +94,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
       return;
     }
     if (request.url === "/ready") {
+      if (process.env.BM_DEMO_GENERATION_TOKEN) {
+        response.setHeader("x-bm-demo-generation", process.env.BM_DEMO_GENERATION_TOKEN);
+      }
       let databaseReady = false;
       if (config.enabled && pool !== undefined) {
         const revision = failureRevision;

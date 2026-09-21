@@ -281,6 +281,13 @@ a.navigation-item:hover { background: #14365d; color: #fff; }
 }
 
 @media (max-width: 48rem) {
+  .demo-account-table { overflow-x: visible; border: 0; background: transparent; }
+  .demo-account-table table, .demo-account-table tbody, .demo-account-table tr, .demo-account-table td { display: block; width: 100%; }
+  .demo-account-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .demo-account-table tbody { display: grid; gap: .75rem; }
+  .demo-account-table tr { padding: .8rem; border: 1px solid #d9e2ec; border-radius: .75rem; background: #fff; }
+  .demo-account-table td { display: grid; grid-template-columns: minmax(5.25rem, .36fr) minmax(0, 1fr); gap: .6rem; padding: .42rem 0; border: 0; overflow-wrap: anywhere; }
+  .demo-account-table td::before { content: attr(data-label); color: #52657b; font-size: .7rem; font-weight: 850; letter-spacing: .04em; text-transform: uppercase; }
   .app-shell { display: block; }
   .sidebar { display: none; }
   .app-shell__main { padding: 1.15rem; }

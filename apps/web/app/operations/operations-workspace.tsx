@@ -27,9 +27,11 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 
 function key(): string { return crypto.randomUUID(); }
 
-export function OperationsWorkspace({ locationId, businessDate, pncMachineId, evidenceId, payrollSubjectId, canMutate, availableLocations }: {
+export function OperationsWorkspace({ locationId, businessDate, pncMachineId, evidenceId, payrollSubjectId, canMutate,
+  canViewEvidence, canMutateEvidence, availableLocations }: {
   readonly locationId: string; readonly businessDate: string; readonly pncMachineId: string | null;
   readonly evidenceId: string | null; readonly payrollSubjectId: string | null; readonly canMutate: boolean;
+  readonly canViewEvidence: boolean; readonly canMutateEvidence: boolean;
   readonly availableLocations: readonly { readonly id: string; readonly name: string }[];
 }) {
   const [drops, setDrops] = useState<ApiState<SafeDropPage>>({ status: "loading" });
@@ -139,10 +141,10 @@ export function OperationsWorkspace({ locationId, businessDate, pncMachineId, ev
       {canMutate ? <PayoutForm busy={busy} vendors={vendorOptions} evidenceId={activeEvidenceId} payrollSubjectId={payrollSubjectId} onSubmit={(event, payload) => submit(event, "payouts", payload, loadPayouts)} /> : <ReadOnlyNote />}
     </section>
 
-    <section className="workspace-panel" id="evidence"><div className="workspace-panel__heading"><div><p className="eyebrow">Private supporting file</p><h2>Evidence</h2></div><span className="status-chip">Private · authorized requests only</span></div>
+    {canViewEvidence ? <section className="workspace-panel" id="evidence"><div className="workspace-panel__heading"><div><p className="eyebrow">Private supporting file</p><h2>Evidence</h2></div><span className="status-chip">Private · authorized requests only</span></div>
       {evidence === null ? <div className="demo-empty">No Evidence is attached to this demo location yet.</div> : evidence.status === "loading" ? <div className="skeleton">Loading Evidence metadata…</div> : evidence.status === "error" ? <ErrorState message={evidence.message} retry={loadEvidence} /> : <article className="evidence-summary"><div><strong>{evidence.value.status === "clean" ? "Verified Evidence" : "Evidence pending verification"}</strong><span>{evidence.value.media_type} · {evidence.value.byte_size.toLocaleString()} bytes</span></div>{evidence.value.status === "clean" ? <a className="secondary-button" href={`/api/v1/evidence/${evidence.value.id}/download`}>Download authorized file</a> : null}</article>}
-      {canMutate ? <form className="compact-form" onSubmit={(event) => void uploadEvidence(event)}><h3>Upload a fictional invoice</h3><label>Filename<input name="filename" defaultValue="owner-demo-invoice.csv" required pattern="[^/\\]+" /></label><label>CSV contents<textarea name="contents" defaultValue={"invoice,amount\nDEMO-001,125.00\n"} required rows={3} /></label><button disabled={busy}>Start and upload Evidence</button></form> : <ReadOnlyNote />}
-    </section>
+      {canMutateEvidence ? <form className="compact-form" onSubmit={(event) => void uploadEvidence(event)}><h3>Upload a fictional invoice</h3><label>Filename<input name="filename" defaultValue="owner-demo-invoice.csv" required pattern="[^/\\]+" /></label><label>CSV contents<textarea name="contents" defaultValue={"invoice,amount\nDEMO-001,125.00\n"} required rows={3} /></label><button disabled={busy}>Start and upload Evidence</button></form> : <ReadOnlyNote />}
+    </section> : null}
   </div>;
 }
 

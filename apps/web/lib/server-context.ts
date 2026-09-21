@@ -1,6 +1,6 @@
 import { createDatabasePool, resolvePolicyContext, type AuthenticatedPolicyContext } from "@bm/database";
 import { headers } from "next/headers";
-import { auth } from "./auth";
+import { businessAuth } from "./auth";
 import { isSessionValidAt } from "./session-validity";
 
 const globalPolicy = globalThis as typeof globalThis & {
@@ -15,10 +15,15 @@ export function policyPool() {
 }
 
 export async function authenticatedContext(): Promise<{
-  readonly session: NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
+  readonly session: NonNullable<Awaited<ReturnType<ReturnType<typeof businessAuth>["api"]["getSession"]>>>;
   readonly policy: AuthenticatedPolicyContext;
 } | null> {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const requestHeaders = await headers();
+  // Next may evaluate dynamic page modules while collecting build metadata.
+  // There is no request/session to authenticate in that phase, and opening the
+  // Better Auth adapter there produces misleading schema diagnostics.
+  if (process.env.NEXT_PHASE === "phase-production-build") return null;
+  const session = await businessAuth().api.getSession({ headers: requestHeaders });
   if (session === null || !isSessionValidAt(new Date(session.session.expiresAt), new Date())) return null;
   try {
     const selectedTenantId = typeof session.session.selectedTenantId === "string"

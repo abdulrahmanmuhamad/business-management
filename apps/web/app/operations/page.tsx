@@ -1,6 +1,7 @@
 import { OwnerDemoShell } from "../owner-demo-shell";
 import { ownerDemoPageContext } from "../../lib/owner-demo-page";
 import { readOwnerDemoLocation } from "../../lib/owner-demo-manifest";
+import { evidenceLocationActionAllowed } from "../../lib/evidence-security";
 import { OperationsWorkspace } from "./operations-workspace";
 
 interface Props { readonly searchParams: Promise<{ readonly location?: string | readonly string[] }> }
@@ -16,10 +17,13 @@ export default async function OperationsPage({ searchParams }: Props) {
       evidenceId: fixture.evidenceId, payrollSubjectId: fixture.payrollSubjectId };
   }
   const canMutate = current.policy.support === undefined || current.policy.support.mode === "FULL";
+  const canViewEvidence = locationId !== null && evidenceLocationActionAllowed(current.policy, locationId, "view");
+  const canMutateEvidence = locationId !== null && evidenceLocationActionAllowed(current.policy, locationId, "create");
   return <OwnerDemoShell {...context} active="operations" path="/operations">
     <div className="page-title"><p className="eyebrow">Operations</p><h1>Daily money movement</h1><p>Safe Drops, permanent vendors, and payouts use the current authorized location. Amounts are exact decimal values.</p></div>
     {locationId === null || details === null ? <section className="workspace-panel"><h2>Choose one location</h2><p>Operations stay location-specific. Select a location above; no all-location totals are calculated here.</p></section> :
-      <OperationsWorkspace locationId={locationId} {...details} canMutate={canMutate}
+      <OperationsWorkspace locationId={locationId} {...details} evidenceId={canViewEvidence ? details.evidenceId : null}
+        canMutate={canMutate} canViewEvidence={canViewEvidence} canMutateEvidence={canMutateEvidence}
         availableLocations={context.locations.map((location) => ({ id: location.locationId, name: location.name }))} />}
   </OwnerDemoShell>;
 }

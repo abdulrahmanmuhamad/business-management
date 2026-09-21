@@ -1,34 +1,32 @@
+import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdir, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { applyDemoEnvironment, assertDemoBoundary, demoInfrastructureMarker, demoRoot } from "./demo-boundary.mjs";
+import net from "node:net";
+import { applyDemoEnvironment, assertDemoBoundary, demoRuntimeMarker } from "./demo-boundary.mjs";
+import { ensureDemoInfrastructure, verifyDemoInfrastructure } from "./demo-infrastructure.mjs";
 import { root } from "./environment.mjs";
 
 applyDemoEnvironment();
 await assertDemoBoundary();
-const databasePort = process.env.BM_POSTGRES_PORT ?? "55432";
+async function assertPortFree(value, name) {
+  const occupied = await new Promise((resolveCheck) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port: Number(value) });
+    socket.setTimeout(500);
+    socket.once("connect", () => { socket.destroy(); resolveCheck(true); });
+    socket.once("timeout", () => { socket.destroy(); resolveCheck(false); });
+    socket.once("error", () => resolveCheck(false));
+  });
+  if (occupied) throw new Error(`${name} port ${value} is already occupied; Owner Demo refuses stale or unrelated services.`);
+}
+await assertPortFree(process.env.WEB_PORT, "Web");
+await assertPortFree(process.env.WORKER_PORT, "Worker");
+await ensureDemoInfrastructure();
+await verifyDemoInfrastructure();
 const require = createRequire(new URL("../packages/database/package.json", import.meta.url));
 const pg = require("pg");
-async function databaseReady() {
-  const probe = new pg.Client({ connectionString: `postgresql://bm_local_admin:bm_local_admin@127.0.0.1:${databasePort}/postgres`, connectionTimeoutMillis: 1000 });
-  try { await probe.connect(); await probe.query("SELECT 1"); return true; }
-  catch { return false; }
-  finally { await probe.end().catch(() => undefined); }
-}
-if (!await databaseReady()) {
-  const infra = spawnSync(process.execPath, [resolve(root, "scripts/dev-infra.mjs")], {
-    cwd: root, env: { ...process.env, BM_DEMO_MODE: undefined,
-      MIGRATION_DATABASE_URL: `postgresql://bm_dev:bm_dev@127.0.0.1:${databasePort}/bm_dev`,
-      DATABASE_URL: `postgresql://bm_runtime:bm_runtime@127.0.0.1:${databasePort}/bm_dev`,
-      WORKER_DATABASE_URL: `postgresql://bm_worker_runtime:bm_worker_runtime@127.0.0.1:${databasePort}/bm_dev` },
-    stdio: "inherit", windowsHide: true
-  });
-  if (infra.error || infra.status !== 0) throw new Error("Unable to start local Owner Demo database.");
-  await mkdir(demoRoot, { recursive: true });
-  await writeFile(demoInfrastructureMarker, "started-by-owner-demo\n", { encoding: "utf8" });
-}
 const demo = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL, connectionTimeoutMillis: 2000 });
 try {
   await demo.connect();
@@ -36,27 +34,47 @@ try {
   if ((seeded.rows[0]?.count ?? 0) < 9) throw new Error("Owner Demo seed is missing; run pnpm demo:reset first.");
 } finally { await demo.end().catch(() => undefined); }
 
-const child = spawn(process.execPath, [resolve(root, "scripts/dev.mjs")], {
-  cwd: root, env: process.env, stdio: "inherit", windowsHide: true
-});
+const generation = randomUUID();
+const runtimeEnvironment = { ...process.env, BM_DEMO_GENERATION_TOKEN: generation };
 
-async function ready(url) {
+const child = spawn(process.execPath, [resolve(root, "scripts/dev.mjs")], {
+  cwd: root, env: runtimeEnvironment, stdio: "inherit", windowsHide: true
+});
+const childIdentityResult = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+  "$p=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $env:BM_OWNER_DEMO_PID); if($null -eq $p){exit 7}; [pscustomobject]@{CreationDate=$p.CreationDate;CommandLine=$p.CommandLine}|ConvertTo-Json -Compress"],
+{ env: { ...process.env, BM_OWNER_DEMO_PID: String(child.pid) }, encoding: "utf8", windowsHide: true });
+if (childIdentityResult.status !== 0) throw new Error("Unable to record the Owner Demo runtime process identity.");
+const childIdentity = JSON.parse(childIdentityResult.stdout.trim());
+await writeFile(demoRuntimeMarker, `${JSON.stringify({ version: 1, repoRoot: resolve(root).toLowerCase(),
+  launcherPid: process.pid, childPid: child.pid, childCreationDate: childIdentity.CreationDate,
+  generation, startedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+
+async function ready(url, service) {
   for (let attempt = 0; attempt < 60; attempt += 1) {
     if (child.exitCode !== null) throw new Error("Owner Demo server exited before readiness.");
-    try { if ((await fetch(url)).ok) return; } catch { /* retry bounded loopback readiness */ }
+    try {
+      const response = await fetch(url);
+      const body = await response.json();
+      if (response.ok && body.service === service && response.headers.get("x-bm-demo-generation") === generation) return;
+    } catch { /* retry bounded loopback readiness */ }
     await delay(500);
   }
   throw new Error(`Owner Demo readiness timed out: ${url}`);
 }
 
 try {
-  await Promise.all([ready("http://localhost:3200/api/ready"), ready("http://127.0.0.1:3201/ready")]);
-  console.log("Owner Demo ready: http://localhost:3200");
-  console.log("OTP inbox: http://localhost:3200/demo/inbox");
-  console.log("Accounts: .local/owner-demo/OWNER_DEMO_ACCOUNTS.md");
+  await Promise.all([ready(`${process.env.BETTER_AUTH_URL}/api/ready`, "web"),
+    ready(`http://127.0.0.1:${process.env.WORKER_PORT}/ready`, "worker")]);
+  console.log(`Owner Demo ready: ${process.env.BETTER_AUTH_URL}`);
+  console.log(`OTP inbox: ${process.env.BETTER_AUTH_URL}/demo/inbox`);
+  console.log("Accounts: .local/owner-demo/state/OWNER_DEMO_ACCOUNTS.md");
   console.log("Runbook: docs/runbooks/owner-demo.md");
   await new Promise((resolveExit) => child.once("exit", resolveExit));
 } catch (error) {
-  if (child.exitCode === null) child.kill("SIGTERM");
+  if (child.exitCode === null && process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+  } else if (child.exitCode === null) child.kill("SIGTERM");
   throw error;
+} finally {
+  await rm(demoRuntimeMarker, { force: true });
 }

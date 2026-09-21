@@ -10,6 +10,7 @@ import {
   isOperationsJsonRequest,
   operationsDatabaseError,
   operationsError,
+  operationsLocationAllowed,
   operationsRateLimitError,
   parseSafeDropLimit,
   readOperationsJson,
@@ -42,7 +43,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   });
   if (!rateLimit.allowed) return operationsRateLimitError(rateLimit.retryAfterSeconds);
   const { locationId } = await context.params;
-  if (uuidString(locationId) === null) {
+  if (uuidString(locationId) === null || !operationsLocationAllowed(current.policy, locationId)) {
     return operationsError("NOT_FOUND", 404, "The requested Safe Drop scope was not found.");
   }
   const key = safeDropIdempotencyKey(request);
@@ -65,7 +66,8 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
   const current = await authenticatedContext();
   if (current === null) return operationsError("UNAUTHENTICATED", 401, "Authentication is required.");
   const { locationId } = await context.params;
-  if (uuidString(locationId) === null || current.policy.tenantId === undefined) {
+  if (uuidString(locationId) === null || current.policy.tenantId === undefined ||
+      !operationsLocationAllowed(current.policy, locationId)) {
     return operationsError("NOT_FOUND", 404, "The requested Safe Drop scope was not found.");
   }
   const url = new URL(request.url);

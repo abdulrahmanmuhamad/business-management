@@ -3,16 +3,17 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoBoundaryActive, loopbackDemoRequest } from "../../apps/web/lib/demo-boundary";
 import { clearCapturedOtps, listCapturedOtps, markCapturedOtpUsed, sendAuthenticationOtp } from "../../apps/web/lib/otp-transport";
-import { assertDemoBoundary, assertDemoMigrationChecksum, demoEvidenceRoot,
-  demoMigrationChecksum } from "../../scripts/demo-boundary.mjs";
+import { applyDemoEnvironment, assertDemoBoundary, assertDemoMigrationChecksum, demoEvidenceRoot,
+  defaultDemoPorts, demoMigrationChecksum } from "../../scripts/demo-boundary.mjs";
 
 const safe = {
-  BM_DEMO_MODE: "true", BM_ENV: "development", CI: "", AUTH_MAIL_MODE: "capture",
-  MIGRATION_DATABASE_URL: "postgresql://bm_demo:bm_demo@127.0.0.1:55432/bm_owner_demo",
-  DATABASE_URL: "postgresql://bm_demo_runtime:bm_demo_runtime@127.0.0.1:55432/bm_owner_demo",
-  WORKER_DATABASE_URL: "postgresql://bm_demo_worker_runtime:bm_demo_worker_runtime@127.0.0.1:55432/bm_owner_demo",
-  BETTER_AUTH_URL: "http://localhost:3200", AUTH_RP_ORIGIN: "http://localhost:3200",
-  WEB_PORT: "3200", WORKER_PORT: "3201", WORKER_ENABLED: "true",
+  BM_DEMO_MODE: "true", BM_ENV: "development", AUTH_MAIL_MODE: "capture",
+  BM_POSTGRES_PORT: String(defaultDemoPorts.database),
+  MIGRATION_DATABASE_URL: `postgresql://bm_demo:bm_demo@127.0.0.1:${defaultDemoPorts.database}/bm_owner_demo`,
+  DATABASE_URL: `postgresql://bm_demo_runtime:bm_demo_runtime@127.0.0.1:${defaultDemoPorts.database}/bm_owner_demo`,
+  WORKER_DATABASE_URL: `postgresql://bm_demo_worker_runtime:bm_demo_worker_runtime@127.0.0.1:${defaultDemoPorts.database}/bm_owner_demo`,
+  BETTER_AUTH_URL: `http://127.0.0.1:${defaultDemoPorts.web}`, AUTH_RP_ORIGIN: `http://127.0.0.1:${defaultDemoPorts.web}`,
+  WEB_PORT: String(defaultDemoPorts.web), WORKER_PORT: String(defaultDemoPorts.worker), WORKER_ENABLED: "true",
   PRIVATE_OBJECT_STORAGE_ROOT: demoEvidenceRoot, BETTER_AUTH_SECRET: "bm-local-synthetic-secret-change-me-0000000000000000"
 } as NodeJS.ProcessEnv;
 
@@ -22,10 +23,21 @@ describe("Owner Demo fail-closed boundary", () => {
     expect(demoBoundaryActive({ ...safe })).toBe(true);
   });
 
+  it("validates caller intent before applying isolated defaults", () => {
+    const caller = { BM_DEMO_MODE: "true" } as NodeJS.ProcessEnv;
+    expect(applyDemoEnvironment(caller)).toMatchObject({ BM_ENV: "development",
+      DATABASE_URL: safe.DATABASE_URL, PRIVATE_OBJECT_STORAGE_ROOT: demoEvidenceRoot });
+    expect(() => applyDemoEnvironment({ BM_DEMO_MODE: "true", BM_ENV: "production" })).toThrow("BM_ENV");
+    expect(() => applyDemoEnvironment({ BM_DEMO_MODE: "true", CI: "" })).toThrow("CI");
+    expect(() => applyDemoEnvironment({ BM_DEMO_MODE: "true", DATABASE_URL: "postgresql://127.0.0.1/other" })).toThrow("DATABASE_URL");
+  });
+
   it.each([
     ["missing demo mode", { BM_DEMO_MODE: "" }],
     ["production", { BM_ENV: "production" }],
     ["CI", { CI: "true" }],
+    ["empty CI", { CI: "" }],
+    ["alternate-case mode", { BM_DEMO_MODE: undefined, bm_demo_mode: "true" }],
     ["remote database", { DATABASE_URL: "postgresql://demo:demo@db.example.invalid/bm_owner_demo" }],
     ["database without suffix", { DATABASE_URL: "postgresql://demo:demo@127.0.0.1:55432/business" }],
     ["unsafe evidence root", { PRIVATE_OBJECT_STORAGE_ROOT: resolve(".local", "other") }],

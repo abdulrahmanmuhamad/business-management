@@ -2,7 +2,7 @@ import { isSafeDropBusinessDate, parsePayoutCreate } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
 import { createPayoutApplication, listPayoutsApplication, operationsSession } from "../../../../../../lib/operations";
-import { isOperationsJsonRequest, operationsAuthorityVersion, operationsError, operationsIdempotencyKey,
+import { isOperationsJsonRequest, operationsAuthorityVersion, operationsError, operationsIdempotencyKey, operationsLocationAllowed,
   operationsRateLimitError, parseOperationsLimit, payoutDatabaseError, readOperationsJson } from "../../../../../../lib/operations-api";
 import { encodePayoutCursor, parsePayoutCursor, payoutCursorSecret, type PayoutCursorScope } from "../../../../../../lib/payout-cursor";
 import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
@@ -18,7 +18,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
     tenantId: current.policy.tenantId, operation: "operations.payout.create" });
   if (!rate.allowed) return operationsRateLimitError(rate.retryAfterSeconds);
   const { locationId } = await context.params;
-  if (uuidString(locationId) === null) return operationsError("NOT_FOUND", 404, "The requested payout scope was not found.");
+  if (uuidString(locationId) === null || !operationsLocationAllowed(current.policy, locationId)) return operationsError("NOT_FOUND", 404, "The requested payout scope was not found.");
   const key = operationsIdempotencyKey(request);
   if (key === null || !isOperationsJsonRequest(request)) {
     return operationsError("INVALID_REQUEST", 400, "A valid idempotency key and JSON content type are required.");
@@ -39,7 +39,7 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
   const current = await authenticatedContext();
   if (current === null) return operationsError("UNAUTHENTICATED", 401, "Authentication is required.");
   const { locationId } = await context.params;
-  if (uuidString(locationId) === null || current.policy.tenantId === undefined) {
+  if (uuidString(locationId) === null || current.policy.tenantId === undefined || !operationsLocationAllowed(current.policy, locationId)) {
     return operationsError("NOT_FOUND", 404, "The requested payout scope was not found.");
   }
   const url = new URL(request.url), allowed = ["business_date", "cursor", "limit"];

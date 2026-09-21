@@ -2,15 +2,81 @@ import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
-import { databaseAddress, isLoopback, loadEnvironment, port, root } from "./environment.mjs";
+import { databaseAddress, isLoopback, port, root } from "./environment.mjs";
 
 export const demoDatabaseName = "bm_owner_demo";
-export const demoRoot = resolve(root, ".local", "owner-demo");
-export const demoEvidenceRoot = resolve(demoRoot, "private-evidence");
-export const demoCredentialSheet = resolve(demoRoot, "OWNER_DEMO_ACCOUNTS.md");
-export const demoManifest = resolve(demoRoot, "demo-manifest.json");
-export const demoInfrastructureMarker = resolve(demoRoot, "INFRASTRUCTURE_OWNED");
+export const governedDemoTestToken = "owner-demo-governed-test-v1";
+export const governedDemoTestActive = (env = process.env) => env.BM_GOVERNED_DEMO_TEST === governedDemoTestToken;
+const testMode = governedDemoTestActive();
+export const demoRoot = resolve(root, ".local", testMode ? "owner-demo-test" : "owner-demo");
+export const demoStateRoot = resolve(demoRoot, "state");
+export const demoInfrastructureRoot = resolve(demoRoot, "infrastructure");
+export const demoEvidenceRoot = resolve(demoStateRoot, "private-evidence");
+export const demoCredentialSheet = resolve(demoStateRoot, "OWNER_DEMO_ACCOUNTS.md");
+export const demoManifest = resolve(demoStateRoot, "demo-manifest.json");
+export const demoCanonicalIdentities = resolve(demoInfrastructureRoot, "canonical-identities.json");
+export const demoInfrastructureMarker = resolve(demoInfrastructureRoot, "ownership.json");
+export const demoRuntimeMarker = resolve(demoInfrastructureRoot, "runtime.json");
+export const demoCanonicalIdentityVersion = 2;
 export const demoMigrationChecksum = "4b58582a5e44ee879549c9ee18c016a568bd36ba1e0be4158b346fe4e429b63b";
+
+const protectedNames = [
+  "BM_DEMO_MODE", "BM_ENV", "NODE_ENV", "APP_ENV", "ENVIRONMENT", "VERCEL_ENV",
+  "CI", "GITHUB_ACTIONS", "VERCEL", "BM_POSTGRES_PORT", "BM_INFRA_MODE", "BM_POSTGRES_BIN",
+  "MIGRATION_DATABASE_URL", "DATABASE_URL", "WORKER_DATABASE_URL", "WEB_PORT", "WORKER_PORT",
+  "WORKER_ENABLED", "PRIVATE_OBJECT_STORAGE_ROOT", "BETTER_AUTH_URL", "AUTH_RP_ID", "AUTH_RP_ORIGIN",
+  "AUTH_MAIL_MODE", "BETTER_AUTH_SECRET", "AUTH_TEST_CAPTURE_TOKEN", "BM_GOVERNED_DEMO_TEST"
+];
+
+function exactBoolean(env, name, { required = false } = {}) {
+  const value = env[name];
+  if (value === undefined) {
+    if (required) throw new Error(`${name} must be exactly true.`);
+    return undefined;
+  }
+  if (value !== "true" && value !== "false") throw new Error(`${name} must be exactly true or false when supplied.`);
+  return value === "true";
+}
+
+function rejectDuplicateNames(env) {
+  for (const expected of protectedNames) {
+    const matches = Object.keys(env).filter((name) => name.toLowerCase() === expected.toLowerCase());
+    if (matches.length > 1 || (matches.length === 1 && matches[0] !== expected)) {
+      throw new Error(`Owner Demo refuses ambiguous or alternate-case environment name for ${expected}.`);
+    }
+  }
+}
+
+function worktreePort(base, span = 800) {
+  const digest = createHash("sha256").update(resolve(root).toLowerCase()).digest();
+  return base + digest.readUInt16BE(0) % span;
+}
+
+export const defaultDemoPorts = Object.freeze({
+  database: worktreePort(55000),
+  web: worktreePort(33000),
+  worker: worktreePort(33000) + 1000
+});
+
+export function captureDemoCallerEnvironment(env = process.env) {
+  rejectDuplicateNames(env);
+  return Object.fromEntries(protectedNames.filter((name) => env[name] !== undefined).map((name) => [name, env[name]]));
+}
+
+export function assertDemoCallerEnvironment(env = process.env, { allowGovernedTest = false } = {}) {
+  rejectDuplicateNames(env);
+  if (governedDemoTestActive(env)) {
+    if (!allowGovernedTest) throw new Error("The interactive Owner Demo commands refuse governed test mode.");
+    return;
+  }
+  if (!exactBoolean(env, "BM_DEMO_MODE", { required: true })) throw new Error("Owner Demo requires BM_DEMO_MODE=true.");
+  for (const name of ["BM_ENV", "NODE_ENV", "APP_ENV", "ENVIRONMENT", "VERCEL_ENV"]) {
+    if (env[name] !== undefined && env[name] !== "development") throw new Error(`${name} must be exactly development when supplied.`);
+  }
+  for (const name of ["CI", "GITHUB_ACTIONS", "VERCEL"]) {
+    if (exactBoolean(env, name) === true) throw new Error(`Owner Demo refuses to run while ${name}=true.`);
+  }
+}
 
 export function assertDemoMigrationChecksum(contents) {
   const checksum = createHash("sha256").update(contents).digest("hex");
@@ -21,14 +87,17 @@ export function assertDemoMigrationChecksum(contents) {
 }
 
 export function applyDemoEnvironment(env = process.env) {
-  loadEnvironment();
-  const databasePort = port(env.BM_DEMO_POSTGRES_PORT ?? "55432", "BM_DEMO_POSTGRES_PORT");
-  const origin = "http://localhost:3200";
+  const caller = captureDemoCallerEnvironment(env);
+  assertDemoCallerEnvironment(env);
+  const databasePort = port(env.BM_POSTGRES_PORT ?? String(defaultDemoPorts.database), "BM_POSTGRES_PORT");
+  const webPort = port(env.WEB_PORT ?? String(defaultDemoPorts.web), "WEB_PORT");
+  const workerPort = port(env.WORKER_PORT ?? String(defaultDemoPorts.worker), "WORKER_PORT");
+  const origin = `http://localhost:${webPort}`;
   const localPostgres = resolve(root, ".local", "postgresql-18.6", "pgsql", "bin");
   const sharedPostgres = resolve(root, "..", "business-management", ".local", "postgresql-18.6", "pgsql", "bin");
   const postgresBin = env.BM_POSTGRES_BIN ?? (existsSync(resolve(localPostgres, "pg_ctl.exe"))
     ? localPostgres : existsSync(resolve(sharedPostgres, "pg_ctl.exe")) ? sharedPostgres : undefined);
-  Object.assign(env, {
+  const values = {
     BM_ENV: "development",
     BM_DEMO_MODE: "true",
     BM_POSTGRES_PORT: String(databasePort),
@@ -40,8 +109,8 @@ export function applyDemoEnvironment(env = process.env) {
     TEST_MIGRATION_DATABASE_URL: `postgresql://bm_test:bm_test@127.0.0.1:${databasePort}/bm_test`,
     TEST_DATABASE_URL: `postgresql://bm_test_runtime:bm_test_runtime@127.0.0.1:${databasePort}/bm_test`,
     TEST_WORKER_DATABASE_URL: `postgresql://bm_test_worker_runtime:bm_test_worker_runtime@127.0.0.1:${databasePort}/bm_test`,
-    WEB_PORT: "3200",
-    WORKER_PORT: "3201",
+    WEB_PORT: String(webPort),
+    WORKER_PORT: String(workerPort),
     WORKER_ENABLED: "true",
     PRIVATE_OBJECT_STORAGE_ROOT: demoEvidenceRoot,
     BETTER_AUTH_URL: origin,
@@ -50,7 +119,13 @@ export function applyDemoEnvironment(env = process.env) {
     AUTH_MAIL_MODE: "capture",
     BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET ?? "bm-local-synthetic-secret-change-me-0000000000000000",
     AUTH_TEST_CAPTURE_TOKEN: env.AUTH_TEST_CAPTURE_TOKEN ?? "bm-owner-demo-test-capture-token-00000000"
-  });
+  };
+  for (const [name, value] of Object.entries(values)) {
+    if (caller[name] !== undefined && caller[name] !== value) {
+      throw new Error(`${name} conflicts with the isolated Owner Demo boundary.`);
+    }
+  }
+  Object.assign(env, values);
   return env;
 }
 
@@ -60,17 +135,20 @@ function inside(parent, child) {
 }
 
 export async function assertDemoBoundary(env = process.env) {
+  rejectDuplicateNames(env);
   if (env.BM_DEMO_MODE !== "true") throw new Error("Owner Demo requires BM_DEMO_MODE=true.");
   if (env.BM_ENV !== "development") throw new Error("Owner Demo requires the non-production development environment.");
-  if (env.CI) throw new Error("Owner Demo refuses to run in CI.");
+  for (const name of ["CI", "GITHUB_ACTIONS", "VERCEL"]) {
+    if (exactBoolean(env, name) === true) throw new Error(`Owner Demo refuses to run while ${name}=true.`);
+  }
   for (const name of ["MIGRATION_DATABASE_URL", "DATABASE_URL", "WORKER_DATABASE_URL"]) {
     const url = databaseAddress(env[name], name);
     if (!isLoopback(url)) throw new Error(`${name} must use a loopback database host.`);
     if (!url.pathname.endsWith("_demo")) throw new Error(`${name} database name must end with _demo.`);
     if (url.pathname !== `/${demoDatabaseName}`) throw new Error(`${name} must target only ${demoDatabaseName}.`);
   }
-  if (env.WEB_PORT !== "3200" || env.WORKER_PORT !== "3201") {
-    throw new Error("Owner Demo web and worker ports must remain the isolated loopback ports 3200 and 3201.");
+  if (env.WEB_PORT !== String(defaultDemoPorts.web) || env.WORKER_PORT !== String(defaultDemoPorts.worker)) {
+    throw new Error("Owner Demo web and worker ports must remain the isolated worktree-derived ports.");
   }
   for (const name of ["BETTER_AUTH_URL", "AUTH_RP_ORIGIN"]) {
     const url = new URL(env[name] ?? "");
@@ -82,7 +160,7 @@ export async function assertDemoBoundary(env = process.env) {
   const canonicalRoot = existsSync(demoRoot) ? realpathSync(demoRoot) : demoRoot;
   const canonicalEvidence = existsSync(evidence) ? realpathSync(evidence) : evidence;
   if (!isAbsolute(evidence) || !inside(canonicalRoot, canonicalEvidence) || canonicalEvidence !== demoEvidenceRoot) {
-    throw new Error("Owner Demo evidence storage must be the isolated .local/owner-demo/private-evidence directory.");
+    throw new Error("Owner Demo evidence storage must be the isolated owner-demo state/private-evidence directory.");
   }
   const forbidden = ["production", "staging", "prod-secret", "live-secret"];
   const relevant = [env.BETTER_AUTH_URL, env.AUTH_RP_ORIGIN, env.DATABASE_URL, env.BETTER_AUTH_SECRET]
@@ -90,5 +168,25 @@ export async function assertDemoBoundary(env = process.env) {
   if (forbidden.some((value) => relevant.includes(value))) throw new Error("Owner Demo refuses production or staging configuration.");
   const migration = await readFile(resolve(root, "packages/database/migrations/035_bm013_foundation_followup.sql"));
   const checksum = assertDemoMigrationChecksum(migration);
-  return { databasePort: port(env.BM_POSTGRES_PORT ?? "55432", "BM_POSTGRES_PORT"), checksum };
+  if (env.BM_POSTGRES_PORT !== String(defaultDemoPorts.database)) {
+    throw new Error("Owner Demo database port must remain the isolated worktree-derived port.");
+  }
+  return { databasePort: port(env.BM_POSTGRES_PORT, "BM_POSTGRES_PORT"), checksum };
+}
+
+export async function assertGovernedDemoTestBoundary(env = process.env) {
+  rejectDuplicateNames(env);
+  if (!governedDemoTestActive(env)) throw new Error("Governed demo test token is missing or invalid.");
+  if (env.BM_DEMO_MODE !== undefined) throw new Error("Governed demo tests must not enable interactive BM_DEMO_MODE.");
+  if (env.BM_ENV !== "test" && env.BM_ENV !== "ci") throw new Error("Governed demo tests require BM_ENV=test or ci.");
+  for (const name of ["MIGRATION_DATABASE_URL", "DATABASE_URL", "WORKER_DATABASE_URL"]) {
+    const url = databaseAddress(env[name], name);
+    if (!isLoopback(url) || !url.pathname.endsWith("_test")) throw new Error(`${name} must target a loopback test database.`);
+  }
+  if (env.WEB_PORT !== "3210" || env.WORKER_PORT !== "3211") throw new Error("Governed demo tests require ports 3210 and 3211.");
+  if (resolve(env.PRIVATE_OBJECT_STORAGE_ROOT ?? "") !== demoEvidenceRoot) {
+    throw new Error("Governed demo evidence must remain inside .local/owner-demo-test/state.");
+  }
+  const migration = await readFile(resolve(root, "packages/database/migrations/035_bm013_foundation_followup.sql"));
+  return { checksum: assertDemoMigrationChecksum(migration) };
 }

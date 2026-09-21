@@ -103,7 +103,8 @@ jobs:
       - name: Complete quality gate
         id: check
         # Includes env, lint, types, all frozen contracts, all units, all real DB
-        # regressions (including checksum/CRLF/drift), production build and E2E.
+        # regressions (including checksum/CRLF/drift), production build, regular E2E,
+        # and the governed Owner Demo E2E suite through pnpm check.
         run: pnpm check
       - name: Check tracked file drift
         id: drift

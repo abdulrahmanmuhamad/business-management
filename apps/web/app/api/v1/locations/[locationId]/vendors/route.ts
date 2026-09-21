@@ -2,7 +2,7 @@ import { parsePermanentVendorCreate } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
 import { createPermanentVendorApplication, listPermanentVendorsApplication, operationsSession } from "../../../../../../lib/operations";
-import { isOperationsJsonRequest, operationsAuthorityVersion, operationsError, operationsIdempotencyKey,
+import { isOperationsJsonRequest, operationsAuthorityVersion, operationsError, operationsIdempotencyKey, operationsLocationAllowed,
   operationsRateLimitError, parseOperationsLimit, permanentVendorDatabaseError, readOperationsJson } from "../../../../../../lib/operations-api";
 import { encodePermanentVendorCursor, parsePermanentVendorCursor, permanentVendorCursorSecret,
   type PermanentVendorCursorScope } from "../../../../../../lib/permanent-vendor-cursor";
@@ -19,7 +19,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
     tenantId: current.policy.tenantId, operation: "operations.vendor.create" });
   if (!rate.allowed) return operationsRateLimitError(rate.retryAfterSeconds);
   const { locationId } = await context.params;
-  if (uuidString(locationId) === null) return operationsError("NOT_FOUND", 404, "The requested vendor scope was not found.");
+  if (uuidString(locationId) === null || !operationsLocationAllowed(current.policy, locationId)) return operationsError("NOT_FOUND", 404, "The requested vendor scope was not found.");
   const key = operationsIdempotencyKey(request);
   if (key === null || !isOperationsJsonRequest(request)) return operationsError("INVALID_REQUEST", 400, "A valid idempotency key and JSON content type are required.");
   let json: unknown;
@@ -38,7 +38,7 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
   const current = await authenticatedContext();
   if (current === null) return operationsError("UNAUTHENTICATED", 401, "Authentication is required.");
   const { locationId } = await context.params;
-  if (uuidString(locationId) === null || current.policy.tenantId === undefined) return operationsError("NOT_FOUND", 404, "The requested vendor scope was not found.");
+  if (uuidString(locationId) === null || current.policy.tenantId === undefined || !operationsLocationAllowed(current.policy, locationId)) return operationsError("NOT_FOUND", 404, "The requested vendor scope was not found.");
   const url = new URL(request.url), allowed = ["cursor", "limit"];
   if ([...url.searchParams.keys()].some((key) => !allowed.includes(key)) ||
       allowed.some((key) => url.searchParams.getAll(key).length > 1)) return operationsError("INVALID_REQUEST", 400, "Vendor query is invalid.");

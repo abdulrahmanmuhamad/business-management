@@ -2,10 +2,11 @@ import crypto, { createHash, randomUUID } from "node:crypto";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { applyDemoEnvironment, assertDemoBoundary, demoEvidenceRoot, demoManifest } from "./demo-boundary.mjs";
+import { applyDemoEnvironment, assertDemoBoundary, assertGovernedDemoTestBoundary,
+  demoEvidenceRoot, demoManifest, governedDemoTestActive } from "./demo-boundary.mjs";
 
-applyDemoEnvironment();
-await assertDemoBoundary();
+if (governedDemoTestActive()) await assertGovernedDemoTestBoundary();
+else { applyDemoEnvironment(); await assertDemoBoundary(); }
 let deterministicUuidIndex = 0;
 crypto.randomUUID = () => {
   const hex = createHash("sha256").update(`bm-owner-demo:${deterministicUuidIndex++}`).digest("hex");
@@ -38,7 +39,11 @@ const ids = {
   evidence: "00000000-0000-4000-8000-000000005001",
   readGrant: "00000000-0000-4000-8000-000000006001",
   fullGrant: "00000000-0000-4000-8000-000000006002",
-  managerPayrollGrant: "00000000-0000-4000-8000-000000007001"
+  managerPayrollGrant: "00000000-0000-4000-8000-000000007001",
+  partnerMapleOperationsGrant: "00000000-0000-4000-8000-000000007101",
+  partnerMapleSchedulesGrant: "00000000-0000-4000-8000-000000007102",
+  partnerLanternOperationsGrant: "00000000-0000-4000-8000-000000007103",
+  partnerLanternSchedulesGrant: "00000000-0000-4000-8000-000000007104"
 };
 
 const migrator = new pg.Pool({ connectionString: process.env.MIGRATION_DATABASE_URL, max: 1 });
@@ -77,8 +82,9 @@ async function session(userId, tenantId) {
 }
 
 try {
-  await migrator.query("GRANT USAGE ON SCHEMA bm_auth TO bm_demo_runtime");
-  await migrator.query("GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA bm_auth TO bm_demo_runtime");
+  const runtimeRole = governedDemoTestActive() ? "bm_test_runtime" : "bm_demo_runtime";
+  await migrator.query(`GRANT USAGE ON SCHEMA bm_auth TO ${runtimeRole}`);
+  await migrator.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA bm_auth TO ${runtimeRole}`);
 
   await database.createTenantFoundation(pool, {
     tenantId: ids.harborTenant, tenantName: "Harbor Lantern Retail LLC",
@@ -160,6 +166,19 @@ try {
         can_delegate,granted_by_membership_id,grant_source)
      VALUES ($1,$2,$3,$4,'payroll',ARRAY['view','create'],ARRAY['payroll.*'],false,$5,'owner_delegation')`,
     [ids.harborTenant, ids.managerPayrollGrant, managerMembership, ids.maple, ownerMembership]
+  );
+  await migrator.query(
+    `INSERT INTO bm.permission_grants
+       (tenant_id,id,membership_id,location_id,feature,actions,fields,
+        can_delegate,granted_by_membership_id,grant_source)
+     VALUES
+       ($1,$2,$3,$4,'operations',ARRAY['view','create','manage_settings'],ARRAY['operations.*','operations.vendors'],false,$8,'owner_delegation'),
+       ($1,$5,$3,$4,'schedules',ARRAY['view','create','edit','approve','manage_assignments'],ARRAY['*'],false,$8,'owner_delegation'),
+       ($1,$6,$3,$9,'operations',ARRAY['view','create','manage_settings'],ARRAY['operations.*','operations.vendors'],false,$8,'owner_delegation'),
+       ($1,$7,$3,$9,'schedules',ARRAY['view','create','edit','approve','manage_assignments'],ARRAY['*'],false,$8,'owner_delegation')`,
+    [ids.harborTenant, ids.partnerMapleOperationsGrant, partnerMembership, ids.maple,
+      ids.partnerMapleSchedulesGrant, ids.partnerLanternOperationsGrant, ids.partnerLanternSchedulesGrant,
+      ownerMembership, ids.lantern]
   );
 
   const ownerSession = await session(ids.owner, ids.harborTenant);
@@ -259,17 +278,17 @@ try {
 
   for (const grant of [
     { id: ids.readGrant, user: ids.adminRead, mode: "READ_ONLY", actions: ["view"],
-      internalActions: ["view"], fields: ["operations.*"] },
+      internalActions: ["view"], fields: ["evidence","operations.*"] },
     { id: ids.fullGrant, user: ids.adminFull, mode: "FULL", actions: ["view","create","settings"],
-      internalActions: ["create","manage_settings","view"], fields: ["operations.*","operations.vendors"] }
+      internalActions: ["create","manage_settings","view"], fields: ["evidence","operations.*","operations.vendors"] }
   ]) {
     await migrator.query(
       `INSERT INTO bm.support_grants (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
        starts_at,ends_at,status,requested_by_user_id,approved_by_membership_id,approved_at,record_types,
        public_actions,public_fields,scope_contract_version,notes)
-       VALUES ($1,$2,$3,$4,$5::uuid[],ARRAY['operations']::text[],$6::text[],$7::text[],
+       VALUES ($1,$2,$3,$4,$5::uuid[],ARRAY['evidence','operations']::text[],$6::text[],$7::text[],
        statement_timestamp()-interval '1 hour',statement_timestamp()+interval '8 hours',
-       'approved',$3,$8,statement_timestamp()-interval '30 minutes',ARRAY['operations']::text[],
+       'approved',$3,$8,statement_timestamp()-interval '30 minutes',ARRAY['operations','evidence']::text[],
        $9::text[],$7::text[],1,'Owner Demo approved support')`,
       [ids.harborTenant, grant.id, grant.user, grant.mode, [ids.maple], grant.internalActions,
         grant.fields, ownerMembership, grant.actions]

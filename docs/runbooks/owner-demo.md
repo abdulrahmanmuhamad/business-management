@@ -1,30 +1,37 @@
 # Owner Demo presentation runbook
 
-This runbook presents only capabilities completed through BM-013. All names, emails, amounts, and files are fictional. The demo uses an isolated loopback database named `bm_owner_demo`, loopback web/worker ports, captured email OTPs, and `.local/owner-demo` storage.
+This runbook presents only capabilities completed through BM-013. All names, emails, amounts, and files are fictional. The demo uses a worktree-owned PostgreSQL data directory and database named `bm_owner_demo`, worktree-derived loopback ports, captured email OTPs, and `.local/owner-demo` storage. The commands print the exact URLs chosen for this checkout.
 
 ## 1. Prerequisite check
 
-From `D:\bm-owner-demo`, confirm Node.js 24.21.0, pnpm 12.3.4, and the repository's PostgreSQL 18.6 or Docker fallback are installed. No internet or production account is required after dependencies and browser assets are installed. Do not set production, staging, or CI variables.
+From the repository root, confirm Node.js 24.21.0, pnpm 12.3.4, and the documented PostgreSQL 18.6 native binaries are installed. No internet or production account is required after dependencies and browser assets are installed. Do not set production, staging, or CI variables.
 
 ## 2. Reset the demo
 
-Run `corepack pnpm demo:reset`. The command refuses unsafe configuration before deleting anything, recreates only `bm_owner_demo`, applies the unchanged migrations, recreates fictional data, and rewrites only `.local/owner-demo`. A successful run prints the URLs and local account-sheet path.
+In PowerShell, opt into the destructive demo boundary explicitly, then reset:
+
+```powershell
+$env:BM_DEMO_MODE = 'true'
+corepack pnpm demo:reset
+```
+
+The command validates the caller environment before applying defaults. Empty, alternate-case, CI, staging, production, conflicting URL, port, or storage values fail closed. It owns `.local/owner-demo/infrastructure/postgres-data`, retains `.local/owner-demo/infrastructure/ownership.json` across resets, and replaces only the exact demo database and `.local/owner-demo/state`. A rollback copy is retained until migration, seed, account-sheet generation, and verification all succeed. The first reset records a canonical fixture; later resets restore that fixture so business identifiers remain stable. Audit/outbox event identities may be regenerated only when the canonical fixture itself is intentionally rebuilt.
 
 ## 3. Start the demo
 
-Run `corepack pnpm demo:start` and leave the terminal open. The command starts the web app on `http://localhost:3200`, the worker on `http://127.0.0.1:3201`, waits for both readiness checks, and prints the presentation links. Press Ctrl+C after the presentation, then run `corepack pnpm demo:stop` if this worktree started its own infrastructure.
+With `BM_DEMO_MODE` still exactly `true`, run `corepack pnpm demo:start` and leave the terminal open. The command refuses occupied ports, starts the web app and worker on the printed worktree-derived loopback URLs, and accepts readiness only when both services return the new launch generation. Press Ctrl+C to stop that launch's web/worker processes. Run `corepack pnpm demo:stop` to stop any recorded launch and the exact worktree-owned PostgreSQL process. PID, process start, command, data directory, port, and ownership-token checks prevent stopping a reused or unrelated process. Database data and ownership metadata remain available for restart.
 
 ## 4. Verify readiness
 
-Open `http://localhost:3200/api/ready` and `http://127.0.0.1:3201/ready`. Each must report ready before presenting. If either does not, stop the start command, run the reset once, and start again.
+Open the web and worker readiness URLs printed by `demo:start`. Each must report ready before presenting. If either does not, stop the start command, run the reset once, and start again. Never substitute an already-running service on those ports.
 
 ## 5. Open the account sheet
 
-Open `.local/owner-demo/OWNER_DEMO_ACCOUNTS.md`, or use **Demo accounts** on the sign-in page. The sheet lists only fictional emails, roles, expected landing pages, scope, and suggested demonstrations. It never contains a password, OTP, cookie, session token, or passkey.
+Open `.local/owner-demo/state/OWNER_DEMO_ACCOUNTS.md`, or use **Demo accounts** on the sign-in page. The sheet lists only fictional emails, roles, expected landing pages, scope, and suggested demonstrations. It never contains a password, OTP, cookie, session token, or passkey.
 
 ## 6. Sign in as the owner
 
-At `http://localhost:3200/sign-in`, enter `owner@harbor-demo.invalid` and request a code. Open **Demo OTP inbox**, confirm the newest entry says **Ready**, enter its six-digit code, and sign in. Refresh the inbox to show that the code is now **Used**; a second submission must fail. Codes expire after five minutes.
+At the printed sign-in URL, enter `owner@harbor-demo.invalid` and request a code. Open **Demo OTP inbox**, confirm the newest entry says **Ready**, enter its six-digit code, and sign in. Refresh the inbox to show that the code is now **Used**; a second submission must fail. Codes expire after five minutes.
 
 ## 7. Show tenant and location context
 
@@ -80,7 +87,11 @@ Use **Account → Security → Sign out** between identities. Request a fresh OT
 
 ## 20. Recover or reset
 
-For presentation mistakes or changed data, stop the running app, run `corepack pnpm demo:reset`, then `corepack pnpm demo:start`. Reset is intentionally repeatable and restores the original amounts, role matrix, support states, page depth, evidence, and schedule anchored to the new stored reset instant. It never deletes outside the exact demo database and `.local/owner-demo` directory.
+For presentation mistakes or changed data, stop the running app, run `corepack pnpm demo:reset`, then `corepack pnpm demo:start`. Reset is intentionally repeatable and restores the reviewed canonical database and private fixture files without changing canonical business identifiers. It never deletes outside the exact demo database and `.local/owner-demo/state`; infrastructure ownership metadata survives.
+
+## Governed automated demo test mode
+
+`corepack pnpm test:demo:e2e` is the only supported automated path. Its wrapper supplies an exact internal token, uses only loopback `*_test` credentials, ports 3210/3211, and `.local/owner-demo-test`, performs two fixture restorations with an identity-digest comparison, then runs Playwright. Interactive `demo:reset`, `demo:start`, and `demo:stop` reject this test token and still reject `CI=true`. Do not invoke the Playwright config directly as a substitute for the governed wrapper.
 
 ## Deliberately absent
 

@@ -7,7 +7,7 @@ import {
 } from "@bm/database";
 import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins";
-import { sendAuthenticationOtp } from "./otp-transport";
+import { markCapturedOtpUsed, sendAuthenticationOtp } from "./otp-transport";
 import { authenticationIpOptions, resolveAuthEnvironment } from "./auth-environment";
 
 const globalAuth = globalThis as typeof globalThis & {
@@ -201,14 +201,18 @@ export function createBusinessAuthRequestHandler(
   secret = environment.secret
 ): (request: Request) => Promise<Response> {
   return async (request) => {
+    let verifiedEmail: string | undefined;
+    let authPath: string | undefined;
     if (request.method === "POST") {
       const path = authenticationPath(request.url);
+      authPath = path;
       const rule = path === undefined ? undefined : otpPrincipalRules.get(path);
       if (rule !== undefined) {
         const body: unknown = await request.clone().json().catch(() => null);
         const email = body !== null && typeof body === "object" && "email" in body &&
           typeof body.email === "string" ? body.email : undefined;
         if (email !== undefined) {
+          verifiedEmail = email;
           try {
             const result = await consumeOtpPrincipalRateLimit(database, { email, secret, ...rule });
             if (!result.allowed) {
@@ -226,7 +230,11 @@ export function createBusinessAuthRequestHandler(
         }
       }
     }
-    return businessAuth.handler(request);
+    const response = await businessAuth.handler(request);
+    if (response.ok && authPath === "/sign-in/email-otp" && verifiedEmail !== undefined) {
+      markCapturedOtpUsed(verifiedEmail);
+    }
+    return response;
   };
 }
 

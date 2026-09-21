@@ -75,25 +75,24 @@ export function shellNavigation(role: ShellRole): readonly ShellNavigationItem[]
   if (role === "employee") {
     return [
       home,
-      { id: "operations", label: "My work", supportingText: "Available in a later milestone" },
-      { id: "schedule", label: "My schedule", supportingText: "Available in a later milestone" },
-      { id: "documents", label: "Documents", supportingText: "Available in a later milestone" }
+      { id: "operations", label: "My work", href: "/operations" },
+      { id: "schedule", label: "My schedule", href: "/schedule" }
     ];
   }
   if (role === "support") {
     return [
       home,
-      { id: "operations", label: "Scoped operations", supportingText: "No shell actions in this milestone" },
-      { id: "reports", label: "Scoped reports", supportingText: "Available in a later milestone" }
+      { id: "operations", label: "Scoped operations", href: "/operations" }
     ];
+  }
+  if (role === "manager") {
+    return [home, { id: "operations", label: "Operations", href: "/operations" },
+      { id: "schedule", label: "Schedule", href: "/schedule" }];
   }
   return [
     home,
-    { id: "operations", label: "Operations", supportingText: "Available in a later milestone" },
-    { id: "schedule", label: "Schedule", supportingText: "Available in a later milestone" },
-    { id: "reports", label: "Reports", supportingText: "Available in a later milestone" },
-    { id: "documents", label: "Documents", supportingText: "Available in a later milestone" },
-    { id: "workforce", label: "Workforce", supportingText: "Available in a later milestone" },
-    { id: "administration", label: "Administration", supportingText: "Available in a later milestone" }
+    { id: "operations", label: "Operations", href: "/operations" },
+    { id: "schedule", label: "Schedule", href: "/schedule" },
+    { id: "administration", label: "Administration", href: "/administration" }
   ];
 }

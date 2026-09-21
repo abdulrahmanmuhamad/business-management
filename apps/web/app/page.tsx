@@ -9,7 +9,7 @@ import {
   WelcomePanel
 } from "@bm/ui";
 import { redirect } from "next/navigation";
-import { authenticatedContext } from "../lib/server-context";
+import { authenticatedContext, policyPool } from "../lib/server-context";
 import {
   canSelectAllManagedLocations,
   locationHref,
@@ -20,6 +20,8 @@ import {
 } from "../lib/ui-shell";
 import { authorizedShellLocations } from "../lib/ui-shell-server";
 import { LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
+import { withTenantTransaction } from "@bm/database";
+import { demoBoundaryActive } from "../lib/demo-boundary";
 
 interface HomeProps {
   readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
@@ -44,6 +46,9 @@ export default async function Home({ searchParams }: HomeProps) {
     ? parameters.location
     : parameters.location === undefined ? undefined : "invalid-selection";
   const locations = await authorizedShellLocations(current);
+  const tenantName = current.policy.tenantId === undefined ? "No business selected" : await withTenantTransaction(
+    policyPool(), current.policy.tenantId, async (client) => (await client.query<{ name: string }>("SELECT name FROM bm.tenants WHERE id=$1", [current.policy.tenantId])).rows[0]?.name ?? "Current business"
+  );
   const selection = resolveLocationSelection(locations, requestedLocation);
   if (selection.invalidRequest) redirect(locationHref(selection.value));
 
@@ -140,7 +145,7 @@ export default async function Home({ searchParams }: HomeProps) {
         ) : null}
 
         <WelcomePanel
-          eyebrow={selectedLabel}
+          eyebrow={tenantName}
           title={`Welcome back, ${firstName(userName)}`}
           description={role === "employee"
             ? "Your Business Management workspace keeps your authorized location and account access in one place."
@@ -176,6 +181,15 @@ export default async function Home({ searchParams }: HomeProps) {
             <a className="text-link" href="/account/security">Open account security <span aria-hidden="true">→</span></a>
           </SectionCard>
         </div>
+
+        <SectionCard title="Owner Demo workflows" description="Only completed capabilities through BM-013" className="locations-section">
+          <div className="shortcut-grid">
+            <a href={`/operations?${new URLSearchParams({ location: selection.value }).toString()}`}><strong>Operations</strong><span>Safe Drops, vendors, and payouts</span></a>
+            <a href={`/schedule?${new URLSearchParams({ location: selection.value }).toString()}`}><strong>{role === "employee" ? "My Schedule" : "Schedule"}</strong><span>Published shifts and temporary coverage</span></a>
+            {role === "primary_owner" || role === "partner" ? <a href={`/administration?${new URLSearchParams({ location: selection.value }).toString()}`}><strong>Administration</strong><span>People, permissions, and support</span></a> : null}
+            {demoBoundaryActive() ? <a href="/demo/accounts"><strong>Demo accounts</strong><span>Fictional identities and presentation roles</span></a> : null}
+          </div>
+        </SectionCard>
 
         <SectionCard title={locationHeading} description={locationDescription} className="locations-section">
           {locations.length === 0 ? (

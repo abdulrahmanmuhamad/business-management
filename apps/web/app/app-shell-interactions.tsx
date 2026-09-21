@@ -13,9 +13,10 @@ export interface LocationOption {
 export interface LocationSwitcherProps {
   readonly options: readonly LocationOption[];
   readonly selectedValue: string;
+  readonly path?: string;
 }
 
-export function LocationSwitcher({ options, selectedValue }: LocationSwitcherProps) {
+export function LocationSwitcher({ options, selectedValue, path = "/" }: LocationSwitcherProps) {
   const router = useRouter();
   const [value, setValue] = useState(selectedValue);
   const [isNavigating, setIsNavigating] = useState(false);
@@ -25,7 +26,7 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
     if (!options.some((option) => option.value === value)) return;
     setIsNavigating(true);
     const query = new URLSearchParams({ location: value });
-    router.push(`/?${query.toString()}`);
+    router.push(`${path}?${query.toString()}`);
   }
 
   if (options.length === 0) {
@@ -69,9 +70,10 @@ export interface MobileNavigationProps {
   readonly homeHref: string;
   readonly userName: string;
   readonly role: string;
+  readonly activeId?: ShellNavigationItem["id"];
 }
 
-export function MobileNavigation({ items, homeHref, userName, role }: MobileNavigationProps) {
+export function MobileNavigation({ items, homeHref, userName, role, activeId = "home" }: MobileNavigationProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreTriggerFocusRef = useRef(false);
@@ -136,7 +138,7 @@ export function MobileNavigation({ items, homeHref, userName, role }: MobileNavi
               key={item.id}
               label={item.label}
               {...(item.id === "home" ? { href: homeHref } : item.href === undefined ? {} : { href: item.href })}
-              active={item.id === "home"}
+              active={item.id === activeId}
               {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
               onNavigate={closeNavigation}
             />

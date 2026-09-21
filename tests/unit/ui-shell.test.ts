@@ -81,14 +81,17 @@ describe("BM-023 role labels and navigation", () => {
 
   it("keeps employee navigation reduced and excludes administration", () => {
     const labels = shellNavigation("employee").map((item) => item.label);
-    expect(labels).toEqual(["Home", "My work", "My schedule", "Documents"]);
+    expect(labels).toEqual(["Home", "My work", "My schedule"]);
     expect(labels).not.toContain("Administration");
     expect(labels).not.toContain("Workforce");
   });
 
-  it("marks unfinished management areas as unavailable rather than functional links", () => {
+  it("links managers only to the completed milestone workspaces", () => {
     const navigation = shellNavigation("manager");
-    expect(navigation.find((item) => item.id === "home")?.href).toBe("/");
-    expect(navigation.filter((item) => item.id !== "home").every((item) => item.href === undefined)).toBe(true);
+    expect(navigation).toEqual([
+      { id: "home", label: "Home", href: "/" },
+      { id: "operations", label: "Operations", href: "/operations" },
+      { id: "schedule", label: "Schedule", href: "/schedule" }
+    ]);
   });
 });

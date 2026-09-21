@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIResponse } from "@playwright/test";
 import { addTenantMembership } from "../../packages/database/dist/index.js";
 import {
   BUSINESS_MUTATION_LIMIT,
@@ -23,9 +23,20 @@ import {
 
 const RATE_LIMIT_BURST_SAFETY_MARGIN_MILLISECONDS = 10_000;
 const RATE_LIMIT_BOUNDARY_SETTLE_MILLISECONDS = 100;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+00:00$/u;
+const INVALID_MUTATION_MESSAGE = "A valid idempotency key and JSON content type are required.";
+const PRIVATE_ERROR_DETAIL = /database|implementation|postgres|provider|rate[-_ ]?bucket|stack|tenant|actor/iu;
 
 function businessMutationWindowId(now = Date.now()): number {
   return Math.floor(now / BUSINESS_MUTATION_WINDOW_MILLISECONDS);
+}
+
+function canonicalUtcInstant(value: unknown): string {
+  return String(value)
+    .replace(/(\.\d*?[1-9])0+Z$/u, "$1+00:00")
+    .replace(/\.0+Z$/u, "+00:00")
+    .replace(/Z$/u, "+00:00");
 }
 
 async function enterSafeBusinessMutationWindow(): Promise<void> {
@@ -59,6 +70,20 @@ function expectExactRetryAfter(input: {
     .toBeGreaterThanOrEqual(minimum);
   expect(retryAfter, `${input.label} Retry-After fixed-window ceiling semantics`)
     .toBeLessThanOrEqual(maximum);
+}
+
+async function expectCanonicalInvalidMutationEnvelope(
+  response: APIResponse,
+  label: string
+): Promise<void> {
+  expect(response.status(), `${label} status`).toBe(400);
+  expect(response.headers()["content-type"], `${label} content type`).toBe("application/json");
+  const body = await expectErrorEnvelope(response, 400, "INVALID_REQUEST");
+  expect(body.message, `${label} public message`).toBe(INVALID_MUTATION_MESSAGE);
+  expect(body.request_id, `${label} request ID`).toEqual(expect.any(String));
+  expect(String(body.request_id), `${label} request ID`).toMatch(UUID);
+  expect(JSON.stringify(body), `${label} private details`).not.toMatch(PRIVATE_ERROR_DETAIL);
+  expect(body.code, `${label} must not be rate limited`).not.toBe("RATE_LIMITED");
 }
 
 function cookieHeader(actor: HttpActor): string {
@@ -199,13 +224,15 @@ test.describe("BM-013 running-HTTP controls", () => {
         await grantOperations(runtime, target, actor, target.locations[0], ["create", "manage_settings"]);
       }
       if (limited.membershipId === undefined) throw new Error("Rate-limit actor membership missing.");
-      await addTenantMembership(runtime, {
+      const foreignMembershipId = await addTenantMembership(runtime, {
         tenantId: foreign.tenantId,
         actorUserId: foreign.owner.userId,
         subjectUserId: limited.userId,
         role: "partner",
         idempotencyKey: randomUUID()
       });
+      await grantOperations(runtime, foreign, { ...limited, membershipId: foreignMembershipId },
+        foreign.locations[0], ["create"]);
       const foreignSessionId = randomUUID();
       const foreignToken = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
       await runtime.query(
@@ -231,7 +258,7 @@ test.describe("BM-013 running-HTTP controls", () => {
         }).then((response) => ({ attempt, response }))
       ));
       for (const { attempt, response } of payoutResponses) {
-        expect(response.status(), `payout attempt ${attempt + 1}`).toBe(400);
+        await expectCanonicalInvalidMutationEnvelope(response, `payout attempt ${attempt + 1}`);
       }
       const payoutLimitRequestStartedAt = Date.now();
       const limitedResponse = await limitedContext.request.post(payoutUrl, {
@@ -257,10 +284,68 @@ test.describe("BM-013 running-HTTP controls", () => {
       expect((await otherActorContext.request.post(payoutUrl, {
         headers: mutationHeaders(), data: ownerExpenseBody()
       })).status()).toBe(201);
-      expect((await otherTenantContext.request.post(
+      const foreignPayoutBody = ownerExpenseBody();
+      const foreignPayoutResponse = await otherTenantContext.request.post(
         `/api/v1/locations/${foreign.locations[0]}/payouts`, {
-          headers: mutationHeaders(), data: ownerExpenseBody()
-        })).status()).not.toBe(429);
+          headers: mutationHeaders(), data: foreignPayoutBody
+        });
+      expect(foreignPayoutResponse.status()).toBe(201);
+      expect(foreignPayoutResponse.headers()["content-type"]).toBe("application/json");
+      const foreignPayout = await foreignPayoutResponse.json() as Record<string, unknown>;
+      expect(foreignPayout).toEqual({
+        id: expect.stringMatching(UUID),
+        tenant_id: foreign.tenantId,
+        location_id: foreign.locations[0],
+        version: 1,
+        original_author_id: foreignMembershipId,
+        created_at: expect.stringMatching(UTC_INSTANT),
+        updated_at: expect.stringMatching(UTC_INSTANT),
+        occurred_at: canonicalUtcInstant(foreignPayoutBody.occurred_at),
+        business_date: String(foreignPayoutBody.occurred_at).slice(0, 10),
+        shift_assignment_id: null,
+        editable_until: expect.stringMatching(UTC_INSTANT),
+        source_kind: "manual",
+        status: "active",
+        economic_event_id: expect.stringMatching(UUID),
+        method: "Cash",
+        notes: "",
+        evidence_ids: [],
+        purpose: "Owner Expense",
+        amount: { currency: "USD", minor_units: "101" },
+        projection: "authorized"
+      });
+      const serializedForeignPayout = JSON.stringify(foreignPayout);
+      expect(serializedForeignPayout).not.toContain(target.tenantId);
+      for (const locationId of target.locations) expect(serializedForeignPayout).not.toContain(locationId);
+      expect(serializedForeignPayout).not.toMatch(/normalized|provider|rate[-_ ]?bucket|implementation/iu);
+      const foreignSideEffects = await inspector.query<Record<string, string>>(
+        `SELECT
+          (SELECT count(*)::text FROM bm.operation_records
+            WHERE tenant_id=$1 AND kind='payout') AS payout_count,
+          (SELECT count(*)::text FROM bm.operation_records
+            WHERE tenant_id=$1 AND id=$2 AND location_id=$3 AND kind='payout'
+              AND current_version=1 AND current_state='active') AS matching_payout_count,
+          (SELECT count(*)::text FROM bm.payout_revisions
+            WHERE tenant_id=$1 AND operation_record_id=$2 AND location_id=$3
+              AND method='Cash' AND purpose='Owner Expense' AND amount_minor_units=101
+              AND currency='USD' AND vendor_id IS NULL AND other_vendor_name_snapshot IS NULL
+              AND invoice_number IS NULL AND check_number IS NULL AND pay_subject_id IS NULL) AS revision_count,
+          (SELECT count(*)::text FROM bm.idempotency_records
+            WHERE tenant_id=$1 AND operation='operations.payout.create') AS command_count,
+          (SELECT count(*)::text FROM bm.audit_events
+            WHERE tenant_id=$1 AND action='operations.payout.created' AND record_id=$2) AS audit_count,
+          (SELECT count(*)::text FROM bm.outbox_events
+            WHERE tenant_id=$1 AND aggregate_type='payout' AND aggregate_id=$2) AS outbox_count`,
+        [foreign.tenantId, foreignPayout.id, foreign.locations[0]]
+      );
+      expect(foreignSideEffects.rows[0]).toEqual({
+        payout_count: "1",
+        matching_payout_count: "1",
+        revision_count: "1",
+        command_count: "1",
+        audit_count: "1",
+        outbox_count: "1"
+      });
 
       const vendorLimiter = await createTenantActor(runtime, target, "manager", [target.locations[1]], "vendor-rate-limited");
       await grantOperations(runtime, target, vendorLimiter, target.locations[1], ["manage_settings"]);
@@ -275,7 +360,7 @@ test.describe("BM-013 running-HTTP controls", () => {
         }).then((response) => ({ attempt, response }))
       ));
       for (const { attempt, response } of vendorResponses) {
-        expect(response.status(), `vendor attempt ${attempt + 1}`).toBe(400);
+        await expectCanonicalInvalidMutationEnvelope(response, `vendor attempt ${attempt + 1}`);
       }
       const vendorLimitRequestStartedAt = Date.now();
       const vendorLimited = await vendorLimiterContext.request.post(vendorRateUrl, {

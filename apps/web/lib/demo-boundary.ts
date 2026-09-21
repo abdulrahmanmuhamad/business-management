@@ -19,15 +19,21 @@ export function demoBoundaryActive(env: NodeJS.ProcessEnv = process.env): boolea
     const evidence = resolve(/* turbopackIgnore: true */ env.PRIVATE_OBJECT_STORAGE_ROOT ?? "");
     const repositoryRoot = existsSync(resolve(process.cwd(), "apps", "web"))
       ? process.cwd() : resolve(process.cwd(), "..", "..");
-    const demoRoot = resolve(repositoryRoot, ".local", governedTest ? "owner-demo-test" : "owner-demo");
+    const rawWorkerIndex = env.BM_OWNER_DEMO_WORKER_INDEX;
+    const workerIndex = rawWorkerIndex === undefined ? null : /^[0-3]$/u.test(rawWorkerIndex) ? Number(rawWorkerIndex) : Number.NaN;
+    if (Number.isNaN(workerIndex)) return false;
+    const demoRoot = resolve(repositoryRoot, ".local", governedTest ? "owner-demo-test" : "owner-demo",
+      ...(governedTest && workerIndex !== null ? ["workers", String(workerIndex)] : []));
+    const expectedManifest = resolve(demoRoot, "state", "demo-manifest.json");
     const child = relative(demoRoot, evidence);
     const digest = createHash("sha256").update(resolve(repositoryRoot).toLowerCase()).digest();
-    const webPort = governedTest ? "3210" : String(33000 + digest.readUInt16BE(0) % 800);
-    const workerPort = governedTest ? "3211" : String(34000 + digest.readUInt16BE(0) % 800);
+    const webPort = governedTest ? String(workerIndex === null ? 3210 : 3220 + workerIndex * 2) : String(33000 + digest.readUInt16BE(0) % 800);
+    const workerPort = governedTest ? String(workerIndex === null ? 3211 : 3221 + workerIndex * 2) : String(34000 + digest.readUInt16BE(0) % 800);
     return ["postgres:", "postgresql:"].includes(database.protocol) && loopback(database.hostname) &&
       database.pathname.endsWith(governedTest ? "_test" : "_demo") && web.protocol === "http:" && loopback(web.hostname) &&
       env.WEB_PORT === webPort && env.WORKER_PORT === workerPort && isAbsolute(evidence) &&
-      child !== "" && !child.startsWith("..") && !isAbsolute(child);
+      child !== "" && !child.startsWith("..") && !isAbsolute(child) &&
+      resolve(/* turbopackIgnore: true */ env.BM_OWNER_DEMO_MANIFEST ?? "") === expectedManifest;
   } catch { return false; }
 }
 

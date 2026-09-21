@@ -15,7 +15,9 @@ $env:BM_DEMO_MODE = 'true'
 corepack pnpm demo:reset
 ```
 
-The command validates the caller environment before applying defaults. Empty, alternate-case, CI, staging, production, conflicting URL, port, or storage values fail closed. It owns `.local/owner-demo/infrastructure/postgres-data`, retains `.local/owner-demo/infrastructure/ownership.json` across resets, and replaces only the exact demo database and `.local/owner-demo/state`. A rollback copy is retained until migration, seed, account-sheet generation, and verification all succeed. The first reset records a canonical fixture; later resets restore that fixture so business identifiers remain stable. Audit/outbox event identities may be regenerated only when the canonical fixture itself is intentionally rebuilt.
+The command validates the caller environment before applying defaults. Empty, alternate-case, CI, staging, production, conflicting URL, port, manifest, or storage values fail closed. It owns `.local/owner-demo/infrastructure/postgres-data`, retains `.local/owner-demo/infrastructure/ownership.json` across resets, and replaces only the exact demo database and `.local/owner-demo/state`. A rollback copy is retained until migration, seed, account-sheet generation, and verification all succeed. The first reset records a canonical fixture; later resets restore that fixture so business, audit, and outbox identifiers remain stable. The verifier requires the reviewed canonical identity digest `9b026c9f9167c00f119ad2eae741abf52018e8e42702e209923eb9d6516afa00`.
+
+The only runtime fixture manifest is `.local/owner-demo/state/demo-manifest.json`. Reset, seed, verification, and the web runtime use that exact owned path. A missing, malformed, stale, symlink-escaped, or outside-root manifest fails closed with a bounded **Demo data unavailable** message; stop, reset, and start the demo to recover.
 
 ## 3. Start the demo
 
@@ -87,11 +89,11 @@ Use **Account → Security → Sign out** between identities. Request a fresh OT
 
 ## 20. Recover or reset
 
-For presentation mistakes or changed data, stop the running app, run `corepack pnpm demo:reset`, then `corepack pnpm demo:start`. Reset is intentionally repeatable and restores the reviewed canonical database and private fixture files without changing canonical business identifiers. It never deletes outside the exact demo database and `.local/owner-demo/state`; infrastructure ownership metadata survives.
+For presentation mistakes, changed data, or the bounded **Demo data unavailable** state, stop the running app, run `corepack pnpm demo:reset`, then `corepack pnpm demo:start`. Reset is intentionally repeatable and restores the reviewed canonical database and private fixture files without changing canonical business, audit, or outbox identifiers. It never deletes outside the exact demo database and `.local/owner-demo/state`; infrastructure ownership metadata survives.
 
 ## Governed automated demo test mode
 
-`corepack pnpm test:demo:e2e` is the only supported automated path. Its wrapper supplies an exact internal token, uses only loopback `*_test` credentials, ports 3210/3211, and `.local/owner-demo-test`, performs two fixture restorations with an identity-digest comparison, then runs Playwright. Interactive `demo:reset`, `demo:start`, and `demo:stop` reject this test token and still reject `CI=true`. Do not invoke the Playwright config directly as a substitute for the governed wrapper.
+`corepack pnpm test:demo:e2e` is the only supported automated path. Its wrapper supplies an exact internal token, uses only loopback `*_test` credentials and `.local/owner-demo-test`, verifies the fresh seed and database clone against the reviewed identity digests, then runs four isolated web/database/state stacks on ports 3220–3227. Playwright runs fully parallel and restores a pristine database and private state snapshot before every test, so no test depends on a prior mutation or timing. Interactive `demo:reset`, `demo:start`, and `demo:stop` reject this test token and still reject `CI=true`. Do not invoke the Playwright config directly as a substitute for the governed wrapper.
 
 ## Deliberately absent
 

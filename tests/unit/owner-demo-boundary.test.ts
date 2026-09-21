@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { demoBoundaryActive, loopbackDemoRequest } from "../../apps/web/lib/demo-boundary";
 import { clearCapturedOtps, listCapturedOtps, markCapturedOtpUsed, sendAuthenticationOtp } from "../../apps/web/lib/otp-transport";
 import { applyDemoEnvironment, assertDemoBoundary, assertDemoMigrationChecksum, demoEvidenceRoot,
-  defaultDemoPorts, demoMigrationChecksum } from "../../scripts/demo-boundary.mjs";
+  demoManifest, defaultDemoPorts, demoMigrationChecksum } from "../../scripts/demo-boundary.mjs";
 
 const safe = {
   BM_DEMO_MODE: "true", BM_ENV: "development", AUTH_MAIL_MODE: "capture",
@@ -14,7 +14,8 @@ const safe = {
   WORKER_DATABASE_URL: `postgresql://bm_demo_worker_runtime:bm_demo_worker_runtime@127.0.0.1:${defaultDemoPorts.database}/bm_owner_demo`,
   BETTER_AUTH_URL: `http://127.0.0.1:${defaultDemoPorts.web}`, AUTH_RP_ORIGIN: `http://127.0.0.1:${defaultDemoPorts.web}`,
   WEB_PORT: String(defaultDemoPorts.web), WORKER_PORT: String(defaultDemoPorts.worker), WORKER_ENABLED: "true",
-  PRIVATE_OBJECT_STORAGE_ROOT: demoEvidenceRoot, BETTER_AUTH_SECRET: "bm-local-synthetic-secret-change-me-0000000000000000"
+  PRIVATE_OBJECT_STORAGE_ROOT: demoEvidenceRoot, BM_OWNER_DEMO_MANIFEST: demoManifest,
+  BETTER_AUTH_SECRET: "bm-local-synthetic-secret-change-me-0000000000000000"
 } as NodeJS.ProcessEnv;
 
 describe("Owner Demo fail-closed boundary", () => {
@@ -41,6 +42,7 @@ describe("Owner Demo fail-closed boundary", () => {
     ["remote database", { DATABASE_URL: "postgresql://demo:demo@db.example.invalid/bm_owner_demo" }],
     ["database without suffix", { DATABASE_URL: "postgresql://demo:demo@127.0.0.1:55432/business" }],
     ["unsafe evidence root", { PRIVATE_OBJECT_STORAGE_ROOT: resolve(".local", "other") }],
+    ["unsafe manifest path", { BM_OWNER_DEMO_MANIFEST: resolve(".local", "other", "demo-manifest.json") }],
     ["non-capture mail", { AUTH_MAIL_MODE: "external" }]
   ])("refuses %s", async (_label, change) => {
     await expect(assertDemoBoundary({ ...safe, ...change })).rejects.toThrow();

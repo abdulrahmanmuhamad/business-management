@@ -8,16 +8,31 @@ export const demoDatabaseName = "bm_owner_demo";
 export const governedDemoTestToken = "owner-demo-governed-test-v1";
 export const governedDemoTestActive = (env = process.env) => env.BM_GOVERNED_DEMO_TEST === governedDemoTestToken;
 const testMode = governedDemoTestActive();
-export const demoRoot = resolve(root, ".local", testMode ? "owner-demo-test" : "owner-demo");
+function governedWorkerIndex(env = process.env) {
+  const value = env.BM_OWNER_DEMO_WORKER_INDEX;
+  if (value === undefined) return null;
+  if (!/^[0-3]$/u.test(value)) throw new Error("Governed demo worker index must be an integer from 0 through 3.");
+  return Number(value);
+}
+export function governedDemoPorts(env = process.env) {
+  const index = governedWorkerIndex(env);
+  return index === null ? { web: 3210, worker: 3211 } : { web: 3220 + index * 2, worker: 3221 + index * 2 };
+}
+const testWorkerIndex = testMode ? governedWorkerIndex() : null;
+export const demoRoot = resolve(root, ".local", testMode ? "owner-demo-test" : "owner-demo",
+  ...(testWorkerIndex === null ? [] : ["workers", String(testWorkerIndex)]));
 export const demoStateRoot = resolve(demoRoot, "state");
 export const demoInfrastructureRoot = resolve(demoRoot, "infrastructure");
 export const demoEvidenceRoot = resolve(demoStateRoot, "private-evidence");
 export const demoCredentialSheet = resolve(demoStateRoot, "OWNER_DEMO_ACCOUNTS.md");
 export const demoManifest = resolve(demoStateRoot, "demo-manifest.json");
+export const demoManifestVersion = 1;
 export const demoCanonicalIdentities = resolve(demoInfrastructureRoot, "canonical-identities.json");
 export const demoInfrastructureMarker = resolve(demoInfrastructureRoot, "ownership.json");
 export const demoRuntimeMarker = resolve(demoInfrastructureRoot, "runtime.json");
-export const demoCanonicalIdentityVersion = 2;
+export const demoCanonicalIdentityVersion = 3;
+export const demoEffectIdentityDigest = "26e0718d613403ee9751bda0c409af30f3869206362f30d757c384ede0d3adf1";
+export const demoCanonicalIdentityDigest = "9b026c9f9167c00f119ad2eae741abf52018e8e42702e209923eb9d6516afa00";
 export const demoMigrationChecksum = "4b58582a5e44ee879549c9ee18c016a568bd36ba1e0be4158b346fe4e429b63b";
 
 const protectedNames = [
@@ -25,7 +40,8 @@ const protectedNames = [
   "CI", "GITHUB_ACTIONS", "VERCEL", "BM_POSTGRES_PORT", "BM_INFRA_MODE", "BM_POSTGRES_BIN",
   "MIGRATION_DATABASE_URL", "DATABASE_URL", "WORKER_DATABASE_URL", "WEB_PORT", "WORKER_PORT",
   "WORKER_ENABLED", "PRIVATE_OBJECT_STORAGE_ROOT", "BETTER_AUTH_URL", "AUTH_RP_ID", "AUTH_RP_ORIGIN",
-  "AUTH_MAIL_MODE", "BETTER_AUTH_SECRET", "AUTH_TEST_CAPTURE_TOKEN", "BM_GOVERNED_DEMO_TEST"
+  "AUTH_MAIL_MODE", "BETTER_AUTH_SECRET", "AUTH_TEST_CAPTURE_TOKEN", "BM_GOVERNED_DEMO_TEST",
+  "BM_OWNER_DEMO_MANIFEST", "BM_OWNER_DEMO_WORKER_INDEX"
 ];
 
 function exactBoolean(env, name, { required = false } = {}) {
@@ -117,6 +133,7 @@ export function applyDemoEnvironment(env = process.env) {
     AUTH_RP_ID: "localhost",
     AUTH_RP_ORIGIN: origin,
     AUTH_MAIL_MODE: "capture",
+    BM_OWNER_DEMO_MANIFEST: demoManifest,
     BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET ?? "bm-local-synthetic-secret-change-me-0000000000000000",
     AUTH_TEST_CAPTURE_TOKEN: env.AUTH_TEST_CAPTURE_TOKEN ?? "bm-owner-demo-test-capture-token-00000000"
   };
@@ -155,6 +172,9 @@ export async function assertDemoBoundary(env = process.env) {
     if (!isLoopback(url) || url.protocol !== "http:") throw new Error(`${name} must be a loopback HTTP origin.`);
   }
   if (env.AUTH_MAIL_MODE !== "capture") throw new Error("Owner Demo requires loopback OTP capture.");
+  if (resolve(env.BM_OWNER_DEMO_MANIFEST ?? "") !== demoManifest) {
+    throw new Error("Owner Demo manifest must remain at the canonical owner-demo state path.");
+  }
   if (env.WORKER_ENABLED !== "true") throw new Error("Owner Demo worker must be enabled.");
   const evidence = resolve(env.PRIVATE_OBJECT_STORAGE_ROOT ?? "");
   const canonicalRoot = existsSync(demoRoot) ? realpathSync(demoRoot) : demoRoot;
@@ -183,9 +203,15 @@ export async function assertGovernedDemoTestBoundary(env = process.env) {
     const url = databaseAddress(env[name], name);
     if (!isLoopback(url) || !url.pathname.endsWith("_test")) throw new Error(`${name} must target a loopback test database.`);
   }
-  if (env.WEB_PORT !== "3210" || env.WORKER_PORT !== "3211") throw new Error("Governed demo tests require ports 3210 and 3211.");
+  const governedPorts = governedDemoPorts(env);
+  if (env.WEB_PORT !== String(governedPorts.web) || env.WORKER_PORT !== String(governedPorts.worker)) {
+    throw new Error("Governed demo test ports do not match the bounded worker allocation.");
+  }
   if (resolve(env.PRIVATE_OBJECT_STORAGE_ROOT ?? "") !== demoEvidenceRoot) {
     throw new Error("Governed demo evidence must remain inside .local/owner-demo-test/state.");
+  }
+  if (resolve(env.BM_OWNER_DEMO_MANIFEST ?? "") !== demoManifest) {
+    throw new Error("Governed demo manifest must remain at the canonical owner-demo-test state path.");
   }
   const migration = await readFile(resolve(root, "packages/database/migrations/035_bm013_foundation_followup.sql"));
   return { checksum: assertDemoMigrationChecksum(migration) };

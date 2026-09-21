@@ -64,9 +64,9 @@ try {
     if (metadata.migrationChecksum !== demoMigrationChecksum) {
       throw new Error("Canonical Owner Demo fixture does not match the reviewed migration checksum.");
     }
-    if (metadata.version === 2 && metadata.canonicalIdentityVersion === demoCanonicalIdentityVersion) {
+    if (metadata.version === 3 && metadata.canonicalIdentityVersion === demoCanonicalIdentityVersion) {
       usedCanonicalFixture = true;
-    } else if (metadata.version === 1) {
+    } else if (metadata.version === 1 || metadata.version === 2) {
       await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()",
         [fixtureDatabaseName]);
       await admin.query(`DROP DATABASE ${fixtureDatabaseName}`);
@@ -128,7 +128,7 @@ try {
       await cleanup.query(`CREATE DATABASE ${fixtureDatabaseName} WITH TEMPLATE ${demoDatabaseName} OWNER bm_demo`);
       await rm(fixtureStateRoot, { recursive: true, force: true });
       await cp(demoStateRoot, fixtureStateRoot, { recursive: true, force: false, errorOnExist: true });
-      await writeFile(fixtureMetadataPath, `${JSON.stringify({ version: 2,
+      await writeFile(fixtureMetadataPath, `${JSON.stringify({ version: 3,
         canonicalIdentityVersion: demoCanonicalIdentityVersion, migrationChecksum: demoMigrationChecksum,
         createdAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
     }

@@ -3,13 +3,18 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { applyDemoEnvironment, assertDemoBoundary, assertGovernedDemoTestBoundary, demoCanonicalIdentities,
-  demoCanonicalIdentityVersion, demoCredentialSheet, demoEvidenceRoot, demoInfrastructureRoot, demoManifest,
-  governedDemoTestActive } from "./demo-boundary.mjs";
+  demoCanonicalIdentityDigest, demoCanonicalIdentityVersion, demoCredentialSheet, demoEffectIdentityDigest, demoEvidenceRoot,
+  demoInfrastructureRoot, demoManifest, demoManifestVersion, demoMigrationChecksum, governedDemoTestActive } from "./demo-boundary.mjs";
 
 if (governedDemoTestActive()) await assertGovernedDemoTestBoundary();
 else { applyDemoEnvironment(); await assertDemoBoundary(); }
 const require = createRequire(new URL("../packages/database/package.json", import.meta.url));
 const { Client } = require("pg");
+function stableFixtureUuid(key) {
+  const hex = createHash("sha256").update(`bm-owner-demo-stable:${key}`).digest("hex");
+  const variant = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 const demoAddress = new URL(process.env.MIGRATION_DATABASE_URL);
 const client = new Client({ connectionString: governedDemoTestActive() ? process.env.MIGRATION_DATABASE_URL :
   `postgresql://bm_local_admin:bm_local_admin@127.0.0.1:${demoAddress.port}${demoAddress.pathname}` });
@@ -76,6 +81,9 @@ try {
     invariant(!/\b\d{6}\b/u.test(sheet) && !sheet.includes("bm-local-synthetic-secret"), "account sheet must contain no OTP or secret");
   }
   const manifest = JSON.parse(await readFile(demoManifest, "utf8"));
+  invariant(manifest.manifestVersion === demoManifestVersion && manifest.migrationChecksum === demoMigrationChecksum &&
+    manifest.canonicalIdentityVersion === demoCanonicalIdentityVersion &&
+    manifest.canonicalIdentityDigest === demoCanonicalIdentityDigest, "demo manifest is stale or malformed");
   invariant(manifest.locations?.["00000000-0000-4000-8000-000000001101"]?.evidenceId ===
     "00000000-0000-4000-8000-000000005001", "demo manifest identity mismatch");
   invariant(demoEvidenceRoot.endsWith("private-evidence"), "Evidence root mismatch");
@@ -112,6 +120,33 @@ try {
     .sort((left, right) => `${left.kind}:${left.id}`.localeCompare(`${right.kind}:${right.id}`));
   const canonical = { version: demoCanonicalIdentityVersion, identities: canonicalIdentities,
     digest: createHash("sha256").update(JSON.stringify(canonicalIdentities)).digest("hex") };
+  invariant(canonical.digest === demoCanonicalIdentityDigest, "canonical identity digest does not match the reviewed fixture");
+  const representative = await client.query(`SELECT
+    (SELECT id::text FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id='00000000-0000-4000-8000-000000003001') AS owner_membership,
+    (SELECT id::text FROM bm.schedule_versions WHERE tenant_id=$1) AS schedule_id,
+    (SELECT id::text FROM bm.shift_assignments WHERE tenant_id=$1) AS shift_id,
+    (SELECT id::text FROM bm.permanent_vendors WHERE tenant_id=$1 AND name='Atlantic Paper Co.') AS vendor_id,
+    (SELECT id::text FROM bm.operation_records WHERE tenant_id=$1 AND id='a7abd168-5bb9-457a-93b4-83476a86b243') AS safe_drop_id`,
+  [harborTenantId]);
+  invariant(representative.rows[0]?.owner_membership === "f6fb7c04-b0bc-4af5-9925-dec834fc68c9" &&
+    representative.rows[0]?.schedule_id === "559f563b-0a3f-418d-b506-93c35bb9e49a" &&
+    representative.rows[0]?.shift_id === "2a546f84-1ccc-4dec-82e8-f3f578709de2" &&
+    representative.rows[0]?.vendor_id === "0a446d2b-6d1c-4209-a90c-37cee5064a57" &&
+    representative.rows[0]?.safe_drop_id === "a7abd168-5bb9-457a-93b4-83476a86b243",
+  "representative canonical identifiers changed");
+  const effectIdentities = await client.query(`SELECT kind,id FROM (
+    SELECT 'audit' AS kind,id::text FROM bm.audit_events WHERE tenant_id IN ($1,$2)
+    UNION ALL SELECT 'outbox',id::text FROM bm.outbox_events WHERE tenant_id IN ($1,$2)
+  ) effect ORDER BY kind,id`, [harborTenantId, juniperTenantId]);
+  const effectIdentityDigest = createHash("sha256").update(JSON.stringify(effectIdentities.rows)).digest("hex");
+  invariant(effectIdentityDigest === demoEffectIdentityDigest, "audit/outbox identifiers changed across reset");
+  const auditMappings = await client.query(`SELECT id::text FROM bm.audit_events ORDER BY tenant_id,action,record_type,
+    record_id,record_version,COALESCE(location_id::text,''),COALESCE(actor_id::text,'')`);
+  const outboxMappings = await client.query(`SELECT id::text FROM bm.outbox_events ORDER BY tenant_id,aggregate_type,
+    aggregate_id,aggregate_version,event_type,COALESCE(location_id::text,'')`);
+  invariant(auditMappings.rows.every((row, index) => row.id === stableFixtureUuid(`audit:${index + 1}`)) &&
+    outboxMappings.rows.every((row, index) => row.id === stableFixtureUuid(`outbox:${index + 1}`)),
+  "audit/outbox identifiers are not bound to their canonical events");
   if (existsSync(demoCanonicalIdentities)) {
     const expected = JSON.parse(await readFile(demoCanonicalIdentities, "utf8"));
     invariant(JSON.stringify(canonical) === JSON.stringify(expected), "canonical business identifiers changed across reset");
@@ -124,5 +159,5 @@ try {
     publishedShifts: count.shifts, activeCoverage: count.active_coverage,
     revokedCoverage: count.revoked_coverage, auditEvents: count.audits,
     outboxEvents: count.outbox, supportModes: support.rows.map((row) => row.mode), evidence: "clean/local-private",
-    canonicalIdentityDigest: canonical.digest }, null, 2));
+    canonicalIdentityDigest: canonical.digest, effectIdentityDigest }, null, 2));
 } finally { await client.end(); }

@@ -12,7 +12,7 @@ const protectedNames = new Set([
   "bm_demo_mode", "bm_env", "node_env", "app_env", "environment", "vercel_env", "ci", "github_actions",
   "vercel", "bm_postgres_port", "migration_database_url", "database_url", "worker_database_url", "web_port",
   "worker_port", "private_object_storage_root", "better_auth_url", "auth_rp_origin", "auth_mail_mode",
-  "bm_governed_demo_test"
+  "bm_governed_demo_test", "bm_owner_demo_manifest", "bm_owner_demo_worker_index"
 ]);
 
 function isolatedEnvironment(changes: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
@@ -75,6 +75,10 @@ describe("Owner Demo process entrypoints fail before mutation", () => {
     const previous = existsSync(runtime) ? readFileSync(runtime, "utf8") : undefined;
     const harmless = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { windowsHide: true });
     try {
+      await new Promise<void>((resolveSpawn, rejectSpawn) => {
+        harmless.once("spawn", resolveSpawn);
+        harmless.once("error", rejectSpawn);
+      });
       mkdirSync(resolve(runtime, ".."), { recursive: true });
       writeFileSync(runtime, JSON.stringify({ version: 1, repoRoot: root.toLowerCase(), launcherPid: 1,
         childPid: harmless.pid, childCreationDate: "reused-pid-sentinel", generation: "stale-generation" }));

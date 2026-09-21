@@ -244,3 +244,232 @@ export function projectSafeDropPage(input: {
     safe_drop_totals: projectSafeDropTotals(input.totals)
   };
 }
+
+export interface PayoutCreateCommand {
+  readonly occurredAt: string;
+  readonly shiftAssignmentId: string | null;
+  readonly notes?: string;
+  readonly evidenceIds?: readonly string[];
+  readonly method: "Cash" | "Check";
+  readonly purpose: "Vendor" | "Payroll" | "Owner Expense";
+  readonly amount: { readonly currency: string; readonly minorUnits: string };
+  readonly vendor?: { readonly kind: "permanent"; readonly vendorId: string } |
+    { readonly kind: "other"; readonly otherName: string };
+  readonly invoiceNumber?: string;
+  readonly checkNumber?: string;
+  readonly paySubjectId?: string;
+}
+
+export interface PermanentVendorCreateCommand {
+  readonly name: string;
+  readonly locationIds: readonly string[];
+}
+
+export interface PayoutSourceCommon {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly locationId: string;
+  readonly version: number;
+  readonly originalAuthorId: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly occurredAt: string;
+  readonly businessDate: string;
+  readonly shiftAssignmentId: string | null;
+  readonly editableUntil: string;
+  readonly sourceKind: "manual" | "validated_import";
+  readonly status: "active" | "cancelled";
+  readonly economicEventId: string | null;
+  readonly method: "Cash" | "Check";
+}
+
+export type PayoutSourceProjection =
+  | (PayoutSourceCommon & {
+      readonly projection: "authorized";
+      readonly purpose: "Vendor" | "Payroll" | "Owner Expense";
+      readonly amount: { readonly currency: string; readonly minorUnits: string };
+      readonly notes: string;
+      readonly evidenceIds: readonly string[];
+      readonly vendor?: { readonly vendorId: string } | { readonly otherName: string };
+      readonly invoiceNumber?: string;
+      readonly checkNumber?: string;
+      readonly paySubjectId?: string;
+    })
+  | (PayoutSourceCommon & {
+      readonly projection: "creator_amount";
+      readonly purpose: "Payroll";
+      readonly amount: { readonly currency: string; readonly minorUnits: string };
+    })
+  | {
+      readonly projection: "restricted";
+      readonly id: string;
+      readonly version: number;
+      readonly originalAuthorId: string;
+      readonly businessDate: string;
+      readonly status: "active" | "cancelled";
+      readonly purpose: "Payroll";
+    };
+
+export interface PermanentVendorSourceProjection {
+  readonly id: string;
+  readonly version: number;
+  readonly name: string;
+  readonly locationBindings: readonly { readonly locationId: string }[];
+}
+
+function normalizedText(value: unknown, maximum: number): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  return normalized.length >= 1 && normalized.length <= maximum ? normalized : null;
+}
+
+export function parsePayoutCreate(value: unknown): PayoutCreateCommand | null {
+  const body = strictObject(value, [
+    "occurred_at", "shift_assignment_id", "notes", "evidence_ids", "method", "purpose", "amount",
+    "invoice_number", "check_number", "pay_subject_id", "vendor_id", "other_name"
+  ]);
+  if (body === null || !isSafeDropInstant(body.occurred_at) ||
+      !Object.hasOwn(body, "shift_assignment_id") ||
+      (body.shift_assignment_id !== null && !uuid(body.shift_assignment_id)) ||
+      !["Cash", "Check"].includes(body.method as string) ||
+      !["Vendor", "Payroll", "Owner Expense"].includes(body.purpose as string) ||
+      (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;
+  const amount = parsePositiveMoney(body.amount);
+  if (amount === null || (amount.minorUnits.length === 19 && amount.minorUnits > "9223372036854775807")) return null;
+  let evidenceIds: readonly string[] | undefined;
+  if (body.evidence_ids !== undefined) {
+    if (!Array.isArray(body.evidence_ids) || body.evidence_ids.length > 20 ||
+        body.evidence_ids.some((id) => !uuid(id)) || new Set(body.evidence_ids).size !== body.evidence_ids.length) {
+      return null;
+    }
+    evidenceIds = body.evidence_ids as string[];
+  }
+  const invoiceText = body.invoice_number === undefined ? undefined : normalizedText(body.invoice_number, 120);
+  const checkText = body.check_number === undefined ? undefined : normalizedText(body.check_number, 80);
+  const otherText = body.other_name === undefined ? undefined : normalizedText(body.other_name, 200);
+  if ((body.invoice_number !== undefined && invoiceText === null) ||
+      (body.check_number !== undefined && checkText === null) ||
+      (body.other_name !== undefined && otherText === null) ||
+      (body.vendor_id !== undefined && !uuid(body.vendor_id)) ||
+      (body.pay_subject_id !== undefined && !uuid(body.pay_subject_id))) return null;
+  const invoiceNumber = invoiceText ?? undefined;
+  const checkNumber = checkText ?? undefined;
+  const otherName = otherText ?? undefined;
+  const method = body.method as PayoutCreateCommand["method"];
+  const purpose = body.purpose as PayoutCreateCommand["purpose"];
+  if (method === "Cash" && body.check_number !== undefined) return null;
+  if (purpose === "Vendor") {
+    if (invoiceNumber === undefined || (body.vendor_id === undefined) === (otherName === undefined) ||
+        body.pay_subject_id !== undefined) return null;
+  } else if (purpose === "Payroll") {
+    if (body.pay_subject_id === undefined || body.vendor_id !== undefined || otherName !== undefined ||
+        body.invoice_number !== undefined) return null;
+  } else if (body.vendor_id !== undefined || otherName !== undefined || body.invoice_number !== undefined ||
+      body.pay_subject_id !== undefined) return null;
+  const vendor = purpose !== "Vendor" ? undefined : body.vendor_id !== undefined
+    ? { kind: "permanent" as const, vendorId: body.vendor_id as string }
+    : { kind: "other" as const, otherName: otherName as string };
+  return {
+    occurredAt: body.occurred_at,
+    shiftAssignmentId: body.shift_assignment_id as string | null,
+    ...(body.notes === undefined ? {} : { notes: body.notes as string }),
+    ...(evidenceIds === undefined ? {} : { evidenceIds }),
+    method, purpose, amount,
+    ...(vendor === undefined ? {} : { vendor }),
+    ...(invoiceNumber === undefined ? {} : { invoiceNumber }),
+    ...(checkNumber === undefined ? {} : { checkNumber }),
+    ...(body.pay_subject_id === undefined ? {} : { paySubjectId: body.pay_subject_id as string })
+  };
+}
+
+export function parsePermanentVendorCreate(value: unknown): PermanentVendorCreateCommand | null {
+  const body = strictObject(value, ["name", "location_ids"]);
+  const name = normalizedText(body?.name, 200);
+  if (body === null || name === null || !Array.isArray(body.location_ids) || body.location_ids.length < 1 ||
+      body.location_ids.some((id) => !uuid(id)) || new Set(body.location_ids).size !== body.location_ids.length) {
+    return null;
+  }
+  return { name, locationIds: body.location_ids as string[] };
+}
+
+function validMoney(value: { readonly currency: string; readonly minorUnits: string }): boolean {
+  return /^[A-Z]{3}$/u.test(value.currency) && /^[1-9][0-9]{0,18}$/u.test(value.minorUnits) &&
+    (value.minorUnits.length < 19 || value.minorUnits <= "9223372036854775807");
+}
+
+function projectPayoutCommon(value: PayoutSourceCommon) {
+  if (!uuid(value.id) || !uuid(value.tenantId) || !uuid(value.locationId) || !uuid(value.originalAuthorId) ||
+      !Number.isSafeInteger(value.version) || value.version < 1 || !isSafeDropInstant(value.createdAt) ||
+      !isSafeDropInstant(value.updatedAt) || !isSafeDropInstant(value.occurredAt) ||
+      !isSafeDropBusinessDate(value.businessDate) ||
+      (value.shiftAssignmentId !== null && !uuid(value.shiftAssignmentId)) ||
+      !isSafeDropInstant(value.editableUntil) || !["manual", "validated_import"].includes(value.sourceKind) ||
+      !["active", "cancelled"].includes(value.status) ||
+      (value.economicEventId !== null && !uuid(value.economicEventId)) || !["Cash", "Check"].includes(value.method)) {
+    throw new TypeError("Payout projection is inconsistent.");
+  }
+  return {
+    id: value.id, tenant_id: value.tenantId, location_id: value.locationId, version: value.version,
+    original_author_id: value.originalAuthorId, created_at: value.createdAt, updated_at: value.updatedAt,
+    occurred_at: value.occurredAt, business_date: value.businessDate,
+    shift_assignment_id: value.shiftAssignmentId, editable_until: value.editableUntil,
+    source_kind: value.sourceKind, status: value.status, economic_event_id: value.economicEventId,
+    method: value.method
+  };
+}
+
+export function projectPayout(value: PayoutSourceProjection): Record<string, unknown> {
+  if (value.projection === "restricted") {
+    if (!uuid(value.id) || !uuid(value.originalAuthorId) || !Number.isSafeInteger(value.version) || value.version < 1 ||
+        !isSafeDropBusinessDate(value.businessDate) || !["active", "cancelled"].includes(value.status) ||
+        value.purpose !== "Payroll") throw new TypeError("Payout projection is inconsistent.");
+    return { id: value.id, version: value.version, original_author_id: value.originalAuthorId,
+      business_date: value.businessDate, status: value.status, purpose: "Payroll", projection: "restricted" };
+  }
+  const common = projectPayoutCommon(value);
+  if (value.projection === "creator_amount") {
+    if (value.purpose !== "Payroll" || !validMoney(value.amount)) throw new TypeError("Payout projection is inconsistent.");
+    return { ...common, amount: projectMoney(value.amount), purpose: "Payroll", projection: "creator_amount" };
+  }
+  if (!validMoney(value.amount) || typeof value.notes !== "string" || value.notes.length > 4000 ||
+      !Array.isArray(value.evidenceIds) || value.evidenceIds.length > 20 ||
+      value.evidenceIds.some((id) => !uuid(id))) throw new TypeError("Payout projection is inconsistent.");
+  const vendorId = value.vendor !== undefined && "vendorId" in value.vendor ? value.vendor.vendorId : undefined;
+  const otherName = value.vendor !== undefined && "otherName" in value.vendor ? value.vendor.otherName : undefined;
+  const vendorOkay = value.purpose === "Vendor" && (vendorId === undefined) !== (otherName === undefined) &&
+    value.invoiceNumber !== undefined && value.paySubjectId === undefined;
+  const payrollOkay = value.purpose === "Payroll" && value.paySubjectId !== undefined && value.vendor === undefined &&
+    value.invoiceNumber === undefined;
+  const ownerOkay = value.purpose === "Owner Expense" && value.vendor === undefined && value.invoiceNumber === undefined &&
+    value.paySubjectId === undefined;
+  if ((!vendorOkay && !payrollOkay && !ownerOkay) || (value.method === "Cash" && value.checkNumber !== undefined) ||
+      (vendorId !== undefined && !uuid(vendorId)) || (otherName !== undefined && normalizedText(otherName, 200) === null) ||
+      (value.invoiceNumber !== undefined && normalizedText(value.invoiceNumber, 120) === null) ||
+      (value.checkNumber !== undefined && normalizedText(value.checkNumber, 80) === null) ||
+      (value.paySubjectId !== undefined && !uuid(value.paySubjectId))) throw new TypeError("Payout projection is inconsistent.");
+  return { ...common, notes: value.notes, evidence_ids: [...value.evidenceIds], purpose: value.purpose,
+    amount: projectMoney(value.amount), ...(vendorId === undefined ? {} : { vendor_id: vendorId }),
+    ...(otherName === undefined ? {} : { other_name: otherName }),
+    ...(value.invoiceNumber === undefined ? {} : { invoice_number: value.invoiceNumber }),
+    ...(value.checkNumber === undefined ? {} : { check_number: value.checkNumber }),
+    ...(value.paySubjectId === undefined ? {} : { pay_subject_id: value.paySubjectId }), projection: "authorized" };
+}
+
+export function projectPayoutPage(items: readonly PayoutSourceProjection[], nextCursor: string | null) {
+  return { items: items.map(projectPayout), next_cursor: nextCursor };
+}
+
+export function projectPermanentVendor(value: PermanentVendorSourceProjection) {
+  if (!uuid(value.id) || !Number.isSafeInteger(value.version) || value.version < 1 ||
+      normalizedText(value.name, 200) === null || !Array.isArray(value.locationBindings) ||
+      value.locationBindings.length < 1 || value.locationBindings.some((binding) => !uuid(binding.locationId)) ||
+      new Set(value.locationBindings.map((binding) => binding.locationId)).size !== value.locationBindings.length) {
+    throw new TypeError("Permanent vendor projection is inconsistent.");
+  }
+  return { id: value.id, version: value.version, name: value.name,
+    location_bindings: value.locationBindings.map((binding) => ({ location_id: binding.locationId })) };
+}
+
+export function projectPermanentVendorPage(items: readonly PermanentVendorSourceProjection[], nextCursor: string | null) {
+  return { items: items.map(projectPermanentVendor), next_cursor: nextCursor };
+}

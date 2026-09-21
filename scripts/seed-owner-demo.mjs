@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { applyDemoEnvironment, assertDemoBoundary, assertGovernedDemoTestBoundary,
   demoCanonicalIdentityDigest, demoCanonicalIdentityVersion, demoEvidenceRoot, demoManifest,
   demoManifestVersion, demoMigrationChecksum, governedDemoTestActive } from "./demo-boundary.mjs";
+import { collisionSafeMappings, stableDemoUuid } from "./demo-lifecycle.mjs";
 
 if (governedDemoTestActive()) await assertGovernedDemoTestBoundary();
 else { applyDemoEnvironment(); await assertDemoBoundary(); }
@@ -99,12 +100,6 @@ const canonicalIds = {
   }
 };
 
-function stableUuid(key) {
-  const hex = createHash("sha256").update(`bm-owner-demo-stable:${key}`).digest("hex");
-  const variant = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
 const quoted = (value) => `"${String(value).replaceAll('"', '""')}"`;
 
 async function canonicalizeFixtureIdentities() {
@@ -138,7 +133,7 @@ async function canonicalizeFixtureIdentities() {
     const schedule = await client.query("SELECT id::text,configuration_snapshot_id::text FROM bm.schedule_versions WHERE label LIKE 'Owner Demo week of %'");
     if (schedule.rowCount !== 1) throw new Error("Expected one canonical Owner Demo schedule.");
     add(schedule.rows[0].id, canonicalIds.schedule, "schedule");
-    add(schedule.rows[0].configuration_snapshot_id, stableUuid("schedule-configuration"), "schedule configuration");
+    add(schedule.rows[0].configuration_snapshot_id, stableDemoUuid("schedule-configuration"), "schedule configuration");
     const shift = await client.query("SELECT id::text FROM bm.shift_assignments");
     if (shift.rowCount !== 1) throw new Error("Expected one canonical Owner Demo shift.");
     add(shift.rows[0].id, canonicalIds.shift, "shift");
@@ -162,15 +157,16 @@ async function canonicalizeFixtureIdentities() {
       const row = operations.rows.find((item) => item.idempotency_key === key);
       add(row?.record_id, recordTarget, `operation ${key}`);
       add(row?.revision_id, revisionTarget, `operation revision ${key}`);
-      add(row?.economic_event_id, stableUuid(`economic-event:${recordTarget}`), `economic event ${key}`);
-      add(row?.command_id, stableUuid(`operation-command:${recordTarget}:1`), `operation command ${key}`);
+      add(row?.economic_event_id, stableDemoUuid(`economic-event:${recordTarget}`), `economic event ${key}`);
+      add(row?.command_id, stableDemoUuid(`operation-command:${recordTarget}:1`), `operation command ${key}`);
     }
 
     const columns = await client.query(`SELECT table_schema,table_name,column_name,data_type,udt_name
       FROM information_schema.columns WHERE table_schema IN ('bm','bm_auth')
         AND (udt_name='uuid' OR udt_name='_uuid' OR data_type IN ('json','jsonb')) ORDER BY 1,2,ordinal_position`);
     const applyMappings = async (items) => {
-      for (const mapping of items) {
+      const phases = collisionSafeMappings(items);
+      for (const mappings of [phases.first, phases.second]) for (const mapping of mappings) {
         for (const column of columns.rows) {
           const table = `${quoted(column.table_schema)}.${quoted(column.table_name)}`;
           const name = quoted(column.column_name);
@@ -185,14 +181,14 @@ async function canonicalizeFixtureIdentities() {
     const secondaryMappings = [];
     const audits = await client.query(`SELECT id::text,row_number() OVER (ORDER BY tenant_id,action,record_type,record_id,record_version,
       COALESCE(location_id::text,''),COALESCE(actor_id::text,''))::text AS ordinal FROM bm.audit_events`);
-    for (const row of audits.rows) secondaryMappings.push({ from: row.id, to: stableUuid(`audit:${row.ordinal}`), label: "audit" });
+    for (const row of audits.rows) secondaryMappings.push({ from: row.id, to: stableDemoUuid(`audit:${row.ordinal}`), label: `audit ${row.ordinal}` });
     const outboxRows = (await client.query(`SELECT id::text FROM bm.outbox_events ORDER BY tenant_id,aggregate_type,
       aggregate_id,aggregate_version,event_type,COALESCE(location_id::text,'')`)).rows;
     if (audits.rowCount !== 44 || outboxRows.length !== 31) throw new Error("Canonical audit/outbox identity surface is incomplete.");
     for (let index = 0; index < outboxRows.length; index += 1) {
-      secondaryMappings.push({ from: outboxRows[index].id, to: stableUuid(`outbox:${index + 1}`), label: "outbox" });
+      secondaryMappings.push({ from: outboxRows[index].id, to: stableDemoUuid(`outbox:${index + 1}`), label: `outbox ${index + 1}` });
     }
-    await applyMappings(secondaryMappings.filter((item) => item.from !== item.to));
+    await applyMappings(secondaryMappings);
 
     await client.query("SET CONSTRAINTS ALL IMMEDIATE");
     for (const row of tables.rows) await client.query(`ALTER TABLE ${quoted(row.schema_name)}.${quoted(row.table_name)} ENABLE TRIGGER USER`);

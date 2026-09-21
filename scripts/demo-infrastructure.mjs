@@ -8,6 +8,7 @@ import net from "node:net";
 import {
   demoInfrastructureMarker, demoInfrastructureRoot, defaultDemoPorts
 } from "./demo-boundary.mjs";
+import { checkedCommand, commandFailure, parsePostmasterIdentity, probeWindowsProcess } from "./demo-lifecycle.mjs";
 import { root } from "./environment.mjs";
 
 const require = createRequire(new URL("../packages/database/package.json", import.meta.url));
@@ -17,12 +18,8 @@ const logPath = resolve(demoInfrastructureRoot, "postgres.log");
 
 function canonical(path) { return resolve(path).toLowerCase(); }
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { cwd: root, windowsHide: true, encoding: "utf8", ...options });
-  if (result.error || result.status !== 0) {
-    throw new Error(`Owner Demo infrastructure command failed (${result.status ?? "spawn error"}): ${result.stderr ?? ""}`.trim());
-  }
-  return result;
+function run(purpose, command, args, options = {}) {
+  return checkedCommand(purpose, command, args, { cwd: root, ...options });
 }
 
 function postgresBin() {
@@ -34,7 +31,7 @@ function postgresBin() {
   const bin = candidates.find((candidate) => existsSync(resolve(candidate, "pg_ctl.exe")));
   if (!bin) throw new Error("Owner Demo requires the documented PostgreSQL 18.6 native binaries.");
   const pgCtl = resolve(bin, "pg_ctl.exe");
-  const version = run(pgCtl, ["--version"], { stdio: "pipe" }).stdout.trim();
+  const version = run("PostgreSQL version check", pgCtl, ["--version"], { stdio: "pipe" }).stdout.trim();
   if (version !== "pg_ctl (PostgreSQL) 18.6") throw new Error("Owner Demo requires PostgreSQL 18.6 exactly.");
   return { bin: resolve(bin), pgCtl };
 }
@@ -60,20 +57,16 @@ async function portInUse(port) {
 }
 
 function postmasterIdentity() {
-  const lines = readFileSync(resolve(dataRoot, "postmaster.pid"), "utf8").split(/\r?\n/u);
-  const pid = Number(lines[0]);
-  const startedAtEpoch = Number(lines[2]);
-  const processResult = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-    "$p=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $env:BM_OWNER_DEMO_PID); if($null -eq $p){exit 7}; [pscustomobject]@{ExecutablePath=$p.ExecutablePath;CommandLine=$p.CommandLine}|ConvertTo-Json -Compress"],
-  { env: { ...process.env, BM_OWNER_DEMO_PID: String(pid) }, stdio: "pipe" });
-  const processIdentity = JSON.parse(processResult.stdout.trim());
-  return { pid, startedAtEpoch, process: processIdentity };
+  const path = resolve(dataRoot, "postmaster.pid");
+  if (!existsSync(path)) return undefined;
+  const identity = parsePostmasterIdentity(readFileSync(path, "utf8"));
+  return { ...identity, process: probeWindowsProcess(identity.pid, "PostgreSQL process identity verification") };
 }
 
 function validateStaticMarker(marker) {
   if (!marker || marker.version !== 1 || marker.repoRoot !== canonical(root) ||
       marker.dataRoot !== canonical(dataRoot) || marker.port !== defaultDemoPorts.database ||
-      typeof marker.ownershipToken !== "string" || marker.ownershipToken.length < 30) {
+      typeof marker.postgresBin !== "string" || typeof marker.ownershipToken !== "string" || marker.ownershipToken.length < 30) {
     throw new Error("Owner Demo infrastructure ownership metadata is missing or does not match this worktree.");
   }
 }
@@ -82,6 +75,11 @@ export async function verifyDemoInfrastructure() {
   const marker = await readMarker();
   validateStaticMarker(marker);
   const identity = postmasterIdentity();
+  if (!identity?.process) throw new Error("Owner Demo PostgreSQL is not running for the recorded ownership identity.");
+  return verifyRunningIdentity(marker, identity);
+}
+
+async function verifyRunningIdentity(marker, identity) {
   const command = String(identity.process.CommandLine ?? "").toLowerCase();
   const normalizedCommand = command.replaceAll("/", "\\");
   const processChecks = {
@@ -111,8 +109,40 @@ export async function verifyDemoInfrastructure() {
   return marker;
 }
 
+function nativeStatus(pgCtl) {
+  const result = spawnSync(pgCtl, ["-D", dataRoot, "status"], {
+    cwd: root, windowsHide: true, encoding: "utf8", stdio: "pipe"
+  });
+  if (!result.error && result.status === 0) return true;
+  if (!result.error && result.status === 3) return false;
+  throw commandFailure("PostgreSQL status check", result);
+}
+
+function postgresProcessChecks(marker, identity, bin = marker.postgresBin) {
+  if (!identity?.process) return { executable: false, dataRoot: false, port: false, token: false };
+  const command = String(identity.process.CommandLine ?? "").toLowerCase();
+  const normalizedCommand = command.replaceAll("/", "\\");
+  return {
+    executable: canonical(identity.process.ExecutablePath ?? "") === canonical(resolve(bin, "postgres.exe")),
+    dataRoot: normalizedCommand.includes(canonical(dataRoot)),
+    port: command.includes(String(marker.port)),
+    token: command.includes(marker.ownershipToken.toLowerCase())
+  };
+}
+
+async function recordRunningMarker(marker, identity, bin) {
+  const checks = postgresProcessChecks(marker, identity, bin);
+  if (Object.values(checks).includes(false)) {
+    throw new Error(`Owner Demo cannot prove the interrupted PostgreSQL process belongs to this worktree (${JSON.stringify(checks)}).`);
+  }
+  const running = { ...marker, postgresBin: resolve(bin), state: "running", pid: identity.pid,
+    postmasterStartedAtEpoch: identity.startedAtEpoch, lastStartedAt: new Date().toISOString() };
+  await saveMarker(running);
+  return running;
+}
+
 function startNative(pgCtl, port, ownershipToken) {
-  run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", String.raw`
+  run("PostgreSQL startup", "powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", String.raw`
     $ErrorActionPreference = 'Stop'
     $bmArguments = @('-D', ('"{0}"' -f $env:BM_OWNER_DEMO_DATA), '-l', ('"{0}"' -f $env:BM_OWNER_DEMO_LOG),
       '-w', '-t', '30', '-o', ('"-p {0} -h 127.0.0.1 -c cluster_name={1}"' -f $env:BM_OWNER_DEMO_PORT,$env:BM_OWNER_DEMO_TOKEN), 'start')
@@ -120,7 +150,7 @@ function startNative(pgCtl, port, ownershipToken) {
     if (-not $bmProcess.WaitForExit(40000)) { throw 'Timed out starting Owner Demo PostgreSQL' }
     exit $bmProcess.ExitCode
   `], { env: { ...process.env, BM_OWNER_DEMO_PG_CTL: pgCtl, BM_OWNER_DEMO_DATA: dataRoot,
-    BM_OWNER_DEMO_LOG: logPath, BM_OWNER_DEMO_PORT: String(port), BM_OWNER_DEMO_TOKEN: ownershipToken }, stdio: "inherit" });
+    BM_OWNER_DEMO_LOG: logPath, BM_OWNER_DEMO_PORT: String(port), BM_OWNER_DEMO_TOKEN: ownershipToken }, stdio: "pipe" });
 }
 
 export async function ensureDemoInfrastructure() {
@@ -128,30 +158,28 @@ export async function ensureDemoInfrastructure() {
   const { bin, pgCtl } = postgresBin();
   let marker = await readMarker();
   if (marker) validateStaticMarker(marker);
-  const running = existsSync(resolve(dataRoot, "PG_VERSION")) &&
-    spawnSync(pgCtl, ["-D", dataRoot, "status"], { stdio: "ignore", windowsHide: true }).status === 0;
-  if (running && marker?.state === "starting" && marker.pid === null) {
-    const identity = postmasterIdentity();
-    const command = String(identity.process.CommandLine ?? "").toLowerCase();
-    const normalizedCommand = command.replaceAll("/", "\\");
-    if (canonical(identity.process.ExecutablePath ?? "") !== canonical(resolve(bin, "postgres.exe")) ||
-        !normalizedCommand.includes(canonical(dataRoot)) || !command.includes(String(marker.port)) ||
-        !command.includes(marker.ownershipToken.toLowerCase())) {
-      throw new Error("Interrupted Owner Demo startup left a process whose exact ownership cannot be proven.");
+  let running = existsSync(resolve(dataRoot, "PG_VERSION")) && nativeStatus(pgCtl);
+  let identity = running ? postmasterIdentity() : undefined;
+  if (running && marker && (!identity?.process || Object.values(postgresProcessChecks(marker, identity, bin)).includes(false))) {
+    if (await portInUse(port)) {
+      throw new Error(`Port ${port} is occupied while PostgreSQL process ownership cannot be proven.`);
     }
-    marker = { ...marker, postgresBin: resolve(bin), state: "running", pid: identity.pid,
-      postmasterStartedAtEpoch: identity.startedAtEpoch, lastStartedAt: new Date().toISOString() };
-    await saveMarker(marker);
+    await rm(resolve(dataRoot, "postmaster.pid"), { force: true });
+    running = false;
+    identity = undefined;
+  }
+  if (running && marker?.pid === null && (marker.state === "starting" || marker.state === "stopped")) {
+    if (!identity?.process) throw new Error("Interrupted Owner Demo PostgreSQL startup lost its recorded process.");
+    marker = await recordRunningMarker(marker, identity, bin);
   }
   if (running) return verifyDemoInfrastructure();
   if (await portInUse(port)) throw new Error(`Port ${port} is occupied by a process not proven to be this worktree's Owner Demo PostgreSQL.`);
   const stalePidPath = resolve(dataRoot, "postmaster.pid");
   if (marker && existsSync(stalePidPath)) {
-    const stalePid = Number(readFileSync(stalePidPath, "utf8").split(/\r?\n/u)[0]);
-    const probe = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-      "if(Get-CimInstance Win32_Process -Filter ('ProcessId=' + $env:BM_OWNER_DEMO_PID)){exit 9}"],
-    { env: { ...process.env, BM_OWNER_DEMO_PID: String(stalePid) }, stdio: "ignore", windowsHide: true });
-    if (probe.status === 9) throw new Error("Owner Demo found a live stale PID it cannot prove safe to replace.");
+    const stale = postmasterIdentity();
+    if (stale?.process && Object.values(postgresProcessChecks(marker, stale, bin)).every(Boolean)) {
+      throw new Error("Owner Demo found a live owned PostgreSQL process whose status could not be verified.");
+    }
     await rm(stalePidPath, { force: true });
   }
   if (!marker && existsSync(resolve(dataRoot, "PG_VERSION"))) {
@@ -159,26 +187,58 @@ export async function ensureDemoInfrastructure() {
   }
   await mkdir(demoInfrastructureRoot, { recursive: true });
   if (!existsSync(resolve(dataRoot, "PG_VERSION"))) {
-    run(resolve(bin, "initdb.exe"), ["-D", dataRoot, "-U", "bm_local_admin", "-A", "trust", "--encoding=UTF8", "--locale=C"], { stdio: "inherit" });
+    run("PostgreSQL data initialization", resolve(bin, "initdb.exe"),
+      ["-D", dataRoot, "-U", "bm_local_admin", "-A", "trust", "--encoding=UTF8", "--locale=C"], { stdio: "inherit" });
   }
   marker ??= { version: 1, repoRoot: canonical(root), dataRoot: canonical(dataRoot), port,
     postgresBin: resolve(bin), ownershipToken: randomUUID(), createdAt: new Date().toISOString() };
   await saveMarker({ ...marker, state: "starting", pid: null, postmasterStartedAtEpoch: null });
   startNative(pgCtl, port, marker.ownershipToken);
-  const identity = postmasterIdentity();
-  marker = { ...marker, postgresBin: resolve(bin), state: "running", pid: identity.pid,
-    postmasterStartedAtEpoch: identity.startedAtEpoch, lastStartedAt: new Date().toISOString() };
-  await saveMarker(marker);
+  const startedIdentity = postmasterIdentity();
+  if (!startedIdentity?.process) throw new Error("Owner Demo PostgreSQL exited before its process identity could be recorded.");
+  marker = await recordRunningMarker(marker, startedIdentity, bin);
   await verifyDemoInfrastructure();
-  run(resolve(bin, "psql.exe"), ["-X", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", String(port),
+  run("local role initialization", resolve(bin, "psql.exe"), ["-X", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", String(port),
     "-U", "bm_local_admin", "-d", "postgres", "-f", resolve(root, "infra/postgres/init/001_local_roles.sql")], { stdio: "inherit" });
   return marker;
 }
 
 export async function stopDemoInfrastructure() {
-  const marker = await verifyDemoInfrastructure();
-  const { pgCtl } = postgresBin();
-  run(pgCtl, ["-D", dataRoot, "-w", "-t", "30", "-m", "fast", "stop"], { stdio: "inherit" });
+  let marker = await readMarker();
+  validateStaticMarker(marker);
+  const { bin, pgCtl } = postgresBin();
+  const stalePidPath = resolve(dataRoot, "postmaster.pid");
+  let running = existsSync(resolve(dataRoot, "PG_VERSION")) && nativeStatus(pgCtl);
+  let identity = running ? postmasterIdentity() : undefined;
+  if (running && (!identity?.process || Object.values(postgresProcessChecks(marker, identity, bin)).includes(false))) {
+    if (await portInUse(marker.port)) {
+      throw new Error(`Port ${marker.port} is occupied while PostgreSQL process ownership cannot be proven; refusing to alter that process.`);
+    }
+    await rm(stalePidPath, { force: true });
+    running = false;
+    identity = undefined;
+  }
+  if (!running) {
+    if (await portInUse(marker.port)) {
+      throw new Error(`Port ${marker.port} is occupied while the recorded Owner Demo PostgreSQL is stopped; refusing to alter that process.`);
+    }
+    const stale = postmasterIdentity();
+    if (stale?.process && Object.values(postgresProcessChecks(marker, stale, bin)).every(Boolean)) {
+      throw new Error("Owner Demo found a live owned PostgreSQL process whose stopped state could not be verified.");
+    }
+    await rm(stalePidPath, { force: true });
+    await saveMarker({ ...marker, state: "stopped", pid: null, postmasterStartedAtEpoch: null,
+      lastStoppedAt: new Date().toISOString() });
+    return { alreadyStopped: true };
+  }
+  if (marker.pid === null && (marker.state === "starting" || marker.state === "stopped")) {
+    if (!identity?.process) throw new Error("Owner Demo PostgreSQL exited before shutdown ownership could be verified.");
+    marker = await recordRunningMarker(marker, identity, bin);
+  }
+  await verifyDemoInfrastructure();
+  run("PostgreSQL shutdown", pgCtl, ["-D", dataRoot, "-w", "-t", "30", "-m", "fast", "stop"], { stdio: "pipe" });
+  await rm(stalePidPath, { force: true });
   await saveMarker({ ...marker, state: "stopped", pid: null, postmasterStartedAtEpoch: null,
     lastStoppedAt: new Date().toISOString() });
+  return { alreadyStopped: false };
 }

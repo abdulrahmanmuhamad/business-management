@@ -277,6 +277,8 @@ test("READ ONLY and FULL support controls differ structurally", async ({ browser
 });
 
 test("real OTPs are single-use and expire server-side", async ({ browser }, testInfo) => {
+  expect(new URL(stackFor(testInfo).baseURL).hostname).toBe("localhost");
+  expect(Number(new URL(stackFor(testInfo).baseURL).port)).toBeGreaterThanOrEqual(3220);
   const context = await browser.newContext();
   const page = await context.newPage();
   const email = "welcome@harbor-demo.invalid";
@@ -344,7 +346,7 @@ test("a demo identity registers and signs in with a real virtual passkey", async
 });
 
 test("responsive layouts and keyboard entry remain operable", async ({ browser }, testInfo) => {
-  const { context, page } = await accountPage(browser, "manager@harbor-demo.invalid");
+  const { context, page } = await accountPage(browser, "owner@harbor-demo.invalid");
   const visualRoot = resolve(stackFor(testInfo).workerRoot, "state", "visual-qa");
   await mkdir(visualRoot, { recursive: true });
   for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 720 }]) {
@@ -353,8 +355,36 @@ test("responsive layouts and keyboard entry remain operable", async ({ browser }
     await expect(page.getByRole("heading", { name: "Daily money movement" })).toBeVisible();
     await expect(page.getByText("$2,350.00")).toBeVisible();
     await expect(page.locator("#safe-drops .skeleton")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Evidence" })).toBeVisible();
+    await page.getByRole("button", { name: "Next 5 payouts" }).click();
+    await expect(page.getByText("HARBOR-005")).toBeVisible();
+    await page.getByRole("button", { name: "Next 5 payouts" }).click();
+    await expect(page.getByText("Payroll", { exact: true }).first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
     await page.screenshot({ path: resolve(visualRoot, `operations-${size.width}.png`), fullPage: true });
+
+    await page.goto(`/schedule?location=${maple}`);
+    await expect(page.getByRole("heading", { name: "Published schedule" })).toBeVisible();
+    await expect(page.getByText("Current Operations coverage")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+    await page.screenshot({ path: resolve(visualRoot, `schedule-${size.width}.png`), fullPage: true });
+
+    await page.goto(`/administration?location=${maple}`);
+    await expect(page.getByRole("heading", { name: "Memberships" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Support access" })).toBeVisible();
+    await expect(page.getByText("Protected primary owner", { exact: false })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+    await page.screenshot({ path: resolve(visualRoot, `administration-${size.width}.png`), fullPage: true });
+
+    if (size.width <= 390) {
+      await page.goto(`/?location=${maple}`);
+      await page.getByRole("button", { name: "Open navigation menu" }).click();
+      const mobileNavigation = page.getByRole("navigation", { name: "Mobile primary navigation" });
+      await expect(mobileNavigation.getByRole("link", { name: "Operations" })).toBeVisible();
+      await expect(mobileNavigation.getByRole("link", { name: "Schedule" })).toBeVisible();
+      await expect(mobileNavigation.getByRole("link", { name: "Administration" })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+    }
   }
   for (const size of [{ width: 390, height: 844 }, { width: 320, height: 720 }]) {
     await page.setViewportSize(size);

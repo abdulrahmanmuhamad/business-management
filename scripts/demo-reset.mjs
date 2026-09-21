@@ -1,12 +1,13 @@
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { applyDemoEnvironment, assertDemoBoundary, demoCredentialSheet, demoDatabaseName,
-  demoCanonicalIdentities, demoCanonicalIdentityVersion, demoEvidenceRoot, demoInfrastructureRoot,
+  demoCanonicalFixtureVersion, demoCanonicalIdentities, demoCanonicalIdentityVersion, demoEvidenceRoot, demoInfrastructureRoot,
   demoMigrationChecksum, demoStateRoot, defaultDemoPorts } from "./demo-boundary.mjs";
 import { ensureDemoInfrastructure, verifyDemoInfrastructure } from "./demo-infrastructure.mjs";
+import { canonicalFixtureDisposition, commitDemoState, restoreDemoState, stageDemoState } from "./demo-lifecycle.mjs";
 import { pnpmCommand } from "./pnpm-command.mjs";
 import { root } from "./environment.mjs";
 
@@ -54,28 +55,24 @@ try {
     throw new Error("Existing demo database has an unexpected owner; reset refused.");
   }
   const fixture = await admin.query("SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname=$1", [fixtureDatabaseName]);
-  const fixtureArtifactsExist = existsSync(fixtureStateRoot) && existsSync(fixtureMetadataPath);
-  if ((fixture.rowCount === 1) !== fixtureArtifactsExist) {
-    throw new Error("Canonical Owner Demo fixture database/files are incomplete; reset refused without changing the current demo.");
-  }
+  const fixtureStateExists = existsSync(fixtureStateRoot);
+  const fixtureMetadataExists = existsSync(fixtureMetadataPath);
   if (fixture.rowCount === 1) {
     if (fixture.rows[0]?.owner !== "bm_demo") throw new Error("Canonical Owner Demo fixture has an unexpected owner.");
-    const metadata = JSON.parse(await readFile(fixtureMetadataPath, "utf8"));
-    if (metadata.migrationChecksum !== demoMigrationChecksum) {
-      throw new Error("Canonical Owner Demo fixture does not match the reviewed migration checksum.");
-    }
-    if (metadata.version === 3 && metadata.canonicalIdentityVersion === demoCanonicalIdentityVersion) {
-      usedCanonicalFixture = true;
-    } else if (metadata.version === 1 || metadata.version === 2) {
+  }
+  const metadata = fixtureMetadataExists ? JSON.parse(await readFile(fixtureMetadataPath, "utf8")) : undefined;
+  const disposition = canonicalFixtureDisposition({ databaseExists: fixture.rowCount === 1,
+    stateExists: fixtureStateExists, metadataExists: fixtureMetadataExists, metadata,
+    fixtureVersion: demoCanonicalFixtureVersion, identityVersion: demoCanonicalIdentityVersion,
+    migrationChecksum: demoMigrationChecksum });
+  if (disposition === "reuse") usedCanonicalFixture = true;
+  else if (disposition === "rebuild") {
       await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()",
         [fixtureDatabaseName]);
       await admin.query(`DROP DATABASE ${fixtureDatabaseName}`);
       await rm(fixtureStateRoot, { recursive: true, force: true });
       await rm(fixtureMetadataPath, { force: true });
       await rm(demoCanonicalIdentities, { force: true });
-    } else {
-      throw new Error("Canonical Owner Demo fixture metadata version is unsupported.");
-    }
   }
   await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ($1,$2) AND pid<>pg_backend_pid()",
     [demoDatabaseName, `${demoDatabaseName}_previous`]);
@@ -88,9 +85,7 @@ try {
   await admin.end();
 }
 
-const stateBackup = `${demoStateRoot}.previous`;
-if (existsSync(stateBackup)) await rm(stateBackup, { recursive: true, force: true });
-if (existsSync(demoStateRoot)) await rename(demoStateRoot, stateBackup);
+const stagedState = await stageDemoState(demoStateRoot);
 const sheet = `# Owner Demo accounts
 
 All identities are fictional. There are no passwords. On the sign-in page, request a fresh one-time code, then open the loopback-only Demo OTP inbox printed by this command. Codes expire after five minutes and cannot be reused.
@@ -128,14 +123,14 @@ try {
       await cleanup.query(`CREATE DATABASE ${fixtureDatabaseName} WITH TEMPLATE ${demoDatabaseName} OWNER bm_demo`);
       await rm(fixtureStateRoot, { recursive: true, force: true });
       await cp(demoStateRoot, fixtureStateRoot, { recursive: true, force: false, errorOnExist: true });
-      await writeFile(fixtureMetadataPath, `${JSON.stringify({ version: 3,
+      await writeFile(fixtureMetadataPath, `${JSON.stringify({ version: demoCanonicalFixtureVersion,
         canonicalIdentityVersion: demoCanonicalIdentityVersion, migrationChecksum: demoMigrationChecksum,
         createdAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
     }
     await cleanup.query(`DROP DATABASE IF EXISTS ${demoDatabaseName}_previous`);
   }
   finally { await cleanup.end(); }
-  await rm(stateBackup, { recursive: true, force: true });
+  await commitDemoState(stagedState);
 } catch (error) {
   const rollback = new pg.Client({ connectionString: `postgresql://bm_local_admin:bm_local_admin@127.0.0.1:${databasePort}/postgres` });
   await rollback.connect();
@@ -146,13 +141,12 @@ try {
     const previous = await rollback.query("SELECT 1 FROM pg_database WHERE datname=$1", [`${demoDatabaseName}_previous`]);
     if (previous.rowCount === 1) await rollback.query(`ALTER DATABASE ${demoDatabaseName}_previous RENAME TO ${demoDatabaseName}`);
   } finally { await rollback.end(); }
-  await rm(demoStateRoot, { recursive: true, force: true });
   if (!usedCanonicalFixture) {
     await rm(fixtureStateRoot, { recursive: true, force: true });
     await rm(fixtureMetadataPath, { force: true });
     await rm(demoCanonicalIdentities, { force: true });
   }
-  if (existsSync(stateBackup)) await rename(stateBackup, demoStateRoot);
+  await restoreDemoState(stagedState);
   Object.assign(process.env, callerEnvironment);
   throw error;
 }

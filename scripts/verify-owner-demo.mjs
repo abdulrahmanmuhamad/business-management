@@ -5,16 +5,12 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { applyDemoEnvironment, assertDemoBoundary, assertGovernedDemoTestBoundary, demoCanonicalIdentities,
   demoCanonicalIdentityDigest, demoCanonicalIdentityVersion, demoCredentialSheet, demoEffectIdentityDigest, demoEvidenceRoot,
   demoInfrastructureRoot, demoManifest, demoManifestVersion, demoMigrationChecksum, governedDemoTestActive } from "./demo-boundary.mjs";
+import { stableDemoUuid } from "./demo-lifecycle.mjs";
 
 if (governedDemoTestActive()) await assertGovernedDemoTestBoundary();
 else { applyDemoEnvironment(); await assertDemoBoundary(); }
 const require = createRequire(new URL("../packages/database/package.json", import.meta.url));
 const { Client } = require("pg");
-function stableFixtureUuid(key) {
-  const hex = createHash("sha256").update(`bm-owner-demo-stable:${key}`).digest("hex");
-  const variant = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
 const demoAddress = new URL(process.env.MIGRATION_DATABASE_URL);
 const client = new Client({ connectionString: governedDemoTestActive() ? process.env.MIGRATION_DATABASE_URL :
   `postgresql://bm_local_admin:bm_local_admin@127.0.0.1:${demoAddress.port}${demoAddress.pathname}` });
@@ -144,8 +140,8 @@ try {
     record_id,record_version,COALESCE(location_id::text,''),COALESCE(actor_id::text,'')`);
   const outboxMappings = await client.query(`SELECT id::text FROM bm.outbox_events ORDER BY tenant_id,aggregate_type,
     aggregate_id,aggregate_version,event_type,COALESCE(location_id::text,'')`);
-  invariant(auditMappings.rows.every((row, index) => row.id === stableFixtureUuid(`audit:${index + 1}`)) &&
-    outboxMappings.rows.every((row, index) => row.id === stableFixtureUuid(`outbox:${index + 1}`)),
+  invariant(auditMappings.rows.every((row, index) => row.id === stableDemoUuid(`audit:${index + 1}`)) &&
+    outboxMappings.rows.every((row, index) => row.id === stableDemoUuid(`outbox:${index + 1}`)),
   "audit/outbox identifiers are not bound to their canonical events");
   if (existsSync(demoCanonicalIdentities)) {
     const expected = JSON.parse(await readFile(demoCanonicalIdentities, "utf8"));

@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import net from "node:net";
 import { applyDemoEnvironment, assertDemoBoundary, demoRuntimeMarker } from "./demo-boundary.mjs";
 import { ensureDemoInfrastructure, verifyDemoInfrastructure } from "./demo-infrastructure.mjs";
+import { probeWindowsProcess } from "./demo-lifecycle.mjs";
 import { root } from "./environment.mjs";
 
 applyDemoEnvironment();
@@ -40,11 +41,8 @@ const runtimeEnvironment = { ...process.env, BM_DEMO_GENERATION_TOKEN: generatio
 const child = spawn(process.execPath, [resolve(root, "scripts/dev.mjs")], {
   cwd: root, env: runtimeEnvironment, stdio: "inherit", windowsHide: true
 });
-const childIdentityResult = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-  "$p=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $env:BM_OWNER_DEMO_PID); if($null -eq $p){exit 7}; [pscustomobject]@{CreationDate=$p.CreationDate;CommandLine=$p.CommandLine}|ConvertTo-Json -Compress"],
-{ env: { ...process.env, BM_OWNER_DEMO_PID: String(child.pid) }, encoding: "utf8", windowsHide: true });
-if (childIdentityResult.status !== 0) throw new Error("Unable to record the Owner Demo runtime process identity.");
-const childIdentity = JSON.parse(childIdentityResult.stdout.trim());
+const childIdentity = probeWindowsProcess(child.pid, "runtime process identity recording");
+if (childIdentity === undefined) throw new Error("Owner Demo runtime exited before its process identity could be recorded.");
 await writeFile(demoRuntimeMarker, `${JSON.stringify({ version: 1, repoRoot: resolve(root).toLowerCase(),
   launcherPid: process.pid, childPid: child.pid, childCreationDate: childIdentity.CreationDate,
   generation, startedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });

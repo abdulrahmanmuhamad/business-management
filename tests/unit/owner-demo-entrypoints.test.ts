@@ -36,7 +36,7 @@ function unsafe(script: string, changes: NodeJS.ProcessEnv) {
   expect(ownershipSnapshot()).toEqual(before);
 }
 
-describe("Owner Demo process entrypoints fail before mutation", () => {
+describe("Owner Demo process entrypoints", () => {
   for (const script of ["demo-reset.mjs", "demo-start.mjs", "demo-stop.mjs"]) {
     it(`${script} rejects missing, false, and production caller intent`, () => {
       unsafe(script, {});
@@ -71,8 +71,9 @@ describe("Owner Demo process entrypoints fail before mutation", () => {
     });
   }
 
-  it("stop refuses a stale or PID-reused runtime marker", async () => {
+  it("stop discards a stale or PID-reused runtime marker without touching the foreign process", async () => {
     const previous = existsSync(runtime) ? readFileSync(runtime, "utf8") : undefined;
+    const previousOwnership = existsSync(ownership) ? readFileSync(ownership, "utf8") : undefined;
     const harmless = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { windowsHide: true });
     try {
       await new Promise<void>((resolveSpawn, rejectSpawn) => {
@@ -82,12 +83,18 @@ describe("Owner Demo process entrypoints fail before mutation", () => {
       mkdirSync(resolve(runtime, ".."), { recursive: true });
       writeFileSync(runtime, JSON.stringify({ version: 1, repoRoot: root.toLowerCase(), launcherPid: 1,
         childPid: harmless.pid, childCreationDate: "reused-pid-sentinel", generation: "stale-generation" }));
-      unsafe("demo-stop.mjs", { BM_DEMO_MODE: "true" });
+      const result = spawnSync(process.execPath, [resolve(root, "scripts", "demo-stop.mjs")], {
+        cwd: root, env: isolatedEnvironment({ BM_DEMO_MODE: "true" }), encoding: "utf8", windowsHide: true, timeout: 10_000
+      });
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
       expect(harmless.exitCode).toBeNull();
+      expect(existsSync(runtime)).toBe(false);
     } finally {
       harmless.kill();
       if (previous === undefined) rmSync(runtime, { force: true });
       else writeFileSync(runtime, previous);
+      if (previousOwnership === undefined) rmSync(ownership, { force: true });
+      else writeFileSync(ownership, previousOwnership);
     }
   });
 });

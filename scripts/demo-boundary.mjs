@@ -31,6 +31,7 @@ export const demoCanonicalIdentities = resolve(demoInfrastructureRoot, "canonica
 export const demoInfrastructureMarker = resolve(demoInfrastructureRoot, "ownership.json");
 export const demoRuntimeMarker = resolve(demoInfrastructureRoot, "runtime.json");
 export const demoCanonicalIdentityVersion = 3;
+export const demoCanonicalFixtureVersion = 4;
 export const demoEffectIdentityDigest = "26e0718d613403ee9751bda0c409af30f3869206362f30d757c384ede0d3adf1";
 export const demoCanonicalIdentityDigest = "9b026c9f9167c00f119ad2eae741abf52018e8e42702e209923eb9d6516afa00";
 export const demoMigrationChecksum = "4b58582a5e44ee879549c9ee18c016a568bd36ba1e0be4158b346fe4e429b63b";

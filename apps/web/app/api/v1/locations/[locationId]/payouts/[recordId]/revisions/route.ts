@@ -1,10 +1,12 @@
-import { uuidString } from "../../../../../../../../lib/api-security";
+import { requireSameOrigin, uuidString } from "../../../../../../../../lib/api-security";
+import { consumeBusinessReadRateLimit } from "../../../../../../../../lib/business-rate-limit";
 import { listPayoutRevisionsApplication, operationsSession } from "../../../../../../../../lib/operations";
 import {
   operationsAuthorityVersion,
   operationsError,
   parseOperationsLimit,
-  payoutDatabaseError
+  payoutDatabaseError,
+  operationsRateLimitError
 } from "../../../../../../../../lib/operations-api";
 import {
   encodePayoutRevisionCursor,
@@ -17,12 +19,22 @@ import { authenticatedContext, policyPool } from "../../../../../../../../lib/se
 const PRIVATE_HEADERS = { "cache-control": "no-store, private", pragma: "no-cache" } as const;
 
 export async function GET(request: Request, context: { params: Promise<{ locationId: string; recordId: string }> }) {
+  if (!requireSameOrigin(request)) return operationsError("FORBIDDEN", 403, "Request origin is not authorized.");
   const current = await authenticatedContext();
   if (current === null) return operationsError("UNAUTHENTICATED", 401, "Authentication is required.");
   const { locationId, recordId } = await context.params;
   if (uuidString(locationId) === null || uuidString(recordId) === null || current.policy.tenantId === undefined) {
     return operationsError("NOT_FOUND", 404, "The requested payout was not found.");
   }
+  const rate = consumeBusinessReadRateLimit({
+    actorUserId: current.session.user.id,
+    tenantId: current.policy.tenantId,
+    sessionId: current.session.session.id,
+    supportGrantId: current.policy.supportGrantId ?? null,
+    locationId,
+    operation: "operations.payout.revisions.read"
+  });
+  if (!rate.allowed) return operationsRateLimitError(rate.retryAfterSeconds);
   const url = new URL(request.url);
   const allowed = ["cursor", "limit"];
   if ([...url.searchParams.keys()].some((key) => !allowed.includes(key)) ||

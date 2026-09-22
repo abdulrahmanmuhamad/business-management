@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
+import { addTenantMembership } from "../../packages/database/dist/index.js";
+import { BUSINESS_READ_LIMIT, BUSINESS_READ_WINDOW_MILLISECONDS } from "../../apps/web/lib/business-rate-limit.js";
 import {
   actorContext,
   createHttpTenant,
@@ -15,11 +18,36 @@ import {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const CANCELLATION_REASON = "Duplicate payout entered in error.";
+const SAME_ORIGIN_HEADERS = { origin: "http://localhost:3100" } as const;
+const PRIVATE_ERROR_DETAIL = /database|implementation|postgres|provider|rate[-_ ]?bucket|stack|tenant|actor|payroll|cursor|Duplicate payout|reason/iu;
+const RATE_LIMIT_BURST_SAFETY_MARGIN_MILLISECONDS = 10_000;
+const RATE_LIMIT_BOUNDARY_SETTLE_MILLISECONDS = 100;
 
 function assertNoReason(value: unknown): void {
   const serialized = JSON.stringify(value);
   expect(serialized).not.toContain(CANCELLATION_REASON);
   expect(serialized).not.toContain("\"reason\"");
+}
+
+function readHeaders(overrides: Record<string, string> = {}): Record<string, string> {
+  return { ...SAME_ORIGIN_HEADERS, ...overrides };
+}
+
+function cookieToken(): string {
+  return randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+}
+
+async function enterSafeBusinessReadWindow(): Promise<number> {
+  const now = Date.now();
+  const elapsed = now % BUSINESS_READ_WINDOW_MILLISECONDS;
+  const remaining = BUSINESS_READ_WINDOW_MILLISECONDS - elapsed;
+  if (remaining < RATE_LIMIT_BURST_SAFETY_MARGIN_MILLISECONDS) {
+    await delay(remaining + RATE_LIMIT_BOUNDARY_SETTLE_MILLISECONDS);
+  }
+  const safeRemaining = BUSINESS_READ_WINDOW_MILLISECONDS - (Date.now() % BUSINESS_READ_WINDOW_MILLISECONDS);
+  expect(safeRemaining, "read-rate setup entered a window without the required safety margin")
+    .toBeGreaterThanOrEqual(RATE_LIMIT_BURST_SAFETY_MARGIN_MILLISECONDS);
+  return Math.floor(Date.now() / BUSINESS_READ_WINDOW_MILLISECONDS);
 }
 
 test.describe("BM-014 HTTP payout correction, cancellation, and revision history", () => {
@@ -68,7 +96,9 @@ test.describe("BM-014 HTTP payout correction, cancellation, and revision history
       expect(String((correctedBody.payout as Record<string, unknown>).correction_deadline_at))
         .toBe(String(createdBody.correction_deadline_at));
 
-      const firstHistory = await context.request.get(`${payoutUrl}/${String(createdBody.id)}/revisions?limit=1`);
+      const firstHistory = await context.request.get(`${payoutUrl}/${String(createdBody.id)}/revisions?limit=1`, {
+        headers: readHeaders()
+      });
       expect(firstHistory.status()).toBe(200);
       const firstHistoryBody = await firstHistory.json() as { items: readonly Record<string, unknown>[]; next_cursor: string | null };
       expect(firstHistoryBody.items).toHaveLength(1);
@@ -77,7 +107,8 @@ test.describe("BM-014 HTTP payout correction, cancellation, and revision history
       expect(JSON.stringify(firstHistoryBody.next_cursor)).not.toContain(CANCELLATION_REASON);
 
       const secondHistory = await context.request.get(
-        `${payoutUrl}/${String(createdBody.id)}/revisions?limit=1&cursor=${encodeURIComponent(firstHistoryBody.next_cursor ?? "")}`
+        `${payoutUrl}/${String(createdBody.id)}/revisions?limit=1&cursor=${encodeURIComponent(firstHistoryBody.next_cursor ?? "")}`,
+        { headers: readHeaders() }
       );
       expect(secondHistory.status()).toBe(200);
       expect(await secondHistory.json()).toMatchObject({
@@ -127,7 +158,9 @@ test.describe("BM-014 HTTP payout correction, cancellation, and revision history
         }
       }), 409, "STATE_CONFLICT");
 
-      const fullHistory = await context.request.get(`${payoutUrl}/${String(createdBody.id)}/revisions?limit=100`);
+      const fullHistory = await context.request.get(`${payoutUrl}/${String(createdBody.id)}/revisions?limit=100`, {
+        headers: readHeaders()
+      });
       expect(fullHistory.status()).toBe(200);
       const fullHistoryBody = await fullHistory.json();
       expect(fullHistoryBody).toMatchObject({
@@ -206,7 +239,9 @@ test.describe("BM-014 HTTP payout correction, cancellation, and revision history
         revision: { transition: "cancelled", payout: { projection: "creator_amount" } }
       });
 
-      const creatorHistory = await creatorContext.request.get(`${payoutUrl}/${String(payrollBody.id)}/revisions`);
+      const creatorHistory = await creatorContext.request.get(`${payoutUrl}/${String(payrollBody.id)}/revisions`, {
+        headers: readHeaders()
+      });
       expect(creatorHistory.status()).toBe(200);
       assertNoReason(await creatorHistory.json());
       const restrictedDetail = await coworkerContext.request.get(`${payoutUrl}/${String(payrollBody.id)}`);
@@ -216,8 +251,144 @@ test.describe("BM-014 HTTP payout correction, cancellation, and revision history
         "id", "version", "original_author_id", "business_date", "status", "purpose", "projection"
       ]);
       assertNoReason(restrictedBody);
-      await expectErrorEnvelope(await coworkerContext.request.get(`${payoutUrl}/${String(payrollBody.id)}/revisions`),
-        404, "NOT_FOUND");
+      await expectErrorEnvelope(await coworkerContext.request.get(`${payoutUrl}/${String(payrollBody.id)}/revisions`, {
+        headers: readHeaders()
+      }), 404, "NOT_FOUND");
+    } finally {
+      await Promise.all(contexts.map((context) => context.close()));
+      await runtime.end();
+    }
+  });
+
+  test("HTTP-BM014-03 enforces same-origin before revision-history parsing or Foundation reads", async ({ browser }) => {
+    const runtime = runtimePool();
+    const contexts: Awaited<ReturnType<typeof actorContext>>[] = [];
+    try {
+      const target = await createHttpTenant(runtime, "bm014-http-origin");
+      const context = await actorContext(browser, target.owner);
+      contexts.push(context);
+      const payoutUrl = `/api/v1/locations/${target.locations[0]}/payouts`;
+      const created = await context.request.post(payoutUrl, {
+        headers: mutationHeaders(),
+        data: ownerExpenseBody({ notes: "origin history fixture" })
+      });
+      expect(created.status()).toBe(201);
+      const createdBody = await created.json() as Record<string, unknown>;
+      const historyUrl = `${payoutUrl}/${String(createdBody.id)}/revisions?limit=1`;
+      const valid = await context.request.get(historyUrl, { headers: readHeaders() });
+      expect(valid.status()).toBe(200);
+      expect(valid.headers()["cache-control"]).toContain("no-store");
+
+      for (const [label, headers] of [
+        ["hostile Origin", readHeaders({ origin: "https://attacker.example" })],
+        ["hostile Sec-Fetch-Site", readHeaders({ "sec-fetch-site": "cross-site" })]
+      ] as const) {
+        const rejected = await context.request.get(`${historyUrl}&cursor=${encodeURIComponent(CANCELLATION_REASON)}`, {
+          headers
+        });
+        const body = await expectErrorEnvelope(rejected, 403, "FORBIDDEN");
+        expect(body.request_id, `${label} request ID`).toEqual(expect.any(String));
+        expect(String(body.request_id), `${label} request ID shape`).toMatch(UUID);
+        expect(JSON.stringify(body), `${label} private details`).not.toMatch(PRIVATE_ERROR_DETAIL);
+        expect(rejected.headers()["cache-control"], `${label} cache control`).toContain("no-store");
+      }
+    } finally {
+      await Promise.all(contexts.map((context) => context.close()));
+      await runtime.end();
+    }
+  });
+
+  test("HTTP-BM014-04 rate limits revision-history reads by server-derived actor, tenant, location, session, and operation", async ({ browser }) => {
+    const runtime = runtimePool();
+    const contexts: Awaited<ReturnType<typeof actorContext>>[] = [];
+    try {
+      const target = await createHttpTenant(runtime, "bm014-http-read-rate");
+      const foreign = await createHttpTenant(runtime, "bm014-http-read-rate-foreign");
+      const limited = await createTenantActor(runtime, target, "manager", [target.locations[0]], "read-rate-limited");
+      const otherActor = await createTenantActor(runtime, target, "manager", [target.locations[0]], "read-rate-other");
+      for (const actor of [limited, otherActor]) {
+        await grantOperations(runtime, target, actor, target.locations[0], ["view", "create", "cancel"]);
+      }
+      if (limited.membershipId === undefined) throw new Error("Read-rate actor membership missing.");
+      const foreignMembershipId = await addTenantMembership(runtime, {
+        tenantId: foreign.tenantId,
+        actorUserId: foreign.owner.userId,
+        subjectUserId: limited.userId,
+        role: "partner",
+        idempotencyKey: randomUUID()
+      });
+      await grantOperations(runtime, foreign, { ...limited, membershipId: foreignMembershipId },
+        foreign.locations[0], ["view"]);
+      const foreignSessionId = randomUUID();
+      const foreignToken = cookieToken();
+      await runtime.query(
+        `INSERT INTO bm_auth.sessions
+           (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+         VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,
+        [foreignSessionId, limited.userId, foreignToken, foreign.tenantId]
+      );
+
+      const ownerContext = await actorContext(browser, target.owner);
+      const foreignOwnerContext = await actorContext(browser, foreign.owner);
+      const limitedContext = await actorContext(browser, limited);
+      const otherActorContext = await actorContext(browser, otherActor);
+      const otherTenantContext = await actorContext(browser, {
+        ...limited,
+        membershipId: foreignMembershipId,
+        sessionId: foreignSessionId,
+        sessionToken: foreignToken
+      });
+      contexts.push(ownerContext, foreignOwnerContext, limitedContext, otherActorContext, otherTenantContext);
+
+      const targetPayoutUrl = `/api/v1/locations/${target.locations[0]}/payouts`;
+      const created = await ownerContext.request.post(targetPayoutUrl, {
+        headers: mutationHeaders(),
+        data: ownerExpenseBody({ notes: "read rate target" })
+      });
+      expect(created.status()).toBe(201);
+      const createdBody = await created.json() as Record<string, unknown>;
+      const historyUrl = `${targetPayoutUrl}/${String(createdBody.id)}/revisions?limit=1`;
+
+      const foreignPayoutUrl = `/api/v1/locations/${foreign.locations[0]}/payouts`;
+      const foreignCreated = await foreignOwnerContext.request.post(foreignPayoutUrl, {
+        headers: mutationHeaders(),
+        data: ownerExpenseBody({ notes: "foreign read rate target" })
+      });
+      expect(foreignCreated.status()).toBe(201);
+      const foreignCreatedBody = await foreignCreated.json() as Record<string, unknown>;
+      const foreignHistoryUrl = `${foreignPayoutUrl}/${String(foreignCreatedBody.id)}/revisions?limit=1`;
+
+      const windowId = await enterSafeBusinessReadWindow();
+      for (let attempt = 1; attempt <= BUSINESS_READ_LIMIT; attempt += 1) {
+        const response = await limitedContext.request.get(historyUrl, { headers: readHeaders() });
+        expect(response.status(), `read attempt ${attempt}`).toBe(200);
+        expect(response.headers()["cache-control"], `read attempt ${attempt}`).toContain("no-store");
+      }
+      const limitedResponse = await limitedContext.request.get(historyUrl, { headers: readHeaders() });
+      expect(Math.floor(Date.now() / BUSINESS_READ_WINDOW_MILLISECONDS),
+        `read exhaustion crossed fixed window ${windowId}`).toBe(windowId);
+      await expectErrorEnvelope(limitedResponse, 429, "RATE_LIMITED");
+      expect(limitedResponse.headers()["retry-after"]).toMatch(/^[1-9][0-9]*$/u);
+      const limitedBody = await limitedResponse.json() as Record<string, unknown>;
+      expect(JSON.stringify(limitedBody)).not.toMatch(PRIVATE_ERROR_DETAIL);
+
+      const otherRecord = await limitedContext.request.get(
+        `${targetPayoutUrl}/${randomUUID()}/revisions?limit=1&cursor=${encodeURIComponent(CANCELLATION_REASON)}`,
+        { headers: readHeaders() }
+      );
+      await expectErrorEnvelope(otherRecord, 429, "RATE_LIMITED");
+
+      expect((await otherActorContext.request.get(historyUrl, { headers: readHeaders() })).status()).toBe(200);
+      expect((await otherTenantContext.request.get(foreignHistoryUrl, { headers: readHeaders() })).status()).toBe(200);
+
+      await expectErrorEnvelope(await limitedContext.request.post(`${targetPayoutUrl}/${String(createdBody.id)}/corrections`, {
+        headers: { ...mutationHeaders(), "content-type": "text/plain" },
+        data: "{}"
+      }), 400, "INVALID_REQUEST");
+      await expectErrorEnvelope(await limitedContext.request.post(`${targetPayoutUrl}/${String(createdBody.id)}/cancellation`, {
+        headers: { ...mutationHeaders(), "content-type": "text/plain" },
+        data: "{}"
+      }), 400, "INVALID_REQUEST");
     } finally {
       await Promise.all(contexts.map((context) => context.close()));
       await runtime.end();

@@ -24,6 +24,29 @@ mutation boundaries, require idempotency keys for mutations, apply separate
 payout correction/cancellation rate-limit buckets and map only typed known
 Foundation/database errors to bounded canonical envelopes.
 
+## R1 Security Remediation
+
+Revision-history `GET` now applies the same shared `requireSameOrigin(request)`
+guard as the accepted correction and cancellation routes before authentication,
+query parsing, cursor parsing or Foundation reads. The canonical Operations
+`FORBIDDEN` envelope remains `Cache-Control: no-store, private` with a generated
+request ID, and hostile Origin or `Sec-Fetch-Site: cross-site` requests do not
+expose tenant, actor, record, revision, cursor, Payroll, support or cancellation
+reason details.
+
+Revision-history `GET` also has a dedicated authenticated read-rate operation,
+`operations.payout.revisions.read`, using the existing business fixed-window
+machinery. No separate limiter implementation was introduced. Because the
+repository has one established business operation policy and no separate private
+payout-read policy, the read policy deliberately uses the existing configured
+business allowance/window: 30 reads per 60 seconds. The server-derived key
+dimensions are actor user ID, selected tenant ID, authenticated session ID,
+selected support grant ID or null, path location ID and operation. The key never
+contains payout record ID, cursor contents, payout body data, Payroll data or
+cancellation reason data. The read operation is domain-separated from payout
+creation, correction, cancellation, vendor mutations and other business
+operations.
+
 ## Serialization And Privacy
 
 The application composes the BM-014 Foundation wrappers and projects results

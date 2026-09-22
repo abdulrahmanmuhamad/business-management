@@ -1,5 +1,7 @@
 export const BUSINESS_MUTATION_LIMIT = 30;
 export const BUSINESS_MUTATION_WINDOW_MILLISECONDS = 60_000;
+export const BUSINESS_READ_LIMIT = BUSINESS_MUTATION_LIMIT;
+export const BUSINESS_READ_WINDOW_MILLISECONDS = BUSINESS_MUTATION_WINDOW_MILLISECONDS;
 
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
@@ -18,6 +20,9 @@ export type BusinessMutationOperation =
   | "support.request"
   | "support.approve_or_extend"
   | "support.revoke";
+
+export type BusinessReadOperation =
+  | "operations.payout.revisions.read";
 
 interface FixedWindowEntry {
   count: number;
@@ -64,20 +69,61 @@ export function consumeBusinessMutationRateLimit(input: {
   readonly now?: number;
   readonly store?: BusinessRateLimitStore;
 }): BusinessRateLimitResult {
+  return consumeFixedWindow({
+    keyParts: [input.actorUserId, input.tenantId, input.operation],
+    limit: BUSINESS_MUTATION_LIMIT,
+    windowMilliseconds: BUSINESS_MUTATION_WINDOW_MILLISECONDS,
+    ...(input.now === undefined ? {} : { now: input.now }),
+    ...(input.store === undefined ? {} : { store: input.store })
+  });
+}
+
+export function consumeBusinessReadRateLimit(input: {
+  readonly actorUserId: string;
+  readonly tenantId: string;
+  readonly sessionId: string;
+  readonly supportGrantId: string | null;
+  readonly locationId: string;
+  readonly operation: BusinessReadOperation;
+  readonly now?: number;
+  readonly store?: BusinessRateLimitStore;
+}): BusinessRateLimitResult {
+  return consumeFixedWindow({
+    keyParts: [
+      input.actorUserId,
+      input.tenantId,
+      input.sessionId,
+      input.supportGrantId,
+      input.locationId,
+      input.operation
+    ],
+    limit: BUSINESS_READ_LIMIT,
+    windowMilliseconds: BUSINESS_READ_WINDOW_MILLISECONDS,
+    ...(input.now === undefined ? {} : { now: input.now }),
+    ...(input.store === undefined ? {} : { store: input.store })
+  });
+}
+
+function consumeFixedWindow(input: {
+  readonly keyParts: readonly unknown[];
+  readonly limit: number;
+  readonly windowMilliseconds: number;
+  readonly now?: number;
+  readonly store?: BusinessRateLimitStore;
+}): BusinessRateLimitResult {
   const now = input.now ?? Date.now();
   if (!Number.isFinite(now) || now < 0) throw new TypeError("Rate-limit time is invalid.");
   const store = input.store ?? defaultStore();
-  const key = JSON.stringify([input.actorUserId, input.tenantId, input.operation]);
-  const windowStart = Math.floor(now / BUSINESS_MUTATION_WINDOW_MILLISECONDS) *
-    BUSINESS_MUTATION_WINDOW_MILLISECONDS;
-  const resetAt = windowStart + BUSINESS_MUTATION_WINDOW_MILLISECONDS;
+  const key = JSON.stringify(input.keyParts);
+  const windowStart = Math.floor(now / input.windowMilliseconds) * input.windowMilliseconds;
+  const resetAt = windowStart + input.windowMilliseconds;
   const current = store.entries.get(key);
   if (current === undefined || current.resetAt <= now) {
     pruneAndBound(store, now);
     store.entries.set(key, { count: 1, resetAt });
     return { allowed: true, retryAfterSeconds: 0 };
   }
-  if (current.count >= BUSINESS_MUTATION_LIMIT) {
+  if (current.count >= input.limit) {
     return {
       allowed: false,
       retryAfterSeconds: Math.max(1, Math.ceil((current.resetAt - now) / 1000))

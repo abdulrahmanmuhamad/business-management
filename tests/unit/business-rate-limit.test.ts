@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  BUSINESS_READ_LIMIT,
+  BUSINESS_READ_WINDOW_MILLISECONDS,
   BUSINESS_MUTATION_LIMIT,
   BUSINESS_MUTATION_WINDOW_MILLISECONDS,
+  consumeBusinessReadRateLimit,
   consumeBusinessMutationRateLimit,
   createBusinessRateLimitStore,
   type BusinessMutationOperation
@@ -59,5 +62,56 @@ describe("BM-009 service-instance business mutation rate limit", () => {
       if (result.allowed) mutations += 1;
     }
     expect(mutations).toBe(BUSINESS_MUTATION_LIMIT);
+  });
+});
+
+describe("BM-014 service-instance business read rate limit", () => {
+  const readInput = {
+    actorUserId: actor,
+    tenantId: tenant,
+    sessionId: "10000000-0000-4000-8000-000000000003",
+    supportGrantId: null,
+    locationId: "10000000-0000-4000-8000-000000000004",
+    operation: "operations.payout.revisions.read" as const
+  };
+
+  it("allows the configured read allowance, rejects the next read, and resets next window", () => {
+    const store = createBusinessRateLimitStore();
+    const now = 300_001;
+    for (let attempt = 1; attempt <= BUSINESS_READ_LIMIT; attempt += 1) {
+      expect(consumeBusinessReadRateLimit({ ...readInput, now, store }))
+        .toEqual({ allowed: true, retryAfterSeconds: 0 });
+    }
+    const rejected = consumeBusinessReadRateLimit({ ...readInput, now, store });
+    expect(rejected.allowed).toBe(false);
+    expect(rejected.retryAfterSeconds).toBeGreaterThan(0);
+    expect(consumeBusinessReadRateLimit({
+      ...readInput,
+      now: now + BUSINESS_READ_WINDOW_MILLISECONDS,
+      store
+    }).allowed).toBe(true);
+  });
+
+  it("isolates read quotas by actor, tenant, session, support grant, location, and operation", () => {
+    const store = createBusinessRateLimitStore();
+    const now = 360_001;
+    for (let attempt = 0; attempt < BUSINESS_READ_LIMIT; attempt += 1) {
+      consumeBusinessReadRateLimit({ ...readInput, now, store });
+    }
+    expect(consumeBusinessReadRateLimit({ ...readInput, actorUserId: `${actor}-b`, now, store }).allowed).toBe(true);
+    expect(consumeBusinessReadRateLimit({ ...readInput, tenantId: `${tenant}-b`, now, store }).allowed).toBe(true);
+    expect(consumeBusinessReadRateLimit({ ...readInput, sessionId: `${readInput.sessionId}-b`, now, store }).allowed)
+      .toBe(true);
+    expect(consumeBusinessReadRateLimit({ ...readInput, supportGrantId: "10000000-0000-4000-8000-000000000005",
+      now, store }).allowed).toBe(true);
+    expect(consumeBusinessReadRateLimit({ ...readInput, locationId: "10000000-0000-4000-8000-000000000006",
+      now, store }).allowed).toBe(true);
+    expect(consumeBusinessMutationRateLimit({
+      actorUserId: readInput.actorUserId,
+      tenantId: readInput.tenantId,
+      operation: "operations.payout.correct",
+      now,
+      store
+    }).allowed).toBe(true);
   });
 });

@@ -28,6 +28,77 @@ const schemaDocument = JSON.parse(await readFile(schemasPath, "utf8"));
 const examples = JSON.parse(await readFile(resolve(generated, "examples.json"), "utf8"));
 const events = JSON.parse(await readFile(resolve(generated, "events.json"), "utf8"));
 const schemaUri = pathToFileURL(schemasPath).href;
+const restrictedPayrollFields = [
+  "id",
+  "version",
+  "original_author_id",
+  "business_date",
+  "status",
+  "purpose",
+  "projection"
+];
+const restrictedPayrollForbiddenFields = [
+  "revision_id",
+  "revision_number",
+  "correction_deadline_at",
+  "is_active_for_operational_totals",
+  "cancellation",
+  "cancellation_reason",
+  "cancelled_at",
+  "cancelled_by"
+];
+const revisionHistoryMetadataFields = [
+  "revision_id",
+  "revision_number",
+  "committed_at",
+  "transition",
+  "actor",
+  "correction_deadline_at",
+  "is_active_for_operational_totals",
+  "cancellation",
+  "cancellation_reason",
+  "cancelled_at",
+  "cancelled_by"
+];
+
+function sortedKeys(value) {
+  return Object.keys(value).sort();
+}
+
+function assertExactSet(actual, expected, label) {
+  const actualText = [...actual].sort().join("\u0000");
+  const expectedText = [...expected].sort().join("\u0000");
+  if (actualText !== expectedText) {
+    throw new Error(`${label} must be exactly ${expected.join(", ")}, got ${[...actual].sort().join(", ")}`);
+  }
+}
+
+function visitObjects(value, visitor) {
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) visitObjects(item, visitor);
+    return;
+  }
+  visitor(value);
+  for (const child of Object.values(value)) visitObjects(child, visitor);
+}
+
+const payoutRestrictedSchema = schemaDocument.$defs.PayoutRestricted;
+assertExactSet(
+  Object.keys(payoutRestrictedSchema.properties ?? {}),
+  restrictedPayrollFields,
+  "PayoutRestricted property set"
+);
+assertExactSet(
+  payoutRestrictedSchema.required ?? [],
+  restrictedPayrollFields,
+  "PayoutRestricted required field set"
+);
+for (const field of restrictedPayrollForbiddenFields) {
+  if (Object.hasOwn(payoutRestrictedSchema.properties ?? {}, field)) {
+    throw new Error(`PayoutRestricted must not expose ${field}`);
+  }
+}
 // JSON Schema permits conditional branches to require properties declared by a
 // surrounding schema. The frozen document uses that valid pattern.
 const ajv = new Ajv2020({
@@ -51,6 +122,46 @@ for (const example of examples.cases) {
   }
   if (actual) validCount += 1;
   else invalidCount += 1;
+
+  visitObjects(example.value, (object) => {
+    if (object.purpose === "Payroll" && object.projection === "restricted") {
+      for (const field of restrictedPayrollForbiddenFields) {
+        if (Object.hasOwn(object, field)) {
+          throw new Error(
+            `Example ${JSON.stringify(example.name)} restricted Payroll projection exposes ${field}`
+          );
+        }
+      }
+      if (example.valid) {
+        assertExactSet(
+          sortedKeys(object),
+          restrictedPayrollFields,
+          `Example ${JSON.stringify(example.name)} restricted Payroll projection`
+        );
+      }
+    }
+  });
+
+  if (example.schema === "PayoutRevisionPage" && example.valid) {
+    visitObjects(example.value, (object) => {
+      if (object.purpose === "Payroll" && object.projection === "restricted") {
+        throw new Error(
+          `Example ${JSON.stringify(example.name)} must not model restricted Payroll revision history as a public page`
+        );
+      }
+      for (const field of revisionHistoryMetadataFields) {
+        if (
+          Object.hasOwn(object, field) &&
+          object.purpose === "Payroll" &&
+          object.projection === "restricted"
+        ) {
+          throw new Error(
+            `Example ${JSON.stringify(example.name)} restricted revision payload exposes ${field}`
+          );
+        }
+      }
+    });
+  }
 }
 
 function validateSemanticCase(example) {
@@ -391,6 +502,45 @@ function validateSemanticCase(example) {
       : {
           valid: false,
           reason: "payout revisions must preserve immutable ordering and evidence associations"
+        };
+  }
+
+  if (example.rule === "payout_revision_history_access") {
+    if (example.projection !== "restricted") return { valid: true };
+    const response = example.public_response ?? {};
+    const exactKeys = ["code", "message", "request_id"];
+    const valid =
+      response.code === "NOT_FOUND" &&
+      response.message === "The requested resource was not found." &&
+      typeof response.request_id === "string" &&
+      response.request_id.length > 0 &&
+      Object.keys(response).sort().join("\u0000") === exactKeys.sort().join("\u0000");
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "restricted Payroll revision history must use the exact nondisclosing public envelope"
+        };
+  }
+
+  if (example.rule === "payout_restricted_revision_payload") {
+    const payloads = example.restricted_payloads ?? [];
+    const valid =
+      payloads.length > 0 &&
+      payloads.every((payload) => {
+        assertExactSet(
+          sortedKeys(payload),
+          restrictedPayrollFields,
+          `Semantic example ${JSON.stringify(example.name)} restricted Payroll payload`
+        );
+        return payload.purpose === "Payroll" && payload.projection === "restricted";
+      }) &&
+      payloads.every((payload) => JSON.stringify(payload) === JSON.stringify(payloads[0]));
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "hidden Payroll revision variations must not change the restricted payload"
         };
   }
 

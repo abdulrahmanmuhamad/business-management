@@ -1336,19 +1336,6 @@
         },
         "projection": {
           "const": "restricted"
-        },
-        "revision_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "revision_number": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "correction_deadline_at": {
-          "$ref": "#/$defs/Instant"
-        },
-        "is_active_for_operational_totals": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1358,13 +1345,9 @@
         "business_date",
         "status",
         "purpose",
-        "projection",
-        "revision_id",
-        "revision_number",
-        "correction_deadline_at",
-        "is_active_for_operational_totals"
+        "projection"
       ],
-      "description": "No amount, pay subject, notes, evidence, cancellation reason or private history. The correction deadline is the nonprivate initial-save +36h timestamp for the represented payout only and does not imply mutation authority."
+      "description": "No amount, pay subject, notes, evidence, cancellation reason, revision identity, correction deadline, active-total status or private history. This exact seven-field stub is not used for private advances."
     },
     "Payout": {
       "oneOf": [
@@ -9231,7 +9214,15 @@
           "$ref": "#/$defs/PayoutRevisionActor"
         },
         "payout": {
-          "$ref": "#/$defs/Payout"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/PayoutFull"
+            },
+            {
+              "$ref": "#/$defs/PayoutCreatorAmount"
+            }
+          ],
+          "description": "Authorized historical payout projection. Restricted Payroll viewers do not receive revision rows."
         }
       },
       "required": [
@@ -9243,7 +9234,7 @@
         "actor",
         "payout"
       ],
-      "description": "Immutable authorized revision-history row ordered by revision_number ascending. The nested payout is projected with the same Payroll privacy rules as detail/list reads."
+      "description": "Immutable authorized revision-history row ordered by revision_number ascending. The nested payout is projected with the same Payroll privacy rules as detail/list reads, except callers entitled only to PayoutRestricted receive the established nondisclosing response instead of revision rows."
     },
     "PayoutRevisionPage": {
       "type": "object",
@@ -9266,14 +9257,14 @@
               "type": "null"
             }
           ],
-          "description": "Opaque authenticated continuation bound to tenant, path location, payout, projection and immutable revision ordering; contains no private counts or Payroll/cancellation/Evidence detail."
+          "description": "Opaque authenticated continuation bound to tenant, path location, payout, projection and immutable revision ordering; contains no private counts, hidden Payroll values, cancellation metadata, Evidence detail or restricted-view history signals."
         }
       },
       "required": [
         "items",
         "next_cursor"
       ],
-      "description": "Authorized immutable payout revision history. Unauthorized, cross-location, cross-tenant and unknown records use nondisclosing behavior."
+      "description": "Authorized immutable payout revision history for full or creator-amount projections. Callers entitled only to the restricted Payroll projection receive the established nondisclosing behavior, not this page."
     },
     "PayoutMutationResult": {
       "type": "object",

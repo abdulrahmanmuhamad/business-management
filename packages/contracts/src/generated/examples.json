@@ -225,11 +225,7 @@
         "business_date": "2026-09-10",
         "status": "active",
         "purpose": "Payroll",
-        "projection": "restricted",
-        "revision_id": "00000000-0000-4000-8000-000000000301",
-        "revision_number": 1,
-        "correction_deadline_at": "2026-09-22T02:01:00Z",
-        "is_active_for_operational_totals": true
+        "projection": "restricted"
       }
     },
     {
@@ -297,11 +293,7 @@
         "amount": {
           "currency": "USD",
           "minor_units": "10000"
-        },
-        "revision_id": "00000000-0000-4000-8000-000000000301",
-        "revision_number": 1,
-        "correction_deadline_at": "2026-09-22T02:01:00Z",
-        "is_active_for_operational_totals": true
+        }
       }
     },
     {
@@ -2445,11 +2437,7 @@
         "business_date": "2026-09-20",
         "status": "active",
         "purpose": "Payroll",
-        "projection": "restricted",
-        "revision_id": "00000000-0000-4000-8000-000000000301",
-        "revision_number": 1,
-        "correction_deadline_at": "2026-09-22T02:01:00Z",
-        "is_active_for_operational_totals": true
+        "projection": "restricted"
       }
     },
     {
@@ -2465,11 +2453,7 @@
             "business_date": "2026-09-20",
             "status": "active",
             "purpose": "Payroll",
-            "projection": "restricted",
-            "revision_id": "00000000-0000-4000-8000-000000000301",
-            "revision_number": 1,
-            "correction_deadline_at": "2026-09-22T02:01:00Z",
-            "is_active_for_operational_totals": true
+            "projection": "restricted"
           }
         ],
         "next_cursor": "opaque-authenticated-frozen-snapshot"
@@ -2669,15 +2653,11 @@
       "value": {
         "id": "00000000-0000-4000-8000-000000000113",
         "version": 3,
-        "revision_id": "00000000-0000-4000-8000-000000000303",
-        "revision_number": 3,
         "original_author_id": "00000000-0000-4000-8000-000000000111",
         "business_date": "2026-09-20",
-        "correction_deadline_at": "2026-09-22T02:01:00Z",
         "status": "cancelled",
         "purpose": "Payroll",
-        "projection": "restricted",
-        "is_active_for_operational_totals": false
+        "projection": "restricted"
       }
     },
     {
@@ -2876,6 +2856,36 @@
             "is_active_for_operational_totals": false
           }
         }
+      }
+    },
+    {
+      "name": "BM-014 restricted payroll revision page rejected",
+      "schema": "PayoutRevisionPage",
+      "valid": false,
+      "value": {
+        "items": [
+          {
+            "revision_id": "00000000-0000-4000-8000-000000000301",
+            "revision_number": 1,
+            "version": 1,
+            "committed_at": "2026-09-20T14:01:00Z",
+            "transition": "created",
+            "actor": {
+              "id": "00000000-0000-4000-8000-000000000111",
+              "kind": "user"
+            },
+            "payout": {
+              "id": "00000000-0000-4000-8000-000000000113",
+              "version": 1,
+              "original_author_id": "00000000-0000-4000-8000-000000000111",
+              "business_date": "2026-09-20",
+              "status": "active",
+              "purpose": "Payroll",
+              "projection": "restricted"
+            }
+          }
+        ],
+        "next_cursor": null
       }
     },
     {
@@ -4051,6 +4061,42 @@
       "valid": false,
       "rejection_reason": "money minor_units must fit signed PostgreSQL bigint",
       "minor_units": "9223372036854775808"
+    },
+    {
+      "name": "BM-014 restricted revision history access nondisclosing",
+      "rule": "payout_revision_history_access",
+      "valid": true,
+      "projection": "restricted",
+      "public_response": {
+        "code": "NOT_FOUND",
+        "request_id": "request-bm014-restricted-history",
+        "message": "The requested resource was not found."
+      }
+    },
+    {
+      "name": "BM-014 hidden payroll revision keeps restricted payload stable",
+      "rule": "payout_restricted_revision_payload",
+      "valid": true,
+      "restricted_payloads": [
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "version": 1,
+          "original_author_id": "00000000-0000-4000-8000-000000000111",
+          "business_date": "2026-09-20",
+          "status": "active",
+          "purpose": "Payroll",
+          "projection": "restricted"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "version": 1,
+          "original_author_id": "00000000-0000-4000-8000-000000000111",
+          "business_date": "2026-09-20",
+          "status": "active",
+          "purpose": "Payroll",
+          "projection": "restricted"
+        }
+      ]
     }
   ]
 }

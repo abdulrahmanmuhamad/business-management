@@ -51,8 +51,13 @@ outbox internals.
 13. Stale preconditions and concurrent competitors fail deterministically
     without partial state.
 14. Payroll full, creator-amount and restricted projections stay structurally
-    separate for current and historical revisions.
-15. Public errors, cursors, revision rows, events and examples remain
+    separate. `PayoutRestricted` remains the exact accepted seven-field stub for
+    current and historical views, and hidden Payroll revisions do not create
+    observable restricted-payload changes.
+15. Restricted-only Payroll viewers receive nondisclosing revision-history
+    behavior instead of revision rows, cursors, actor/timing metadata or wrapper
+    fields that would exceed the seven-field boundary.
+16. Public errors, cursors, revision rows, events and examples remain
     nondisclosing for cross-tenant, cross-location, Payroll, Evidence,
     cancellation reason, authority, audit and storage details.
 
@@ -73,17 +78,21 @@ outbox internals.
 Added or amended payout schemas include `PayoutExpectedCurrent`,
 `PayoutCancellation`, `PayoutCancellationSummary`, `PayoutRevisionActor`,
 `PayoutRevision`, `PayoutRevisionPage` and `PayoutMutationResult`, plus revision
-identity/deadline/active-total fields on the three payout projection variants.
+identity/deadline/active-total fields on the full and creator-amount payout
+projection variants. The restricted Payroll projection remains the exact
+seven-field `PayoutRestricted` stub and does not add revision identity, revision
+number, correction deadline, cancellation metadata or active-total status.
 
-The canonical examples now cover 119 schema cases: 75 valid and 44 expected
-invalid. Semantic fixtures now cover 53 cases: 32 valid and 21 expected invalid
+The canonical examples now cover 120 schema cases: 75 valid and 45 expected
+invalid. Semantic fixtures now cover 55 cases: 34 valid and 21 expected invalid
 with exact rejection reasons. BM-014 coverage includes boundary timing,
 authority loss, another-actor denial, manager exact-location authority,
 primary-owner after-window correction, cancellation permission/reason rules,
 unknown properties, malformed payout purpose/method combinations, signed-bigint
 money limits, stale preconditions, correction/cancellation concurrency,
 idempotent replay, cancelled-record mutation denial, active-total exclusion,
-revision ordering/Evidence retention and nondisclosing privacy envelopes.
+revision ordering/Evidence retention, restricted Payroll revision-history
+nondisclosure and nondisclosing privacy envelopes.
 
 ## Foundation and application follow-up
 

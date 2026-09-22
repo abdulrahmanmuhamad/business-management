@@ -1006,8 +1006,7 @@ BEGIN
      AND link.operation_revision_id = resolved_revision_id;
   SELECT jsonb_build_object(
            'cancelledAt', bm.operations_utc_text(cancelled.cancelled_at),
-           'cancelledBy', cancelled.cancelled_by_actor_id,
-           'reason', cancelled.reason
+           'cancelledBy', cancelled.cancelled_by_actor_id
          )
     INTO cancellation
     FROM bm.payout_cancellations AS cancelled

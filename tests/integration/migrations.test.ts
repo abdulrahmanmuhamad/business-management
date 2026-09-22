@@ -81,7 +81,7 @@ const mg04PayoutChecksum = "66cb651474fc700fa329de0b73a30b7e02faffb23d497a6747d6
 const bm013FoundationMigrations = ["035_bm013_foundation_followup.sql"];
 const bm013FoundationChecksum = "4b58582a5e44ee879549c9ee18c016a568bd36ba1e0be4158b346fe4e429b63b";
 const bm014FoundationMigrations = ["036_bm014_payout_revisions.sql"];
-const bm014FoundationChecksum = "4e230d571693fcebe05b962d02fb1404fc1b6adbd3d0df91f8f5d2f09d82a072";
+const bm014FoundationChecksum = "ff85d0fc5afab5fb92177eabac449f944d8d2d5e917d8e62d133d3ba682f7c84";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

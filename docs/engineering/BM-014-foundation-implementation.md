@@ -23,7 +23,9 @@ operation model:
 - `bm.payout_revisions` stores immutable payout economic facts for each
   revision.
 - New `bm.payout_cancellations` stores one immutable cancellation transition per
-  payout and retains the private cancellation reason.
+  payout and retains the private cancellation reason. The retained reason is not
+  projected through payout detail, frozen lists, mutation responses or revision
+  history.
 
 The original save instant stays `operation_records.first_saved_at`.
 `correction_deadline_at` is projected as `first_saved_at + interval '36 hours'`
@@ -57,8 +59,10 @@ projection remains the accepted seven-field stub and does not receive revision
 history rows.
 
 Audit and outbox events remain reference-only: no amount, Payroll subject,
-Evidence details, vendor identity, notes, invoice/check number or cancellation
-reason is written into public event payloads.
+Evidence details, vendor identity, notes, invoice/check number or private
+cancellation reason is written into public event payloads. Payout cancellation
+projections expose cancellation status/timestamp/actor metadata only; they do
+not include a `reason` property.
 
 ## Validation
 
@@ -76,10 +80,11 @@ Validated locally with the documented synthetic development/test environment:
 - `git diff --check`
 
 Focused coverage added in `tests/integration/mg04-payout-foundation.test.ts`
-for correction, cancellation, idempotent replay, state conflict, history
-pagination, active-list exclusion and catalog security. Migration discipline
-coverage in `tests/integration/migrations.test.ts` now pins migration 036 and
-verifies current upgrade/replay behavior.
+for correction, cancellation, private reason retention, recursive projection
+redaction, idempotent replay, state conflict, history pagination, active-list
+exclusion and catalog security. Migration discipline coverage in
+`tests/integration/migrations.test.ts` now pins migration 036 and verifies
+current upgrade/replay behavior.
 
 ## Operational Notes
 

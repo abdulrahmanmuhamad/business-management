@@ -345,7 +345,6 @@ export interface PayoutFullProjection extends PayoutProjectionCommon {
   readonly cancellation?: {
     readonly cancelledAt: string;
     readonly cancelledBy: string;
-    readonly reason: string;
   };
 }
 

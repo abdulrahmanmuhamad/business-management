@@ -795,16 +795,21 @@
           "minLength": 1,
           "maxLength": 200,
           "pattern": ".*\\S.*"
+        },
+        "expected_revision_id": {
+          "$ref": "#/$defs/Id"
         }
       },
       "required": [
         "occurred_at",
         "method",
         "purpose",
-        "amount",
-        "expected_version"
+        "amount"
       ],
       "allOf": [
+        {
+          "$ref": "#/$defs/PayoutExpectedCurrent"
+        },
         {
           "if": {
             "properties": {
@@ -964,7 +969,8 @@
             }
           }
         }
-      ]
+      ],
+      "description": "Creates a new immutable payout revision; never overwrites an earlier revision. The original editable_until remains anchored to the initial server-side save and is not recalculated by correction."
     },
     "PayoutFull": {
       "type": "object",
@@ -1089,6 +1095,29 @@
           "minLength": 1,
           "maxLength": 200,
           "pattern": ".*\\S.*"
+        },
+        "revision_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "correction_deadline_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "is_active_for_operational_totals": {
+          "type": "boolean"
+        },
+        "cancellation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PayoutCancellationSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1109,7 +1138,12 @@
         "method",
         "purpose",
         "amount",
-        "projection"
+        "projection",
+        "revision_id",
+        "revision_number",
+        "correction_deadline_at",
+        "is_active_for_operational_totals",
+        "cancellation"
       ],
       "allOf": [
         {
@@ -1271,7 +1305,8 @@
             }
           }
         }
-      ]
+      ],
+      "description": "BM-014: revision_id/revision_number identify the immutable current revision; correction_deadline_at is exactly initial server save + 36 hours and does not move; cancelled payouts set is_active_for_operational_totals=false."
     },
     "PayoutRestricted": {
       "type": "object",
@@ -1301,6 +1336,19 @@
         },
         "projection": {
           "const": "restricted"
+        },
+        "revision_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "correction_deadline_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "is_active_for_operational_totals": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1310,9 +1358,13 @@
         "business_date",
         "status",
         "purpose",
-        "projection"
+        "projection",
+        "revision_id",
+        "revision_number",
+        "correction_deadline_at",
+        "is_active_for_operational_totals"
       ],
-      "description": "No amount, pay subject, notes, evidence or private history. This stub is not used for private advances."
+      "description": "No amount, pay subject, notes, evidence, cancellation reason or private history. The correction deadline is the nonprivate initial-save +36h timestamp for the represented payout only and does not imply mutation authority."
     },
     "Payout": {
       "oneOf": [
@@ -7078,6 +7130,19 @@
         },
         "projection": {
           "const": "creator_amount"
+        },
+        "revision_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "correction_deadline_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "is_active_for_operational_totals": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -7098,9 +7163,13 @@
         "method",
         "amount",
         "purpose",
-        "projection"
+        "projection",
+        "revision_id",
+        "revision_number",
+        "correction_deadline_at",
+        "is_active_for_operational_totals"
       ],
-      "description": "Only creator amount and ordinary own-entry metadata. No hidden pay subject, mixed evidence or unrelated private fields."
+      "description": "Only creator amount and ordinary own-entry metadata. No hidden pay subject, mixed evidence or unrelated private fields. BM-014: revision_id/revision_number identify the immutable current revision; correction_deadline_at is exactly initial server save + 36 hours and does not move; cancelled payouts set is_active_for_operational_totals=false."
     },
     "OwnPayrollCorrection": {
       "type": "object",
@@ -9027,6 +9096,201 @@
         "next_cursor"
       ],
       "description": "Only active permanent vendors linked to the path location and visible to the current caller."
+    },
+    "PayoutExpectedCurrent": {
+      "type": "object",
+      "properties": {
+        "expected_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "expected_revision_id": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "expected_version"
+          ],
+          "not": {
+            "required": [
+              "expected_revision_id"
+            ]
+          }
+        },
+        {
+          "required": [
+            "expected_revision_id"
+          ],
+          "not": {
+            "required": [
+              "expected_version"
+            ]
+          }
+        }
+      ],
+      "description": "Optimistic current-head precondition. The enclosing mutation body must supply either expected_version or expected_revision_id, but not both; stale values fail with no partial state."
+    },
+    "PayoutCancellation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "expected_revision_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "cancellation_reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": ".*\\S.*",
+          "description": "Required by primary-owner cancellation policy; accepted only when current authority permits cancellation. Public errors must not reveal private reason or authority detail."
+        }
+      },
+      "allOf": [
+        {
+          "$ref": "#/$defs/PayoutExpectedCurrent"
+        }
+      ],
+      "description": "Cancels a payout through an immutable state transition. Cancellation retains the payout, revisions, Evidence links, audit history and outbox history; it never deletes the record."
+    },
+    "PayoutCancellationSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "cancelled_by": {
+          "$ref": "#/$defs/Id"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": ".*\\S.*"
+        }
+      },
+      "required": [
+        "cancelled_at",
+        "cancelled_by",
+        "reason"
+      ],
+      "description": "Authorized cancellation projection. Restricted and creator-amount Payroll projections omit reason and all private cancellation metadata."
+    },
+    "PayoutRevisionActor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "support",
+            "service"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "description": "Actor-safe attribution only. No authority hashes, grants, support internals or audit payloads."
+    },
+    "PayoutRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "committed_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "transition": {
+          "type": "string",
+          "enum": [
+            "created",
+            "corrected",
+            "cancelled"
+          ]
+        },
+        "actor": {
+          "$ref": "#/$defs/PayoutRevisionActor"
+        },
+        "payout": {
+          "$ref": "#/$defs/Payout"
+        }
+      },
+      "required": [
+        "revision_id",
+        "revision_number",
+        "version",
+        "committed_at",
+        "transition",
+        "actor",
+        "payout"
+      ],
+      "description": "Immutable authorized revision-history row ordered by revision_number ascending. The nested payout is projected with the same Payroll privacy rules as detail/list reads."
+    },
+    "PayoutRevisionPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PayoutRevision"
+          },
+          "maxItems": 100
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Opaque authenticated continuation bound to tenant, path location, payout, projection and immutable revision ordering; contains no private counts or Payroll/cancellation/Evidence detail."
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "description": "Authorized immutable payout revision history. Unauthorized, cross-location, cross-tenant and unknown records use nondisclosing behavior."
+    },
+    "PayoutMutationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "payout": {
+          "$ref": "#/$defs/Payout"
+        },
+        "revision": {
+          "$ref": "#/$defs/PayoutRevision"
+        }
+      },
+      "required": [
+        "payout",
+        "revision"
+      ],
+      "description": "Canonical committed mutation result after current-authority revalidation. Same-key/same-payload replay returns this same authorized result only if the caller still has current authority."
     }
   }
 }

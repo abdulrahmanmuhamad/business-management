@@ -225,7 +225,11 @@
         "business_date": "2026-09-10",
         "status": "active",
         "purpose": "Payroll",
-        "projection": "restricted"
+        "projection": "restricted",
+        "revision_id": "00000000-0000-4000-8000-000000000301",
+        "revision_number": 1,
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "is_active_for_operational_totals": true
       }
     },
     {
@@ -293,7 +297,11 @@
         "amount": {
           "currency": "USD",
           "minor_units": "10000"
-        }
+        },
+        "revision_id": "00000000-0000-4000-8000-000000000301",
+        "revision_number": 1,
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "is_active_for_operational_totals": true
       }
     },
     {
@@ -321,7 +329,11 @@
           "minor_units": "10000"
         },
         "purpose": "Payroll",
-        "projection": "creator_amount"
+        "projection": "creator_amount",
+        "revision_id": "00000000-0000-4000-8000-000000000301",
+        "revision_number": 1,
+        "correction_deadline_at": "2026-09-12T09:00:00Z",
+        "is_active_for_operational_totals": true
       }
     },
     {
@@ -2382,7 +2394,12 @@
           "minor_units": "9007199254740993"
         },
         "pay_subject_id": "00000000-0000-4000-8000-000000000112",
-        "projection": "authorized"
+        "projection": "authorized",
+        "revision_id": "00000000-0000-4000-8000-000000000301",
+        "revision_number": 1,
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "is_active_for_operational_totals": true,
+        "cancellation": null
       }
     },
     {
@@ -2410,7 +2427,11 @@
           "currency": "USD",
           "minor_units": "9007199254740993"
         },
-        "projection": "creator_amount"
+        "projection": "creator_amount",
+        "revision_id": "00000000-0000-4000-8000-000000000301",
+        "revision_number": 1,
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "is_active_for_operational_totals": true
       }
     },
     {
@@ -2424,7 +2445,11 @@
         "business_date": "2026-09-20",
         "status": "active",
         "purpose": "Payroll",
-        "projection": "restricted"
+        "projection": "restricted",
+        "revision_id": "00000000-0000-4000-8000-000000000301",
+        "revision_number": 1,
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "is_active_for_operational_totals": true
       }
     },
     {
@@ -2440,7 +2465,11 @@
             "business_date": "2026-09-20",
             "status": "active",
             "purpose": "Payroll",
-            "projection": "restricted"
+            "projection": "restricted",
+            "revision_id": "00000000-0000-4000-8000-000000000301",
+            "revision_number": 1,
+            "correction_deadline_at": "2026-09-22T02:01:00Z",
+            "is_active_for_operational_totals": true
           }
         ],
         "next_cursor": "opaque-authenticated-frozen-snapshot"
@@ -2455,6 +2484,409 @@
         "next_cursor": {
           "snapshot_id": "00000000-0000-4000-8000-000000000114",
           "hidden_payroll_count": 1
+        }
+      }
+    },
+    {
+      "name": "BM-014 correction request with expected version",
+      "schema": "PayoutCorrection",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T15:00:00Z",
+        "method": "Cash",
+        "purpose": "Vendor",
+        "other_name": "Synthetic Vendor",
+        "invoice_number": "FIXTURE-002",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "12500"
+        },
+        "expected_version": 1,
+        "evidence_ids": [
+          "00000000-0000-4000-8000-000000000116"
+        ]
+      }
+    },
+    {
+      "name": "BM-014 correction request with expected revision id",
+      "schema": "PayoutCorrection",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T15:00:00Z",
+        "method": "Check",
+        "purpose": "Owner Expense",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9223372036854775807"
+        },
+        "check_number": "CHK-100",
+        "expected_revision_id": "00000000-0000-4000-8000-000000000301"
+      }
+    },
+    {
+      "name": "BM-014 correction cannot supply both preconditions",
+      "schema": "PayoutCorrection",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T15:00:00Z",
+        "method": "Cash",
+        "purpose": "Owner Expense",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "1"
+        },
+        "expected_version": 1,
+        "expected_revision_id": "00000000-0000-4000-8000-000000000301"
+      }
+    },
+    {
+      "name": "BM-014 correction requires a precondition",
+      "schema": "PayoutCorrection",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-20T15:00:00Z",
+        "method": "Cash",
+        "purpose": "Owner Expense",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "1"
+        }
+      }
+    },
+    {
+      "name": "BM-014 cancellation request with primary-owner reason",
+      "schema": "PayoutCancellation",
+      "valid": true,
+      "value": {
+        "expected_version": 2,
+        "cancellation_reason": "Duplicate payout entered in error."
+      }
+    },
+    {
+      "name": "BM-014 employee cancellation precondition without owner reason shape",
+      "schema": "PayoutCancellation",
+      "valid": true,
+      "value": {
+        "expected_revision_id": "00000000-0000-4000-8000-000000000302"
+      }
+    },
+    {
+      "name": "BM-014 cancellation rejects whitespace reason",
+      "schema": "PayoutCancellation",
+      "valid": false,
+      "value": {
+        "expected_version": 2,
+        "cancellation_reason": "   "
+      }
+    },
+    {
+      "name": "BM-014 cancellation rejects unknown property",
+      "schema": "PayoutCancellation",
+      "valid": false,
+      "value": {
+        "expected_version": 2,
+        "cancellation_reason": "Duplicate",
+        "delete_evidence": true
+      }
+    },
+    {
+      "name": "BM-014 maximum signed bigint payout correction",
+      "schema": "PayoutCorrection",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T15:00:00Z",
+        "method": "Cash",
+        "purpose": "Owner Expense",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9223372036854775807"
+        },
+        "expected_version": 1
+      }
+    },
+    {
+      "name": "BM-014 money exceeding signed bigint is semantic invalid",
+      "schema": "PayoutCorrection",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-20T15:00:00Z",
+        "method": "Cash",
+        "purpose": "Owner Expense",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "9223372036854775808"
+        },
+        "expected_version": 1
+      }
+    },
+    {
+      "name": "BM-014 full cancelled payout projection includes authorized reason",
+      "schema": "PayoutFull",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000113",
+        "tenant_id": "00000000-0000-4000-8000-000000000120",
+        "location_id": "00000000-0000-4000-8000-000000000101",
+        "version": 3,
+        "revision_id": "00000000-0000-4000-8000-000000000303",
+        "revision_number": 3,
+        "original_author_id": "00000000-0000-4000-8000-000000000111",
+        "created_at": "2026-09-20T14:01:00Z",
+        "updated_at": "2026-09-21T16:00:00Z",
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "business_date": "2026-09-20",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "editable_until": "2026-09-22T02:01:00Z",
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "source_kind": "manual",
+        "status": "cancelled",
+        "economic_event_id": "00000000-0000-4000-8000-000000000114",
+        "notes": "Synthetic payout",
+        "evidence_ids": [
+          "00000000-0000-4000-8000-000000000116"
+        ],
+        "method": "Cash",
+        "purpose": "Vendor",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "12000"
+        },
+        "invoice_number": "FIXTURE-001",
+        "other_name": "Synthetic Vendor",
+        "projection": "authorized",
+        "cancellation": {
+          "cancelled_at": "2026-09-21T16:00:00Z",
+          "cancelled_by": "00000000-0000-4000-8000-000000000111",
+          "reason": "Duplicate payout entered in error."
+        },
+        "is_active_for_operational_totals": false
+      }
+    },
+    {
+      "name": "BM-014 restricted cancelled payroll projection omits cancellation reason",
+      "schema": "PayoutRestricted",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000113",
+        "version": 3,
+        "revision_id": "00000000-0000-4000-8000-000000000303",
+        "revision_number": 3,
+        "original_author_id": "00000000-0000-4000-8000-000000000111",
+        "business_date": "2026-09-20",
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "status": "cancelled",
+        "purpose": "Payroll",
+        "projection": "restricted",
+        "is_active_for_operational_totals": false
+      }
+    },
+    {
+      "name": "BM-014 revision page preserves chronological revisions",
+      "schema": "PayoutRevisionPage",
+      "valid": true,
+      "value": {
+        "items": [
+          {
+            "revision_id": "00000000-0000-4000-8000-000000000301",
+            "revision_number": 1,
+            "version": 1,
+            "committed_at": "2026-09-20T14:01:00Z",
+            "transition": "created",
+            "actor": {
+              "id": "00000000-0000-4000-8000-000000000111",
+              "kind": "user"
+            },
+            "payout": {
+              "id": "00000000-0000-4000-8000-000000000113",
+              "tenant_id": "00000000-0000-4000-8000-000000000120",
+              "location_id": "00000000-0000-4000-8000-000000000101",
+              "version": 1,
+              "revision_id": "00000000-0000-4000-8000-000000000301",
+              "revision_number": 1,
+              "original_author_id": "00000000-0000-4000-8000-000000000111",
+              "created_at": "2026-09-20T14:01:00Z",
+              "updated_at": "2026-09-20T14:01:00Z",
+              "occurred_at": "2026-09-20T14:00:00Z",
+              "business_date": "2026-09-20",
+              "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+              "editable_until": "2026-09-22T02:01:00Z",
+              "correction_deadline_at": "2026-09-22T02:01:00Z",
+              "source_kind": "manual",
+              "status": "active",
+              "economic_event_id": "00000000-0000-4000-8000-000000000114",
+              "notes": "Synthetic payout",
+              "evidence_ids": [
+                "00000000-0000-4000-8000-000000000116"
+              ],
+              "method": "Cash",
+              "purpose": "Vendor",
+              "amount": {
+                "currency": "USD",
+                "minor_units": "12000"
+              },
+              "invoice_number": "FIXTURE-001",
+              "other_name": "Synthetic Vendor",
+              "projection": "authorized",
+              "cancellation": null,
+              "is_active_for_operational_totals": true
+            }
+          },
+          {
+            "revision_id": "00000000-0000-4000-8000-000000000303",
+            "revision_number": 3,
+            "version": 3,
+            "committed_at": "2026-09-21T16:00:00Z",
+            "transition": "cancelled",
+            "actor": {
+              "id": "00000000-0000-4000-8000-000000000111",
+              "kind": "user"
+            },
+            "payout": {
+              "id": "00000000-0000-4000-8000-000000000113",
+              "tenant_id": "00000000-0000-4000-8000-000000000120",
+              "location_id": "00000000-0000-4000-8000-000000000101",
+              "version": 3,
+              "revision_id": "00000000-0000-4000-8000-000000000303",
+              "revision_number": 3,
+              "original_author_id": "00000000-0000-4000-8000-000000000111",
+              "created_at": "2026-09-20T14:01:00Z",
+              "updated_at": "2026-09-21T16:00:00Z",
+              "occurred_at": "2026-09-20T14:00:00Z",
+              "business_date": "2026-09-20",
+              "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+              "editable_until": "2026-09-22T02:01:00Z",
+              "correction_deadline_at": "2026-09-22T02:01:00Z",
+              "source_kind": "manual",
+              "status": "cancelled",
+              "economic_event_id": "00000000-0000-4000-8000-000000000114",
+              "notes": "Synthetic payout",
+              "evidence_ids": [
+                "00000000-0000-4000-8000-000000000116"
+              ],
+              "method": "Cash",
+              "purpose": "Vendor",
+              "amount": {
+                "currency": "USD",
+                "minor_units": "12000"
+              },
+              "invoice_number": "FIXTURE-001",
+              "other_name": "Synthetic Vendor",
+              "projection": "authorized",
+              "cancellation": {
+                "cancelled_at": "2026-09-21T16:00:00Z",
+                "cancelled_by": "00000000-0000-4000-8000-000000000111",
+                "reason": "Duplicate payout entered in error."
+              },
+              "is_active_for_operational_totals": false
+            }
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "BM-014 mutation result returns canonical payout and revision",
+      "schema": "PayoutMutationResult",
+      "valid": true,
+      "value": {
+        "payout": {
+          "id": "00000000-0000-4000-8000-000000000113",
+          "tenant_id": "00000000-0000-4000-8000-000000000120",
+          "location_id": "00000000-0000-4000-8000-000000000101",
+          "version": 3,
+          "revision_id": "00000000-0000-4000-8000-000000000303",
+          "revision_number": 3,
+          "original_author_id": "00000000-0000-4000-8000-000000000111",
+          "created_at": "2026-09-20T14:01:00Z",
+          "updated_at": "2026-09-21T16:00:00Z",
+          "occurred_at": "2026-09-20T14:00:00Z",
+          "business_date": "2026-09-20",
+          "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+          "editable_until": "2026-09-22T02:01:00Z",
+          "correction_deadline_at": "2026-09-22T02:01:00Z",
+          "source_kind": "manual",
+          "status": "cancelled",
+          "economic_event_id": "00000000-0000-4000-8000-000000000114",
+          "notes": "Synthetic payout",
+          "evidence_ids": [
+            "00000000-0000-4000-8000-000000000116"
+          ],
+          "method": "Cash",
+          "purpose": "Vendor",
+          "amount": {
+            "currency": "USD",
+            "minor_units": "12000"
+          },
+          "invoice_number": "FIXTURE-001",
+          "other_name": "Synthetic Vendor",
+          "projection": "authorized",
+          "cancellation": {
+            "cancelled_at": "2026-09-21T16:00:00Z",
+            "cancelled_by": "00000000-0000-4000-8000-000000000111",
+            "reason": "Duplicate payout entered in error."
+          },
+          "is_active_for_operational_totals": false
+        },
+        "revision": {
+          "revision_id": "00000000-0000-4000-8000-000000000303",
+          "revision_number": 3,
+          "version": 3,
+          "committed_at": "2026-09-21T16:00:00Z",
+          "transition": "cancelled",
+          "actor": {
+            "id": "00000000-0000-4000-8000-000000000111",
+            "kind": "user"
+          },
+          "payout": {
+            "id": "00000000-0000-4000-8000-000000000113",
+            "tenant_id": "00000000-0000-4000-8000-000000000120",
+            "location_id": "00000000-0000-4000-8000-000000000101",
+            "version": 3,
+            "revision_id": "00000000-0000-4000-8000-000000000303",
+            "revision_number": 3,
+            "original_author_id": "00000000-0000-4000-8000-000000000111",
+            "created_at": "2026-09-20T14:01:00Z",
+            "updated_at": "2026-09-21T16:00:00Z",
+            "occurred_at": "2026-09-20T14:00:00Z",
+            "business_date": "2026-09-20",
+            "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+            "editable_until": "2026-09-22T02:01:00Z",
+            "correction_deadline_at": "2026-09-22T02:01:00Z",
+            "source_kind": "manual",
+            "status": "cancelled",
+            "economic_event_id": "00000000-0000-4000-8000-000000000114",
+            "notes": "Synthetic payout",
+            "evidence_ids": [
+              "00000000-0000-4000-8000-000000000116"
+            ],
+            "method": "Cash",
+            "purpose": "Vendor",
+            "amount": {
+              "currency": "USD",
+              "minor_units": "12000"
+            },
+            "invoice_number": "FIXTURE-001",
+            "other_name": "Synthetic Vendor",
+            "projection": "authorized",
+            "cancellation": {
+              "cancelled_at": "2026-09-21T16:00:00Z",
+              "cancelled_by": "00000000-0000-4000-8000-000000000111",
+              "reason": "Duplicate payout entered in error."
+            },
+            "is_active_for_operational_totals": false
+          }
+        }
+      }
+    },
+    {
+      "name": "BM-014 revision cursor metadata object rejected",
+      "schema": "PayoutRevisionPage",
+      "valid": false,
+      "value": {
+        "items": [],
+        "next_cursor": {
+          "hidden_payroll_count": 1,
+          "cancellation_reason": "private"
         }
       }
     }
@@ -2477,7 +2909,11 @@
     "AM-15": "opaque frozen payout cursor shape and binding fixtures",
     "AM-16": "strict payout purpose/method conditional examples",
     "AM-17": "exact large money and reference-only privacy oracles",
-    "AM-18": "tenant-wide normalized permanent-vendor identity and conflict fixtures"
+    "AM-18": "tenant-wide normalized permanent-vendor identity and conflict fixtures",
+    "BM-014-01": "payout correction window, authority and immutable revisions",
+    "BM-014-02": "payout cancellation state transition, reason privacy and active-total exclusion",
+    "BM-014-03": "payout correction/cancellation concurrency, stale preconditions and idempotency",
+    "BM-014-04": "authorized revision history and nondisclosing privacy boundaries"
   },
   "semantic_cases": [
     {
@@ -2610,7 +3046,7 @@
       "name": "permanent vendor case and outer Unicode whitespace normalization",
       "rule": "permanent_vendor_normalization",
       "valid": true,
-      "name_input": "\u2003Synthetic Supplier\u00a0",
+      "name_input": " Synthetic Supplier ",
       "equivalent_names": [
         "synthetic supplier",
         "SYNTHETIC SUPPLIER"
@@ -2621,7 +3057,7 @@
       "name": "permanent vendor repeated internal Unicode whitespace normalization",
       "rule": "permanent_vendor_normalization",
       "valid": true,
-      "name_input": "Synthetic\t\u00a0\nSupplier",
+      "name_input": "Synthetic\t \nSupplier",
       "equivalent_names": [
         "Synthetic Supplier"
       ],
@@ -2631,7 +3067,7 @@
       "name": "permanent vendor Unicode NFKC normalization",
       "rule": "permanent_vendor_normalization",
       "valid": true,
-      "name_input": "\uff33\uff59\uff4e\uff54\uff48\uff45\uff54\uff49\uff43 \u212aupplier",
+      "name_input": "Ｓｙｎｔｈｅｔｉｃ Kupplier",
       "equivalent_names": [
         "Synthetic Kupplier"
       ],
@@ -2647,7 +3083,10 @@
           "idempotency_key": "vendor-identical-1",
           "body": {
             "name": "Synthetic Supplier",
-            "location_ids": ["location-a", "location-b"]
+            "location_ids": [
+              "location-a",
+              "location-b"
+            ]
           }
         },
         {
@@ -2655,13 +3094,26 @@
           "idempotency_key": "vendor-identical-2",
           "body": {
             "name": " synthetic supplier ",
-            "location_ids": ["location-a", "location-b"]
+            "location_ids": [
+              "location-a",
+              "location-b"
+            ]
           }
         }
       ],
       "expected_outcomes": [
-        {"status": 201, "code": null, "committed": true, "replay": false},
-        {"status": 409, "code": "STATE_CONFLICT", "committed": false, "replay": false}
+        {
+          "status": 201,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "STATE_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
       ],
       "expected_committed_vendor_count": 1
     },
@@ -2675,7 +3127,10 @@
           "idempotency_key": "vendor-overlap-1",
           "body": {
             "name": "Synthetic Supplier",
-            "location_ids": ["location-a", "location-b"]
+            "location_ids": [
+              "location-a",
+              "location-b"
+            ]
           }
         },
         {
@@ -2683,13 +3138,26 @@
           "idempotency_key": "vendor-overlap-2",
           "body": {
             "name": "SYNTHETIC  SUPPLIER",
-            "location_ids": ["location-b", "location-c"]
+            "location_ids": [
+              "location-b",
+              "location-c"
+            ]
           }
         }
       ],
       "expected_outcomes": [
-        {"status": 201, "code": null, "committed": true, "replay": false},
-        {"status": 409, "code": "STATE_CONFLICT", "committed": false, "replay": false}
+        {
+          "status": 201,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "STATE_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
       ],
       "expected_committed_vendor_count": 1
     },
@@ -2703,21 +3171,35 @@
           "idempotency_key": "vendor-disjoint-1",
           "body": {
             "name": "Synthetic Supplier",
-            "location_ids": ["location-a"]
+            "location_ids": [
+              "location-a"
+            ]
           }
         },
         {
           "tenant_id": "tenant-a",
           "idempotency_key": "vendor-disjoint-2",
           "body": {
-            "name": "\u2002synthetic\u00a0supplier\u2002",
-            "location_ids": ["location-c"]
+            "name": " synthetic supplier ",
+            "location_ids": [
+              "location-c"
+            ]
           }
         }
       ],
       "expected_outcomes": [
-        {"status": 201, "code": null, "committed": true, "replay": false},
-        {"status": 409, "code": "STATE_CONFLICT", "committed": false, "replay": false}
+        {
+          "status": 201,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "STATE_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
       ],
       "expected_committed_vendor_count": 1
     },
@@ -2733,7 +3215,9 @@
           "idempotency_key": "vendor-concurrent-1",
           "body": {
             "name": "Synthetic Supplier",
-            "location_ids": ["location-a"]
+            "location_ids": [
+              "location-a"
+            ]
           }
         },
         {
@@ -2741,13 +3225,25 @@
           "idempotency_key": "vendor-concurrent-2",
           "body": {
             "name": "SYNTHETIC SUPPLIER",
-            "location_ids": ["location-c"]
+            "location_ids": [
+              "location-c"
+            ]
           }
         }
       ],
       "expected_outcomes": [
-        {"status": 201, "code": null, "committed": true, "replay": false},
-        {"status": 409, "code": "STATE_CONFLICT", "committed": false, "replay": false}
+        {
+          "status": 201,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "STATE_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
       ],
       "expected_committed_vendor_count": 1
     },
@@ -2761,7 +3257,9 @@
           "idempotency_key": "vendor-cross-tenant-a",
           "body": {
             "name": "Synthetic Supplier",
-            "location_ids": ["location-a"]
+            "location_ids": [
+              "location-a"
+            ]
           }
         },
         {
@@ -2769,13 +3267,25 @@
           "idempotency_key": "vendor-cross-tenant-b",
           "body": {
             "name": " synthetic supplier ",
-            "location_ids": ["location-z"]
+            "location_ids": [
+              "location-z"
+            ]
           }
         }
       ],
       "expected_outcomes": [
-        {"status": 201, "code": null, "committed": true, "replay": false},
-        {"status": 201, "code": null, "committed": true, "replay": false}
+        {
+          "status": 201,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 201,
+          "code": null,
+          "committed": true,
+          "replay": false
+        }
       ],
       "expected_committed_vendor_count": 2
     },
@@ -2789,7 +3299,10 @@
           "idempotency_key": "vendor-replay",
           "body": {
             "name": "Synthetic Supplier",
-            "location_ids": ["location-a", "location-b"]
+            "location_ids": [
+              "location-a",
+              "location-b"
+            ]
           }
         },
         {
@@ -2797,13 +3310,26 @@
           "idempotency_key": "vendor-replay",
           "body": {
             "name": "Synthetic Supplier",
-            "location_ids": ["location-a", "location-b"]
+            "location_ids": [
+              "location-a",
+              "location-b"
+            ]
           }
         }
       ],
       "expected_outcomes": [
-        {"status": 201, "code": null, "committed": true, "replay": false},
-        {"status": 201, "code": null, "committed": false, "replay": true}
+        {
+          "status": 201,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 201,
+          "code": null,
+          "committed": false,
+          "replay": true
+        }
       ],
       "expected_committed_vendor_count": 1
     },
@@ -2817,7 +3343,9 @@
           "idempotency_key": "vendor-changed-payload",
           "body": {
             "name": "Synthetic Supplier",
-            "location_ids": ["location-a"]
+            "location_ids": [
+              "location-a"
+            ]
           }
         },
         {
@@ -2825,13 +3353,25 @@
           "idempotency_key": "vendor-changed-payload",
           "body": {
             "name": "Different Supplier",
-            "location_ids": ["location-a"]
+            "location_ids": [
+              "location-a"
+            ]
           }
         }
       ],
       "expected_outcomes": [
-        {"status": 201, "code": null, "committed": true, "replay": false},
-        {"status": 409, "code": "IDEMPOTENCY_CONFLICT", "committed": false, "replay": false}
+        {
+          "status": 201,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "IDEMPOTENCY_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
       ],
       "expected_committed_vendor_count": 1
     },
@@ -2856,7 +3396,9 @@
         "message": "Vendor synthetic supplier already exists.",
         "existing_vendor_id": "00000000-0000-4000-8000-000000000110",
         "normalized_name": "synthetic supplier",
-        "location_bindings": ["location-a"]
+        "location_bindings": [
+          "location-a"
+        ]
       }
     },
     {
@@ -2932,6 +3474,583 @@
         "authorization": "restricted-v7",
         "snapshot": "snapshot-1"
       }
+    },
+    {
+      "name": "BM-014 employee corrects own payout before deadline",
+      "rule": "payout_mutation_authority",
+      "valid": true,
+      "action": "correct",
+      "actor_role": "employee",
+      "own_record": true,
+      "current_authority": true,
+      "has_cancel_permission": false,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:00:59Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 employee correction exact deadline is closed",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "correction window is closed",
+      "action": "correct",
+      "actor_role": "employee",
+      "own_record": true,
+      "current_authority": true,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:00Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 employee correction after window denied",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "correction window is closed",
+      "action": "correct",
+      "actor_role": "employee",
+      "own_record": true,
+      "current_authority": true,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:01Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 employee correction after losing authority denied",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "current authority is required",
+      "action": "correct",
+      "actor_role": "employee",
+      "own_record": true,
+      "current_authority": false,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:00:59Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 employee cannot correct another actor payout",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "employee correction requires own eligible payout",
+      "action": "correct",
+      "actor_role": "employee",
+      "own_record": false,
+      "current_authority": true,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:00:59Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 authorized manager correction inside window",
+      "rule": "payout_mutation_authority",
+      "valid": true,
+      "action": "correct",
+      "actor_role": "manager",
+      "exact_location_authority": true,
+      "current_authority": true,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:00:59Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 manager correction without exact-location authority denied",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "current exact-location authority is required",
+      "action": "correct",
+      "actor_role": "manager",
+      "exact_location_authority": false,
+      "current_authority": true,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:00:59Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 manager correction after window denied",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "correction window is closed",
+      "action": "correct",
+      "actor_role": "manager",
+      "exact_location_authority": true,
+      "current_authority": true,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:01Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 primary owner correction after window allowed",
+      "rule": "payout_mutation_authority",
+      "valid": true,
+      "action": "correct",
+      "actor_role": "owner",
+      "primary_owner": true,
+      "current_authority": true,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:01Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 partner manager after-window correction denied",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "after-window correction is restricted to primary owner",
+      "action": "correct",
+      "actor_role": "partner",
+      "primary_owner": false,
+      "current_authority": true,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:01Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 second correction keeps original deadline",
+      "rule": "payout_deadline_anchor",
+      "valid": true,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "correction_committed_at": "2026-09-21T00:00:00Z",
+      "represented_deadline": "2026-09-22T02:01:00Z"
+    },
+    {
+      "name": "BM-014 employee cancellation with explicit permission",
+      "rule": "payout_mutation_authority",
+      "valid": true,
+      "action": "cancel",
+      "actor_role": "employee",
+      "own_record": true,
+      "current_authority": true,
+      "has_cancel_permission": true,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:00:59Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 employee cancellation without explicit permission denied",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "explicit cancellation permission is required",
+      "action": "cancel",
+      "actor_role": "employee",
+      "own_record": true,
+      "current_authority": true,
+      "has_cancel_permission": false,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:00:59Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 employee cancellation after losing authority denied",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "current authority is required",
+      "action": "cancel",
+      "actor_role": "employee",
+      "own_record": true,
+      "current_authority": false,
+      "has_cancel_permission": true,
+      "primary_owner": false,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:00:59Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 primary owner cancellation with reason allowed",
+      "rule": "payout_mutation_authority",
+      "valid": true,
+      "action": "cancel",
+      "actor_role": "owner",
+      "primary_owner": true,
+      "current_authority": true,
+      "cancellation_reason": "Duplicate payout",
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:01Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 primary owner cancellation missing reason denied",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "primary-owner cancellation requires a nonblank reason",
+      "action": "cancel",
+      "actor_role": "owner",
+      "primary_owner": true,
+      "current_authority": true,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:01Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "active"
+    },
+    {
+      "name": "BM-014 cancellation of cancelled payout rejected",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "cancelled payouts cannot be mutated",
+      "action": "cancel",
+      "actor_role": "owner",
+      "primary_owner": true,
+      "current_authority": true,
+      "cancellation_reason": "Already closed",
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:01Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "cancelled"
+    },
+    {
+      "name": "BM-014 correction of cancelled payout rejected",
+      "rule": "payout_mutation_authority",
+      "valid": false,
+      "rejection_reason": "cancelled payouts cannot be mutated",
+      "action": "correct",
+      "actor_role": "owner",
+      "primary_owner": true,
+      "current_authority": true,
+      "initial_created_at": "2026-09-20T14:01:00Z",
+      "attempted_at": "2026-09-22T02:01:01Z",
+      "expected_deadline": "2026-09-22T02:01:00Z",
+      "record_status": "cancelled"
+    },
+    {
+      "name": "BM-014 stale expected version rejected",
+      "rule": "payout_precondition",
+      "valid": false,
+      "rejection_reason": "expected current version or revision must match current head",
+      "current_version": 3,
+      "current_revision_id": "r3",
+      "expected_version": 2
+    },
+    {
+      "name": "BM-014 expected revision accepted",
+      "rule": "payout_precondition",
+      "valid": true,
+      "current_version": 3,
+      "current_revision_id": "r3",
+      "expected_revision_id": "r3"
+    },
+    {
+      "name": "BM-014 concurrent corrections commit one transition",
+      "rule": "payout_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "idempotency_key": "a",
+          "payload": "correct-a",
+          "expected_version": 1,
+          "authority": true
+        },
+        {
+          "idempotency_key": "b",
+          "payload": "correct-b",
+          "expected_version": 1,
+          "authority": true
+        }
+      ],
+      "expected_outcomes": [
+        {
+          "status": 200,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "STATE_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
+      ],
+      "expected_revision_count": 2
+    },
+    {
+      "name": "BM-014 concurrent correction versus cancellation commits one transition",
+      "rule": "payout_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "idempotency_key": "a",
+          "payload": "correct-a",
+          "expected_version": 1,
+          "authority": true
+        },
+        {
+          "idempotency_key": "b",
+          "payload": "cancel-b",
+          "expected_version": 1,
+          "authority": true
+        }
+      ],
+      "expected_outcomes": [
+        {
+          "status": 200,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "STATE_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
+      ],
+      "expected_revision_count": 2
+    },
+    {
+      "name": "BM-014 concurrent cancellations commit one transition",
+      "rule": "payout_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "idempotency_key": "a",
+          "payload": "cancel-a",
+          "expected_version": 1,
+          "authority": true
+        },
+        {
+          "idempotency_key": "b",
+          "payload": "cancel-b",
+          "expected_version": 1,
+          "authority": true
+        }
+      ],
+      "expected_outcomes": [
+        {
+          "status": 200,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "STATE_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
+      ],
+      "expected_revision_count": 2
+    },
+    {
+      "name": "BM-014 same-key same-payload replay with authority",
+      "rule": "payout_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "idempotency_key": "same",
+          "payload": "correct-a",
+          "expected_version": 1,
+          "authority": true
+        },
+        {
+          "idempotency_key": "same",
+          "payload": "correct-a",
+          "expected_version": 1,
+          "authority": true
+        }
+      ],
+      "expected_outcomes": [
+        {
+          "status": 200,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 200,
+          "code": null,
+          "committed": false,
+          "replay": true
+        }
+      ],
+      "expected_revision_count": 2
+    },
+    {
+      "name": "BM-014 same-key replay after authority loss denied",
+      "rule": "payout_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "idempotency_key": "same",
+          "payload": "correct-a",
+          "expected_version": 1,
+          "authority": true
+        },
+        {
+          "idempotency_key": "same",
+          "payload": "correct-a",
+          "expected_version": 1,
+          "authority": false
+        }
+      ],
+      "expected_outcomes": [
+        {
+          "status": 200,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 403,
+          "code": "FORBIDDEN",
+          "committed": false,
+          "replay": false
+        }
+      ],
+      "expected_revision_count": 2
+    },
+    {
+      "name": "BM-014 same-key changed payload conflict",
+      "rule": "payout_command_sequence",
+      "valid": true,
+      "commands": [
+        {
+          "idempotency_key": "same",
+          "payload": "correct-a",
+          "expected_version": 1,
+          "authority": true
+        },
+        {
+          "idempotency_key": "same",
+          "payload": "correct-b",
+          "expected_version": 1,
+          "authority": true
+        }
+      ],
+      "expected_outcomes": [
+        {
+          "status": 200,
+          "code": null,
+          "committed": true,
+          "replay": false
+        },
+        {
+          "status": 409,
+          "code": "IDEMPOTENCY_CONFLICT",
+          "committed": false,
+          "replay": false
+        }
+      ],
+      "expected_revision_count": 2
+    },
+    {
+      "name": "BM-014 active totals exclude cancelled payouts",
+      "rule": "payout_active_totals",
+      "valid": true,
+      "records": [
+        {
+          "status": "active",
+          "minor_units": "12000"
+        },
+        {
+          "status": "cancelled",
+          "minor_units": "7000"
+        }
+      ],
+      "expected_active_total_minor_units": "12000"
+    },
+    {
+      "name": "BM-014 revision history preserves ordering and evidence",
+      "rule": "payout_revision_history",
+      "valid": true,
+      "revisions": [
+        {
+          "revision_number": 1,
+          "evidence_ids": [
+            "e1"
+          ]
+        },
+        {
+          "revision_number": 2,
+          "evidence_ids": [
+            "e1",
+            "e2"
+          ]
+        },
+        {
+          "revision_number": 3,
+          "evidence_ids": [
+            "e1",
+            "e2"
+          ]
+        }
+      ],
+      "expected_order": [
+        1,
+        2,
+        3
+      ],
+      "evidence_retained": true
+    },
+    {
+      "name": "BM-014 unauthorized revision history access nondisclosing",
+      "rule": "payout_privacy_response",
+      "valid": true,
+      "public_response": {
+        "code": "NOT_FOUND",
+        "request_id": "request-bm014-1",
+        "message": "The requested resource was not found."
+      }
+    },
+    {
+      "name": "BM-014 cross-location revision access nondisclosing",
+      "rule": "payout_privacy_response",
+      "valid": true,
+      "public_response": {
+        "code": "NOT_FOUND",
+        "request_id": "request-bm014-2",
+        "message": "The requested resource was not found."
+      }
+    },
+    {
+      "name": "BM-014 public error leaks private payout detail rejected",
+      "rule": "payout_privacy_response",
+      "valid": false,
+      "rejection_reason": "payout public error must use the exact nondisclosing envelope",
+      "public_response": {
+        "code": "NOT_FOUND",
+        "request_id": "request-bm014-3",
+        "message": "Payroll payout exists in another location.",
+        "pay_subject_id": "00000000-0000-4000-8000-000000000112",
+        "cancellation_reason": "private",
+        "evidence_ids": [
+          "00000000-0000-4000-8000-000000000116"
+        ]
+      }
+    },
+    {
+      "name": "BM-014 signed bigint maximum allowed",
+      "rule": "payout_money_range",
+      "valid": true,
+      "minor_units": "9223372036854775807"
+    },
+    {
+      "name": "BM-014 signed bigint overflow rejected",
+      "rule": "payout_money_range",
+      "valid": false,
+      "rejection_reason": "money minor_units must fit signed PostgreSQL bigint",
+      "minor_units": "9223372036854775808"
     }
   ]
 }

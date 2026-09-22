@@ -3694,7 +3694,7 @@
       "get": {
         "operationId": "listPayouts",
         "summary": "listPayouts",
-        "description": "Authorized payout list with field projection applied before serialization. The first request establishes an immutable snapshot. Every opaque authenticated cursor remains bound to tenant, path location, business date, filters, effective limit rules, authorization/projection context and snapshot, excludes later inserts, and yields no duplicate or missing rows. Scope/filter/location/snapshot changes or tampering fail safely. Cursor metadata reveals no hidden Payroll values or derivable private counts. Payroll creation authority does not imply Payroll-view authority: exact-location Payroll viewers receive PayoutFull; an employee original creator without that authority receives PayoutCreatorAmount; another employee receives PayoutRestricted; support requires exact approved Operations and Payroll view scope. READ_ONLY support may read only its explicit current scope.",
+        "description": "Authorized payout list with field projection applied before serialization. The first request establishes an immutable snapshot. Every opaque authenticated cursor remains bound to tenant, path location, business date, filters, effective limit rules, authorization/projection context and snapshot, excludes later inserts, and yields no duplicate or missing rows. Scope/filter/location/snapshot changes or tampering fail safely. Cursor metadata reveals no hidden Payroll values or derivable private counts. Payroll creation authority does not imply Payroll-view authority: exact-location Payroll viewers receive PayoutFull; an employee original creator without that authority receives PayoutCreatorAmount; another employee receives PayoutRestricted; support requires exact approved Operations and Payroll view scope. READ_ONLY support may read only its explicit current scope. BM-014: default active operational views exclude cancelled payouts from active/current calculations; explicit authorized detail/history reads may still return cancelled records through the same privacy projections.",
         "parameters": [
           {
             "name": "locationId",
@@ -3830,7 +3830,7 @@
       "get": {
         "operationId": "getPayouts",
         "summary": "getPayouts",
-        "description": "Nondisclosing detail read bound to the path location and current authority. Exact-location Payroll viewers receive PayoutFull; an employee original creator without Payroll-view authority receives PayoutCreatorAmount; another employee without that authority receives PayoutRestricted. Support requires current exact Operations and Payroll viewing scope; support origin never qualifies for creator projection. Inaccessible, foreign-tenant, wrong-location and unknown IDs are indistinguishable.",
+        "description": "Nondisclosing detail read bound to the path location and current authority. Exact-location Payroll viewers receive PayoutFull; an employee original creator without Payroll-view authority receives PayoutCreatorAmount; another employee without that authority receives PayoutRestricted. Support requires current exact Operations and Payroll viewing scope; support origin never qualifies for creator projection. Inaccessible, foreign-tenant, wrong-location and unknown IDs are indistinguishable. Cancelled records are retained and may be returned only when current authority permits this detail projection; cancellation does not expose private reason, Payroll or Evidence detail to restricted projections.",
         "parameters": [
           {
             "name": "locationId",
@@ -3945,9 +3945,9 @@
     },
     "/locations/{locationId}/payouts/{recordId}/corrections": {
       "post": {
-        "operationId": "correctPayouts",
-        "summary": "correctPayouts",
-        "description": "Employee own original 36h; manager granted same window; owner authority for explicit late correction. Preserve old sensitive revisions; invalidate old/new dates/windows. Manager delegated edits use original first-successful-save+36h and preserve author/audit/owner notice; later corrections owner-authority (including approved FULL scope).",
+        "operationId": "correctPayout",
+        "summary": "Create an immutable payout correction revision",
+        "description": "Creates one new current payout revision when the caller has current authority and the expected current version or revision still matches. Employee own and authorized-manager corrections are allowed only before the exact initial-save +36h deadline; the boundary instant itself is closed. After that original window closes, only the primary owner may correct. Corrections never reset or extend correction_deadline_at. Same-key/same-payload replay returns the canonical committed result only after current-authority revalidation; changed payload returns IDEMPOTENCY_CONFLICT; stale competitors return deterministic conflict with no partial state. Cancelled payouts cannot be corrected. Public errors remain nondisclosing for cross-tenant, cross-location, Payroll, Evidence and record-existence information.",
         "parameters": [
           {
             "name": "locationId",
@@ -3979,17 +3979,17 @@
         ],
         "responses": {
           "200": {
-            "description": "Authorized result",
+            "description": "Canonical authorized payout projection and immutable revision committed by the correction",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationReceipt"
+                  "$ref": "#/components/schemas/PayoutMutationResult"
                 }
               }
             }
           },
           "400": {
-            "description": "Malformed request",
+            "description": "Malformed request or invalid/tampered cursor",
             "content": {
               "application/json": {
                 "schema": {
@@ -4009,7 +4009,7 @@
             }
           },
           "403": {
-            "description": "Action denied",
+            "description": "Known action denied without private field detail",
             "content": {
               "application/json": {
                 "schema": {
@@ -4019,7 +4019,7 @@
             }
           },
           "404": {
-            "description": "Unknown or inaccessible object",
+            "description": "Unknown, inaccessible, foreign-tenant or wrong-location object",
             "content": {
               "application/json": {
                 "schema": {
@@ -4029,7 +4029,7 @@
             }
           },
           "409": {
-            "description": "Version/idempotency/state conflict",
+            "description": "Version/revision/idempotency/state/concurrent transition conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -4039,7 +4039,7 @@
             }
           },
           "422": {
-            "description": "Semantic validation or disabled module",
+            "description": "Semantic validation, inactive relationship, closed window, unsupported money range or disabled module",
             "content": {
               "application/json": {
                 "schema": {
@@ -4083,9 +4083,9 @@
     },
     "/locations/{locationId}/payouts/{recordId}/cancellation": {
       "post": {
-        "operationId": "cancelPayouts",
-        "summary": "cancelPayouts",
-        "description": "Actor/ownership/deadline and X grant; no evidence deletion.",
+        "operationId": "cancelPayout",
+        "summary": "Cancel a payout without deleting its immutable history",
+        "description": "Cancels the payout through one immutable state transition when the caller has current explicit cancellation authority and the expected current version or revision still matches. Employee cancellation requires the separate payout-cancel permission and current own-record authority; primary-owner cancellation requires a nonblank cancellation reason. Cancellation retains the payout record, all revisions, Evidence relationships, audit history and outbox history. Cancelled payouts are excluded from active operational totals and active/current calculations but remain available only through approved authorization and privacy projections. Replays, stale competitors and duplicate cancellation attempts use the established idempotency/state-conflict behavior without disclosing private details.",
         "parameters": [
           {
             "name": "locationId",
@@ -4117,17 +4117,17 @@
         ],
         "responses": {
           "200": {
-            "description": "Authorized result",
+            "description": "Canonical authorized payout projection and immutable revision committed by the cancellation",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationReceipt"
+                  "$ref": "#/components/schemas/PayoutMutationResult"
                 }
               }
             }
           },
           "400": {
-            "description": "Malformed request",
+            "description": "Malformed request or invalid/tampered cursor",
             "content": {
               "application/json": {
                 "schema": {
@@ -4147,7 +4147,7 @@
             }
           },
           "403": {
-            "description": "Action denied",
+            "description": "Known action denied without private field detail",
             "content": {
               "application/json": {
                 "schema": {
@@ -4157,7 +4157,7 @@
             }
           },
           "404": {
-            "description": "Unknown or inaccessible object",
+            "description": "Unknown, inaccessible, foreign-tenant or wrong-location object",
             "content": {
               "application/json": {
                 "schema": {
@@ -4167,7 +4167,7 @@
             }
           },
           "409": {
-            "description": "Version/idempotency/state conflict",
+            "description": "Version/revision/idempotency/state/concurrent transition conflict",
             "content": {
               "application/json": {
                 "schema": {
@@ -4177,7 +4177,7 @@
             }
           },
           "422": {
-            "description": "Semantic validation or disabled module",
+            "description": "Semantic validation, inactive relationship, closed window, unsupported money range or disabled module",
             "content": {
               "application/json": {
                 "schema": {
@@ -4212,7 +4212,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Cancellation"
+                "$ref": "#/components/schemas/PayoutCancellation"
               }
             }
           }
@@ -14744,6 +14744,141 @@
           }
         }
       }
+    },
+    "/locations/{locationId}/payouts/{recordId}/revisions": {
+      "get": {
+        "operationId": "listPayoutRevisions",
+        "summary": "List authorized immutable payout revisions",
+        "description": "Returns immutable payout revisions in revision_number ascending order after applying current authorization and Payroll privacy projection to every row. Authorized revision history preserves original creation, corrections and cancellation while omitting private Payroll, Evidence download/storage, cancellation reason, authority, audit and outbox internals from projections that may not see them. Unknown, cross-tenant, cross-location and unauthorized records are nondisclosing. Cursor continuations are opaque, authenticated and bound to tenant, path location, payout, projection and immutable ordering.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "recordId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized immutable revision history page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayoutRevisionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request or invalid/tampered cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Known action denied without private field detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown, inaccessible, foreign-tenant or wrong-location object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version/revision/idempotency/state/concurrent transition conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation, inactive relationship, closed window, unsupported money range or disabled module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15286,6 +15421,27 @@
       },
       "PermanentVendorPage": {
         "$ref": "schemas.json#/$defs/PermanentVendorPage"
+      },
+      "PayoutExpectedCurrent": {
+        "$ref": "schemas.json#/$defs/PayoutExpectedCurrent"
+      },
+      "PayoutCancellation": {
+        "$ref": "schemas.json#/$defs/PayoutCancellation"
+      },
+      "PayoutCancellationSummary": {
+        "$ref": "schemas.json#/$defs/PayoutCancellationSummary"
+      },
+      "PayoutRevisionActor": {
+        "$ref": "schemas.json#/$defs/PayoutRevisionActor"
+      },
+      "PayoutRevision": {
+        "$ref": "schemas.json#/$defs/PayoutRevision"
+      },
+      "PayoutRevisionPage": {
+        "$ref": "schemas.json#/$defs/PayoutRevisionPage"
+      },
+      "PayoutMutationResult": {
+        "$ref": "schemas.json#/$defs/PayoutMutationResult"
       }
     }
   }

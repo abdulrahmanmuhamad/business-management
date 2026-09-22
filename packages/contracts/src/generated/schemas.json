@@ -1112,7 +1112,7 @@
         "cancellation": {
           "anyOf": [
             {
-              "$ref": "#/$defs/PayoutCancellationSummary"
+              "$ref": "#/$defs/PayoutCancellationFullSummary"
             },
             {
               "type": "null"
@@ -7126,6 +7126,17 @@
         },
         "is_active_for_operational_totals": {
           "type": "boolean"
+        },
+        "cancellation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PayoutCancellationRedactedSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional redacted cancellation metadata. When present it omits reason completely; Foundation projections may omit the property."
         }
       },
       "required": [
@@ -7152,7 +7163,7 @@
         "correction_deadline_at",
         "is_active_for_operational_totals"
       ],
-      "description": "Only creator amount and ordinary own-entry metadata. No hidden pay subject, mixed evidence or unrelated private fields. BM-014: revision_id/revision_number identify the immutable current revision; correction_deadline_at is exactly initial server save + 36 hours and does not move; cancelled payouts set is_active_for_operational_totals=false."
+      "description": "Only creator amount and ordinary own-entry metadata. No hidden pay subject, mixed evidence or unrelated private fields. BM-014: revision_id/revision_number identify the immutable current revision; correction_deadline_at is exactly initial server save + 36 hours and does not move; cancelled payouts set is_active_for_operational_totals=false. Cancellation metadata, if returned, is redacted and never includes reason."
     },
     "OwnPayrollCorrection": {
       "type": "object",
@@ -9140,28 +9151,8 @@
       "description": "Cancels a payout through an immutable state transition. Cancellation retains the payout, revisions, Evidence links, audit history and outbox history; it never deletes the record."
     },
     "PayoutCancellationSummary": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "cancelled_at": {
-          "$ref": "#/$defs/Instant"
-        },
-        "cancelled_by": {
-          "$ref": "#/$defs/Id"
-        },
-        "reason": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4000,
-          "pattern": ".*\\S.*"
-        }
-      },
-      "required": [
-        "cancelled_at",
-        "cancelled_by",
-        "reason"
-      ],
-      "description": "Authorized cancellation projection. Restricted and creator-amount Payroll projections omit reason and all private cancellation metadata."
+      "$ref": "#/$defs/PayoutCancellationFullSummary",
+      "description": "Compatibility alias for the full cancellation summary; creator-amount projections use PayoutCancellationRedactedSummary and restricted projections expose no cancellation metadata."
     },
     "PayoutRevisionActor": {
       "type": "object",
@@ -9282,6 +9273,47 @@
         "revision"
       ],
       "description": "Canonical committed mutation result after current-authority revalidation. Same-key/same-payload replay returns this same authorized result only if the caller still has current authority."
+    },
+    "PayoutCancellationFullSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "cancelled_by": {
+          "$ref": "#/$defs/Id"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": ".*\\S.*"
+        }
+      },
+      "required": [
+        "cancelled_at",
+        "cancelled_by",
+        "reason"
+      ],
+      "description": "Full cancellation projection for viewers whose current authority resolves to the full payout projection. The normalized private reason is included only for cancelled payouts/revisions in this full projection."
+    },
+    "PayoutCancellationRedactedSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "cancelled_by": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "cancelled_at",
+        "cancelled_by"
+      ],
+      "description": "Redacted cancellation metadata for creator-amount projections. It never contains reason, renamed reason, placeholders for reason, audit details or other private cancellation fields."
     }
   }
 }

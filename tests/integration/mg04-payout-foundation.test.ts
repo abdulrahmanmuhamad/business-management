@@ -170,7 +170,7 @@ async function grant(
   actor: Actor,
   locationId: string,
   feature: "operations" | "payroll" | "schedules" | "evidence",
-  actions: readonly ("view" | "create" | "manage_settings")[],
+  actions: readonly ("view" | "create" | "edit" | "cancel" | "manage_settings")[],
   fields: readonly string[]
 ): Promise<string> {
   return delegatePermission(pool, {
@@ -338,7 +338,7 @@ async function supportGrant(
   input: {
     readonly mode: "READ_ONLY" | "FULL";
     readonly locationIds: readonly string[];
-    readonly actions: readonly ("view" | "create" | "settings")[];
+    readonly actions: readonly ("view" | "create" | "cancel" | "settings")[];
     readonly fields?: readonly string[];
     readonly recordTypes?: readonly ("operations" | "payroll" | "evidence")[];
     readonly windowMilliseconds?: number;
@@ -1946,12 +1946,14 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       status: "cancelled",
       isActiveForOperationalTotals: false,
       cancellation: {
-        cancelledBy: target.owner.userId
+        cancelledBy: target.owner.userId,
+        reason: cancellationReason
       }
     });
-    expect(cancelled.payout.cancellation).not.toHaveProperty("reason");
-    assertNoNestedKeyOrValue(cancelled, "reason", cancellationReason);
     expect(cancelled.revision).toMatchObject({ revision_number: 2, transition: "cancelled" });
+    expect(cancelled.revision.payout).toMatchObject({
+      cancellation: { reason: cancellationReason }
+    });
     const replayed = await cancelPayout(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationA,
@@ -1961,7 +1963,6 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       idempotencyKey: key
     });
     expect(replayed).toEqual(cancelled);
-    assertNoNestedKeyOrValue(replayed, "reason", cancellationReason);
     await expect(cancelPayout(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationA,
@@ -1997,8 +1998,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     });
     expect(detail).toMatchObject({ id: created.id, status: "cancelled", version: 2 });
     expect(detail).toHaveProperty("cancellation");
-    expect(detail).not.toHaveProperty("cancellation.reason");
-    assertNoNestedKeyOrValue(detail, "reason", cancellationReason);
+    expect(detail).toMatchObject({ cancellation: { reason: cancellationReason } });
     const page = await listPayouts(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationA,
@@ -2018,7 +2018,9 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       ],
       nextRevisionNumber: null
     });
-    assertNoNestedKeyOrValue(history, "reason", cancellationReason);
+    expect(history?.items[1]?.payout).toMatchObject({
+      cancellation: { reason: cancellationReason }
+    });
 
     const stored = await inspector.query<{
       reason: string; revision_json: unknown; cancellation_count: string;
@@ -2065,6 +2067,144 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     assertNoNestedKeyOrValue(stored.rows[0]?.outbox_payload, "reason", cancellationReason);
     assertNoNestedKeyOrValue(stored.rows[0]?.outbox_actor, "reason", cancellationReason);
     assertNoNestedKeyOrValue(stored.rows[0]?.stored_response, "reason", cancellationReason);
+
+    const payrollSubject = await actorAt(target, "employee", [target.locationA]);
+    const payrollCreator = await actorAt(target, "manager", [target.locationA]);
+    await grant(target, payrollCreator, target.locationA, "operations", ["view", "create", "cancel"], ["operations.*"]);
+    const payroll = await createPayout(pool, payoutInput(target, {
+      sessionId: payrollCreator.sessionId,
+      purpose: "Payroll",
+      paySubjectId: payrollSubject.employeeLocationIds[0],
+      amount: { currency: "USD", minorUnits: "333" }
+    }));
+    expect(payroll).toMatchObject({ projection: "creator_amount" });
+    const payrollKey = randomUUID();
+    const creatorCancelled = await cancelPayout(pool, {
+      sessionId: payrollCreator.sessionId,
+      locationId: target.locationA,
+      recordId: payroll.id,
+      expectedRevisionId: payroll.revisionId ?? (() => { throw new Error("payroll revision id missing"); })(),
+      cancellationReason,
+      idempotencyKey: payrollKey
+    });
+    expect(creatorCancelled.payout).toMatchObject({
+      id: payroll.id,
+      projection: "creator_amount",
+      status: "cancelled",
+      amount: { currency: "USD", minorUnits: "333" }
+    });
+    expect(creatorCancelled.payout).not.toHaveProperty("cancellation");
+    expect(creatorCancelled.revision.payout).not.toHaveProperty("cancellation");
+    assertNoNestedKeyOrValue(creatorCancelled, "reason", cancellationReason);
+    await expect(cancelPayout(pool, {
+      sessionId: payrollCreator.sessionId,
+      locationId: target.locationA,
+      recordId: payroll.id,
+      expectedRevisionId: payroll.revisionId ?? "",
+      cancellationReason,
+      idempotencyKey: payrollKey
+    })).resolves.toEqual(creatorCancelled);
+    const creatorDetail = await getPayout(pool, {
+      sessionId: payrollCreator.sessionId,
+      locationId: target.locationA,
+      recordId: payroll.id
+    });
+    expect(creatorDetail).toMatchObject({ projection: "creator_amount", status: "cancelled" });
+    assertNoNestedKeyOrValue(creatorDetail, "reason", cancellationReason);
+    await expect(listPayoutRevisions(pool, {
+      sessionId: payrollCreator.sessionId,
+      locationId: target.locationA,
+      recordId: payroll.id
+    })).resolves.toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ revision_number: 2, transition: "cancelled" })
+      ])
+    });
+    const creatorHistory = await listPayoutRevisions(pool, {
+      sessionId: payrollCreator.sessionId,
+      locationId: target.locationA,
+      recordId: payroll.id
+    });
+    assertNoNestedKeyOrValue(creatorHistory, "reason", cancellationReason);
+
+    const restrictedViewer = await actorAt(target, "manager", [target.locationA]);
+    await grant(target, restrictedViewer, target.locationA, "operations", ["view"], ["operations.*"]);
+    const restrictedDetail = await getPayout(pool, {
+      sessionId: restrictedViewer.sessionId,
+      locationId: target.locationA,
+      recordId: payroll.id
+    });
+    expect(restrictedDetail).toEqual({
+      id: payroll.id,
+      version: 2,
+      originalAuthorId: payrollCreator.membershipId,
+      businessDate: "2026-09-17",
+      status: "cancelled",
+      purpose: "Payroll",
+      projection: "restricted"
+    });
+    expect(Object.keys(restrictedDetail ?? {}).sort()).toEqual([
+      "businessDate", "id", "originalAuthorId", "projection", "purpose", "status", "version"
+    ]);
+    assertNoNestedKeyOrValue(restrictedDetail, "reason", cancellationReason);
+    await expect(listPayoutRevisions(pool, {
+      sessionId: restrictedViewer.sessionId,
+      locationId: target.locationA,
+      recordId: payroll.id
+    })).resolves.toBeNull();
+
+    await rawPayrollGrant(target, payrollCreator, target.locationA);
+    await expect(getPayout(pool, {
+      sessionId: payrollCreator.sessionId,
+      locationId: target.locationA,
+      recordId: payroll.id
+    })).resolves.toMatchObject({
+      projection: "authorized",
+      cancellation: { reason: cancellationReason }
+    });
+
+    const support = await supportGrant(target, {
+      mode: "FULL",
+      locationIds: [target.locationA],
+      actions: ["view", "create", "cancel"],
+      fields: ["operations.*", "payroll.*"],
+      recordTypes: ["operations", "payroll"]
+    });
+    const supportPayroll = await createPayout(pool, payoutInput(target, {
+      sessionId: support.sessionId,
+      supportGrantId: support.grantId,
+      purpose: "Payroll",
+      paySubjectId: payrollSubject.employeeLocationIds[0],
+      amount: { currency: "USD", minorUnits: "444" }
+    }));
+    const supportKey = randomUUID();
+    await expect(cancelPayout(pool, {
+      sessionId: support.sessionId,
+      supportGrantId: support.grantId,
+      locationId: target.locationA,
+      recordId: supportPayroll.id,
+      expectedRevisionId: supportPayroll.revisionId ?? "",
+      cancellationReason,
+      idempotencyKey: supportKey
+    })).resolves.toMatchObject({
+      payout: { projection: "authorized", cancellation: { reason: cancellationReason } }
+    });
+    await revokeSupportGrant(pool, {
+      sessionId: target.owner.sessionId,
+      grantId: support.grantId,
+      expectedVersion: support.grantVersion,
+      notes: "Synthetic reason visibility revoke",
+      idempotencyKey: randomUUID()
+    });
+    await expect(cancelPayout(pool, {
+      sessionId: support.sessionId,
+      supportGrantId: support.grantId,
+      locationId: target.locationA,
+      recordId: supportPayroll.id,
+      expectedRevisionId: supportPayroll.revisionId ?? "",
+      cancellationReason,
+      idempotencyKey: supportKey
+    })).rejects.toMatchObject({ code: "42501" });
 
     await expect(inspector.query(
       `UPDATE bm.payout_cancellations SET reason='mutated'

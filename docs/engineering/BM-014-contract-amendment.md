@@ -57,9 +57,12 @@ outbox internals.
 15. Restricted-only Payroll viewers receive nondisclosing revision-history
     behavior instead of revision rows, cursors, actor/timing metadata or wrapper
     fields that would exceed the seven-field boundary.
-16. Public errors, cursors, revision rows, events and examples remain
+16. Public errors, cursors, creator-amount/restricted revision rows, events and examples remain
     nondisclosing for cross-tenant, cross-location, Payroll, Evidence,
     cancellation reason, authority, audit and storage details.
+17. Current full projection authority may expose the normalized cancellation
+    reason on cancelled payout mutation, detail and history projections; creator
+    and restricted projections never expose it.
 
 ## Public operations added or amended
 
@@ -76,12 +79,15 @@ outbox internals.
 ## Schemas and examples
 
 Added or amended payout schemas include `PayoutExpectedCurrent`,
-`PayoutCancellation`, `PayoutCancellationSummary`, `PayoutRevisionActor`,
-`PayoutRevision`, `PayoutRevisionPage` and `PayoutMutationResult`, plus revision
-identity/deadline/active-total fields on the full and creator-amount payout
-projection variants. The restricted Payroll projection remains the exact
-seven-field `PayoutRestricted` stub and does not add revision identity, revision
-number, correction deadline, cancellation metadata or active-total status.
+`PayoutCancellation`, `PayoutCancellationFullSummary`,
+`PayoutCancellationRedactedSummary`, `PayoutCancellationSummary`,
+`PayoutRevisionActor`, `PayoutRevision`, `PayoutRevisionPage` and
+`PayoutMutationResult`, plus revision identity/deadline/active-total fields on
+the full and creator-amount payout projection variants. The full cancellation
+summary requires `reason`; the redacted creator-amount summary forbids it. The
+restricted Payroll projection remains the exact seven-field `PayoutRestricted`
+stub and does not add revision identity, revision number, correction deadline,
+cancellation metadata or active-total status.
 
 The canonical examples now cover 120 schema cases: 75 valid and 45 expected
 invalid. Semantic fixtures now cover 55 cases: 34 valid and 21 expected invalid

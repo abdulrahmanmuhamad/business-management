@@ -310,6 +310,17 @@ export type PayoutVendorProjection =
   | { readonly vendorId: string }
   | { readonly otherName: string };
 
+export interface PayoutFullCancellationSummary {
+  readonly cancelledAt: string;
+  readonly cancelledBy: string;
+  readonly reason: string;
+}
+
+export interface PayoutRedactedCancellationSummary {
+  readonly cancelledAt: string;
+  readonly cancelledBy: string;
+}
+
 interface PayoutProjectionCommon {
   readonly id: string;
   readonly tenantId: string;
@@ -342,16 +353,14 @@ export interface PayoutFullProjection extends PayoutProjectionCommon {
   readonly invoiceNumber?: string;
   readonly checkNumber?: string;
   readonly paySubjectId?: string;
-  readonly cancellation?: {
-    readonly cancelledAt: string;
-    readonly cancelledBy: string;
-  };
+  readonly cancellation?: PayoutFullCancellationSummary;
 }
 
 export interface PayoutCreatorAmountProjection extends PayoutProjectionCommon {
   readonly projection: "creator_amount";
   readonly purpose: "Payroll";
   readonly amount: ExactMoney;
+  readonly cancellation?: PayoutRedactedCancellationSummary;
 }
 
 export interface PayoutRestrictedProjection {

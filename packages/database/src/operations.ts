@@ -225,6 +225,9 @@ export function classifyOperationsConflict(error: unknown): OperationsConflictEr
   if (error.constraint === "permanent_vendor_normalized_name_state_conflict") {
     return new OperationsConflictError("STATE_CONFLICT");
   }
+  if (error.constraint === "payout_current_head_state_conflict") {
+    return new OperationsConflictError("STATE_CONFLICT");
+  }
   if (error.constraint === "operations_idempotency_conflict") {
     return new OperationsConflictError("IDEMPOTENCY_CONFLICT");
   }
@@ -312,6 +315,8 @@ interface PayoutProjectionCommon {
   readonly tenantId: string;
   readonly locationId: string;
   readonly version: number;
+  readonly revisionId?: string;
+  readonly revisionNumber?: number;
   readonly originalAuthorId: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -319,8 +324,10 @@ interface PayoutProjectionCommon {
   readonly businessDate: string;
   readonly shiftAssignmentId: string | null;
   readonly editableUntil: string;
+  readonly correctionDeadlineAt?: string;
   readonly sourceKind: "manual" | "validated_import";
   readonly status: "active" | "cancelled";
+  readonly isActiveForOperationalTotals?: boolean;
   readonly economicEventId: string | null;
   readonly method: PayoutMethod;
 }
@@ -335,6 +342,10 @@ export interface PayoutFullProjection extends PayoutProjectionCommon {
   readonly invoiceNumber?: string;
   readonly checkNumber?: string;
   readonly paySubjectId?: string;
+  readonly cancellation?: {
+    readonly cancelledAt: string;
+    readonly cancelledBy: string;
+  };
 }
 
 export interface PayoutCreatorAmountProjection extends PayoutProjectionCommon {
@@ -357,6 +368,66 @@ export type PayoutProjection =
   | PayoutFullProjection
   | PayoutCreatorAmountProjection
   | PayoutRestrictedProjection;
+
+export interface PayoutExpectedCurrent {
+  readonly expectedVersion?: number;
+  readonly expectedRevisionId?: string;
+}
+
+export interface PayoutCorrectionInput extends OperationsSessionContext, PayoutExpectedCurrent {
+  readonly locationId: string;
+  readonly recordId: string;
+  readonly occurredAt: string;
+  readonly notes?: string;
+  readonly evidenceIds?: readonly string[];
+  readonly method: PayoutMethod;
+  readonly purpose: PayoutPurpose;
+  readonly amount: ExactMoney;
+  readonly vendor?: PayoutVendorChoice;
+  readonly invoiceNumber?: string;
+  readonly checkNumber?: string;
+  readonly paySubjectId?: string;
+  readonly idempotencyKey: string;
+}
+
+export interface PayoutCancellationInput extends OperationsSessionContext, PayoutExpectedCurrent {
+  readonly locationId: string;
+  readonly recordId: string;
+  readonly cancellationReason: string;
+  readonly idempotencyKey: string;
+}
+
+export interface PayoutRevisionActor {
+  readonly id: string;
+  readonly kind: "user" | "support" | "service";
+}
+
+export interface PayoutRevision {
+  readonly revision_id: string;
+  readonly revision_number: number;
+  readonly version: number;
+  readonly committed_at: string;
+  readonly transition: "created" | "corrected" | "cancelled";
+  readonly actor: PayoutRevisionActor;
+  readonly payout: PayoutFullProjection | PayoutCreatorAmountProjection;
+}
+
+export interface PayoutMutationResult {
+  readonly payout: PayoutProjection;
+  readonly revision: PayoutRevision;
+}
+
+export interface PayoutRevisionPage {
+  readonly items: readonly PayoutRevision[];
+  readonly nextRevisionNumber: number | null;
+}
+
+export interface ListPayoutRevisionsInput extends OperationsSessionContext {
+  readonly locationId: string;
+  readonly recordId: string;
+  readonly afterRevisionNumber?: number;
+  readonly limit?: number;
+}
 
 export interface CreatePayoutInput extends OperationsSessionContext {
   readonly locationId: string;
@@ -460,6 +531,41 @@ export function validatePayoutCreateInput(input: CreatePayoutInput): ValidatedPa
   };
 }
 
+function assertExpectedCurrent(input: PayoutExpectedCurrent): void {
+  const hasVersion = input.expectedVersion !== undefined;
+  const hasRevision = input.expectedRevisionId !== undefined;
+  if (hasVersion === hasRevision) {
+    throw new TypeError("Exactly one of expectedVersion or expectedRevisionId is required.");
+  }
+  if (input.expectedVersion !== undefined &&
+      (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1)) {
+    throw new TypeError("expectedVersion must be a positive integer.");
+  }
+  if (input.expectedRevisionId !== undefined) {
+    assertUuid(input.expectedRevisionId, "expectedRevisionId");
+  }
+}
+
+export function validatePayoutCorrectionInput(input: PayoutCorrectionInput): ValidatedPayoutCreate {
+  assertUuid(input.recordId, "recordId");
+  assertExpectedCurrent(input);
+  return validatePayoutCreateInput(input);
+}
+
+function validatePayoutCancellationInput(input: PayoutCancellationInput): string {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.locationId, "locationId");
+  assertUuid(input.recordId, "recordId");
+  assertExpectedCurrent(input);
+  const reason = input.cancellationReason.trim();
+  if (reason.length === 0 || reason.length > 4000) {
+    throw new TypeError("cancellationReason must contain 1 to 4000 nonblank characters.");
+  }
+  assertPayoutIdempotencyKey(input.idempotencyKey);
+  return reason;
+}
+
 export function createPayout(
   pool: DatabasePool,
   input: CreatePayoutInput
@@ -475,6 +581,38 @@ export function createPayout(
       [...validated.evidenceIds], input.method, input.purpose, input.amount.currency,
       input.amount.minorUnits, validated.vendorId, validated.otherVendorName,
       validated.invoiceNumber, validated.checkNumber, validated.paySubjectId,
+      input.idempotencyKey]
+  ));
+}
+
+export function correctPayout(
+  pool: DatabasePool,
+  input: PayoutCorrectionInput
+): Promise<PayoutMutationResult> {
+  const validated = validatePayoutCorrectionInput(input);
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    `SELECT bm.correct_payout(
+       $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::smallint,$9,$10::uuid[],$11,$12,
+       $13,$14,$15,$16,$17,$18,$19,$20
+     ) AS result`,
+    [input.sessionId, input.supportGrantId ?? null, input.locationId, input.recordId,
+      input.expectedVersion ?? null, input.expectedRevisionId ?? null, input.occurredAt,
+      validated.sourceUtcOffsetMinutes, validated.notes, [...validated.evidenceIds],
+      input.method, input.purpose, input.amount.currency, input.amount.minorUnits,
+      validated.vendorId, validated.otherVendorName, validated.invoiceNumber,
+      validated.checkNumber, validated.paySubjectId, input.idempotencyKey]
+  ));
+}
+
+export function cancelPayout(
+  pool: DatabasePool,
+  input: PayoutCancellationInput
+): Promise<PayoutMutationResult> {
+  const reason = validatePayoutCancellationInput(input);
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    "SELECT bm.cancel_payout($1,$2,$3,$4,$5,$6,$7,$8) AS result",
+    [input.sessionId, input.supportGrantId ?? null, input.locationId, input.recordId,
+      input.expectedVersion ?? null, input.expectedRevisionId ?? null, reason,
       input.idempotencyKey]
   ));
 }
@@ -578,6 +716,32 @@ export function listPayouts(
       input.continuation?.after?.occurredAt ?? null,
       input.continuation?.after?.recordId ?? null, limit]
   ));
+}
+
+export function listPayoutRevisions(
+  pool: DatabasePool,
+  input: ListPayoutRevisionsInput
+): Promise<PayoutRevisionPage | null> {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.locationId, "locationId");
+  assertUuid(input.recordId, "recordId");
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError("limit must be an integer from 1 through 100.");
+  }
+  if (input.afterRevisionNumber !== undefined &&
+      (!Number.isSafeInteger(input.afterRevisionNumber) || input.afterRevisionNumber < 1)) {
+    throw new TypeError("afterRevisionNumber must be a positive integer.");
+  }
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: PayoutRevisionPage | null }>(
+      "SELECT bm.list_payout_revisions($1,$2,$3,$4,$5,$6) AS result",
+      [input.sessionId, input.supportGrantId ?? null, input.locationId, input.recordId,
+        input.afterRevisionNumber ?? null, limit]
+    );
+    return result.rows[0]?.result ?? null;
+  });
 }
 
 export interface CreatePermanentVendorInput extends OperationsSessionContext {

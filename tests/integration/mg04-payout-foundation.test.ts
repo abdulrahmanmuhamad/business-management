@@ -10,12 +10,16 @@ import {
   createDatabasePool,
   createPayout,
   createPermanentVendor,
+  cancelPayout,
+  correctPayout,
   createScheduleVersion,
   createTenantFoundation,
   createTemporaryCoverageGrantForSubject,
   delegatePermission,
   getPayout,
+  listPayoutRevisions,
   listPayouts,
+  OperationsConflictError,
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
@@ -23,6 +27,7 @@ import {
   revokePermission,
   revokeSupportGrant,
   revokeTemporaryCoverageGrantForSubject,
+  withApplicationTransaction,
   withTenantTransaction,
   type CreatePayoutInput
 } from "@bm/database";
@@ -278,6 +283,25 @@ function isoDatePlusDays(value: string, days: number): string {
   const date = new Date(`${value}T12:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
+}
+
+function assertNoNestedKeyOrValue(value: unknown, forbiddenKey: string, forbiddenValue: string): void {
+  const visit = (candidate: unknown): void => {
+    if (typeof candidate === "string") {
+      expect(candidate).not.toBe(forbiddenValue);
+      return;
+    }
+    if (candidate === null || typeof candidate !== "object") return;
+    if (Array.isArray(candidate)) {
+      candidate.forEach(visit);
+      return;
+    }
+    for (const [key, nested] of Object.entries(candidate as Record<string, unknown>)) {
+      expect(key).not.toBe(forbiddenKey);
+      visit(nested);
+    }
+  };
+  visit(value);
 }
 
 async function currentBusinessDate(target: Fixture): Promise<string> {
@@ -1735,39 +1759,332 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       `SELECT
         (SELECT count(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
           WHERE n.nspname='bm' AND c.relname=ANY(ARRAY[
-            'location_payout_policies','permanent_vendors','permanent_vendor_locations','payout_revisions'
+            'location_payout_policies','permanent_vendors','permanent_vendor_locations',
+            'payout_revisions','payout_cancellations'
           ]) AND c.relrowsecurity AND c.relforcerowsecurity) AS forced_tables,
         (SELECT count(*)::int FROM information_schema.role_table_grants
           WHERE table_schema='bm' AND table_name=ANY(ARRAY[
-            'location_payout_policies','permanent_vendors','permanent_vendor_locations','payout_revisions'
+            'location_payout_policies','permanent_vendors','permanent_vendor_locations',
+            'payout_revisions','payout_cancellations'
           ]) AND grantee='bm_app') AS app_table_privileges,
         (SELECT count(*)::int FROM information_schema.role_table_grants
           WHERE table_schema='bm' AND table_name=ANY(ARRAY[
-            'location_payout_policies','permanent_vendors','permanent_vendor_locations','payout_revisions'
+            'location_payout_policies','permanent_vendors','permanent_vendor_locations',
+            'payout_revisions','payout_cancellations'
           ]) AND grantee='bm_worker') AS worker_table_privileges,
         (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
           WHERE n.nspname='bm' AND p.proname=ANY(ARRAY[
             'create_payout','get_payout','list_payouts','create_permanent_vendor',
-            'project_payout_revision','payout_payroll_private_authorized'
+            'project_payout_revision','payout_payroll_private_authorized',
+            'correct_payout','cancel_payout','list_payout_revisions'
           ]) AND p.proowner <> 'bm_queue_executor'::regrole) AS bad_function_owner,
         (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
           WHERE n.nspname='bm' AND p.proname=ANY(ARRAY[
             'create_payout','get_payout','list_payouts','create_permanent_vendor',
-            'project_payout_revision','payout_payroll_private_authorized'
+            'project_payout_revision','payout_payroll_private_authorized',
+            'correct_payout','cancel_payout','list_payout_revisions'
           ]) AND NOT ('search_path=pg_catalog'=ANY(COALESCE(p.proconfig,ARRAY[]::text[]))))
           AS bad_search_path,
         (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
           WHERE n.nspname='bm' AND p.proname=ANY(ARRAY[
-            'create_payout','get_payout','list_payouts','create_permanent_vendor'
+            'create_payout','get_payout','list_payouts','create_permanent_vendor',
+            'correct_payout','cancel_payout','list_payout_revisions'
           ]) AND has_function_privilege('public',p.oid,'EXECUTE')) AS public_execute`
     );
     expect(catalog.rows[0]).toEqual({
-      forced_tables: 4,
+      forced_tables: 5,
       app_table_privileges: 0,
       worker_table_privileges: 0,
       bad_function_owner: 0,
       bad_search_path: 0,
       public_execute: 0
     });
+  });
+
+  it("BM-014 corrects payouts with immutable history, idempotency, and active-list head semantics", async () => {
+    const target = await fixture("bm014-correct");
+    const evidenceId = await cleanEvidence(target, target.locationA);
+    const created = await createPayout(pool, payoutInput(target, {
+      notes: "Initial owner expense",
+      evidenceIds: [evidenceId],
+      amount: { currency: "USD", minorUnits: "100" }
+    }));
+    expect(created).toMatchObject({
+      version: 1,
+      revisionNumber: 1,
+      correctionDeadlineAt: created.editableUntil,
+      isActiveForOperationalTotals: true
+    });
+
+    const key = randomUUID();
+    const correction = await correctPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedVersion: created.version,
+      occurredAt: "2026-09-18T11:00:00-04:00",
+      notes: "Corrected owner expense",
+      evidenceIds: [evidenceId],
+      method: "Check",
+      purpose: "Owner Expense",
+      amount: { currency: "USD", minorUnits: "125" },
+      checkNumber: "CHK-014",
+      idempotencyKey: key
+    });
+    expect(correction.payout).toMatchObject({
+      id: created.id,
+      version: 2,
+      revisionNumber: 2,
+      status: "active",
+      occurredAt: "2026-09-18T15:00:00+00:00",
+      correctionDeadlineAt: created.editableUntil,
+      isActiveForOperationalTotals: true,
+      method: "Check",
+      amount: { currency: "USD", minorUnits: "125" },
+      checkNumber: "CHK-014"
+    });
+    expect(correction.revision).toMatchObject({
+      revision_number: 2,
+      transition: "corrected",
+      payout: { id: created.id, version: 2 }
+    });
+    await expect(correctPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedVersion: created.version,
+      occurredAt: "2026-09-18T11:00:00-04:00",
+      notes: "Corrected owner expense",
+      evidenceIds: [evidenceId],
+      method: "Check",
+      purpose: "Owner Expense",
+      amount: { currency: "USD", minorUnits: "125" },
+      checkNumber: "CHK-014",
+      idempotencyKey: key
+    })).resolves.toEqual(correction);
+    await expect(correctPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedVersion: created.version,
+      occurredAt: "2026-09-18T11:00:00-04:00",
+      notes: "Different payload",
+      evidenceIds: [evidenceId],
+      method: "Check",
+      purpose: "Owner Expense",
+      amount: { currency: "USD", minorUnits: "125" },
+      checkNumber: "CHK-014",
+      idempotencyKey: key
+    })).rejects.toMatchObject({ conflictKind: "IDEMPOTENCY_CONFLICT" });
+    await expect(correctPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedVersion: created.version,
+      occurredAt: "2026-09-18T11:00:00-04:00",
+      method: "Cash",
+      purpose: "Owner Expense",
+      amount: { currency: "USD", minorUnits: "130" },
+      idempotencyKey: randomUUID()
+    })).rejects.toBeInstanceOf(OperationsConflictError);
+
+    const oldDay = await listPayouts(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      businessDate: "2026-09-17"
+    });
+    expect(oldDay.items).toEqual([]);
+    const newDay = await listPayouts(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      businessDate: "2026-09-18"
+    });
+    expect(newDay.items).toHaveLength(1);
+    expect(newDay.items[0]).toMatchObject({ id: created.id, version: 2 });
+
+    const history = await listPayoutRevisions(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      limit: 1
+    });
+    expect(history).not.toBeNull();
+    expect(history?.items).toHaveLength(1);
+    expect(history?.items[0]).toMatchObject({ revision_number: 1, transition: "created" });
+    expect(history?.nextRevisionNumber).toBe(1);
+    await expect(listPayoutRevisions(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      afterRevisionNumber: history?.nextRevisionNumber ?? undefined
+    })).resolves.toMatchObject({
+      items: [expect.objectContaining({ revision_number: 2, transition: "corrected" })],
+      nextRevisionNumber: null
+    });
+  });
+
+  it("BM-014 cancellation is retained, idempotent, and excluded from active payout pages", async () => {
+    const target = await fixture("bm014-cancel");
+    const evidenceId = await cleanEvidence(target, target.locationA);
+    const cancellationReason = "Duplicate payout entered in error.";
+    const created = await createPayout(pool, payoutInput(target, {
+      evidenceIds: [evidenceId],
+      amount: { currency: "USD", minorUnits: "200" }
+    }));
+    const key = randomUUID();
+    const cancelled = await cancelPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedRevisionId: created.revisionId ?? (() => { throw new Error("revision id missing"); })(),
+      cancellationReason,
+      idempotencyKey: key
+    });
+    expect(cancelled.payout).toMatchObject({
+      id: created.id,
+      version: 2,
+      status: "cancelled",
+      isActiveForOperationalTotals: false,
+      cancellation: {
+        cancelledBy: target.owner.userId
+      }
+    });
+    expect(cancelled.payout.cancellation).not.toHaveProperty("reason");
+    assertNoNestedKeyOrValue(cancelled, "reason", cancellationReason);
+    expect(cancelled.revision).toMatchObject({ revision_number: 2, transition: "cancelled" });
+    const replayed = await cancelPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedRevisionId: created.revisionId ?? "",
+      cancellationReason,
+      idempotencyKey: key
+    });
+    expect(replayed).toEqual(cancelled);
+    assertNoNestedKeyOrValue(replayed, "reason", cancellationReason);
+    await expect(cancelPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedVersion: 2,
+      cancellationReason: "Second cancellation",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ conflictKind: "STATE_CONFLICT" });
+    await expect(correctPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedVersion: 2,
+      occurredAt: "2026-09-17T12:30:00-04:00",
+      method: "Cash",
+      purpose: "Owner Expense",
+      amount: { currency: "USD", minorUnits: "250" },
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ conflictKind: "STATE_CONFLICT" });
+    await expect(cancelPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id,
+      expectedRevisionId: created.revisionId ?? "",
+      cancellationReason: "Changed duplicate reason",
+      idempotencyKey: key
+    })).rejects.toMatchObject({ conflictKind: "IDEMPOTENCY_CONFLICT" });
+
+    const detail = await getPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id
+    });
+    expect(detail).toMatchObject({ id: created.id, status: "cancelled", version: 2 });
+    expect(detail).toHaveProperty("cancellation");
+    expect(detail).not.toHaveProperty("cancellation.reason");
+    assertNoNestedKeyOrValue(detail, "reason", cancellationReason);
+    const page = await listPayouts(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      businessDate: "2026-09-17"
+    });
+    expect(page.items).toEqual([]);
+    assertNoNestedKeyOrValue(page, "reason", cancellationReason);
+    const history = await listPayoutRevisions(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id
+    });
+    expect(history).toMatchObject({
+      items: [
+        expect.objectContaining({ revision_number: 1, transition: "created" }),
+        expect.objectContaining({ revision_number: 2, transition: "cancelled" })
+      ],
+      nextRevisionNumber: null
+    });
+    assertNoNestedKeyOrValue(history, "reason", cancellationReason);
+
+    const stored = await inspector.query<{
+      reason: string; revision_json: unknown; cancellation_count: string;
+      audit_details: unknown; outbox_payload: unknown; outbox_actor: unknown;
+      event_type: string; aggregate_version: number; stored_response: unknown;
+    }>(
+      `SELECT cancellation.reason,
+              to_jsonb(revision.*) AS revision_json,
+              (SELECT count(*)::text FROM bm.payout_cancellations
+                WHERE tenant_id=$1 AND operation_record_id=$2) AS cancellation_count,
+              audit.details AS audit_details,
+              outbox.payload AS outbox_payload,
+              outbox.actor AS outbox_actor,
+              outbox.event_type,
+              outbox.aggregate_version,
+              command.response AS stored_response
+         FROM bm.payout_cancellations AS cancellation
+         JOIN bm.operation_record_revisions AS revision
+           ON revision.tenant_id=cancellation.tenant_id
+          AND revision.id=cancellation.operation_revision_id
+         JOIN bm.audit_events AS audit
+           ON audit.tenant_id=cancellation.tenant_id
+          AND audit.record_id=cancellation.operation_record_id
+          AND audit.record_version=revision.version
+         JOIN bm.outbox_events AS outbox
+           ON outbox.tenant_id=cancellation.tenant_id
+          AND outbox.aggregate_id=cancellation.operation_record_id
+          AND outbox.aggregate_version=revision.version
+         JOIN bm.idempotency_records AS command
+           ON command.tenant_id=cancellation.tenant_id
+          AND command.operation='operations.payout.cancel'
+        WHERE cancellation.tenant_id=$1 AND cancellation.operation_record_id=$2`,
+      [target.tenantId, created.id]
+    );
+    expect(stored.rows).toHaveLength(1);
+    expect(stored.rows[0]).toMatchObject({
+      reason: cancellationReason,
+      cancellation_count: "1",
+      event_type: "operation.changed.v1",
+      aggregate_version: 2
+    });
+    assertNoNestedKeyOrValue(stored.rows[0]?.revision_json, "reason", cancellationReason);
+    assertNoNestedKeyOrValue(stored.rows[0]?.audit_details, "reason", cancellationReason);
+    assertNoNestedKeyOrValue(stored.rows[0]?.outbox_payload, "reason", cancellationReason);
+    assertNoNestedKeyOrValue(stored.rows[0]?.outbox_actor, "reason", cancellationReason);
+    assertNoNestedKeyOrValue(stored.rows[0]?.stored_response, "reason", cancellationReason);
+
+    await expect(inspector.query(
+      `UPDATE bm.payout_cancellations SET reason='mutated'
+        WHERE tenant_id=$1 AND operation_record_id=$2`,
+      [target.tenantId, created.id]
+    )).rejects.toMatchObject({ code: "55000" });
+    await expect(withApplicationTransaction(pool, (client) => client.query(
+      "SELECT reason FROM bm.payout_cancellations WHERE tenant_id=$1",
+      [target.tenantId]
+    ))).rejects.toMatchObject({ code: "42501" });
+    expect((await inspector.query<{ reason: string }>(
+      "SELECT reason FROM bm.payout_cancellations WHERE tenant_id=$1 AND operation_record_id=$2",
+      [target.tenantId, created.id]
+    )).rows).toEqual([{ reason: cancellationReason }]);
+
+    const foreign = await fixture("bm014-cancel-outsider");
+    expect(await getPayout(pool, {
+      sessionId: foreign.owner.sessionId,
+      locationId: target.locationA,
+      recordId: created.id
+    })).toBeNull();
   });
 });

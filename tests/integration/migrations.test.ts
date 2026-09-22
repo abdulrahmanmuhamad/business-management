@@ -84,13 +84,16 @@ const bm014FoundationMigrations = ["036_bm014_payout_revisions.sql"];
 const bm014FoundationChecksum = "ff85d0fc5afab5fb92177eabac449f944d8d2d5e917d8e62d133d3ba682f7c84";
 const bm014ReasonVisibilityMigrations = ["037_bm014_cancellation_reason_visibility.sql"];
 const bm014ReasonVisibilityChecksum = "5fca122a344afe83cf5996b6aa6f959b932ec739da5d65a4a1d01cce463859dd";
+const bm015TimekeepingMigrations = ["038_bm015_timekeeping_foundation.sql"];
+const bm015TimekeepingChecksum = "5a0c36c6255e34aa1e3fc660b51e4eb0259b79868ef02f495c23a1f53ab92d04";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
   ...scheduleFoundationMigrations, ...bm009BridgeMigrations, ...bm009ReadReplayMigrations,
   ...bm010LiveAccessMigrations, ...bm011SupportMigrations, ...mg04OperationsMigrations,
   ...mg04ConcurrencyMigrations, ...mg04PayoutMigrations, ...bm013FoundationMigrations,
-  ...bm014FoundationMigrations, ...bm014ReasonVisibilityMigrations
+  ...bm014FoundationMigrations, ...bm014ReasonVisibilityMigrations,
+  ...bm015TimekeepingMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -2786,6 +2789,10 @@ describe("R2-01 clean checkout migration integrity", () => {
   it("pins the BM-014 cancellation reason visibility migration checksum", () => {
     const source = readFileSync(resolve(directory, bm014ReasonVisibilityMigrations[0] ?? ""));
     expect(migrationChecksums(source).checksum).toBe(bm014ReasonVisibilityChecksum);
+  });
+  it("pins the BM-015 timekeeping foundation migration checksum", () => {
+    const source = readFileSync(resolve(directory, bm015TimekeepingMigrations[0] ?? ""));
+    expect(migrationChecksums(source).checksum).toBe(bm015TimekeepingChecksum);
   });
   it("recognizes the authorized Operations payout slice through migration 037", () => {
     expect(readdirSync(directory).filter((name) => /^03[2-7]_.*\.sql$/u.test(name)))

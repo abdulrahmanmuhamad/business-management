@@ -1,11 +1,14 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { OperationsConflictError } from "@bm/database";
-import { parsePayoutCreate, parsePermanentVendorCreate, projectPayout, projectPermanentVendor } from "@bm/domain";
+import { parsePayoutCancellation, parsePayoutCorrection, parsePayoutCreate, parsePermanentVendorCreate,
+  projectPayout, projectPayoutMutationResult, projectPayoutRevisionPage, projectPermanentVendor } from "@bm/domain";
 import { consumeBusinessMutationRateLimit, createBusinessRateLimitStore } from "../../apps/web/lib/business-rate-limit.js";
 import { isOperationsJsonRequest, operationsIdempotencyKey, payoutDatabaseError,
   permanentVendorDatabaseError, readOperationsJson } from "../../apps/web/lib/operations-api.js";
 import { encodePayoutCursor, parsePayoutCursor, type PayoutCursorScope } from "../../apps/web/lib/payout-cursor.js";
+import { encodePayoutRevisionCursor, parsePayoutRevisionCursor,
+  type PayoutRevisionCursorScope } from "../../apps/web/lib/payout-revision-cursor.js";
 import { encodePermanentVendorCursor, parsePermanentVendorCursor,
   type PermanentVendorCursorScope } from "../../apps/web/lib/permanent-vendor-cursor.js";
 
@@ -70,6 +73,32 @@ describe("BM-013 strict application requests", () => {
   });
 });
 
+describe("BM-014 payout revision application requests", () => {
+  it("parses exact correction and cancellation current-head contracts", () => {
+    const correctionBase = Object.fromEntries(Object.entries(base).filter(([key]) => key !== "shift_assignment_id"));
+    expect(parsePayoutCorrection({ ...correctionBase, expected_version: 1, shift_assignment_id: null })).toBeNull();
+    expect(parsePayoutCorrection({ ...correctionBase, expected_version: 1 })).toMatchObject({
+      expectedVersion: 1,
+      amount: { minorUnits: "9007199254740993" }
+    });
+    expect(parsePayoutCorrection({ ...correctionBase, expected_revision_id: id(20) })).toMatchObject({
+      expectedRevisionId: id(20)
+    });
+    expect(parsePayoutCorrection({ ...correctionBase })).toBeNull();
+    expect(parsePayoutCorrection({ ...correctionBase, expected_version: 1, expected_revision_id: id(20) })).toBeNull();
+    expect(parsePayoutCorrection({ ...correctionBase, expected_version: 1,
+      amount: { currency: "USD", minor_units: "9223372036854775808" } }))
+      .toBeNull();
+
+    expect(parsePayoutCancellation({
+      expected_revision_id: id(21),
+      cancellation_reason: " Duplicate payout entered in error. "
+    })).toEqual({ expectedRevisionId: id(21), cancellationReason: "Duplicate payout entered in error." });
+    expect(parsePayoutCancellation({ expected_version: 1, cancellation_reason: "   " })).toBeNull();
+    expect(parsePayoutCancellation({ expected_version: 1, cancellation_reason: "x", actor_id: id(1) })).toBeNull();
+  });
+});
+
 describe("BM-013 public allow-list projections", () => {
   const common = { id: id(1), tenantId: id(2), locationId: id(3), version: 1, originalAuthorId: id(4),
     createdAt: "2026-09-18T16:01:00Z", updatedAt: "2026-09-18T16:01:00Z",
@@ -103,6 +132,56 @@ describe("BM-013 public allow-list projections", () => {
   });
 });
 
+describe("BM-014 payout revision serializers", () => {
+  const reason = "Duplicate payout entered in error.";
+  const common = { id: id(1), tenantId: id(2), locationId: id(3), version: 2, revisionId: id(20),
+    revisionNumber: 2, originalAuthorId: id(4), createdAt: "2026-09-18T16:01:00Z",
+    updatedAt: "2026-09-18T16:05:00Z", occurredAt: "2026-09-18T16:00:00Z", businessDate: "2026-09-18",
+    shiftAssignmentId: null, editableUntil: "2026-09-20T04:01:00Z",
+    correctionDeadlineAt: "2026-09-20T04:01:00Z", sourceKind: "manual" as const,
+    status: "cancelled" as const, isActiveForOperationalTotals: false, economicEventId: id(5),
+    method: "Cash" as const };
+  const actor = { id: id(4), kind: "user" as const };
+
+  it("includes cancellation reason only for full projection", () => {
+    const fullPayout = { ...common, projection: "authorized" as const, purpose: "Owner Expense" as const,
+      notes: "n", evidenceIds: [id(6)], amount: { currency: "USD", minorUnits: "10" },
+      cancellation: { cancelledAt: "2026-09-18T16:06:00Z", cancelledBy: id(4), reason } };
+    const full = projectPayoutMutationResult({
+      payout: fullPayout,
+      revision: { revision_id: id(20), revision_number: 2, version: 2,
+        committed_at: "2026-09-18T16:06:00Z", transition: "cancelled", actor, payout: fullPayout }
+    });
+    expect(JSON.stringify(full)).toContain(reason);
+    expect(full).toMatchObject({ payout: { cancellation: { reason } },
+      revision: { payout: { cancellation: { reason } } } });
+
+    const creatorPayout = { ...common, projection: "creator_amount" as const, purpose: "Payroll" as const,
+      amount: { currency: "USD", minorUnits: "10" },
+      cancellation: { cancelledAt: "2026-09-18T16:06:00Z", cancelledBy: id(4) } };
+    const creator = projectPayoutMutationResult({
+      payout: creatorPayout,
+      revision: { revision_id: id(20), revision_number: 2, version: 2,
+        committed_at: "2026-09-18T16:06:00Z", transition: "cancelled", actor, payout: creatorPayout }
+    });
+    expect(JSON.stringify(creator)).not.toContain(reason);
+    expect(JSON.stringify(creator)).not.toContain("\"reason\"");
+    expect(creator).toMatchObject({ payout: { cancellation: { cancelled_by: id(4) } } });
+  });
+
+  it("keeps restricted projection exactly seven fields and rejects restricted history rows", () => {
+    const restricted = projectPayout({ projection: "restricted", id: id(1), version: 2,
+      originalAuthorId: id(4), businessDate: "2026-09-18", status: "cancelled", purpose: "Payroll" });
+    expect(Object.keys(restricted)).toEqual(["id", "version", "original_author_id", "business_date",
+      "status", "purpose", "projection"]);
+    expect(() => projectPayoutRevisionPage([{
+      revision_id: id(20), revision_number: 2, version: 2, committed_at: "2026-09-18T16:06:00Z",
+      transition: "cancelled", actor, payout: { projection: "restricted", id: id(1), version: 2,
+        originalAuthorId: id(4), businessDate: "2026-09-18", status: "cancelled", purpose: "Payroll" }
+    }], null)).toThrow();
+  });
+});
+
 describe("BM-013 typed errors, rate buckets, and cursors", () => {
   it("maps only typed vendor conflicts and fails unrelated SQL closed", async () => {
     expect((await permanentVendorDatabaseError(new OperationsConflictError("STATE_CONFLICT")).json())).toMatchObject({ code: "STATE_CONFLICT" });
@@ -117,6 +196,8 @@ describe("BM-013 typed errors, rate buckets, and cursors", () => {
       operation: "operations.payout.create" }).allowed).toBe(true);
     expect(consumeBusinessMutationRateLimit({ ...input, operation: "operations.payout.create" }).allowed).toBe(false);
     expect(consumeBusinessMutationRateLimit({ ...input, operation: "operations.vendor.create" }).allowed).toBe(true);
+    expect(consumeBusinessMutationRateLimit({ ...input, operation: "operations.payout.correct" }).allowed).toBe(true);
+    expect(consumeBusinessMutationRateLimit({ ...input, operation: "operations.payout.cancel" }).allowed).toBe(true);
   });
 
   it("isolates rate limits by actor, tenant, and operation and returns an exact retry window", () => {
@@ -235,6 +316,27 @@ describe("BM-013 typed errors, rate buckets, and cursors", () => {
     for (const malformed of ["", cursor.slice(0, -1), `${cursor}x`, `${cursor}.x`, "x".repeat(2001),
       cursor.replace(/^v1/u, "v2")]) expect(parsePermanentVendorCursor(malformed, secret, scope)).toBeNull();
     expect(Buffer.from(cursor.split(".")[1] as string, "base64url").toString()).not.toMatch(/normalized|name|count/iu);
+  });
+
+  it("authenticates BM-014 revision history cursor scope without private data", () => {
+    const secret = "revision-secret-that-is-longer-than-thirty-two-encoded-bytes";
+    const scope: PayoutRevisionCursorScope = { actorUserId: id(1), sessionId: id(2), tenantId: id(3),
+      locationId: id(4), recordId: id(5), supportGrantId: null, authorityVersion: "d".repeat(64) };
+    const cursor = encodePayoutRevisionCursor(secret, scope, { limit: 2, afterRevisionNumber: 3 });
+    expect(parsePayoutRevisionCursor(cursor, secret, scope)).toEqual({
+      limit: 2, afterRevisionNumber: 3, authorityChanged: false
+    });
+    expect(Buffer.from(cursor.split(".")[1] ?? "", "base64url").toString()).not.toMatch(/reason|Duplicate payout/iu);
+    for (const changed of [
+      { ...scope, actorUserId: id(8) }, { ...scope, sessionId: id(8) }, { ...scope, tenantId: id(8) },
+      { ...scope, locationId: id(8) }, { ...scope, recordId: id(8) }, { ...scope, supportGrantId: id(8) }
+    ]) expect(parsePayoutRevisionCursor(cursor, secret, changed)).toBeNull();
+    expect(parsePayoutRevisionCursor(cursor, secret, { ...scope, authorityVersion: "e".repeat(64) }))
+      .toMatchObject({ authorityChanged: true });
+    const vendorCursor = encodePermanentVendorCursor(secret, { actorUserId: id(1), sessionId: id(2),
+      tenantId: id(3), locationId: id(4), supportGrantId: null, authorityVersion: "d".repeat(64) },
+    { limit: 2, lastVendorId: id(6) });
+    expect(parsePayoutRevisionCursor(vendorCursor, secret, scope)).toBeNull();
   });
 });
 

@@ -151,7 +151,7 @@ export async function grantPermission(
   actor: HttpActor,
   locationId: string | null,
   feature: "operations" | "payroll" | "evidence" | "schedules",
-  actions: readonly ("view" | "create" | "manage_settings")[],
+  actions: readonly ("view" | "create" | "cancel" | "manage_settings")[],
   fields: readonly string[]
 ): Promise<string> {
   if (actor.membershipId === undefined) throw new Error("Tenant membership required for delegation.");
@@ -169,7 +169,7 @@ export async function grantOperations(
   target: HttpTenant,
   actor: HttpActor,
   locationId: string,
-  actions: readonly ("view" | "create" | "manage_settings")[] = ["view", "create", "manage_settings"]
+  actions: readonly ("view" | "create" | "cancel" | "manage_settings")[] = ["view", "create", "manage_settings"]
 ): Promise<string> {
   return grantPermission(pool, target, actor, locationId, "operations", actions,
     ["operations.*", "operations.vendors"]);
@@ -180,7 +180,7 @@ export async function grantTemporaryCoverage(
   target: HttpTenant,
   actor: HttpActor,
   locationId: string,
-  actions: readonly ("view" | "create")[] = ["view", "create"]
+  actions: readonly ("view" | "create" | "cancel")[] = ["view", "create"]
 ): Promise<{ readonly temporaryCoverageGrantId: string; readonly version: number }> {
   if (actor.membershipId === undefined) throw new Error("Coverage subject membership is missing.");
   return createTemporaryCoverageGrantForSubject(pool, {

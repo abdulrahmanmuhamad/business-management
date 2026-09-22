@@ -4,7 +4,9 @@ export const BUSINESS_MUTATION_WINDOW_MILLISECONDS = 60_000;
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
 export type BusinessMutationOperation =
+  | "operations.payout.cancel"
   | "operations.payout.create"
+  | "operations.payout.correct"
   | "operations.vendor.create"
   | "operations.safe_drop.create"
   | "schedule.template.create"

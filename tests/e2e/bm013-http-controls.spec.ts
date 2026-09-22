@@ -297,6 +297,8 @@ test.describe("BM-013 running-HTTP controls", () => {
         tenant_id: foreign.tenantId,
         location_id: foreign.locations[0],
         version: 1,
+        revision_id: expect.stringMatching(UUID),
+        revision_number: 1,
         original_author_id: foreignMembershipId,
         created_at: expect.stringMatching(UTC_INSTANT),
         updated_at: expect.stringMatching(UTC_INSTANT),
@@ -304,14 +306,17 @@ test.describe("BM-013 running-HTTP controls", () => {
         business_date: String(foreignPayoutBody.occurred_at).slice(0, 10),
         shift_assignment_id: null,
         editable_until: expect.stringMatching(UTC_INSTANT),
+        correction_deadline_at: expect.stringMatching(UTC_INSTANT),
         source_kind: "manual",
         status: "active",
+        is_active_for_operational_totals: true,
         economic_event_id: expect.stringMatching(UUID),
         method: "Cash",
         notes: "",
         evidence_ids: [],
         purpose: "Owner Expense",
         amount: { currency: "USD", minor_units: "101" },
+        cancellation: null,
         projection: "authorized"
       });
       const serializedForeignPayout = JSON.stringify(foreignPayout);

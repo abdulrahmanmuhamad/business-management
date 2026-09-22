@@ -2661,6 +2661,79 @@
       }
     },
     {
+      "name": "BM-014 creator cancelled payroll projection may include only redacted cancellation metadata",
+      "schema": "PayoutCreatorAmount",
+      "valid": true,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000123",
+        "tenant_id": "00000000-0000-4000-8000-000000000120",
+        "location_id": "00000000-0000-4000-8000-000000000101",
+        "version": 2,
+        "revision_id": "00000000-0000-4000-8000-000000000323",
+        "revision_number": 2,
+        "original_author_id": "00000000-0000-4000-8000-000000000111",
+        "created_at": "2026-09-20T14:01:00Z",
+        "updated_at": "2026-09-21T16:00:00Z",
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "business_date": "2026-09-20",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "editable_until": "2026-09-22T02:01:00Z",
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "source_kind": "manual",
+        "status": "cancelled",
+        "economic_event_id": "00000000-0000-4000-8000-000000000114",
+        "method": "Cash",
+        "purpose": "Payroll",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "777"
+        },
+        "projection": "creator_amount",
+        "is_active_for_operational_totals": false,
+        "cancellation": {
+          "cancelled_at": "2026-09-21T16:00:00Z",
+          "cancelled_by": "00000000-0000-4000-8000-000000000111"
+        }
+      }
+    },
+    {
+      "name": "BM-014 creator cancelled payroll projection rejects cancellation reason",
+      "schema": "PayoutCreatorAmount",
+      "valid": false,
+      "value": {
+        "id": "00000000-0000-4000-8000-000000000123",
+        "tenant_id": "00000000-0000-4000-8000-000000000120",
+        "location_id": "00000000-0000-4000-8000-000000000101",
+        "version": 2,
+        "revision_id": "00000000-0000-4000-8000-000000000323",
+        "revision_number": 2,
+        "original_author_id": "00000000-0000-4000-8000-000000000111",
+        "created_at": "2026-09-20T14:01:00Z",
+        "updated_at": "2026-09-21T16:00:00Z",
+        "occurred_at": "2026-09-20T14:00:00Z",
+        "business_date": "2026-09-20",
+        "shift_assignment_id": "00000000-0000-4000-8000-000000000115",
+        "editable_until": "2026-09-22T02:01:00Z",
+        "correction_deadline_at": "2026-09-22T02:01:00Z",
+        "source_kind": "manual",
+        "status": "cancelled",
+        "economic_event_id": "00000000-0000-4000-8000-000000000114",
+        "method": "Cash",
+        "purpose": "Payroll",
+        "amount": {
+          "currency": "USD",
+          "minor_units": "777"
+        },
+        "projection": "creator_amount",
+        "is_active_for_operational_totals": false,
+        "cancellation": {
+          "cancelled_at": "2026-09-21T16:00:00Z",
+          "cancelled_by": "00000000-0000-4000-8000-000000000111",
+          "reason": "Duplicate payout entered in error."
+        }
+      }
+    },
+    {
       "name": "BM-014 revision page preserves chronological revisions",
       "schema": "PayoutRevisionPage",
       "valid": true,

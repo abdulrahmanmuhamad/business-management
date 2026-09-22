@@ -15442,6 +15442,12 @@
       },
       "PayoutMutationResult": {
         "$ref": "schemas.json#/$defs/PayoutMutationResult"
+      },
+      "PayoutCancellationFullSummary": {
+        "$ref": "schemas.json#/$defs/PayoutCancellationFullSummary"
+      },
+      "PayoutCancellationRedactedSummary": {
+        "$ref": "schemas.json#/$defs/PayoutCancellationRedactedSummary"
       }
     }
   }

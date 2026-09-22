@@ -23,9 +23,10 @@ operation model:
 - `bm.payout_revisions` stores immutable payout economic facts for each
   revision.
 - New `bm.payout_cancellations` stores one immutable cancellation transition per
-  payout and retains the private cancellation reason. The retained reason is not
-  projected through payout detail, frozen lists, mutation responses or revision
-  history.
+  payout and retains the private cancellation reason. Migration
+  `037_bm014_cancellation_reason_visibility.sql` aligns projection visibility so
+  the retained reason is returned only through the authorized full payout
+  projection; creator-amount and restricted projections omit it.
 
 The original save instant stays `operation_records.first_saved_at`.
 `correction_deadline_at` is projected as `first_saved_at + interval '36 hours'`
@@ -61,8 +62,9 @@ history rows.
 Audit and outbox events remain reference-only: no amount, Payroll subject,
 Evidence details, vendor identity, notes, invoice/check number or private
 cancellation reason is written into public event payloads. Payout cancellation
-projections expose cancellation status/timestamp/actor metadata only; they do
-not include a `reason` property.
+projections expose the reason only when the caller's current authority resolves
+to the full projection; creator-amount mutation/replay/detail/history and
+restricted detail/history do not include a `reason` property.
 
 ## Validation
 
@@ -83,12 +85,14 @@ Focused coverage added in `tests/integration/mg04-payout-foundation.test.ts`
 for correction, cancellation, private reason retention, recursive projection
 redaction, idempotent replay, state conflict, history pagination, active-list
 exclusion and catalog security. Migration discipline coverage in
-`tests/integration/migrations.test.ts` now pins migration 036 and verifies
-current upgrade/replay behavior.
+`tests/integration/migrations.test.ts` now pins migrations 036 and 037 and
+verifies current upgrade/replay behavior.
 
 ## Operational Notes
 
 Rollback is forward-only database rollback: restore from backup or apply an
 approved forward remediation migration. Migration 036 creates new objects and
-does not rewrite migrations 001-035. Existing BM-013 payout rows remain valid as
-baseline revision 1 rows in the existing operation/payout revision model.
+migration 037 replaces only the executor-owned projection function; neither
+rewrites migrations 001-035 or stored payout/revision/cancellation rows.
+Existing BM-013 payout rows remain valid as baseline revision 1 rows in the
+existing operation/payout revision model.

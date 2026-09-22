@@ -60,6 +60,7 @@ const revisionHistoryMetadataFields = [
   "cancelled_at",
   "cancelled_by"
 ];
+const distinctiveCancellationReason = "Duplicate payout entered in error.";
 
 function sortedKeys(value) {
   return Object.keys(value).sort();
@@ -124,6 +125,22 @@ for (const example of examples.cases) {
   else invalidCount += 1;
 
   visitObjects(example.value, (object) => {
+    if (example.valid && object.projection === "creator_amount") {
+      if (Object.hasOwn(object, "reason")) {
+        throw new Error(
+          `Example ${JSON.stringify(example.name)} creator-amount projection exposes reason`
+        );
+      }
+      if (
+        object.cancellation &&
+        typeof object.cancellation === "object" &&
+        Object.hasOwn(object.cancellation, "reason")
+      ) {
+        throw new Error(
+          `Example ${JSON.stringify(example.name)} creator-amount cancellation exposes reason`
+        );
+      }
+    }
     if (object.purpose === "Payroll" && object.projection === "restricted") {
       for (const field of restrictedPayrollForbiddenFields) {
         if (Object.hasOwn(object, field)) {
@@ -139,6 +156,15 @@ for (const example of examples.cases) {
           `Example ${JSON.stringify(example.name)} restricted Payroll projection`
         );
       }
+    }
+    if (
+      example.valid &&
+      (object.projection === "creator_amount" || object.projection === "restricted") &&
+      JSON.stringify(object).includes(distinctiveCancellationReason)
+    ) {
+      throw new Error(
+        `Example ${JSON.stringify(example.name)} leaks the distinctive cancellation reason outside full projection`
+      );
     }
   });
 

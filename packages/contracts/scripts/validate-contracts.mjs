@@ -28,6 +28,77 @@ const schemaDocument = JSON.parse(await readFile(schemasPath, "utf8"));
 const examples = JSON.parse(await readFile(resolve(generated, "examples.json"), "utf8"));
 const events = JSON.parse(await readFile(resolve(generated, "events.json"), "utf8"));
 const schemaUri = pathToFileURL(schemasPath).href;
+const restrictedPayrollFields = [
+  "id",
+  "version",
+  "original_author_id",
+  "business_date",
+  "status",
+  "purpose",
+  "projection"
+];
+const restrictedPayrollForbiddenFields = [
+  "revision_id",
+  "revision_number",
+  "correction_deadline_at",
+  "is_active_for_operational_totals",
+  "cancellation",
+  "cancellation_reason",
+  "cancelled_at",
+  "cancelled_by"
+];
+const revisionHistoryMetadataFields = [
+  "revision_id",
+  "revision_number",
+  "committed_at",
+  "transition",
+  "actor",
+  "correction_deadline_at",
+  "is_active_for_operational_totals",
+  "cancellation",
+  "cancellation_reason",
+  "cancelled_at",
+  "cancelled_by"
+];
+
+function sortedKeys(value) {
+  return Object.keys(value).sort();
+}
+
+function assertExactSet(actual, expected, label) {
+  const actualText = [...actual].sort().join("\u0000");
+  const expectedText = [...expected].sort().join("\u0000");
+  if (actualText !== expectedText) {
+    throw new Error(`${label} must be exactly ${expected.join(", ")}, got ${[...actual].sort().join(", ")}`);
+  }
+}
+
+function visitObjects(value, visitor) {
+  if (!value || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const item of value) visitObjects(item, visitor);
+    return;
+  }
+  visitor(value);
+  for (const child of Object.values(value)) visitObjects(child, visitor);
+}
+
+const payoutRestrictedSchema = schemaDocument.$defs.PayoutRestricted;
+assertExactSet(
+  Object.keys(payoutRestrictedSchema.properties ?? {}),
+  restrictedPayrollFields,
+  "PayoutRestricted property set"
+);
+assertExactSet(
+  payoutRestrictedSchema.required ?? [],
+  restrictedPayrollFields,
+  "PayoutRestricted required field set"
+);
+for (const field of restrictedPayrollForbiddenFields) {
+  if (Object.hasOwn(payoutRestrictedSchema.properties ?? {}, field)) {
+    throw new Error(`PayoutRestricted must not expose ${field}`);
+  }
+}
 // JSON Schema permits conditional branches to require properties declared by a
 // surrounding schema. The frozen document uses that valid pattern.
 const ajv = new Ajv2020({
@@ -51,9 +122,51 @@ for (const example of examples.cases) {
   }
   if (actual) validCount += 1;
   else invalidCount += 1;
+
+  visitObjects(example.value, (object) => {
+    if (object.purpose === "Payroll" && object.projection === "restricted") {
+      for (const field of restrictedPayrollForbiddenFields) {
+        if (Object.hasOwn(object, field)) {
+          throw new Error(
+            `Example ${JSON.stringify(example.name)} restricted Payroll projection exposes ${field}`
+          );
+        }
+      }
+      if (example.valid) {
+        assertExactSet(
+          sortedKeys(object),
+          restrictedPayrollFields,
+          `Example ${JSON.stringify(example.name)} restricted Payroll projection`
+        );
+      }
+    }
+  });
+
+  if (example.schema === "PayoutRevisionPage" && example.valid) {
+    visitObjects(example.value, (object) => {
+      if (object.purpose === "Payroll" && object.projection === "restricted") {
+        throw new Error(
+          `Example ${JSON.stringify(example.name)} must not model restricted Payroll revision history as a public page`
+        );
+      }
+      for (const field of revisionHistoryMetadataFields) {
+        if (
+          Object.hasOwn(object, field) &&
+          object.purpose === "Payroll" &&
+          object.projection === "restricted"
+        ) {
+          throw new Error(
+            `Example ${JSON.stringify(example.name)} restricted revision payload exposes ${field}`
+          );
+        }
+      }
+    });
+  }
 }
 
 function validateSemanticCase(example) {
+  const canonicalInstant = (value) => value.replace(".000Z", "Z");
+
   if (example.rule === "permanent_vendor_create") {
     const requested = example.body?.location_ids ?? [];
     if (!requested.includes(example.path_location_id)) {
@@ -195,7 +308,266 @@ function validateSemanticCase(example) {
       ? { valid: true }
       : {
           valid: false,
-          reason: "cursor continuation must preserve all bound scope and snapshot dimensions"
+        reason: "cursor continuation must preserve all bound scope and snapshot dimensions"
+      };
+  }
+
+  if (example.rule === "payout_mutation_authority") {
+    if (example.record_status === "cancelled") {
+      return {
+        valid: false,
+        reason: "cancelled payouts cannot be mutated"
+      };
+    }
+
+    if (example.current_authority !== true) {
+      return { valid: false, reason: "current authority is required" };
+    }
+
+    if (example.actor_role === "manager" && example.exact_location_authority !== true) {
+      return {
+        valid: false,
+        reason: "current exact-location authority is required"
+      };
+    }
+
+    const deadlineMs = Date.parse(example.initial_created_at) + 36 * 60 * 60 * 1000;
+    const expectedDeadline = canonicalInstant(new Date(deadlineMs).toISOString());
+    if (expectedDeadline !== example.expected_deadline) {
+      return {
+        valid: false,
+        reason: "correction deadline must equal initial server save plus 36 hours"
+      };
+    }
+
+    const attemptedAtMs = Date.parse(example.attempted_at);
+    const insideOriginalWindow = attemptedAtMs < deadlineMs;
+
+    if (example.action === "correct") {
+      if (example.actor_role === "employee" && example.own_record !== true) {
+        return {
+          valid: false,
+          reason: "employee correction requires own eligible payout"
+        };
+      }
+      if (!insideOriginalWindow && example.primary_owner !== true) {
+        const role = example.actor_role;
+        return {
+          valid: false,
+          reason: role === "employee" || role === "manager"
+            ? "correction window is closed"
+            : "after-window correction is restricted to primary owner"
+        };
+      }
+      return { valid: true };
+    }
+
+    if (example.action === "cancel") {
+      if (example.actor_role === "employee" && example.has_cancel_permission !== true) {
+        return {
+          valid: false,
+          reason: "explicit cancellation permission is required"
+        };
+      }
+      if (example.primary_owner === true) {
+        const reason = example.cancellation_reason;
+        if (typeof reason !== "string" || !/\S/u.test(reason)) {
+          return {
+            valid: false,
+            reason: "primary-owner cancellation requires a nonblank reason"
+          };
+        }
+      }
+      return { valid: true };
+    }
+  }
+
+  if (example.rule === "payout_deadline_anchor") {
+    const expectedDeadline = canonicalInstant(new Date(
+      Date.parse(example.initial_created_at) + 36 * 60 * 60 * 1000
+    ).toISOString());
+    return expectedDeadline === example.represented_deadline
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "correction deadline must remain anchored to initial server save"
+        };
+  }
+
+  if (example.rule === "payout_precondition") {
+    const valid =
+      example.expected_version === example.current_version ||
+      example.expected_revision_id === example.current_revision_id;
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "expected current version or revision must match current head"
+        };
+  }
+
+  if (example.rule === "payout_command_sequence") {
+    const idempotency = new Map();
+    let currentVersion = 1;
+    let terminal = false;
+    const outcomes = [];
+
+    for (const command of example.commands ?? []) {
+      const prior = idempotency.get(command.idempotency_key);
+      if (prior) {
+        if (prior.payload !== command.payload) {
+          outcomes.push({
+            status: 409,
+            code: "IDEMPOTENCY_CONFLICT",
+            committed: false,
+            replay: false
+          });
+          continue;
+        }
+        if (command.authority !== true) {
+          outcomes.push({
+            status: 403,
+            code: "FORBIDDEN",
+            committed: false,
+            replay: false
+          });
+          continue;
+        }
+        outcomes.push({
+          status: 200,
+          code: null,
+          committed: false,
+          replay: true
+        });
+        continue;
+      }
+
+      idempotency.set(command.idempotency_key, { payload: command.payload });
+      if (command.authority !== true) {
+        outcomes.push({
+          status: 403,
+          code: "FORBIDDEN",
+          committed: false,
+          replay: false
+        });
+        continue;
+      }
+      if (terminal || command.expected_version !== currentVersion) {
+        outcomes.push({
+          status: 409,
+          code: "STATE_CONFLICT",
+          committed: false,
+          replay: false
+        });
+        continue;
+      }
+      currentVersion += 1;
+      terminal = command.payload.startsWith("cancel-");
+      outcomes.push({ status: 200, code: null, committed: true, replay: false });
+    }
+
+    const outcomesMatch =
+      JSON.stringify(outcomes) === JSON.stringify(example.expected_outcomes);
+    return outcomesMatch && currentVersion === example.expected_revision_count
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "payout command outcomes must preserve idempotency, authority revalidation and single-head concurrency"
+        };
+  }
+
+  if (example.rule === "payout_active_totals") {
+    const activeTotal = (example.records ?? [])
+      .filter((record) => record.status === "active")
+      .reduce((sum, record) => sum + BigInt(record.minor_units), 0n)
+      .toString();
+    return activeTotal === example.expected_active_total_minor_units
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "cancelled payouts must be excluded from active totals"
+        };
+  }
+
+  if (example.rule === "payout_revision_history") {
+    const revisionNumbers = (example.revisions ?? []).map((revision) => revision.revision_number);
+    const ordered =
+      JSON.stringify(revisionNumbers) === JSON.stringify(example.expected_order);
+    const evidenceRetained = (example.revisions ?? []).every((revision, index, revisions) => {
+      if (index === 0) return true;
+      return revisions[index - 1].evidence_ids.every((id) => revision.evidence_ids.includes(id));
+    });
+    return ordered && evidenceRetained === example.evidence_retained
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "payout revisions must preserve immutable ordering and evidence associations"
+        };
+  }
+
+  if (example.rule === "payout_revision_history_access") {
+    if (example.projection !== "restricted") return { valid: true };
+    const response = example.public_response ?? {};
+    const exactKeys = ["code", "message", "request_id"];
+    const valid =
+      response.code === "NOT_FOUND" &&
+      response.message === "The requested resource was not found." &&
+      typeof response.request_id === "string" &&
+      response.request_id.length > 0 &&
+      Object.keys(response).sort().join("\u0000") === exactKeys.sort().join("\u0000");
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "restricted Payroll revision history must use the exact nondisclosing public envelope"
+        };
+  }
+
+  if (example.rule === "payout_restricted_revision_payload") {
+    const payloads = example.restricted_payloads ?? [];
+    const valid =
+      payloads.length > 0 &&
+      payloads.every((payload) => {
+        assertExactSet(
+          sortedKeys(payload),
+          restrictedPayrollFields,
+          `Semantic example ${JSON.stringify(example.name)} restricted Payroll payload`
+        );
+        return payload.purpose === "Payroll" && payload.projection === "restricted";
+      }) &&
+      payloads.every((payload) => JSON.stringify(payload) === JSON.stringify(payloads[0]));
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "hidden Payroll revision variations must not change the restricted payload"
+        };
+  }
+
+  if (example.rule === "payout_privacy_response") {
+    const response = example.public_response ?? {};
+    const exactKeys = ["code", "message", "request_id"];
+    const valid =
+      response.code === "NOT_FOUND" &&
+      response.message === "The requested resource was not found." &&
+      typeof response.request_id === "string" &&
+      response.request_id.length > 0 &&
+      Object.keys(response).sort().join("\u0000") === exactKeys.sort().join("\u0000");
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "payout public error must use the exact nondisclosing envelope"
+        };
+  }
+
+  if (example.rule === "payout_money_range") {
+    const value = BigInt(example.minor_units);
+    return value <= 9223372036854775807n && value >= -9223372036854775808n
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "money minor_units must fit signed PostgreSQL bigint"
         };
   }
 

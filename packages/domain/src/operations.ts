@@ -260,6 +260,29 @@ export interface PayoutCreateCommand {
   readonly paySubjectId?: string;
 }
 
+export interface PayoutExpectedCurrentCommand {
+  readonly expectedVersion?: number;
+  readonly expectedRevisionId?: string;
+}
+
+export interface PayoutCorrectionCommand extends PayoutExpectedCurrentCommand {
+  readonly occurredAt: string;
+  readonly notes?: string;
+  readonly evidenceIds?: readonly string[];
+  readonly method: "Cash" | "Check";
+  readonly purpose: "Vendor" | "Payroll" | "Owner Expense";
+  readonly amount: { readonly currency: string; readonly minorUnits: string };
+  readonly vendor?: { readonly kind: "permanent"; readonly vendorId: string } |
+    { readonly kind: "other"; readonly otherName: string };
+  readonly invoiceNumber?: string;
+  readonly checkNumber?: string;
+  readonly paySubjectId?: string;
+}
+
+export interface PayoutCancellationCommand extends PayoutExpectedCurrentCommand {
+  readonly cancellationReason: string;
+}
+
 export interface PermanentVendorCreateCommand {
   readonly name: string;
   readonly locationIds: readonly string[];
@@ -270,6 +293,8 @@ export interface PayoutSourceCommon {
   readonly tenantId: string;
   readonly locationId: string;
   readonly version: number;
+  readonly revisionId?: string;
+  readonly revisionNumber?: number;
   readonly originalAuthorId: string;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -277,10 +302,23 @@ export interface PayoutSourceCommon {
   readonly businessDate: string;
   readonly shiftAssignmentId: string | null;
   readonly editableUntil: string;
+  readonly correctionDeadlineAt?: string;
   readonly sourceKind: "manual" | "validated_import";
   readonly status: "active" | "cancelled";
+  readonly isActiveForOperationalTotals?: boolean;
   readonly economicEventId: string | null;
   readonly method: "Cash" | "Check";
+}
+
+export interface PayoutFullCancellationSummarySource {
+  readonly cancelledAt: string;
+  readonly cancelledBy: string;
+  readonly reason: string;
+}
+
+export interface PayoutRedactedCancellationSummarySource {
+  readonly cancelledAt: string;
+  readonly cancelledBy: string;
 }
 
 export type PayoutSourceProjection =
@@ -294,11 +332,13 @@ export type PayoutSourceProjection =
       readonly invoiceNumber?: string;
       readonly checkNumber?: string;
       readonly paySubjectId?: string;
+      readonly cancellation?: PayoutFullCancellationSummarySource | null;
     })
   | (PayoutSourceCommon & {
       readonly projection: "creator_amount";
       readonly purpose: "Payroll";
       readonly amount: { readonly currency: string; readonly minorUnits: string };
+      readonly cancellation?: PayoutRedactedCancellationSummarySource | null;
     })
   | {
       readonly projection: "restricted";
@@ -315,6 +355,26 @@ export interface PermanentVendorSourceProjection {
   readonly version: number;
   readonly name: string;
   readonly locationBindings: readonly { readonly locationId: string }[];
+}
+
+export interface PayoutRevisionActorSource {
+  readonly id: string;
+  readonly kind: "user" | "support" | "service";
+}
+
+export interface PayoutRevisionSource {
+  readonly revision_id: string;
+  readonly revision_number: number;
+  readonly version: number;
+  readonly committed_at: string;
+  readonly transition: "created" | "corrected" | "cancelled";
+  readonly actor: PayoutRevisionActorSource;
+  readonly payout: Exclude<PayoutSourceProjection, { readonly projection: "restricted" }>;
+}
+
+export interface PayoutMutationResultSource {
+  readonly payout: PayoutSourceProjection;
+  readonly revision: PayoutRevisionSource;
 }
 
 function normalizedText(value: unknown, maximum: number): string | null {
@@ -382,6 +442,88 @@ export function parsePayoutCreate(value: unknown): PayoutCreateCommand | null {
   };
 }
 
+function parseExpectedCurrent(body: Record<string, unknown>): PayoutExpectedCurrentCommand | null {
+  const hasVersion = Object.hasOwn(body, "expected_version");
+  const hasRevision = Object.hasOwn(body, "expected_revision_id");
+  if (hasVersion === hasRevision) return null;
+  if (hasVersion) {
+    return Number.isSafeInteger(body.expected_version) && Number(body.expected_version) >= 1
+      ? { expectedVersion: body.expected_version as number } : null;
+  }
+  return uuid(body.expected_revision_id) ? { expectedRevisionId: body.expected_revision_id } : null;
+}
+
+function parsePayoutEconomicFields(body: Record<string, unknown>): Omit<PayoutCreateCommand, "shiftAssignmentId"> | null {
+  if (!isSafeDropInstant(body.occurred_at) ||
+      !["Cash", "Check"].includes(body.method as string) ||
+      !["Vendor", "Payroll", "Owner Expense"].includes(body.purpose as string) ||
+      (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;
+  const amount = parsePositiveMoney(body.amount);
+  if (amount === null || (amount.minorUnits.length === 19 && amount.minorUnits > "9223372036854775807")) return null;
+  let evidenceIds: readonly string[] | undefined;
+  if (body.evidence_ids !== undefined) {
+    if (!Array.isArray(body.evidence_ids) || body.evidence_ids.length > 20 ||
+        body.evidence_ids.some((id) => !uuid(id)) || new Set(body.evidence_ids).size !== body.evidence_ids.length) {
+      return null;
+    }
+    evidenceIds = body.evidence_ids as string[];
+  }
+  const invoiceText = body.invoice_number === undefined ? undefined : normalizedText(body.invoice_number, 120);
+  const checkText = body.check_number === undefined ? undefined : normalizedText(body.check_number, 80);
+  const otherText = body.other_name === undefined ? undefined : normalizedText(body.other_name, 200);
+  if ((body.invoice_number !== undefined && invoiceText === null) ||
+      (body.check_number !== undefined && checkText === null) ||
+      (body.other_name !== undefined && otherText === null) ||
+      (body.vendor_id !== undefined && !uuid(body.vendor_id)) ||
+      (body.pay_subject_id !== undefined && !uuid(body.pay_subject_id))) return null;
+  const invoiceNumber = invoiceText ?? undefined;
+  const checkNumber = checkText ?? undefined;
+  const otherName = otherText ?? undefined;
+  const method = body.method as PayoutCreateCommand["method"];
+  const purpose = body.purpose as PayoutCreateCommand["purpose"];
+  if (method === "Cash" && body.check_number !== undefined) return null;
+  if (purpose === "Vendor") {
+    if (invoiceNumber === undefined || (body.vendor_id === undefined) === (otherName === undefined) ||
+        body.pay_subject_id !== undefined) return null;
+  } else if (purpose === "Payroll") {
+    if (body.pay_subject_id === undefined || body.vendor_id !== undefined || otherName !== undefined ||
+        body.invoice_number !== undefined) return null;
+  } else if (body.vendor_id !== undefined || otherName !== undefined || body.invoice_number !== undefined ||
+      body.pay_subject_id !== undefined) return null;
+  const vendor = purpose !== "Vendor" ? undefined : body.vendor_id !== undefined
+    ? { kind: "permanent" as const, vendorId: body.vendor_id as string }
+    : { kind: "other" as const, otherName: otherName as string };
+  return {
+    occurredAt: body.occurred_at as string,
+    ...(body.notes === undefined ? {} : { notes: body.notes as string }),
+    ...(evidenceIds === undefined ? {} : { evidenceIds }),
+    method, purpose, amount,
+    ...(vendor === undefined ? {} : { vendor }),
+    ...(invoiceNumber === undefined ? {} : { invoiceNumber }),
+    ...(checkNumber === undefined ? {} : { checkNumber }),
+    ...(body.pay_subject_id === undefined ? {} : { paySubjectId: body.pay_subject_id as string })
+  };
+}
+
+export function parsePayoutCorrection(value: unknown): PayoutCorrectionCommand | null {
+  const body = strictObject(value, [
+    "occurred_at", "notes", "evidence_ids", "method", "purpose", "amount", "invoice_number",
+    "check_number", "pay_subject_id", "expected_version", "vendor_id", "other_name", "expected_revision_id"
+  ]);
+  if (body === null) return null;
+  const current = parseExpectedCurrent(body);
+  const economic = parsePayoutEconomicFields(body);
+  return current === null || economic === null ? null : { ...economic, ...current };
+}
+
+export function parsePayoutCancellation(value: unknown): PayoutCancellationCommand | null {
+  const body = strictObject(value, ["expected_version", "expected_revision_id", "cancellation_reason"]);
+  if (body === null) return null;
+  const current = parseExpectedCurrent(body);
+  const reason = normalizedText(body.cancellation_reason, 4000);
+  return current === null || reason === null ? null : { cancellationReason: reason, ...current };
+}
+
 export function parsePermanentVendorCreate(value: unknown): PermanentVendorCreateCommand | null {
   const body = strictObject(value, ["name", "location_ids"]);
   const name = normalizedText(body?.name, 200);
@@ -408,14 +550,46 @@ function projectPayoutCommon(value: PayoutSourceCommon) {
       (value.economicEventId !== null && !uuid(value.economicEventId)) || !["Cash", "Check"].includes(value.method)) {
     throw new TypeError("Payout projection is inconsistent.");
   }
+  const revisionFields = value.revisionId === undefined && value.revisionNumber === undefined &&
+      value.correctionDeadlineAt === undefined && value.isActiveForOperationalTotals === undefined ? {} : (() => {
+        if (!uuid(value.revisionId) || !Number.isSafeInteger(value.revisionNumber) || Number(value.revisionNumber) < 1 ||
+            !isSafeDropInstant(value.correctionDeadlineAt) ||
+            typeof value.isActiveForOperationalTotals !== "boolean") {
+          throw new TypeError("Payout revision projection is inconsistent.");
+        }
+        return {
+          revision_id: value.revisionId,
+          revision_number: value.revisionNumber,
+          correction_deadline_at: value.correctionDeadlineAt,
+          is_active_for_operational_totals: value.isActiveForOperationalTotals
+        };
+      })();
   return {
     id: value.id, tenant_id: value.tenantId, location_id: value.locationId, version: value.version,
     original_author_id: value.originalAuthorId, created_at: value.createdAt, updated_at: value.updatedAt,
     occurred_at: value.occurredAt, business_date: value.businessDate,
     shift_assignment_id: value.shiftAssignmentId, editable_until: value.editableUntil,
     source_kind: value.sourceKind, status: value.status, economic_event_id: value.economicEventId,
-    method: value.method
+    method: value.method, ...revisionFields
   };
+}
+
+function projectFullCancellationSummary(value: PayoutFullCancellationSummarySource | null | undefined, requireNull: boolean) {
+  if (value === undefined) return requireNull ? { cancellation: null } : {};
+  if (value === null) return { cancellation: null };
+  if (!isSafeDropInstant(value.cancelledAt) || !uuid(value.cancelledBy) || normalizedText(value.reason, 4000) === null) {
+    throw new TypeError("Payout cancellation projection is inconsistent.");
+  }
+  return { cancellation: { cancelled_at: value.cancelledAt, cancelled_by: value.cancelledBy, reason: value.reason } };
+}
+
+function projectRedactedCancellationSummary(value: PayoutRedactedCancellationSummarySource | null | undefined) {
+  if (value === undefined) return {};
+  if (value === null) return { cancellation: null };
+  if (!isSafeDropInstant(value.cancelledAt) || !uuid(value.cancelledBy)) {
+    throw new TypeError("Payout cancellation projection is inconsistent.");
+  }
+  return { cancellation: { cancelled_at: value.cancelledAt, cancelled_by: value.cancelledBy } };
 }
 
 export function projectPayout(value: PayoutSourceProjection): Record<string, unknown> {
@@ -429,7 +603,8 @@ export function projectPayout(value: PayoutSourceProjection): Record<string, unk
   const common = projectPayoutCommon(value);
   if (value.projection === "creator_amount") {
     if (value.purpose !== "Payroll" || !validMoney(value.amount)) throw new TypeError("Payout projection is inconsistent.");
-    return { ...common, amount: projectMoney(value.amount), purpose: "Payroll", projection: "creator_amount" };
+    return { ...common, amount: projectMoney(value.amount), purpose: "Payroll", projection: "creator_amount",
+      ...projectRedactedCancellationSummary(value.cancellation) };
   }
   if (!validMoney(value.amount) || typeof value.notes !== "string" || value.notes.length > 4000 ||
       !Array.isArray(value.evidenceIds) || value.evidenceIds.length > 20 ||
@@ -452,11 +627,38 @@ export function projectPayout(value: PayoutSourceProjection): Record<string, unk
     ...(otherName === undefined ? {} : { other_name: otherName }),
     ...(value.invoiceNumber === undefined ? {} : { invoice_number: value.invoiceNumber }),
     ...(value.checkNumber === undefined ? {} : { check_number: value.checkNumber }),
-    ...(value.paySubjectId === undefined ? {} : { pay_subject_id: value.paySubjectId }), projection: "authorized" };
+    ...(value.paySubjectId === undefined ? {} : { pay_subject_id: value.paySubjectId }), projection: "authorized",
+    ...projectFullCancellationSummary(value.cancellation, value.revisionId !== undefined) };
 }
 
 export function projectPayoutPage(items: readonly PayoutSourceProjection[], nextCursor: string | null) {
   return { items: items.map(projectPayout), next_cursor: nextCursor };
+}
+
+export function projectPayoutRevision(value: PayoutRevisionSource): Record<string, unknown> {
+  const payout = value.payout as PayoutSourceProjection;
+  if (!uuid(value.revision_id) || !Number.isSafeInteger(value.revision_number) || value.revision_number < 1 ||
+      !Number.isSafeInteger(value.version) || value.version < 1 || !isSafeDropInstant(value.committed_at) ||
+      !["created", "corrected", "cancelled"].includes(value.transition) ||
+      !uuid(value.actor.id) || !["user", "support", "service"].includes(value.actor.kind) ||
+      payout.projection === "restricted") throw new TypeError("Payout revision projection is inconsistent.");
+  return {
+    revision_id: value.revision_id,
+    revision_number: value.revision_number,
+    version: value.version,
+    committed_at: value.committed_at,
+    transition: value.transition,
+    actor: { id: value.actor.id, kind: value.actor.kind },
+    payout: projectPayout(payout)
+  };
+}
+
+export function projectPayoutMutationResult(value: PayoutMutationResultSource): Record<string, unknown> {
+  return { payout: projectPayout(value.payout), revision: projectPayoutRevision(value.revision) };
+}
+
+export function projectPayoutRevisionPage(items: readonly PayoutRevisionSource[], nextCursor: string | null) {
+  return { items: items.map(projectPayoutRevision), next_cursor: nextCursor };
 }
 
 export function projectPermanentVendor(value: PermanentVendorSourceProjection) {

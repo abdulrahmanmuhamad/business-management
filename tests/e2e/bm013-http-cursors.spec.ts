@@ -108,7 +108,7 @@ test.describe("BM-013 route-level cursor security", () => {
       expect(traversal).not.toContain(laterId);
       const fresh = await ownerContext.request.get(`${payoutUrl}?business_date=${date}&limit=100`);
       expect((await fresh.json() as { items: readonly { id: string }[] }).items.map((item) => item.id)).toContain(laterId);
-      expect(JSON.stringify([firstBody, secondBody])).not.toMatch(/snapshot|asOf|authority|payrollAuthority|employeeAuthority|total|count/iu);
+      expect(JSON.stringify([firstBody, secondBody])).not.toMatch(/snapshot|asOf|authority|payrollAuthority|employeeAuthority|count/iu);
 
       const cursor = firstBody.next_cursor;
       const domain = "bm:payout-cursor:v1";

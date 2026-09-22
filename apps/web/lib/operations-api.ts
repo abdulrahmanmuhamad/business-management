@@ -92,7 +92,7 @@ export function operationsDatabaseError(error: unknown, operation: "create" | "g
   }
 }
 
-export function payoutDatabaseError(error: unknown, operation: "create" | "get" | "list"): Response {
+export function payoutDatabaseError(error: unknown, operation: "create" | "correct" | "cancel" | "get" | "list" | "history"): Response {
   if (error instanceof OperationsConflictError) {
     return error.conflictKind === "IDEMPOTENCY_CONFLICT"
       ? operationsError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.")
@@ -108,7 +108,7 @@ export function payoutDatabaseError(error: unknown, operation: "create" | "get" 
     case "42501": return operationsError("FORBIDDEN", 403, "Payout access is not authorized.");
     case "BM404": case "P0002": case "23503":
       return operationsError("NOT_FOUND", 404, "The requested payout was not found.");
-    case "BM409": case "40001": case "55000": return operation === "list"
+    case "BM409": case "40001": case "55000": return ["correct", "cancel", "history", "list"].includes(operation)
       ? operationsError("STATE_CONFLICT", 409, "The payout state changed. Restart pagination.")
       : operationsError("UNAVAILABLE", 503, "Payouts are temporarily unavailable.");
     case "BM422": case "22003": case "22023": case "23514":

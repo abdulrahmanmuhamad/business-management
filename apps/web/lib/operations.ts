@@ -1,4 +1,6 @@
 import {
+  cancelPayout,
+  correctPayout,
   createPayout,
   createPermanentVendor,
   createSafeDrop,
@@ -6,11 +8,13 @@ import {
   getPermanentVendor,
   getSafeDrop,
   listPayouts,
+  listPayoutRevisions,
   listPermanentVendors,
   listSafeDrops,
   type DatabasePool,
   type OperationsSessionContext,
   type PayoutPage,
+  type PayoutRevisionPage,
   type PermanentVendorPage,
   type SafeDropContinuation,
   type SafeDropKeyset,
@@ -18,7 +22,10 @@ import {
 } from "@bm/database";
 import {
   projectPayout,
+  projectPayoutMutationResult,
   projectPayoutPage,
+  projectPayoutRevision,
+  projectPayoutRevisionPage,
   projectPermanentVendor,
   projectPermanentVendorPage,
   projectSafeDrop,
@@ -26,6 +33,8 @@ import {
   type PublicSafeDrop,
   type PublicSafeDropPage,
   type PayoutCreateCommand,
+  type PayoutCancellationCommand,
+  type PayoutCorrectionCommand,
   type SafeDropCreateCommand
 } from "@bm/domain";
 
@@ -142,6 +151,34 @@ export function createPayoutApplication(pool: DatabasePool, input: OperationsSes
     .then((result) => safeProject(() => projectPayout(result)));
 }
 
+export function correctPayoutApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly recordId: string; readonly body: PayoutCorrectionCommand;
+  readonly idempotencyKey: string;
+}): Promise<Record<string, unknown>> {
+  return correctPayout(pool, {
+    sessionId: input.sessionId,
+    ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
+    locationId: input.locationId,
+    recordId: input.recordId,
+    ...input.body,
+    idempotencyKey: input.idempotencyKey
+  }).then((result) => safeProject(() => projectPayoutMutationResult(result)));
+}
+
+export function cancelPayoutApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly recordId: string; readonly body: PayoutCancellationCommand;
+  readonly idempotencyKey: string;
+}): Promise<Record<string, unknown>> {
+  return cancelPayout(pool, {
+    sessionId: input.sessionId,
+    ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
+    locationId: input.locationId,
+    recordId: input.recordId,
+    ...input.body,
+    idempotencyKey: input.idempotencyKey
+  }).then((result) => safeProject(() => projectPayoutMutationResult(result)));
+}
+
 export async function getPayoutApplication(pool: DatabasePool, input: OperationsSessionContext & {
   readonly locationId: string; readonly recordId: string;
 }): Promise<Record<string, unknown> | null> {
@@ -169,6 +206,27 @@ export async function listPayoutsApplication(pool: DatabasePool, input: Operatio
   if (foundation.hasMore !== (foundation.nextKey !== null)) throw new OperationsProjectionConflictError();
   safeProject(() => foundation.items.map(projectPayout));
   return { foundation, project: (nextCursor) => safeProject(() => projectPayoutPage(foundation.items, nextCursor)) };
+}
+
+export interface PayoutRevisionApplicationPage {
+  readonly foundation: PayoutRevisionPage;
+  readonly project: (nextCursor: string | null) => ReturnType<typeof projectPayoutRevisionPage>;
+}
+
+export async function listPayoutRevisionsApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly recordId: string; readonly limit: number; readonly afterRevisionNumber?: number;
+}): Promise<PayoutRevisionApplicationPage | null> {
+  const foundation = await listPayoutRevisions(pool, {
+    sessionId: input.sessionId,
+    ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
+    locationId: input.locationId,
+    recordId: input.recordId,
+    limit: input.limit,
+    ...(input.afterRevisionNumber === undefined ? {} : { afterRevisionNumber: input.afterRevisionNumber })
+  });
+  if (foundation === null) return null;
+  safeProject(() => foundation.items.map(projectPayoutRevision));
+  return { foundation, project: (nextCursor) => safeProject(() => projectPayoutRevisionPage(foundation.items, nextCursor)) };
 }
 
 export function createPermanentVendorApplication(pool: DatabasePool, input: OperationsSessionContext & {

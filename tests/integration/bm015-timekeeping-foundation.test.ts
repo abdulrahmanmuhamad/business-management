@@ -364,6 +364,21 @@ async function timeLogSideEffects(
   return row;
 }
 
+async function authorizationCatalogSnapshot() {
+  const result = await inspector.query<{
+    database_acl: string | null;
+    policy_count: string;
+    membership_count: string;
+  }>(
+    `SELECT (SELECT datacl::text FROM pg_database WHERE datname=current_database()) AS database_acl,
+            (SELECT count(*)::text FROM pg_policy) AS policy_count,
+            (SELECT count(*)::text FROM pg_auth_members) AS membership_count`
+  );
+  const row = result.rows[0];
+  if (row === undefined) throw new Error("Missing authorization catalog snapshot.");
+  return row;
+}
+
 async function currentWeekTimes(database: DatabasePool): Promise<WeekTimes> {
   const result = await database.query<WeekTimes>(
     `WITH basis AS (
@@ -766,6 +781,66 @@ afterAll(async () => {
 });
 
 describe("BM-015 timekeeping foundation", () => {
+  it("keeps a real exported-boundary PostgreSQL 42501 on the internal error path", async () => {
+    const scheduled = await scheduledLogFixture("bm015-real-acl-42501");
+    const idempotencyKey = randomUUID();
+    const input = correctionInput(scheduled, "real PostgreSQL ACL failure", { idempotencyKey });
+    const beforeEffects = await timeLogSideEffects(
+      scheduled.target.tenantId,
+      scheduled.log.id,
+      idempotencyKey,
+      scheduled.subject.userId
+    );
+    const beforePay = await getOwnPay(pool, { sessionId: scheduled.subject.sessionId, limit: 10 });
+    const beforeCatalog = await authorizationCatalogSnapshot();
+    const roleName = `bm015_acl_${randomUUID().replaceAll("-", "")}`;
+    const rolePassword = `${randomUUID().replaceAll("-", "")}${randomUUID().replaceAll("-", "")}`;
+    if (!/^bm015_acl_[0-9a-f]{32}$/u.test(roleName) || !/^[0-9a-f]{64}$/u.test(rolePassword)) {
+      throw new Error("Generated ephemeral PostgreSQL credentials failed the strict allowlist.");
+    }
+
+    let ephemeralPool: DatabasePool | undefined;
+    let databaseError: unknown;
+    await inspector.query(
+      `CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '${rolePassword}'`
+    );
+    try {
+      const ephemeralUrl = new URL(runtimeUrl);
+      ephemeralUrl.username = roleName;
+      ephemeralUrl.password = rolePassword;
+      ephemeralPool = createDatabasePool(ephemeralUrl.toString());
+      try {
+        await correctTimeLog(ephemeralPool, input);
+      } catch (error) {
+        databaseError = error;
+      }
+    } finally {
+      await ephemeralPool?.end();
+      await inspector.query(
+        `SELECT pg_terminate_backend(pid)
+           FROM pg_stat_activity
+          WHERE usename=$1 AND pid<>pg_backend_pid()`,
+        [roleName]
+      );
+      await inspector.query(`DROP ROLE "${roleName}"`);
+    }
+
+    expect(databaseError).toBeDefined();
+    expect(databaseError).not.toBeInstanceOf(TimekeepingAuthorizationError);
+    expect(databaseError).toMatchObject({ code: "42501" });
+    expect(databaseError).not.toMatchObject({ code: "FORBIDDEN" });
+    expect(databaseError).not.toMatchObject({ code: "BM403" });
+    expect(await timeLogSideEffects(
+      scheduled.target.tenantId,
+      scheduled.log.id,
+      idempotencyKey,
+      scheduled.subject.userId
+    )).toEqual(beforeEffects);
+    expect(await getOwnPay(pool, { sessionId: scheduled.subject.sessionId, limit: 10 })).toEqual(beforePay);
+    expect((await inspector.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [roleName])).rowCount).toBe(0);
+    expect(await authorizationCatalogSnapshot()).toEqual(beforeCatalog);
+  });
+
   it("revalidates scheduled corrections that remain fully contained, including exact boundaries", async () => {
     const { target, subject, log } = await scheduledLogFixture("bm015-correct-contained");
 

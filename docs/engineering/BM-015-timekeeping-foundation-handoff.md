@@ -12,6 +12,8 @@ R4 replay-authority remediation starting SHA verified before edits: `e52256c33e3
 
 R5 authority-serialization remediation starting SHA verified before edits: `f466c1732497969edd980cae3c5402b0495e1b18`
 
+R7 real-database merge-gate evidence starting SHA verified before edits: `81466c52eda34076b4a11a172b93fcc4f4f8eaf0`
+
 Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 
 ## Scope Implemented
@@ -59,6 +61,13 @@ Invalidation-first is safe because replay waits for the conflicting row update, 
 - Direct classifier and exported-boundary tests prove `BM403` becomes the bounded canonical authorization error, while table ACL, RLS, and executor-role `42501` examples remain the original internal error. Existing `BM409` state/idempotency behavior and unrelated database failures remain unchanged.
 - The existing `ReplayRaceCase` / `proveBothSerializationOrders` barrier harness now covers canonical session invalidation (`DELETE FROM bm_auth.sessions`) and the user-status fact consulted by replay (`UPDATE bm_auth.users SET status='suspended'`). Invalidation-first and replay-first both require `pg_blocking_pids` evidence. Rejected and later replays preserve the time-log head, revision/break/audit/outbox/idempotency snapshots, worked seconds, and pay snapshot; replay-first returns the exact stored response once before later denial.
 
+## R7 real PostgreSQL 42501 boundary proof
+
+- One focused integration case creates a unique `bm015_acl_` login role from random hexadecimal material, with a random test-local password and no membership in `bm_app` or any executor role. The test connects to the disposable database through a real `pg.Pool` using that role and invokes the actual exported `correctTimeLog` boundary with an otherwise valid scheduled-log correction.
+- The production transaction path reaches PostgreSQL and its real `SET LOCAL ROLE bm_app` fails with SQLSTATE `42501`. The original database error remains internal/unexpected: it is not a `TimekeepingAuthorizationError`, `FORBIDDEN`, or `BM403`. No HTTP route or serializer exists in BM-015 Foundation scope, so R7 does not add one merely to test public serialization.
+- Before and after the rejected call, the test equality-checks the time-log head/version/revision, breaks, audit events, outbox events, matching idempotency records including stored responses, worked seconds, and own-pay projection. Every value remains unchanged.
+- Cleanup always ends the ephemeral pool, relies on the production boundary's rollback path for its failed transaction, terminates only sessions for the exact generated role, and drops that exact role. Post-cleanup assertions prove the role is absent and the database ACL, policy count, and role-membership count equal their pre-test snapshots. No shared role privilege or RLS policy is revoked or changed.
+
 ## Traceability Matrix
 
 | ID / source | Foundation capability | Tables / constraints / policies | Authority and privacy | Idempotency / concurrency | Audit / outbox | Test evidence | Status |
@@ -101,11 +110,11 @@ Passed in this run:
 - `corepack pnpm db:reset:test`
 - `corepack pnpm db:migrate:test`
 - `corepack pnpm vitest run --config vitest.unit.config.ts tests/unit/timekeeping-errors.test.ts` -> 1 file / 7 passed / 0 failed / 0 skipped / 0 todo
-- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 1 file / 24 passed / 0 failed / 0 skipped / 0 todo
-- Entire focused BM-015 suite, three independent fresh-state runs -> each run 1 file / 24 passed / 0 failed / 0 skipped / 0 todo; no retries
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 1 file / 25 passed / 0 failed / 0 skipped / 0 todo
+- R7 adds exactly one genuine integration case to the prior 24-case focused BM-015 suite; no existing case was removed, combined, skipped, or changed.
 - `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts --no-file-parallelism` -> 1 file / 54 passed / 0 failed / 0 skipped / 0 todo
 - `corepack pnpm test:unit` -> 26 files / 429 tests passed
-- `corepack pnpm test:integration` -> 23 files / 489 tests passed
+- `corepack pnpm test:integration` -> 23 files / 490 tests passed
 - `corepack pnpm build` -> passed; Better Auth emitted expected local schema-mismatch diagnostics during static page collection.
 - `corepack pnpm test:e2e` -> 45 tests passed
 - `corepack pnpm check` -> passed; repeated env, lint, typecheck, contracts, unit, integration, build, and e2e gates.

@@ -85,7 +85,7 @@ const bm014FoundationChecksum = "ff85d0fc5afab5fb92177eabac449f944d8d2d5e917d8e6
 const bm014ReasonVisibilityMigrations = ["037_bm014_cancellation_reason_visibility.sql"];
 const bm014ReasonVisibilityChecksum = "5fca122a344afe83cf5996b6aa6f959b932ec739da5d65a4a1d01cce463859dd";
 const bm015TimekeepingMigrations = ["038_bm015_timekeeping_foundation.sql"];
-const bm015TimekeepingChecksum = "5a0c36c6255e34aa1e3fc660b51e4eb0259b79868ef02f495c23a1f53ab92d04";
+const bm015TimekeepingChecksum = "e0e8d6c2de4daa980cacefd2076e7c0a2647945bfc728b9de91af7ecc1d0f60f";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -656,7 +656,7 @@ describe("forward migration discipline", () => {
   }));
   it("atomically rejects migration 035 when migration-034 vendor state is nonempty", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -3));
+      await applyExactMigrations(url, allMigrations.slice(0, allMigrations.indexOf(bm013FoundationMigrations[0] ?? "")));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -714,7 +714,7 @@ describe("forward migration discipline", () => {
     }));
   it("upgrades 030 support rows conservatively and installs the BM-011 command boundary", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -7));
+      await applyExactMigrations(url, allMigrations.slice(0, allMigrations.indexOf(bm011SupportMigrations[0] ?? "")));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -777,14 +777,15 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-7)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-8)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
           "applied 034_mg04_operations_payouts.sql",
           "applied 035_bm013_foundation_followup.sql",
           "applied 036_bm014_payout_revisions.sql",
-          "applied 037_bm014_cancellation_reason_visibility.sql"
+          "applied 037_bm014_cancellation_reason_visibility.sql",
+          "applied 038_bm015_timekeeping_foundation.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -896,7 +897,7 @@ describe("forward migration discipline", () => {
     }));
   it("upgrades seeded identity, access, schedule, support, and PNC data from exact 031 to current", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -6));
+      await applyExactMigrations(url, allMigrations.slice(0, allMigrations.indexOf(mg04OperationsMigrations[0] ?? "")));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -974,13 +975,8 @@ describe("forward migration discipline", () => {
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
-          ...allMigrations.slice(0, -6).map((name) => `unchanged ${name}`),
-          "applied 032_mg04_operations_safe_drops.sql",
-          "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql",
-          "applied 035_bm013_foundation_followup.sql",
-          "applied 036_bm014_payout_revisions.sql",
-          "applied 037_bm014_cancellation_reason_visibility.sql"
+          ...allMigrations.slice(0, allMigrations.indexOf(mg04OperationsMigrations[0] ?? "")).map((name) => `unchanged ${name}`),
+          ...allMigrations.slice(allMigrations.indexOf(mg04OperationsMigrations[0] ?? "")).map((name) => `applied ${name}`)
         ]);
         const retainedClient = await database.connect();
         await retainedClient.query("BEGIN");
@@ -1024,7 +1020,7 @@ describe("forward migration discipline", () => {
     }));
   it("upgrades populated exact 032 state through 033/034 without data or function-security drift", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -5));
+      await applyExactMigrations(url, allMigrations.slice(0, allMigrations.indexOf(mg04ConcurrencyMigrations[0] ?? "")));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -1183,12 +1179,8 @@ describe("forward migration discipline", () => {
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
-          ...allMigrations.slice(0, -5).map((name) => `unchanged ${name}`),
-          "applied 033_mg04_business_day_concurrency.sql",
-          "applied 034_mg04_operations_payouts.sql",
-          "applied 035_bm013_foundation_followup.sql",
-          "applied 036_bm014_payout_revisions.sql",
-          "applied 037_bm014_cancellation_reason_visibility.sql"
+          ...allMigrations.slice(0, allMigrations.indexOf(mg04ConcurrencyMigrations[0] ?? "")).map((name) => `unchanged ${name}`),
+          ...allMigrations.slice(allMigrations.indexOf(mg04ConcurrencyMigrations[0] ?? "")).map((name) => `applied ${name}`)
         ]);
         expect(await functionIdentity()).toEqual(securityBefore);
         expect(securityBefore).toEqual([
@@ -1219,7 +1211,7 @@ describe("forward migration discipline", () => {
     }));
   it("upgrades populated exact 033 state through current payout foundations and replays unchanged", () =>
     disposable(async (url) => {
-      await applyExactMigrations(url, allMigrations.slice(0, -4));
+      await applyExactMigrations(url, allMigrations.slice(0, allMigrations.indexOf(mg04PayoutMigrations[0] ?? "")));
       const runtimeConnection = new URL(process.env.TEST_DATABASE_URL ?? "");
       runtimeConnection.pathname = new URL(url).pathname;
       const runtime = createDatabasePool(runtimeConnection.toString());
@@ -1291,11 +1283,8 @@ describe("forward migration discipline", () => {
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
         expect(migrated.stdout.trim().split(/\r?\n/u)).toEqual([
-          ...allMigrations.slice(0, -4).map((name) => `unchanged ${name}`),
-          "applied 034_mg04_operations_payouts.sql",
-          "applied 035_bm013_foundation_followup.sql",
-          "applied 036_bm014_payout_revisions.sql",
-          "applied 037_bm014_cancellation_reason_visibility.sql"
+          ...allMigrations.slice(0, allMigrations.indexOf(mg04PayoutMigrations[0] ?? "")).map((name) => `unchanged ${name}`),
+          ...allMigrations.slice(allMigrations.indexOf(mg04PayoutMigrations[0] ?? "")).map((name) => `applied ${name}`)
         ]);
         expect(await snapshot()).toEqual(before);
         const payoutFoundation = await database.query<{
@@ -1416,7 +1405,8 @@ describe("forward migration discipline", () => {
           "applied 034_mg04_operations_payouts.sql",
           "applied 035_bm013_foundation_followup.sql",
           "applied 036_bm014_payout_revisions.sql",
-          "applied 037_bm014_cancellation_reason_visibility.sql"
+          "applied 037_bm014_cancellation_reason_visibility.sql",
+          "applied 038_bm015_timekeeping_foundation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1666,7 +1656,8 @@ describe("forward migration discipline", () => {
           "applied 034_mg04_operations_payouts.sql",
           "applied 035_bm013_foundation_followup.sql",
           "applied 036_bm014_payout_revisions.sql",
-          "applied 037_bm014_cancellation_reason_visibility.sql"
+          "applied 037_bm014_cancellation_reason_visibility.sql",
+          "applied 038_bm015_timekeeping_foundation.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1857,7 +1848,8 @@ describe("forward migration discipline", () => {
           "applied 034_mg04_operations_payouts.sql",
           "applied 035_bm013_foundation_followup.sql",
           "applied 036_bm014_payout_revisions.sql",
-          "applied 037_bm014_cancellation_reason_visibility.sql"
+          "applied 037_bm014_cancellation_reason_visibility.sql",
+          "applied 038_bm015_timekeeping_foundation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2101,7 +2093,8 @@ describe("forward migration discipline", () => {
           "applied 034_mg04_operations_payouts.sql",
           "applied 035_bm013_foundation_followup.sql",
           "applied 036_bm014_payout_revisions.sql",
-          "applied 037_bm014_cancellation_reason_visibility.sql"
+          "applied 037_bm014_cancellation_reason_visibility.sql",
+          "applied 038_bm015_timekeeping_foundation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2794,33 +2787,34 @@ describe("R2-01 clean checkout migration integrity", () => {
     const source = readFileSync(resolve(directory, bm015TimekeepingMigrations[0] ?? ""));
     expect(migrationChecksums(source).checksum).toBe(bm015TimekeepingChecksum);
   });
-  it("recognizes the authorized Operations payout slice through migration 037", () => {
-    expect(readdirSync(directory).filter((name) => /^03[2-7]_.*\.sql$/u.test(name)))
+  it("recognizes the authorized Operations payout slice through migration 038", () => {
+    expect(readdirSync(directory).filter((name) => /^03[2-8]_.*\.sql$/u.test(name)))
       .toEqual([
         "032_mg04_operations_safe_drops.sql",
         "033_mg04_business_day_concurrency.sql",
         "034_mg04_operations_payouts.sql",
         "035_bm013_foundation_followup.sql",
         "036_bm014_payout_revisions.sql",
-        "037_bm014_cancellation_reason_visibility.sql"
+        "037_bm014_cancellation_reason_visibility.sql",
+        "038_bm015_timekeeping_foundation.sql"
       ]);
   });
   it("preserves migrations 001-032 byte-for-byte from the approved MG-04 base SHA", () => {
-    for (const name of allMigrations.slice(0, -5)) {
+    for (const name of allMigrations.slice(0, allMigrations.indexOf(mg04ConcurrencyMigrations[0] ?? ""))) {
       const blob = spawnSync("git", ["show", `4f3ef8aa581c350755782929d55e2cdf2fa85288:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it("preserves migrations 001-033 byte-for-byte from the approved payout base SHA", () => {
-    for (const name of allMigrations.slice(0, -4)) {
+    for (const name of allMigrations.slice(0, allMigrations.indexOf(mg04PayoutMigrations[0] ?? ""))) {
       const blob = spawnSync("git", ["show", `d5b024b7538fa144db244087f3a51dfc07cd6aa2:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }
   });
   it("preserves migrations 001-031 byte-for-byte from the pre-Operations base SHA", () => {
-    for (const name of allMigrations.slice(0, -6)) {
+    for (const name of allMigrations.slice(0, allMigrations.indexOf(mg04OperationsMigrations[0] ?? ""))) {
       const blob = spawnSync("git", ["show", `a3bbd4680fe9e4d8cbaeecfebb4d569bffd45c07:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);

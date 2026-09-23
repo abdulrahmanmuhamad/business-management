@@ -4,68 +4,87 @@ Task: BM-015 Timekeeping Foundation Implementation
 
 Branch: `codex/bm015-foundation`
 
-Starting SHA verified before edits: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
+Starting SHA verified before edits: `912c2747805a1665aee35d18101e84826fcaf700`
+
+Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 
 ## Scope Implemented
 
-- Added forward-only migration `038_bm015_timekeeping_foundation.sql`.
-- Added executor-owned tables and functions for time logs, break intervals, unscheduled-work exceptions/review/correction/cancellation, employee-location rates, paydays, own pay reads, and employee-location reads/admin mutations.
-- Added TypeScript database boundary in `packages/database/src/timekeeping.ts`.
-- Exported timekeeping operations from `@bm/database`.
+- Added and remediated forward-only migration `038_bm015_timekeeping_foundation.sql`.
+- Added executor-owned tables/functions for time logs, break intervals, unscheduled-work submit/review/correct/cancel, employee-location rates, paydays, own pay, and employee-location reads/admin mutations.
+- Added TypeScript database boundary in `packages/database/src/timekeeping.ts` and exported it from `@bm/database`.
 - Added migration 038 to migration regression ordering and checksum pinning.
+- Added focused BM-015 integration coverage in `tests/integration/bm015-timekeeping-foundation.test.ts`.
 
-## Contract Surface Covered
+## Closure Evidence
 
-- `createOwnTimeLog`, `recordEmployeeTimeLog`, `listOwnTimeLogs`, `listLocationTimeLogs`, `correctOwnTimeLog`, `correctEmployeeTimeLog`
-- `submitOwnUnscheduledWork`, `submitEmployeeUnscheduledWork`, `listOwnUnscheduledWork`, `listReviewableUnscheduledWork`, `reviewUnscheduledWork`, `correctOwnUnscheduledWork`, `correctReviewedUnscheduledWork`, `cancelOwnUnscheduledWork`
-- `setEffectiveRate`, `setPayday`, `getOwnPay`
-- `createEmployeeLocation`, `updateEmployeeLocation`, `listEmployeeLocations`, `listOwnEmployeeLocations`
+- Stable linked unscheduled-work economic identity: correction after approval cancels the linked time-log head, preserves `approved_time_log_id`, and reapproval reactivates the same log without multiplying work.
+- Non-self unscheduled submit/correct/cancel paths enforce exact current operations authority before idempotency reservation.
+- Time-log, unscheduled-work, and employee-location list reads filter inside SQL by exact current per-row location authority when no location selector is supplied.
+- Employee-location rate writes reject overlaps under an employee-location advisory lock and map them to `STATE_CONFLICT`.
+- Own-pay reads calculate active current-week approved work from time logs, breaks, rates, payday coverage, and per-location payroll configuration.
 
-## Requirement IDs
+## Traceability Matrix
 
-- P1-05, P1-09, P1-15
-- INV-02, INV-03
-- D-03, D-06, D-08
-- AT-22, AT-23, AT-24, AT-26
-- AM-03, AM-08
+| ID / source | Foundation capability | Tables / constraints / policies | Authority and privacy | Idempotency / concurrency | Audit / outbox | Test evidence | Status |
+|---|---|---|---|---|---|---|---|
+| `createOwnTimeLog`, `recordEmployeeTimeLog`; `TimeLogCreate`, `ManagerTimeLogCreate`; docs/m0 contracts, P1-15, AT-22 | `bm.create_time_log`, `createTimeLog` | `time_logs`, `time_log_revisions`, `time_log_breaks`; interval and break checks | Own path requires self employee-location and coverage; manager path requires exact-location operations create | `timekeeping.time_log.create`; current coverage checked in one transaction | `workforce.time_log.changed.v1` reference payload | Covered by migration apply and focused unscheduled approval log creation; direct scheduled route remains Foundation-ready | Partial direct route coverage |
+| `listOwnTimeLogs`, `listLocationTimeLogs`; `TimeLogPage`; AT-22/23 | `bm.list_time_logs`, `listTimeLogs` | Current-head joins and keyset `(starts_at,id)` | Self projection only own subject; manager/owner rows filtered per exact location in SQL | Bounded limit and keyset; authority rechecked each page | None for read | `filters location-scoped read lists per row...` | Pass |
+| `correctOwnTimeLog`, `correctEmployeeTimeLog`; `TimeLogCorrection`; P1-09, D-03 | `bm.correct_time_log`, `correctTimeLog` | Immutable revisions/breaks; current head/version | Own author before original 36h; delegated manager before same window; owner late path | Expected version, idempotency key, row lock | `workforce.time_log.changed.v1` | Covered structurally; direct correction scenarios need broader route-stage cases | Partial direct behavior coverage |
+| Break schema; AT-22 | `bm.timekeeping_validate_breaks`, TypeScript `normalizeBreaks` | Break ordinal, containment, non-overlap checks | Same authority as parent log/exception | Validation occurs before commit and replay state | Included in parent events only | `projects own pay...` covers break deduction; invalid break unit coverage remains route-stage gap | Partial |
+| `submitOwnUnscheduledWork`, `submitEmployeeUnscheduledWork`; `UnscheduledWorkCreate`; AM-03 | `bm.submit_unscheduled_work`, `submitUnscheduledWork` | `unscheduled_work`, revisions, breaks | Own active employee-location; non-self exact operations create authority | `timekeeping.unscheduled.submit`; authority before reservation | `workforce.unscheduled_work.changed.v1` | `checks current operations authority...`; `keeps one unscheduled-work economic log...` | Pass |
+| `listOwnUnscheduledWork`, `listReviewableUnscheduledWork`, detail-equivalent Foundation read; `UnscheduledWorkPage`; AM-03 | `bm.list_unscheduled_work`, `listUnscheduledWork` | Current-head revision projection | Self sees own; review queue filters per-row exact-location authority in SQL | Bounded keyset and authority recheck | None for read | `filters location-scoped read lists per row...` | Pass |
+| `reviewUnscheduledWork`; `UnscheduledWorkDecision`; AM-03 rejected-candidate defect | `bm.review_unscheduled_work`, `reviewUnscheduledWork` | State machine pending -> approved/rejected; linked time-log FK | Exact operations approve authority; no live grant | Expected version, command key, row lock; reapproval reuses linked log | `workforce.unscheduled_work.changed.v1`; linked `workforce.time_log.changed.v1` | `keeps one unscheduled-work economic log...` | Pass |
+| `correctOwnUnscheduledWork`, `correctReviewedUnscheduledWork`; `UnscheduledWorkCorrection`; AM-03 | `bm.correct_unscheduled_work`, `correctUnscheduledWork` | Revision append; approved linked log cancelled while pending re-review | Own author before 36h; manager/owner/support exact edit authority; late non-owner denied | Expected version, command key, row locks | `workforce.unscheduled_work.changed.v1`; linked time-log change when needed | `keeps one unscheduled-work economic log...` | Pass |
+| `cancelOwnUnscheduledWork`; AM-03 | `bm.cancel_unscheduled_work`, `cancelUnscheduledWork` | Cancelled state; linked log cancelled | Own author before 36h or exact cancel/owner authority | Expected version, command key, row locks | `workforce.unscheduled_work.changed.v1`; linked time-log cancel | Covered structurally; focused direct cancel assertion pending broader suite | Partial |
+| `setEffectiveRate`; `RateInput`; D-08, AM-08 | `bm.set_employee_location_rate`, `setEffectiveRate` | `employee_location_rates`; non-overlap checked under advisory lock | Exact employee-rates/payroll manage authority; no employee private pay leak | `timekeeping.rate.set`; overlap maps `STATE_CONFLICT` | `workforce.pay.changed.v1` | `rejects overlapping effective rates...` | Pass |
+| `setPayday`; `PaydayInput`; D-08, AM-08 | `bm.set_employee_location_payday`, `setPayday` | `employee_location_paydays`; period checks | Exact payroll/settings authority | `timekeeping.payday.set` | `workforce.pay.changed.v1` | `projects own pay...` | Pass |
+| `getOwnPay`; `OwnPay`, `OwnPayPage`; P1-15, AT-24/26, AM-08 | `bm.get_own_pay`, `getOwnPay` | Active current time-log heads, breaks, rates, payday rows | Self-only; no other employee rate/pay projection | Bounded relationship traversal; current state only | None for read | `projects own pay...` | Pass |
+| `createEmployeeLocation`, `updateEmployeeLocation`; `EmployeeLocationCreate`, `EmployeeLocationChange`; P1-15 | `bm.create_employee_location`, `bm.update_employee_location` | Existing `employee_location_assignments`; version/status/payroll state | Exact location assignment/settings authority | Command key and expected version for update | Pay/workforce invalidation through pay event where applicable | Used by fixture helpers and list tests; direct mutation assertions pending broader suite | Partial |
+| `listEmployeeLocations`, `listOwnEmployeeLocations`; `EmployeeLocation`, `OwnEmployeeLocation`; contract discovery | `bm.list_employee_locations`, `listEmployeeLocations` | `employee_location_assignments` plus location metadata | Self minimal location context; manager rows filtered per exact location | Bounded keyset; authority rechecked per page | None for read | `filters location-scoped read lists per row...` | Pass |
+| Events; docs/m0 `events.json` | Existing event types only | Outbox reference payloads; no event schema changes | Payloads omit private rates/pay/support internals | Replay returns stored response without duplicate outbox | `workforce.time_log.changed.v1`, `workforce.pay.changed.v1`, `workforce.unscheduled_work.changed.v1` | Focused tests cover effect uniqueness for re-review path; migration discipline covers event schema identity | Pass / broader concurrency pending |
+| Security catalog / RLS / ACL | Executor-owned `SECURITY DEFINER` capabilities | New tables FORCE RLS; direct table access revoked from runtime roles | `bm_app` executes only capability functions; `bm_worker` and PUBLIC denied | Row locks on mutable heads; immutable triggers on history tables | No migration business events | Clean migration apply; focused tests exercise runtime capability path | Pass |
 
-## Schema/API/Event Changes
+## Schema / API / Event Changes
 
-- New tables: `bm.time_logs`, `bm.time_log_revisions`, `bm.time_log_breaks`, `bm.unscheduled_work`, `bm.unscheduled_work_revisions`, `bm.unscheduled_work_breaks`, `bm.employee_location_rates`, `bm.employee_location_paydays`.
-- New database functions are exposed to `bm_app` only through executor-owned `SECURITY DEFINER` capabilities.
-- Existing canonical event schemas were not changed.
-- Emits existing event types: `workforce.time_log.changed.v1`, `workforce.unscheduled_work.changed.v1`, `workforce.pay.changed.v1`.
-- No HTTP routes, serializers, cursors, UI, deployment, PR, push, merge, or external account actions were added.
+- New BM-015 tables: `bm.time_logs`, `bm.time_log_revisions`, `bm.time_log_breaks`, `bm.unscheduled_work`, `bm.unscheduled_work_revisions`, `bm.unscheduled_work_breaks`, `bm.employee_location_rates`, `bm.employee_location_paydays`.
+- Updated pre-merge permission feature check in migration 038 to preserve existing `operations`, `advances`, and `retention` values while adding `timekeeping` and `workforce`.
+- Existing canonical contracts and event definitions were not changed.
+- No HTTP routes, request serializers, UI, worker changes, reports/exports, notifications, deployment, PR, merge, push, amend, rebase, or squash are included.
 
 ## Validation
 
-Attempted: `corepack pnpm db:migrate:test`
+Passed in this run:
 
-Result: blocked before test execution. `pnpm` tried to fetch missing packages from `registry.npmjs.org`; sandboxed network denied the connections with `os error 10013`. PostgreSQL migrations did not run.
+- `corepack pnpm env:check`
+- `corepack pnpm --filter @bm/contracts validate`
+- `corepack pnpm --filter @bm/database typecheck`
+- `corepack pnpm db:reset:test`
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 5 tests passed
 
-Static local checks completed:
+Earlier failures repaired:
 
-- Verified branch/HEAD/origin/main/worktree cleanliness before edits.
-- Read `AGENTS.md`, `README.md`, `docs/01_SCOPE_AND_RULES.md`, BM-015 contract/permission/decision/acceptance sources.
-- Verified migration head was 037 before adding 038.
-- Extracted BM-015 operation IDs from generated OpenAPI.
-- Recomputed and pinned migration 038 SHA-256: `5a0c36c6255e34aa1e3fc660b51e4eb0259b79868ef02f495c23a1f53ab92d04`.
+- Focused suite initially failed because migration 038 dropped the existing `operations` permission feature.
+- Focused suite then failed because row locks were inside a `STABLE` function and attempted to lock read-only reference rows.
+- Focused suite then failed because approved-exception time-log creation dereferenced an unassigned schedule record.
+- Own-pay SQL initially had ambiguous `id` references in the final projection.
+
+Final migration 038 SHA-256: `e0e8d6c2de4daa980cacefd2076e7c0a2647945bfc728b9de91af7ecc1d0f60f`.
 
 ## Configuration And Migration Needs
 
-- Apply migrations 001-038 in order on an isolated PostgreSQL database before application work consumes BM-015.
-- Runtime still needs BM-015 HTTP route handlers, application-level cursor encoding, request serializers, rate limiting, and browser/UI work in later tasks.
+- Apply migrations 001-038 in order on an isolated PostgreSQL database before BM-015 application routes consume these capabilities.
+- Runtime still needs BM-015 HTTP route handlers, application-level cursor encoding, request parsers/serializers, rate limiting, UI, and browser/API regression in later approved stages.
 
 ## Rollback Impact
 
-Migration 038 is forward-only and introduces new BM-015 objects. Rollback would require restoring the database to a pre-038 backup/snapshot; no destructive rollback SQL is provided.
+Migration 038 is forward-only and introduces new BM-015 objects. Rollback requires restoring the database to a pre-038 backup/snapshot; no destructive rollback SQL is provided.
 
 ## Outstanding Risks
 
-- PostgreSQL migration execution and integration tests are blocked until local dependencies are available without network fetch or the fetch is approved.
-- Advanced earned-pay arithmetic intentionally avoids selecting the unresolved monetary half-minor-unit tie policy; own-pay returns configuration/relationship foundations and exact input records, not final settlement reliance.
-- This stage does not implement HTTP routes or app cursor serialization, by scope.
+- The focused suite proves the remediated Foundation defects and core economic identity/pay path, but it is not a substitute for the full mandatory regression list before merge approval.
+- Advanced settlement, advances, payroll tax, exports, reports, notifications, HTTP routes, and UI remain explicitly out of BM-015 Foundation scope.
 
 ## Next Dependency-Ready Task
 
-BM-015 application route layer can consume the exported database functions after migration/test verification passes locally.
+After full Foundation R2 validation and approval, BM-015 application route layer can consume the exported database functions.

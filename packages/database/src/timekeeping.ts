@@ -322,7 +322,10 @@ async function selectJson<T>(client: TenantClient, statement: string, parameters
 
 function classifyTimekeepingConflict(error: unknown): OperationsConflictError | undefined {
   if (error !== null && typeof error === "object" && "code" in error && "constraint" in error &&
-      error.code === "BM409" && error.constraint === "timekeeping_current_head_state_conflict") {
+      error.code === "BM409" && (
+        error.constraint === "timekeeping_current_head_state_conflict" ||
+        error.constraint === "timekeeping_rate_overlap"
+      )) {
     return new OperationsConflictError("STATE_CONFLICT");
   }
   if (error !== null && typeof error === "object" && "code" in error && "constraint" in error &&

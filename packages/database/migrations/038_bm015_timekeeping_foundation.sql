@@ -22,7 +22,7 @@ ALTER TABLE bm.permission_grants
     'about', 'profitability', 'margins', 'payroll', 'employee_rates', 'bank_card_data',
     'financial_reports', 'tax_review_flags', 'integration_settings', 'support_grants',
     'memberships', 'location_assignments', 'permissions', 'evidence', 'schedules',
-    'timekeeping', 'workforce'
+    'operations', 'advances', 'retention', 'timekeeping', 'workforce'
   ));
 
 CREATE TABLE bm.time_logs (
@@ -151,7 +151,7 @@ CREATE TABLE bm.unscheduled_work (
     REFERENCES bm.tenant_memberships(tenant_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, location_id, approved_time_log_id)
     REFERENCES bm.time_logs(tenant_id, location_id, id) ON DELETE RESTRICT,
-  CHECK ((current_state = 'approved') = (approved_time_log_id IS NOT NULL))
+  CHECK (current_state <> 'approved' OR approved_time_log_id IS NOT NULL)
 );
 
 CREATE TABLE bm.unscheduled_work_revisions (
@@ -196,7 +196,7 @@ CREATE TABLE bm.unscheduled_work_revisions (
   CHECK (ends_at > starts_at),
   CHECK ((actor_kind = 'support') = (support_grant_id IS NOT NULL)),
   CHECK ((state IN ('approved','rejected')) = (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)),
-  CHECK ((state = 'approved') = (approved_time_log_id IS NOT NULL))
+  CHECK (state <> 'approved' OR approved_time_log_id IS NOT NULL)
 );
 
 ALTER TABLE bm.unscheduled_work
@@ -360,7 +360,7 @@ RETURNS TABLE (
   break_seconds numeric
 )
 LANGUAGE plpgsql
-STABLE
+VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
@@ -462,7 +462,7 @@ RETURNS TABLE (
   payroll_state text
 )
 LANGUAGE plpgsql
-STABLE
+VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
@@ -486,7 +486,7 @@ BEGIN
        AND membership.status = 'active'
        AND assignment.active_from <= (required_local_instant AT TIME ZONE location.timezone)::date
        AND (assignment.active_until IS NULL OR assignment.active_until >= (required_local_instant AT TIME ZONE location.timezone)::date)
-     FOR SHARE OF assignment, membership, location;
+     FOR SHARE OF assignment;
 END
 $$;
 
@@ -657,7 +657,8 @@ DECLARE
   employee_row record; coverage jsonb; day_row record; assignment_row record;
   resolved_location_id uuid;
   command_payload jsonb; replay record; worked numeric; whole_minutes bigint;
-  remaining_seconds numeric; flags text[]; record_id uuid := gen_random_uuid();
+  remaining_seconds numeric; planned_start timestamptz; planned_end timestamptz;
+  flags text[]; record_id uuid := gen_random_uuid();
   revision_id uuid := gen_random_uuid(); command_id uuid := gen_random_uuid();
   audit_id uuid := gen_random_uuid(); outbox_event_id uuid := gen_random_uuid();
   saved_at timestamptz := transaction_timestamp(); authorization_basis text;
@@ -700,6 +701,8 @@ BEGIN
       SELECT resolved_start_at, resolved_end_at INTO assignment_row
         FROM bm.shift_assignments
        WHERE tenant_id = context_tenant_id AND id = requested_shift_assignment_id;
+      planned_start := assignment_row.resolved_start_at;
+      planned_end := assignment_row.resolved_end_at;
     ELSE
       authorization_basis := 'temporary_assignment';
       requested_shift_assignment_id := NULL;
@@ -709,7 +712,7 @@ BEGIN
     requested_shift_assignment_id := NULL;
   END IF;
   flags := bm.timekeeping_flags(requested_starts_at, requested_ends_at,
-    assignment_row.resolved_start_at, assignment_row.resolved_end_at,
+    planned_start, planned_end,
     requested_unscheduled_work_id IS NOT NULL);
 
   command_payload := jsonb_build_object(
@@ -753,7 +756,7 @@ BEGIN
      employee_row.subject_membership_id,1,context_actor_id,context_actor_kind,context_support_grant_id,
      saved_at,requested_starts_at,requested_ends_at,requested_source_utc_offset_minutes,
      day_row.id,bm.timekeeping_monday_week(requested_starts_at,employee_row.timezone),
-     requested_shift_assignment_id,assignment_row.resolved_start_at,assignment_row.resolved_end_at,
+     requested_shift_assignment_id,planned_start,planned_end,
      worked,whole_minutes,remaining_seconds,flags,requested_notes,'created','active',command_id);
   INSERT INTO bm.time_log_breaks (tenant_id,time_log_revision_id,ordinal,starts_at,ends_at)
   SELECT context_tenant_id, revision_id, item.ordinal, item.starts_at, item.ends_at
@@ -944,7 +947,7 @@ DECLARE context record; authority jsonb; items jsonb; has_more boolean; last_ite
 BEGIN
   IF requested_limit IS NULL OR requested_limit < 1 OR requested_limit > 100 THEN RAISE EXCEPTION 'invalid limit' USING ERRCODE='BM422'; END IF;
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
-  IF NOT requested_subject_self THEN
+  IF NOT requested_subject_self AND requested_location_id IS NOT NULL THEN
     authority := bm.resolve_operations_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
       context.support_grant_id,requested_location_id,'view',ARRAY['operations.*']::text[],false,statement_timestamp());
     IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RETURN NULL; END IF;
@@ -954,8 +957,13 @@ BEGIN
       FROM bm.time_logs AS log
       JOIN bm.time_log_revisions AS revision ON revision.tenant_id=log.tenant_id AND revision.id=log.current_revision_id
      WHERE log.tenant_id=context.tenant_id
+       AND log.current_state='active'
        AND (requested_location_id IS NULL OR log.location_id=requested_location_id)
        AND (NOT requested_subject_self OR log.subject_membership_id=context.membership_id)
+       AND (requested_subject_self OR COALESCE((bm.resolve_operations_authority(
+            context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
+            context.support_grant_id,log.location_id,'view',ARRAY['operations.*']::text[],false,statement_timestamp()
+          )->>'allowed')::boolean,false))
        AND (after_time_log_id IS NULL OR ROW(revision.starts_at,log.id) > ROW(after_started_at,after_time_log_id))
      ORDER BY revision.starts_at, log.id
      LIMIT requested_limit + 1
@@ -989,7 +997,7 @@ VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
-DECLARE context record; employee_row record; day_row record; command_payload jsonb; replay record;
+DECLARE context record; employee_row record; day_row record; command_payload jsonb; replay record; authority jsonb;
   resolved_location_id uuid;
   exception_id uuid := gen_random_uuid(); revision_id uuid := gen_random_uuid(); command_id uuid := gen_random_uuid();
   audit_id uuid := gen_random_uuid(); outbox_event_id uuid := gen_random_uuid(); saved_at timestamptz := transaction_timestamp();
@@ -1008,6 +1016,16 @@ BEGIN
   IF resolved_location_id IS NULL THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='42501'; END IF;
   IF context.support_grant_id IS NULL AND context.membership_role='employee' AND employee_row.subject_membership_id <> context.membership_id THEN
     RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='42501';
+  END IF;
+  IF context.support_grant_id IS NOT NULL OR context.membership_role <> 'employee' THEN
+    authority := bm.resolve_operations_authority(
+      context.tenant_id, context.actor_id, context.membership_id, context.membership_role,
+      context.support_grant_id, resolved_location_id, 'create',
+      ARRAY['operations.*','payroll']::text[], true, statement_timestamp()
+    );
+    IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN
+      RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='42501';
+    END IF;
   END IF;
   command_payload := jsonb_build_object('location_id',resolved_location_id,'employee_location_id',requested_employee_location_id,
     'starts_at',bm.operations_utc_text(requested_starts_at),'ends_at',bm.operations_utc_text(requested_ends_at),
@@ -1060,6 +1078,9 @@ SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
 DECLARE context record; current_row record; authority jsonb; command_payload jsonb; replay record;
+  log_row record; worked numeric; whole_minutes bigint; remaining_seconds numeric;
+  log_revision_id uuid := gen_random_uuid(); log_audit_id uuid := gen_random_uuid(); log_outbox_event_id uuid := gen_random_uuid();
+  audit_id uuid := gen_random_uuid(); outbox_event_id uuid := gen_random_uuid();
   revision_id uuid := gen_random_uuid();
   command_id uuid := gen_random_uuid(); saved_at timestamptz := transaction_timestamp(); approved_log jsonb;
 BEGIN
@@ -1093,13 +1114,68 @@ BEGIN
   );
   IF replay.replayed THEN RETURN replay.stored_response; END IF;
   IF requested_decision = 'approve' THEN
-    approved_log := bm.create_time_log_common(requested_session_id,context.tenant_id,context.actor_id,context.actor_kind,
-      current_row.original_author_kind,current_row.original_author_id,context.support_grant_id,current_row.location_id,
-      current_row.employee_location_assignment_id,NULL,current_row.starts_at,current_row.ends_at,current_row.source_utc_offset_minutes,
-      (SELECT COALESCE(jsonb_agg(jsonb_build_object('starts_at',bm.operations_utc_text(b.starts_at),'ends_at',bm.operations_utc_text(b.ends_at)) ORDER BY b.ordinal),'[]'::jsonb)
-         FROM bm.unscheduled_work_breaks b WHERE b.tenant_id=context.tenant_id AND b.unscheduled_work_revision_id=current_row.current_revision_id),
-      requested_notes,current_row.id,command_key || ':approved-log','timekeeping.unscheduled.approve.log');
-    current_row.approved_time_log_id := (approved_log->>'id')::uuid;
+    IF current_row.approved_time_log_id IS NULL THEN
+      approved_log := bm.create_time_log_common(requested_session_id,context.tenant_id,context.actor_id,context.actor_kind,
+        current_row.original_author_kind,current_row.original_author_id,context.support_grant_id,current_row.location_id,
+        current_row.employee_location_assignment_id,NULL,current_row.starts_at,current_row.ends_at,current_row.source_utc_offset_minutes,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('starts_at',bm.operations_utc_text(b.starts_at),'ends_at',bm.operations_utc_text(b.ends_at)) ORDER BY b.ordinal),'[]'::jsonb)
+           FROM bm.unscheduled_work_breaks b WHERE b.tenant_id=context.tenant_id AND b.unscheduled_work_revision_id=current_row.current_revision_id),
+        requested_notes,current_row.id,command_key || ':approved-log','timekeeping.unscheduled.approve.log');
+      current_row.approved_time_log_id := (approved_log->>'id')::uuid;
+    ELSE
+      SELECT log.*
+        INTO log_row
+        FROM bm.time_logs AS log
+       WHERE log.tenant_id=context.tenant_id
+         AND log.id=current_row.approved_time_log_id
+       FOR UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'linked time log unavailable' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';
+      END IF;
+      worked := bm.timekeeping_worked_seconds(
+        current_row.starts_at, current_row.ends_at,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('starts_at',bm.operations_utc_text(b.starts_at),'ends_at',bm.operations_utc_text(b.ends_at)) ORDER BY b.ordinal),'[]'::jsonb)
+           FROM bm.unscheduled_work_breaks b WHERE b.tenant_id=context.tenant_id AND b.unscheduled_work_revision_id=current_row.current_revision_id)
+      );
+      IF worked <= 0 THEN RAISE EXCEPTION 'worked interval must be positive' USING ERRCODE='BM422'; END IF;
+      whole_minutes := floor(worked / 60);
+      remaining_seconds := worked - whole_minutes * 60;
+      INSERT INTO bm.time_log_revisions
+        (tenant_id,id,time_log_id,location_id,employee_location_assignment_id,subject_membership_id,version,predecessor_revision_id,
+         actor_user_id,actor_kind,support_grant_id,saved_at,starts_at,ends_at,source_utc_offset_minutes,business_day_id,monday_week,
+         shift_assignment_id,planned_start,planned_end,worked_seconds,worked_whole_minutes,worked_remaining_seconds,flags,notes,change,state,command_id)
+      VALUES
+        (context.tenant_id,log_revision_id,log_row.id,current_row.location_id,current_row.employee_location_assignment_id,
+         current_row.subject_membership_id,log_row.current_version+1,log_row.current_revision_id,context.actor_id,context.actor_kind,
+         context.support_grant_id,saved_at,current_row.starts_at,current_row.ends_at,current_row.source_utc_offset_minutes,
+         current_row.business_day_id,current_row.monday_week,NULL,NULL,NULL,worked,whole_minutes,remaining_seconds,
+         bm.timekeeping_flags(current_row.starts_at,current_row.ends_at,NULL,NULL,true),COALESCE(requested_notes,''),
+         'corrected','active',command_id);
+      INSERT INTO bm.time_log_breaks (tenant_id,time_log_revision_id,ordinal,starts_at,ends_at)
+      SELECT tenant_id, log_revision_id, ordinal, starts_at, ends_at
+        FROM bm.unscheduled_work_breaks
+       WHERE tenant_id=context.tenant_id
+         AND unscheduled_work_revision_id=current_row.current_revision_id;
+      UPDATE bm.time_logs
+         SET current_revision_id=log_revision_id,current_version=current_version+1,current_state='active',updated_at=saved_at
+       WHERE tenant_id=context.tenant_id
+         AND id=log_row.id
+         AND current_version=log_row.current_version;
+      INSERT INTO bm.audit_events
+        (tenant_id,id,location_id,actor_id,actor_kind,support_grant_id,action,record_type,record_id,record_version,details)
+      VALUES
+        (context.tenant_id,log_audit_id,current_row.location_id,context.actor_id,context.actor_kind,context.support_grant_id,
+         'workforce.time_log.corrected','time_log',log_row.id,log_row.current_version+1,
+         jsonb_build_object('record_id',log_row.id,'revision_id',log_revision_id,'unscheduled_work_id',current_row.id,
+                            'reason','unscheduled_work_reapproved'));
+      INSERT INTO bm.outbox_events
+        (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,event_type,schema_version,actor,causation_id,payload,occurred_at)
+      VALUES
+        (context.tenant_id,log_outbox_event_id,current_row.location_id,'time_log',log_row.id,log_row.current_version+1,
+         'workforce.time_log.changed.v1',1,
+         jsonb_build_object('id',context.actor_id,'kind',context.actor_kind,'support_grant_id',context.support_grant_id),
+         command_id,jsonb_build_object('time_log_id',log_row.id,'change','corrected','unscheduled_work_id',current_row.id),saved_at);
+    END IF;
   END IF;
   INSERT INTO bm.unscheduled_work_revisions
     (tenant_id,id,unscheduled_work_id,location_id,employee_location_assignment_id,subject_membership_id,version,predecessor_revision_id,
@@ -1118,6 +1194,20 @@ BEGIN
     current_state=CASE WHEN requested_decision='approve' THEN 'approved' ELSE 'rejected' END,
     approved_time_log_id=current_row.approved_time_log_id,updated_at=saved_at
    WHERE tenant_id=context.tenant_id AND id=current_row.id;
+  INSERT INTO bm.audit_events
+    (tenant_id,id,location_id,actor_id,actor_kind,support_grant_id,action,record_type,record_id,record_version,details)
+  VALUES
+    (context.tenant_id,audit_id,current_row.location_id,context.actor_id,context.actor_kind,context.support_grant_id,
+     CASE WHEN requested_decision='approve' THEN 'workforce.unscheduled_work.approved' ELSE 'workforce.unscheduled_work.rejected' END,
+     'unscheduled_work',current_row.id,current_row.current_version+1,
+     jsonb_build_object('record_id',current_row.id,'revision_id',revision_id,'approved_time_log_id',current_row.approved_time_log_id));
+  INSERT INTO bm.outbox_events
+    (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,event_type,schema_version,actor,causation_id,payload,occurred_at)
+  VALUES
+    (context.tenant_id,outbox_event_id,current_row.location_id,'unscheduled_work',current_row.id,current_row.current_version+1,
+     'workforce.unscheduled_work.changed.v1',1,
+     jsonb_build_object('id',context.actor_id,'kind',context.actor_kind,'support_grant_id',context.support_grant_id),
+     command_id,jsonb_build_object('unscheduled_work_id',current_row.id,'change',requested_decision,'approved_time_log_id',current_row.approved_time_log_id),saved_at);
   PERFORM bm.complete_operations_command(
     context.tenant_id, context.actor_id, 'timekeeping.unscheduled.review', command_key,
     bm.project_unscheduled_work(context.tenant_id,current_row.id,revision_id)
@@ -1144,7 +1234,10 @@ VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
-DECLARE context record; current_row record; day_row record; employee_row record; command_payload jsonb; replay record;
+DECLARE context record; current_row record; day_row record; employee_row record; command_payload jsonb; replay record; authority jsonb;
+  log_row record; log_revision_id uuid := gen_random_uuid(); log_audit_id uuid := gen_random_uuid();
+  log_outbox_event_id uuid := gen_random_uuid();
+  audit_id uuid := gen_random_uuid(); outbox_event_id uuid := gen_random_uuid();
   revision_id uuid := gen_random_uuid(); command_id uuid := gen_random_uuid(); saved_at timestamptz := transaction_timestamp();
 BEGIN
   IF expected_version IS NULL OR expected_version < 1 OR requested_ends_at <= requested_starts_at OR
@@ -1169,6 +1262,16 @@ BEGIN
      ) THEN
     RAISE EXCEPTION 'unscheduled correction not authorized' USING ERRCODE='42501';
   END IF;
+  IF context.support_grant_id IS NOT NULL OR context.membership_role <> 'employee' THEN
+    authority := bm.resolve_operations_authority(
+      context.tenant_id, context.actor_id, context.membership_id, context.membership_role,
+      context.support_grant_id, current_row.location_id, 'edit',
+      ARRAY['operations.*','payroll']::text[], true, statement_timestamp()
+    );
+    IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN
+      RAISE EXCEPTION 'unscheduled correction not authorized' USING ERRCODE='42501';
+    END IF;
+  END IF;
   IF context.support_grant_id IS NULL AND context.membership_role <> 'primary_owner' AND statement_timestamp() >= current_row.editable_until THEN
     RAISE EXCEPTION 'unscheduled correction window closed' USING ERRCODE='42501';
   END IF;
@@ -1181,6 +1284,59 @@ BEGIN
     'breaks',requested_breaks,'reason',btrim(requested_reason));
   SELECT * INTO replay FROM bm.reserve_operations_command(context.tenant_id,context.actor_id,'timekeeping.unscheduled.correct',command_key,command_payload);
   IF replay.replayed THEN RETURN replay.stored_response; END IF;
+  IF current_row.approved_time_log_id IS NOT NULL THEN
+    SELECT log.*, revision.starts_at, revision.ends_at, revision.source_utc_offset_minutes,
+           revision.business_day_id, revision.monday_week, revision.shift_assignment_id,
+           revision.planned_start, revision.planned_end, revision.worked_seconds,
+           revision.worked_whole_minutes, revision.worked_remaining_seconds,
+           revision.flags, revision.notes
+      INTO log_row
+      FROM bm.time_logs AS log
+      JOIN bm.time_log_revisions AS revision
+        ON revision.tenant_id=log.tenant_id
+       AND revision.id=log.current_revision_id
+     WHERE log.tenant_id=context.tenant_id
+       AND log.id=current_row.approved_time_log_id
+     FOR UPDATE OF log;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'linked time log unavailable' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';
+    END IF;
+    INSERT INTO bm.time_log_revisions
+      (tenant_id,id,time_log_id,location_id,employee_location_assignment_id,subject_membership_id,version,predecessor_revision_id,
+       actor_user_id,actor_kind,support_grant_id,saved_at,starts_at,ends_at,source_utc_offset_minutes,business_day_id,monday_week,
+       shift_assignment_id,planned_start,planned_end,worked_seconds,worked_whole_minutes,worked_remaining_seconds,flags,notes,change,state,command_id)
+    VALUES
+      (context.tenant_id,log_revision_id,log_row.id,log_row.location_id,log_row.employee_location_assignment_id,
+       log_row.subject_membership_id,log_row.current_version+1,log_row.current_revision_id,context.actor_id,context.actor_kind,
+       context.support_grant_id,saved_at,log_row.starts_at,log_row.ends_at,log_row.source_utc_offset_minutes,
+       log_row.business_day_id,log_row.monday_week,log_row.shift_assignment_id,log_row.planned_start,log_row.planned_end,
+       log_row.worked_seconds,log_row.worked_whole_minutes,log_row.worked_remaining_seconds,log_row.flags,log_row.notes,
+       'cancelled','cancelled',command_id);
+    INSERT INTO bm.time_log_breaks (tenant_id,time_log_revision_id,ordinal,starts_at,ends_at)
+    SELECT context.tenant_id, log_revision_id, ordinal, starts_at, ends_at
+      FROM bm.time_log_breaks
+     WHERE tenant_id=context.tenant_id
+       AND time_log_revision_id=log_row.current_revision_id;
+    UPDATE bm.time_logs
+       SET current_revision_id=log_revision_id,current_version=current_version+1,current_state='cancelled',updated_at=saved_at
+     WHERE tenant_id=context.tenant_id
+       AND id=log_row.id
+       AND current_version=log_row.current_version;
+    INSERT INTO bm.audit_events
+      (tenant_id,id,location_id,actor_id,actor_kind,support_grant_id,action,record_type,record_id,record_version,details)
+    VALUES
+      (context.tenant_id,log_audit_id,log_row.location_id,context.actor_id,context.actor_kind,context.support_grant_id,
+       'workforce.time_log.cancelled','time_log',log_row.id,log_row.current_version+1,
+       jsonb_build_object('record_id',log_row.id,'revision_id',log_revision_id,'unscheduled_work_id',current_row.id,
+                          'reason','unscheduled_work_returned_to_review'));
+    INSERT INTO bm.outbox_events
+      (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,event_type,schema_version,actor,causation_id,payload,occurred_at)
+    VALUES
+      (context.tenant_id,log_outbox_event_id,log_row.location_id,'time_log',log_row.id,log_row.current_version+1,
+       'workforce.time_log.changed.v1',1,
+       jsonb_build_object('id',context.actor_id,'kind',context.actor_kind,'support_grant_id',context.support_grant_id),
+       command_id,jsonb_build_object('time_log_id',log_row.id,'change','cancelled','unscheduled_work_id',current_row.id),saved_at);
+  END IF;
   SELECT * INTO day_row FROM bm.operations_business_day_for_instant(context.tenant_id,current_row.location_id,requested_starts_at,true);
   INSERT INTO bm.unscheduled_work_revisions
     (tenant_id,id,unscheduled_work_id,location_id,employee_location_assignment_id,subject_membership_id,version,predecessor_revision_id,
@@ -1194,8 +1350,21 @@ BEGIN
   SELECT context.tenant_id, revision_id, item.ordinal, item.starts_at, item.ends_at
     FROM bm.timekeeping_validate_breaks(requested_starts_at, requested_ends_at, requested_breaks) AS item;
   UPDATE bm.unscheduled_work SET current_revision_id=revision_id,current_version=current_version+1,current_state='pending',
-    approved_time_log_id=NULL,updated_at=saved_at
+    approved_time_log_id=current_row.approved_time_log_id,updated_at=saved_at
    WHERE tenant_id=context.tenant_id AND id=current_row.id;
+  INSERT INTO bm.audit_events
+    (tenant_id,id,location_id,actor_id,actor_kind,support_grant_id,action,record_type,record_id,record_version,details)
+  VALUES
+    (context.tenant_id,audit_id,current_row.location_id,context.actor_id,context.actor_kind,context.support_grant_id,
+     'workforce.unscheduled_work.corrected','unscheduled_work',current_row.id,current_row.current_version+1,
+     jsonb_build_object('record_id',current_row.id,'revision_id',revision_id,'approved_time_log_id',current_row.approved_time_log_id));
+  INSERT INTO bm.outbox_events
+    (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,event_type,schema_version,actor,causation_id,payload,occurred_at)
+  VALUES
+    (context.tenant_id,outbox_event_id,current_row.location_id,'unscheduled_work',current_row.id,current_row.current_version+1,
+     'workforce.unscheduled_work.changed.v1',1,
+     jsonb_build_object('id',context.actor_id,'kind',context.actor_kind,'support_grant_id',context.support_grant_id),
+     command_id,jsonb_build_object('unscheduled_work_id',current_row.id,'change','corrected','approved_time_log_id',current_row.approved_time_log_id),saved_at);
   PERFORM bm.complete_operations_command(context.tenant_id,context.actor_id,'timekeeping.unscheduled.correct',command_key,
     bm.project_unscheduled_work(context.tenant_id,current_row.id,revision_id));
   RETURN bm.project_unscheduled_work(context.tenant_id,current_row.id,revision_id);
@@ -1216,7 +1385,10 @@ VOLATILE
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
-DECLARE context record; current_row record; command_payload jsonb; replay record;
+DECLARE context record; current_row record; command_payload jsonb; replay record; authority jsonb;
+  log_row record; log_revision_id uuid := gen_random_uuid(); log_audit_id uuid := gen_random_uuid();
+  log_outbox_event_id uuid := gen_random_uuid();
+  audit_id uuid := gen_random_uuid(); outbox_event_id uuid := gen_random_uuid();
   revision_id uuid := gen_random_uuid(); command_id uuid := gen_random_uuid(); saved_at timestamptz := transaction_timestamp();
 BEGIN
   IF expected_version IS NULL OR expected_version < 1 THEN RAISE EXCEPTION 'expected version required' USING ERRCODE='BM422'; END IF;
@@ -1238,9 +1410,74 @@ BEGIN
      ) THEN
     RAISE EXCEPTION 'unscheduled cancellation not authorized' USING ERRCODE='42501';
   END IF;
+  IF context.support_grant_id IS NOT NULL OR context.membership_role <> 'employee' THEN
+    authority := bm.resolve_operations_authority(
+      context.tenant_id, context.actor_id, context.membership_id, context.membership_role,
+      context.support_grant_id, current_row.location_id, 'cancel',
+      ARRAY['operations.*','payroll']::text[], true, statement_timestamp()
+    );
+    IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN
+      RAISE EXCEPTION 'unscheduled cancellation not authorized' USING ERRCODE='42501';
+    END IF;
+  END IF;
   command_payload := jsonb_build_object('exception_id',requested_exception_id,'expected_version',expected_version,'notes',COALESCE(requested_notes,''));
   SELECT * INTO replay FROM bm.reserve_operations_command(context.tenant_id,context.actor_id,'timekeeping.unscheduled.cancel',command_key,command_payload);
   IF replay.replayed THEN RETURN replay.stored_response; END IF;
+  IF current_row.approved_time_log_id IS NOT NULL THEN
+    SELECT log.*, revision.starts_at, revision.ends_at, revision.source_utc_offset_minutes,
+           revision.business_day_id, revision.monday_week, revision.shift_assignment_id,
+           revision.planned_start, revision.planned_end, revision.worked_seconds,
+           revision.worked_whole_minutes, revision.worked_remaining_seconds,
+           revision.flags, revision.notes
+      INTO log_row
+      FROM bm.time_logs AS log
+      JOIN bm.time_log_revisions AS revision
+        ON revision.tenant_id=log.tenant_id
+       AND revision.id=log.current_revision_id
+     WHERE log.tenant_id=context.tenant_id
+       AND log.id=current_row.approved_time_log_id
+     FOR UPDATE OF log;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'linked time log unavailable' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';
+    END IF;
+    IF log_row.current_state <> 'cancelled' THEN
+      INSERT INTO bm.time_log_revisions
+        (tenant_id,id,time_log_id,location_id,employee_location_assignment_id,subject_membership_id,version,predecessor_revision_id,
+         actor_user_id,actor_kind,support_grant_id,saved_at,starts_at,ends_at,source_utc_offset_minutes,business_day_id,monday_week,
+         shift_assignment_id,planned_start,planned_end,worked_seconds,worked_whole_minutes,worked_remaining_seconds,flags,notes,change,state,command_id)
+      VALUES
+        (context.tenant_id,log_revision_id,log_row.id,log_row.location_id,log_row.employee_location_assignment_id,
+         log_row.subject_membership_id,log_row.current_version+1,log_row.current_revision_id,context.actor_id,context.actor_kind,
+         context.support_grant_id,saved_at,log_row.starts_at,log_row.ends_at,log_row.source_utc_offset_minutes,
+         log_row.business_day_id,log_row.monday_week,log_row.shift_assignment_id,log_row.planned_start,log_row.planned_end,
+         log_row.worked_seconds,log_row.worked_whole_minutes,log_row.worked_remaining_seconds,log_row.flags,log_row.notes,
+         'cancelled','cancelled',command_id);
+      INSERT INTO bm.time_log_breaks (tenant_id,time_log_revision_id,ordinal,starts_at,ends_at)
+      SELECT context.tenant_id, log_revision_id, ordinal, starts_at, ends_at
+        FROM bm.time_log_breaks
+       WHERE tenant_id=context.tenant_id
+         AND time_log_revision_id=log_row.current_revision_id;
+      UPDATE bm.time_logs
+         SET current_revision_id=log_revision_id,current_version=current_version+1,current_state='cancelled',updated_at=saved_at
+       WHERE tenant_id=context.tenant_id
+         AND id=log_row.id
+         AND current_version=log_row.current_version;
+      INSERT INTO bm.audit_events
+        (tenant_id,id,location_id,actor_id,actor_kind,support_grant_id,action,record_type,record_id,record_version,details)
+      VALUES
+        (context.tenant_id,log_audit_id,log_row.location_id,context.actor_id,context.actor_kind,context.support_grant_id,
+         'workforce.time_log.cancelled','time_log',log_row.id,log_row.current_version+1,
+         jsonb_build_object('record_id',log_row.id,'revision_id',log_revision_id,'unscheduled_work_id',current_row.id,
+                            'reason','unscheduled_work_cancelled'));
+      INSERT INTO bm.outbox_events
+        (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,event_type,schema_version,actor,causation_id,payload,occurred_at)
+      VALUES
+        (context.tenant_id,log_outbox_event_id,log_row.location_id,'time_log',log_row.id,log_row.current_version+1,
+         'workforce.time_log.changed.v1',1,
+         jsonb_build_object('id',context.actor_id,'kind',context.actor_kind,'support_grant_id',context.support_grant_id),
+         command_id,jsonb_build_object('time_log_id',log_row.id,'change','cancelled','unscheduled_work_id',current_row.id),saved_at);
+    END IF;
+  END IF;
   INSERT INTO bm.unscheduled_work_revisions
     (tenant_id,id,unscheduled_work_id,location_id,employee_location_assignment_id,subject_membership_id,version,predecessor_revision_id,
      actor_user_id,actor_kind,support_grant_id,saved_at,starts_at,ends_at,source_utc_offset_minutes,business_day_id,monday_week,reason,state,change,command_id)
@@ -1253,8 +1490,21 @@ BEGIN
   SELECT tenant_id, revision_id, ordinal, starts_at, ends_at FROM bm.unscheduled_work_breaks
    WHERE tenant_id=context.tenant_id AND unscheduled_work_revision_id=current_row.current_revision_id;
   UPDATE bm.unscheduled_work SET current_revision_id=revision_id,current_version=current_version+1,current_state='cancelled',
-    approved_time_log_id=NULL,updated_at=saved_at
+    approved_time_log_id=current_row.approved_time_log_id,updated_at=saved_at
    WHERE tenant_id=context.tenant_id AND id=current_row.id;
+  INSERT INTO bm.audit_events
+    (tenant_id,id,location_id,actor_id,actor_kind,support_grant_id,action,record_type,record_id,record_version,details)
+  VALUES
+    (context.tenant_id,audit_id,current_row.location_id,context.actor_id,context.actor_kind,context.support_grant_id,
+     'workforce.unscheduled_work.cancelled','unscheduled_work',current_row.id,current_row.current_version+1,
+     jsonb_build_object('record_id',current_row.id,'revision_id',revision_id,'approved_time_log_id',current_row.approved_time_log_id));
+  INSERT INTO bm.outbox_events
+    (tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,event_type,schema_version,actor,causation_id,payload,occurred_at)
+  VALUES
+    (context.tenant_id,outbox_event_id,current_row.location_id,'unscheduled_work',current_row.id,current_row.current_version+1,
+     'workforce.unscheduled_work.changed.v1',1,
+     jsonb_build_object('id',context.actor_id,'kind',context.actor_kind,'support_grant_id',context.support_grant_id),
+     command_id,jsonb_build_object('unscheduled_work_id',current_row.id,'change','cancelled','approved_time_log_id',current_row.approved_time_log_id),saved_at);
   PERFORM bm.complete_operations_command(context.tenant_id,context.actor_id,'timekeeping.unscheduled.cancel',command_key,
     jsonb_build_object('id',current_row.id,'version',current_row.current_version+1,'status','cancelled','request_id',command_id::text));
   RETURN jsonb_build_object('id',current_row.id,'version',current_row.current_version+1,'status','cancelled','request_id',command_id::text);
@@ -1275,7 +1525,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
-DECLARE context record; items jsonb; has_more boolean; last_item jsonb;
+DECLARE context record; items jsonb; has_more boolean; last_saved_at timestamptz; last_id uuid;
 BEGIN
   IF requested_limit IS NULL OR requested_limit < 1 OR requested_limit > 100 THEN RAISE EXCEPTION 'invalid limit' USING ERRCODE='BM422'; END IF;
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
@@ -1284,16 +1534,21 @@ BEGIN
       FROM bm.unscheduled_work AS exception
      WHERE exception.tenant_id=context.tenant_id
        AND (NOT requested_subject_self OR exception.subject_membership_id=context.membership_id)
+       AND (requested_subject_self OR COALESCE((bm.resolve_operations_authority(
+            context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
+            context.support_grant_id,exception.location_id,'view',ARRAY['operations.*','payroll']::text[],false,statement_timestamp()
+          )->>'allowed')::boolean,false))
        AND (after_exception_id IS NULL OR ROW(exception.updated_at,exception.id) > ROW(after_saved_at,after_exception_id))
      ORDER BY exception.updated_at, exception.id
      LIMIT requested_limit + 1
   ), selected AS (SELECT *, row_number() OVER (ORDER BY updated_at,id) AS ordinal FROM page)
   SELECT COALESCE(jsonb_agg(bm.project_unscheduled_work(context.tenant_id,id,current_revision_id) ORDER BY updated_at,id)
            FILTER (WHERE ordinal <= requested_limit),'[]'::jsonb),
-         count(*) > requested_limit
-    INTO items, has_more FROM selected;
-  last_item := CASE WHEN jsonb_array_length(items)=0 THEN NULL ELSE items -> (jsonb_array_length(items)-1) END;
-  RETURN jsonb_build_object('items',items,'nextKey',CASE WHEN has_more THEN jsonb_build_object('savedAt',last_item->>'created_at','id',last_item->>'id') ELSE NULL END);
+         count(*) > requested_limit,
+         (SELECT selected.updated_at FROM selected WHERE selected.ordinal = requested_limit),
+         (SELECT selected.id FROM selected WHERE selected.ordinal = requested_limit)
+    INTO items, has_more, last_saved_at, last_id FROM selected;
+  RETURN jsonb_build_object('items',items,'nextKey',CASE WHEN has_more THEN jsonb_build_object('savedAt',bm.operations_utc_text(last_saved_at),'id',last_id) ELSE NULL END);
 END
 $$;
 
@@ -1314,6 +1569,7 @@ DECLARE context record; authority jsonb; employee_row record; replay record; com
 BEGIN
   IF requested_hourly_rate IS NULL OR requested_hourly_rate !~ '^(0|[1-9][0-9]{0,13})(\.[0-9]{1,6})?$' OR
      requested_currency !~ '^[A-Z]{3}$' OR requested_effective_from IS NULL OR
+     requested_calculation_policy_id IS NULL OR
      (requested_effective_until IS NOT NULL AND requested_effective_until <= requested_effective_from) THEN
     RAISE EXCEPTION 'invalid rate' USING ERRCODE='BM422';
   END IF;
@@ -1329,6 +1585,19 @@ BEGIN
     'calculation_policy_id',requested_calculation_policy_id);
   SELECT * INTO replay FROM bm.reserve_operations_command(context.tenant_id,context.actor_id,'timekeeping.rate.set',command_key,command_payload);
   IF replay.replayed THEN RETURN replay.stored_response; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended(context.tenant_id::text || ':' || requested_employee_location_id::text, 0));
+  IF EXISTS (
+    SELECT 1
+      FROM bm.employee_location_rates AS existing
+     WHERE existing.tenant_id = context.tenant_id
+       AND existing.location_id = requested_location_id
+       AND existing.employee_location_assignment_id = requested_employee_location_id
+       AND tstzrange(existing.effective_from, COALESCE(existing.effective_until, 'infinity'::timestamptz), '[)') &&
+           tstzrange(requested_effective_from, COALESCE(requested_effective_until, 'infinity'::timestamptz), '[)')
+  ) THEN
+    RAISE EXCEPTION 'employee-location rate period overlaps an existing rate'
+      USING ERRCODE='BM409', CONSTRAINT='timekeeping_rate_overlap';
+  END IF;
   INSERT INTO bm.employee_location_rates
     (tenant_id,id,location_id,employee_location_assignment_id,hourly_rate,currency,effective_from,effective_until,calculation_policy_id,created_by_actor_id)
   VALUES
@@ -1487,7 +1756,7 @@ DECLARE context record; authority jsonb; items jsonb; has_more boolean; last_ite
 BEGIN
   IF requested_limit IS NULL OR requested_limit < 1 OR requested_limit > 100 THEN RAISE EXCEPTION 'invalid limit' USING ERRCODE='BM422'; END IF;
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
-  IF NOT requested_subject_self THEN
+  IF NOT requested_subject_self AND requested_location_id IS NOT NULL THEN
     authority := bm.resolve_operations_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
       context.support_grant_id,requested_location_id,'view',ARRAY['operations.*','payroll']::text[],false,statement_timestamp());
     IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RETURN NULL; END IF;
@@ -1499,6 +1768,10 @@ BEGIN
      WHERE assignment.tenant_id=context.tenant_id
        AND (requested_location_id IS NULL OR assignment.location_id=requested_location_id)
        AND (NOT requested_subject_self OR assignment.employee_membership_id=context.membership_id)
+       AND (requested_subject_self OR COALESCE((bm.resolve_operations_authority(
+            context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
+            context.support_grant_id,assignment.location_id,'view',ARRAY['operations.*','payroll']::text[],false,statement_timestamp()
+          )->>'allowed')::boolean,false))
        AND (after_employee_location_id IS NULL OR assignment.id > after_employee_location_id)
      ORDER BY assignment.id LIMIT requested_limit + 1
   ), selected AS (SELECT *, row_number() OVER (ORDER BY id) AS ordinal FROM page)
@@ -1532,45 +1805,145 @@ BEGIN
   IF requested_limit IS NULL OR requested_limit < 1 OR requested_limit > 100 THEN RAISE EXCEPTION 'invalid limit' USING ERRCODE='BM422'; END IF;
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, NULL);
   WITH relationships AS (
-    SELECT assignment.*, location.currency, location.currency_precision
+    SELECT assignment.*, location.currency, location.currency_precision, location.timezone,
+           ((statement_timestamp() AT TIME ZONE location.timezone)::date -
+             ((EXTRACT(ISODOW FROM (statement_timestamp() AT TIME ZONE location.timezone)::date)::integer - 1) * interval '1 day'))::date AS period_start,
+           (((statement_timestamp() AT TIME ZONE location.timezone)::date -
+             ((EXTRACT(ISODOW FROM (statement_timestamp() AT TIME ZONE location.timezone)::date)::integer - 1) * interval '1 day'))::date + 6) AS period_end
       FROM bm.employee_location_assignments assignment
       JOIN bm.locations location ON location.tenant_id=assignment.tenant_id AND location.id=assignment.location_id
      WHERE assignment.tenant_id=context.tenant_id
        AND assignment.employee_membership_id=context.membership_id
        AND (after_employee_location_id IS NULL OR assignment.id > after_employee_location_id)
      ORDER BY assignment.id LIMIT requested_limit
+  ), log_heads AS (
+    SELECT relationships.id AS employee_location_id,
+           revision.id AS revision_id,
+           revision.time_log_id,
+           revision.starts_at,
+           revision.ends_at,
+           revision.worked_seconds
+      FROM relationships
+      JOIN bm.time_logs AS log
+        ON log.tenant_id=relationships.tenant_id
+       AND log.employee_location_assignment_id=relationships.id
+       AND log.current_state='active'
+      JOIN bm.time_log_revisions AS revision
+        ON revision.tenant_id=log.tenant_id
+       AND revision.id=log.current_revision_id
+       AND revision.monday_week=relationships.period_start
+       AND revision.state='active'
+  ), earning_segments AS (
+    SELECT log_heads.employee_location_id,
+           rate.id AS rate_revision_id,
+           rate.hourly_rate,
+           rate.currency,
+           GREATEST(log_heads.starts_at, rate.effective_from) AS segment_start,
+           LEAST(log_heads.ends_at, COALESCE(rate.effective_until, log_heads.ends_at)) AS segment_end,
+           GREATEST(0::numeric,
+             EXTRACT(EPOCH FROM LEAST(log_heads.ends_at, COALESCE(rate.effective_until, log_heads.ends_at)) -
+                                GREATEST(log_heads.starts_at, rate.effective_from)) -
+             COALESCE((
+               SELECT sum(EXTRACT(EPOCH FROM LEAST(breaks.ends_at, LEAST(log_heads.ends_at, COALESCE(rate.effective_until, log_heads.ends_at))) -
+                                             GREATEST(breaks.starts_at, GREATEST(log_heads.starts_at, rate.effective_from))))
+                 FROM bm.time_log_breaks AS breaks
+                WHERE breaks.tenant_id=context.tenant_id
+                  AND breaks.time_log_revision_id=log_heads.revision_id
+                  AND breaks.starts_at < LEAST(log_heads.ends_at, COALESCE(rate.effective_until, log_heads.ends_at))
+                  AND GREATEST(log_heads.starts_at, rate.effective_from) < breaks.ends_at
+             ), 0)
+           ) AS worked_seconds
+      FROM log_heads
+      JOIN bm.employee_location_rates AS rate
+        ON rate.tenant_id=context.tenant_id
+       AND rate.employee_location_assignment_id=log_heads.employee_location_id
+       AND rate.effective_from < log_heads.ends_at
+       AND log_heads.starts_at < COALESCE(rate.effective_until, 'infinity'::timestamptz)
+     WHERE GREATEST(log_heads.starts_at, rate.effective_from) <
+           LEAST(log_heads.ends_at, COALESCE(rate.effective_until, log_heads.ends_at))
+  ), segment_rollup AS (
+    SELECT earning_segments.employee_location_id,
+           sum(earning_segments.worked_seconds) AS segmented_seconds,
+           jsonb_agg(jsonb_build_object(
+             'rate_revision_id', earning_segments.rate_revision_id,
+             'hourly_rate', earning_segments.hourly_rate::text,
+             'worked_seconds', earning_segments.worked_seconds::text,
+             'divisor_seconds_per_hour', '3600'
+           ) ORDER BY earning_segments.segment_start, earning_segments.rate_revision_id) FILTER (WHERE earning_segments.worked_seconds > 0) AS segments,
+           sum(earning_segments.worked_seconds * earning_segments.hourly_rate) AS hour_second_amount
+      FROM earning_segments
+     GROUP BY earning_segments.employee_location_id
+  ), worked_rollup AS (
+    SELECT employee_location_id, COALESCE(sum(worked_seconds),0) AS worked_seconds
+      FROM log_heads
+     GROUP BY employee_location_id
+  ), rate_catalog AS (
+    SELECT r.employee_location_assignment_id AS employee_location_id,
+           jsonb_agg(jsonb_build_object(
+             'location_id', r.location_id, 'hourly_rate', r.hourly_rate::text,
+             'currency', r.currency,
+             'effective_from', bm.operations_utc_text(r.effective_from),
+             'effective_until', CASE WHEN r.effective_until IS NULL THEN NULL ELSE bm.operations_utc_text(r.effective_until) END,
+             'employee_location_id', r.employee_location_assignment_id
+           ) ORDER BY r.effective_from, r.id) AS rates
+      FROM bm.employee_location_rates AS r
+     WHERE r.tenant_id=context.tenant_id
+       AND r.employee_location_assignment_id IN (SELECT id FROM relationships)
+     GROUP BY r.employee_location_assignment_id
   )
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-      'subject_membership_id', employee_membership_id,
-      'period_start', to_char(CURRENT_DATE, 'YYYY-MM-DD'),
-      'period_end', to_char(CURRENT_DATE, 'YYYY-MM-DD'),
-      'status', CASE WHEN COALESCE(payroll_state,'configuration_required')='configured' THEN 'configured' ELSE 'configuration_required' END,
-      'earned', NULL,
-      'paid', jsonb_build_object('currency',currency,'minor_units','0'),
-      'due', NULL,
-      'next_pay_date', (SELECT to_char(pay_date,'YYYY-MM-DD') FROM bm.employee_location_paydays p
-                         WHERE p.tenant_id=relationships.tenant_id AND p.employee_location_assignment_id=relationships.id
-                         ORDER BY pay_date LIMIT 1),
-      'calculation_version', NULL,
+      'subject_membership_id', relationships.employee_membership_id,
+      'period_start', to_char(relationships.period_start, 'YYYY-MM-DD'),
+      'period_end', to_char(relationships.period_end, 'YYYY-MM-DD'),
+      'status', CASE
+        WHEN COALESCE(relationships.payroll_state,'configuration_required') <> 'configured' OR payday.id IS NULL OR
+             COALESCE(worked.worked_seconds,0) <> COALESCE(segments.segmented_seconds,0)
+          THEN 'configuration_required'
+        ELSE 'estimated' END,
+      'earned', CASE
+        WHEN COALESCE(relationships.payroll_state,'configuration_required') <> 'configured' OR payday.id IS NULL OR
+             COALESCE(worked.worked_seconds,0) <> COALESCE(segments.segmented_seconds,0)
+          THEN NULL
+        ELSE jsonb_build_object('currency',relationships.currency,'minor_units',
+          trunc(COALESCE(segments.hour_second_amount,0) * power(10::numeric, LEAST(relationships.currency_precision,6)) / 3600)::text)
+        END,
+      'paid', jsonb_build_object('currency',relationships.currency,'minor_units','0'),
+      'due', CASE
+        WHEN COALESCE(relationships.payroll_state,'configuration_required') <> 'configured' OR payday.id IS NULL OR
+             COALESCE(worked.worked_seconds,0) <> COALESCE(segments.segmented_seconds,0)
+          THEN NULL
+        ELSE jsonb_build_object('currency',relationships.currency,'minor_units',
+          trunc(COALESCE(segments.hour_second_amount,0) * power(10::numeric, LEAST(relationships.currency_precision,6)) / 3600)::text)
+        END,
+      'next_pay_date', CASE WHEN payday.pay_date IS NULL THEN NULL ELSE to_char(payday.pay_date,'YYYY-MM-DD') END,
+      'calculation_version', bm.operations_deterministic_uuid('own-pay', relationships.tenant_id::text || ':' || relationships.id::text || ':' || relationships.period_start::text),
       'payment_event_ids', '[]'::jsonb,
-      'rates', COALESCE((SELECT jsonb_agg(jsonb_build_object(
-          'location_id', r.location_id, 'hourly_rate', r.hourly_rate::text, 'currency', r.currency,
-          'effective_from', bm.operations_utc_text(r.effective_from),
-          'effective_until', CASE WHEN r.effective_until IS NULL THEN NULL ELSE bm.operations_utc_text(r.effective_until) END,
-          'employee_location_id', r.employee_location_assignment_id
-        ) ORDER BY r.effective_from)
-        FROM bm.employee_location_rates r WHERE r.tenant_id=relationships.tenant_id AND r.employee_location_assignment_id=relationships.id), '[]'::jsonb),
-      'employee_location_id', id,
-      'location_id', location_id,
-      'payroll_state', COALESCE(payroll_state,'configuration_required'),
-      'pay_schedule_id', (SELECT id FROM bm.employee_location_paydays p WHERE p.tenant_id=relationships.tenant_id AND p.employee_location_assignment_id=relationships.id ORDER BY pay_date LIMIT 1),
-      'worked_seconds', '0',
-      'earning_segments', '[]'::jsonb,
+      'rates', COALESCE(rate_catalog.rates, '[]'::jsonb),
+      'employee_location_id', relationships.id,
+      'location_id', relationships.location_id,
+      'payroll_state', COALESCE(relationships.payroll_state,'configuration_required'),
+      'pay_schedule_id', payday.id,
+      'worked_seconds', COALESCE(worked.worked_seconds,0)::text,
+      'earning_segments', COALESCE(segments.segments, '[]'::jsonb),
       'pending_exception_ids', COALESCE((SELECT jsonb_agg(e.id ORDER BY e.id) FROM bm.unscheduled_work e WHERE e.tenant_id=relationships.tenant_id AND e.employee_location_assignment_id=relationships.id AND e.current_state='pending'), '[]'::jsonb),
-      'monetary_precision', LEAST(currency_precision,6),
+      'monetary_precision', LEAST(relationships.currency_precision,6),
       'monetary_rounding_policy_id', NULL
-    ) ORDER BY id), '[]'::jsonb)
-    INTO items FROM relationships;
+    ) ORDER BY relationships.id), '[]'::jsonb)
+    INTO items
+    FROM relationships
+    LEFT JOIN worked_rollup AS worked ON worked.employee_location_id=relationships.id
+    LEFT JOIN segment_rollup AS segments ON segments.employee_location_id=relationships.id
+    LEFT JOIN rate_catalog ON rate_catalog.employee_location_id=relationships.id
+    LEFT JOIN LATERAL (
+      SELECT p.id, p.pay_date
+        FROM bm.employee_location_paydays AS p
+       WHERE p.tenant_id=relationships.tenant_id
+         AND p.employee_location_assignment_id=relationships.id
+         AND p.period_start <= relationships.period_start
+         AND p.period_end >= relationships.period_end
+       ORDER BY p.pay_date, p.id
+       LIMIT 1
+    ) AS payday ON true;
   RETURN jsonb_build_object('items',items);
 END
 $$;

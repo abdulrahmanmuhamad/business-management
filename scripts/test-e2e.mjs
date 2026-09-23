@@ -11,9 +11,9 @@ import {
   withTenantTransaction
 } from "../packages/database/dist/index.js";
 import { loadEnvironment, requireTestReset } from "./environment.mjs";
+import { outageDatabase } from "../tests/support/outage-database.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const privateObjectStorageRoot = await mkdtemp(join(tmpdir(), "bm008-e2e-private-"));
 loadEnvironment();
 requireTestReset(process.env);
 if (process.env.TEST_DATABASE_URL === undefined) throw new Error("TEST_DATABASE_URL is required for e2e readiness.");
@@ -24,124 +24,169 @@ if (!["127.0.0.1", "localhost", "[::1]"].includes(testUrl.hostname) || !testUrl.
 const evidenceTenantId = "00000000-0000-4000-8000-000000000801";
 const foreignEvidenceTenantId = "00000000-0000-4000-8000-000000000811";
 const tenantId = randomUUID();
-const pool = createDatabasePool(testUrl.toString());
-try {
-  await withTenantTransaction(pool, tenantId, (client) => client.query(
-    "INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic browser worker tenant')", [tenantId]
-  ));
-  await provisionIdentity(pool, {
-    id: "00000000-0000-4000-8000-000000000777",
-    email: "e2e-user@example.invalid",
-    name: "Synthetic browser user",
-    emailVerified: true
-  }).catch((error) => {
-    if (error?.code !== "23505") throw error;
-  });
-  await provisionIdentity(pool, {
-    id: "00000000-0000-4000-8000-000000000778",
-    email: "e2e-user-b@example.invalid",
-    name: "Synthetic browser user B",
-    emailVerified: true
-  }).catch((error) => {
-    if (error?.code !== "23505") throw error;
-  });
-  await provisionIdentity(pool, {
-    id: "00000000-0000-4000-8000-000000000779",
-    email: "e2e-cross-tenant@example.invalid",
-    name: "Synthetic cross-tenant browser owner",
-    emailVerified: true
-  }).catch((error) => {
-    if (error?.code !== "23505") throw error;
-  });
-  await pool.query(
-    `DELETE FROM bm_auth.sessions WHERE user_id IN ($1, $2, $3)`,
-    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778",
-      "00000000-0000-4000-8000-000000000779"]
-  );
-  await pool.query(
-    `DELETE FROM bm_auth.passkeys WHERE user_id IN ($1, $2, $3)`,
-    ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778",
-      "00000000-0000-4000-8000-000000000779"]
-  );
-  await pool.query("DELETE FROM bm_auth.rate_limits");
-  await createTenantFoundation(pool, {
-    tenantId: evidenceTenantId,
-    tenantName: "Synthetic BM-008 browser tenant",
-    legalEntityId: "00000000-0000-4000-8000-000000000802",
-    legalEntityName: "Synthetic BM-008 browser entity",
-    locationId: "00000000-0000-4000-8000-000000000803",
-    locationName: "Synthetic BM-008 browser location",
-    locationType: "gas_station",
-    timezone: "America/New_York",
-    currency: "USD",
-    currencyPrecision: 2,
-    pncWindowCutoff: "22:00:00",
-    businessDayCutoff: "04:00:00"
-  }).catch((error) => {
-    if (error?.code !== "23505") throw error;
-  });
-  await provisionTenantPrimaryOwner(
-    pool,
-    evidenceTenantId,
-    "00000000-0000-4000-8000-000000000778"
-  ).catch((error) => {
-    if (error?.code !== "23505") throw error;
-  });
-  await createTenantFoundation(pool, {
-    tenantId: foreignEvidenceTenantId,
-    tenantName: "Synthetic BM-008 cross-tenant browser tenant",
-    legalEntityId: "00000000-0000-4000-8000-000000000812",
-    legalEntityName: "Synthetic BM-008 cross-tenant browser entity",
-    locationId: "00000000-0000-4000-8000-000000000813",
-    locationName: "Synthetic BM-008 cross-tenant browser location",
-    locationType: "restaurant",
-    timezone: "America/New_York",
-    currency: "USD",
-    currencyPrecision: 2,
-    pncWindowCutoff: "22:00:00",
-    businessDayCutoff: "04:00:00"
-  }).catch((error) => {
-    if (error?.code !== "23505") throw error;
-  });
-  await provisionTenantPrimaryOwner(
-    pool,
-    foreignEvidenceTenantId,
-    "00000000-0000-4000-8000-000000000779"
-  ).catch((error) => {
-    if (error?.code !== "23505") throw error;
-  });
-} finally { await pool.end(); }
+async function prepareFixtures() {
+  const pool = createDatabasePool(testUrl.toString());
+  const fixtureErrors = [];
+  try {
+    await withTenantTransaction(pool, tenantId, (client) => client.query(
+      "INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic browser worker tenant')", [tenantId]
+    ));
+    await provisionIdentity(pool, {
+      id: "00000000-0000-4000-8000-000000000777",
+      email: "e2e-user@example.invalid",
+      name: "Synthetic browser user",
+      emailVerified: true
+    }).catch((error) => {
+      if (error?.code !== "23505") throw error;
+    });
+    await provisionIdentity(pool, {
+      id: "00000000-0000-4000-8000-000000000778",
+      email: "e2e-user-b@example.invalid",
+      name: "Synthetic browser user B",
+      emailVerified: true
+    }).catch((error) => {
+      if (error?.code !== "23505") throw error;
+    });
+    await provisionIdentity(pool, {
+      id: "00000000-0000-4000-8000-000000000779",
+      email: "e2e-cross-tenant@example.invalid",
+      name: "Synthetic cross-tenant browser owner",
+      emailVerified: true
+    }).catch((error) => {
+      if (error?.code !== "23505") throw error;
+    });
+    await pool.query(
+      `DELETE FROM bm_auth.sessions WHERE user_id IN ($1, $2, $3)`,
+      ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778",
+        "00000000-0000-4000-8000-000000000779"]
+    );
+    await pool.query(
+      `DELETE FROM bm_auth.passkeys WHERE user_id IN ($1, $2, $3)`,
+      ["00000000-0000-4000-8000-000000000777", "00000000-0000-4000-8000-000000000778",
+        "00000000-0000-4000-8000-000000000779"]
+    );
+    await pool.query("DELETE FROM bm_auth.rate_limits");
+    await createTenantFoundation(pool, {
+      tenantId: evidenceTenantId,
+      tenantName: "Synthetic BM-008 browser tenant",
+      legalEntityId: "00000000-0000-4000-8000-000000000802",
+      legalEntityName: "Synthetic BM-008 browser entity",
+      locationId: "00000000-0000-4000-8000-000000000803",
+      locationName: "Synthetic BM-008 browser location",
+      locationType: "gas_station",
+      timezone: "America/New_York",
+      currency: "USD",
+      currencyPrecision: 2,
+      pncWindowCutoff: "22:00:00",
+      businessDayCutoff: "04:00:00"
+    }).catch((error) => {
+      if (error?.code !== "23505") throw error;
+    });
+    await provisionTenantPrimaryOwner(
+      pool,
+      evidenceTenantId,
+      "00000000-0000-4000-8000-000000000778"
+    ).catch((error) => {
+      if (error?.code !== "23505") throw error;
+    });
+    await createTenantFoundation(pool, {
+      tenantId: foreignEvidenceTenantId,
+      tenantName: "Synthetic BM-008 cross-tenant browser tenant",
+      legalEntityId: "00000000-0000-4000-8000-000000000812",
+      legalEntityName: "Synthetic BM-008 cross-tenant browser entity",
+      locationId: "00000000-0000-4000-8000-000000000813",
+      locationName: "Synthetic BM-008 cross-tenant browser location",
+      locationType: "restaurant",
+      timezone: "America/New_York",
+      currency: "USD",
+      currencyPrecision: 2,
+      pncWindowCutoff: "22:00:00",
+      businessDayCutoff: "04:00:00"
+    }).catch((error) => {
+      if (error?.code !== "23505") throw error;
+    });
+    await provisionTenantPrimaryOwner(
+      pool,
+      foreignEvidenceTenantId,
+      "00000000-0000-4000-8000-000000000779"
+    ).catch((error) => {
+      if (error?.code !== "23505") throw error;
+    });
+  } catch (error) {
+    fixtureErrors.push(error);
+  } finally {
+    try { await pool.end(); } catch (error) { fixtureErrors.push(error); }
+  }
+  if (fixtureErrors.length > 0) throw new AggregateError(fixtureErrors, "E2E fixture setup or pool cleanup failed.");
+}
 
-const environment = {
-  ...process.env,
-  BM_ENV: "test",
-  DATABASE_URL: testUrl.toString(),
-  WORKER_DATABASE_URL: process.env.TEST_WORKER_DATABASE_URL,
-  WORKER_ENABLED: "true",
-  PRIVATE_OBJECT_STORAGE_ROOT: privateObjectStorageRoot,
-  BETTER_AUTH_URL: "http://localhost:3100",
-  AUTH_RP_ID: "localhost",
-  AUTH_RP_ORIGIN: "http://localhost:3100",
-  AUTH_MAIL_MODE: "capture"
-};
-const web = spawn(
-  process.execPath,
-  [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--port", "3100"],
-  { cwd: resolve(root, "apps/web"), env: environment, stdio: "inherit" }
-);
-const worker = spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
-  cwd: resolve(root, "apps/worker"),
-  // This process exists for the shared health/readiness checks. Keep its poll
-  // outside the test duration so the outage spec's proxy-bound worker is the
-  // only consumer of the synthetic queue fixtures.
-  env: { ...environment, WORKER_PORT: "3101", WORKER_POLL_INTERVAL_MS: "60000" },
-  stdio: "inherit"
-});
-const disabledWorker = spawn(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
-  cwd: resolve(root, "apps/worker"),
-  env: { ...environment, WORKER_PORT: "3102", WORKER_ENABLED: "false" },
-  stdio: "inherit"
-});
+const children = [];
+const errors = [];
+const isolated = outageDatabase(process.env);
+let privateObjectStorageRoot;
+try {
+  privateObjectStorageRoot = await mkdtemp(join(tmpdir(), "bm008-e2e-private-"));
+  await prepareFixtures();
+  await isolated.setup();
+  const environment = {
+    ...process.env,
+    ...isolated.environment,
+    BM_ENV: "test",
+    DATABASE_URL: testUrl.toString(),
+    WORKER_DATABASE_URL: process.env.TEST_WORKER_DATABASE_URL,
+    WORKER_ENABLED: "true",
+    PRIVATE_OBJECT_STORAGE_ROOT: privateObjectStorageRoot,
+    BETTER_AUTH_URL: "http://localhost:3100",
+    AUTH_RP_ID: "localhost",
+    AUTH_RP_ORIGIN: "http://localhost:3100",
+    AUTH_MAIL_MODE: "capture"
+  };
+  launch(
+    process.execPath,
+    [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--port", "3100"],
+    { cwd: resolve(root, "apps/web"), env: environment, stdio: "inherit" }
+  );
+  const sharedWorkerUrl = new URL(process.env.TEST_WORKER_DATABASE_URL);
+  const sharedWorkerName = `bm_e2e_shared_${randomUUID()}`;
+  sharedWorkerUrl.searchParams.set("application_name", sharedWorkerName);
+  const worker = launch(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
+    cwd: resolve(root, "apps/worker"),
+    // Exercise normal polling throughout the suite. Outage fixtures have their
+    // own database; readiness must not depend on delaying this enabled worker.
+    env: { ...environment, WORKER_DATABASE_URL: sharedWorkerUrl.toString(), WORKER_PORT: "3101", WORKER_POLL_INTERVAL_MS: "250" },
+    stdio: "inherit"
+  });
+  launch(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
+    cwd: resolve(root, "apps/worker"),
+    env: { ...environment, WORKER_PORT: "3102", WORKER_ENABLED: "false" },
+    stdio: "inherit"
+  });
+
+  await Promise.all([
+    waitFor("http://127.0.0.1:3100/api/ready"),
+    waitFor("http://127.0.0.1:3101/ready"),
+    waitFor("http://127.0.0.1:3102/health")
+  ]);
+  console.log(`Shared E2E worker PID ${worker.child.pid}; database ${testUrl.hostname}:${testUrl.port}${testUrl.pathname}; poll 250ms`);
+  const playwright = launch(
+    process.execPath,
+    [resolve(root, "node_modules/@playwright/test/cli.js"), "test", ...process.argv.slice(2).filter((arg) => arg !== "--")],
+    { cwd: root, env: { ...environment, E2E_SHARED_WORKER_PID: String(worker.child.pid), E2E_SHARED_WORKER_NAME: sharedWorkerName }, stdio: "inherit" }
+  );
+  const result = await playwright.completed;
+  if (result.error !== undefined) throw result.error;
+  if (result.code !== 0) throw new Error(`Playwright failed (exit ${result.code}, signal ${result.signal}).`);
+} catch (error) {
+  errors.push(error);
+} finally {
+  const stopped = await Promise.allSettled(children.map(stop));
+  for (const result of stopped) if (result.status === "rejected") errors.push(result.reason);
+  try { await isolated.close(); } catch (error) { errors.push(error); }
+  if (privateObjectStorageRoot !== undefined) {
+    try { await rm(privateObjectStorageRoot, { recursive: true, force: true }); } catch (error) { errors.push(error); }
+  }
+}
+if (errors.length > 0) throw new AggregateError(errors, "E2E run or cleanup failed.");
 
 async function waitFor(url) {
   for (let attempt = 0; attempt < 120; attempt += 1) {
@@ -156,34 +201,26 @@ async function waitFor(url) {
   throw new Error(`Timed out waiting for ${url}`);
 }
 
-function waitForExit(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(child.exitCode ?? 1);
-  return new Promise((resolveExit) => child.once("exit", (code) => resolveExit(code ?? 1)));
+function launch(command, args, options) {
+  const child = spawn(command, args, { ...options, windowsHide: true });
+  // Fulfilled outcomes attach error handling immediately, even while siblings
+  // are starting; an early child failure cannot become an unhandled rejection.
+  const completed = new Promise((resolveExit) => {
+    let failure;
+    child.once("error", (error) => { failure = error; });
+    child.once("close", (code, signal) => resolveExit({ code, signal, error: failure }));
+  });
+  const owned = { child, completed };
+  children.push(owned);
+  return owned;
 }
 
-async function stop(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill("SIGTERM");
-  await Promise.race([
-    waitForExit(child),
-    new Promise((resolveDelay) => setTimeout(resolveDelay, 5_000))
-  ]);
-  if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-}
-
-try {
-  await Promise.all([
-    waitFor("http://127.0.0.1:3100/api/ready"),
-    waitFor("http://127.0.0.1:3101/ready"),
-    waitFor("http://127.0.0.1:3102/health")
-  ]);
-  const playwright = spawn(
-    process.execPath,
-    [resolve(root, "node_modules/@playwright/test/cli.js"), "test", ...process.argv.slice(2).filter((arg) => arg !== "--")],
-    { cwd: root, env: environment, stdio: "inherit" }
-  );
-  process.exitCode = await waitForExit(playwright);
-} finally {
-  await Promise.all([stop(web), stop(worker), stop(disabledWorker)]);
-  await rm(privateObjectStorageRoot, { recursive: true, force: true });
+async function stop({ child, completed }) {
+  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => child.kill("SIGKILL"), 5_000);
+    try { await completed; } finally { clearTimeout(timer); }
+  }
+  const result = await completed;
+  if (result.error !== undefined) throw result.error;
 }

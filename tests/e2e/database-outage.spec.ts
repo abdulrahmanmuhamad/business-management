@@ -6,41 +6,72 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createDatabasePool, createTenantFoundation, executeFoundationCounterCommand } from "../../packages/database/dist/index.js";
+import type { DatabasePool } from "../../packages/database/dist/index.js";
 import { databaseProxy } from "../support/database-proxy.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 
 async function freePort() {
   const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("No test port");
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return address.port;
 }
-async function stop(child: ChildProcess) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-  child.kill("SIGTERM");
-  const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-  try { await exited; } finally { clearTimeout(timer); }
+function track(child: ChildProcess) {
+  const completed = new Promise<{ error?: Error }>((resolve) => {
+    let failure: Error | undefined;
+    child.once("error", (error) => { failure = error; });
+    child.once("close", () => resolve(failure === undefined ? {} : { error: failure }));
+  });
+  return { child, completed };
+}
+async function stop({ child, completed }: ReturnType<typeof track>) {
+  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+    child.kill("SIGTERM");
+    const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+    try { await completed; } finally { clearTimeout(timer); }
+  }
+  const result = await completed;
+  if (result.error !== undefined) throw result.error;
 }
 
 test("R2-02 running worker and web survive database loss and recover without restart", async ({ request }, testInfo) => {
   test.setTimeout(60_000);
-  const databaseUrl = process.env.TEST_DATABASE_URL;
-  if (!databaseUrl) throw new Error("TEST_DATABASE_URL required");
-  const workerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
-  if (!workerDatabaseUrl) throw new Error("TEST_WORKER_DATABASE_URL required");
-  const migrationDatabaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
-  if (!migrationDatabaseUrl) throw new Error("TEST_MIGRATION_DATABASE_URL required");
-  const proxy = await databaseProxy(databaseUrl);
-  const pool = createDatabasePool(databaseUrl);
-  const workerInspector = createDatabasePool(workerDatabaseUrl);
-  const queueInspector = createDatabasePool(migrationDatabaseUrl);
-  const children: ChildProcess[] = [];
+  const databaseUrl = process.env.OUTAGE_TEST_DATABASE_URL;
+  const workerDatabaseUrl = process.env.OUTAGE_TEST_WORKER_DATABASE_URL;
+  const migrationDatabaseUrl = process.env.OUTAGE_TEST_MIGRATION_DATABASE_URL;
+  if (!databaseUrl || !workerDatabaseUrl || !migrationDatabaseUrl) {
+    throw new Error("Dedicated OUTAGE_TEST_DATABASE_URL, worker and migration URLs required; run pnpm test:e2e.");
+  }
+  const sharedDatabaseUrl = process.env.TEST_DATABASE_URL;
+  const sharedMigrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+  const sharedWorkerName = process.env.E2E_SHARED_WORKER_NAME;
+  const sharedWorkerPid = Number(process.env.E2E_SHARED_WORKER_PID);
+  if (!sharedDatabaseUrl || !sharedMigrationUrl || !sharedWorkerName || !Number.isSafeInteger(sharedWorkerPid) || sharedWorkerPid <= 0) {
+    throw new Error("Normal E2E runner database and active shared-worker identity required.");
+  }
+  const dedicatedUrl = new URL(databaseUrl);
+  for (const url of [workerDatabaseUrl, migrationDatabaseUrl].map((value) => new URL(value))) {
+    expect(url.host).toBe(dedicatedUrl.host); expect(url.pathname).toBe(dedicatedUrl.pathname);
+  }
+  expect(dedicatedUrl.pathname).toMatch(/^\/bm_outage_[a-f0-9]{32}_test$/u);
+  expect(dedicatedUrl.pathname).not.toBe(new URL(sharedDatabaseUrl).pathname);
+  const children: ReturnType<typeof track>[] = [];
+  const pools: DatabasePool[] = [];
+  const errors: unknown[] = [];
+  const evidence: Record<string, unknown> = {};
+  let proxy: Awaited<ReturnType<typeof databaseProxy>> | undefined;
+  const competingTenantId = randomUUID();
   let workerLog = "", webLog = "";
   try {
+    proxy = await databaseProxy(databaseUrl);
+    const pool = createDatabasePool(databaseUrl); pools.push(pool);
+    const workerInspector = createDatabasePool(workerDatabaseUrl); pools.push(workerInspector);
+    const queueInspector = createDatabasePool(migrationDatabaseUrl); pools.push(queueInspector);
+    const sharedPool = createDatabasePool(sharedDatabaseUrl); pools.push(sharedPool);
+    const sharedInspector = createDatabasePool(sharedMigrationUrl); pools.push(sharedInspector);
     const fixture = {
       tenantId: randomUUID(), tenantName: "Synthetic R2 outage tenant", actorId: randomUUID(),
       legalEntityId: randomUUID(), legalEntityName: "Synthetic R2 entity", locationId: randomUUID(),
@@ -49,6 +80,8 @@ test("R2-02 running worker and web survive database loss and recover without res
       pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
     };
     await createTenantFoundation(pool, fixture);
+    const competingFixture = { ...fixture, tenantId: competingTenantId, tenantName: "Synthetic ordinary E2E worker proof" };
+    await createTenantFoundation(sharedPool, competingFixture);
     const enqueue = () => executeFoundationCounterCommand(pool, {
       ...fixture, counterId: randomUUID(), name: "Synthetic outage counter", delta: "1",
       expectedVersion: 0, idempotencyKey: randomUUID()
@@ -62,6 +95,9 @@ test("R2-02 running worker and web survive database loss and recover without res
     )).rows[0];
     const first = await enqueue();
     const queued = await enqueue();
+    Object.assign(evidence, { tenantId: fixture.tenantId, competingTenantId, firstEventId: first.outboxEventId, queuedEventId: queued.outboxEventId,
+      outageDatabase: dedicatedUrl.pathname.slice(1), upstream: `${dedicatedUrl.hostname}:${dedicatedUrl.port}`,
+      sharedDatabase: new URL(sharedDatabaseUrl).pathname.slice(1), sharedWorkerPid, sharedWorkerName, sharedPollIntervalMs: 250 });
     await queueInspector.query(
       "UPDATE bm.outbox_deliveries SET available_at = now() + interval '1 hour' WHERE event_id = $1", [queued.outboxEventId]);
     const workerPort = await freePort(), webPort = await freePort();
@@ -77,14 +113,16 @@ test("R2-02 running worker and web survive database loss and recover without res
         WORKER_PORT: String(workerPort), WORKER_POLL_INTERVAL_MS: "1000" },
       stdio: ["ignore", "pipe", "pipe"], windowsHide: true
     });
-    children.push(worker);
+    children.push(track(worker));
+    Object.assign(evidence, { workerPid: worker.pid, workerPort, proxyPort: proxyDatabase.port, applicationName });
     worker.stdout?.on("data", (chunk: Buffer) => { workerLog += chunk.toString(); });
     worker.stderr?.on("data", (chunk: Buffer) => { workerLog += chunk.toString(); });
     const web = spawn(process.execPath, [resolve("apps/web/node_modules/next/dist/bin/next"), "start", "--port", String(webPort)], {
       cwd: resolve("apps/web"), env: { ...process.env, DATABASE_URL: proxy.url },
       stdio: ["ignore", "pipe", "pipe"], windowsHide: true
     });
-    children.push(web);
+    children.push(track(web));
+    Object.assign(evidence, { webPid: web.pid, webPort });
     web.stdout?.on("data", (chunk: Buffer) => { webLog += chunk.toString(); });
     web.stderr?.on("data", (chunk: Buffer) => { webLog += chunk.toString(); });
     const status = async (url: string) => {
@@ -112,6 +150,25 @@ test("R2-02 running worker and web survive database loss and recover without res
     await expect.poll(() => workerLog).toContain("BM database idle pool error");
     await queueInspector.query(
       "UPDATE bm.outbox_deliveries SET available_at = now() WHERE event_id = $1", [queued.outboxEventId]);
+    // The enabled ordinary worker must consume a real event while this proxy is
+    // interrupted. An idle health listener or a long poll delay is not evidence.
+    const competing = await executeFoundationCounterCommand(sharedPool, {
+      ...competingFixture, counterId: randomUUID(), name: "Synthetic competing counter", delta: "1",
+      expectedVersion: 0, idempotencyKey: randomUUID()
+    });
+    const inspectCompetitor = sharedInspector;
+    const competingDelivery = async () => (await inspectCompetitor.query(
+      `SELECT status, attempt_count, (SELECT count(*)::int FROM bm.consumer_effects
+        WHERE tenant_id = $1 AND event_id = $2) AS effects FROM bm.outbox_deliveries
+        WHERE tenant_id = $1 AND event_id = $2`, [competingTenantId, competing.outboxEventId]
+    )).rows[0];
+    await expect.poll(competingDelivery).toMatchObject({ status: "processed", attempt_count: 1, effects: 1 });
+    const sharedActivity = (await workerInspector.query(
+      "SELECT pid, datname, application_name, state FROM pg_stat_activity WHERE application_name = $1", [sharedWorkerName]
+    )).rows;
+    expect(sharedActivity.length).toBeGreaterThan(0);
+    expect(sharedActivity.every((row) => row.datname === new URL(sharedDatabaseUrl).pathname.slice(1))).toBe(true);
+    Object.assign(evidence, { competingEventId: competing.outboxEventId, competingDelivery: await competingDelivery(), sharedActivity });
     const unavailable = await request.get(workerUrl + "/ready");
     expect(unavailable.status()).toBe(503);
     expect(await unavailable.json()).toMatchObject({ status: "unavailable", processing: "unavailable", database: "unavailable" });
@@ -124,7 +181,8 @@ test("R2-02 running worker and web survive database loss and recover without res
     expect(proxy.blockedConnections - blockedBefore).toBeGreaterThan(0);
     expect(proxy.blockedConnections - blockedBefore).toBeLessThanOrEqual(2);
     expect(workerLog).toContain("BM worker poll_failed");
-    expect(await delivery(queued.outboxEventId)).toMatchObject({ status: "pending", attempt_count: 0, processed_at: null, effects: 0 });
+    evidence.deliveryDuringOutage = await delivery(queued.outboxEventId);
+    expect(evidence.deliveryDuringOutage).toMatchObject({ status: "pending", attempt_count: 0, processed_at: null, effects: 0 });
     expect(worker.exitCode).toBeNull(); expect(worker.signalCode).toBeNull();
     expect(web.exitCode).toBeNull(); expect(web.signalCode).toBeNull();
     proxy.restore();
@@ -133,18 +191,36 @@ test("R2-02 running worker and web survive database loss and recover without res
     expect(await (await request.get(workerUrl + "/ready")).json()).toMatchObject({ lastFailure: null, processing: "ready" });
     await expect.poll(async () => (await delivery(queued.outboxEventId)).status, { timeout: 15_000 }).toBe("processed");
     expect(await delivery(queued.outboxEventId)).toMatchObject({ attempt_count: 1, effects: 1 });
+    evidence.deliveryAfterRecovery = await delivery(queued.outboxEventId);
+    const isolatedWorkerActivity = (await workerInspector.query(
+      `SELECT pid, datname, application_name FROM pg_stat_activity
+        WHERE datname = current_database() AND usename = current_user AND pid <> pg_backend_pid()`
+    )).rows;
+    expect(isolatedWorkerActivity.length).toBeGreaterThan(0);
+    expect(isolatedWorkerActivity.every((row) => row.application_name === applicationName)).toBe(true);
+    evidence.isolatedWorkerActivity = isolatedWorkerActivity;
     expect(workerLog).toContain("BM worker database recovered");
     expect(worker.pid).toBe(pid); expect(worker.exitCode).toBeNull(); expect(worker.signalCode).toBeNull();
-    await testInfo.attach("outage-evidence", { contentType: "application/json", body: JSON.stringify({
+    Object.assign(evidence, {
       workerPid: pid, idlePoolErrorObserved: true, outageHealth: 200, outageReadiness: 503,
       restoredReadiness: 200, queuedEffectsDuringOutage: 0, queuedEffectsAfterRecovery: 1,
       boundedPollAttempts: proxy.blockedConnections - blockedBefore,
       mechanism: "Loopback TCP interruption; real PostgreSQL remains running"
-    }, null, 2) });
+    });
+  } catch (error) {
+    errors.push(error);
   } finally {
-    await Promise.all(children.map(stop));
-    await pool.end(); await workerInspector.end(); await queueInspector.end(); await proxy.close();
-    await testInfo.attach("worker-log", { body: workerLog, contentType: "text/plain" });
-    await testInfo.attach("web-log", { body: webLog, contentType: "text/plain" });
+    async function attempt(action: () => Promise<unknown>) { try { await action(); } catch (error) { errors.push(error); } }
+    for (const result of await Promise.allSettled(children.map(stop))) if (result.status === "rejected") errors.push(result.reason);
+    // Ordinary E2E fixtures retain immutable audit/history, like the other
+    // browser scenarios. Record this fixture's identity; never bypass those
+    // guards or reset the shared database during another scenario's teardown.
+    for (const result of await Promise.allSettled(pools.map((pool) => pool.end()))) if (result.status === "rejected") errors.push(result.reason);
+    await attempt(async () => { await proxy?.close(); });
+    evidence.childExits = children.map(({ child }) => ({ pid: child.pid, exitCode: child.exitCode, signal: child.signalCode }));
+    await attempt(() => testInfo.attach("outage-evidence", { contentType: "application/json", body: JSON.stringify(evidence, null, 2) }));
+    await attempt(() => testInfo.attach("worker-log", { body: workerLog, contentType: "text/plain" }));
+    await attempt(() => testInfo.attach("web-log", { body: webLog, contentType: "text/plain" }));
   }
+  if (errors.length > 0) throw new AggregateError(errors, "Outage scenario or cleanup failed.");
 });

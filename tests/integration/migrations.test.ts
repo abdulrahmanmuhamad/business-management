@@ -85,7 +85,7 @@ const bm014FoundationChecksum = "ff85d0fc5afab5fb92177eabac449f944d8d2d5e917d8e6
 const bm014ReasonVisibilityMigrations = ["037_bm014_cancellation_reason_visibility.sql"];
 const bm014ReasonVisibilityChecksum = "5fca122a344afe83cf5996b6aa6f959b932ec739da5d65a4a1d01cce463859dd";
 const bm015TimekeepingMigrations = ["038_bm015_timekeeping_foundation.sql"];
-const bm015TimekeepingChecksum = "f5e0d76daf4de486fbfccf104d34843b896516746f3a607c1e834d411fe35ac5";
+const bm015TimekeepingChecksum = "d71bfab065aef45bd602a0dbb3e610aebe99ea3a44eeaa455d4e2d7979df1ae6";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

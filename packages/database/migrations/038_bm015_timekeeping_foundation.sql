@@ -858,6 +858,7 @@ DECLARE context record; current_row record; authority jsonb; employee_row record
   coverage_row record;
   day_row record; worked numeric; whole_minutes bigint; remaining_seconds numeric;
   flags text[]; command_payload jsonb; replay record; existing_command record;
+  replay_response jsonb;
   request_hash text; revision_id uuid := gen_random_uuid();
   command_id uuid := gen_random_uuid(); audit_id uuid := gen_random_uuid();
   outbox_event_id uuid := gen_random_uuid(); saved_at timestamptz := transaction_timestamp();
@@ -906,7 +907,7 @@ BEGIN
       RAISE EXCEPTION 'operations idempotency conflict'
         USING ERRCODE = 'BM409', CONSTRAINT = 'operations_idempotency_conflict';
     END IF;
-    RETURN existing_command.response;
+    replay_response := existing_command.response;
   END IF;
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(
     context.tenant_id, requested_location_id, current_row.employee_location_assignment_id, requested_starts_at
@@ -977,6 +978,7 @@ BEGIN
   END IF;
   worked := bm.timekeeping_worked_seconds(requested_starts_at, requested_ends_at, requested_breaks);
   IF worked <= 0 THEN RAISE EXCEPTION 'worked interval must be positive' USING ERRCODE='BM422'; END IF;
+  IF replay_response IS NOT NULL THEN RETURN replay_response; END IF;
   whole_minutes := floor(worked / 60); remaining_seconds := worked - whole_minutes * 60;
   IF current_row.current_version <> expected_version OR current_row.current_state <> 'active' THEN
     RAISE EXCEPTION 'time log current head conflict' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';

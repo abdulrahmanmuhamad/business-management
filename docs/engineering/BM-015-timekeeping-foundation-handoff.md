@@ -8,6 +8,8 @@ Starting SHA verified before edits: `912c2747805a1665aee35d18101e84826fcaf700`
 
 R3 remediation starting SHA verified before edits: `304e150949880ee5bfa554394f9a828f0788a68b`
 
+R4 replay-authority remediation starting SHA verified before edits: `e52256c33e3ae81ad6c567753950b3aa791700bf`
+
 Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 
 ## Scope Implemented
@@ -23,7 +25,8 @@ Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 - R2 scheduled time-log correction remediation: direct correction of published-assignment and temporary-authorized earning logs revalidates the proposed corrected interval against current canonical work coverage before idempotency reservation, revision insertion, audit, outbox, break insertion, or pay-impacting head movement.
 - R3 temporary grant identity remediation: temporary-authorized time-log correction now validates only the immutable stored `time_logs.schedule_authority_id`. A second temporary grant, including broader, overlapping, later, cross-location, cross-tenant, or other-employee coverage, cannot substitute for the grant that created the log.
 - Correction coverage basis: corrections use the current canonical published schedule / stored temporary coverage facts for the existing employee-location relationship at the proposed corrected interval. Published-assignment logs must remain fully contained in the same current published shift assignment; temporary-authorized logs must remain fully contained in the exact active stored temporary coverage grant. Live-access grace is not part of worked-time coverage.
-- Completed same-key/same-payload time-log correction replay now returns the stored result after current correction authority is rechecked, before stale-head validation; same-key changed payload remains `IDEMPOTENCY_CONFLICT`.
+- Completed same-key/same-payload time-log correction replay now returns the stored result only after current correction authority and the stored authorization basis are rechecked and locked, before stale-head validation; same-key changed payload remains `IDEMPOTENCY_CONFLICT`.
+- R4 replay-authority remediation: replay no longer discloses a stored successful `correct_time_log` response after the actor loses current operations authority, the employee-location/membership is invalidated, the stored temporary grant is revoked or superseded, or the stored published assignment is superseded/revoked. Replacement grants or assignments do not substitute for the stored authority.
 - Runtime grant rebinding is denied by the executor-only capability boundary and immutable `time_logs.schedule_authority_id`; no API accepts a replacement schedule authority.
 - Stable linked unscheduled-work economic identity: correction after approval cancels the linked time-log head, preserves `approved_time_log_id`, and reapproval reactivates the same log without multiplying work.
 - Non-self unscheduled submit/correct/cancel paths enforce exact current operations authority before idempotency reservation.
@@ -63,12 +66,31 @@ Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 
 Passed in this run:
 
+- `corepack pnpm install --frozen-lockfile`
 - `corepack pnpm env:check`
 - `corepack pnpm --filter @bm/contracts validate`
+- `corepack pnpm contracts:check`
+- `corepack pnpm --filter @bm/database typecheck`
 - `corepack pnpm typecheck`
 - `corepack pnpm lint`
 - `corepack pnpm db:reset:test`
+- `corepack pnpm db:migrate:test`
 - `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 17 tests passed
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts --no-file-parallelism` -> 53 tests passed
+- `corepack pnpm test:unit` -> 25 files / 422 tests passed
+- `corepack pnpm test:integration` -> 23 files / 481 tests passed
+- `corepack pnpm build` -> passed; Better Auth emitted expected local schema-mismatch diagnostics during static page collection.
+- `corepack pnpm test:e2e` -> 45 tests passed
+- `corepack pnpm check` -> passed; repeated env, lint, typecheck, contracts, unit, integration, build, and e2e gates.
+- `git diff --check e52256c33e3ae81ad6c567753950b3aa791700bf..HEAD`
+- `git diff --check 493fff8720849bf3245ca4b00bde78d89f07ff8e..HEAD`
+- Skipped/todo scan over touched/relevant BM-015 suites -> 0 matches.
+- No migration 039 exists; migrations 001-037 are unchanged relative to the approved base and R4 start.
+
+R4 initial failures repaired:
+
+- `corepack pnpm install --frozen-lockfile` initially failed inside the sandbox with Windows `Access is denied` while removing `node_modules`; rerun with approved escalation passed.
+- Focused replay suite initially failed because test-only attempts to mutate immutable temporary coverage interval/action/field facts were correctly rejected by the migration guards. The replay coverage was corrected to use supported revocation/supersession and authority-loss paths.
 
 Earlier failures repaired:
 
@@ -78,7 +100,7 @@ Earlier failures repaired:
 - Own-pay SQL initially had ambiguous `id` references in the final projection.
 - R3 focused suite initially failed before the edited migration was replayed on the isolated test database; after `corepack pnpm db:reset:test`, the same focused suite passed with the stored-grant binding behavior.
 
-Final migration 038 SHA-256: `f5e0d76daf4de486fbfccf104d34843b896516746f3a607c1e834d411fe35ac5`.
+Final migration 038 SHA-256: `d71bfab065aef45bd602a0dbb3e610aebe99ea3a44eeaa455d4e2d7979df1ae6`.
 
 ## Configuration And Migration Needs
 

@@ -301,15 +301,18 @@ async function timeLogSideEffects(
 ) {
   const result = await inspector.query<{
     current_version: number;
+    current_state: string;
     current_revision_id: string;
     revision_count: string;
     break_count: string;
     audit_count: string;
     outbox_count: string;
     idempotency_count: string;
+    idempotency_records: unknown;
     current_worked_seconds: string;
   }>(
     `SELECT log.current_version,
+            log.current_state,
             log.current_revision_id,
             (SELECT count(*) FROM bm.time_log_revisions WHERE tenant_id=$1 AND time_log_id=$2) AS revision_count,
             (SELECT count(*) FROM bm.time_log_breaks b
@@ -323,6 +326,15 @@ async function timeLogSideEffects(
               WHERE tenant_id=$1 AND operation='timekeeping.time_log.correct'
                 AND ($3::text IS NULL OR idempotency_key=$3)
                 AND ($4::uuid IS NULL OR actor_id=$4)) AS idempotency_count,
+            (SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                'idempotency_key', idempotency_key,
+                'request_hash', request_hash,
+                'response', response
+              ) ORDER BY idempotency_key), '[]'::jsonb)
+               FROM bm.idempotency_records
+              WHERE tenant_id=$1 AND operation='timekeeping.time_log.correct'
+                AND ($3::text IS NULL OR idempotency_key=$3)
+                AND ($4::uuid IS NULL OR actor_id=$4)) AS idempotency_records,
             revision.worked_seconds::text AS current_worked_seconds
        FROM bm.time_logs log
        JOIN bm.time_log_revisions revision
@@ -1040,6 +1052,8 @@ describe("BM-015 timekeeping foundation", () => {
       idempotencyKey: key
     } as const;
     const first = await correctTimeLog(pool, input);
+    await expect(correctTimeLog(pool, input)).resolves.toEqual(first);
+    expect((await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId)).revision_count).toBe("2");
     await createTemporaryCoverageGrantForSubject(pool, {
       sessionId: replay.target.owner.sessionId,
       locationId: replay.target.locationId,
@@ -1060,14 +1074,67 @@ describe("BM-015 timekeeping foundation", () => {
       reason: "Synthetic replay revocation",
       idempotencyKey: randomUUID()
     });
-    await expect(correctTimeLog(pool, input)).resolves.toEqual(first);
-    expect((await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId)).revision_count).toBe("2");
+    const beforeRevokedReplay = await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId);
+    const beforeRevokedPay = await getOwnPay(pool, { sessionId: replay.subject.sessionId, limit: 10 });
+    await expect(correctTimeLog(pool, input)).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId)).toEqual(beforeRevokedReplay);
+    expect(await getOwnPay(pool, { sessionId: replay.subject.sessionId, limit: 10 })).toEqual(beforeRevokedPay);
+    const beforeChangedPayload = await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId);
     await expect(correctTimeLog(pool, {
       ...input,
       endsAt: "2026-09-17T14:00:00Z"
     })).rejects.toMatchObject({ conflictKind: "IDEMPOTENCY_CONFLICT" });
+    expect(await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId)).toEqual(beforeChangedPayload);
+
+    const superseded = await temporaryLogFixture("bm015-temp-replay-superseded");
+    const supersededKey = randomUUID();
+    const supersededInput = {
+      sessionId: superseded.subject.sessionId,
+      locationId: superseded.target.locationId,
+      timeLogId: superseded.log.id,
+      expectedVersion: superseded.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T13:00:00Z",
+      breaks: [],
+      notes: "successful A-bound correction before supersession",
+      idempotencyKey: supersededKey
+    } as const;
+    await correctTimeLog(pool, supersededInput);
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: superseded.target.owner.sessionId,
+      locationId: superseded.target.locationId,
+      subjectMembershipId: superseded.subject.membershipId,
+      startsAt: "2026-09-17T10:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      actions: ["create", "edit"],
+      fields: ["operations.*", "payroll"],
+      overlapApproved: true,
+      supersedesGrantId: superseded.grant.temporaryCoverageGrantId,
+      reason: "Synthetic superseding replacement that must not substitute",
+      idempotencyKey: randomUUID()
+    });
+    const beforeSupersededReplay =
+      await timeLogSideEffects(superseded.target.tenantId, superseded.log.id, supersededKey, superseded.subject.userId);
+    const beforeSupersededPay = await getOwnPay(pool, { sessionId: superseded.subject.sessionId, limit: 10 });
+    await expect(correctTimeLog(pool, supersededInput)).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(superseded.target.tenantId, superseded.log.id, supersededKey, superseded.subject.userId))
+      .toEqual(beforeSupersededReplay);
+    expect(await getOwnPay(pool, { sessionId: superseded.subject.sessionId, limit: 10 })).toEqual(beforeSupersededPay);
 
     const race = await temporaryLogFixture("bm015-temp-revoke-race");
+    const raceKey = randomUUID();
+    const raceInput = {
+      sessionId: race.subject.sessionId,
+      locationId: race.target.locationId,
+      timeLogId: race.log.id,
+      expectedVersion: race.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T13:00:00Z",
+      breaks: [],
+      notes: "race correction",
+      idempotencyKey: raceKey
+    } as const;
+    const raceFirst = await correctTimeLog(pool, raceInput);
     await createTemporaryCoverageGrantForSubject(pool, {
       sessionId: race.target.owner.sessionId,
       locationId: race.target.locationId,
@@ -1080,19 +1147,7 @@ describe("BM-015 timekeeping foundation", () => {
       reason: "Synthetic race replacement",
       idempotencyKey: randomUUID()
     });
-    const raceKey = randomUUID();
-    const beforeRace = await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId);
-    const correction = correctTimeLog(pool, {
-      sessionId: race.subject.sessionId,
-      locationId: race.target.locationId,
-      timeLogId: race.log.id,
-      expectedVersion: race.log.version,
-      startsAt: "2026-09-17T12:00:00Z",
-      endsAt: "2026-09-17T13:00:00Z",
-      breaks: [],
-      notes: "race correction",
-      idempotencyKey: raceKey
-    });
+    const replayAttempt = correctTimeLog(pool, raceInput);
     const revocation = revokeTemporaryCoverageGrantForSubject(pool, {
       sessionId: race.target.owner.sessionId,
       locationId: race.target.locationId,
@@ -1101,20 +1156,24 @@ describe("BM-015 timekeeping foundation", () => {
       reason: "Synthetic concurrent revocation",
       idempotencyKey: randomUUID()
     });
-    const settled = await Promise.allSettled([correction, revocation]);
-    const correctionResult = settled[0];
+    const settled = await Promise.allSettled([replayAttempt, revocation]);
+    const replayResult = settled[0];
     const raceAfter = await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId);
-    if (correctionResult.status === "fulfilled") {
-      expect(correctionResult.value).toMatchObject({ version: 2 });
+    if (replayResult.status === "fulfilled") {
+      expect(replayResult.value).toEqual(raceFirst);
       expect(raceAfter.revision_count).toBe("2");
       expect(await timeLogAuthority(race.target.tenantId, race.log.id)).toMatchObject({
         schedule_authority_id: race.grant.temporaryCoverageGrantId
       });
     } else {
-      expect(correctionResult.reason).toMatchObject({ code: "42501" });
-      expect(raceAfter).toEqual(beforeRace);
+      expect(replayResult.reason).toMatchObject({ code: "42501" });
+      expect(raceAfter.revision_count).toBe("2");
     }
     expect(settled[1].status).toBe("fulfilled");
+    const beforePostRevocationReplay = await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId);
+    await expect(correctTimeLog(pool, raceInput)).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId))
+      .toEqual(beforePostRevocationReplay);
   });
 
   it("does not let temporary grants rebind published logs or replace the unscheduled-work path", async () => {
@@ -1274,6 +1333,96 @@ describe("BM-015 timekeeping foundation", () => {
       ...input,
       endsAt: "2026-09-17T17:00:00Z"
     })).rejects.toMatchObject({ conflictKind: "IDEMPOTENCY_CONFLICT" });
+
+    const superseded = await scheduledLogFixture("bm015-correct-replay-superseded");
+    const supersededKey = randomUUID();
+    const supersededInput = {
+      sessionId: superseded.subject.sessionId,
+      locationId: superseded.target.locationId,
+      timeLogId: superseded.log.id,
+      expectedVersion: superseded.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "idempotent published correction before supersession",
+      idempotencyKey: supersededKey
+    } as const;
+    const supersededFirst = await correctTimeLog(pool, supersededInput);
+    await expect(correctTimeLog(pool, supersededInput)).resolves.toEqual(supersededFirst);
+    await publishSchedule(superseded.target, [
+      scheduledAssignment(superseded.employeeLocationId, {
+        overlapApproved: true
+      })
+    ], "BM-015 replay replacement schedule");
+    const beforeSupersededReplay =
+      await timeLogSideEffects(superseded.target.tenantId, superseded.log.id, supersededKey, superseded.subject.userId);
+    const beforeSupersededPay = await getOwnPay(pool, { sessionId: superseded.subject.sessionId, limit: 10 });
+    await expect(correctTimeLog(pool, supersededInput)).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(superseded.target.tenantId, superseded.log.id, supersededKey, superseded.subject.userId))
+      .toEqual(beforeSupersededReplay);
+    expect(await getOwnPay(pool, { sessionId: superseded.subject.sessionId, limit: 10 })).toEqual(beforeSupersededPay);
+
+    const actorLoss = await scheduledLogFixture("bm015-correct-replay-actor-loss");
+    const actorLossKey = randomUUID();
+    const actorLossInput = {
+      sessionId: actorLoss.subject.sessionId,
+      locationId: actorLoss.target.locationId,
+      timeLogId: actorLoss.log.id,
+      expectedVersion: actorLoss.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "idempotent correction before actor authority loss",
+      idempotencyKey: actorLossKey
+    } as const;
+    await correctTimeLog(pool, actorLossInput);
+    await inspector.query(
+      `UPDATE bm.permission_grants
+          SET revoked_at=transaction_timestamp(), version=version+1
+        WHERE tenant_id=$1 AND membership_id=$2 AND feature='operations' AND revoked_at IS NULL`,
+      [actorLoss.target.tenantId, actorLoss.subject.membershipId]
+    );
+    const beforeActorLossReplay =
+      await timeLogSideEffects(actorLoss.target.tenantId, actorLoss.log.id, actorLossKey, actorLoss.subject.userId);
+    await expect(correctTimeLog(pool, actorLossInput)).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(actorLoss.target.tenantId, actorLoss.log.id, actorLossKey, actorLoss.subject.userId))
+      .toEqual(beforeActorLossReplay);
+
+    const relationshipLoss = await scheduledLogFixture("bm015-correct-replay-relationship-loss");
+    const relationshipLossKey = randomUUID();
+    const relationshipLossInput = {
+      sessionId: relationshipLoss.subject.sessionId,
+      locationId: relationshipLoss.target.locationId,
+      timeLogId: relationshipLoss.log.id,
+      expectedVersion: relationshipLoss.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "idempotent correction before employee-location loss",
+      idempotencyKey: relationshipLossKey
+    } as const;
+    await correctTimeLog(pool, relationshipLossInput);
+    await inspector.query(
+      `UPDATE bm.employee_location_assignments
+          SET status='inactive', active_until='2026-09-16', version=version+1,
+              updated_at=transaction_timestamp()
+        WHERE tenant_id=$1 AND id=$2`,
+      [relationshipLoss.target.tenantId, relationshipLoss.employeeLocationId]
+    );
+    const beforeRelationshipLossReplay =
+      await timeLogSideEffects(
+        relationshipLoss.target.tenantId,
+        relationshipLoss.log.id,
+        relationshipLossKey,
+        relationshipLoss.subject.userId
+      );
+    await expect(correctTimeLog(pool, relationshipLossInput)).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(
+      relationshipLoss.target.tenantId,
+      relationshipLoss.log.id,
+      relationshipLossKey,
+      relationshipLoss.subject.userId
+    )).toEqual(beforeRelationshipLossReplay);
 
     const race = await scheduledLogFixture("bm015-correct-race");
     const raceA = correctTimeLog(pool, {

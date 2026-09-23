@@ -317,6 +317,7 @@ async function timeLogSideEffects(
   actorUserId?: string
 ) {
   const result = await inspector.query<{
+    snapshot_key: string | null;
     current_version: number;
     current_state: string;
     current_revision_id: string;
@@ -328,7 +329,8 @@ async function timeLogSideEffects(
     idempotency_records: unknown;
     current_worked_seconds: string;
   }>(
-    `SELECT log.current_version,
+    `SELECT $3::text AS snapshot_key,
+            log.current_version,
             log.current_state,
             log.current_revision_id,
             (SELECT count(*) FROM bm.time_log_revisions WHERE tenant_id=$1 AND time_log_id=$2) AS revision_count,
@@ -718,6 +720,37 @@ function correctionInput(
   };
 }
 
+async function withIndependentCleanup<T>(
+  body: () => Promise<T>,
+  stages: readonly { readonly name: string; readonly run: () => Promise<void> }[]
+): Promise<T> {
+  let outcome: { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };
+  try {
+    outcome = { ok: true, value: await body() };
+  } catch (error) {
+    outcome = { ok: false, error };
+  }
+
+  const cleanupErrors: unknown[] = [];
+  const failedStages: string[] = [];
+  for (const stage of stages) {
+    try {
+      await stage.run();
+    } catch (error) {
+      cleanupErrors.push(error);
+      failedStages.push(stage.name);
+    }
+  }
+  if (cleanupErrors.length > 0) {
+    throw new AggregateError(
+      [...(outcome.ok ? [] : [outcome.error]), ...cleanupErrors],
+      `Cleanup failed at ${failedStages.join(", ")}; exact-role residual state may remain.`
+    );
+  }
+  if (!outcome.ok) throw outcome.error;
+  return outcome.value;
+}
+
 async function supportReplayRace(label: string): Promise<ReplayRaceCase> {
   const scheduled = await scheduledLogFixture(label);
   const administratorUserId = await identity(`${label}-support`);
@@ -781,16 +814,61 @@ afterAll(async () => {
 });
 
 describe("BM-015 timekeeping foundation", () => {
+  it.each(["close pool", "terminate sessions"])(
+    "attempts every cleanup stage and preserves the test failure when %s fails",
+    async (failedStage) => {
+      const calls: string[] = [];
+      const originalFailure = new Error("original probe failure");
+      const cleanupFailure = new Error(`${failedStage} failure`);
+      const stages = ["close pool", "terminate sessions", "drop role", "verify residue"];
+      const rejected = await withIndependentCleanup(async () => {
+        throw originalFailure;
+      }, stages.map((name) => ({
+        name,
+        run: async () => {
+          calls.push(name);
+          if (name === failedStage) throw cleanupFailure;
+        }
+      }))).then(() => undefined, (error: unknown) => error);
+      expect(rejected).toBeInstanceOf(AggregateError);
+      if (!(rejected instanceof AggregateError)) throw new Error("Expected aggregate cleanup failure.");
+      expect(rejected.errors).toEqual([originalFailure, cleanupFailure]);
+      expect(rejected.message).toContain(failedStage);
+      expect(calls).toEqual(stages);
+    }
+  );
+
+  it.each(["drop role", "verify residue"])("reports %s cleanup failure", async (failedStage) => {
+    const calls: string[] = [];
+    const cleanupFailure = new Error(`${failedStage} failure`);
+    const stages = ["close pool", "terminate sessions", "drop role", "verify residue"];
+    const rejected = await withIndependentCleanup(async () => undefined, stages.map((name) => ({
+      name,
+      run: async () => {
+        calls.push(name);
+        if (name === failedStage) throw cleanupFailure;
+      }
+    }))).then(() => undefined, (error: unknown) => error);
+    expect(rejected).toBeInstanceOf(AggregateError);
+    if (!(rejected instanceof AggregateError)) throw new Error("Expected aggregate cleanup failure.");
+    expect(rejected.errors).toEqual([cleanupFailure]);
+    expect(rejected.message).toContain(failedStage);
+    expect(calls).toEqual(stages);
+  });
+
   it("keeps a real exported-boundary PostgreSQL 42501 on the internal error path", async () => {
     const scheduled = await scheduledLogFixture("bm015-real-acl-42501");
-    const idempotencyKey = randomUUID();
-    const input = correctionInput(scheduled, "real PostgreSQL ACL failure", { idempotencyKey });
+    const input = correctionInput(scheduled, "real PostgreSQL ACL failure");
+    const idempotencyKey = input.idempotencyKey;
     const beforeEffects = await timeLogSideEffects(
       scheduled.target.tenantId,
       scheduled.log.id,
       idempotencyKey,
       scheduled.subject.userId
     );
+    expect(beforeEffects.snapshot_key).toBe(input.idempotencyKey);
+    expect(beforeEffects.idempotency_count).toBe("0");
+    expect(beforeEffects.idempotency_records).toEqual([]);
     const beforePay = await getOwnPay(pool, { sessionId: scheduled.subject.sessionId, limit: 10 });
     const beforeCatalog = await authorizationCatalogSnapshot();
     const roleName = `bm015_acl_${randomUUID().replaceAll("-", "")}`;
@@ -799,46 +877,61 @@ describe("BM-015 timekeeping foundation", () => {
       throw new Error("Generated ephemeral PostgreSQL credentials failed the strict allowlist.");
     }
 
+    let roleCreated = false;
     let ephemeralPool: DatabasePool | undefined;
-    let databaseError: unknown;
-    await inspector.query(
-      `CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '${rolePassword}'`
-    );
-    try {
+    await withIndependentCleanup(async () => {
+      await inspector.query(
+        `CREATE ROLE "${roleName}" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS PASSWORD '${rolePassword}'`
+      );
+      roleCreated = true;
       const ephemeralUrl = new URL(runtimeUrl);
       ephemeralUrl.username = roleName;
       ephemeralUrl.password = rolePassword;
       ephemeralPool = createDatabasePool(ephemeralUrl.toString());
+      let databaseError: unknown;
       try {
         await correctTimeLog(ephemeralPool, input);
       } catch (error) {
         databaseError = error;
       }
-    } finally {
-      await ephemeralPool?.end();
-      await inspector.query(
-        `SELECT pg_terminate_backend(pid)
-           FROM pg_stat_activity
-          WHERE usename=$1 AND pid<>pg_backend_pid()`,
-        [roleName]
-      );
-      await inspector.query(`DROP ROLE "${roleName}"`);
-    }
 
-    expect(databaseError).toBeDefined();
-    expect(databaseError).not.toBeInstanceOf(TimekeepingAuthorizationError);
-    expect(databaseError).toMatchObject({ code: "42501" });
-    expect(databaseError).not.toMatchObject({ code: "FORBIDDEN" });
-    expect(databaseError).not.toMatchObject({ code: "BM403" });
-    expect(await timeLogSideEffects(
-      scheduled.target.tenantId,
-      scheduled.log.id,
-      idempotencyKey,
-      scheduled.subject.userId
-    )).toEqual(beforeEffects);
-    expect(await getOwnPay(pool, { sessionId: scheduled.subject.sessionId, limit: 10 })).toEqual(beforePay);
-    expect((await inspector.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [roleName])).rowCount).toBe(0);
-    expect(await authorizationCatalogSnapshot()).toEqual(beforeCatalog);
+      expect(databaseError).toBeDefined();
+      expect(databaseError).not.toBeInstanceOf(TimekeepingAuthorizationError);
+      expect(databaseError).toMatchObject({ code: "42501" });
+      expect(databaseError).not.toMatchObject({ code: "FORBIDDEN" });
+      expect(databaseError).not.toMatchObject({ code: "BM403" });
+      const afterEffects = await timeLogSideEffects(
+        scheduled.target.tenantId, scheduled.log.id, idempotencyKey, scheduled.subject.userId
+      );
+      expect(afterEffects.snapshot_key).toBe(input.idempotencyKey);
+      expect(afterEffects).toEqual(beforeEffects);
+      expect(await getOwnPay(pool, { sessionId: scheduled.subject.sessionId, limit: 10 })).toEqual(beforePay);
+    }, [
+      { name: "close ephemeral pool", run: async () => { await ephemeralPool?.end(); } },
+      { name: "terminate exact-role sessions", run: async () => {
+        if (!roleCreated) return;
+        await inspector.query(
+          `SELECT pg_terminate_backend(pid)
+             FROM pg_stat_activity
+            WHERE usename=$1 AND pid<>pg_backend_pid()`,
+          [roleName]
+        );
+      } },
+      { name: "drop exact role", run: async () => {
+        if (roleCreated) await inspector.query(`DROP ROLE IF EXISTS "${roleName}"`);
+      } },
+      { name: "verify exact role and sessions", run: async () => {
+        const residue = await inspector.query<{ roles: string; sessions: string }>(
+          `SELECT (SELECT count(*)::text FROM pg_roles WHERE rolname=$1) AS roles,
+                  (SELECT count(*)::text FROM pg_stat_activity WHERE usename=$1) AS sessions`,
+          [roleName]
+        );
+        expect(residue.rows[0]).toEqual({ roles: "0", sessions: "0" });
+      } },
+      { name: "verify authorization catalog", run: async () => {
+        expect(await authorizationCatalogSnapshot()).toEqual(beforeCatalog);
+      } }
+    ]);
   });
 
   it("revalidates scheduled corrections that remain fully contained, including exact boundaries", async () => {

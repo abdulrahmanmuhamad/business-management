@@ -316,8 +316,27 @@ async function selectJson<T>(client: TenantClient, statement: string, parameters
     if (value === undefined) throw new Error("Timekeeping database capability returned no result.");
     return value;
   } catch (error) {
-    throw classifyTimekeepingConflict(error) ?? error;
+    throw classifyTimekeepingError(error) ?? error;
   }
+}
+
+export class TimekeepingAuthorizationError extends Error {
+  readonly code = "FORBIDDEN";
+
+  constructor() {
+    super("Timekeeping access is not authorized.");
+    this.name = "TimekeepingAuthorizationError";
+  }
+}
+
+/** Translate only structured capability outcomes; never inspect PostgreSQL message text. */
+export function classifyTimekeepingError(error: unknown): Error | undefined {
+  const conflict = classifyTimekeepingConflict(error);
+  if (conflict !== undefined) return conflict;
+  if (error !== null && typeof error === "object" && "code" in error && error.code === "42501") {
+    return new TimekeepingAuthorizationError();
+  }
+  return undefined;
 }
 
 function classifyTimekeepingConflict(error: unknown): OperationsConflictError | undefined {

@@ -25,6 +25,166 @@ ALTER TABLE bm.permission_grants
     'operations', 'advances', 'retention', 'timekeeping', 'workforce'
   ));
 
+-- Preserve the complete, deterministic provenance of the selected operations
+-- authority. Existing callers consume only the original keys; the path keys are
+-- used by replay commands to lock exactly the rows that made the decision true.
+CREATE OR REPLACE FUNCTION bm.resolve_operations_authority(
+  resolved_tenant_id uuid,
+  resolved_actor_id uuid,
+  resolved_membership_id uuid,
+  resolved_membership_role text,
+  resolved_support_grant_id uuid,
+  requested_location_id uuid,
+  requested_action text,
+  requested_fields text[],
+  requested_mutation boolean,
+  policy_instant timestamptz
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  authority_row record;
+BEGIN
+  IF requested_action IS NULL OR requested_action NOT IN (
+       'view','create','edit','cancel','approve','export','settings'
+     ) OR requested_fields IS NULL OR cardinality(requested_fields) = 0 OR
+     array_position(requested_fields, NULL) IS NOT NULL THEN
+    RETURN jsonb_build_object('allowed', false);
+  END IF;
+
+  IF resolved_support_grant_id IS NOT NULL THEN
+    SELECT support.id, support.version
+      INTO authority_row
+      FROM bm.support_grants AS support
+      JOIN bm_auth.platform_administrators AS administrator
+        ON administrator.user_id = support.administrator_user_id
+       AND administrator.status = 'active'
+     WHERE support.tenant_id = resolved_tenant_id
+       AND support.id = resolved_support_grant_id
+       AND support.administrator_user_id = resolved_actor_id
+       AND support.status = 'approved'
+       AND support.scope_contract_version = 1
+       AND support.starts_at <= statement_timestamp()
+       AND statement_timestamp() < support.ends_at
+       AND requested_location_id = ANY(support.locations)
+       AND 'operations' = ANY(support.record_types)
+       AND requested_action = ANY(support.public_actions)
+       AND requested_fields <@ support.public_fields
+       AND (NOT requested_mutation OR support.mode = 'FULL');
+    IF NOT FOUND THEN RETURN jsonb_build_object('allowed', false); END IF;
+    RETURN jsonb_build_object(
+      'allowed', true, 'authorityKind', 'support_grant',
+      'authorityId', authority_row.id, 'authorityVersion', authority_row.version,
+      'authorityPath', jsonb_build_array(authority_row.id),
+      'membershipPath', '[]'::jsonb, 'employeeLocationId', NULL
+    );
+  END IF;
+
+  WITH RECURSIVE location_context AS (
+    SELECT (policy_instant AT TIME ZONE location.timezone)::date AS effective_date
+      FROM bm.locations AS location
+     WHERE location.tenant_id = resolved_tenant_id
+       AND location.id = requested_location_id
+  ), candidate AS (
+    SELECT permission.*, membership.user_id,
+           membership.role AS membership_role, membership.protected_primary
+      FROM bm.permission_grants AS permission
+      JOIN bm.tenant_memberships AS membership
+        ON membership.tenant_id = permission.tenant_id
+       AND membership.id = permission.membership_id
+     WHERE permission.tenant_id = resolved_tenant_id
+       AND membership.status = 'active'
+       AND permission.revoked_at IS NULL
+       AND permission.starts_at <= statement_timestamp()
+       AND (permission.ends_at IS NULL OR statement_timestamp() < permission.ends_at)
+  ), effective AS (
+    SELECT permission.*, ARRAY[permission.id] AS authority_path,
+           ARRAY[permission.membership_id] AS membership_path
+      FROM candidate AS permission
+     WHERE permission.grant_source = 'role_template'
+       AND permission.location_id IS NULL
+       AND permission.feature = 'operations'
+       AND permission.membership_role = 'primary_owner'
+       AND permission.protected_primary
+    UNION ALL
+    SELECT child.*, parent.authority_path || child.id,
+           parent.membership_path || child.membership_id
+      FROM candidate AS child
+      JOIN effective AS parent
+        ON parent.membership_id = child.granted_by_membership_id
+     WHERE child.grant_source = 'owner_delegation'
+       AND NOT child.id = ANY(parent.authority_path)
+       AND parent.can_delegate
+       AND parent.feature = child.feature
+       AND child.feature = 'operations'
+       AND (parent.location_id IS NULL OR parent.location_id = child.location_id)
+       AND child.actions <@ parent.actions
+       AND ('*' = ANY(parent.fields) OR child.fields <@ parent.fields)
+       AND (
+         child.membership_role = 'partner' OR
+         EXISTS (
+           SELECT 1
+             FROM bm.employee_location_assignments AS employee_location
+             CROSS JOIN location_context
+            WHERE employee_location.tenant_id = child.tenant_id
+              AND employee_location.employee_membership_id = child.membership_id
+              AND employee_location.location_id = requested_location_id
+              AND child.location_id = requested_location_id
+              AND employee_location.status = 'active'
+              AND employee_location.active_from <= location_context.effective_date
+              AND (employee_location.active_until IS NULL OR
+                   employee_location.active_until >= location_context.effective_date)
+              AND (
+                (child.membership_role = 'manager' AND employee_location.location_role = 'manager') OR
+                (child.membership_role = 'employee' AND employee_location.location_role = 'employee')
+              )
+         )
+       )
+  )
+  SELECT permission.id, permission.version, permission.authority_path,
+         permission.membership_path,
+         (
+           SELECT employee_location.id
+             FROM bm.employee_location_assignments AS employee_location
+             CROSS JOIN location_context
+            WHERE employee_location.tenant_id = permission.tenant_id
+              AND employee_location.employee_membership_id = permission.membership_id
+              AND employee_location.location_id = requested_location_id
+              AND employee_location.status = 'active'
+              AND employee_location.active_from <= location_context.effective_date
+              AND (employee_location.active_until IS NULL OR
+                   employee_location.active_until >= location_context.effective_date)
+            ORDER BY employee_location.id
+            LIMIT 1
+         ) AS employee_location_id
+    INTO authority_row
+    FROM effective AS permission
+   WHERE permission.membership_id = resolved_membership_id
+     AND permission.user_id = resolved_actor_id
+     AND permission.membership_role = resolved_membership_role
+     AND (permission.location_id IS NULL OR permission.location_id = requested_location_id)
+     AND (CASE WHEN requested_action = 'settings' THEN 'manage_settings' ELSE requested_action END) = ANY(permission.actions)
+     AND ('*' = ANY(permission.fields) OR requested_fields <@ permission.fields)
+   ORDER BY CASE permission.membership_role
+     WHEN 'primary_owner' THEN 1 WHEN 'partner' THEN 2 WHEN 'manager' THEN 3 ELSE 4 END,
+     permission.id, permission.authority_path
+   LIMIT 1;
+
+  IF NOT FOUND THEN RETURN jsonb_build_object('allowed', false); END IF;
+  RETURN jsonb_build_object(
+    'allowed', true, 'authorityKind', 'operations_permission',
+    'authorityId', authority_row.id, 'authorityVersion', authority_row.version,
+    'authorityPath', to_jsonb(authority_row.authority_path),
+    'membershipPath', to_jsonb(authority_row.membership_path),
+    'employeeLocationId', authority_row.employee_location_id
+  );
+END
+$$;
+
 CREATE TABLE bm.time_logs (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
@@ -332,6 +492,11 @@ GRANT SELECT, UPDATE ON bm.employee_location_assignments TO bm_queue_executor;
 GRANT SELECT ON bm.locations, bm.tenant_memberships, bm.shift_assignments,
   bm.schedule_versions, bm.temporary_coverage_grants, bm.support_grants,
   bm.permission_grants TO bm_queue_executor;
+-- Column-limited UPDATE exists only to permit PostgreSQL row locks in the
+-- executor-owned replay serializer; no public capability can mutate these IDs.
+GRANT UPDATE (id) ON bm_auth.sessions, bm_auth.users TO bm_queue_executor;
+GRANT UPDATE (user_id) ON bm_auth.platform_administrators TO bm_queue_executor;
+GRANT UPDATE (id) ON bm.locations, bm.permission_grants TO bm_queue_executor;
 GRANT SELECT, INSERT, UPDATE ON bm.idempotency_records TO bm_queue_executor;
 GRANT SELECT, INSERT ON bm.audit_events, bm.outbox_events TO bm_queue_executor;
 GRANT UPDATE (payroll_state, employer_workweek_group_id, status, version, updated_at)
@@ -445,6 +610,140 @@ BEGIN
 END
 $$;
 
+CREATE FUNCTION bm.lock_timekeeping_replay_authority(
+  requested_session_id uuid,
+  resolved_tenant_id uuid,
+  resolved_actor_id uuid,
+  resolved_membership_id uuid,
+  resolved_membership_role text,
+  resolved_support_grant_id uuid,
+  requested_location_id uuid,
+  requested_action text,
+  requested_fields text[],
+  requested_mutation boolean,
+  policy_instant timestamptz
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  initial_authority jsonb;
+  final_authority jsonb;
+  authority_ids uuid[];
+  membership_ids uuid[];
+  locked_count integer;
+BEGIN
+  -- Global replay lock order: session, user, location, support administrator,
+  -- support grant, membership chain, permission chain, employee-location row.
+  -- Each read is repeated after any competing updater has released its lock.
+  PERFORM session.id
+    FROM bm_auth.sessions AS session
+   WHERE session.id = requested_session_id
+     AND session.user_id = resolved_actor_id
+     AND session.auth_method IN ('email_otp','passkey')
+     AND session.authenticated_at <= statement_timestamp()
+     AND statement_timestamp() < session.expires_at
+     AND session.selected_tenant_id = resolved_tenant_id
+     AND session.selected_support_grant_id IS NOT DISTINCT FROM resolved_support_grant_id
+   FOR SHARE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('allowed', false); END IF;
+
+  PERFORM identity.id
+    FROM bm_auth.users AS identity
+   WHERE identity.id = resolved_actor_id AND identity.status = 'active'
+   FOR SHARE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('allowed', false); END IF;
+
+  PERFORM location.id
+    FROM bm.locations AS location
+   WHERE location.tenant_id = resolved_tenant_id
+     AND location.id = requested_location_id
+   FOR SHARE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('allowed', false); END IF;
+
+  initial_authority := bm.resolve_operations_authority(
+    resolved_tenant_id, resolved_actor_id, resolved_membership_id,
+    resolved_membership_role, resolved_support_grant_id, requested_location_id,
+    requested_action, requested_fields, requested_mutation, policy_instant
+  );
+  IF COALESCE((initial_authority->>'allowed')::boolean, false) IS NOT TRUE THEN
+    RETURN jsonb_build_object('allowed', false);
+  END IF;
+
+  IF initial_authority->>'authorityKind' = 'support_grant' THEN
+    PERFORM administrator.user_id
+      FROM bm_auth.platform_administrators AS administrator
+     WHERE administrator.user_id = resolved_actor_id
+       AND administrator.status = 'active'
+     FOR SHARE;
+    IF NOT FOUND THEN RETURN jsonb_build_object('allowed', false); END IF;
+
+    PERFORM support.id
+      FROM bm.support_grants AS support
+     WHERE support.tenant_id = resolved_tenant_id
+       AND support.id = (initial_authority->>'authorityId')::uuid
+       AND support.version = (initial_authority->>'authorityVersion')::integer
+     FOR SHARE;
+    IF NOT FOUND THEN RETURN jsonb_build_object('allowed', false); END IF;
+  ELSE
+    SELECT array_agg(DISTINCT value::uuid ORDER BY value::uuid)
+      INTO membership_ids
+      FROM jsonb_array_elements_text(initial_authority->'membershipPath') AS path(value);
+    SELECT count(*)::integer INTO locked_count
+      FROM (
+        SELECT membership.id
+          FROM bm.tenant_memberships AS membership
+         WHERE membership.tenant_id = resolved_tenant_id
+           AND membership.id = ANY(membership_ids)
+         ORDER BY membership.id
+         FOR SHARE
+      ) AS locked;
+    IF locked_count <> cardinality(membership_ids) THEN
+      RETURN jsonb_build_object('allowed', false);
+    END IF;
+
+    SELECT array_agg(DISTINCT value::uuid ORDER BY value::uuid)
+      INTO authority_ids
+      FROM jsonb_array_elements_text(initial_authority->'authorityPath') AS path(value);
+    SELECT count(*)::integer INTO locked_count
+      FROM (
+        SELECT permission.id
+          FROM bm.permission_grants AS permission
+         WHERE permission.tenant_id = resolved_tenant_id
+           AND permission.id = ANY(authority_ids)
+         ORDER BY permission.id
+         FOR SHARE
+      ) AS locked;
+    IF locked_count <> cardinality(authority_ids) THEN
+      RETURN jsonb_build_object('allowed', false);
+    END IF;
+
+    IF initial_authority->>'employeeLocationId' IS NOT NULL THEN
+      PERFORM employee_location.id
+        FROM bm.employee_location_assignments AS employee_location
+       WHERE employee_location.tenant_id = resolved_tenant_id
+         AND employee_location.location_id = requested_location_id
+         AND employee_location.id = (initial_authority->>'employeeLocationId')::uuid
+       FOR SHARE;
+      IF NOT FOUND THEN RETURN jsonb_build_object('allowed', false); END IF;
+    END IF;
+  END IF;
+
+  final_authority := bm.resolve_operations_authority(
+    resolved_tenant_id, resolved_actor_id, resolved_membership_id,
+    resolved_membership_role, resolved_support_grant_id, requested_location_id,
+    requested_action, requested_fields, requested_mutation, policy_instant
+  );
+  IF final_authority IS DISTINCT FROM initial_authority THEN
+    RETURN jsonb_build_object('allowed', false);
+  END IF;
+  RETURN final_authority;
+END
+$$;
+
 CREATE FUNCTION bm.timekeeping_assert_employee_location(
   context_tenant_id uuid,
   requested_location_id uuid,
@@ -486,7 +785,7 @@ BEGIN
        AND membership.status = 'active'
        AND assignment.active_from <= (required_local_instant AT TIME ZONE location.timezone)::date
        AND (assignment.active_until IS NULL OR assignment.active_until >= (required_local_instant AT TIME ZONE location.timezone)::date)
-     FOR SHARE OF assignment;
+     FOR SHARE OF assignment, membership, location;
 END
 $$;
 
@@ -865,28 +1164,6 @@ DECLARE context record; current_row record; authority jsonb; employee_row record
 BEGIN
   IF expected_version IS NULL OR expected_version < 1 THEN RAISE EXCEPTION 'expected version required' USING ERRCODE = 'BM422'; END IF;
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
-  SELECT log.*, revision.planned_start, revision.planned_end, revision.shift_assignment_id
-    INTO current_row
-    FROM bm.time_logs AS log
-    JOIN bm.time_log_revisions AS revision ON revision.tenant_id=log.tenant_id AND revision.id=log.current_revision_id
-   WHERE log.tenant_id=context.tenant_id AND log.location_id=requested_location_id AND log.id=requested_time_log_id
-   FOR UPDATE OF log;
-  IF NOT FOUND THEN RAISE EXCEPTION 'time log not authorized' USING ERRCODE = '42501'; END IF;
-  authority := bm.resolve_operations_authority(
-    context.tenant_id, context.actor_id, context.membership_id, context.membership_role,
-    context.support_grant_id, requested_location_id, 'edit',
-    ARRAY['operations.*']::text[], true, statement_timestamp()
-  );
-  IF COALESCE((authority->>'allowed')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'time log correction not authorized' USING ERRCODE='42501'; END IF;
-  IF context.support_grant_id IS NULL AND context.membership_role='employee' AND (
-       current_row.original_author_kind <> 'tenant_membership' OR current_row.original_author_id <> context.membership_id OR
-       statement_timestamp() >= current_row.editable_until
-     ) THEN
-    RAISE EXCEPTION 'time log correction not authorized' USING ERRCODE='42501';
-  END IF;
-  IF context.support_grant_id IS NULL AND context.membership_role <> 'primary_owner' AND statement_timestamp() >= current_row.editable_until THEN
-    RAISE EXCEPTION 'time log correction window closed' USING ERRCODE='42501';
-  END IF;
   command_payload := jsonb_build_object('time_log_id',requested_time_log_id,'expected_version',expected_version,
     'starts_at',bm.operations_utc_text(requested_starts_at),'ends_at',bm.operations_utc_text(requested_ends_at),
     'source_utc_offset_minutes',requested_source_utc_offset_minutes,'breaks',requested_breaks,'notes',COALESCE(requested_notes,''));
@@ -894,6 +1171,8 @@ BEGIN
   IF command_key IS NULL OR length(btrim(command_key)) = 0 OR length(command_key) > 200 THEN
     RAISE EXCEPTION 'invalid operations idempotency key' USING ERRCODE = 'BM422';
   END IF;
+  -- Identify a completed replay without disclosing it. Changed payloads retain
+  -- idempotency-conflict precedence even when current authority has since ended.
   SELECT command_record.request_hash AS prior_hash, command_record.response
     INTO existing_command
     FROM bm.idempotency_records AS command_record
@@ -908,6 +1187,36 @@ BEGIN
         USING ERRCODE = 'BM409', CONSTRAINT = 'operations_idempotency_conflict';
     END IF;
     replay_response := existing_command.response;
+  END IF;
+  SELECT log.*, revision.planned_start, revision.planned_end, revision.shift_assignment_id
+    INTO current_row
+    FROM bm.time_logs AS log
+    JOIN bm.time_log_revisions AS revision ON revision.tenant_id=log.tenant_id AND revision.id=log.current_revision_id
+   WHERE log.tenant_id=context.tenant_id AND log.location_id=requested_location_id AND log.id=requested_time_log_id
+   FOR UPDATE OF log;
+  IF NOT FOUND THEN RAISE EXCEPTION 'time log not authorized' USING ERRCODE = '42501'; END IF;
+  IF replay_response IS NOT NULL THEN
+    authority := bm.lock_timekeeping_replay_authority(
+      requested_session_id, context.tenant_id, context.actor_id, context.membership_id,
+      context.membership_role, context.support_grant_id, requested_location_id, 'edit',
+      ARRAY['operations.*']::text[], true, statement_timestamp()
+    );
+  ELSE
+    authority := bm.resolve_operations_authority(
+      context.tenant_id, context.actor_id, context.membership_id, context.membership_role,
+      context.support_grant_id, requested_location_id, 'edit',
+      ARRAY['operations.*']::text[], true, statement_timestamp()
+    );
+  END IF;
+  IF COALESCE((authority->>'allowed')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'time log correction not authorized' USING ERRCODE='42501'; END IF;
+  IF context.support_grant_id IS NULL AND context.membership_role='employee' AND (
+       current_row.original_author_kind <> 'tenant_membership' OR current_row.original_author_id <> context.membership_id OR
+       statement_timestamp() >= current_row.editable_until
+     ) THEN
+    RAISE EXCEPTION 'time log correction not authorized' USING ERRCODE='42501';
+  END IF;
+  IF context.support_grant_id IS NULL AND context.membership_role <> 'primary_owner' AND statement_timestamp() >= current_row.editable_until THEN
+    RAISE EXCEPTION 'time log correction window closed' USING ERRCODE='42501';
   END IF;
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(
     context.tenant_id, requested_location_id, current_row.employee_location_assignment_id, requested_starts_at
@@ -943,7 +1252,7 @@ BEGIN
            ((requested_ends_at - interval '1 microsecond') AT TIME ZONE location.timezone)::date)
        AND assignment.resolved_start_at <= requested_starts_at
        AND requested_ends_at <= assignment.resolved_end_at
-     FOR KEY SHARE OF assignment, schedule, employee_location, membership;
+     FOR SHARE OF assignment, schedule, employee_location, membership;
     IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='42501'; END IF;
   ELSIF current_row.authorization_basis = 'temporary_assignment' THEN
     SELECT coverage.id INTO coverage_row
@@ -973,7 +1282,7 @@ BEGIN
        AND requested_ends_at <= coverage.ends_at
        AND 'create' = ANY(coverage.allowed_actions)
        AND ARRAY['operations.*']::text[] <@ coverage.allowed_fields
-     FOR KEY SHARE OF coverage, employee_location, membership;
+     FOR SHARE OF coverage, employee_location, membership;
     IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='42501'; END IF;
   END IF;
   worked := bm.timekeeping_worked_seconds(requested_starts_at, requested_ends_at, requested_breaks);
@@ -2041,6 +2350,7 @@ ALTER FUNCTION bm.timekeeping_monday_week(timestamptz,text) OWNER TO bm_queue_ex
 ALTER FUNCTION bm.timekeeping_validate_breaks(timestamptz,timestamptz,jsonb) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.timekeeping_worked_seconds(timestamptz,timestamptz,jsonb) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.timekeeping_context(uuid,uuid) OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.lock_timekeeping_replay_authority(uuid,uuid,uuid,uuid,text,uuid,uuid,text,text[],boolean,timestamptz) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.timekeeping_assert_employee_location(uuid,uuid,uuid,timestamptz) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.timekeeping_flags(timestamptz,timestamptz,timestamptz,timestamptz,boolean) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.project_time_log(uuid,uuid,uuid) OWNER TO bm_queue_executor;
@@ -2066,6 +2376,7 @@ REVOKE EXECUTE ON FUNCTION
   bm.timekeeping_validate_breaks(timestamptz,timestamptz,jsonb),
   bm.timekeeping_worked_seconds(timestamptz,timestamptz,jsonb),
   bm.timekeeping_context(uuid,uuid),
+  bm.lock_timekeeping_replay_authority(uuid,uuid,uuid,uuid,text,uuid,uuid,text,text[],boolean,timestamptz),
   bm.timekeeping_assert_employee_location(uuid,uuid,uuid,timestamptz),
   bm.timekeeping_flags(timestamptz,timestamptz,timestamptz,timestamptz,boolean),
   bm.project_time_log(uuid,uuid,uuid),

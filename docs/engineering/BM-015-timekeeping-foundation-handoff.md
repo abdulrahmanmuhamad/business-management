@@ -10,6 +10,8 @@ R3 remediation starting SHA verified before edits: `304e150949880ee5bfa554394f9a
 
 R4 replay-authority remediation starting SHA verified before edits: `e52256c33e3ae81ad6c567753950b3aa791700bf`
 
+R5 authority-serialization remediation starting SHA verified before edits: `f466c1732497969edd980cae3c5402b0495e1b18`
+
 Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 
 ## Scope Implemented
@@ -27,12 +29,29 @@ Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 - Correction coverage basis: corrections use the current canonical published schedule / stored temporary coverage facts for the existing employee-location relationship at the proposed corrected interval. Published-assignment logs must remain fully contained in the same current published shift assignment; temporary-authorized logs must remain fully contained in the exact active stored temporary coverage grant. Live-access grace is not part of worked-time coverage.
 - Completed same-key/same-payload time-log correction replay now returns the stored result only after current correction authority and the stored authorization basis are rechecked and locked, before stale-head validation; same-key changed payload remains `IDEMPOTENCY_CONFLICT`.
 - R4 replay-authority remediation: replay no longer discloses a stored successful `correct_time_log` response after the actor loses current operations authority, the employee-location/membership is invalidated, the stored temporary grant is revoked or superseded, or the stored published assignment is superseded/revoked. Replacement grants or assignments do not substitute for the stored authority.
+- R5 closes the observation-to-disclosure race. A replay now identifies the completed same-key command without returning it, locks the authenticated session/user/location and the exact selected actor-authority provenance with `FOR SHARE`, re-runs the same authority decision after those locks are held, locks and revalidates the exact stored work basis, and only then returns the stored response. `FOR SHARE` is the weakest PostgreSQL row lock that conflicts with ordinary non-key invalidation updates (`FOR NO KEY UPDATE`); the prior `FOR KEY SHARE` stored-basis locks did not.
+- Permission authority now carries a deterministic internal provenance path from the protected-primary role-template grant through each selected delegation. Replay locks only those permission and membership primary keys plus the exact resolved employee-location row; it does not lock every grant or relationship in the tenant. Support replay locks only the selected support grant and its exact active platform-administrator row.
+- Global replay lock order is session, user, location, support administrator, support grant, sorted membership path, sorted permission path, employee-location, then the exact stored assignment/schedule or temporary grant relationship. Every successful observation is repeated after lock acquisition. Locks remain owned by the outer `correct_time_log` transaction through response disclosure and commit.
+- Deterministic two-session tests prove both linearization orders for permission revocation, support-grant revocation, employee-location invalidation, exact temporary-grant revocation, and exact published-schedule supersession. `pg_blocking_pids` must identify the intended blocker before either test transaction is released; a test fails if blocking never occurs. Both directions complete without deadlock.
+- The exported TypeScript timekeeping boundary maps reviewed SQLSTATE `42501` capability outcomes to `TimekeepingAuthorizationError` with canonical code `FORBIDDEN` and the fixed message `Timekeeping access is not authorized.` It does not parse PostgreSQL messages and does not copy SQLSTATE, detail, schema, table, column, constraint, routine, query, SQL, identifiers, or stored response data onto the public error.
 - Runtime grant rebinding is denied by the executor-only capability boundary and immutable `time_logs.schedule_authority_id`; no API accepts a replacement schedule authority.
 - Stable linked unscheduled-work economic identity: correction after approval cancels the linked time-log head, preserves `approved_time_log_id`, and reapproval reactivates the same log without multiplying work.
 - Non-self unscheduled submit/correct/cancel paths enforce exact current operations authority before idempotency reservation.
 - Time-log, unscheduled-work, and employee-location list reads filter inside SQL by exact current per-row location authority when no location selector is supplied.
 - Employee-location rate writes reject overlaps under an employee-location advisory lock and map them to `STATE_CONFLICT`.
 - Own-pay reads calculate active current-week approved work from time logs, breaks, rates, payday coverage, and per-location payroll configuration.
+
+## R5 authority invalidation graph and lock contract
+
+| Selected authority fact | Mutable rows retained through replay commit | Canonical invalidation covered |
+|---|---|---|
+| Authenticated caller | Exact `bm_auth.sessions` and `bm_auth.users` rows, plus exact `bm.locations` policy row | Session selection/expiry-field update, user disable/suspension, location policy/time-zone change |
+| Operations permission | Deterministic role-template/delegation `bm.permission_grants` path; every corresponding `bm.tenant_memberships` row; exact resolved actor `bm.employee_location_assignments` row when location-scoped | Grant revoke/expiry/scope update; membership suspend/revoke/role change; location assignment disable/date/role change; protected-primary/current-owner chain change |
+| Support authority | Exact `bm_auth.platform_administrators` and `bm.support_grants` rows | Administrator disable/suspension; support revoke, successor/expiry-window or scope update |
+| Published stored basis | Exact subject membership, employee-location, `bm.shift_assignments`, and `bm.schedule_versions` rows recorded by the log | Assignment revoke/supersession, schedule supersession, relationship invalidation; another assignment cannot substitute |
+| Temporary stored basis | Exact subject membership, employee-location, and immutable `time_logs.schedule_authority_id` `bm.temporary_coverage_grants` row | Revoke/supersession/expiry-window or scope update; covering grant B cannot substitute |
+
+Invalidation-first is safe because replay waits for the conflicting row update, then its locked re-read/final resolver sees the committed invalid state and returns `FORBIDDEN` without the response. Replay-first is safe because the invalidator waits behind `FOR SHARE`; replay returns the already-stored response and commits before invalidation. Neither order creates a new revision, break, audit row, outbox row, idempotency row, worked-time value, or pay value.
 
 ## Traceability Matrix
 
@@ -75,17 +94,27 @@ Passed in this run:
 - `corepack pnpm lint`
 - `corepack pnpm db:reset:test`
 - `corepack pnpm db:migrate:test`
-- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 17 tests passed
-- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts --no-file-parallelism` -> 53 tests passed
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 1 file / 22 passed / 0 failed / 0 skipped / 0 todo
+- Entire focused BM-015 suite, three additional independent runs -> each run 1 file / 22 passed / 0 failed / 0 skipped / 0 todo; no retries
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts --no-file-parallelism` -> 1 file / 54 passed / 0 failed / 0 skipped / 0 todo
 - `corepack pnpm test:unit` -> 25 files / 422 tests passed
-- `corepack pnpm test:integration` -> 23 files / 481 tests passed
+- `corepack pnpm test:integration` -> 23 files / 487 tests passed
 - `corepack pnpm build` -> passed; Better Auth emitted expected local schema-mismatch diagnostics during static page collection.
 - `corepack pnpm test:e2e` -> 45 tests passed
 - `corepack pnpm check` -> passed; repeated env, lint, typecheck, contracts, unit, integration, build, and e2e gates.
-- `git diff --check e52256c33e3ae81ad6c567753950b3aa791700bf..HEAD`
+- `git diff --check f466c1732497969edd980cae3c5402b0495e1b18..HEAD`
 - `git diff --check 493fff8720849bf3245ca4b00bde78d89f07ff8e..HEAD`
-- Skipped/todo scan over touched/relevant BM-015 suites -> 0 matches.
-- No migration 039 exists; migrations 001-037 are unchanged relative to the approved base and R4 start.
+- Skipped/todo scan over touched/relevant BM-015 suites -> 0 declarations; all final focused/broad suites report 0 skipped and 0 todo.
+- Migration discipline proves migrations 001-037 byte-identical to approved base `493fff8720849bf3245ca4b00bde78d89f07ff8e`; no migration 039 exists.
+- Representative `EXPLAIN (ANALYZE, BUFFERS)` lock lookups returned one-row `Index Scan` plans: `permission_grants_pkey` for exact permission provenance and `employee_location_subject_location_effective_idx` for the exact relationship row.
+- Runtime catalog inspection: both functions are `SECURITY DEFINER`, owned by `bm_queue_executor`, and fixed to `search_path=pg_catalog`; `bm_app` can execute only `correct_time_log`, while `bm_worker` and `PUBLIC` can execute neither helper nor command. Column-limited executor privileges required for row locks are present on exact identity columns only.
+- Final residue inspection found zero other test-database connections and no listeners on ports 3100-3102.
+
+R5 candidate/environment failures repaired or cleared:
+
+- The first frozen install attempt failed with Windows `ERR_PNPM_PACKAGE_MANAGER_REMOVE_MODULES_DIR` / access denied; the approved elevated rerun passed with the lockfile unchanged.
+- The first broad unit run timed out in the unrelated BM-007 authentication module-load test after 421/422 passes. The unchanged test passed 10/10 in isolation, and the unchanged complete unit gate then passed 422/422. No timeout or assertion was weakened.
+- The first repeated barrier run exposed a test-harness `PromiseRejectionHandledWarning`: the database outcome was correct, but a blocked replay could reject before the harness attached its observer. The harness now attaches both outcome handlers at query creation; three fresh independent repetitions passed with no unhandled errors.
 
 R4 initial failures repaired:
 
@@ -100,7 +129,7 @@ Earlier failures repaired:
 - Own-pay SQL initially had ambiguous `id` references in the final projection.
 - R3 focused suite initially failed before the edited migration was replayed on the isolated test database; after `corepack pnpm db:reset:test`, the same focused suite passed with the stored-grant binding behavior.
 
-Final migration 038 SHA-256: `d71bfab065aef45bd602a0dbb3e610aebe99ea3a44eeaa455d4e2d7979df1ae6`.
+Final migration 038 SHA-256: `57a7e22acca5c5f82096d0ecd8291c9fa8c739ac795be6fd3dc9a10904d732f3`.
 
 ## Configuration And Migration Needs
 
@@ -113,9 +142,9 @@ Migration 038 is forward-only and introduces new BM-015 objects. Rollback requir
 
 ## Outstanding Risks
 
-- The focused suite proves the remediated Foundation defects and core economic identity/pay path, including the R3 temporary grant identity closure, but it is not a substitute for the full mandatory regression list before merge approval.
+- The database serializer protects the reviewed canonical authority and invalidation rows; any future authority source or out-of-band mutation path must join the same lock/revalidation contract before it can authorize stored-response disclosure.
 - Advanced settlement, advances, payroll tax, exports, reports, notifications, HTTP routes, and UI remain explicitly out of BM-015 Foundation scope.
 
 ## Next Dependency-Ready Task
 
-After full Foundation R3 validation and approval, BM-015 application route layer can consume the exported database functions.
+After Foundation R5 lead/QA approval, the BM-015 application route layer can consume the exported database functions.

@@ -85,7 +85,7 @@ const bm014FoundationChecksum = "ff85d0fc5afab5fb92177eabac449f944d8d2d5e917d8e6
 const bm014ReasonVisibilityMigrations = ["037_bm014_cancellation_reason_visibility.sql"];
 const bm014ReasonVisibilityChecksum = "5fca122a344afe83cf5996b6aa6f959b932ec739da5d65a4a1d01cce463859dd";
 const bm015TimekeepingMigrations = ["038_bm015_timekeeping_foundation.sql"];
-const bm015TimekeepingChecksum = "d71bfab065aef45bd602a0dbb3e610aebe99ea3a44eeaa455d4e2d7979df1ae6";
+const bm015TimekeepingChecksum = "57a7e22acca5c5f82096d0ecd8291c9fa8c739ac795be6fd3dc9a10904d732f3";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -2786,6 +2786,16 @@ describe("R2-01 clean checkout migration integrity", () => {
   it("pins the BM-015 timekeeping foundation migration checksum", () => {
     const source = readFileSync(resolve(directory, bm015TimekeepingMigrations[0] ?? ""));
     expect(migrationChecksums(source).checksum).toBe(bm015TimekeepingChecksum);
+  });
+  it("preserves migrations 001-037 byte-for-byte from the approved BM-015 base", () => {
+    for (const name of allMigrations.slice(0, allMigrations.indexOf(bm015TimekeepingMigrations[0] ?? ""))) {
+      const blob = spawnSync("git", [
+        "show",
+        `493fff8720849bf3245ca4b00bde78d89f07ff8e:packages/database/migrations/${name}`
+      ], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
   });
   it("recognizes the authorized Operations payout slice through migration 038", () => {
     expect(readdirSync(directory).filter((name) => /^03[2-8]_.*\.sql$/u.test(name)))

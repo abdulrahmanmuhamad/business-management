@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
+  approveOrExtendSupportGrant,
+  classifyTimekeepingError,
   assignLocation,
   createScheduleVersion,
   createDatabasePool,
@@ -18,6 +20,7 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
+  requestSupportGrant,
   revokeShiftAssignment,
   revokeTemporaryCoverageGrantForSubject,
   reviewUnscheduledWork,
@@ -28,7 +31,11 @@ import {
   correctUnscheduledWork,
   withApplicationTransaction,
   type DatabasePool,
-  type PublishedAssignmentInput
+  type MutationReceipt,
+  type PublishedAssignmentInput,
+  type TenantClient,
+  type TimeLogCorrectionInput,
+  TimekeepingAuthorizationError
 } from "@bm/database";
 
 const envFile = resolve(process.cwd(), ".env");
@@ -77,14 +84,19 @@ async function identity(label: string): Promise<string> {
   });
 }
 
-async function session(userId: string, tenantId: string): Promise<string> {
+async function session(
+  userId: string,
+  tenantId: string | null,
+  supportGrantId: string | null = null,
+  authMethod: "email_otp" | "passkey" = "passkey"
+): Promise<string> {
   const id = randomUUID();
   await pool.query(
     `INSERT INTO bm_auth.sessions
-       (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
-     VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',
-             statement_timestamp(),$4)`,
-    [id, userId, randomUUID().replaceAll("-", ""), tenantId]
+       (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id,selected_support_grant_id)
+     VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours',$4,
+             statement_timestamp(),$5,$6)`,
+    [id, userId, randomUUID().replaceAll("-", ""), authMethod, tenantId, supportGrantId]
   );
   return id;
 }
@@ -187,8 +199,8 @@ async function grantOperations(
   subjectMembershipId: string,
   locationId: string,
   actions: readonly ("view" | "create" | "edit" | "cancel" | "approve" | "manage_settings")[]
-): Promise<void> {
-  await delegatePermission(pool, {
+): Promise<string> {
+  return delegatePermission(pool, {
     tenantId: target.tenantId,
     actorUserId: target.owner.userId,
     subjectMembershipId,
@@ -275,7 +287,9 @@ async function scheduledLogFixture(
   const target = await fixture(label);
   const subject = await employee(target, `${label}-employee`);
   const employeeLocationId = requireEmployeeLocationId(subject, `${label} employee`);
-  await grantOperations(target, subject.membershipId, target.locationId, ["view", "create", "edit"]);
+  const operationsPermissionId = await grantOperations(
+    target, subject.membershipId, target.locationId, ["view", "create", "edit"]
+  );
   await grantScheduleWorkCoverage(target, subject.membershipId);
   const published = await publishSchedule(target, [scheduledAssignment(employeeLocationId, assignmentOverrides)], label);
   const assignmentId = published.assignmentIds[0];
@@ -290,7 +304,10 @@ async function scheduledLogFixture(
     breaks: initial.breaks ?? [],
     idempotencyKey: randomUUID()
   });
-  return { target, subject, employeeLocationId, assignmentId, scheduleVersion: published.version, log };
+  return {
+    target, subject, employeeLocationId, assignmentId,
+    scheduleVersion: published.version, operationsPermissionId, log
+  };
 }
 
 async function timeLogSideEffects(
@@ -430,7 +447,9 @@ async function temporaryLogFixture(label: string, options: {
   const target = await fixture(label);
   const subject = await employee(target, `${label}-employee`);
   const employeeLocationId = requireEmployeeLocationId(subject, `${label} employee`);
-  await grantOperations(target, subject.membershipId, target.locationId, ["view", "create", "edit"]);
+  const operationsPermissionId = await grantOperations(
+    target, subject.membershipId, target.locationId, ["view", "create", "edit"]
+  );
   const grant = await createTemporaryCoverageGrantForSubject(pool, {
     sessionId: target.owner.sessionId,
     locationId: target.locationId,
@@ -459,7 +478,283 @@ async function temporaryLogFixture(label: string, options: {
     employee_location_assignment_id: employeeLocationId,
     subject_membership_id: subject.membershipId
   });
-  return { target, subject, employeeLocationId, grant, log };
+  return { target, subject, employeeLocationId, operationsPermissionId, grant, log };
+}
+
+interface ReplayRaceMutation {
+  readonly statement: string;
+  readonly parameters: readonly unknown[];
+}
+
+interface ReplayRaceCase {
+  readonly tenantId: string;
+  readonly timeLogId: string;
+  readonly actorUserId: string;
+  readonly paySessionId: string;
+  readonly input: TimeLogCorrectionInput;
+  readonly storedResponse: MutationReceipt;
+  readonly mutation: ReplayRaceMutation;
+}
+
+async function beginApplication(client: TenantClient): Promise<number> {
+  await client.query("BEGIN");
+  await client.query("SET LOCAL ROLE bm_app");
+  const row = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0];
+  if (row === undefined) throw new Error("Replay test session did not expose its backend PID.");
+  return row.pid;
+}
+
+async function beginInspector(client: TenantClient): Promise<number> {
+  await client.query("BEGIN");
+  const row = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0];
+  if (row === undefined) throw new Error("Invalidation test session did not expose its backend PID.");
+  return row.pid;
+}
+
+async function replayInsideOpenTransaction(
+  client: TenantClient,
+  input: TimeLogCorrectionInput
+): Promise<MutationReceipt> {
+  try {
+    const result = await client.query<{ result: MutationReceipt }>(
+      `SELECT bm.correct_time_log(
+         $1,$2,$3,$4,$5,$6::timestamptz,$7::timestamptz,$8::smallint,$9::jsonb,$10,$11
+       ) AS result`,
+      [input.sessionId, input.supportGrantId ?? null, input.locationId, input.timeLogId,
+        input.expectedVersion, input.startsAt, input.endsAt, 0,
+        JSON.stringify(input.breaks.map((item) => ({
+          starts_at: item.startsAt,
+          ends_at: item.endsAt
+        }))), input.notes ?? "", input.idempotencyKey]
+    );
+    const value = result.rows[0]?.result;
+    if (value === undefined) throw new Error("Replay transaction returned no result.");
+    return value;
+  } catch (error) {
+    throw classifyTimekeepingError(error) ?? error;
+  }
+}
+
+async function expectDatabaseBlocking(waitingPid: number, blockerPid: number): Promise<void> {
+  let lastState: unknown;
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const row = (await inspector.query<{
+      state: string;
+      wait_event_type: string | null;
+      blockers: number[];
+      query: string;
+    }>(
+      `SELECT activity.state, activity.wait_event_type,
+              pg_blocking_pids(activity.pid) AS blockers, activity.query
+         FROM pg_stat_activity AS activity
+        WHERE activity.pid=$1`,
+      [waitingPid]
+    )).rows[0];
+    lastState = row;
+    if (row?.blockers.includes(blockerPid) === true) return;
+    await new Promise<void>((resolveImmediate) => setImmediate(resolveImmediate));
+  }
+  throw new Error(
+    `Backend ${waitingPid} never demonstrably blocked behind ${blockerPid}: ${JSON.stringify(lastState)}`
+  );
+}
+
+function expectCanonicalAuthorization(error: unknown): void {
+  expect(error).toBeInstanceOf(TimekeepingAuthorizationError);
+  expect(error).toMatchObject({
+    name: "TimekeepingAuthorizationError",
+    code: "FORBIDDEN",
+    message: "Timekeeping access is not authorized."
+  });
+  for (const privateField of [
+    "detail", "schema", "table", "column", "constraint", "routine", "query", "sql", "where"
+  ]) {
+    expect(Object.prototype.hasOwnProperty.call(error, privateField)).toBe(false);
+  }
+}
+
+async function invalidationFirst(race: ReplayRaceCase): Promise<unknown> {
+  const replayClient = await pool.connect();
+  const invalidatorClient = await inspector.connect();
+  let replayOutcome: Promise<
+    { readonly status: "fulfilled"; readonly value: MutationReceipt } |
+    { readonly status: "rejected"; readonly reason: unknown }
+  > | undefined;
+  try {
+    const invalidatorPid = await beginInspector(invalidatorClient);
+    await invalidatorClient.query(race.mutation.statement, [...race.mutation.parameters]);
+    const replayPid = await beginApplication(replayClient);
+    replayOutcome = replayInsideOpenTransaction(replayClient, race.input).then(
+      (value) => ({ status: "fulfilled" as const, value }),
+      (reason: unknown) => ({ status: "rejected" as const, reason })
+    );
+    await expectDatabaseBlocking(replayPid, invalidatorPid);
+    await invalidatorClient.query("COMMIT");
+    const outcome = await replayOutcome;
+    if (outcome.status === "rejected") return outcome.reason;
+    throw new Error("Replay unexpectedly succeeded after invalidation committed first.");
+  } finally {
+    if (replayOutcome !== undefined) await replayOutcome;
+    await replayClient.query("ROLLBACK").catch(() => undefined);
+    await invalidatorClient.query("ROLLBACK").catch(() => undefined);
+    replayClient.release();
+    invalidatorClient.release();
+  }
+}
+
+async function replayFirst(race: ReplayRaceCase): Promise<MutationReceipt> {
+  const replayClient = await pool.connect();
+  const invalidatorClient = await inspector.connect();
+  let mutationPromise: Promise<unknown> | undefined;
+  try {
+    const replayPid = await beginApplication(replayClient);
+    const replayed = await replayInsideOpenTransaction(replayClient, race.input);
+    const invalidatorPid = await beginInspector(invalidatorClient);
+    mutationPromise = invalidatorClient.query(race.mutation.statement, [...race.mutation.parameters]);
+    await expectDatabaseBlocking(invalidatorPid, replayPid);
+    await replayClient.query("COMMIT");
+    await mutationPromise;
+    await invalidatorClient.query("COMMIT");
+    return replayed;
+  } finally {
+    if (mutationPromise !== undefined) await mutationPromise.catch(() => undefined);
+    await replayClient.query("ROLLBACK").catch(() => undefined);
+    await invalidatorClient.query("ROLLBACK").catch(() => undefined);
+    replayClient.release();
+    invalidatorClient.release();
+  }
+}
+
+async function proveBothSerializationOrders(
+  makeRace: (ordering: "invalidation-first" | "replay-first") => Promise<ReplayRaceCase>
+): Promise<void> {
+  const invalidationWinner = await makeRace("invalidation-first");
+  const beforeInvalidation = await timeLogSideEffects(
+    invalidationWinner.tenantId,
+    invalidationWinner.timeLogId,
+    invalidationWinner.input.idempotencyKey,
+    invalidationWinner.actorUserId
+  );
+  const payBeforeInvalidation = await getOwnPay(pool, {
+    sessionId: invalidationWinner.paySessionId,
+    limit: 10
+  });
+  expectCanonicalAuthorization(await invalidationFirst(invalidationWinner));
+  expect(await timeLogSideEffects(
+    invalidationWinner.tenantId,
+    invalidationWinner.timeLogId,
+    invalidationWinner.input.idempotencyKey,
+    invalidationWinner.actorUserId
+  )).toEqual(beforeInvalidation);
+  expect(await getOwnPay(pool, {
+    sessionId: invalidationWinner.paySessionId,
+    limit: 10
+  })).toEqual(payBeforeInvalidation);
+
+  const replayWinner = await makeRace("replay-first");
+  const beforeReplay = await timeLogSideEffects(
+    replayWinner.tenantId,
+    replayWinner.timeLogId,
+    replayWinner.input.idempotencyKey,
+    replayWinner.actorUserId
+  );
+  const payBeforeReplay = await getOwnPay(pool, { sessionId: replayWinner.paySessionId, limit: 10 });
+  await expect(replayFirst(replayWinner)).resolves.toEqual(replayWinner.storedResponse);
+  expect(await timeLogSideEffects(
+    replayWinner.tenantId,
+    replayWinner.timeLogId,
+    replayWinner.input.idempotencyKey,
+    replayWinner.actorUserId
+  )).toEqual(beforeReplay);
+  expect(await getOwnPay(pool, { sessionId: replayWinner.paySessionId, limit: 10 })).toEqual(payBeforeReplay);
+  try {
+    await correctTimeLog(pool, replayWinner.input);
+    throw new Error("Post-invalidation replay unexpectedly succeeded.");
+  } catch (error) {
+    expectCanonicalAuthorization(error);
+  }
+  expect(await timeLogSideEffects(
+    replayWinner.tenantId,
+    replayWinner.timeLogId,
+    replayWinner.input.idempotencyKey,
+    replayWinner.actorUserId
+  )).toEqual(beforeReplay);
+}
+
+function correctionInput(
+  fixtureValue: Awaited<ReturnType<typeof scheduledLogFixture>>,
+  notes: string,
+  support?: { readonly sessionId: string; readonly grantId: string }
+): TimeLogCorrectionInput {
+  return {
+    sessionId: support?.sessionId ?? fixtureValue.subject.sessionId,
+    ...(support === undefined ? {} : { supportGrantId: support.grantId }),
+    locationId: fixtureValue.target.locationId,
+    timeLogId: fixtureValue.log.id,
+    expectedVersion: fixtureValue.log.version,
+    startsAt: "2026-09-17T12:00:00Z",
+    endsAt: "2026-09-17T16:00:00Z",
+    breaks: [],
+    notes,
+    idempotencyKey: randomUUID()
+  };
+}
+
+async function supportReplayRace(label: string): Promise<ReplayRaceCase> {
+  const scheduled = await scheduledLogFixture(label);
+  const administratorUserId = await identity(`${label}-support`);
+  await pool.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [administratorUserId]);
+  const administratorSessionId = await session(administratorUserId, null, null, "email_otp");
+  const startsAt = new Date(Date.now() - 60_000).toISOString();
+  const endsAt = new Date(Date.now() + 600_000).toISOString();
+  const requested = await requestSupportGrant(pool, {
+    sessionId: administratorSessionId,
+    administratorId: administratorUserId,
+    locationIds: [scheduled.target.locationId],
+    actions: ["edit"],
+    fields: ["operations.*"],
+    startsAt,
+    endsAt,
+    mode: "FULL",
+    recordTypes: ["operations"],
+    idempotencyKey: randomUUID()
+  });
+  const approved = await approveOrExtendSupportGrant(pool, {
+    sessionId: scheduled.target.owner.sessionId,
+    grantId: requested.id,
+    expectedVersion: requested.version,
+    startsAt,
+    endsAt,
+    actions: ["edit"],
+    fields: ["operations.*"],
+    mode: "FULL",
+    recordTypes: ["operations"],
+    idempotencyKey: randomUUID()
+  });
+  const supportSessionId = await session(
+    administratorUserId, scheduled.target.tenantId, approved.id, "email_otp"
+  );
+  const input = correctionInput(scheduled, `${label} support replay`, {
+    sessionId: supportSessionId,
+    grantId: approved.id
+  });
+  const storedResponse = await correctTimeLog(pool, input);
+  return {
+    tenantId: scheduled.target.tenantId,
+    timeLogId: scheduled.log.id,
+    actorUserId: administratorUserId,
+    paySessionId: scheduled.subject.sessionId,
+    input,
+    storedResponse,
+    mutation: {
+      statement: `UPDATE bm.support_grants
+                    SET status='revoked', revoked_at=transaction_timestamp(),
+                        revoked_by_user_id=$2, revoked_actor_kind='support',
+                        version=version+1, updated_at=transaction_timestamp()
+                  WHERE tenant_id=$1 AND id=$3`,
+      parameters: [scheduled.target.tenantId, administratorUserId, approved.id]
+    }
+  };
 }
 
 afterAll(async () => {
@@ -528,7 +823,7 @@ describe("BM-015 timekeeping foundation", () => {
         breaks: [],
         notes,
         idempotencyKey: key
-      })).rejects.toMatchObject({ code: "42501" });
+      })).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(await timeLogSideEffects(target.tenantId, log.id, key, subject.userId)).toEqual(before);
     }
 
@@ -565,7 +860,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "crosses two fragments",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("keeps overnight and DST correction coverage and elapsed seconds exact", async () => {
@@ -597,7 +892,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "invalid overnight outside",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const spring = await scheduledLogFixture("bm015-correct-spring", {
       localDate: "2026-03-08",
@@ -749,7 +1044,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "temporary outside coverage",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("binds temporary-authorized corrections to the stored temporary grant identity", async () => {
@@ -822,7 +1117,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [{ startsAt: "2026-09-17T19:15:00Z", endsAt: "2026-09-17T19:30:00Z" }],
       notes: "B-only interval cannot replace stored A",
       idempotencyKey: rejectedKey
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(target.tenantId, log.id, rejectedKey, subject.userId)).toEqual(beforeSwitch);
     expect(await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 })).toEqual(beforePay);
 
@@ -867,7 +1162,7 @@ describe("BM-015 timekeeping foundation", () => {
       scheduleAuthorityId: grantBOverlap.temporaryCoverageGrantId
     };
     const beforeForged = await timeLogSideEffects(target.tenantId, log.id, forgedInput.idempotencyKey, subject.userId);
-    await expect(correctTimeLog(pool, forgedInput)).rejects.toMatchObject({ code: "42501" });
+    await expect(correctTimeLog(pool, forgedInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(target.tenantId, log.id, forgedInput.idempotencyKey, subject.userId)).toEqual(beforeForged);
 
     await expect(withApplicationTransaction(pool, (client) => client.query(
@@ -914,7 +1209,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "revoked A cannot switch to B",
       idempotencyKey: revokedKey
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(revoked.target.tenantId, revoked.log.id, revokedKey, revoked.subject.userId)).toEqual(beforeRevoked);
 
     const expired = await temporaryLogFixture("bm015-temp-expired", {
@@ -944,7 +1239,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "expired A cannot switch to later B",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const superseded = await temporaryLogFixture("bm015-temp-superseded");
     await createTemporaryCoverageGrantForSubject(pool, {
@@ -970,7 +1265,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "superseded A cannot switch to successor",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const boundary = await temporaryLogFixture("bm015-temp-boundaries");
     const otherLocationEmployeeLocationId = await assignLocation(pool, {
@@ -1032,12 +1327,12 @@ describe("BM-015 timekeeping foundation", () => {
         breaks: [],
         notes,
         idempotencyKey: key
-      })).rejects.toMatchObject({ code: "42501" });
+      })).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(await timeLogSideEffects(boundary.target.tenantId, boundary.log.id, key, boundary.subject.userId)).toEqual(before);
     }
   });
 
-  it("keeps temporary-grant replay stable and serializes correction versus grant revocation", async () => {
+  it("keeps temporary-grant replay stable after revocation or supersession", async () => {
     const replay = await temporaryLogFixture("bm015-temp-replay");
     const key = randomUUID();
     const input = {
@@ -1076,7 +1371,7 @@ describe("BM-015 timekeeping foundation", () => {
     });
     const beforeRevokedReplay = await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId);
     const beforeRevokedPay = await getOwnPay(pool, { sessionId: replay.subject.sessionId, limit: 10 });
-    await expect(correctTimeLog(pool, input)).rejects.toMatchObject({ code: "42501" });
+    await expect(correctTimeLog(pool, input)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId)).toEqual(beforeRevokedReplay);
     expect(await getOwnPay(pool, { sessionId: replay.subject.sessionId, limit: 10 })).toEqual(beforeRevokedPay);
     const beforeChangedPayload = await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId);
@@ -1116,64 +1411,11 @@ describe("BM-015 timekeeping foundation", () => {
     const beforeSupersededReplay =
       await timeLogSideEffects(superseded.target.tenantId, superseded.log.id, supersededKey, superseded.subject.userId);
     const beforeSupersededPay = await getOwnPay(pool, { sessionId: superseded.subject.sessionId, limit: 10 });
-    await expect(correctTimeLog(pool, supersededInput)).rejects.toMatchObject({ code: "42501" });
+    await expect(correctTimeLog(pool, supersededInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(superseded.target.tenantId, superseded.log.id, supersededKey, superseded.subject.userId))
       .toEqual(beforeSupersededReplay);
     expect(await getOwnPay(pool, { sessionId: superseded.subject.sessionId, limit: 10 })).toEqual(beforeSupersededPay);
 
-    const race = await temporaryLogFixture("bm015-temp-revoke-race");
-    const raceKey = randomUUID();
-    const raceInput = {
-      sessionId: race.subject.sessionId,
-      locationId: race.target.locationId,
-      timeLogId: race.log.id,
-      expectedVersion: race.log.version,
-      startsAt: "2026-09-17T12:00:00Z",
-      endsAt: "2026-09-17T13:00:00Z",
-      breaks: [],
-      notes: "race correction",
-      idempotencyKey: raceKey
-    } as const;
-    const raceFirst = await correctTimeLog(pool, raceInput);
-    await createTemporaryCoverageGrantForSubject(pool, {
-      sessionId: race.target.owner.sessionId,
-      locationId: race.target.locationId,
-      subjectMembershipId: race.subject.membershipId,
-      startsAt: "2026-09-17T10:00:00Z",
-      endsAt: "2026-09-17T18:00:00Z",
-      actions: ["create", "edit"],
-      fields: ["operations.*", "payroll"],
-      overlapApproved: true,
-      reason: "Synthetic race replacement",
-      idempotencyKey: randomUUID()
-    });
-    const replayAttempt = correctTimeLog(pool, raceInput);
-    const revocation = revokeTemporaryCoverageGrantForSubject(pool, {
-      sessionId: race.target.owner.sessionId,
-      locationId: race.target.locationId,
-      temporaryCoverageGrantId: race.grant.temporaryCoverageGrantId,
-      expectedVersion: race.grant.version,
-      reason: "Synthetic concurrent revocation",
-      idempotencyKey: randomUUID()
-    });
-    const settled = await Promise.allSettled([replayAttempt, revocation]);
-    const replayResult = settled[0];
-    const raceAfter = await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId);
-    if (replayResult.status === "fulfilled") {
-      expect(replayResult.value).toEqual(raceFirst);
-      expect(raceAfter.revision_count).toBe("2");
-      expect(await timeLogAuthority(race.target.tenantId, race.log.id)).toMatchObject({
-        schedule_authority_id: race.grant.temporaryCoverageGrantId
-      });
-    } else {
-      expect(replayResult.reason).toMatchObject({ code: "42501" });
-      expect(raceAfter.revision_count).toBe("2");
-    }
-    expect(settled[1].status).toBe("fulfilled");
-    const beforePostRevocationReplay = await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId);
-    await expect(correctTimeLog(pool, raceInput)).rejects.toMatchObject({ code: "42501" });
-    expect(await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId))
-      .toEqual(beforePostRevocationReplay);
   });
 
   it("does not let temporary grants rebind published logs or replace the unscheduled-work path", async () => {
@@ -1199,7 +1441,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "temporary grant cannot expand published assignment",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogAuthority(scheduled.target.tenantId, scheduled.log.id)).toMatchObject({
       authorization_basis: "published_assignment",
       schedule_authority_id: scheduled.assignmentId,
@@ -1260,7 +1502,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "original exploit partial overlap",
       idempotencyKey: key
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(target.tenantId, log.id, key, subject.userId)).toEqual(before);
     const pendingPay = await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 });
     expect(pendingPay.items.map((item) => {
@@ -1357,7 +1599,7 @@ describe("BM-015 timekeeping foundation", () => {
     const beforeSupersededReplay =
       await timeLogSideEffects(superseded.target.tenantId, superseded.log.id, supersededKey, superseded.subject.userId);
     const beforeSupersededPay = await getOwnPay(pool, { sessionId: superseded.subject.sessionId, limit: 10 });
-    await expect(correctTimeLog(pool, supersededInput)).rejects.toMatchObject({ code: "42501" });
+    await expect(correctTimeLog(pool, supersededInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(superseded.target.tenantId, superseded.log.id, supersededKey, superseded.subject.userId))
       .toEqual(beforeSupersededReplay);
     expect(await getOwnPay(pool, { sessionId: superseded.subject.sessionId, limit: 10 })).toEqual(beforeSupersededPay);
@@ -1384,7 +1626,7 @@ describe("BM-015 timekeeping foundation", () => {
     );
     const beforeActorLossReplay =
       await timeLogSideEffects(actorLoss.target.tenantId, actorLoss.log.id, actorLossKey, actorLoss.subject.userId);
-    await expect(correctTimeLog(pool, actorLossInput)).rejects.toMatchObject({ code: "42501" });
+    await expect(correctTimeLog(pool, actorLossInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(actorLoss.target.tenantId, actorLoss.log.id, actorLossKey, actorLoss.subject.userId))
       .toEqual(beforeActorLossReplay);
 
@@ -1416,7 +1658,7 @@ describe("BM-015 timekeeping foundation", () => {
         relationshipLossKey,
         relationshipLoss.subject.userId
       );
-    await expect(correctTimeLog(pool, relationshipLossInput)).rejects.toMatchObject({ code: "42501" });
+    await expect(correctTimeLog(pool, relationshipLossInput)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await timeLogSideEffects(
       relationshipLoss.target.tenantId,
       relationshipLoss.log.id,
@@ -1470,7 +1712,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "current schedule revoked",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("keeps cross-location, removed-assignment, and unauthorized corrections nondisclosing", async () => {
@@ -1488,7 +1730,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "wrong location",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(correctTimeLog(pool, {
       sessionId: unauthorized.sessionId,
       locationId: target.locationId,
@@ -1499,7 +1741,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "not original author",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await revokeShiftAssignment(pool, {
       sessionId: target.owner.sessionId,
       assignmentId,
@@ -1518,7 +1760,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       notes: "removed assignment",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   it("keeps one unscheduled-work economic log through correction and re-review", async () => {
@@ -1619,7 +1861,7 @@ describe("BM-015 timekeeping foundation", () => {
       breaks: [],
       reason: "Manager entered without delegation",
       idempotencyKey: randomUUID()
-    })).rejects.toMatchObject({ code: "42501" });
+    })).rejects.toMatchObject({ code: "FORBIDDEN" });
     const after = await inspector.query<{ exceptions: string; commands: string }>(
       `SELECT
          (SELECT count(*) FROM bm.unscheduled_work WHERE tenant_id=$1) AS exceptions,
@@ -1809,5 +2051,130 @@ describe("BM-015 timekeeping foundation", () => {
       expect.objectContaining({ hourly_rate: "10.000000", divisor_seconds_per_hour: "3600" }),
       expect.objectContaining({ hourly_rate: "20.000000", divisor_seconds_per_hour: "3600" })
     ]);
+  });
+
+  it("serializes permission revocation against replay in both deterministic lock orders", async () => {
+    await proveBothSerializationOrders(async (ordering) => {
+      const scheduled = await scheduledLogFixture(`bm015-permission-race-${ordering}`);
+      const input = correctionInput(scheduled, `${ordering} permission replay`);
+      const storedResponse = await correctTimeLog(pool, input);
+      return {
+        tenantId: scheduled.target.tenantId,
+        timeLogId: scheduled.log.id,
+        actorUserId: scheduled.subject.userId,
+        paySessionId: scheduled.subject.sessionId,
+        input,
+        storedResponse,
+        mutation: {
+          statement: `UPDATE bm.permission_grants
+                        SET revoked_at=transaction_timestamp(), version=version+1
+                      WHERE tenant_id=$1 AND id=$2`,
+          parameters: [scheduled.target.tenantId, scheduled.operationsPermissionId]
+        }
+      };
+    });
+  });
+
+  it("serializes support-grant revocation against replay in both deterministic lock orders", async () => {
+    await proveBothSerializationOrders((ordering) =>
+      supportReplayRace(`bm015-support-race-${ordering}`)
+    );
+  });
+
+  it("serializes the resolved employee-location authority row in both deterministic lock orders", async () => {
+    await proveBothSerializationOrders(async (ordering) => {
+      const scheduled = await scheduledLogFixture(`bm015-relationship-race-${ordering}`);
+      const input = correctionInput(scheduled, `${ordering} relationship replay`);
+      const storedResponse = await correctTimeLog(pool, input);
+      return {
+        tenantId: scheduled.target.tenantId,
+        timeLogId: scheduled.log.id,
+        actorUserId: scheduled.subject.userId,
+        paySessionId: scheduled.subject.sessionId,
+        input,
+        storedResponse,
+        mutation: {
+          statement: `UPDATE bm.employee_location_assignments
+                        SET status='inactive', version=version+1,
+                            updated_at=transaction_timestamp()
+                      WHERE tenant_id=$1 AND id=$2`,
+          parameters: [scheduled.target.tenantId, scheduled.employeeLocationId]
+        }
+      };
+    });
+  });
+
+  it("serializes exact temporary stored-basis revocation in both deterministic lock orders", async () => {
+    await proveBothSerializationOrders(async (ordering) => {
+      const temporary = await temporaryLogFixture(`bm015-temporary-race-${ordering}`);
+      const input: TimeLogCorrectionInput = {
+        sessionId: temporary.subject.sessionId,
+        locationId: temporary.target.locationId,
+        timeLogId: temporary.log.id,
+        expectedVersion: temporary.log.version,
+        startsAt: "2026-09-17T12:00:00Z",
+        endsAt: "2026-09-17T13:00:00Z",
+        breaks: [],
+        notes: `${ordering} temporary replay`,
+        idempotencyKey: randomUUID()
+      };
+      const storedResponse = await correctTimeLog(pool, input);
+      return {
+        tenantId: temporary.target.tenantId,
+        timeLogId: temporary.log.id,
+        actorUserId: temporary.subject.userId,
+        paySessionId: temporary.subject.sessionId,
+        input,
+        storedResponse,
+        mutation: {
+          statement: `UPDATE bm.temporary_coverage_grants
+                        SET status='revoked', revoked_by_actor_id=$3,
+                            revoked_at=transaction_timestamp(), version=version+1,
+                            updated_at=transaction_timestamp()
+                      WHERE tenant_id=$1 AND id=$2`,
+          parameters: [
+            temporary.target.tenantId,
+            temporary.grant.temporaryCoverageGrantId,
+            temporary.target.owner.userId
+          ]
+        }
+      };
+    });
+  });
+
+  it("serializes exact published schedule supersession in both deterministic lock orders", async () => {
+    await proveBothSerializationOrders(async (ordering) => {
+      const scheduled = await scheduledLogFixture(`bm015-published-race-${ordering}`);
+      const input = correctionInput(scheduled, `${ordering} published replay`);
+      const storedResponse = await correctTimeLog(pool, input);
+      const schedule = (await inspector.query<{ schedule_version_id: string }>(
+        `SELECT schedule_version_id
+           FROM bm.shift_assignments
+          WHERE tenant_id=$1 AND id=$2`,
+        [scheduled.target.tenantId, scheduled.assignmentId]
+      )).rows[0];
+      if (schedule === undefined) throw new Error("Published race fixture has no schedule.");
+      const successor = await createScheduleVersion(pool, {
+        sessionId: scheduled.target.owner.sessionId,
+        locationId: scheduled.target.locationId,
+        label: `BM-015 ${ordering} superseding draft`,
+        idempotencyKey: randomUUID()
+      });
+      return {
+        tenantId: scheduled.target.tenantId,
+        timeLogId: scheduled.log.id,
+        actorUserId: scheduled.subject.userId,
+        paySessionId: scheduled.subject.sessionId,
+        input,
+        storedResponse,
+        mutation: {
+          statement: `UPDATE bm.schedule_versions
+                        SET status='superseded', superseded_by_schedule_version_id=$3,
+                            version=version+1, updated_at=transaction_timestamp()
+                      WHERE tenant_id=$1 AND id=$2`,
+          parameters: [scheduled.target.tenantId, schedule.schedule_version_id, successor.scheduleVersionId]
+        }
+      };
+    });
   });
 });

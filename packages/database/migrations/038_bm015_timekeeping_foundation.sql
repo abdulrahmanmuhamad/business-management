@@ -590,14 +590,14 @@ AS $$
 DECLARE context record;
 BEGIN
   SELECT * INTO context FROM bm.resolve_schedule_session(requested_session_id, requested_support_grant_id);
-  IF NOT FOUND THEN RAISE EXCEPTION 'timekeeping session not authorized' USING ERRCODE = '42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'timekeeping session not authorized' USING ERRCODE = 'BM403'; END IF;
   tenant_id := context.tenant_id;
   actor_id := context.actor_id;
   membership_id := context.membership_id;
   membership_role := context.membership_role;
   support_grant_id := context.support_grant_id;
   IF context.support_grant_id IS NULL THEN
-    IF context.membership_id IS NULL THEN RAISE EXCEPTION 'tenant membership required' USING ERRCODE = '42501'; END IF;
+    IF context.membership_id IS NULL THEN RAISE EXCEPTION 'tenant membership required' USING ERRCODE = 'BM403'; END IF;
     actor_kind := 'user';
     original_author_kind := 'tenant_membership';
     original_author_id := context.membership_id;
@@ -969,13 +969,13 @@ BEGIN
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(
     context_tenant_id, requested_location_id, requested_employee_location_id, requested_starts_at
   );
-  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE = '42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE = 'BM403'; END IF;
   SELECT location_id INTO resolved_location_id
     FROM bm.employee_location_assignments
    WHERE tenant_id = context_tenant_id
      AND id = requested_employee_location_id;
   IF resolved_location_id IS NULL THEN
-    RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE = 'BM403';
   END IF;
   worked := bm.timekeeping_worked_seconds(requested_starts_at, requested_ends_at, requested_breaks);
   IF worked <= 0 THEN RAISE EXCEPTION 'worked interval must be positive' USING ERRCODE = 'BM422'; END IF;
@@ -989,7 +989,7 @@ BEGIN
     );
     IF COALESCE((coverage->>'covered')::boolean, false) IS NOT TRUE OR
        NULLIF(coverage->>'employeeLocationId','')::uuid IS DISTINCT FROM requested_employee_location_id THEN
-      RAISE EXCEPTION 'approved work coverage required' USING ERRCODE = '42501';
+      RAISE EXCEPTION 'approved work coverage required' USING ERRCODE = 'BM403';
     END IF;
     IF coverage->>'authority' = 'published_assignment' THEN
       IF requested_shift_assignment_id IS NULL OR
@@ -1114,7 +1114,7 @@ BEGIN
      AND id = requested_employee_location_id
      AND (requested_location_id IS NULL OR location_id = requested_location_id);
   IF resolved_location_id IS NULL THEN
-    RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE = 'BM403';
   END IF;
   authority := bm.resolve_operations_authority(
     context.tenant_id, context.actor_id, context.membership_id, context.membership_role,
@@ -1122,7 +1122,7 @@ BEGIN
     ARRAY['operations.*']::text[], true, statement_timestamp()
   );
   IF COALESCE((authority->>'allowed')::boolean, false) IS NOT TRUE THEN
-    RAISE EXCEPTION 'time log create not authorized' USING ERRCODE = '42501';
+    RAISE EXCEPTION 'time log create not authorized' USING ERRCODE = 'BM403';
   END IF;
   RETURN bm.create_time_log_common(
     requested_session_id, context.tenant_id, context.actor_id, context.actor_kind,
@@ -1194,7 +1194,7 @@ BEGIN
     JOIN bm.time_log_revisions AS revision ON revision.tenant_id=log.tenant_id AND revision.id=log.current_revision_id
    WHERE log.tenant_id=context.tenant_id AND log.location_id=requested_location_id AND log.id=requested_time_log_id
    FOR UPDATE OF log;
-  IF NOT FOUND THEN RAISE EXCEPTION 'time log not authorized' USING ERRCODE = '42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'time log not authorized' USING ERRCODE = 'BM403'; END IF;
   IF replay_response IS NOT NULL THEN
     authority := bm.lock_timekeeping_replay_authority(
       requested_session_id, context.tenant_id, context.actor_id, context.membership_id,
@@ -1208,20 +1208,20 @@ BEGIN
       ARRAY['operations.*']::text[], true, statement_timestamp()
     );
   END IF;
-  IF COALESCE((authority->>'allowed')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'time log correction not authorized' USING ERRCODE='42501'; END IF;
+  IF COALESCE((authority->>'allowed')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'time log correction not authorized' USING ERRCODE='BM403'; END IF;
   IF context.support_grant_id IS NULL AND context.membership_role='employee' AND (
        current_row.original_author_kind <> 'tenant_membership' OR current_row.original_author_id <> context.membership_id OR
        statement_timestamp() >= current_row.editable_until
      ) THEN
-    RAISE EXCEPTION 'time log correction not authorized' USING ERRCODE='42501';
+    RAISE EXCEPTION 'time log correction not authorized' USING ERRCODE='BM403';
   END IF;
   IF context.support_grant_id IS NULL AND context.membership_role <> 'primary_owner' AND statement_timestamp() >= current_row.editable_until THEN
-    RAISE EXCEPTION 'time log correction window closed' USING ERRCODE='42501';
+    RAISE EXCEPTION 'time log correction window closed' USING ERRCODE='BM403';
   END IF;
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(
     context.tenant_id, requested_location_id, current_row.employee_location_assignment_id, requested_starts_at
   );
-  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='BM403'; END IF;
   IF current_row.authorization_basis = 'published_assignment' THEN
     SELECT assignment.id INTO coverage_row
       FROM bm.shift_assignments AS assignment
@@ -1253,7 +1253,7 @@ BEGIN
        AND assignment.resolved_start_at <= requested_starts_at
        AND requested_ends_at <= assignment.resolved_end_at
      FOR SHARE OF assignment, schedule, employee_location, membership;
-    IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='42501'; END IF;
+    IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='BM403'; END IF;
   ELSIF current_row.authorization_basis = 'temporary_assignment' THEN
     SELECT coverage.id INTO coverage_row
       FROM bm.temporary_coverage_grants AS coverage
@@ -1283,7 +1283,7 @@ BEGIN
        AND 'create' = ANY(coverage.allowed_actions)
        AND ARRAY['operations.*']::text[] <@ coverage.allowed_fields
      FOR SHARE OF coverage, employee_location, membership;
-    IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='42501'; END IF;
+    IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='BM403'; END IF;
   END IF;
   worked := bm.timekeeping_worked_seconds(requested_starts_at, requested_ends_at, requested_breaks);
   IF worked <= 0 THEN RAISE EXCEPTION 'worked interval must be positive' USING ERRCODE='BM422'; END IF;
@@ -1406,14 +1406,14 @@ BEGIN
   PERFORM bm.timekeeping_worked_seconds(requested_starts_at, requested_ends_at, requested_breaks);
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(context.tenant_id,requested_location_id,requested_employee_location_id,requested_starts_at);
-  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='BM403'; END IF;
   SELECT location_id INTO resolved_location_id
     FROM bm.employee_location_assignments
    WHERE tenant_id = context.tenant_id
      AND id = requested_employee_location_id;
-  IF resolved_location_id IS NULL THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='42501'; END IF;
+  IF resolved_location_id IS NULL THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='BM403'; END IF;
   IF context.support_grant_id IS NULL AND context.membership_role='employee' AND employee_row.subject_membership_id <> context.membership_id THEN
-    RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='42501';
+    RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='BM403';
   END IF;
   IF context.support_grant_id IS NOT NULL OR context.membership_role <> 'employee' THEN
     authority := bm.resolve_operations_authority(
@@ -1422,7 +1422,7 @@ BEGIN
       ARRAY['operations.*','payroll']::text[], true, statement_timestamp()
     );
     IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN
-      RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='42501';
+      RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='BM403';
     END IF;
   END IF;
   command_payload := jsonb_build_object('location_id',resolved_location_id,'employee_location_id',requested_employee_location_id,
@@ -1493,10 +1493,10 @@ BEGIN
     JOIN bm.unscheduled_work_revisions AS revision ON revision.tenant_id=exception.tenant_id AND revision.id=exception.current_revision_id
    WHERE exception.tenant_id=context.tenant_id AND exception.id=requested_exception_id
    FOR UPDATE OF exception;
-  IF NOT FOUND THEN RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='BM403'; END IF;
   authority := bm.resolve_operations_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
     context.support_grant_id,current_row.location_id,'approve',ARRAY['operations.*']::text[],true,statement_timestamp());
-  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'unscheduled decision not authorized' USING ERRCODE='42501'; END IF;
+  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'unscheduled decision not authorized' USING ERRCODE='BM403'; END IF;
   IF current_row.current_version <> expected_version OR current_row.current_state <> 'pending' THEN
     RAISE EXCEPTION 'unscheduled current head conflict' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';
   END IF;
@@ -1650,7 +1650,7 @@ BEGIN
     JOIN bm.unscheduled_work_revisions AS revision ON revision.tenant_id=exception.tenant_id AND revision.id=exception.current_revision_id
    WHERE exception.tenant_id=context.tenant_id AND exception.id=requested_exception_id
    FOR UPDATE OF exception;
-  IF NOT FOUND THEN RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='BM403'; END IF;
   IF current_row.current_version <> expected_version OR current_row.current_state = 'cancelled' THEN
     RAISE EXCEPTION 'unscheduled current head conflict' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';
   END IF;
@@ -1658,7 +1658,7 @@ BEGIN
        current_row.original_author_kind <> 'tenant_membership' OR current_row.original_author_id <> context.membership_id OR
        statement_timestamp() >= current_row.editable_until
      ) THEN
-    RAISE EXCEPTION 'unscheduled correction not authorized' USING ERRCODE='42501';
+    RAISE EXCEPTION 'unscheduled correction not authorized' USING ERRCODE='BM403';
   END IF;
   IF context.support_grant_id IS NOT NULL OR context.membership_role <> 'employee' THEN
     authority := bm.resolve_operations_authority(
@@ -1667,16 +1667,16 @@ BEGIN
       ARRAY['operations.*','payroll']::text[], true, statement_timestamp()
     );
     IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN
-      RAISE EXCEPTION 'unscheduled correction not authorized' USING ERRCODE='42501';
+      RAISE EXCEPTION 'unscheduled correction not authorized' USING ERRCODE='BM403';
     END IF;
   END IF;
   IF context.support_grant_id IS NULL AND context.membership_role <> 'primary_owner' AND statement_timestamp() >= current_row.editable_until THEN
-    RAISE EXCEPTION 'unscheduled correction window closed' USING ERRCODE='42501';
+    RAISE EXCEPTION 'unscheduled correction window closed' USING ERRCODE='BM403';
   END IF;
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(
     context.tenant_id,current_row.location_id,current_row.employee_location_assignment_id,requested_starts_at
   );
-  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='BM403'; END IF;
   command_payload := jsonb_build_object('exception_id',requested_exception_id,'expected_version',expected_version,
     'starts_at',bm.operations_utc_text(requested_starts_at),'ends_at',bm.operations_utc_text(requested_ends_at),
     'breaks',requested_breaks,'reason',btrim(requested_reason));
@@ -1798,7 +1798,7 @@ BEGIN
     JOIN bm.unscheduled_work_revisions AS revision ON revision.tenant_id=exception.tenant_id AND revision.id=exception.current_revision_id
    WHERE exception.tenant_id=context.tenant_id AND exception.id=requested_exception_id
    FOR UPDATE OF exception;
-  IF NOT FOUND THEN RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'unscheduled work not authorized' USING ERRCODE='BM403'; END IF;
   IF current_row.current_version <> expected_version OR current_row.current_state = 'cancelled' THEN
     RAISE EXCEPTION 'unscheduled current head conflict' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';
   END IF;
@@ -1806,7 +1806,7 @@ BEGIN
        current_row.original_author_kind <> 'tenant_membership' OR current_row.original_author_id <> context.membership_id OR
        statement_timestamp() >= current_row.editable_until
      ) THEN
-    RAISE EXCEPTION 'unscheduled cancellation not authorized' USING ERRCODE='42501';
+    RAISE EXCEPTION 'unscheduled cancellation not authorized' USING ERRCODE='BM403';
   END IF;
   IF context.support_grant_id IS NOT NULL OR context.membership_role <> 'employee' THEN
     authority := bm.resolve_operations_authority(
@@ -1815,7 +1815,7 @@ BEGIN
       ARRAY['operations.*','payroll']::text[], true, statement_timestamp()
     );
     IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN
-      RAISE EXCEPTION 'unscheduled cancellation not authorized' USING ERRCODE='42501';
+      RAISE EXCEPTION 'unscheduled cancellation not authorized' USING ERRCODE='BM403';
     END IF;
   END IF;
   command_payload := jsonb_build_object('exception_id',requested_exception_id,'expected_version',expected_version,'notes',COALESCE(requested_notes,''));
@@ -1974,7 +1974,7 @@ BEGIN
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
   authority := bm.resolve_operations_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
     context.support_grant_id,requested_location_id,'settings',ARRAY['operations.*','payroll']::text[],true,statement_timestamp());
-  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'rate not authorized' USING ERRCODE='42501'; END IF;
+  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'rate not authorized' USING ERRCODE='BM403'; END IF;
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(context.tenant_id,requested_location_id,requested_employee_location_id,requested_effective_from);
   IF NOT FOUND OR employee_row.currency <> requested_currency THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='BM422'; END IF;
   command_payload := jsonb_build_object('location_id',requested_location_id,'employee_location_id',requested_employee_location_id,
@@ -2034,9 +2034,9 @@ BEGIN
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
   authority := bm.resolve_operations_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
     context.support_grant_id,requested_location_id,'settings',ARRAY['operations.*','payroll']::text[],true,statement_timestamp());
-  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'payday not authorized' USING ERRCODE='42501'; END IF;
+  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'payday not authorized' USING ERRCODE='BM403'; END IF;
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(context.tenant_id,requested_location_id,requested_employee_location_id,statement_timestamp());
-  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='BM403'; END IF;
   command_payload := jsonb_build_object('location_id',requested_location_id,'employee_location_id',requested_employee_location_id,
     'period_start',requested_period_start,'period_end',requested_period_end,'pay_date',requested_pay_date,
     'workweek_policy_id',requested_workweek_policy_id,'schedule_label',btrim(requested_schedule_label));
@@ -2075,10 +2075,10 @@ BEGIN
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
   authority := bm.resolve_operations_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
     context.support_grant_id,requested_location_id,'settings',ARRAY['operations.*','payroll']::text[],true,statement_timestamp());
-  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'employee-location create not authorized' USING ERRCODE='42501'; END IF;
+  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'employee-location create not authorized' USING ERRCODE='BM403'; END IF;
   SELECT id INTO membership_row FROM bm.tenant_memberships
    WHERE tenant_id=context.tenant_id AND id=requested_subject_membership_id AND status='active';
-  IF NOT FOUND THEN RAISE EXCEPTION 'subject unavailable' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'subject unavailable' USING ERRCODE='BM403'; END IF;
   command_payload := jsonb_build_object('location_id',requested_location_id,'subject_membership_id',requested_subject_membership_id,'effective_from',requested_effective_from);
   SELECT * INTO replay FROM bm.reserve_operations_command(context.tenant_id,context.actor_id,'timekeeping.employee_location.create',command_key,command_payload);
   IF replay.replayed THEN RETURN replay.stored_response; END IF;
@@ -2116,11 +2116,11 @@ BEGIN
   SELECT * INTO context FROM bm.timekeeping_context(requested_session_id, requested_support_grant_id);
   authority := bm.resolve_operations_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
     context.support_grant_id,requested_location_id,'settings',ARRAY['operations.*','payroll']::text[],true,statement_timestamp());
-  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'employee-location update not authorized' USING ERRCODE='42501'; END IF;
+  IF COALESCE((authority->>'allowed')::boolean,false) IS NOT TRUE THEN RAISE EXCEPTION 'employee-location update not authorized' USING ERRCODE='BM403'; END IF;
   SELECT * INTO row_data FROM bm.employee_location_assignments
    WHERE tenant_id=context.tenant_id AND location_id=requested_location_id AND id=requested_employee_location_id
    FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='42501'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='BM403'; END IF;
   IF row_data.version <> expected_version THEN RAISE EXCEPTION 'employee-location version conflict' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict'; END IF;
   command_payload := jsonb_build_object('employee_location_id',requested_employee_location_id,'expected_version',expected_version,
     'status',requested_status,'payroll_state',requested_payroll_state,'employer_workweek_group_id',requested_employer_workweek_group_id);

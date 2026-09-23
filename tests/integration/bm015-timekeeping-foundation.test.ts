@@ -494,6 +494,7 @@ interface ReplayRaceCase {
   readonly input: TimeLogCorrectionInput;
   readonly storedResponse: MutationReceipt;
   readonly mutation: ReplayRaceMutation;
+  readonly restoreAuthority?: () => Promise<void>;
 }
 
 async function beginApplication(client: TenantClient): Promise<number> {
@@ -646,6 +647,7 @@ async function proveBothSerializationOrders(
     invalidationWinner.input.idempotencyKey,
     invalidationWinner.actorUserId
   )).toEqual(beforeInvalidation);
+  await invalidationWinner.restoreAuthority?.();
   expect(await getOwnPay(pool, {
     sessionId: invalidationWinner.paySessionId,
     limit: 10
@@ -666,7 +668,6 @@ async function proveBothSerializationOrders(
     replayWinner.input.idempotencyKey,
     replayWinner.actorUserId
   )).toEqual(beforeReplay);
-  expect(await getOwnPay(pool, { sessionId: replayWinner.paySessionId, limit: 10 })).toEqual(payBeforeReplay);
   try {
     await correctTimeLog(pool, replayWinner.input);
     throw new Error("Post-invalidation replay unexpectedly succeeded.");
@@ -679,6 +680,8 @@ async function proveBothSerializationOrders(
     replayWinner.input.idempotencyKey,
     replayWinner.actorUserId
   )).toEqual(beforeReplay);
+  await replayWinner.restoreAuthority?.();
+  expect(await getOwnPay(pool, { sessionId: replayWinner.paySessionId, limit: 10 })).toEqual(payBeforeReplay);
 }
 
 function correctionInput(
@@ -2070,6 +2073,76 @@ describe("BM-015 timekeeping foundation", () => {
                         SET revoked_at=transaction_timestamp(), version=version+1
                       WHERE tenant_id=$1 AND id=$2`,
           parameters: [scheduled.target.tenantId, scheduled.operationsPermissionId]
+        }
+      };
+    });
+  });
+
+  it("serializes canonical session invalidation against replay in both deterministic lock orders", async () => {
+    await proveBothSerializationOrders(async (ordering) => {
+      const scheduled = await scheduledLogFixture(`bm015-session-race-${ordering}`);
+      const input = correctionInput(scheduled, `${ordering} session replay`);
+      const storedResponse = await correctTimeLog(pool, input);
+      const sessionRow = (await inspector.query<{
+        id: string;
+        user_id: string;
+        token: string;
+        expires_at: Date;
+        auth_method: string;
+        authenticated_at: Date;
+        selected_tenant_id: string | null;
+        selected_support_grant_id: string | null;
+      }>("SELECT * FROM bm_auth.sessions WHERE id=$1", [scheduled.subject.sessionId])).rows[0];
+      if (sessionRow === undefined) throw new Error("Session race fixture has no authenticated session.");
+      return {
+        tenantId: scheduled.target.tenantId,
+        timeLogId: scheduled.log.id,
+        actorUserId: scheduled.subject.userId,
+        paySessionId: scheduled.subject.sessionId,
+        input,
+        storedResponse,
+        mutation: {
+          statement: "DELETE FROM bm_auth.sessions WHERE id=$1",
+          parameters: [scheduled.subject.sessionId]
+        },
+        restoreAuthority: async () => {
+          await inspector.query(
+            `INSERT INTO bm_auth.sessions
+               (id,user_id,token,expires_at,auth_method,authenticated_at,
+                selected_tenant_id,selected_support_grant_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+            [sessionRow.id, sessionRow.user_id, sessionRow.token, sessionRow.expires_at,
+              sessionRow.auth_method, sessionRow.authenticated_at, sessionRow.selected_tenant_id,
+              sessionRow.selected_support_grant_id]
+          );
+        }
+      };
+    });
+  });
+
+  it("serializes canonical user-status invalidation against replay in both deterministic lock orders", async () => {
+    await proveBothSerializationOrders(async (ordering) => {
+      const scheduled = await scheduledLogFixture(`bm015-user-status-race-${ordering}`);
+      const input = correctionInput(scheduled, `${ordering} user-status replay`);
+      const storedResponse = await correctTimeLog(pool, input);
+      return {
+        tenantId: scheduled.target.tenantId,
+        timeLogId: scheduled.log.id,
+        actorUserId: scheduled.subject.userId,
+        paySessionId: scheduled.subject.sessionId,
+        input,
+        storedResponse,
+        mutation: {
+          statement: `UPDATE bm_auth.users
+                        SET status='suspended', updated_at=transaction_timestamp()
+                      WHERE id=$1`,
+          parameters: [scheduled.subject.userId]
+        },
+        restoreAuthority: async () => {
+          await inspector.query(
+            "UPDATE bm_auth.users SET status='active', updated_at=transaction_timestamp() WHERE id=$1",
+            [scheduled.subject.userId]
+          );
         }
       };
     });

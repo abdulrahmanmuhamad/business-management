@@ -32,8 +32,8 @@ Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 - R5 closes the observation-to-disclosure race. A replay now identifies the completed same-key command without returning it, locks the authenticated session/user/location and the exact selected actor-authority provenance with `FOR SHARE`, re-runs the same authority decision after those locks are held, locks and revalidates the exact stored work basis, and only then returns the stored response. `FOR SHARE` is the weakest PostgreSQL row lock that conflicts with ordinary non-key invalidation updates (`FOR NO KEY UPDATE`); the prior `FOR KEY SHARE` stored-basis locks did not.
 - Permission authority now carries a deterministic internal provenance path from the protected-primary role-template grant through each selected delegation. Replay locks only those permission and membership primary keys plus the exact resolved employee-location row; it does not lock every grant or relationship in the tenant. Support replay locks only the selected support grant and its exact active platform-administrator row.
 - Global replay lock order is session, user, location, support administrator, support grant, sorted membership path, sorted permission path, employee-location, then the exact stored assignment/schedule or temporary grant relationship. Every successful observation is repeated after lock acquisition. Locks remain owned by the outer `correct_time_log` transaction through response disclosure and commit.
-- Deterministic two-session tests prove both linearization orders for permission revocation, support-grant revocation, employee-location invalidation, exact temporary-grant revocation, and exact published-schedule supersession. `pg_blocking_pids` must identify the intended blocker before either test transaction is released; a test fails if blocking never occurs. Both directions complete without deadlock.
-- The exported TypeScript timekeeping boundary maps reviewed SQLSTATE `42501` capability outcomes to `TimekeepingAuthorizationError` with canonical code `FORBIDDEN` and the fixed message `Timekeeping access is not authorized.` It does not parse PostgreSQL messages and does not copy SQLSTATE, detail, schema, table, column, constraint, routine, query, SQL, identifiers, or stored response data onto the public error.
+- Deterministic two-session tests prove both linearization orders for session deletion, user suspension, permission revocation, support-grant revocation, employee-location invalidation, exact temporary-grant revocation, and exact published-schedule supersession. `pg_blocking_pids` must identify the intended blocker before either test transaction is released; a test fails if blocking never occurs. Both directions complete without deadlock.
+- The exported TypeScript timekeeping boundary maps only reviewed SQLSTATE `BM403` domain-authorization outcomes to `TimekeepingAuthorizationError` with canonical code `FORBIDDEN` and the fixed message `Timekeeping access is not authorized.` PostgreSQL `42501` ACL, RLS, and executor failures remain on the internal/unexpected path. The classifier does not parse PostgreSQL messages and does not copy SQLSTATE, detail, hint, schema, table, column, function, constraint, routine, query, SQL, identifiers, or stored response data onto the public error.
 - Runtime grant rebinding is denied by the executor-only capability boundary and immutable `time_logs.schedule_authority_id`; no API accepts a replacement schedule authority.
 - Stable linked unscheduled-work economic identity: correction after approval cancels the linked time-log head, preserves `approved_time_log_id`, and reapproval reactivates the same log without multiplying work.
 - Non-self unscheduled submit/correct/cancel paths enforce exact current operations authority before idempotency reservation.
@@ -52,6 +52,12 @@ Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 | Temporary stored basis | Exact subject membership, employee-location, and immutable `time_logs.schedule_authority_id` `bm.temporary_coverage_grants` row | Revoke/supersession/expiry-window or scope update; covering grant B cannot substitute |
 
 Invalidation-first is safe because replay waits for the conflicting row update, then its locked re-read/final resolver sees the committed invalid state and returns `FORBIDDEN` without the response. Replay-first is safe because the invalidator waits behind `FOR SHARE`; replay returns the already-stored response and commits before invalidation. Neither order creates a new revision, break, audit row, outbox row, idempotency row, worked-time value, or pay value.
+
+## R6 merge-blocker remediation
+
+- Every explicit authorization denial owned by migration 038 now raises the dedicated `BM403` discriminator. These are reviewed no-session/no-membership, unavailable subject or employee-location, failed current operations authority, correction-window, approved-work-coverage, and timekeeping mutation authorization outcomes. Pre-038 resolvers continue to return no row or `allowed=false`; migration 038 raises `BM403` at the reviewed call site and does not catch or relabel `42501`.
+- Direct classifier and exported-boundary tests prove `BM403` becomes the bounded canonical authorization error, while table ACL, RLS, and executor-role `42501` examples remain the original internal error. Existing `BM409` state/idempotency behavior and unrelated database failures remain unchanged.
+- The existing `ReplayRaceCase` / `proveBothSerializationOrders` barrier harness now covers canonical session invalidation (`DELETE FROM bm_auth.sessions`) and the user-status fact consulted by replay (`UPDATE bm_auth.users SET status='suspended'`). Invalidation-first and replay-first both require `pg_blocking_pids` evidence. Rejected and later replays preserve the time-log head, revision/break/audit/outbox/idempotency snapshots, worked seconds, and pay snapshot; replay-first returns the exact stored response once before later denial.
 
 ## Traceability Matrix
 
@@ -94,11 +100,12 @@ Passed in this run:
 - `corepack pnpm lint`
 - `corepack pnpm db:reset:test`
 - `corepack pnpm db:migrate:test`
-- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 1 file / 22 passed / 0 failed / 0 skipped / 0 todo
-- Entire focused BM-015 suite, three additional independent runs -> each run 1 file / 22 passed / 0 failed / 0 skipped / 0 todo; no retries
+- `corepack pnpm vitest run --config vitest.unit.config.ts tests/unit/timekeeping-errors.test.ts` -> 1 file / 7 passed / 0 failed / 0 skipped / 0 todo
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 1 file / 24 passed / 0 failed / 0 skipped / 0 todo
+- Entire focused BM-015 suite, three independent fresh-state runs -> each run 1 file / 24 passed / 0 failed / 0 skipped / 0 todo; no retries
 - `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts --no-file-parallelism` -> 1 file / 54 passed / 0 failed / 0 skipped / 0 todo
-- `corepack pnpm test:unit` -> 25 files / 422 tests passed
-- `corepack pnpm test:integration` -> 23 files / 487 tests passed
+- `corepack pnpm test:unit` -> 26 files / 429 tests passed
+- `corepack pnpm test:integration` -> 23 files / 489 tests passed
 - `corepack pnpm build` -> passed; Better Auth emitted expected local schema-mismatch diagnostics during static page collection.
 - `corepack pnpm test:e2e` -> 45 tests passed
 - `corepack pnpm check` -> passed; repeated env, lint, typecheck, contracts, unit, integration, build, and e2e gates.
@@ -116,6 +123,12 @@ R5 candidate/environment failures repaired or cleared:
 - The first broad unit run timed out in the unrelated BM-007 authentication module-load test after 421/422 passes. The unchanged test passed 10/10 in isolation, and the unchanged complete unit gate then passed 422/422. No timeout or assertion was weakened.
 - The first repeated barrier run exposed a test-harness `PromiseRejectionHandledWarning`: the database outcome was correct, but a blocked replay could reject before the harness attached its observer. The harness now attaches both outcome handlers at query creation; three fresh independent repetitions passed with no unhandled errors.
 
+R6 initial environment/test-only failures repaired or cleared:
+
+- The first frozen install attempt hit the same Windows `ERR_PNPM_PACKAGE_MANAGER_REMOVE_MODULES_DIR` access-denied condition and partially removed local tool links. The approved elevated frozen reinstall passed with the lockfile unchanged; every affected typecheck, lint, unit, and migration gate was then rerun successfully.
+- The first direct classifier run had one test-only expectation mismatch because `Error.name` is enumerable alongside `code`; the bounded-field assertion was corrected and the suite passed 7/7 without a production change.
+- The first broad unit run timed out in the unchanged BM-007 authentication module-load test after 428/429 passes. The unchanged file passed 10/10 in isolation, and the complete unchanged-timeout unit gate then passed 429/429. No timeout or assertion was weakened.
+
 R4 initial failures repaired:
 
 - `corepack pnpm install --frozen-lockfile` initially failed inside the sandbox with Windows `Access is denied` while removing `node_modules`; rerun with approved escalation passed.
@@ -129,7 +142,7 @@ Earlier failures repaired:
 - Own-pay SQL initially had ambiguous `id` references in the final projection.
 - R3 focused suite initially failed before the edited migration was replayed on the isolated test database; after `corepack pnpm db:reset:test`, the same focused suite passed with the stored-grant binding behavior.
 
-Final migration 038 SHA-256: `57a7e22acca5c5f82096d0ecd8291c9fa8c739ac795be6fd3dc9a10904d732f3`.
+Final migration 038 SHA-256: `e806fb37adbf204f821a453c7699640728080d327857fbeecd6790c9a4552865`.
 
 ## Configuration And Migration Needs
 

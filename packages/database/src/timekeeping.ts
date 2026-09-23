@@ -333,7 +333,7 @@ export class TimekeepingAuthorizationError extends Error {
 export function classifyTimekeepingError(error: unknown): Error | undefined {
   const conflict = classifyTimekeepingConflict(error);
   if (conflict !== undefined) return conflict;
-  if (error !== null && typeof error === "object" && "code" in error && error.code === "42501") {
+  if (error !== null && typeof error === "object" && "code" in error && error.code === "BM403") {
     return new TimekeepingAuthorizationError();
   }
   return undefined;

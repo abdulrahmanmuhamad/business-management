@@ -18,6 +18,9 @@ Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 
 ## Closure Evidence
 
+- R2 scheduled time-log correction remediation: direct correction of published-assignment and temporary-authorized earning logs revalidates the proposed corrected interval against current canonical work coverage before idempotency reservation, revision insertion, audit, outbox, break insertion, or pay-impacting head movement.
+- Correction coverage basis: corrections use the current canonical published schedule / temporary coverage facts for the existing employee-location relationship at the proposed corrected interval. Published-assignment logs must remain fully contained in the same current published shift assignment; temporary-authorized logs must remain fully contained in one active temporary coverage grant. Live-access grace is not part of worked-time coverage.
+- Completed same-key/same-payload time-log correction replay now returns the stored result after current correction authority is rechecked, before stale-head validation; same-key changed payload remains `IDEMPOTENCY_CONFLICT`.
 - Stable linked unscheduled-work economic identity: correction after approval cancels the linked time-log head, preserves `approved_time_log_id`, and reapproval reactivates the same log without multiplying work.
 - Non-self unscheduled submit/correct/cancel paths enforce exact current operations authority before idempotency reservation.
 - Time-log, unscheduled-work, and employee-location list reads filter inside SQL by exact current per-row location authority when no location selector is supplied.
@@ -69,7 +72,7 @@ Earlier failures repaired:
 - Focused suite then failed because approved-exception time-log creation dereferenced an unassigned schedule record.
 - Own-pay SQL initially had ambiguous `id` references in the final projection.
 
-Final migration 038 SHA-256: `e0e8d6c2de4daa980cacefd2076e7c0a2647945bfc728b9de91af7ecc1d0f60f`.
+Final migration 038 SHA-256: `2def78df15d26dbdd481bae383efd586b3c07c323add568ccba125a3af865f61`.
 
 ## Configuration And Migration Needs
 

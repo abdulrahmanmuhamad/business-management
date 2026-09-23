@@ -658,7 +658,7 @@ DECLARE
   resolved_location_id uuid;
   command_payload jsonb; replay record; worked numeric; whole_minutes bigint;
   remaining_seconds numeric; planned_start timestamptz; planned_end timestamptz;
-  flags text[]; record_id uuid := gen_random_uuid();
+  flags text[]; schedule_authority_id uuid; record_id uuid := gen_random_uuid();
   revision_id uuid := gen_random_uuid(); command_id uuid := gen_random_uuid();
   audit_id uuid := gen_random_uuid(); outbox_event_id uuid := gen_random_uuid();
   saved_at timestamptz := transaction_timestamp(); authorization_basis text;
@@ -698,6 +698,7 @@ BEGIN
         RAISE EXCEPTION 'shift assignment mismatch' USING ERRCODE = 'BM422';
       END IF;
       authorization_basis := 'published_assignment';
+      schedule_authority_id := requested_shift_assignment_id;
       SELECT resolved_start_at, resolved_end_at INTO assignment_row
         FROM bm.shift_assignments
        WHERE tenant_id = context_tenant_id AND id = requested_shift_assignment_id;
@@ -705,10 +706,12 @@ BEGIN
       planned_end := assignment_row.resolved_end_at;
     ELSE
       authorization_basis := 'temporary_assignment';
+      schedule_authority_id := NULLIF(coverage->>'authorityId','')::uuid;
       requested_shift_assignment_id := NULL;
     END IF;
   ELSE
     authorization_basis := 'approved_exception';
+    schedule_authority_id := NULL;
     requested_shift_assignment_id := NULL;
   END IF;
   flags := bm.timekeeping_flags(requested_starts_at, requested_ends_at,
@@ -744,7 +747,7 @@ BEGIN
     (context_tenant_id,record_id,resolved_location_id,requested_employee_location_id,
      employee_row.subject_membership_id,context_original_author_id,context_original_author_kind,
      saved_at,saved_at + interval '36 hours',revision_id,1,'active',
-     authorization_basis,requested_shift_assignment_id,requested_unscheduled_work_id,saved_at,saved_at);
+     authorization_basis,schedule_authority_id,requested_unscheduled_work_id,saved_at,saved_at);
   INSERT INTO bm.time_log_revisions
     (tenant_id,id,time_log_id,location_id,employee_location_assignment_id,subject_membership_id,
      version,actor_user_id,actor_kind,support_grant_id,saved_at,starts_at,ends_at,
@@ -852,8 +855,10 @@ SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
 DECLARE context record; current_row record; authority jsonb; employee_row record;
+  coverage_row record;
   day_row record; worked numeric; whole_minutes bigint; remaining_seconds numeric;
-  flags text[]; command_payload jsonb; replay record; revision_id uuid := gen_random_uuid();
+  flags text[]; command_payload jsonb; replay record; existing_command record;
+  request_hash text; revision_id uuid := gen_random_uuid();
   command_id uuid := gen_random_uuid(); audit_id uuid := gen_random_uuid();
   outbox_event_id uuid := gen_random_uuid(); saved_at timestamptz := transaction_timestamp();
 BEGIN
@@ -881,21 +886,103 @@ BEGIN
   IF context.support_grant_id IS NULL AND context.membership_role <> 'primary_owner' AND statement_timestamp() >= current_row.editable_until THEN
     RAISE EXCEPTION 'time log correction window closed' USING ERRCODE='42501';
   END IF;
-  IF current_row.current_version <> expected_version OR current_row.current_state <> 'active' THEN
-    RAISE EXCEPTION 'time log current head conflict' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';
+  command_payload := jsonb_build_object('time_log_id',requested_time_log_id,'expected_version',expected_version,
+    'starts_at',bm.operations_utc_text(requested_starts_at),'ends_at',bm.operations_utc_text(requested_ends_at),
+    'source_utc_offset_minutes',requested_source_utc_offset_minutes,'breaks',requested_breaks,'notes',COALESCE(requested_notes,''));
+  request_hash := bm.operations_command_hash(command_payload);
+  IF command_key IS NULL OR length(btrim(command_key)) = 0 OR length(command_key) > 200 THEN
+    RAISE EXCEPTION 'invalid operations idempotency key' USING ERRCODE = 'BM422';
   END IF;
-  worked := bm.timekeeping_worked_seconds(requested_starts_at, requested_ends_at, requested_breaks);
-  IF worked <= 0 THEN RAISE EXCEPTION 'worked interval must be positive' USING ERRCODE='BM422'; END IF;
-  whole_minutes := floor(worked / 60); remaining_seconds := worked - whole_minutes * 60;
+  SELECT command_record.request_hash AS prior_hash, command_record.response
+    INTO existing_command
+    FROM bm.idempotency_records AS command_record
+   WHERE command_record.tenant_id = context.tenant_id
+     AND command_record.actor_id = context.actor_id
+     AND command_record.operation = 'timekeeping.time_log.correct'
+     AND command_record.idempotency_key = command_key
+   FOR UPDATE;
+  IF FOUND THEN
+    IF existing_command.prior_hash <> request_hash OR existing_command.response IS NULL THEN
+      RAISE EXCEPTION 'operations idempotency conflict'
+        USING ERRCODE = 'BM409', CONSTRAINT = 'operations_idempotency_conflict';
+    END IF;
+    RETURN existing_command.response;
+  END IF;
   SELECT * INTO employee_row FROM bm.timekeeping_assert_employee_location(
     context.tenant_id, requested_location_id, current_row.employee_location_assignment_id, requested_starts_at
   );
   IF NOT FOUND THEN RAISE EXCEPTION 'employee-location unavailable' USING ERRCODE='42501'; END IF;
+  IF current_row.authorization_basis = 'published_assignment' THEN
+    SELECT assignment.id INTO coverage_row
+      FROM bm.shift_assignments AS assignment
+      JOIN bm.schedule_versions AS schedule
+        ON schedule.tenant_id = assignment.tenant_id
+       AND schedule.location_id = assignment.location_id
+       AND schedule.id = assignment.schedule_version_id
+      JOIN bm.employee_location_assignments AS employee_location
+        ON employee_location.tenant_id = assignment.tenant_id
+       AND employee_location.location_id = assignment.location_id
+       AND employee_location.id = assignment.employee_location_assignment_id
+      JOIN bm.tenant_memberships AS membership
+        ON membership.tenant_id = employee_location.tenant_id
+       AND membership.id = employee_location.employee_membership_id
+      JOIN bm.locations AS location
+        ON location.tenant_id = employee_location.tenant_id
+       AND location.id = employee_location.location_id
+     WHERE assignment.tenant_id = context.tenant_id
+       AND assignment.location_id = requested_location_id
+       AND assignment.id = current_row.shift_assignment_id
+       AND assignment.employee_location_assignment_id = current_row.employee_location_assignment_id
+       AND assignment.state = 'published'
+       AND schedule.status = 'published'
+       AND employee_location.status = 'active'
+       AND membership.status = 'active'
+       AND employee_location.active_from <= (requested_starts_at AT TIME ZONE location.timezone)::date
+       AND (employee_location.active_until IS NULL OR employee_location.active_until >=
+           ((requested_ends_at - interval '1 microsecond') AT TIME ZONE location.timezone)::date)
+       AND assignment.resolved_start_at <= requested_starts_at
+       AND requested_ends_at <= assignment.resolved_end_at
+     FOR KEY SHARE OF assignment, schedule, employee_location, membership;
+    IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='42501'; END IF;
+  ELSIF current_row.authorization_basis = 'temporary_assignment' THEN
+    SELECT coverage.id INTO coverage_row
+      FROM bm.temporary_coverage_grants AS coverage
+      JOIN bm.employee_location_assignments AS employee_location
+        ON employee_location.tenant_id = coverage.tenant_id
+       AND employee_location.location_id = coverage.location_id
+       AND employee_location.id = coverage.employee_location_assignment_id
+      JOIN bm.tenant_memberships AS membership
+        ON membership.tenant_id = employee_location.tenant_id
+       AND membership.id = employee_location.employee_membership_id
+      JOIN bm.locations AS location
+        ON location.tenant_id = employee_location.tenant_id
+       AND location.id = employee_location.location_id
+     WHERE coverage.tenant_id = context.tenant_id
+       AND coverage.location_id = requested_location_id
+       AND coverage.employee_location_assignment_id = current_row.employee_location_assignment_id
+       AND coverage.status = 'active'
+       AND employee_location.status = 'active'
+       AND membership.status = 'active'
+       AND employee_location.active_from <= (requested_starts_at AT TIME ZONE location.timezone)::date
+       AND (employee_location.active_until IS NULL OR employee_location.active_until >=
+           ((requested_ends_at - interval '1 microsecond') AT TIME ZONE location.timezone)::date)
+       AND coverage.starts_at <= requested_starts_at
+       AND requested_ends_at <= coverage.ends_at
+       AND 'create' = ANY(coverage.allowed_actions)
+       AND ARRAY['operations.*']::text[] <@ coverage.allowed_fields
+     ORDER BY coverage.id
+     LIMIT 1
+     FOR KEY SHARE OF coverage, employee_location, membership;
+    IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='42501'; END IF;
+  END IF;
+  worked := bm.timekeeping_worked_seconds(requested_starts_at, requested_ends_at, requested_breaks);
+  IF worked <= 0 THEN RAISE EXCEPTION 'worked interval must be positive' USING ERRCODE='BM422'; END IF;
+  whole_minutes := floor(worked / 60); remaining_seconds := worked - whole_minutes * 60;
+  IF current_row.current_version <> expected_version OR current_row.current_state <> 'active' THEN
+    RAISE EXCEPTION 'time log current head conflict' USING ERRCODE='BM409', CONSTRAINT='timekeeping_current_head_state_conflict';
+  END IF;
   flags := bm.timekeeping_flags(requested_starts_at, requested_ends_at, current_row.planned_start, current_row.planned_end,
     current_row.unscheduled_work_id IS NOT NULL);
-  command_payload := jsonb_build_object('time_log_id',requested_time_log_id,'expected_version',expected_version,
-    'starts_at',bm.operations_utc_text(requested_starts_at),'ends_at',bm.operations_utc_text(requested_ends_at),
-    'source_utc_offset_minutes',requested_source_utc_offset_minutes,'breaks',requested_breaks,'notes',COALESCE(requested_notes,''));
   SELECT * INTO replay FROM bm.reserve_operations_command(context.tenant_id, context.actor_id, 'timekeeping.time_log.correct', command_key, command_payload);
   IF replay.replayed THEN RETURN replay.stored_response; END IF;
   SELECT * INTO day_row FROM bm.operations_business_day_for_instant(context.tenant_id, requested_location_id, requested_starts_at, true);

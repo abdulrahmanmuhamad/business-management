@@ -5,8 +5,11 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   assignLocation,
+  createScheduleVersion,
   createDatabasePool,
+  createTemporaryCoverageGrantForSubject,
   createTenantFoundation,
+  createTimeLog,
   delegatePermission,
   getOwnPay,
   listEmployeeLocations,
@@ -14,12 +17,17 @@ import {
   listUnscheduledWork,
   provisionIdentity,
   provisionTenantPrimaryOwner,
+  publishScheduleVersion,
+  revokeShiftAssignment,
   reviewUnscheduledWork,
   setEffectiveRate,
   setPayday,
   submitUnscheduledWork,
+  correctTimeLog,
   correctUnscheduledWork,
-  type DatabasePool
+  withApplicationTransaction,
+  type DatabasePool,
+  type PublishedAssignmentInput
 } from "@bm/database";
 
 const envFile = resolve(process.cwd(), ".env");
@@ -80,7 +88,7 @@ async function session(userId: string, tenantId: string): Promise<string> {
   return id;
 }
 
-async function fixture(label: string): Promise<Fixture> {
+async function fixture(label: string, timezone = "America/New_York"): Promise<Fixture> {
   const tenantId = randomUUID();
   const legalEntityId = randomUUID();
   const locationId = randomUUID();
@@ -93,7 +101,7 @@ async function fixture(label: string): Promise<Fixture> {
     legalEntityName: `Synthetic ${label} entity`,
     locationName: `Synthetic ${label} location`,
     locationType: "gas_station",
-    timezone: "America/New_York",
+    timezone,
     currency: "USD",
     currencyPrecision: 2,
     pncWindowCutoff: "22:00:00",
@@ -103,8 +111,8 @@ async function fixture(label: string): Promise<Fixture> {
     `INSERT INTO bm.locations
        (tenant_id,id,legal_entity_id,name,location_type,timezone,currency,
         currency_precision,pnc_window_cutoff,business_day_cutoff)
-     VALUES ($1,$2,$3,$4,'gas_station','America/New_York','USD',2,'22:00','04:00')`,
-    [tenantId, otherLocationId, legalEntityId, `Synthetic ${label} other`]
+       VALUES ($1,$2,$3,$4,'gas_station',$5,'USD',2,'22:00','04:00')`,
+    [tenantId, otherLocationId, legalEntityId, `Synthetic ${label} other`, timezone]
   );
   const ownerUserId = await identity(`${label}-owner`);
   const ownerMembershipId = await provisionTenantPrimaryOwner(pool, tenantId, ownerUserId);
@@ -194,6 +202,138 @@ async function grantOperations(
   });
 }
 
+async function grantScheduleWorkCoverage(
+  target: Fixture,
+  subjectMembershipId: string,
+  locationId = target.locationId
+): Promise<void> {
+  await delegatePermission(pool, {
+    tenantId: target.tenantId,
+    actorUserId: target.owner.userId,
+    subjectMembershipId,
+    grant: {
+      locationId,
+      feature: "schedules",
+      actions: ["create"],
+      fields: ["operations.*"],
+      canDelegate: false
+    },
+    idempotencyKey: randomUUID()
+  });
+}
+
+function scheduledAssignment(
+  employeeLocationId: string,
+  overrides: Partial<PublishedAssignmentInput> = {}
+): PublishedAssignmentInput {
+  return {
+    employeeLocationId,
+    localDate: "2026-09-17",
+    localStartAt: "2026-09-17T06:00:00",
+    localEndAt: "2026-09-17T18:00:00",
+    resolvedStartAt: "2026-09-17T10:00:00Z",
+    resolvedEndAt: "2026-09-17T22:00:00Z",
+    startUtcOffsetSeconds: -14400,
+    endUtcOffsetSeconds: -14400,
+    responsibilities: ["operations"],
+    overlapApproved: false,
+    ...overrides
+  };
+}
+
+async function publishSchedule(
+  target: Fixture,
+  assignments: readonly PublishedAssignmentInput[],
+  label = "BM-015 correction schedule"
+): Promise<{ readonly version: number; readonly assignmentIds: readonly string[] }> {
+  const draft = await createScheduleVersion(pool, {
+    sessionId: target.owner.sessionId,
+    locationId: target.locationId,
+    label,
+    idempotencyKey: randomUUID()
+  });
+  const published = await publishScheduleVersion(pool, {
+    sessionId: target.owner.sessionId,
+    scheduleVersionId: draft.scheduleVersionId,
+    expectedScheduleVersion: draft.version,
+    assignments,
+    idempotencyKey: randomUUID()
+  });
+  return { version: published.version, assignmentIds: published.assignmentIds };
+}
+
+async function scheduledLogFixture(
+  label: string,
+  assignmentOverrides: Partial<PublishedAssignmentInput> = {},
+  initial: {
+    readonly startsAt?: string;
+    readonly endsAt?: string;
+    readonly breaks?: readonly { readonly startsAt: string; readonly endsAt: string }[];
+  } = {}
+) {
+  const target = await fixture(label);
+  const subject = await employee(target, `${label}-employee`);
+  const employeeLocationId = requireEmployeeLocationId(subject, `${label} employee`);
+  await grantOperations(target, subject.membershipId, target.locationId, ["view", "create", "edit"]);
+  await grantScheduleWorkCoverage(target, subject.membershipId);
+  const published = await publishSchedule(target, [scheduledAssignment(employeeLocationId, assignmentOverrides)], label);
+  const assignmentId = published.assignmentIds[0];
+  if (assignmentId === undefined) throw new Error("Published assignment missing.");
+  const log = await createTimeLog(pool, {
+    sessionId: subject.sessionId,
+    locationId: target.locationId,
+    employeeLocationId,
+    shiftAssignmentId: assignmentId,
+    startsAt: initial.startsAt ?? "2026-09-17T11:00:00Z",
+    endsAt: initial.endsAt ?? "2026-09-17T15:00:00Z",
+    breaks: initial.breaks ?? [],
+    idempotencyKey: randomUUID()
+  });
+  return { target, subject, employeeLocationId, assignmentId, scheduleVersion: published.version, log };
+}
+
+async function timeLogSideEffects(
+  tenantId: string,
+  timeLogId: string,
+  idempotencyKey?: string,
+  actorUserId?: string
+) {
+  const result = await inspector.query<{
+    current_version: number;
+    current_revision_id: string;
+    revision_count: string;
+    break_count: string;
+    audit_count: string;
+    outbox_count: string;
+    idempotency_count: string;
+    current_worked_seconds: string;
+  }>(
+    `SELECT log.current_version,
+            log.current_revision_id,
+            (SELECT count(*) FROM bm.time_log_revisions WHERE tenant_id=$1 AND time_log_id=$2) AS revision_count,
+            (SELECT count(*) FROM bm.time_log_breaks b
+              JOIN bm.time_log_revisions r ON r.tenant_id=b.tenant_id AND r.id=b.time_log_revision_id
+             WHERE r.tenant_id=$1 AND r.time_log_id=$2) AS break_count,
+            (SELECT count(*) FROM bm.audit_events
+              WHERE tenant_id=$1 AND record_type='time_log' AND record_id=$2) AS audit_count,
+            (SELECT count(*) FROM bm.outbox_events
+              WHERE tenant_id=$1 AND aggregate_type='time_log' AND aggregate_id=$2) AS outbox_count,
+            (SELECT count(*) FROM bm.idempotency_records
+              WHERE tenant_id=$1 AND operation='timekeeping.time_log.correct'
+                AND ($3::text IS NULL OR idempotency_key=$3)
+                AND ($4::uuid IS NULL OR actor_id=$4)) AS idempotency_count,
+            revision.worked_seconds::text AS current_worked_seconds
+       FROM bm.time_logs log
+       JOIN bm.time_log_revisions revision
+         ON revision.tenant_id=log.tenant_id AND revision.id=log.current_revision_id
+      WHERE log.tenant_id=$1 AND log.id=$2`,
+    [tenantId, timeLogId, idempotencyKey ?? null, actorUserId ?? null]
+  );
+  const row = result.rows[0];
+  if (row === undefined) throw new Error("Missing time log side-effect snapshot.");
+  return row;
+}
+
 async function currentWeekTimes(database: DatabasePool): Promise<WeekTimes> {
   const result = await database.query<WeekTimes>(
     `WITH basis AS (
@@ -243,6 +383,498 @@ afterAll(async () => {
 });
 
 describe("BM-015 timekeeping foundation", () => {
+  it("revalidates scheduled corrections that remain fully contained, including exact boundaries", async () => {
+    const { target, subject, log } = await scheduledLogFixture("bm015-correct-contained");
+
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: log.version,
+      startsAt: "2026-09-17T11:00:00Z",
+      endsAt: "2026-09-17T15:00:00Z",
+      breaks: [],
+      notes: "fully contained",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ id: log.id, version: 2, status: "active" });
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: 2,
+      startsAt: "2026-09-17T10:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "starts exactly at coverage start",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ id: log.id, version: 3, status: "active" });
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: 3,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T22:00:00Z",
+      breaks: [],
+      notes: "ends exactly at coverage end",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ id: log.id, version: 4, status: "active" });
+  });
+
+  it("rejects scheduled corrections that are partial, outside, grace-only, or cross-fragment", async () => {
+    const { target, subject, log } = await scheduledLogFixture("bm015-correct-rejects");
+    const rejected: readonly [string, string, string][] = [
+      ["partially before the shift", "2026-09-17T09:45:00Z", "2026-09-17T10:15:00Z"],
+      ["partially after the shift", "2026-09-17T21:45:00Z", "2026-09-17T22:15:00Z"],
+      ["entirely before the shift", "2026-09-17T09:30:00Z", "2026-09-17T09:45:00Z"],
+      ["entirely after the shift", "2026-09-17T22:15:00Z", "2026-09-17T22:45:00Z"],
+      ["covered only by live-access grace", "2026-09-17T09:40:00Z", "2026-09-17T09:55:00Z"]
+    ];
+    for (const [notes, startsAt, endsAt] of rejected) {
+      const key = randomUUID();
+      const before = await timeLogSideEffects(target.tenantId, log.id, key, subject.userId);
+      await expect(correctTimeLog(pool, {
+        sessionId: subject.sessionId,
+        locationId: target.locationId,
+        timeLogId: log.id,
+        expectedVersion: log.version,
+        startsAt,
+        endsAt,
+        breaks: [],
+        notes,
+        idempotencyKey: key
+      })).rejects.toMatchObject({ code: "42501" });
+      expect(await timeLogSideEffects(target.tenantId, log.id, key, subject.userId)).toEqual(before);
+    }
+
+    const second = await scheduledLogFixture("bm015-correct-fragments", {
+      localEndAt: "2026-09-17T10:00:00",
+      resolvedEndAt: "2026-09-17T14:00:00Z"
+    }, {
+      startsAt: "2026-09-17T11:00:00Z",
+      endsAt: "2026-09-17T13:00:00Z"
+    });
+    await publishSchedule(second.target, [
+      scheduledAssignment(second.employeeLocationId, {
+        localDate: "2026-09-18",
+        localStartAt: "2026-09-18T06:00:00",
+        localEndAt: "2026-09-18T10:00:00",
+        resolvedStartAt: "2026-09-18T10:00:00Z",
+        resolvedEndAt: "2026-09-18T14:00:00Z"
+      }),
+      scheduledAssignment(second.employeeLocationId, {
+        localDate: "2026-09-18",
+        localStartAt: "2026-09-18T10:00:00",
+        localEndAt: "2026-09-18T14:00:00",
+        resolvedStartAt: "2026-09-18T14:00:00Z",
+        resolvedEndAt: "2026-09-18T18:00:00Z"
+      })
+    ], "BM-015 adjacent fragments");
+    await expect(correctTimeLog(pool, {
+      sessionId: second.subject.sessionId,
+      locationId: second.target.locationId,
+      timeLogId: second.log.id,
+      expectedVersion: second.log.version,
+      startsAt: "2026-09-18T11:00:00Z",
+      endsAt: "2026-09-18T17:00:00Z",
+      breaks: [],
+      notes: "crosses two fragments",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("keeps overnight and DST correction coverage and elapsed seconds exact", async () => {
+    const overnight = await scheduledLogFixture("bm015-correct-overnight", {
+      localDate: "2026-09-17",
+      localStartAt: "2026-09-17T20:00:00",
+      localEndAt: "2026-09-18T02:00:00",
+      resolvedStartAt: "2026-09-18T00:00:00Z",
+      resolvedEndAt: "2026-09-18T06:00:00Z"
+    }, { startsAt: "2026-09-18T01:00:00Z", endsAt: "2026-09-18T03:00:00Z" });
+    await expect(correctTimeLog(pool, {
+      sessionId: overnight.subject.sessionId,
+      locationId: overnight.target.locationId,
+      timeLogId: overnight.log.id,
+      expectedVersion: overnight.log.version,
+      startsAt: "2026-09-18T00:30:00Z",
+      endsAt: "2026-09-18T05:30:00Z",
+      breaks: [],
+      notes: "valid overnight correction",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ version: 2 });
+    await expect(correctTimeLog(pool, {
+      sessionId: overnight.subject.sessionId,
+      locationId: overnight.target.locationId,
+      timeLogId: overnight.log.id,
+      expectedVersion: 2,
+      startsAt: "2026-09-17T23:30:00Z",
+      endsAt: "2026-09-18T01:00:00Z",
+      breaks: [],
+      notes: "invalid overnight outside",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+
+    const spring = await scheduledLogFixture("bm015-correct-spring", {
+      localDate: "2026-03-08",
+      localStartAt: "2026-03-08T01:30:00",
+      localEndAt: "2026-03-08T03:30:00",
+      resolvedStartAt: "2026-03-08T06:30:00Z",
+      resolvedEndAt: "2026-03-08T07:30:00Z",
+      startUtcOffsetSeconds: -18000,
+      endUtcOffsetSeconds: -14400
+    }, { startsAt: "2026-03-08T06:45:00Z", endsAt: "2026-03-08T07:15:00Z" });
+    await correctTimeLog(pool, {
+      sessionId: spring.subject.sessionId,
+      locationId: spring.target.locationId,
+      timeLogId: spring.log.id,
+      expectedVersion: spring.log.version,
+      startsAt: "2026-03-08T06:30:00Z",
+      endsAt: "2026-03-08T07:30:00Z",
+      breaks: [],
+      notes: "spring-forward exact elapsed",
+      idempotencyKey: randomUUID()
+    });
+    expect((await timeLogSideEffects(spring.target.tenantId, spring.log.id)).current_worked_seconds).toBe("3600.000000");
+
+    const fall = await scheduledLogFixture("bm015-correct-fall", {
+      localDate: "2026-11-01",
+      localStartAt: "2026-11-01T00:30:00",
+      localEndAt: "2026-11-01T02:30:00",
+      resolvedStartAt: "2026-11-01T04:30:00Z",
+      resolvedEndAt: "2026-11-01T07:30:00Z",
+      startUtcOffsetSeconds: -14400,
+      endUtcOffsetSeconds: -18000
+    }, { startsAt: "2026-11-01T05:00:00Z", endsAt: "2026-11-01T06:00:00Z" });
+    await correctTimeLog(pool, {
+      sessionId: fall.subject.sessionId,
+      locationId: fall.target.locationId,
+      timeLogId: fall.log.id,
+      expectedVersion: fall.log.version,
+      startsAt: "2026-11-01T04:30:00Z",
+      endsAt: "2026-11-01T07:30:00Z",
+      breaks: [],
+      notes: "fall-back exact elapsed",
+      idempotencyKey: randomUUID()
+    });
+    expect((await timeLogSideEffects(fall.target.tenantId, fall.log.id)).current_worked_seconds).toBe("10800.000000");
+  });
+
+  it("revalidates breaks after coverage and deducts valid breaks once", async () => {
+    const { target, subject, log } = await scheduledLogFixture("bm015-correct-breaks", {}, {
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      breaks: [{ startsAt: "2026-09-17T13:00:00Z", endsAt: "2026-09-17T13:30:00Z" }]
+    });
+    const invalidKey = randomUUID();
+    const before = await timeLogSideEffects(target.tenantId, log.id, invalidKey, subject.userId);
+    await expect(withApplicationTransaction(pool, (client) => client.query(
+      `SELECT bm.correct_time_log($1,NULL,$2,$3,$4,$5::timestamptz,$6::timestamptz,$7::smallint,$8::jsonb,$9,$10)`,
+      [subject.sessionId, target.locationId, log.id, log.version, "2026-09-17T14:00:00Z",
+        "2026-09-17T18:00:00Z", 0, JSON.stringify([{ starts_at: "2026-09-17T13:00:00Z", ends_at: "2026-09-17T13:30:00Z" }]),
+        "invalid break now outside corrected interval", invalidKey]
+    ))).rejects.toMatchObject({ code: "BM422" });
+    expect(await timeLogSideEffects(target.tenantId, log.id, invalidKey, subject.userId)).toEqual(before);
+
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: log.version,
+      startsAt: "2026-09-17T14:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      breaks: [{ startsAt: "2026-09-17T15:00:00Z", endsAt: "2026-09-17T15:30:00Z" }],
+      notes: "valid break inside corrected interval",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ version: 2 });
+    expect((await timeLogSideEffects(target.tenantId, log.id)).current_worked_seconds).toBe("12600.000000");
+  });
+
+  it("allows self, manager, and temporary-authorized corrections only with valid current coverage", async () => {
+    const selfCase = await scheduledLogFixture("bm015-correct-self");
+    await expect(correctTimeLog(pool, {
+      sessionId: selfCase.subject.sessionId,
+      locationId: selfCase.target.locationId,
+      timeLogId: selfCase.log.id,
+      expectedVersion: selfCase.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "self valid coverage",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ version: 2 });
+
+    const managerCase = await scheduledLogFixture("bm015-correct-manager");
+    const authorizedManager = await manager(managerCase.target, "bm015-correct-manager-user");
+    await grantOperations(managerCase.target, authorizedManager.membershipId, managerCase.target.locationId, ["edit", "view"]);
+    await expect(correctTimeLog(pool, {
+      sessionId: authorizedManager.sessionId,
+      locationId: managerCase.target.locationId,
+      timeLogId: managerCase.log.id,
+      expectedVersion: managerCase.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "manager valid coverage",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ version: 2 });
+
+    const temporary = await fixture("bm015-correct-temporary");
+    const tempSubject = await employee(temporary, "bm015-correct-temporary-employee");
+    const tempEmployeeLocationId = requireEmployeeLocationId(tempSubject, "temporary employee");
+    await grantOperations(temporary, tempSubject.membershipId, temporary.locationId, ["view", "create", "edit"]);
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: temporary.owner.sessionId,
+      locationId: temporary.locationId,
+      subjectMembershipId: tempSubject.membershipId,
+      startsAt: "2026-09-17T10:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      actions: ["create"],
+      fields: ["operations.*"],
+      reason: "Synthetic BM-015 temporary work coverage",
+      idempotencyKey: randomUUID()
+    });
+    const tempLog = await createTimeLog(pool, {
+      sessionId: tempSubject.sessionId,
+      locationId: temporary.locationId,
+      employeeLocationId: tempEmployeeLocationId,
+      shiftAssignmentId: randomUUID(),
+      startsAt: "2026-09-17T11:00:00Z",
+      endsAt: "2026-09-17T12:00:00Z",
+      breaks: [],
+      idempotencyKey: randomUUID()
+    });
+    await expect(correctTimeLog(pool, {
+      sessionId: tempSubject.sessionId,
+      locationId: temporary.locationId,
+      timeLogId: tempLog.id,
+      expectedVersion: tempLog.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "temporary valid coverage",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ version: 2 });
+    await expect(correctTimeLog(pool, {
+      sessionId: tempSubject.sessionId,
+      locationId: temporary.locationId,
+      timeLogId: tempLog.id,
+      expectedVersion: 2,
+      startsAt: "2026-09-17T17:30:00Z",
+      endsAt: "2026-09-17T18:30:00Z",
+      breaks: [],
+      notes: "temporary outside coverage",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("keeps rejected outside-coverage corrections side-effect free and preserves unscheduled review path", async () => {
+    const { target, subject, employeeLocationId, log } = await scheduledLogFixture("bm015-correct-exploit");
+    await setEffectiveRate(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      employeeLocationId,
+      hourlyRate: "12.00",
+      currency: "USD",
+      effectiveFrom: "2026-09-14T00:00:00Z",
+      effectiveUntil: null,
+      calculationPolicyId: randomUUID(),
+      idempotencyKey: randomUUID()
+    });
+    await setPayday(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      employeeLocationId,
+      periodStart: "2026-09-14",
+      periodEnd: "2026-09-20",
+      payDate: "2026-09-25",
+      workweekPolicyId: null,
+      scheduleLabel: "Weekly",
+      idempotencyKey: randomUUID()
+    });
+    const beforePay = await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 });
+    const key = randomUUID();
+    const before = await timeLogSideEffects(target.tenantId, log.id, key, subject.userId);
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: log.version,
+      startsAt: "2026-09-17T21:45:00Z",
+      endsAt: "2026-09-17T22:30:00Z",
+      breaks: [],
+      notes: "original exploit partial overlap",
+      idempotencyKey: key
+    })).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(target.tenantId, log.id, key, subject.userId)).toEqual(before);
+    const pendingPay = await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 });
+    expect(pendingPay.items.map((item) => {
+      const entry = item as Record<string, unknown>;
+      return {
+        employee_location_id: entry.employee_location_id,
+        worked_seconds: entry.worked_seconds,
+        earned: entry.earned,
+        due: entry.due
+      };
+    })).toEqual(beforePay.items.map((item) => {
+      const entry = item as Record<string, unknown>;
+      return {
+        employee_location_id: entry.employee_location_id,
+        worked_seconds: entry.worked_seconds,
+        earned: entry.earned,
+        due: entry.due
+      };
+    }));
+
+    const exception = await submitUnscheduledWork(pool, {
+      sessionId: subject.sessionId,
+      employeeLocationId,
+      startsAt: "2026-09-17T21:45:00Z",
+      endsAt: "2026-09-17T22:30:00Z",
+      breaks: [],
+      reason: "Extra work requires review",
+      idempotencyKey: randomUUID()
+    });
+    expect(exception.state).toBe("pending");
+    expect(exception.approved_time_log_id).toBeNull();
+    const afterPendingPay = await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 });
+    expect(afterPendingPay.items.map((item) => {
+      const entry = item as Record<string, unknown>;
+      return {
+        employee_location_id: entry.employee_location_id,
+        worked_seconds: entry.worked_seconds,
+        earned: entry.earned,
+        due: entry.due
+      };
+    })).toEqual(beforePay.items.map((item) => {
+      const entry = item as Record<string, unknown>;
+      return {
+        employee_location_id: entry.employee_location_id,
+        worked_seconds: entry.worked_seconds,
+        earned: entry.earned,
+        due: entry.due
+      };
+    }));
+  });
+
+  it("preserves idempotency replay, conflict, one-winner concurrency, and current schedule revocation behavior", async () => {
+    const { target, subject, assignmentId, scheduleVersion, log } = await scheduledLogFixture("bm015-correct-idempotency");
+    const key = randomUUID();
+    const input = {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "idempotent valid correction",
+      idempotencyKey: key
+    } as const;
+    const first = await correctTimeLog(pool, input);
+    await expect(correctTimeLog(pool, input)).resolves.toEqual(first);
+    expect((await timeLogSideEffects(target.tenantId, log.id, key, subject.userId)).revision_count).toBe("2");
+    await expect(correctTimeLog(pool, {
+      ...input,
+      endsAt: "2026-09-17T17:00:00Z"
+    })).rejects.toMatchObject({ conflictKind: "IDEMPOTENCY_CONFLICT" });
+
+    const race = await scheduledLogFixture("bm015-correct-race");
+    const raceA = correctTimeLog(pool, {
+      sessionId: race.subject.sessionId,
+      locationId: race.target.locationId,
+      timeLogId: race.log.id,
+      expectedVersion: race.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "race A",
+      idempotencyKey: randomUUID()
+    });
+    const raceB = correctTimeLog(pool, {
+      sessionId: race.subject.sessionId,
+      locationId: race.target.locationId,
+      timeLogId: race.log.id,
+      expectedVersion: race.log.version,
+      startsAt: "2026-09-17T13:00:00Z",
+      endsAt: "2026-09-17T17:00:00Z",
+      breaks: [],
+      notes: "race B",
+      idempotencyKey: randomUUID()
+    });
+    const settled = await Promise.allSettled([raceA, raceB]);
+    expect(settled.filter((item) => item.status === "fulfilled")).toHaveLength(1);
+    expect(settled.filter((item) => item.status === "rejected")).toHaveLength(1);
+    expect((await timeLogSideEffects(race.target.tenantId, race.log.id)).revision_count).toBe("2");
+
+    await revokeShiftAssignment(pool, {
+      sessionId: target.owner.sessionId,
+      assignmentId,
+      expectedAssignmentVersion: 1,
+      expectedScheduleVersion: scheduleVersion,
+      reason: "Synthetic BM-015 current coverage revocation",
+      idempotencyKey: randomUUID()
+    });
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: first.version,
+      startsAt: "2026-09-17T13:00:00Z",
+      endsAt: "2026-09-17T15:00:00Z",
+      breaks: [],
+      notes: "current schedule revoked",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("keeps cross-location, removed-assignment, and unauthorized corrections nondisclosing", async () => {
+    const { target, subject, assignmentId, scheduleVersion, log } = await scheduledLogFixture("bm015-correct-private");
+    const unauthorized = await employee(target, "bm015-correct-private-other");
+    await grantOperations(target, unauthorized.membershipId, target.locationId, ["edit", "view"]);
+
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.otherLocationId,
+      timeLogId: log.id,
+      expectedVersion: log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "wrong location",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    await expect(correctTimeLog(pool, {
+      sessionId: unauthorized.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "not original author",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    await revokeShiftAssignment(pool, {
+      sessionId: target.owner.sessionId,
+      assignmentId,
+      expectedAssignmentVersion: 1,
+      expectedScheduleVersion: scheduleVersion,
+      reason: "Synthetic removed assignment",
+      idempotencyKey: randomUUID()
+    });
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "removed assignment",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+  });
+
   it("keeps one unscheduled-work economic log through correction and re-review", async () => {
     const target = await fixture("bm015-rereview");
     const subject = await employee(target, "bm015-rereview-employee");

@@ -21,4 +21,5 @@ export type { DatabasePool, TenantClient } from "./pool.js";
 export * from "./schedule.js";
 export * from "./support.js";
 export * from "./timekeeping.js";
+export * from "./timekeeping-bridge.js";
 export * from "./worker.js";

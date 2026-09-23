@@ -19,6 +19,7 @@ import {
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
   revokeShiftAssignment,
+  revokeTemporaryCoverageGrantForSubject,
   reviewUnscheduledWork,
   setEffectiveRate,
   setPayday,
@@ -363,6 +364,37 @@ async function timeLogState(tenantId: string, timeLogId: string) {
   )).rows[0];
 }
 
+async function timeLogAuthority(tenantId: string, timeLogId: string) {
+  const result = await inspector.query<{
+    authorization_basis: string;
+    schedule_authority_id: string | null;
+    shift_assignment_id: string | null;
+    employee_location_assignment_id: string;
+    subject_membership_id: string;
+    current_version: number;
+    starts_at: string;
+    ends_at: string;
+  }>(
+    `SELECT log.authorization_basis,
+            log.schedule_authority_id,
+            revision.shift_assignment_id,
+            log.employee_location_assignment_id,
+            log.subject_membership_id,
+            log.current_version,
+            bm.operations_utc_text(revision.starts_at) AS starts_at,
+            bm.operations_utc_text(revision.ends_at) AS ends_at
+       FROM bm.time_logs AS log
+       JOIN bm.time_log_revisions AS revision
+         ON revision.tenant_id=log.tenant_id
+        AND revision.id=log.current_revision_id
+      WHERE log.tenant_id=$1 AND log.id=$2`,
+    [tenantId, timeLogId]
+  );
+  const row = result.rows[0];
+  if (row === undefined) throw new Error("Missing time log authority snapshot.");
+  return row;
+}
+
 function requireEmployeeLocationId(actor: Actor, label: string): string {
   if (actor.employeeLocationId === undefined) {
     throw new Error(`${label} fixture did not create an employee-location assignment.`);
@@ -375,6 +407,47 @@ function requireApprovedTimeLogId(record: { readonly approved_time_log_id: strin
     throw new Error(`${label} did not link an approved time log.`);
   }
   return record.approved_time_log_id;
+}
+
+async function temporaryLogFixture(label: string, options: {
+  readonly grantStartsAt?: string;
+  readonly grantEndsAt?: string;
+  readonly logStartsAt?: string;
+  readonly logEndsAt?: string;
+} = {}) {
+  const target = await fixture(label);
+  const subject = await employee(target, `${label}-employee`);
+  const employeeLocationId = requireEmployeeLocationId(subject, `${label} employee`);
+  await grantOperations(target, subject.membershipId, target.locationId, ["view", "create", "edit"]);
+  const grant = await createTemporaryCoverageGrantForSubject(pool, {
+    sessionId: target.owner.sessionId,
+    locationId: target.locationId,
+    subjectMembershipId: subject.membershipId,
+    startsAt: options.grantStartsAt ?? "2026-09-17T10:00:00Z",
+    endsAt: options.grantEndsAt ?? "2026-09-17T18:00:00Z",
+    actions: ["create"],
+    fields: ["operations.*"],
+    reason: `Synthetic ${label} temporary work coverage`,
+    idempotencyKey: randomUUID()
+  });
+  const log = await createTimeLog(pool, {
+    sessionId: subject.sessionId,
+    locationId: target.locationId,
+    employeeLocationId,
+    shiftAssignmentId: randomUUID(),
+    startsAt: options.logStartsAt ?? "2026-09-17T11:00:00Z",
+    endsAt: options.logEndsAt ?? "2026-09-17T12:00:00Z",
+    breaks: [],
+    idempotencyKey: randomUUID()
+  });
+  expect(await timeLogAuthority(target.tenantId, log.id)).toMatchObject({
+    authorization_basis: "temporary_assignment",
+    schedule_authority_id: grant.temporaryCoverageGrantId,
+    shift_assignment_id: null,
+    employee_location_assignment_id: employeeLocationId,
+    subject_membership_id: subject.membershipId
+  });
+  return { target, subject, employeeLocationId, grant, log };
 }
 
 afterAll(async () => {
@@ -665,6 +738,430 @@ describe("BM-015 timekeeping foundation", () => {
       notes: "temporary outside coverage",
       idempotencyKey: randomUUID()
     })).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("binds temporary-authorized corrections to the stored temporary grant identity", async () => {
+    const { target, subject, employeeLocationId, grant: grantA, log } =
+      await temporaryLogFixture("bm015-temp-grant-identity");
+
+    const retainedA = await correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T16:00:00Z",
+      breaks: [],
+      notes: "still fully contained in grant A",
+      idempotencyKey: randomUUID()
+    });
+    expect(retainedA).toMatchObject({ id: log.id, version: 2, status: "active" });
+    expect(await timeLogAuthority(target.tenantId, log.id)).toMatchObject({
+      authorization_basis: "temporary_assignment",
+      schedule_authority_id: grantA.temporaryCoverageGrantId,
+      current_version: 2,
+      starts_at: "2026-09-17T12:00:00+00:00",
+      ends_at: "2026-09-17T16:00:00+00:00"
+    });
+
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      subjectMembershipId: subject.membershipId,
+      startsAt: "2026-09-17T18:00:00Z",
+      endsAt: "2026-09-17T22:00:00Z",
+      actions: ["create"],
+      fields: ["operations.*"],
+      reason: "Synthetic B-only temporary work coverage",
+      idempotencyKey: randomUUID()
+    });
+    await setEffectiveRate(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      employeeLocationId,
+      hourlyRate: "12.00",
+      currency: "USD",
+      effectiveFrom: "2026-09-14T00:00:00Z",
+      effectiveUntil: null,
+      calculationPolicyId: randomUUID(),
+      idempotencyKey: randomUUID()
+    });
+    await setPayday(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      employeeLocationId,
+      periodStart: "2026-09-14",
+      periodEnd: "2026-09-20",
+      payDate: "2026-09-25",
+      workweekPolicyId: null,
+      scheduleLabel: "Weekly",
+      idempotencyKey: randomUUID()
+    });
+    const rejectedKey = randomUUID();
+    const beforeSwitch = await timeLogSideEffects(target.tenantId, log.id, rejectedKey, subject.userId);
+    const beforePay = await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 });
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: retainedA.version,
+      startsAt: "2026-09-17T19:00:00Z",
+      endsAt: "2026-09-17T20:00:00Z",
+      breaks: [{ startsAt: "2026-09-17T19:15:00Z", endsAt: "2026-09-17T19:30:00Z" }],
+      notes: "B-only interval cannot replace stored A",
+      idempotencyKey: rejectedKey
+    })).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(target.tenantId, log.id, rejectedKey, subject.userId)).toEqual(beforeSwitch);
+    expect(await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 })).toEqual(beforePay);
+
+    const grantBOverlap = await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      subjectMembershipId: subject.membershipId,
+      startsAt: "2026-09-17T13:00:00Z",
+      endsAt: "2026-09-17T17:00:00Z",
+      actions: ["create", "edit"],
+      fields: ["operations.*", "payroll"],
+      overlapApproved: true,
+      reason: "Synthetic overlapping temporary work coverage",
+      idempotencyKey: randomUUID()
+    });
+    await expect(correctTimeLog(pool, {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: retainedA.version,
+      startsAt: "2026-09-17T13:30:00Z",
+      endsAt: "2026-09-17T14:30:00Z",
+      breaks: [],
+      notes: "covered by both grants but still bound to A",
+      idempotencyKey: randomUUID()
+    })).resolves.toMatchObject({ version: 3 });
+    expect(await timeLogAuthority(target.tenantId, log.id)).toMatchObject({
+      schedule_authority_id: grantA.temporaryCoverageGrantId,
+      current_version: 3
+    });
+
+    const forgedInput = {
+      sessionId: subject.sessionId,
+      locationId: target.locationId,
+      timeLogId: log.id,
+      expectedVersion: 3,
+      startsAt: "2026-09-17T18:30:00Z",
+      endsAt: "2026-09-17T19:00:00Z",
+      breaks: [],
+      notes: "caller supplied B must be ignored",
+      idempotencyKey: randomUUID(),
+      scheduleAuthorityId: grantBOverlap.temporaryCoverageGrantId
+    };
+    const beforeForged = await timeLogSideEffects(target.tenantId, log.id, forgedInput.idempotencyKey, subject.userId);
+    await expect(correctTimeLog(pool, forgedInput)).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(target.tenantId, log.id, forgedInput.idempotencyKey, subject.userId)).toEqual(beforeForged);
+
+    await expect(withApplicationTransaction(pool, (client) => client.query(
+      "UPDATE bm.time_logs SET schedule_authority_id=$1 WHERE tenant_id=$2 AND id=$3",
+      [grantBOverlap.temporaryCoverageGrantId, target.tenantId, log.id]
+    ))).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogAuthority(target.tenantId, log.id)).toMatchObject({
+      schedule_authority_id: grantA.temporaryCoverageGrantId,
+      current_version: 3
+    });
+  });
+
+  it("rejects replacement temporary grants after revocation, expiry, supersession, or boundary mismatch", async () => {
+    const revoked = await temporaryLogFixture("bm015-temp-revoked");
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: revoked.target.owner.sessionId,
+      locationId: revoked.target.locationId,
+      subjectMembershipId: revoked.subject.membershipId,
+      startsAt: "2026-09-17T10:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      actions: ["create", "edit"],
+      fields: ["operations.*", "payroll"],
+      overlapApproved: true,
+      reason: "Synthetic valid replacement that must not substitute",
+      idempotencyKey: randomUUID()
+    });
+    await revokeTemporaryCoverageGrantForSubject(pool, {
+      sessionId: revoked.target.owner.sessionId,
+      locationId: revoked.target.locationId,
+      temporaryCoverageGrantId: revoked.grant.temporaryCoverageGrantId,
+      expectedVersion: revoked.grant.version,
+      reason: "Synthetic BM-015 revocation",
+      idempotencyKey: randomUUID()
+    });
+    const revokedKey = randomUUID();
+    const beforeRevoked = await timeLogSideEffects(revoked.target.tenantId, revoked.log.id, revokedKey, revoked.subject.userId);
+    await expect(correctTimeLog(pool, {
+      sessionId: revoked.subject.sessionId,
+      locationId: revoked.target.locationId,
+      timeLogId: revoked.log.id,
+      expectedVersion: revoked.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T13:00:00Z",
+      breaks: [],
+      notes: "revoked A cannot switch to B",
+      idempotencyKey: revokedKey
+    })).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogSideEffects(revoked.target.tenantId, revoked.log.id, revokedKey, revoked.subject.userId)).toEqual(beforeRevoked);
+
+    const expired = await temporaryLogFixture("bm015-temp-expired", {
+      grantStartsAt: "2026-09-17T10:00:00Z",
+      grantEndsAt: "2026-09-17T12:00:00Z",
+      logStartsAt: "2026-09-17T10:30:00Z",
+      logEndsAt: "2026-09-17T11:00:00Z"
+    });
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: expired.target.owner.sessionId,
+      locationId: expired.target.locationId,
+      subjectMembershipId: expired.subject.membershipId,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      actions: ["create"],
+      fields: ["operations.*"],
+      reason: "Synthetic later grant",
+      idempotencyKey: randomUUID()
+    });
+    await expect(correctTimeLog(pool, {
+      sessionId: expired.subject.sessionId,
+      locationId: expired.target.locationId,
+      timeLogId: expired.log.id,
+      expectedVersion: expired.log.version,
+      startsAt: "2026-09-17T13:00:00Z",
+      endsAt: "2026-09-17T14:00:00Z",
+      breaks: [],
+      notes: "expired A cannot switch to later B",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+
+    const superseded = await temporaryLogFixture("bm015-temp-superseded");
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: superseded.target.owner.sessionId,
+      locationId: superseded.target.locationId,
+      subjectMembershipId: superseded.subject.membershipId,
+      startsAt: "2026-09-17T10:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      actions: ["create"],
+      fields: ["operations.*"],
+      supersedesGrantId: superseded.grant.temporaryCoverageGrantId,
+      overlapApproved: true,
+      reason: "Synthetic superseding grant",
+      idempotencyKey: randomUUID()
+    });
+    await expect(correctTimeLog(pool, {
+      sessionId: superseded.subject.sessionId,
+      locationId: superseded.target.locationId,
+      timeLogId: superseded.log.id,
+      expectedVersion: superseded.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T13:00:00Z",
+      breaks: [],
+      notes: "superseded A cannot switch to successor",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+
+    const boundary = await temporaryLogFixture("bm015-temp-boundaries");
+    const otherLocationEmployeeLocationId = await assignLocation(pool, {
+      tenantId: boundary.target.tenantId,
+      actorUserId: boundary.target.owner.userId,
+      membershipId: boundary.subject.membershipId,
+      locationId: boundary.target.otherLocationId,
+      role: "employee",
+      activeFrom: "2020-01-01",
+      idempotencyKey: randomUUID()
+    });
+    expect(otherLocationEmployeeLocationId).toEqual(expect.any(String));
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: boundary.target.owner.sessionId,
+      locationId: boundary.target.otherLocationId,
+      subjectMembershipId: boundary.subject.membershipId,
+      startsAt: "2026-09-17T18:00:00Z",
+      endsAt: "2026-09-17T22:00:00Z",
+      actions: ["create"],
+      fields: ["operations.*"],
+      reason: "Synthetic cross-location grant",
+      idempotencyKey: randomUUID()
+    });
+    const otherSubject = await employee(boundary.target, "bm015-temp-boundaries-other");
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: boundary.target.owner.sessionId,
+      locationId: boundary.target.locationId,
+      subjectMembershipId: otherSubject.membershipId,
+      startsAt: "2026-09-17T18:00:00Z",
+      endsAt: "2026-09-17T22:00:00Z",
+      actions: ["create"],
+      fields: ["operations.*"],
+      reason: "Synthetic other-employee grant",
+      idempotencyKey: randomUUID()
+    });
+    const foreign = await fixture("bm015-temp-boundaries-foreign");
+    const foreignSubject = await employee(foreign, "bm015-temp-boundaries-foreign-employee");
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: foreign.owner.sessionId,
+      locationId: foreign.locationId,
+      subjectMembershipId: foreignSubject.membershipId,
+      startsAt: "2026-09-17T18:00:00Z",
+      endsAt: "2026-09-17T22:00:00Z",
+      actions: ["create"],
+      fields: ["operations.*"],
+      reason: "Synthetic cross-tenant grant",
+      idempotencyKey: randomUUID()
+    });
+    for (const notes of ["cross-location B", "other-employee B", "cross-tenant B"]) {
+      const key = randomUUID();
+      const before = await timeLogSideEffects(boundary.target.tenantId, boundary.log.id, key, boundary.subject.userId);
+      await expect(correctTimeLog(pool, {
+        sessionId: boundary.subject.sessionId,
+        locationId: boundary.target.locationId,
+        timeLogId: boundary.log.id,
+        expectedVersion: boundary.log.version,
+        startsAt: "2026-09-17T19:00:00Z",
+        endsAt: "2026-09-17T20:00:00Z",
+        breaks: [],
+        notes,
+        idempotencyKey: key
+      })).rejects.toMatchObject({ code: "42501" });
+      expect(await timeLogSideEffects(boundary.target.tenantId, boundary.log.id, key, boundary.subject.userId)).toEqual(before);
+    }
+  });
+
+  it("keeps temporary-grant replay stable and serializes correction versus grant revocation", async () => {
+    const replay = await temporaryLogFixture("bm015-temp-replay");
+    const key = randomUUID();
+    const input = {
+      sessionId: replay.subject.sessionId,
+      locationId: replay.target.locationId,
+      timeLogId: replay.log.id,
+      expectedVersion: replay.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T13:00:00Z",
+      breaks: [],
+      notes: "successful A-bound correction",
+      idempotencyKey: key
+    } as const;
+    const first = await correctTimeLog(pool, input);
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: replay.target.owner.sessionId,
+      locationId: replay.target.locationId,
+      subjectMembershipId: replay.subject.membershipId,
+      startsAt: "2026-09-17T10:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      actions: ["create", "edit"],
+      fields: ["operations.*", "payroll"],
+      overlapApproved: true,
+      reason: "Synthetic replacement after successful correction",
+      idempotencyKey: randomUUID()
+    });
+    await revokeTemporaryCoverageGrantForSubject(pool, {
+      sessionId: replay.target.owner.sessionId,
+      locationId: replay.target.locationId,
+      temporaryCoverageGrantId: replay.grant.temporaryCoverageGrantId,
+      expectedVersion: replay.grant.version,
+      reason: "Synthetic replay revocation",
+      idempotencyKey: randomUUID()
+    });
+    await expect(correctTimeLog(pool, input)).resolves.toEqual(first);
+    expect((await timeLogSideEffects(replay.target.tenantId, replay.log.id, key, replay.subject.userId)).revision_count).toBe("2");
+    await expect(correctTimeLog(pool, {
+      ...input,
+      endsAt: "2026-09-17T14:00:00Z"
+    })).rejects.toMatchObject({ conflictKind: "IDEMPOTENCY_CONFLICT" });
+
+    const race = await temporaryLogFixture("bm015-temp-revoke-race");
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: race.target.owner.sessionId,
+      locationId: race.target.locationId,
+      subjectMembershipId: race.subject.membershipId,
+      startsAt: "2026-09-17T10:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      actions: ["create", "edit"],
+      fields: ["operations.*", "payroll"],
+      overlapApproved: true,
+      reason: "Synthetic race replacement",
+      idempotencyKey: randomUUID()
+    });
+    const raceKey = randomUUID();
+    const beforeRace = await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId);
+    const correction = correctTimeLog(pool, {
+      sessionId: race.subject.sessionId,
+      locationId: race.target.locationId,
+      timeLogId: race.log.id,
+      expectedVersion: race.log.version,
+      startsAt: "2026-09-17T12:00:00Z",
+      endsAt: "2026-09-17T13:00:00Z",
+      breaks: [],
+      notes: "race correction",
+      idempotencyKey: raceKey
+    });
+    const revocation = revokeTemporaryCoverageGrantForSubject(pool, {
+      sessionId: race.target.owner.sessionId,
+      locationId: race.target.locationId,
+      temporaryCoverageGrantId: race.grant.temporaryCoverageGrantId,
+      expectedVersion: race.grant.version,
+      reason: "Synthetic concurrent revocation",
+      idempotencyKey: randomUUID()
+    });
+    const settled = await Promise.allSettled([correction, revocation]);
+    const correctionResult = settled[0];
+    const raceAfter = await timeLogSideEffects(race.target.tenantId, race.log.id, raceKey, race.subject.userId);
+    if (correctionResult.status === "fulfilled") {
+      expect(correctionResult.value).toMatchObject({ version: 2 });
+      expect(raceAfter.revision_count).toBe("2");
+      expect(await timeLogAuthority(race.target.tenantId, race.log.id)).toMatchObject({
+        schedule_authority_id: race.grant.temporaryCoverageGrantId
+      });
+    } else {
+      expect(correctionResult.reason).toMatchObject({ code: "42501" });
+      expect(raceAfter).toEqual(beforeRace);
+    }
+    expect(settled[1].status).toBe("fulfilled");
+  });
+
+  it("does not let temporary grants rebind published logs or replace the unscheduled-work path", async () => {
+    const scheduled = await scheduledLogFixture("bm015-temp-published-unaffected");
+    await createTemporaryCoverageGrantForSubject(pool, {
+      sessionId: scheduled.target.owner.sessionId,
+      locationId: scheduled.target.locationId,
+      subjectMembershipId: scheduled.subject.membershipId,
+      startsAt: "2026-09-17T22:00:00Z",
+      endsAt: "2026-09-18T02:00:00Z",
+      actions: ["create", "edit"],
+      fields: ["operations.*", "payroll"],
+      reason: "Synthetic temporary grant outside published assignment",
+      idempotencyKey: randomUUID()
+    });
+    await expect(correctTimeLog(pool, {
+      sessionId: scheduled.subject.sessionId,
+      locationId: scheduled.target.locationId,
+      timeLogId: scheduled.log.id,
+      expectedVersion: scheduled.log.version,
+      startsAt: "2026-09-17T23:00:00Z",
+      endsAt: "2026-09-18T00:00:00Z",
+      breaks: [],
+      notes: "temporary grant cannot expand published assignment",
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    expect(await timeLogAuthority(scheduled.target.tenantId, scheduled.log.id)).toMatchObject({
+      authorization_basis: "published_assignment",
+      schedule_authority_id: scheduled.assignmentId,
+      shift_assignment_id: scheduled.assignmentId
+    });
+
+    const temporary = await temporaryLogFixture("bm015-temp-unscheduled-path");
+    const exception = await submitUnscheduledWork(pool, {
+      sessionId: temporary.subject.sessionId,
+      employeeLocationId: temporary.employeeLocationId,
+      startsAt: "2026-09-17T19:00:00Z",
+      endsAt: "2026-09-17T20:00:00Z",
+      breaks: [],
+      reason: "Extra work outside stored temporary grant requires review",
+      idempotencyKey: randomUUID()
+    });
+    expect(exception).toMatchObject({
+      state: "pending",
+      approved_time_log_id: null,
+      grants_live_access: false
+    });
   });
 
   it("keeps rejected outside-coverage corrections side-effect free and preserves unscheduled review path", async () => {

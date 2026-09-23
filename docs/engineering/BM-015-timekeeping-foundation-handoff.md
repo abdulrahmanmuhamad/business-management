@@ -6,6 +6,8 @@ Branch: `codex/bm015-foundation`
 
 Starting SHA verified before edits: `912c2747805a1665aee35d18101e84826fcaf700`
 
+R3 remediation starting SHA verified before edits: `304e150949880ee5bfa554394f9a828f0788a68b`
+
 Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 
 ## Scope Implemented
@@ -19,8 +21,10 @@ Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 ## Closure Evidence
 
 - R2 scheduled time-log correction remediation: direct correction of published-assignment and temporary-authorized earning logs revalidates the proposed corrected interval against current canonical work coverage before idempotency reservation, revision insertion, audit, outbox, break insertion, or pay-impacting head movement.
-- Correction coverage basis: corrections use the current canonical published schedule / temporary coverage facts for the existing employee-location relationship at the proposed corrected interval. Published-assignment logs must remain fully contained in the same current published shift assignment; temporary-authorized logs must remain fully contained in one active temporary coverage grant. Live-access grace is not part of worked-time coverage.
+- R3 temporary grant identity remediation: temporary-authorized time-log correction now validates only the immutable stored `time_logs.schedule_authority_id`. A second temporary grant, including broader, overlapping, later, cross-location, cross-tenant, or other-employee coverage, cannot substitute for the grant that created the log.
+- Correction coverage basis: corrections use the current canonical published schedule / stored temporary coverage facts for the existing employee-location relationship at the proposed corrected interval. Published-assignment logs must remain fully contained in the same current published shift assignment; temporary-authorized logs must remain fully contained in the exact active stored temporary coverage grant. Live-access grace is not part of worked-time coverage.
 - Completed same-key/same-payload time-log correction replay now returns the stored result after current correction authority is rechecked, before stale-head validation; same-key changed payload remains `IDEMPOTENCY_CONFLICT`.
+- Runtime grant rebinding is denied by the executor-only capability boundary and immutable `time_logs.schedule_authority_id`; no API accepts a replacement schedule authority.
 - Stable linked unscheduled-work economic identity: correction after approval cancels the linked time-log head, preserves `approved_time_log_id`, and reapproval reactivates the same log without multiplying work.
 - Non-self unscheduled submit/correct/cancel paths enforce exact current operations authority before idempotency reservation.
 - Time-log, unscheduled-work, and employee-location list reads filter inside SQL by exact current per-row location authority when no location selector is supplied.
@@ -33,7 +37,7 @@ Approved base: `493fff8720849bf3245ca4b00bde78d89f07ff8e`
 |---|---|---|---|---|---|---|---|
 | `createOwnTimeLog`, `recordEmployeeTimeLog`; `TimeLogCreate`, `ManagerTimeLogCreate`; docs/m0 contracts, P1-15, AT-22 | `bm.create_time_log`, `createTimeLog` | `time_logs`, `time_log_revisions`, `time_log_breaks`; interval and break checks | Own path requires self employee-location and coverage; manager path requires exact-location operations create | `timekeeping.time_log.create`; current coverage checked in one transaction | `workforce.time_log.changed.v1` reference payload | Covered by migration apply and focused unscheduled approval log creation; direct scheduled route remains Foundation-ready | Partial direct route coverage |
 | `listOwnTimeLogs`, `listLocationTimeLogs`; `TimeLogPage`; AT-22/23 | `bm.list_time_logs`, `listTimeLogs` | Current-head joins and keyset `(starts_at,id)` | Self projection only own subject; manager/owner rows filtered per exact location in SQL | Bounded limit and keyset; authority rechecked each page | None for read | `filters location-scoped read lists per row...` | Pass |
-| `correctOwnTimeLog`, `correctEmployeeTimeLog`; `TimeLogCorrection`; P1-09, D-03 | `bm.correct_time_log`, `correctTimeLog` | Immutable revisions/breaks; current head/version | Own author before original 36h; delegated manager before same window; owner late path | Expected version, idempotency key, row lock | `workforce.time_log.changed.v1` | Covered structurally; direct correction scenarios need broader route-stage cases | Partial direct behavior coverage |
+| `correctOwnTimeLog`, `correctEmployeeTimeLog`; `TimeLogCorrection`; P1-09, D-03 | `bm.correct_time_log`, `correctTimeLog` | Immutable revisions/breaks; current head/version; stored schedule authority is immutable | Own author before original 36h; delegated manager before same window; owner late path; temporary logs revalidate the exact stored grant | Expected version, idempotency key, row lock; exact stored grant locked before new command reservation | `workforce.time_log.changed.v1` | `binds temporary-authorized corrections...`; `rejects replacement temporary grants...`; replay/race focused coverage | Pass |
 | Break schema; AT-22 | `bm.timekeeping_validate_breaks`, TypeScript `normalizeBreaks` | Break ordinal, containment, non-overlap checks | Same authority as parent log/exception | Validation occurs before commit and replay state | Included in parent events only | `projects own pay...` covers break deduction; invalid break unit coverage remains route-stage gap | Partial |
 | `submitOwnUnscheduledWork`, `submitEmployeeUnscheduledWork`; `UnscheduledWorkCreate`; AM-03 | `bm.submit_unscheduled_work`, `submitUnscheduledWork` | `unscheduled_work`, revisions, breaks | Own active employee-location; non-self exact operations create authority | `timekeeping.unscheduled.submit`; authority before reservation | `workforce.unscheduled_work.changed.v1` | `checks current operations authority...`; `keeps one unscheduled-work economic log...` | Pass |
 | `listOwnUnscheduledWork`, `listReviewableUnscheduledWork`, detail-equivalent Foundation read; `UnscheduledWorkPage`; AM-03 | `bm.list_unscheduled_work`, `listUnscheduledWork` | Current-head revision projection | Self sees own; review queue filters per-row exact-location authority in SQL | Bounded keyset and authority recheck | None for read | `filters location-scoped read lists per row...` | Pass |
@@ -61,9 +65,10 @@ Passed in this run:
 
 - `corepack pnpm env:check`
 - `corepack pnpm --filter @bm/contracts validate`
-- `corepack pnpm --filter @bm/database typecheck`
+- `corepack pnpm typecheck`
+- `corepack pnpm lint`
 - `corepack pnpm db:reset:test`
-- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 5 tests passed
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm015-timekeeping-foundation.test.ts --no-file-parallelism` -> 17 tests passed
 
 Earlier failures repaired:
 
@@ -71,8 +76,9 @@ Earlier failures repaired:
 - Focused suite then failed because row locks were inside a `STABLE` function and attempted to lock read-only reference rows.
 - Focused suite then failed because approved-exception time-log creation dereferenced an unassigned schedule record.
 - Own-pay SQL initially had ambiguous `id` references in the final projection.
+- R3 focused suite initially failed before the edited migration was replayed on the isolated test database; after `corepack pnpm db:reset:test`, the same focused suite passed with the stored-grant binding behavior.
 
-Final migration 038 SHA-256: `2def78df15d26dbdd481bae383efd586b3c07c323add568ccba125a3af865f61`.
+Final migration 038 SHA-256: `f5e0d76daf4de486fbfccf104d34843b896516746f3a607c1e834d411fe35ac5`.
 
 ## Configuration And Migration Needs
 
@@ -85,9 +91,9 @@ Migration 038 is forward-only and introduces new BM-015 objects. Rollback requir
 
 ## Outstanding Risks
 
-- The focused suite proves the remediated Foundation defects and core economic identity/pay path, but it is not a substitute for the full mandatory regression list before merge approval.
+- The focused suite proves the remediated Foundation defects and core economic identity/pay path, including the R3 temporary grant identity closure, but it is not a substitute for the full mandatory regression list before merge approval.
 - Advanced settlement, advances, payroll tax, exports, reports, notifications, HTTP routes, and UI remain explicitly out of BM-015 Foundation scope.
 
 ## Next Dependency-Ready Task
 
-After full Foundation R2 validation and approval, BM-015 application route layer can consume the exported database functions.
+After full Foundation R3 validation and approval, BM-015 application route layer can consume the exported database functions.

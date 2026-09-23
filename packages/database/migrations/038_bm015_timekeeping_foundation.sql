@@ -959,7 +959,9 @@ BEGIN
        AND location.id = employee_location.location_id
      WHERE coverage.tenant_id = context.tenant_id
        AND coverage.location_id = requested_location_id
+       AND coverage.id = current_row.schedule_authority_id
        AND coverage.employee_location_assignment_id = current_row.employee_location_assignment_id
+       AND employee_location.employee_membership_id = current_row.subject_membership_id
        AND coverage.status = 'active'
        AND employee_location.status = 'active'
        AND membership.status = 'active'
@@ -970,8 +972,6 @@ BEGIN
        AND requested_ends_at <= coverage.ends_at
        AND 'create' = ANY(coverage.allowed_actions)
        AND ARRAY['operations.*']::text[] <@ coverage.allowed_fields
-     ORDER BY coverage.id
-     LIMIT 1
      FOR KEY SHARE OF coverage, employee_location, membership;
     IF NOT FOUND THEN RAISE EXCEPTION 'approved work coverage required' USING ERRCODE='42501'; END IF;
   END IF;

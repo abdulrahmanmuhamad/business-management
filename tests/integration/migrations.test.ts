@@ -99,6 +99,8 @@ const bm015TimekeepingMigrations = ["038_bm015_timekeeping_foundation.sql"];
 const bm015TimekeepingChecksum = "e806fb37adbf204f821a453c7699640728080d327857fbeecd6790c9a4552865";
 const bm015BridgeMigrations = ["039_bm015_application_foundation_bridge.sql"];
 const bm015BridgeChecksum = "f15f0ac6caddb55b3d8b417c7ad2bf49e45f93e9d0c9d2a7cd51d6decaeda0d6";
+const bm015ManagerMigrations = ["040_bm015_manager_time_log_creation.sql"];
+const bm015ManagerChecksum = "cab4062e60cac3bd04d3bc0e69df10c99b3cd5e15db7c9bb419adcee29a8cd68";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -106,7 +108,7 @@ const allMigrations = [
   ...bm010LiveAccessMigrations, ...bm011SupportMigrations, ...mg04OperationsMigrations,
   ...mg04ConcurrencyMigrations, ...mg04PayoutMigrations, ...bm013FoundationMigrations,
   ...bm014FoundationMigrations, ...bm014ReasonVisibilityMigrations,
-  ...bm015TimekeepingMigrations, ...bm015BridgeMigrations
+  ...bm015TimekeepingMigrations, ...bm015BridgeMigrations, ...bm015ManagerMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -790,7 +792,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-9)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-10)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -799,7 +801,8 @@ describe("forward migration discipline", () => {
           "applied 036_bm014_payout_revisions.sql",
           "applied 037_bm014_cancellation_reason_visibility.sql",
           "applied 038_bm015_timekeeping_foundation.sql",
-          "applied 039_bm015_application_foundation_bridge.sql"
+          "applied 039_bm015_application_foundation_bridge.sql",
+          "applied 040_bm015_manager_time_log_creation.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1421,7 +1424,8 @@ describe("forward migration discipline", () => {
           "applied 036_bm014_payout_revisions.sql",
           "applied 037_bm014_cancellation_reason_visibility.sql",
           "applied 038_bm015_timekeeping_foundation.sql",
-          "applied 039_bm015_application_foundation_bridge.sql"
+          "applied 039_bm015_application_foundation_bridge.sql",
+          "applied 040_bm015_manager_time_log_creation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1673,7 +1677,8 @@ describe("forward migration discipline", () => {
           "applied 036_bm014_payout_revisions.sql",
           "applied 037_bm014_cancellation_reason_visibility.sql",
           "applied 038_bm015_timekeeping_foundation.sql",
-          "applied 039_bm015_application_foundation_bridge.sql"
+          "applied 039_bm015_application_foundation_bridge.sql",
+          "applied 040_bm015_manager_time_log_creation.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1866,7 +1871,8 @@ describe("forward migration discipline", () => {
           "applied 036_bm014_payout_revisions.sql",
           "applied 037_bm014_cancellation_reason_visibility.sql",
           "applied 038_bm015_timekeeping_foundation.sql",
-          "applied 039_bm015_application_foundation_bridge.sql"
+          "applied 039_bm015_application_foundation_bridge.sql",
+          "applied 040_bm015_manager_time_log_creation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2112,7 +2118,8 @@ describe("forward migration discipline", () => {
           "applied 036_bm014_payout_revisions.sql",
           "applied 037_bm014_cancellation_reason_visibility.sql",
           "applied 038_bm015_timekeeping_foundation.sql",
-          "applied 039_bm015_application_foundation_bridge.sql"
+          "applied 039_bm015_application_foundation_bridge.sql",
+          "applied 040_bm015_manager_time_log_creation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2806,13 +2813,23 @@ describe("R2-01 clean checkout migration integrity", () => {
     expect(migrationChecksums(source).checksum).toBe(bm015TimekeepingChecksum);
   });
   it("adds only migration 039 after the byte-identical approved 001-038 history", () => {
-    expect(allMigrations.at(-1)).toBe("039_bm015_application_foundation_bridge.sql");
+    expect(allMigrations.at(38)).toBe("039_bm015_application_foundation_bridge.sql");
     expect(readdirSync(directory).filter((name) => /^039_.*\.sql$/u.test(name)))
       .toEqual(bm015BridgeMigrations);
-    for (const name of allMigrations.slice(0,-1)) {
+    for (const name of allMigrations.slice(0,38)) {
       const blob=spawnSync("git",[
         "show",`811078e29bbb1ceb8f5a68ff270bcc7f8a1a0027:packages/database/migrations/${name}`
       ],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("adds only 040 after byte-identical approved 001-039 history and pins its checksum",()=>{
+    expect(allMigrations.at(-1)).toBe(bm015ManagerMigrations[0]);
+    expect(readdirSync(directory).filter(name=>/^040_.*\.sql$/u.test(name))).toEqual(bm015ManagerMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,bm015ManagerMigrations[0] ?? ""))).checksum).toBe(bm015ManagerChecksum);
+    for (const name of allMigrations.slice(0,39)) {
+      const blob=spawnSync("git",["show","2c3b375bf71da5fbc647f86e2ca7bd68b82b6d40:packages/database/migrations/"+name],{cwd:root});
       expect(blob.status,blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
@@ -2821,7 +2838,7 @@ describe("R2-01 clean checkout migration integrity", () => {
     const source=readFileSync(resolve(directory,bm015BridgeMigrations[0] ?? ""));
     expect(migrationChecksums(source).checksum).toBe(bm015BridgeChecksum);
   });
-  it("upgrades populated 038 history to 039 without changing responses or business effects", async () => {
+  it.each([38,39])("upgrades populated %s history without changing responses or business effects", async (priorCount) => {
     await disposable(async (url) => {
       const runtimeBase=process.env.TEST_DATABASE_URL;
       if (!runtimeBase) throw new Error("Upgrade proof requires TEST_DATABASE_URL.");
@@ -2835,7 +2852,7 @@ describe("R2-01 clean checkout migration integrity", () => {
         await migrator.query(`CREATE TABLE bm_migrations.applied
           (name text PRIMARY KEY,checksum text NOT NULL,
            applied_at timestamptz NOT NULL DEFAULT transaction_timestamp())`);
-        for (const name of allMigrations.slice(0,-1)) {
+        for (const name of allMigrations.slice(0,priorCount)) {
           const source=readFileSync(resolve(directory,name));
           await migrator.query("BEGIN");
           try {
@@ -2919,12 +2936,13 @@ describe("R2-01 clean checkout migration integrity", () => {
         });
         const shiftAssignmentId=published.assignmentIds[0];
         if (!shiftAssignmentId) throw new Error("Upgrade assignment unavailable.");
-        const log=await createTimeLog(runtime,{
+        const creation={
           sessionId:employeeSession,locationId,employeeLocationId,shiftAssignmentId,
           startsAt:week.log_start,endsAt:week.log_end,
           breaks:[{startsAt:week.break_start,endsAt:week.break_end}],
           notes:"Original logged work",idempotencyKey:randomUUID()
-        });
+        };
+        const log=await createTimeLog(runtime,creation);
         const correction={sessionId:employeeSession,locationId,timeLogId:log.id,
           expectedVersion:1,startsAt:week.log_start,endsAt:week.log_end,
           breaks:[{startsAt:week.break_start,endsAt:week.break_end}],
@@ -2949,6 +2967,7 @@ describe("R2-01 clean checkout migration integrity", () => {
           `SELECT jsonb_build_object(
             'log',(SELECT to_jsonb(item) FROM bm.time_logs AS item WHERE item.tenant_id=$1 AND item.id=$2),
             'log_revisions',(SELECT jsonb_agg(to_jsonb(item) ORDER BY item.version) FROM bm.time_log_revisions AS item WHERE item.tenant_id=$1 AND item.time_log_id=$2),
+            'breaks',(SELECT jsonb_agg(to_jsonb(item) ORDER BY item.time_log_revision_id,item.ordinal) FROM bm.time_log_breaks AS item WHERE item.tenant_id=$1),
             'exception',(SELECT to_jsonb(item) FROM bm.unscheduled_work AS item WHERE item.tenant_id=$1 AND item.id=$3),
             'rates',(SELECT jsonb_agg(to_jsonb(item)) FROM bm.employee_location_rates AS item WHERE item.tenant_id=$1),
             'paydays',(SELECT jsonb_agg(to_jsonb(item)) FROM bm.employee_location_paydays AS item WHERE item.tenant_id=$1),
@@ -2957,30 +2976,46 @@ describe("R2-01 clean checkout migration integrity", () => {
             'outbox',(SELECT count(*) FROM bm.outbox_events WHERE tenant_id=$1)) AS snapshot`,
           [tenantId,log.id,exception.id]
         );
+        const bridgeSnapshot=async()=> priorCount===39 ? (await migrator.query(`SELECT
+          (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) FROM bm.timekeeping_list_fences t) AS fences,
+          (SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) FROM bm.timekeeping_cursor_secret t) AS secret`)).rows : null;
+        const beforeBridge=await bridgeSnapshot();
         const before=await snapshot();
         const beforePay=await getOwnPay(runtime,{sessionId:employeeSession,limit:10});
         await migrator.query("BEGIN");
         try {
           await expect(migrator.query(
-            `${readFileSync(resolve(directory,bm015BridgeMigrations[0] ?? ""),"utf8")}\nSELECT 1/0;`
+            `${readFileSync(resolve(directory,allMigrations[priorCount] ?? ""),"utf8")}\nSELECT 1/0;`
           )).rejects.toMatchObject({code:"22012"});
         } finally { await migrator.query("ROLLBACK"); }
         const failedApply=await migrator.query<{
           fence_table: string | null; applied_count: string;
         }>(`SELECT to_regclass('bm.timekeeping_list_fences')::text AS fence_table,
                   (SELECT count(*)::text FROM bm_migrations.applied) AS applied_count`);
-        expect(failedApply.rows[0]).toEqual({fence_table:null,applied_count:"38"});
+        expect(failedApply.rows[0]).toEqual({fence_table:priorCount===38 ? null : "bm.timekeeping_list_fences",applied_count:String(priorCount)});
+        expect((await migrator.query("SELECT to_regprocedure('bm.lock_time_log_subject_coverage(uuid,uuid,uuid,timestamptz,timestamptz,text,uuid)')::text AS helper")).rows[0]?.helper).toBeNull();
+        expect(await bridgeSnapshot()).toEqual(beforeBridge);
         expect((await snapshot()).rows).toEqual(before.rows);
         const upgrade=run("migrate.mjs",url);
         expect(upgrade.status,upgrade.stderr).toBe(0);
-        expect(upgrade.stdout).toContain("applied 039_bm015_application_foundation_bridge.sql");
+        expect(upgrade.stdout).toContain("applied "+allMigrations[priorCount]);
         const after=await snapshot();
         expect(after.rows).toEqual(before.rows);
+        expect(await bridgeSnapshot()).toEqual(beforeBridge);
         expect(await getOwnPay(runtime,{sessionId:employeeSession,limit:10})).toEqual(beforePay);
+        expect(await createTimeLog(runtime,creation)).toEqual(log);
         expect(await correctTimeLog(runtime,correction)).toEqual(stored);
+        const security=await migrator.query(`SELECT pg_get_userbyid(p.proowner) AS owner,
+          p.prosecdef,p.proconfig,has_function_privilege('bm_app',p.oid,'EXECUTE') AS app,
+          has_function_privilege('bm_worker',p.oid,'EXECUTE') AS worker,
+          EXISTS(SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public
+          FROM pg_proc p WHERE p.oid='bm.lock_time_log_subject_coverage(uuid,uuid,uuid,timestamptz,timestamptz,text,uuid)'::regprocedure`);
+        expect(security.rows).toEqual([{owner:"bm_queue_executor",prosecdef:true,
+          proconfig:["search_path=pg_catalog"],app:false,worker:false,public:false}]);
         const replay=run("migrate.mjs",url);
         expect(replay.status,replay.stderr).toBe(0);
         expect(replay.stdout).toContain("unchanged 039_bm015_application_foundation_bridge.sql");
+        expect(replay.stdout).toContain("unchanged 040_bm015_manager_time_log_creation.sql");
         const initialized=await migrator.query<{count:string}>(
           "SELECT count(*)::text AS count FROM bm.timekeeping_list_fences WHERE tenant_id=$1",
           [tenantId]

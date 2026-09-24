@@ -1527,7 +1527,7 @@
             ],
             "pending_exception_ids": [],
             "monetary_precision": 2,
-            "monetary_rounding_policy_id": null
+            "monetary_rounding_policy_id": "half_away_from_zero_v1"
           },
           {
             "subject_membership_id": "00000000-0000-4000-8000-000000000001",
@@ -1574,7 +1574,7 @@
             ],
             "pending_exception_ids": [],
             "monetary_precision": 2,
-            "monetary_rounding_policy_id": null
+            "monetary_rounding_policy_id": "half_away_from_zero_v1"
           }
         ]
       }
@@ -1630,7 +1630,7 @@
             ],
             "pending_exception_ids": [],
             "monetary_precision": 2,
-            "monetary_rounding_policy_id": null
+            "monetary_rounding_policy_id": "half_away_from_zero_v1"
           },
           {
             "subject_membership_id": "00000000-0000-4000-8000-000000000001",
@@ -1677,7 +1677,7 @@
             ],
             "pending_exception_ids": [],
             "monetary_precision": 2,
-            "monetary_rounding_policy_id": null
+            "monetary_rounding_policy_id": "half_away_from_zero_v1"
           }
         ],
         "combined_total": {

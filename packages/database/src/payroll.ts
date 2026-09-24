@@ -99,8 +99,19 @@ export interface ReverseAdvanceRepaymentInput extends PayrollSessionContext {
   readonly idempotencyKey: string;
 }
 
+export interface AdvanceRepaymentProjection {
+  readonly id: string;
+  readonly advance_id: string;
+  readonly amount: { readonly currency: string; readonly minor_units: string };
+  readonly actual_repayment_at: string;
+  readonly recorded_at: string;
+  readonly recorded_by: string;
+  readonly reversed_at: string | null;
+  readonly reversed_by: string | null;
+}
+
 export interface RepaymentHistoryPage {
-  readonly items: readonly unknown[];
+  readonly items: readonly AdvanceRepaymentProjection[];
   readonly next_cursor: string | null;
 }
 

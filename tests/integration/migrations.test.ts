@@ -104,7 +104,7 @@ const bm015ManagerChecksum = "cab4062e60cac3bd04d3bc0e69df10c99b3cd5e15db7c9bb41
 const bm015EmployeeLocationMigrations = ["041_bm015_employee_location_creation.sql"];
 const bm015EmployeeLocationChecksum = "00b1dae4b25b4ac23d45665c6dfed81736daee6d9b1e396b610a77b460385f45";
 const bm016PayrollMigrations = ["042_bm016_payroll_advances_allocations.sql"];
-const bm016PayrollChecksum = "1ef3d95d69400130f1449f8b592e99966d438cfad818fa7d09076a314157d343";
+const bm016PayrollChecksum = "d133cd89a7995e440eb171501ce12d16637f241b00fb56e74dddde9ab9ad5dde";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

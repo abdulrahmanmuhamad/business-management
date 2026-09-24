@@ -21,7 +21,21 @@ for (const file of files) {
   }
 }
 
-await SwaggerParser.validate(resolve(generated, "openapi.json"));
+const openapiPath = resolve(generated, "openapi.json");
+const openapiDocument = JSON.parse(await readFile(openapiPath, "utf8"));
+await SwaggerParser.validate(openapiPath);
+
+const requiredRepaymentOperations = [
+  ["/advances/{advanceId}/repayments", "post", "recordAdvanceRepayment"],
+  ["/repayments/{repaymentId}/reversal", "post", "reverseAdvanceRepayment"],
+  ["/advances/{advanceId}/repayments", "get", "listAdvanceRepaymentHistory"]
+];
+for (const [path, method, operationId] of requiredRepaymentOperations) {
+  const operation = openapiDocument.paths?.[path]?.[method];
+  if (operation?.operationId !== operationId) {
+    throw new Error(`Missing BM-016 repayment contract operation ${method.toUpperCase()} ${path}`);
+  }
+}
 
 const schemasPath = resolve(generated, "schemas.json");
 const schemaDocument = JSON.parse(await readFile(schemasPath, "utf8"));

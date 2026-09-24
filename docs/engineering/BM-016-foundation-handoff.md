@@ -2,7 +2,7 @@
 
 Prepared: 2026-09-24
 
-Status: rounding decision integrated; D-40 settlement boundary added; first transactional advance/allocation/repayment Foundation slice implemented in migration 042 and `packages/database/src/payroll.ts`. Real PostgreSQL migration/integration validation is still blocked by local test environment configuration before database connection.
+Status: BM-016 Foundation R1 remediation in progress. Migration 042, database wrappers, frozen contracts and focused tests now address the two substantiated QA findings: OwnPay final monetary rounding and missing repayment record/reversal/history contracts. The work remains scoped to Foundation contracts/database/tests; no HTTP handlers, UI, automatic wage deductions, allocation reversal, BM-017 behavior, deployment or production access was introduced.
 
 ## Base
 
@@ -28,6 +28,14 @@ Implementation keeps exact intermediate operands. It does not round worked time 
 - `tests/unit/money.test.ts`: added exact-arithmetic regressions for positive/negative ties, below/above tie values, carry, zero normalization, large values, and aggregation before final rounding.
 - `docs/engineering/BM-016-readiness-and-implementation-plan.md`: updated to remove the rounding-policy blocker while retaining the Foundation prerequisite.
 
+R1 remediation changes:
+
+- `packages/database/migrations/042_bm016_payroll_advances_allocations.sql`: added `bm.payroll_round_fractional_minor_units(numeric)` and routed OwnPay earned/due through final-boundary half-away-from-zero rounding instead of truncation.
+- `tests/integration/bm016-payroll-foundation.test.ts`: added live PostgreSQL OwnPay coverage for below-half, exact-half, above-half, aggregate-before-final-rounding, large exact amounts, 0-decimal currency precision and allocation-backed paid/due; validates live OwnPay and repayment responses against contract schemas.
+- `docs/m0/contracts/openapi.json`, `docs/m0/contracts/schemas.json`, `docs/m0/contracts/examples.json` and generated copies: added repayment record, once-only reversal and repayment history contracts.
+- `packages/contracts/scripts/validate-contracts.mjs`: added semantic guard that fails if the three BM-016 repayment operations are removed or renamed.
+- `packages/database/src/payroll.ts`: typed the repayment history projection returned by the existing wrapper.
+
 ## Foundation Slice Added
 
 Migration 042 adds:
@@ -40,11 +48,11 @@ Migration 042 adds:
 - Trigger guards that keep allocated payout corrections on the same Payroll employee-location/currency with amount at least allocated, and block allocated payout cancellation.
 - Runtime wrappers exported from `packages/database/src/payroll.ts`.
 
-The consumer operations now have callable Foundation exports, but they are not independently QA-ready until migration 042 applies cleanly in PostgreSQL and focused restricted-role integration/concurrency tests pass.
+The consumer operations now have callable Foundation exports. R1 specifically proves the rounded OwnPay monetary boundary and the repayment contract surface; broader Application route work remains a later task.
 
 ## Remaining Foundation Scope
 
-The nine BM-016 consumer operations still require real database proof before Application work is dependency-ready:
+The nine original BM-016 consumer operations remain the Application dependency surface:
 
 1. `GET /me/pay`
 2. `POST /me/advances`
@@ -56,7 +64,13 @@ The nine BM-016 consumer operations still require real database proof before App
 8. `GET /advances/{advanceId}`
 9. `POST /me/advances/{advanceId}/cancellation`
 
-`GET /me/pay` still has partial BM-015 support through `bm.get_own_pay`; migration 042 does not yet replace that projection with allocation-based paid/due values. The next Foundation step must validate and complete that projection plus restricted-role tests, catalog proofs, and BM-013/BM-014/BM-015 compatibility tests described in the readiness document.
+R1 also documents these repayment operations for the existing database wrappers:
+
+10. `POST /advances/{advanceId}/repayments`
+11. `POST /repayments/{repaymentId}/reversal`
+12. `GET /advances/{advanceId}/repayments`
+
+`GET /me/pay` now uses allocation-backed paid/due in migration 042 and rounds earned/due only at the final configured currency precision boundary with `half_away_from_zero_v1`.
 
 ## Contract Resolution
 
@@ -77,22 +91,18 @@ Sources checked:
 - `docs/01_SCOPE_AND_RULES.md` keeps the basic earned/paid/due and private advance request/decision flow in P1, while full installment/loan/payroll engine, advanced advance repayment arrangements and separately settled pay corrections remain later scope.
 - `docs/m0/06_TICKETS.md` scopes BM-016 to payroll, advances and payment allocations with one economic payment reference.
 - Existing BM-013/BM-014 SQL stores payroll payouts as `operation_records` with an `economic_event_id` and current revision version, while `economic_events` itself has no payment version. BM-014 payout correction/cancellation changes operation current state/version and excludes cancelled payouts from active operational totals.
-- Existing BM-015 SQL has employee-location rates, paydays and `bm.get_own_pay`, but it returns paid `0`, empty `payment_event_ids`, and no advance/allocation storage.
+- BM-015 introduced employee-location rates, paydays and `bm.get_own_pay`; migration 042 extends that projection with allocation-backed paid/due and payment event IDs.
 
-The unresolved contract questions that block safe SQL are:
-
-1. Payment identity and version: whether `PayAllocationCreate.payment_event_id` is exactly `operation_records.economic_event_id` for an active payroll payout is strongly implied, but not explicitly stated. `expected_payment_version` cannot apply to `bm.economic_events` because that table has no version; applying it to the payout operation record version would be an implementation inference.
-2. Pay-period identity: `pay_period_id` is required for pay-period allocations, but no first-class pay-period entity exists. BM-015 has payday/pay-schedule rows and OwnPay `pay_schedule_id`; using that id as `pay_period_id` would define a contract behavior not currently stated.
-3. Source payout correction/cancellation behavior: BM-016 requires paid/due to respect allocations, and BM-014 allows payout correction/cancellation. The contract does not define whether allocated payout correction should block, void allocations, require manual reallocation, or emit a new active state. The user explicitly did not authorize inventing reversal, repayment, overpayment or deduction rules.
-4. Advance payment projection: `Advance.payment_status` allows unpaid, partly recorded and recorded, while `Advance.payment_event_id` is singular. The contract does not define how multiple partial payment allocations, cancelled source payments or corrected source payments should project into that singular field.
-5. Manager-created advance initial semantics: the contract separates approval from payment and says manager-created advances are distinct from private employee requests, but does not define the initial state/payment status/version rules tightly enough to implement the lifecycle without choosing a financial policy.
-6. Allocation target eligibility and authority: owner/manager visibility rules are defined at a high level, but the precise SQL authority check for creating allocations and manager-created advances is not specified beyond existing support feature labels.
-
-The old blocker list below is retained as historical context for QA traceability; it should now be read against D-40 rather than treated as open decision work.
+The prior blocker list is closed by D-40 for this Foundation slice. Remaining work is normal downstream Application/API integration and broader QA, not new settlement policy invention.
 
 ## Validation To Run
 
 - `corepack pnpm --filter @bm/contracts validate`
 - `corepack pnpm test:unit -- tests/unit/money.test.ts`
 - `corepack pnpm --filter @bm/database typecheck`
-- After the local test environment has valid `BM_ENV=test` and disposable PostgreSQL URLs: `corepack pnpm db:migrate:test`, focused BM-016 integration/concurrency tests, and then `corepack pnpm check`.
+- `corepack pnpm db:reset:test`
+- `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/bm016-payroll-foundation.test.ts --no-file-parallelism`
+- `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts --no-file-parallelism`
+- `corepack pnpm check`
+
+Record pass/fail evidence in the final task response. Migration 042 checksum must be updated only after final SQL changes settle.

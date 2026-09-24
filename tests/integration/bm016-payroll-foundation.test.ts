@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import Ajv2020 from "../../packages/contracts/node_modules/ajv/dist/2020.js";
+import addFormats from "../../packages/contracts/node_modules/ajv-formats/dist/index.js";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
@@ -37,6 +40,19 @@ if (runtimeUrl === undefined || migrationUrl === undefined) {
 
 const pool = createDatabasePool(runtimeUrl);
 const inspector = createDatabasePool(migrationUrl);
+const schemaPath = resolve(process.cwd(), "docs/m0/contracts/schemas.json");
+const schemaDocument = JSON.parse(readFileSync(schemaPath, "utf8")) as unknown;
+const schemaUri = pathToFileURL(schemaPath).href;
+const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false, strictTypes: false });
+addFormats(ajv);
+ajv.addSchema(schemaDocument, schemaUri);
+const validateOwnPayPage = ajv.compile({ $ref: `${schemaUri}#/$defs/OwnPayPage` });
+const validateRepaymentHistoryPage = ajv.compile({ $ref: `${schemaUri}#/$defs/AdvanceRepaymentPage` });
+const validateMutationReceipt = ajv.compile({ $ref: `${schemaUri}#/$defs/MutationReceipt` });
+
+function expectSchema(value: unknown, validate: ReturnType<typeof ajv.compile>, label: string): void {
+  expect(validate(value), `${label}: ${ajv.errorsText(validate.errors)}`).toBe(true);
+}
 
 interface Actor {
   readonly userId: string;
@@ -50,6 +66,8 @@ interface Fixture {
   readonly legalEntityId: string;
   readonly locationId: string;
   readonly owner: Actor;
+  readonly currency: string;
+  readonly currencyPrecision: number;
 }
 
 async function identity(label: string): Promise<string> {
@@ -72,10 +90,15 @@ async function session(userId: string, tenantId: string | null): Promise<string>
   return id;
 }
 
-async function fixture(label: string): Promise<Fixture> {
+async function fixture(
+  label: string,
+  options: { readonly currency?: string; readonly currencyPrecision?: number } = {}
+): Promise<Fixture> {
   const tenantId = randomUUID();
   const legalEntityId = randomUUID();
   const locationId = randomUUID();
+  const currency = options.currency ?? "USD";
+  const currencyPrecision = options.currencyPrecision ?? 2;
   await createTenantFoundation(pool, {
     tenantId,
     legalEntityId,
@@ -85,8 +108,8 @@ async function fixture(label: string): Promise<Fixture> {
     locationName: `Synthetic ${label} location`,
     locationType: "gas_station",
     timezone: "America/New_York",
-    currency: "USD",
-    currencyPrecision: 2,
+    currency,
+    currencyPrecision,
     pncWindowCutoff: "22:00:00",
     businessDayCutoff: "04:00:00"
   });
@@ -100,7 +123,9 @@ async function fixture(label: string): Promise<Fixture> {
       userId: ownerUserId,
       membershipId: ownerMembershipId,
       sessionId: await session(ownerUserId, tenantId)
-    }
+    },
+    currency,
+    currencyPrecision
   };
 }
 
@@ -142,6 +167,9 @@ async function currentWeekTimes(database: DatabasePool) {
     rateStart: string;
     logStart: string;
     logEnd: string;
+    oneSecondStart: string;
+    oneSecondEnd: string;
+    twoSecondEnd: string;
     payDate: string;
   }>(
     `WITH basis AS (
@@ -153,6 +181,9 @@ async function currentWeekTimes(database: DatabasePool) {
             bm.operations_utc_text((period_start::timestamp + time '00:00') AT TIME ZONE 'America/New_York') AS "rateStart",
             bm.operations_utc_text((period_start::timestamp + time '09:00') AT TIME ZONE 'America/New_York') AS "logStart",
             bm.operations_utc_text((period_start::timestamp + time '13:00') AT TIME ZONE 'America/New_York') AS "logEnd",
+            bm.operations_utc_text((period_start::timestamp + time '10:00') AT TIME ZONE 'America/New_York') AS "oneSecondStart",
+            bm.operations_utc_text((period_start::timestamp + time '10:00:01') AT TIME ZONE 'America/New_York') AS "oneSecondEnd",
+            bm.operations_utc_text((period_start::timestamp + time '10:00:02') AT TIME ZONE 'America/New_York') AS "twoSecondEnd",
             to_char(period_start + 10, 'YYYY-MM-DD') AS "payDate"
        FROM basis`
   );
@@ -161,11 +192,163 @@ async function currentWeekTimes(database: DatabasePool) {
   return row;
 }
 
+async function configuredEmployeePay(
+  label: string,
+  options: { readonly currency?: string; readonly currencyPrecision?: number } = {}
+) {
+  const target = await fixture(label, options);
+  const subject = await employee(target, `${label}-employee`);
+  const employeeLocationId = requireEmployeeLocationId(subject);
+  const week = await currentWeekTimes(inspector);
+  await setPayday(pool, {
+    sessionId: target.owner.sessionId,
+    locationId: target.locationId,
+    employeeLocationId,
+    periodStart: week.periodStart,
+    periodEnd: week.periodEnd,
+    payDate: week.payDate,
+    workweekPolicyId: null,
+    scheduleLabel: "Weekly",
+    idempotencyKey: randomUUID()
+  });
+  return { target, subject, employeeLocationId, week };
+}
+
+async function approveWork(
+  target: Fixture,
+  subject: Actor,
+  employeeLocationId: string,
+  startsAt: string,
+  endsAt: string,
+  reason = "Forgot to record payroll shift"
+) {
+  const exception = await submitUnscheduledWork(pool, {
+    sessionId: subject.sessionId,
+    employeeLocationId,
+    startsAt,
+    endsAt,
+    breaks: [],
+    reason,
+    idempotencyKey: randomUUID()
+  });
+  await reviewUnscheduledWork(pool, {
+    sessionId: target.owner.sessionId,
+    exceptionId: exception.id,
+    expectedVersion: exception.version,
+    decision: "approve",
+    idempotencyKey: randomUUID()
+  });
+}
+
+async function ownPayItem(sessionId: string, employeeLocationId: string): Promise<Record<string, unknown>> {
+  const page = await getOwnPay(pool, { sessionId, limit: 10 });
+  expectSchema(page, validateOwnPayPage, "OwnPayPage response");
+  const item = page.items.find((entry) =>
+    typeof entry === "object" && entry !== null && "employee_location_id" in entry &&
+    entry.employee_location_id === employeeLocationId
+  ) as Record<string, unknown> | undefined;
+  if (item === undefined) throw new Error("OwnPay item was not returned for the employee-location fixture.");
+  return item;
+}
+
 afterAll(async () => {
   await Promise.all([pool.end(), inspector.end()]);
 });
 
 describe("BM-016 payroll Foundation", () => {
+  it("rounds final OwnPay monetary amounts half-away-from-zero without per-segment truncation", async () => {
+    const helper = await inspector.query<{
+      belowHalf: string;
+      positiveHalf: string;
+      aboveHalf: string;
+      negativeHalf: string;
+      previousTruncation: string;
+    }>(
+      `SELECT bm.payroll_round_fractional_minor_units(100.005::numeric)::text AS "belowHalf",
+              bm.payroll_round_fractional_minor_units(100.5::numeric)::text AS "positiveHalf",
+              bm.payroll_round_fractional_minor_units(100.995::numeric)::text AS "aboveHalf",
+              bm.payroll_round_fractional_minor_units((-100.5)::numeric)::text AS "negativeHalf",
+              trunc(100.5::numeric)::text AS "previousTruncation"`
+    );
+    expect(helper.rows[0]).toMatchObject({
+      belowHalf: "100",
+      positiveHalf: "101",
+      aboveHalf: "101",
+      negativeHalf: "-101",
+      previousTruncation: "100"
+    });
+
+    for (const [label, hourlyRate, expectedMinorUnits] of [
+      ["below-half-100.005-minor-units", "3600.18", "100"],
+      ["exact-half-100.5-minor-units", "3618.00", "101"],
+      ["above-half-100.995-minor-units", "3635.82", "101"],
+      ["large-exact-major-units", "4444444404.00", "123456789"]
+    ] as const) {
+      const { target, subject, employeeLocationId, week } = await configuredEmployeePay(`bm016-round-${label}`);
+      await setEffectiveRate(pool, {
+        sessionId: target.owner.sessionId,
+        locationId: target.locationId,
+        employeeLocationId,
+        hourlyRate,
+        currency: "USD",
+        effectiveFrom: week.rateStart,
+        effectiveUntil: null,
+        calculationPolicyId: randomUUID(),
+        idempotencyKey: randomUUID()
+      });
+      await approveWork(target, subject, employeeLocationId, week.oneSecondStart, week.oneSecondEnd);
+      expect(await ownPayItem(subject.sessionId, employeeLocationId)).toMatchObject({
+        earned: { currency: "USD", minor_units: expectedMinorUnits },
+        paid: { currency: "USD", minor_units: "0" },
+        due: { currency: "USD", minor_units: expectedMinorUnits },
+        monetary_precision: 2,
+        monetary_rounding_policy_id: "half_away_from_zero_v1"
+      });
+    }
+
+    const aggregate = await configuredEmployeePay("bm016-round-aggregate");
+    await setEffectiveRate(pool, {
+      sessionId: aggregate.target.owner.sessionId,
+      locationId: aggregate.target.locationId,
+      employeeLocationId: aggregate.employeeLocationId,
+      hourlyRate: "14.40",
+      currency: "USD",
+      effectiveFrom: aggregate.week.rateStart,
+      effectiveUntil: null,
+      calculationPolicyId: randomUUID(),
+      idempotencyKey: randomUUID()
+    });
+    await approveWork(aggregate.target, aggregate.subject, aggregate.employeeLocationId,
+      aggregate.week.oneSecondStart, aggregate.week.oneSecondEnd, "First fractional payroll second");
+    await approveWork(aggregate.target, aggregate.subject, aggregate.employeeLocationId,
+      aggregate.week.oneSecondEnd, aggregate.week.twoSecondEnd, "Second fractional payroll second");
+    expect(await ownPayItem(aggregate.subject.sessionId, aggregate.employeeLocationId)).toMatchObject({
+      earned: { currency: "USD", minor_units: "1" },
+      due: { currency: "USD", minor_units: "1" },
+      worked_seconds: "2.000000"
+    });
+
+    const zeroPrecision = await configuredEmployeePay("bm016-round-jpy", { currency: "JPY", currencyPrecision: 0 });
+    await setEffectiveRate(pool, {
+      sessionId: zeroPrecision.target.owner.sessionId,
+      locationId: zeroPrecision.target.locationId,
+      employeeLocationId: zeroPrecision.employeeLocationId,
+      hourlyRate: "5400.00",
+      currency: "JPY",
+      effectiveFrom: zeroPrecision.week.rateStart,
+      effectiveUntil: null,
+      calculationPolicyId: randomUUID(),
+      idempotencyKey: randomUUID()
+    });
+    await approveWork(zeroPrecision.target, zeroPrecision.subject, zeroPrecision.employeeLocationId,
+      zeroPrecision.week.oneSecondStart, zeroPrecision.week.oneSecondEnd);
+    expect(await ownPayItem(zeroPrecision.subject.sessionId, zeroPrecision.employeeLocationId)).toMatchObject({
+      earned: { currency: "JPY", minor_units: "2" },
+      due: { currency: "JPY", minor_units: "2" },
+      monetary_precision: 0
+    });
+  });
+
   it("projects own pay with allocation-backed paid and due values", async () => {
     const target = await fixture("bm016-own-pay");
     const subject = await employee(target, "bm016-own-pay-employee");
@@ -210,6 +393,7 @@ describe("BM-016 payroll Foundation", () => {
       idempotencyKey: randomUUID()
     });
     const before = await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 });
+    expectSchema(before, validateOwnPayPage, "OwnPayPage before allocation");
     const beforeItem = before.items.find((item) =>
       typeof item === "object" && item !== null && "employee_location_id" in item &&
       item.employee_location_id === employeeLocationId
@@ -246,6 +430,7 @@ describe("BM-016 payroll Foundation", () => {
       idempotencyKey: randomUUID()
     });
     const after = await getOwnPay(pool, { sessionId: subject.sessionId, limit: 10 });
+    expectSchema(after, validateOwnPayPage, "OwnPayPage after allocation");
     const afterItem = after.items.find((item) =>
       typeof item === "object" && item !== null && "employee_location_id" in item &&
       item.employee_location_id === employeeLocationId
@@ -323,6 +508,7 @@ describe("BM-016 payroll Foundation", () => {
       actualRepaymentAt: "2026-09-23T17:00:00Z",
       idempotencyKey: repayKey
     });
+    expectSchema(repayment, validateMutationReceipt, "recordAdvanceRepayment response");
     expect(await recordAdvanceRepayment(pool, {
       sessionId: target.owner.sessionId,
       advanceId: approved.id,
@@ -349,7 +535,7 @@ describe("BM-016 payroll Foundation", () => {
       repaymentId: repayment.id,
       reason: "Recorded against the wrong cash envelope",
       idempotencyKey: randomUUID()
-    });
+    }).then((receipt) => expectSchema(receipt, validateMutationReceipt, "reverseAdvanceRepayment response"));
     await expect(reverseAdvanceRepayment(pool, {
       sessionId: target.owner.sessionId,
       repaymentId: repayment.id,
@@ -363,10 +549,13 @@ describe("BM-016 payroll Foundation", () => {
       net_repaid_amount: { currency: "USD", minor_units: "0" },
       outstanding_amount: { currency: "USD", minor_units: "10000" }
     });
-    expect((await listAdvanceRepaymentHistory(pool, {
+    const repaymentHistory = await listAdvanceRepaymentHistory(pool, {
       sessionId: target.owner.sessionId,
       advanceId: approved.id
-    }))?.items).toHaveLength(1);
+    });
+    expect(repaymentHistory).not.toBeNull();
+    expectSchema(repaymentHistory, validateRepaymentHistoryPage, "listAdvanceRepaymentHistory response");
+    expect(repaymentHistory?.items).toHaveLength(1);
   });
 
   it("does not reveal private pending requests to unrelated employees or unpermitted managers", async () => {

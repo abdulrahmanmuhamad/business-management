@@ -65,6 +65,8 @@ Proposed D-15 adds a versioned fuel delivery-coverage confirmation: explicitly n
 
 Manager/owner time-log writes identify the employee-location relationship under authorized location scope and obey the same assignment/exception requirement. Rates, pay schedules, payroll state, logs, advances and payment allocations all bind to that relationship; optional employer/workweek grouping is a preserved future configuration, not a required P1 aggregation. Ordinary pay estimates need location rate/pay schedule, not future group policy. Owner-authority advance list/detail reads return private pending requests; manager reads filter to owner-approved requests plus explicit grant. Advance decision state and payment status are separate; approval never records money. Rates/paydays/ordinary pay allocations emit `workforce.pay.changed.v1`, which references affected periods/payment/rate revisions for private pay/report invalidation.
 
+Advance repayments are actual returned money recorded against already-disbursed principal. `POST /advances/{advanceId}/repayments` records a positive repayment under the current outstanding-principal cap, `POST /repayments/{repaymentId}/reversal` reverses one unreversed repayment once, and `GET /advances/{advanceId}/repayments` returns authorized repayment history with reversal markers but not private reversal reason text. These contracts do not introduce automatic wage deductions, repayment schedules, allocation reversal or new money movement.
+
 ## Independent status dimensions
 
 | Dimension | Proposed values | Transition authority |

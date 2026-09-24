@@ -3154,6 +3154,117 @@
         }
       ]
     },
+    "AdvanceRepaymentCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/PositiveMoney"
+        },
+        "actual_repayment_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "amount",
+        "actual_repayment_at"
+      ],
+      "description": "Records actual returned money against already-disbursed advance principal only. Idempotency is scoped by tenant, actor and command key; current outstanding disbursed principal is checked atomically and over-repayment is rejected."
+    },
+    "AdvanceRepayment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "advance_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "amount": {
+          "$ref": "#/$defs/PositiveMoney"
+        },
+        "actual_repayment_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "recorded_by": {
+          "$ref": "#/$defs/Id"
+        },
+        "reversed_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Instant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reversed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "advance_id",
+        "amount",
+        "actual_repayment_at",
+        "recorded_at",
+        "recorded_by",
+        "reversed_at",
+        "reversed_by"
+      ],
+      "description": "Authorized repayment history row. Reversal reason is intentionally not exposed in the list contract."
+    },
+    "AdvanceRepaymentReversal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/Note"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "description": "Reverses one unreversed repayment once. The current repayment state is the concurrency precondition; idempotent replay of an identical accepted reversal returns the original receipt."
+    },
+    "AdvanceRepaymentPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdvanceRepayment"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
     "FuelContributionCreate": {
       "type": "object",
       "additionalProperties": false,

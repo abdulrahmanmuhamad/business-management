@@ -820,6 +820,20 @@ FOR EACH ROW
 WHEN (OLD.kind = 'payout')
 EXECUTE FUNCTION bm.payroll_prevent_allocated_payout_cancel();
 
+CREATE FUNCTION bm.payroll_round_fractional_minor_units(fractional_minor_units numeric)
+RETURNS bigint
+LANGUAGE sql
+IMMUTABLE
+STRICT
+PARALLEL SAFE
+SET search_path = pg_catalog
+AS $$
+  SELECT CASE
+    WHEN fractional_minor_units >= 0 THEN floor(fractional_minor_units + 0.5)
+    ELSE ceil(fractional_minor_units - 0.5)
+  END::bigint
+$$;
+
 CREATE OR REPLACE FUNCTION bm.get_own_pay(
   requested_session_id uuid,
   after_employee_location_id uuid,
@@ -961,47 +975,52 @@ BEGIN
          ORDER BY p.pay_date, p.id
          LIMIT 1
       ) AS payday ON true
+  ), pay_amounts AS (
+    SELECT pay_projection.*,
+           bm.payroll_round_fractional_minor_units(
+             pay_projection.hour_second_amount * power(10::numeric, LEAST(pay_projection.currency_precision,6)) / 3600
+           ) AS earned_minor_units
+      FROM pay_projection
   )
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-      'subject_membership_id', pay_projection.employee_membership_id,
-      'period_start', to_char(pay_projection.period_start, 'YYYY-MM-DD'),
-      'period_end', to_char(pay_projection.period_end, 'YYYY-MM-DD'),
+      'subject_membership_id', pay_amounts.employee_membership_id,
+      'period_start', to_char(pay_amounts.period_start, 'YYYY-MM-DD'),
+      'period_end', to_char(pay_amounts.period_end, 'YYYY-MM-DD'),
       'status', CASE
-        WHEN COALESCE(pay_projection.payroll_state,'configuration_required') <> 'configured' OR pay_projection.payday_id IS NULL OR
-             pay_projection.worked_seconds <> pay_projection.segmented_seconds
+        WHEN COALESCE(pay_amounts.payroll_state,'configuration_required') <> 'configured' OR pay_amounts.payday_id IS NULL OR
+             pay_amounts.worked_seconds <> pay_amounts.segmented_seconds
           THEN 'configuration_required'
         ELSE 'estimated' END,
       'earned', CASE
-        WHEN COALESCE(pay_projection.payroll_state,'configuration_required') <> 'configured' OR pay_projection.payday_id IS NULL OR
-             pay_projection.worked_seconds <> pay_projection.segmented_seconds
+        WHEN COALESCE(pay_amounts.payroll_state,'configuration_required') <> 'configured' OR pay_amounts.payday_id IS NULL OR
+             pay_amounts.worked_seconds <> pay_amounts.segmented_seconds
           THEN NULL
-        ELSE jsonb_build_object('currency',pay_projection.currency,'minor_units',
-          trunc(pay_projection.hour_second_amount * power(10::numeric, LEAST(pay_projection.currency_precision,6)) / 3600)::text)
+        ELSE jsonb_build_object('currency',pay_amounts.currency,'minor_units',pay_amounts.earned_minor_units::text)
         END,
-      'paid', jsonb_build_object('currency',pay_projection.currency,'minor_units',pay_projection.paid_minor_units::text),
+      'paid', jsonb_build_object('currency',pay_amounts.currency,'minor_units',pay_amounts.paid_minor_units::text),
       'due', CASE
-        WHEN COALESCE(pay_projection.payroll_state,'configuration_required') <> 'configured' OR pay_projection.payday_id IS NULL OR
-             pay_projection.worked_seconds <> pay_projection.segmented_seconds
+        WHEN COALESCE(pay_amounts.payroll_state,'configuration_required') <> 'configured' OR pay_amounts.payday_id IS NULL OR
+             pay_amounts.worked_seconds <> pay_amounts.segmented_seconds
           THEN NULL
-        ELSE jsonb_build_object('currency',pay_projection.currency,'minor_units',
-          GREATEST(trunc(pay_projection.hour_second_amount * power(10::numeric, LEAST(pay_projection.currency_precision,6)) / 3600)::bigint - pay_projection.paid_minor_units, 0)::text)
+        ELSE jsonb_build_object('currency',pay_amounts.currency,'minor_units',
+          GREATEST(pay_amounts.earned_minor_units - pay_amounts.paid_minor_units, 0)::text)
         END,
-      'next_pay_date', CASE WHEN pay_projection.pay_date IS NULL THEN NULL ELSE to_char(pay_projection.pay_date,'YYYY-MM-DD') END,
-      'calculation_version', bm.operations_deterministic_uuid('own-pay', pay_projection.tenant_id::text || ':' || pay_projection.id::text || ':' || pay_projection.period_start::text),
-      'payment_event_ids', pay_projection.payment_event_ids,
-      'rates', pay_projection.rates,
-      'employee_location_id', pay_projection.id,
-      'location_id', pay_projection.location_id,
-      'payroll_state', COALESCE(pay_projection.payroll_state,'configuration_required'),
-      'pay_schedule_id', pay_projection.payday_id,
-      'worked_seconds', pay_projection.worked_seconds::text,
-      'earning_segments', pay_projection.earning_segments,
-      'pending_exception_ids', COALESCE((SELECT jsonb_agg(e.id ORDER BY e.id) FROM bm.unscheduled_work e WHERE e.tenant_id=pay_projection.tenant_id AND e.employee_location_assignment_id=pay_projection.id AND e.current_state='pending'), '[]'::jsonb),
-      'monetary_precision', LEAST(pay_projection.currency_precision,6),
+      'next_pay_date', CASE WHEN pay_amounts.pay_date IS NULL THEN NULL ELSE to_char(pay_amounts.pay_date,'YYYY-MM-DD') END,
+      'calculation_version', bm.operations_deterministic_uuid('own-pay', pay_amounts.tenant_id::text || ':' || pay_amounts.id::text || ':' || pay_amounts.period_start::text),
+      'payment_event_ids', pay_amounts.payment_event_ids,
+      'rates', pay_amounts.rates,
+      'employee_location_id', pay_amounts.id,
+      'location_id', pay_amounts.location_id,
+      'payroll_state', COALESCE(pay_amounts.payroll_state,'configuration_required'),
+      'pay_schedule_id', pay_amounts.payday_id,
+      'worked_seconds', pay_amounts.worked_seconds::text,
+      'earning_segments', pay_amounts.earning_segments,
+      'pending_exception_ids', COALESCE((SELECT jsonb_agg(e.id ORDER BY e.id) FROM bm.unscheduled_work e WHERE e.tenant_id=pay_amounts.tenant_id AND e.employee_location_assignment_id=pay_amounts.id AND e.current_state='pending'), '[]'::jsonb),
+      'monetary_precision', LEAST(pay_amounts.currency_precision,6),
       'monetary_rounding_policy_id', 'half_away_from_zero_v1'
-    ) ORDER BY pay_projection.id), '[]'::jsonb)
+    ) ORDER BY pay_amounts.id), '[]'::jsonb)
     INTO items
-    FROM pay_projection;
+    FROM pay_amounts;
   RETURN jsonb_build_object('items',items);
 END
 $$;
@@ -1022,6 +1041,7 @@ ALTER FUNCTION bm.reverse_advance_repayment(uuid,uuid,uuid,text,text) OWNER TO b
 ALTER FUNCTION bm.list_advance_repayment_history(uuid,uuid,uuid,uuid,integer) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.payroll_prevent_allocated_payout_correction() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.payroll_prevent_allocated_payout_cancel() OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.payroll_round_fractional_minor_units(numeric) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.get_own_pay(uuid,uuid,integer) OWNER TO bm_queue_executor;
 
 REVOKE ALL ON FUNCTION
@@ -1042,6 +1062,8 @@ REVOKE ALL ON FUNCTION
   bm.reverse_advance_repayment(uuid,uuid,uuid,text,text),
   bm.list_advance_repayment_history(uuid,uuid,uuid,uuid,integer)
 FROM PUBLIC, bm_worker;
+
+REVOKE ALL ON FUNCTION bm.payroll_round_fractional_minor_units(numeric) FROM PUBLIC, bm_worker, bm_app;
 
 GRANT EXECUTE ON FUNCTION
   bm.request_own_advance(uuid,uuid,text,text,date,text),

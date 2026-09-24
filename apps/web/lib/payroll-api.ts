@@ -149,6 +149,10 @@ export function payrollDatabaseError(error: unknown, detail = false): Response {
     default: return payrollError("UNAVAILABLE", 503, detail ? "Payroll detail is temporarily unavailable." : "Payroll is temporarily unavailable.");
   }
 }
+export function payrollExactTargetError(error: unknown, notFoundMessage: string): Response {
+  if (databaseErrorCode(error) === "BM403") return payrollError("NOT_FOUND", 404, notFoundMessage);
+  return payrollDatabaseError(error, true);
+}
 
 function projectMoney(value: { readonly currency: string; readonly minor_units: string }) {
   return { currency: value.currency, minor_units: value.minor_units };

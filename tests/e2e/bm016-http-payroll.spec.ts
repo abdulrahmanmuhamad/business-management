@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { createPayout, reviewUnscheduledWork, setEffectiveRate, setPayday, submitUnscheduledWork } from "../../packages/database/dist/index.js";
+import {
+  allocateRecordedPayment, createPayout, decideEmployeeAdvance, recordAdvanceRepayment,
+  requestOwnAdvance, reviewUnscheduledWork, setEffectiveRate, setPayday, submitUnscheduledWork
+} from "../../packages/database/dist/index.js";
 import {
   actorContext, createHttpTenant, createTenantActor, expectErrorEnvelope, inspectionPool, mutationHeaders, runtimePool
 } from "./bm013-http-helpers.js";
@@ -17,6 +20,24 @@ const HTTP_OPERATIONS = [
   ["POST", `/api/v1/advances/${routeId}/repayments`], ["POST", `/api/v1/repayments/${routeId}/reversal`],
   ["GET", `/api/v1/advances/${routeId}/repayments`]
 ] as const;
+
+interface HttpResponseLike {
+  status(): number;
+  headers(): Record<string, string>;
+  json(): Promise<unknown>;
+}
+
+async function expectSameNotFound(left: HttpResponseLike, right: HttpResponseLike) {
+  expect(left.status()).toBe(404);
+  expect(right.status()).toBe(404);
+  expect(left.headers()["cache-control"]).toContain("no-store");
+  expect(right.headers()["cache-control"]).toContain("no-store");
+  const leftBody = await left.json() as Record<string, unknown>;
+  const rightBody = await right.json() as Record<string, unknown>;
+  expect(leftBody).toEqual({ code: "NOT_FOUND", request_id: expect.any(String), message: rightBody.message });
+  expect(rightBody).toEqual({ code: "NOT_FOUND", request_id: expect.any(String), message: leftBody.message });
+  expect(JSON.stringify([leftBody, rightBody])).not.toMatch(/BM403|42501|payroll_|minor_units|permission|sql|private/iu);
+}
 
 test("BM-016 exposes the contracted payroll and advance operations over authenticated HTTP", async ({ browser }) => {
   const pool = runtimePool();
@@ -125,8 +146,95 @@ test("BM-016 exposes the contracted payroll and advance operations over authenti
       headers: idempotent(), data: { reason: "Duplicate reversal" }
     });
     expect(duplicateReversal.status()).toBe(409);
+    await inspector.query("DELETE FROM bm_auth.sessions WHERE id=$1", [employee.sessionId]);
+    const authorityLostReplay = await worker.request.post("/api/v1/me/advances", { headers: idempotent(requestKey),
+      data: { employee_location_id: employeeLocationId, requested_amount: money("20000"), requested_date: today,
+        notes: "Private advance request" } });
+    expect(authorityLostReplay.status()).toBe(401);
   } finally {
     await owner.close(); await worker.close(); await pool.end(); await inspector.end();
+  }
+});
+
+test("BM-016 exact-ID payroll mutations conceal inaccessible targets like nonexistent targets", async ({ browser }) => {
+  const pool = runtimePool();
+  const inspector = inspectionPool();
+  const target = await createHttpTenant(pool, "bm016-nondisclosure-target");
+  const foreign = await createHttpTenant(pool, "bm016-nondisclosure-foreign");
+  const foreignEmployee = await createTenantActor(pool, foreign, "employee", [foreign.locations[0]], "bm016-foreign-worker");
+  const owner = await actorContext(browser, target.owner);
+  try {
+    const foreignLocationId = foreign.locations[0];
+    const foreignEmployeeLocationId = foreignEmployee.employeeLocationIds[0];
+    if (foreignEmployeeLocationId === undefined) throw new Error("BM-016 foreign employee fixture missing employee-location.");
+    await inspector.query(
+      "UPDATE bm.tenant_memberships SET activated_at='2020-01-01T00:00:00Z', updated_at=statement_timestamp() WHERE tenant_id=$1 AND id=$2",
+      [foreign.tenantId, foreignEmployee.membershipId]
+    );
+    await inspector.query(
+      "UPDATE bm.employee_location_assignments SET payroll_state='configured', updated_at=statement_timestamp() WHERE tenant_id=$1 AND id=$2",
+      [foreign.tenantId, foreignEmployeeLocationId]
+    );
+    const advance = await requestOwnAdvance(pool, { sessionId: foreignEmployee.sessionId,
+      employeeLocationId: foreignEmployeeLocationId, amount: { currency: "USD", minorUnits: "12000" },
+      requestedDate: "2026-09-24", idempotencyKey: randomUUID() });
+    const decisionBefore = await inspector.query<{ state: string; version: number }>(
+      "SELECT state, version FROM bm.payroll_advances WHERE tenant_id=$1 AND id=$2",
+      [foreign.tenantId, advance.id]
+    );
+    const inaccessibleDecision = await owner.request.post(`/api/v1/advances/${advance.id}/decision`, {
+      headers: idempotent(), data: { expected_version: advance.version, decision: "approve", notes: "Cross tenant probe" }
+    });
+    const nonexistentDecision = await owner.request.post(`/api/v1/advances/${randomUUID()}/decision`, {
+      headers: idempotent(), data: { expected_version: 1, decision: "approve", notes: "Random probe" }
+    });
+    await expectSameNotFound(inaccessibleDecision, nonexistentDecision);
+    expect((await inspector.query("SELECT state, version FROM bm.payroll_advances WHERE tenant_id=$1 AND id=$2",
+      [foreign.tenantId, advance.id])).rows).toEqual(decisionBefore.rows);
+
+    const approved = await decideEmployeeAdvance(pool, { sessionId: foreign.owner.sessionId,
+      advanceId: advance.id, expectedVersion: advance.version, decision: "approve", idempotencyKey: randomUUID() });
+    const payout = await createPayout(pool, { sessionId: foreign.owner.sessionId, locationId: foreignLocationId,
+      occurredAt: "2026-09-24T13:00:00Z", method: "Cash", purpose: "Payroll",
+      amount: { currency: "USD", minorUnits: "8000" }, paySubjectId: foreignEmployeeLocationId,
+      idempotencyKey: randomUUID() });
+    if (!("economicEventId" in payout) || payout.economicEventId === null) throw new Error("Missing foreign payroll event.");
+    await allocateRecordedPayment(pool, { sessionId: foreign.owner.sessionId, locationId: foreignLocationId,
+      employeeLocationId: foreignEmployeeLocationId, paymentEventId: payout.economicEventId,
+      expectedPaymentVersion: payout.version, amount: { currency: "USD", minorUnits: "8000" },
+      advanceId: approved.id, idempotencyKey: randomUUID() });
+    const repaymentBefore = await inspector.query<{ repayments: string }>(
+      "SELECT count(*)::text AS repayments FROM bm.payroll_advance_repayments WHERE tenant_id=$1",
+      [foreign.tenantId]
+    );
+    const inaccessibleRepayment = await owner.request.post(`/api/v1/advances/${advance.id}/repayments`, {
+      headers: idempotent(), data: { amount: money("1000"), actual_repayment_at: "2026-09-24T15:00:00Z" }
+    });
+    const nonexistentRepayment = await owner.request.post(`/api/v1/advances/${randomUUID()}/repayments`, {
+      headers: idempotent(), data: { amount: money("1000"), actual_repayment_at: "2026-09-24T15:00:00Z" }
+    });
+    await expectSameNotFound(inaccessibleRepayment, nonexistentRepayment);
+    expect((await inspector.query("SELECT count(*)::text AS repayments FROM bm.payroll_advance_repayments WHERE tenant_id=$1",
+      [foreign.tenantId])).rows).toEqual(repaymentBefore.rows);
+
+    const repayment = await recordAdvanceRepayment(pool, { sessionId: foreign.owner.sessionId,
+      advanceId: advance.id, amount: { currency: "USD", minorUnits: "1000" },
+      actualRepaymentAt: "2026-09-24T16:00:00Z", idempotencyKey: randomUUID() });
+    const reversalBefore = await inspector.query<{ reversed_at: string | null }>(
+      "SELECT reversed_at::text FROM bm.payroll_advance_repayments WHERE tenant_id=$1 AND id=$2",
+      [foreign.tenantId, repayment.id]
+    );
+    const inaccessibleReversal = await owner.request.post(`/api/v1/repayments/${repayment.id}/reversal`, {
+      headers: idempotent(), data: { reason: "Cross tenant reversal probe" }
+    });
+    const nonexistentReversal = await owner.request.post(`/api/v1/repayments/${randomUUID()}/reversal`, {
+      headers: idempotent(), data: { reason: "Random reversal probe" }
+    });
+    await expectSameNotFound(inaccessibleReversal, nonexistentReversal);
+    expect((await inspector.query("SELECT reversed_at::text FROM bm.payroll_advance_repayments WHERE tenant_id=$1 AND id=$2",
+      [foreign.tenantId, repayment.id])).rows).toEqual(reversalBefore.rows);
+  } finally {
+    await owner.close(); await pool.end(); await inspector.end();
   }
 });
 

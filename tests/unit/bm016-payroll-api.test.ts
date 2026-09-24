@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   encodePayrollCursor, parseAdvanceCreate, parseAdvanceDecision, parseManagerAdvanceCreate,
   parsePayAllocation, parsePayrollCursor, parseRepaymentCreate, parseRepaymentReversal,
+  payrollExactTargetError,
   type PayrollCursorScope
 } from "../../apps/web/lib/payroll-api.js";
 import {
@@ -65,5 +66,21 @@ describe("BM-016 payroll HTTP boundary", () => {
       operation: "payroll.advance.request", now: 500_001, store }).allowed).toBe(false);
     expect(consumeBusinessMutationRateLimit({ actorUserId: id(1), tenantId: id(3),
       operation: "payroll.repayment.record", now: 500_001, store }).allowed).toBe(true);
+  });
+
+  it("maps only Foundation BM403 exact-target denials to nondisclosing not found", async () => {
+    const denied = payrollExactTargetError({ code: "BM403", detail: "private row" }, "The requested advance was not found.");
+    expect(denied.status).toBe(404);
+    expect(await denied.json()).toEqual({ code: "NOT_FOUND", request_id: expect.any(String),
+      message: "The requested advance was not found." });
+
+    const acl = payrollExactTargetError({ code: "42501", detail: "permission denied" }, "The requested advance was not found.");
+    expect(acl.status).toBe(503);
+    expect(JSON.stringify(await acl.json())).not.toMatch(/42501|permission|private row/iu);
+
+    const conflict = payrollExactTargetError({ code: "BM409", constraint: "payroll_repayment_overage" },
+      "The requested advance was not found.");
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: "STATE_CONFLICT" });
   });
 });

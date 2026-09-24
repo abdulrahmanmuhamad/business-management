@@ -13,7 +13,7 @@ import {
   encodePayrollCursor, parseAdvanceCancellation, parseAdvanceCreate, parseAdvanceDecision,
   parseLimit, parseManagerAdvanceCreate, parsePayAllocation, parsePayrollCursor,
   parseRepaymentCreate, parseRepaymentReversal, payrollCursorSecret, payrollDatabaseError,
-  payrollError, payrollIdempotencyKey, payrollJsonRequest, payrollRateLimitError,
+  payrollError, payrollExactTargetError, payrollIdempotencyKey, payrollJsonRequest, payrollRateLimitError,
   payrollSession, payrollSuccess, projectAdvance, projectReceipt, projectRepayment,
   readPayrollJson, uuidString, validCursorQuery, validRepaymentQuery,
   type PayrollCursorKind, type PayrollCursorScope
@@ -118,7 +118,7 @@ export async function advanceDecisionPOST(request: Request, context: Params<{ ad
   const input = { ...payrollSession(value), advanceId, expectedVersion: parsed.expectedVersion,
     decision: parsed.decision, idempotencyKey, ...(parsed.reason === undefined ? {} : { reason: parsed.reason }) };
   try { return payrollSuccess(projectAdvance(await decideEmployeeAdvance(policyPool(), input))); }
-  catch (error) { return payrollDatabaseError(error, true); }
+  catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
 export async function managerAdvancesPOST(request: Request, context: Params<{ locationId: string }>) {
   const value = await current(request); if (isResponse(value)) return value; const { locationId } = await context.params;
@@ -158,7 +158,7 @@ export async function advanceGET(request: Request, context: Params<{ advanceId: 
   try {
     const result = await getAuthorizedAdvance(policyPool(), { ...payrollSession(value), advanceId });
     return result === null ? payrollError("NOT_FOUND", 404, "The requested advance was not found.") : payrollSuccess(projectAdvance(result));
-  } catch (error) { return payrollDatabaseError(error, true); }
+  } catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
 export async function ownAdvanceCancellationPOST(request: Request, context: Params<{ advanceId: string }>) {
   const value = await current(request); if (isResponse(value)) return value; const { advanceId } = await context.params;
@@ -172,7 +172,7 @@ export async function ownAdvanceCancellationPOST(request: Request, context: Para
     const cancelled = await cancelOwnAdvance(policyPool(), input);
     return payrollSuccess({ id: cancelled.id, version: cancelled.version, status: "accepted", request_id: cancelled.id });
   }
-  catch (error) { return payrollDatabaseError(error, true); }
+  catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
 export async function advanceRepaymentsPOST(request: Request, context: Params<{ advanceId: string }>) {
   const value = await current(request); if (isResponse(value)) return value; const { advanceId } = await context.params;
@@ -181,7 +181,7 @@ export async function advanceRepaymentsPOST(request: Request, context: Params<{ 
   if (pathId(advanceId) === null) return payrollError("NOT_FOUND", 404, "The requested advance was not found.");
   if (idempotencyKey === null || parsed === null) return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and repayment body are required.");
   try { return payrollSuccess(projectReceipt(await recordAdvanceRepayment(policyPool(), { ...payrollSession(value), advanceId, ...parsed, idempotencyKey })), 201); }
-  catch (error) { return payrollDatabaseError(error, true); }
+  catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
 export async function advanceRepaymentsGET(request: Request, context: Params<{ advanceId: string }>) {
   const value = await current(request, true); if (isResponse(value)) return value; const { advanceId } = await context.params;
@@ -197,7 +197,7 @@ export async function advanceRepaymentsGET(request: Request, context: Params<{ a
       ...(after === null ? {} : { afterRepaymentId: after }), limit });
     return page === null ? payrollError("NOT_FOUND", 404, "The requested advance was not found.")
       : payrollSuccess({ items: page.items.map(projectRepayment), next_cursor: page.next_cursor });
-  } catch (error) { return payrollDatabaseError(error, true); }
+  } catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
 export async function repaymentReversalPOST(request: Request, context: Params<{ repaymentId: string }>) {
   const value = await current(request); if (isResponse(value)) return value; const { repaymentId } = await context.params;
@@ -206,5 +206,5 @@ export async function repaymentReversalPOST(request: Request, context: Params<{ 
   if (pathId(repaymentId) === null) return payrollError("NOT_FOUND", 404, "The requested repayment was not found.");
   if (idempotencyKey === null || parsed === null) return payrollError("INVALID_REQUEST", 400, "A valid idempotency key and reversal body are required.");
   try { return payrollSuccess(projectReceipt(await reverseAdvanceRepayment(policyPool(), { ...payrollSession(value), repaymentId, ...parsed, idempotencyKey }))); }
-  catch (error) { return payrollDatabaseError(error, true); }
+  catch (error) { return payrollExactTargetError(error, "The requested repayment was not found."); }
 }

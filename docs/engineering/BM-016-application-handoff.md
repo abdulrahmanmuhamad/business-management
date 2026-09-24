@@ -111,3 +111,41 @@ files and the BM-016 rate-limit operation entries. Foundation migrations 042/043
 and generated contracts remain untouched. Independent QA should review this
 Application candidate before merge; no push, PR, deployment, production access or
 external account action was performed.
+
+## R1 exact-ID nondisclosure remediation
+
+Prepared: 2026-09-24 on direct parent
+`1aa79d8f98b446cd42e7ae054674e9d50995661f`.
+
+R1 fixes exact-ID payroll target nondisclosure without changing general payroll
+authorization behavior. The application now maps only the reviewed Foundation
+domain-denial discriminator `BM403` to the same public 404 envelope used for
+nonexistent exact targets, and only inside object-target BM-016 route handlers.
+Raw PostgreSQL/ACL failures such as `42501`, arbitrary exceptions, malformed
+requests, same-origin failures, authentication failures, rate limits and
+conflicts continue through the existing bounded mappings.
+
+Route-scoped mapping changes:
+
+- `POST /advances/{advanceId}/decision`: inaccessible existing advance and valid
+  nonexistent advance both return `404 NOT_FOUND`, message `The requested advance
+  was not found.`
+- `GET /advances/{advanceId}`: inaccessible exact advance domain denial now uses
+  the same advance not-found envelope; null Foundation reads already did.
+- `POST /me/advances/{advanceId}/cancellation`: inaccessible exact advance
+  domain denial now uses the same advance not-found envelope.
+- `POST /advances/{advanceId}/repayments`: inaccessible existing advance and
+  valid nonexistent advance both return the same advance not-found envelope.
+- `GET /advances/{advanceId}/repayments`: inaccessible exact advance domain
+  denial now uses the same advance not-found envelope; null Foundation reads
+  already did.
+- `POST /repayments/{repaymentId}/reversal`: inaccessible existing repayment and
+  valid nonexistent repayment both return `404 NOT_FOUND`, message
+  `The requested repayment was not found.`
+
+R1 focused evidence:
+
+- `corepack pnpm vitest run --config vitest.unit.config.ts tests/unit/bm016-payroll-api.test.ts`: passed, 1 file / 4 tests. Covers strict parsing/cursors/rate buckets and proves only `BM403` exact-target denials map to nondisclosing 404 while `42501` remains bounded 503 and conflicts remain 409.
+- `corepack pnpm --filter @bm/web typecheck`: passed.
+- `corepack pnpm test:e2e -- tests/e2e/bm016-http-payroll.spec.ts`: passed, 4 tests. The new real HTTP regression compares the same authenticated caller against cross-tenant inaccessible existing targets and valid nonexistent IDs for decision, repayment record and repayment reversal; both sides return identical 404 code/message/cache policy, request IDs remain present, private details are absent, and inspected foreign financial rows remain unchanged.
+- Final normal `corepack pnpm check`: passed env, lint, all workspace typechecks, contracts, 28 unit files / 441 tests, 28 integration files / 556 tests, production build and 54 E2E tests. Build emitted the existing Better Auth schema-discovery warnings; browser tests emitted the existing negative-auth/client-IP warnings.

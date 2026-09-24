@@ -1,7 +1,7 @@
 # BM-015 employee-location creation Foundation repair handoff
 
-Task: BM-015 employee-location creation Foundation repair  
-Starting branch/HEAD: `codex/bm015-application` / `443b4e8c2eb8f5c0108d8a6ebb5caaff7e1ac6eb`  
+Task: BM-015 employee-location creation Foundation repair
+Starting branch/HEAD: `codex/bm015-application` / `443b4e8c2eb8f5c0108d8a6ebb5caaff7e1ac6eb`
 Status: repair implemented and Foundation proofs pass; intentionally uncommitted because the required aggregate check reaches the preserved Application assertion that still expects the former 503.
 
 ## Root cause and repair

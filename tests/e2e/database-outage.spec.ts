@@ -5,9 +5,11 @@ import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createDatabasePool, createTenantFoundation, executeFoundationCounterCommand } from "../../packages/database/dist/index.js";
 import type { DatabasePool } from "../../packages/database/dist/index.js";
 import { databaseProxy } from "../support/database-proxy.js";
+import { idlePoolBarrier } from "../support/idle-pool-barrier.mjs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 
@@ -62,6 +64,10 @@ test("R2-02 running worker and web survive database loss and recover without res
   const pools: DatabasePool[] = [];
   const errors: unknown[] = [];
   const evidence: Record<string, unknown> = {};
+  const barrierEvidence: Record<string, unknown>[] = [];
+  evidence.barrier = barrierEvidence;
+  const barrierId = randomUUID();
+  let barrier: ReturnType<typeof idlePoolBarrier> | undefined;
   let proxy: Awaited<ReturnType<typeof databaseProxy>> | undefined;
   const competingTenantId = randomUUID();
   let workerLog = "", webLog = "";
@@ -108,12 +114,14 @@ test("R2-02 running worker and web survive database loss and recover without res
     workerDatabase.hostname = proxyDatabase.hostname;
     workerDatabase.port = proxyDatabase.port;
     workerDatabase.searchParams.set("application_name", applicationName);
-    const worker = spawn(process.execPath, [resolve("apps/worker/dist/server.js")], {
+    const worker = spawn(process.execPath, ["--import", pathToFileURL(resolve("tests/support/idle-pool-barrier.mjs")).href,
+      resolve("apps/worker/dist/server.js")], {
       env: { ...process.env, WORKER_DATABASE_URL: workerDatabase.toString(), WORKER_ENABLED: "true",
-        WORKER_PORT: String(workerPort), WORKER_POLL_INTERVAL_MS: "1000" },
-      stdio: ["ignore", "pipe", "pipe"], windowsHide: true
+        WORKER_PORT: String(workerPort), WORKER_POLL_INTERVAL_MS: "1000", BM_OUTAGE_BARRIER_ID: barrierId },
+      stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true
     });
     children.push(track(worker));
+    barrier = idlePoolBarrier(worker, barrierId, barrierEvidence);
     Object.assign(evidence, { workerPid: worker.pid, workerPort, proxyPort: proxyDatabase.port, applicationName });
     worker.stdout?.on("data", (chunk: Buffer) => { workerLog += chunk.toString(); });
     worker.stderr?.on("data", (chunk: Buffer) => { workerLog += chunk.toString(); });
@@ -133,21 +141,20 @@ test("R2-02 running worker and web survive database loss and recover without res
     expect(await (await request.get(workerUrl + "/health")).json()).toEqual({ service: "worker", status: "alive" });
     await expect.poll(async () => (await delivery(first.outboxEventId)).effects).toBe(1);
     expect(await delivery(first.outboxEventId)).toMatchObject({ status: "processed", attempt_count: 1 });
-    // Observe the real backend idle before cutting its socket: this exercises
-    // pg's asynchronous idle Pool error, not just a rejected polling query.
-    await expect.poll(async () => {
-      // PostgreSQL hides activity detail across ordinary login roles. Observe
-      // the worker through its peer runtime role without granting stats/admin
-      // privileges to the business application login.
-      const result = await workerInspector.query(
-        "SELECT state FROM pg_stat_activity WHERE application_name = $1",
-        [applicationName]
-      );
-      return result.rows.length > 0 && result.rows.every((row) => row.state === "idle");
-    }).toBe(true);
+    // The child holds new acquisitions until the real pool error is observed.
+    // Its acknowledgement follows completed release and transaction finalizers.
+    const idle = await barrier.arm();
+    expect(idle).toMatchObject({ checkedOut: 0, transit: 0, waiting: 0 });
     const pid = worker.pid;
     proxy.interrupt();
+    barrierEvidence.push({ id: barrierId, phase: "interrupted", workerPid: pid });
+    const poolError = await barrier.poolError();
+    expect(poolError.admittedSinceIdle).toBe(0);
+    expect(poolError.admitted).toBe(idle.admitted);
+    expect(idle.backendPids).toContain(poolError.backendPid);
     await expect.poll(() => workerLog).toContain("BM database idle pool error");
+    await barrier.release();
+    expect(barrierEvidence.map((entry) => entry.phase)).toEqual(["armed", "idle", "interrupted", "pool-error", "released"]);
     await queueInspector.query(
       "UPDATE bm.outbox_deliveries SET available_at = now() WHERE event_id = $1", [queued.outboxEventId]);
     // The enabled ordinary worker must consume a real event while this proxy is
@@ -192,6 +199,8 @@ test("R2-02 running worker and web survive database loss and recover without res
     await expect.poll(async () => (await delivery(queued.outboxEventId)).status, { timeout: 15_000 }).toBe("processed");
     expect(await delivery(queued.outboxEventId)).toMatchObject({ attempt_count: 1, effects: 1 });
     evidence.deliveryAfterRecovery = await delivery(queued.outboxEventId);
+    barrierEvidence.push({ id: barrierId, phase: "recovered", workerPid: worker.pid,
+      delivery: evidence.deliveryAfterRecovery });
     const isolatedWorkerActivity = (await workerInspector.query(
       `SELECT pid, datname, application_name FROM pg_stat_activity
         WHERE datname = current_database() AND usename = current_user AND pid <> pg_backend_pid()`
@@ -211,6 +220,7 @@ test("R2-02 running worker and web survive database loss and recover without res
     errors.push(error);
   } finally {
     async function attempt(action: () => Promise<unknown>) { try { await action(); } catch (error) { errors.push(error); } }
+    await attempt(async () => { await barrier?.close(); });
     for (const result of await Promise.allSettled(children.map(stop))) if (result.status === "rejected") errors.push(result.reason);
     // Ordinary E2E fixtures retain immutable audit/history, like the other
     // browser scenarios. Record this fixture's identity; never bypass those

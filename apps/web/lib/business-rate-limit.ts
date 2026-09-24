@@ -19,10 +19,23 @@ export type BusinessMutationOperation =
   | "schedule.coverage.revoke"
   | "support.request"
   | "support.approve_or_extend"
-  | "support.revoke";
+  | "support.revoke"
+  | "workforce.time_log.create"
+  | "workforce.time_log.correct"
+  | "workforce.employee_location.create"
+  | "workforce.employee_location.update"
+  | "workforce.rate.set"
+  | "workforce.payday.set"
+  | "workforce.unscheduled.submit"
+  | "workforce.unscheduled.correct"
+  | "workforce.unscheduled.cancel"
+  | "workforce.unscheduled.review";
 
 export type BusinessReadOperation =
-  | "operations.payout.revisions.read";
+  | "operations.payout.revisions.read"
+  | "workforce.time_log.read"
+  | "workforce.employee_location.read"
+  | "workforce.unscheduled.read";
 
 interface FixedWindowEntry {
   count: number;

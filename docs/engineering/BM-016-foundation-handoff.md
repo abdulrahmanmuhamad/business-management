@@ -45,7 +45,8 @@ R2 reproduced two production defects. First, payout correction/cancellation trig
 - Focused deterministic concurrency suite: 1 file, 5 matrix tests passed. Every applicable blocking phase was observed through `pg_blocking_pids`; both meaningful operation orders were exercised.
 - Combined BM-016 focused run: 2 files, 13 tests passed.
 - Contract validation: OpenAPI 3.1, JSON Schema 2020-12, 17 event bindings, 126 schema examples and 55 semantic examples passed; generated/source schema copies remain byte-identical.
-- Migration integrity: 1 file, 62 tests passed, including clean apply/replay, populated upgrade/rollback proofs, protected migration identity and migration 042 canonical checksum `df45b05cf59458a0e1a7e432c5b17f7fd3178e55d3ed0bd3aaf318ad0fe11ab3`.
+- Historical R2 validation at commit `719a65ef6f99c3ac989cec23b61ba82d7ab87f4e` passed 62 migration tests with the pre-normalization migration 042 raw-byte checksum `df45b05cf59458a0e1a7e432c5b17f7fd3178e55d3ed0bd3aaf318ad0fe11ab3`.
+- Current normalized migration 042 raw-byte checksum: `5a1ef6f1d9c2ef4189ff4fce810f3e221a0f94a6a65fb055e5b3d50192f13aca`. The only SQL byte change from `719a65ef6f99c3ac989cec23b61ba82d7ab87f4e` is removal of the surplus final LF; SQL content and behavior are unchanged.
 - First aggregate `corepack pnpm check`: stopped at lint because the new concurrency test had one unused type import. The import was removed; no behavior, timeout or assertion changed.
 - Final normal `corepack pnpm check`: passed environment, lint, all workspace typechecks, contracts, 27 unit files / 437 tests, 28 integration files / 553 tests, production build and 50 E2E browser tests. Next build logged the existing Better Auth schema-discovery warnings during static generation and still completed successfully.
 

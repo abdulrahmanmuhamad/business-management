@@ -1206,4 +1206,3 @@ GRANT EXECUTE ON FUNCTION
 TO bm_app;
 
 REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor;
-

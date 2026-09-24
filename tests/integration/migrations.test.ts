@@ -104,7 +104,7 @@ const bm015ManagerChecksum = "cab4062e60cac3bd04d3bc0e69df10c99b3cd5e15db7c9bb41
 const bm015EmployeeLocationMigrations = ["041_bm015_employee_location_creation.sql"];
 const bm015EmployeeLocationChecksum = "00b1dae4b25b4ac23d45665c6dfed81736daee6d9b1e396b610a77b460385f45";
 const bm016PayrollMigrations = ["042_bm016_payroll_advances_allocations.sql"];
-const bm016PayrollChecksum = "df45b05cf59458a0e1a7e432c5b17f7fd3178e55d3ed0bd3aaf318ad0fe11ab3";
+const bm016PayrollChecksum = "5a1ef6f1d9c2ef4189ff4fce810f3e221a0f94a6a65fb055e5b3d50192f13aca";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -3362,5 +3362,3 @@ describe("R2-01 clean checkout migration integrity", () => {
     }
   }), 45_000);
 });
-
-

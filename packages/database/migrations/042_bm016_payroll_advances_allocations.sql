@@ -110,6 +110,40 @@ CREATE TABLE bm.payroll_advance_repayments (
   CHECK (reversal_reason IS NULL OR length(reversal_reason) BETWEEN 1 AND 4000)
 );
 
+CREATE TABLE bm.payroll_payout_allocation_state (
+  tenant_id uuid NOT NULL,
+  payout_record_id uuid NOT NULL,
+  allocated_minor_units bigint NOT NULL DEFAULT 0 CHECK (allocated_minor_units >= 0),
+  PRIMARY KEY (tenant_id, payout_record_id),
+  FOREIGN KEY (tenant_id, payout_record_id)
+    REFERENCES bm.operation_records(tenant_id, id) ON DELETE RESTRICT
+);
+
+INSERT INTO bm.payroll_payout_allocation_state (tenant_id, payout_record_id)
+SELECT tenant_id, id FROM bm.operation_records WHERE kind='payout';
+
+CREATE FUNCTION bm.payroll_initialize_payout_allocation_state()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE prior_tenant_setting text := current_setting('app.tenant_id', true);
+BEGIN
+  PERFORM set_config('app.tenant_id', NEW.tenant_id::text, true);
+  INSERT INTO bm.payroll_payout_allocation_state (tenant_id, payout_record_id)
+  VALUES (NEW.tenant_id, NEW.id);
+  PERFORM set_config('app.tenant_id', COALESCE(prior_tenant_setting, ''), true);
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER payroll_initialize_payout_allocation_state
+AFTER INSERT ON bm.operation_records
+FOR EACH ROW
+WHEN (NEW.kind = 'payout')
+EXECUTE FUNCTION bm.payroll_initialize_payout_allocation_state();
+
 CREATE INDEX payroll_advances_subject_idx
   ON bm.payroll_advances (tenant_id, subject_membership_id, created_at DESC, id DESC);
 CREATE INDEX payroll_advances_location_idx
@@ -127,7 +161,7 @@ DECLARE table_name text;
 BEGIN
   FOREACH table_name IN ARRAY ARRAY[
     'payroll_advances','payroll_advance_revisions',
-    'payroll_payment_allocations','payroll_advance_repayments'
+    'payroll_payment_allocations','payroll_advance_repayments','payroll_payout_allocation_state'
   ]
   LOOP
     EXECUTE format('ALTER TABLE bm.%I ENABLE ROW LEVEL SECURITY', table_name);
@@ -141,7 +175,8 @@ END
 $rls$;
 
 GRANT SELECT, INSERT, UPDATE ON bm.payroll_advances, bm.payroll_advance_revisions,
-  bm.payroll_payment_allocations, bm.payroll_advance_repayments TO bm_queue_executor;
+  bm.payroll_payment_allocations, bm.payroll_advance_repayments,
+  bm.payroll_payout_allocation_state TO bm_queue_executor;
 GRANT SELECT ON bm.economic_events, bm.operation_records, bm.operation_record_revisions,
   bm.payout_revisions, bm.employee_location_paydays TO bm_queue_executor;
 
@@ -190,6 +225,79 @@ BEGIN
     NULL, requested_location_id, requested_action, ARRAY['payroll'], true, statement_timestamp()
   );
   RETURN COALESCE((authority->>'allowed')::boolean, false);
+END
+$$;
+
+CREATE FUNCTION bm.payroll_lock_authority(
+  requested_session_id uuid,
+  context_tenant_id uuid,
+  context_actor_id uuid,
+  context_membership_id uuid,
+  context_membership_role text,
+  context_support_grant_id uuid,
+  requested_location_id uuid,
+  requested_action text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE locked_count integer; initial_authority jsonb; final_authority jsonb;
+  authority_ids uuid[]; membership_ids uuid[];
+BEGIN
+  IF context_support_grant_id IS NOT NULL THEN RETURN false; END IF;
+  PERFORM session.id FROM bm_auth.sessions AS session
+   WHERE session.id=requested_session_id AND session.user_id=context_actor_id
+     AND session.selected_tenant_id=context_tenant_id
+     AND session.selected_support_grant_id IS NULL
+     AND session.auth_method IN ('email_otp','passkey')
+     AND session.authenticated_at<=statement_timestamp()
+     AND statement_timestamp()<session.expires_at FOR SHARE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  PERFORM identity.id FROM bm_auth.users AS identity
+   WHERE identity.id=context_actor_id AND identity.status='active' FOR SHARE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  PERFORM location.id FROM bm.locations AS location
+   WHERE location.tenant_id=context_tenant_id AND location.id=requested_location_id FOR SHARE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  PERFORM membership.id FROM bm.tenant_memberships AS membership
+   WHERE membership.tenant_id=context_tenant_id AND membership.id=context_membership_id
+     AND membership.user_id=context_actor_id AND membership.status='active' FOR SHARE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF context_membership_role NOT IN ('primary_owner','partner') THEN
+    initial_authority := bm.resolve_operations_authority(
+      context_tenant_id, context_actor_id, context_membership_id, context_membership_role,
+      NULL, requested_location_id, requested_action, ARRAY['payroll'], true, statement_timestamp()
+    );
+    IF COALESCE((initial_authority->>'allowed')::boolean, false) IS NOT TRUE THEN RETURN false; END IF;
+    SELECT array_agg(DISTINCT value::uuid ORDER BY value::uuid) INTO membership_ids
+      FROM jsonb_array_elements_text(initial_authority->'membershipPath') AS path(value);
+    SELECT count(*)::integer INTO locked_count FROM (
+      SELECT membership.id FROM bm.tenant_memberships AS membership
+       WHERE membership.tenant_id=context_tenant_id AND membership.id=ANY(membership_ids)
+       ORDER BY membership.id FOR SHARE
+    ) AS locked;
+    IF locked_count <> cardinality(membership_ids) THEN RETURN false; END IF;
+    SELECT array_agg(DISTINCT value::uuid ORDER BY value::uuid) INTO authority_ids
+      FROM jsonb_array_elements_text(initial_authority->'authorityPath') AS path(value);
+    SELECT count(*)::integer INTO locked_count FROM (
+      SELECT permission.id FROM bm.permission_grants AS permission
+       WHERE permission.tenant_id=context_tenant_id AND permission.id=ANY(authority_ids)
+       ORDER BY permission.id FOR SHARE
+    ) AS locked;
+    IF locked_count <> cardinality(authority_ids) THEN RETURN false; END IF;
+    final_authority := bm.resolve_operations_authority(
+      context_tenant_id, context_actor_id, context_membership_id, context_membership_role,
+      NULL, requested_location_id, requested_action, ARRAY['payroll'], true, statement_timestamp()
+    );
+    RETURN final_authority IS NOT DISTINCT FROM initial_authority;
+  END IF;
+  RETURN bm.payroll_has_authority(
+    context_tenant_id, context_actor_id, context_membership_id, context_membership_role,
+    context_support_grant_id, requested_location_id, requested_action
+  );
 END
 $$;
 
@@ -358,7 +466,7 @@ BEGIN
   SELECT * INTO advance_row FROM bm.payroll_advances
    WHERE tenant_id=context.tenant_id AND id=requested_advance_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'advance not found' USING ERRCODE='BM404'; END IF;
-  IF NOT bm.payroll_has_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
+  IF NOT bm.payroll_lock_authority(requested_session_id,context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
        context.support_grant_id,advance_row.location_id,'approve') THEN
     RAISE EXCEPTION 'advance decision not authorized' USING ERRCODE='BM403';
   END IF;
@@ -409,7 +517,7 @@ BEGIN
   IF amount_value <= 0 OR requested_currency !~ '^[A-Z]{3}$' THEN RAISE EXCEPTION 'invalid advance' USING ERRCODE='BM422'; END IF;
   SELECT * INTO context FROM bm.payroll_context(requested_session_id, requested_support_grant_id);
   PERFORM set_config('app.tenant_id', context.tenant_id::text, true);
-  IF NOT bm.payroll_has_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
+  IF NOT bm.payroll_lock_authority(requested_session_id,context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
        context.support_grant_id,requested_location_id,'create') THEN
     RAISE EXCEPTION 'manager advance not authorized' USING ERRCODE='BM403';
   END IF;
@@ -562,7 +670,7 @@ BEGIN
   END IF;
   SELECT * INTO context FROM bm.payroll_context(requested_session_id, requested_support_grant_id);
   PERFORM set_config('app.tenant_id', context.tenant_id::text, true);
-  IF NOT bm.payroll_has_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
+  IF NOT bm.payroll_lock_authority(requested_session_id,context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
        context.support_grant_id,requested_location_id,'create') THEN
     RAISE EXCEPTION 'payment allocation not authorized' USING ERRCODE='BM403';
   END IF;
@@ -600,9 +708,13 @@ BEGIN
   SELECT * INTO replay FROM bm.reserve_operations_command(context.tenant_id, context.actor_id,
     'payroll.payment.allocate', command_key, command_payload);
   IF replay.replayed THEN RETURN replay.stored_response; END IF;
-  SELECT COALESCE(sum(amount_minor_units),0) INTO already_allocated
-    FROM bm.payroll_payment_allocations
-   WHERE tenant_id=context.tenant_id AND payment_event_id=requested_payment_event_id AND status='active';
+  SELECT allocated_minor_units INTO already_allocated
+    FROM bm.payroll_payout_allocation_state
+   WHERE tenant_id=context.tenant_id AND payout_record_id=payout_row.payout_record_id
+   FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'payment allocation state unavailable' USING ERRCODE='BM409', CONSTRAINT='payroll_payment_allocation_conflict';
+  END IF;
   IF already_allocated + amount_value > payout_row.amount_minor_units THEN
     RAISE EXCEPTION 'payment allocation exceeds payout' USING ERRCODE='BM409', CONSTRAINT='payroll_payment_allocation_conflict';
   END IF;
@@ -621,6 +733,9 @@ BEGIN
     (context.tenant_id,allocation_id,requested_location_id,requested_employee_location_id,requested_currency,amount_value,
      requested_payment_event_id,payout_row.payout_record_id,expected_payment_version,requested_pay_period_id,
      requested_advance_id,context.actor_id,transaction_timestamp());
+  UPDATE bm.payroll_payout_allocation_state
+     SET allocated_minor_units = allocated_minor_units + amount_value
+   WHERE tenant_id=context.tenant_id AND payout_record_id=payout_row.payout_record_id;
   PERFORM bm.complete_operations_command(context.tenant_id, context.actor_id, 'payroll.payment.allocate', command_key,
     jsonb_build_object('id',allocation_id,'version',1,'status','accepted','request_id',allocation_id));
   RETURN jsonb_build_object('id',allocation_id,'version',1,'status','accepted','request_id',allocation_id);
@@ -650,7 +765,7 @@ BEGIN
   PERFORM set_config('app.tenant_id', context.tenant_id::text, true);
   SELECT * INTO advance_row FROM bm.payroll_advances WHERE tenant_id=context.tenant_id AND id=requested_advance_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'advance not found' USING ERRCODE='BM404'; END IF;
-  IF NOT bm.payroll_has_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
+  IF NOT bm.payroll_lock_authority(requested_session_id,context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
        context.support_grant_id,advance_row.location_id,'create') THEN
     RAISE EXCEPTION 'repayment not authorized' USING ERRCODE='BM403';
   END IF;
@@ -701,7 +816,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'repayment not found' USING ERRCODE='BM404'; END IF;
   SELECT * INTO advance_row FROM bm.payroll_advances
    WHERE tenant_id=context.tenant_id AND id=repayment_row.advance_id FOR UPDATE;
-  IF NOT bm.payroll_has_authority(context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
+  IF NOT bm.payroll_lock_authority(requested_session_id,context.tenant_id,context.actor_id,context.membership_id,context.membership_role,
        context.support_grant_id,advance_row.location_id,'approve') THEN
     RAISE EXCEPTION 'repayment reversal not authorized' USING ERRCODE='BM403';
   END IF;
@@ -763,31 +878,32 @@ $$;
 CREATE FUNCTION bm.payroll_prevent_allocated_payout_correction()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
-DECLARE allocated bigint;
+DECLARE allocated bigint; current_purpose text; current_subject uuid; current_currency text;
+  prior_tenant_setting text := current_setting('app.tenant_id', true);
 BEGIN
-  SELECT COALESCE(sum(amount_minor_units),0) INTO allocated
-    FROM bm.payroll_payment_allocations
-   WHERE tenant_id=NEW.tenant_id
-     AND payout_record_id=NEW.operation_record_id
-     AND status='active';
+  PERFORM set_config('app.tenant_id', NEW.tenant_id::text, true);
+  SELECT state.allocated_minor_units, payout.purpose, payout.pay_subject_id, payout.currency
+    INTO allocated, current_purpose, current_subject, current_currency
+    FROM bm.operation_records AS record
+    JOIN bm.payout_revisions AS payout
+      ON payout.tenant_id=record.tenant_id AND payout.operation_revision_id=record.current_revision_id
+    JOIN bm.payroll_payout_allocation_state AS state
+      ON state.tenant_id=record.tenant_id AND state.payout_record_id=record.id
+   WHERE record.tenant_id=NEW.tenant_id AND record.id=NEW.operation_record_id
+   FOR SHARE OF state;
   IF allocated > 0 AND (
        NEW.purpose <> 'Payroll' OR NEW.pay_subject_id IS NULL OR
        NEW.amount_minor_units < allocated OR
-       EXISTS (
-         SELECT 1
-           FROM bm.payroll_payment_allocations AS allocation
-          WHERE allocation.tenant_id=NEW.tenant_id
-            AND allocation.payout_record_id=NEW.operation_record_id
-            AND allocation.status='active'
-            AND (allocation.employee_location_assignment_id <> NEW.pay_subject_id OR
-                 allocation.currency <> NEW.currency)
-       )
+       current_purpose <> 'Payroll' OR current_subject <> NEW.pay_subject_id OR
+       current_currency <> NEW.currency
      ) THEN
     RAISE EXCEPTION 'allocated payout correction conflict'
       USING ERRCODE='BM409', CONSTRAINT='payroll_payment_allocation_conflict';
   END IF;
+  PERFORM set_config('app.tenant_id', COALESCE(prior_tenant_setting, ''), true);
   RETURN NEW;
 END
 $$;
@@ -800,16 +916,22 @@ EXECUTE FUNCTION bm.payroll_prevent_allocated_payout_correction();
 CREATE FUNCTION bm.payroll_prevent_allocated_payout_cancel()
 RETURNS trigger
 LANGUAGE plpgsql
+SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
+DECLARE prior_tenant_setting text := current_setting('app.tenant_id', true);
 BEGIN
+  PERFORM set_config('app.tenant_id', OLD.tenant_id::text, true);
   IF NEW.current_state = 'cancelled' AND OLD.current_state <> 'cancelled' AND EXISTS (
-    SELECT 1 FROM bm.payroll_payment_allocations
-     WHERE tenant_id=OLD.tenant_id AND payout_record_id=OLD.id AND status='active'
+    SELECT 1 FROM bm.payroll_payout_allocation_state AS state
+     WHERE state.tenant_id=OLD.tenant_id AND state.payout_record_id=OLD.id
+       AND state.allocated_minor_units > 0
+     FOR SHARE
   ) THEN
     RAISE EXCEPTION 'allocated payout cannot be cancelled'
       USING ERRCODE='BM409', CONSTRAINT='payroll_payment_allocation_conflict';
   END IF;
+  PERFORM set_config('app.tenant_id', COALESCE(prior_tenant_setting, ''), true);
   RETURN NEW;
 END
 $$;
@@ -978,7 +1100,7 @@ BEGIN
   ), pay_amounts AS (
     SELECT pay_projection.*,
            bm.payroll_round_fractional_minor_units(
-             pay_projection.hour_second_amount * power(10::numeric, LEAST(pay_projection.currency_precision,6)) / 3600
+             pay_projection.hour_second_amount * power(10::numeric, pay_projection.currency_precision) / 3600
            ) AS earned_minor_units
       FROM pay_projection
   )
@@ -1016,7 +1138,7 @@ BEGIN
       'worked_seconds', pay_amounts.worked_seconds::text,
       'earning_segments', pay_amounts.earning_segments,
       'pending_exception_ids', COALESCE((SELECT jsonb_agg(e.id ORDER BY e.id) FROM bm.unscheduled_work e WHERE e.tenant_id=pay_amounts.tenant_id AND e.employee_location_assignment_id=pay_amounts.id AND e.current_state='pending'), '[]'::jsonb),
-      'monetary_precision', LEAST(pay_amounts.currency_precision,6),
+      'monetary_precision', pay_amounts.currency_precision,
       'monetary_rounding_policy_id', 'half_away_from_zero_v1'
     ) ORDER BY pay_amounts.id), '[]'::jsonb)
     INTO items
@@ -1026,7 +1148,9 @@ END
 $$;
 
 ALTER FUNCTION bm.payroll_context(uuid,uuid) OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.payroll_initialize_payout_allocation_state() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.payroll_has_authority(uuid,uuid,uuid,text,uuid,uuid,text) OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.payroll_lock_authority(uuid,uuid,uuid,uuid,text,uuid,uuid,text) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.payroll_project_advance(uuid,uuid) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.request_own_advance(uuid,uuid,text,text,date,text) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.list_own_advances(uuid,uuid,integer) OWNER TO bm_queue_executor;
@@ -1046,7 +1170,9 @@ ALTER FUNCTION bm.get_own_pay(uuid,uuid,integer) OWNER TO bm_queue_executor;
 
 REVOKE ALL ON FUNCTION
   bm.payroll_context(uuid,uuid),
+  bm.payroll_initialize_payout_allocation_state(),
   bm.payroll_has_authority(uuid,uuid,uuid,text,uuid,uuid,text),
+  bm.payroll_lock_authority(uuid,uuid,uuid,uuid,text,uuid,uuid,text),
   bm.payroll_project_advance(uuid,uuid),
   bm.payroll_prevent_allocated_payout_correction(),
   bm.payroll_prevent_allocated_payout_cancel(),

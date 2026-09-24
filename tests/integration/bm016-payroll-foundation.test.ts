@@ -240,6 +240,25 @@ async function approveWork(
   });
 }
 
+async function addExactSeconds(instant: string, seconds: string): Promise<string> {
+  const result = await inspector.query<{ value: string }>(
+    "SELECT bm.operations_utc_text($1::timestamptz + ($2::numeric * interval '1 second')) AS value",
+    [instant, seconds]
+  );
+  const value = result.rows[0]?.value;
+  if (value === undefined) throw new Error("Could not calculate exact fixture duration.");
+  return value;
+}
+
+async function currentTestInstant(): Promise<string> {
+  const result = await inspector.query<{ value: string }>(
+    "SELECT bm.operations_utc_text(statement_timestamp()) AS value"
+  );
+  const value = result.rows[0]?.value;
+  if (value === undefined) throw new Error("Could not resolve the current test instant.");
+  return value;
+}
+
 async function ownPayItem(sessionId: string, employeeLocationId: string): Promise<Record<string, unknown>> {
   const page = await getOwnPay(pool, { sessionId, limit: 10 });
   expectSchema(page, validateOwnPayPage, "OwnPayPage response");
@@ -256,6 +275,112 @@ afterAll(async () => {
 });
 
 describe("BM-016 payroll Foundation", () => {
+  it("honors configured currency precision 0 through 9 at the exported OwnPay boundary", async () => {
+    const expectedByPrecision = [
+      "5", "49", "494", "4938", "49383", "493827", "4938268", "49382680", "493826800", "4938268000"
+    ] as const;
+
+    for (let precision = 0; precision <= 9; precision += 1) {
+      const configured = await configuredEmployeePay(`bm016-precision-${precision}`, {
+        currency: "XTS",
+        currencyPrecision: precision
+      });
+      await setEffectiveRate(pool, {
+        sessionId: configured.target.owner.sessionId,
+        locationId: configured.target.locationId,
+        employeeLocationId: configured.employeeLocationId,
+        hourlyRate: "1.234567",
+        currency: "XTS",
+        effectiveFrom: configured.week.rateStart,
+        effectiveUntil: null,
+        calculationPolicyId: randomUUID(),
+        idempotencyKey: randomUUID()
+      });
+      await approveWork(configured.target, configured.subject, configured.employeeLocationId,
+        configured.week.logStart, configured.week.logEnd);
+      expect(await ownPayItem(configured.subject.sessionId, configured.employeeLocationId)).toMatchObject({
+        earned: { currency: "XTS", minor_units: expectedByPrecision[precision] },
+        paid: { currency: "XTS", minor_units: "0" },
+        due: { currency: "XTS", minor_units: expectedByPrecision[precision] },
+        monetary_precision: precision,
+        monetary_rounding_policy_id: "half_away_from_zero_v1"
+      });
+    }
+  });
+
+  it.each([
+    { precision: 7, hourlyRate: "0.000001", belowSeconds: "36178.2", tieSeconds: "36180", aboveSeconds: "36181.8" },
+    { precision: 8, hourlyRate: "0.000001", belowSeconds: "3617.82", tieSeconds: "3618", aboveSeconds: "3618.18" },
+    { precision: 9, hourlyRate: "0.000001", belowSeconds: "361.782", tieSeconds: "361.8", aboveSeconds: "361.818" }
+  ])("rounds precision $precision below/tie/above once and derives allocation-backed paid/due", async ({
+    precision, hourlyRate, belowSeconds, tieSeconds, aboveSeconds
+  }) => {
+    for (const [boundary, seconds, expected] of [
+      ["below", belowSeconds, "100"],
+      ["tie", tieSeconds, "101"],
+      ["above", aboveSeconds, "101"]
+    ] as const) {
+      const configured = await configuredEmployeePay(`bm016-precision-${precision}-${boundary}`, {
+        currency: "XTS",
+        currencyPrecision: precision
+      });
+      await setEffectiveRate(pool, {
+        sessionId: configured.target.owner.sessionId,
+        locationId: configured.target.locationId,
+        employeeLocationId: configured.employeeLocationId,
+        hourlyRate,
+        currency: "XTS",
+        effectiveFrom: configured.week.rateStart,
+        effectiveUntil: null,
+        calculationPolicyId: randomUUID(),
+        idempotencyKey: randomUUID()
+      });
+      const endsAt = await addExactSeconds(configured.week.oneSecondStart, seconds);
+      await approveWork(configured.target, configured.subject, configured.employeeLocationId,
+        configured.week.oneSecondStart, endsAt);
+      const before = await ownPayItem(configured.subject.sessionId, configured.employeeLocationId);
+      expect(before).toMatchObject({
+        earned: { currency: "XTS", minor_units: expected },
+        paid: { currency: "XTS", minor_units: "0" },
+        due: { currency: "XTS", minor_units: expected },
+        monetary_precision: precision
+      });
+
+      if (boundary === "tie") {
+        const payScheduleId = before.pay_schedule_id;
+        if (typeof payScheduleId !== "string") throw new Error("OwnPay did not expose a pay schedule id.");
+        const payout = await createPayout(pool, {
+          sessionId: configured.target.owner.sessionId,
+          locationId: configured.target.locationId,
+          occurredAt: await currentTestInstant(),
+          method: "Cash",
+          purpose: "Payroll",
+          amount: { currency: "XTS", minorUnits: "40" },
+          paySubjectId: configured.employeeLocationId,
+          idempotencyKey: randomUUID()
+        });
+        if (!("economicEventId" in payout) || payout.economicEventId === null) throw new Error("Missing payment event id.");
+        await allocateRecordedPayment(pool, {
+          sessionId: configured.target.owner.sessionId,
+          locationId: configured.target.locationId,
+          employeeLocationId: configured.employeeLocationId,
+          paymentEventId: payout.economicEventId,
+          expectedPaymentVersion: payout.version,
+          amount: { currency: "XTS", minorUnits: "40" },
+          payPeriodId: payScheduleId,
+          idempotencyKey: randomUUID()
+        });
+        expect(await ownPayItem(configured.subject.sessionId, configured.employeeLocationId)).toMatchObject({
+          earned: { currency: "XTS", minor_units: "101" },
+          paid: { currency: "XTS", minor_units: "40" },
+          due: { currency: "XTS", minor_units: "61" },
+          monetary_precision: precision,
+          payment_event_ids: [payout.economicEventId]
+        });
+      }
+    }
+  });
+
   it("rounds final OwnPay monetary amounts half-away-from-zero without per-segment truncation", async () => {
     const helper = await inspector.query<{
       belowHalf: string;
@@ -409,7 +534,7 @@ describe("BM-016 payroll Foundation", () => {
     const payout = await createPayout(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationId,
-      occurredAt: "2026-09-24T16:00:00Z",
+      occurredAt: await currentTestInstant(),
       method: "Cash",
       purpose: "Payroll",
       amount: { currency: "USD", minorUnits: "2500" },
@@ -473,7 +598,7 @@ describe("BM-016 payroll Foundation", () => {
     const payout = await createPayout(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationId,
-      occurredAt: "2026-09-24T16:00:00Z",
+      occurredAt: await currentTestInstant(),
       method: "Cash",
       purpose: "Payroll",
       amount: { currency: "USD", minorUnits: "10000" },

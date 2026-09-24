@@ -10,12 +10,12 @@ export interface ExactMoney {
   readonly source: string;
   readonly amount: string;
   readonly precision: number;
-  readonly rounding: "ROUND_HALF_UP";
+  readonly rounding: "half_away_from_zero_v1";
 }
 
 const decimalPattern = /^([+-]?)(\d+)(?:\.(\d+))?$/u;
 
-export function roundDecimalHalfUp(source: string, precision: number): string {
+export function roundDecimalHalfAwayFromZero(source: string, precision: number): string {
   if (typeof source !== "string") {
     throw new TypeError("Amount must be a plain base-10 decimal string.");
   }
@@ -55,8 +55,10 @@ export function roundMoney(
   return {
     currency: input.currency,
     source,
-    amount: roundDecimalHalfUp(source, precision),
+    amount: roundDecimalHalfAwayFromZero(source, precision),
     precision,
-    rounding: "ROUND_HALF_UP"
+    rounding: "half_away_from_zero_v1"
   };
 }
+
+export const roundDecimalHalfUp = roundDecimalHalfAwayFromZero;

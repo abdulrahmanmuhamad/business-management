@@ -1527,7 +1527,7 @@
             ],
             "pending_exception_ids": [],
             "monetary_precision": 2,
-            "monetary_rounding_policy_id": null
+            "monetary_rounding_policy_id": "half_away_from_zero_v1"
           },
           {
             "subject_membership_id": "00000000-0000-4000-8000-000000000001",
@@ -1574,7 +1574,7 @@
             ],
             "pending_exception_ids": [],
             "monetary_precision": 2,
-            "monetary_rounding_policy_id": null
+            "monetary_rounding_policy_id": "half_away_from_zero_v1"
           }
         ]
       }
@@ -1630,7 +1630,7 @@
             ],
             "pending_exception_ids": [],
             "monetary_precision": 2,
-            "monetary_rounding_policy_id": null
+            "monetary_rounding_policy_id": "half_away_from_zero_v1"
           },
           {
             "subject_membership_id": "00000000-0000-4000-8000-000000000001",
@@ -1677,7 +1677,7 @@
             ],
             "pending_exception_ids": [],
             "monetary_precision": 2,
-            "monetary_rounding_policy_id": null
+            "monetary_rounding_policy_id": "half_away_from_zero_v1"
           }
         ],
         "combined_total": {
@@ -2971,6 +2971,73 @@
           "hidden_payroll_count": 1,
           "cancellation_reason": "private"
         }
+      }
+    },
+    {
+      "name": "advance repayment create request",
+      "schema": "AdvanceRepaymentCreate",
+    "valid": true,
+    "value": {
+      "amount": {
+        "currency": "USD",
+        "minor_units": "6000"
+        },
+        "actual_repayment_at": "2026-09-23T17:00:00Z"
+      }
+    },
+    {
+      "name": "advance repayment history page with reversal markers",
+      "schema": "AdvanceRepaymentPage",
+      "valid": true,
+      "value": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000031",
+            "advance_id": "00000000-0000-4000-8000-000000000030",
+            "amount": {
+              "currency": "USD",
+              "minor_units": "6000"
+            },
+            "actual_repayment_at": "2026-09-23T17:00:00Z",
+            "recorded_at": "2026-09-23T17:01:00Z",
+            "recorded_by": "00000000-0000-4000-8000-000000000006",
+            "reversed_at": "2026-09-23T18:00:00Z",
+            "reversed_by": "00000000-0000-4000-8000-000000000007"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "advance repayment reversal request",
+      "schema": "AdvanceRepaymentReversal",
+      "valid": true,
+      "value": {
+        "reason": "Recorded against the wrong cash envelope."
+      }
+    },
+    {
+      "name": "advance repayment history does not expose reversal reason",
+      "schema": "AdvanceRepaymentPage",
+      "valid": false,
+      "value": {
+        "items": [
+          {
+            "id": "00000000-0000-4000-8000-000000000031",
+            "advance_id": "00000000-0000-4000-8000-000000000030",
+            "amount": {
+              "currency": "USD",
+              "minor_units": "6000"
+            },
+            "actual_repayment_at": "2026-09-23T17:00:00Z",
+            "recorded_at": "2026-09-23T17:01:00Z",
+            "recorded_by": "00000000-0000-4000-8000-000000000006",
+            "reversed_at": null,
+            "reversed_by": null,
+            "reversal_reason": "private"
+          }
+        ],
+        "next_cursor": null
       }
     }
   ],

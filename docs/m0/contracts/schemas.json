@@ -2890,17 +2890,19 @@
         "monetary_precision": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 6
+          "maximum": 9
         },
         "monetary_rounding_policy_id": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Id"
+              "type": "string",
+              "const": "half_away_from_zero_v1"
             },
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Stable monetary display/settlement policy identifier. half_away_from_zero_v1 means round to nearest at configured currency precision, with exact halfway ties rounded away from zero for positive and negative values."
         }
       },
       "required": [
@@ -2925,7 +2927,7 @@
         "monetary_precision",
         "monetary_rounding_policy_id"
       ],
-      "description": "One employee-location/period only; rates all match that relationship. No combined employee payroll total even when currency matches. Exact intervals/operands retained; earned/due display and settlement round only to currency precision. Half-unit tie policy not silently chosen; unresolved edge can return null/configuration_required."
+      "description": "One employee-location/period only; rates all match that relationship. No combined employee payroll total even when currency matches. Exact intervals/operands retained; earned/due display and settlement round only at the final contract boundary to configured currency precision using half_away_from_zero_v1. Missing rates, pay schedules or other required configuration can still return null/configuration_required."
     },
     "AdvanceCreate": {
       "type": "object",
@@ -3150,6 +3152,117 @@
             }
           }
         }
+      ]
+    },
+    "AdvanceRepaymentCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "$ref": "#/$defs/PositiveMoney"
+        },
+        "actual_repayment_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "amount",
+        "actual_repayment_at"
+      ],
+      "description": "Records actual returned money against already-disbursed advance principal only. Idempotency is scoped by tenant, actor and command key; current outstanding disbursed principal is checked atomically and over-repayment is rejected."
+    },
+    "AdvanceRepayment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "advance_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "amount": {
+          "$ref": "#/$defs/PositiveMoney"
+        },
+        "actual_repayment_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "recorded_by": {
+          "$ref": "#/$defs/Id"
+        },
+        "reversed_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Instant"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reversed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "advance_id",
+        "amount",
+        "actual_repayment_at",
+        "recorded_at",
+        "recorded_by",
+        "reversed_at",
+        "reversed_by"
+      ],
+      "description": "Authorized repayment history row. Reversal reason is intentionally not exposed in the list contract."
+    },
+    "AdvanceRepaymentReversal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/Note"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "description": "Reverses one unreversed repayment once. The current repayment state is the concurrency precondition; idempotent replay of an identical accepted reversal returns the original receipt."
+    },
+    "AdvanceRepaymentPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AdvanceRepayment"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
       ]
     },
     "FuelContributionCreate": {

@@ -25,19 +25,24 @@ export interface AdvanceProjection {
   readonly location_id: string;
   readonly employee_location_id: string;
   readonly subject_membership_id: string;
-  readonly source: "employee_request" | "manager_created";
+  readonly source: "employee_request" | "manager_recorded";
   readonly state: "requested" | "approved" | "rejected" | "cancelled";
   readonly version: number;
+  readonly amount: { readonly currency: string; readonly minor_units: string };
   readonly requested_amount: { readonly currency: string; readonly minor_units: string };
   readonly approved_amount: { readonly currency: string; readonly minor_units: string } | null;
   readonly disbursed_amount: { readonly currency: string; readonly minor_units: string };
   readonly net_repaid_amount: { readonly currency: string; readonly minor_units: string };
   readonly outstanding_amount: { readonly currency: string; readonly minor_units: string };
   readonly undisbursed_amount: { readonly currency: string; readonly minor_units: string };
+  readonly payment_event_id: string | null;
+  readonly payment_event_ids: readonly string[];
   readonly payment_status: "unpaid" | "partly_recorded" | "recorded";
   readonly requested_date: string;
   readonly created_at: string;
   readonly updated_at: string;
+  readonly requested_by: string;
+  readonly notes?: string | null;
 }
 
 export interface AdvancePage {
@@ -64,7 +69,6 @@ export interface CreateManagerAdvanceInput extends PayrollSessionContext {
   readonly locationId: string;
   readonly employeeLocationId: string;
   readonly amount: PayrollExactMoney;
-  readonly requestedDate: string;
   readonly idempotencyKey: string;
 }
 
@@ -234,12 +238,11 @@ export function createManagerAdvance(pool: DatabasePool, input: CreateManagerAdv
   assertUuid(input.locationId, "locationId");
   assertUuid(input.employeeLocationId, "employeeLocationId");
   assertMoney(input.amount);
-  assertDate(input.requestedDate, "requestedDate");
   assertIdempotencyKey(input.idempotencyKey);
   return withApplicationTransaction(pool, (client) => selectJson(client,
-    "SELECT bm.create_manager_advance($1,$2,$3,$4,$5,$6,$7::date,$8) AS result",
+    "SELECT bm.create_manager_advance($1,$2,$3,$4,$5,$6,$7) AS result",
     [input.sessionId, input.supportGrantId ?? null, input.locationId, input.employeeLocationId,
-      input.amount.minorUnits, input.amount.currency, input.requestedDate, input.idempotencyKey]
+      input.amount.minorUnits, input.amount.currency, input.idempotencyKey]
   ));
 }
 

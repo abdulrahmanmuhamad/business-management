@@ -4237,6 +4237,51 @@
           "projection": "restricted"
         }
       ]
+    },
+    {
+      "name": "BM-016 unpaid advance has no payment references",
+      "rule": "advance_payment_event_representation",
+      "valid": true,
+      "advance": {
+        "payment_event_id": null,
+        "payment_event_ids": []
+      }
+    },
+    {
+      "name": "BM-016 single-payout advance exposes compatibility reference",
+      "rule": "advance_payment_event_representation",
+      "valid": true,
+      "advance": {
+        "payment_event_id": "00000000-0000-4000-8000-000000000201",
+        "payment_event_ids": [
+          "00000000-0000-4000-8000-000000000201"
+        ]
+      }
+    },
+    {
+      "name": "BM-016 multi-payout advance keeps singular reference null",
+      "rule": "advance_payment_event_representation",
+      "valid": true,
+      "advance": {
+        "payment_event_id": null,
+        "payment_event_ids": [
+          "00000000-0000-4000-8000-000000000201",
+          "00000000-0000-4000-8000-000000000202"
+        ]
+      }
+    },
+    {
+      "name": "BM-016 multi-payout advance cannot choose an arbitrary singular reference",
+      "rule": "advance_payment_event_representation",
+      "valid": false,
+      "rejection_reason": "advance payment_event_id is null for unpaid or multi-payout states and equals the only ID for single-payout states",
+      "advance": {
+        "payment_event_id": "00000000-0000-4000-8000-000000000202",
+        "payment_event_ids": [
+          "00000000-0000-4000-8000-000000000201",
+          "00000000-0000-4000-8000-000000000202"
+        ]
+      }
     }
   ]
 }

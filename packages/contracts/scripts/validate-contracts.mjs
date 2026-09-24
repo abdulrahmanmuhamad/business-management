@@ -611,6 +611,22 @@ function validateSemanticCase(example) {
         };
   }
 
+  if (example.rule === "advance_payment_event_representation") {
+    const paymentIds = example.advance?.payment_event_ids ?? [];
+    const singular = example.advance?.payment_event_id ?? null;
+    const expectedSingular = paymentIds.length === 1 ? paymentIds[0] : null;
+    const unique = new Set(paymentIds);
+    const valid =
+      unique.size === paymentIds.length &&
+      singular === expectedSingular;
+    return valid
+      ? { valid: true }
+      : {
+          valid: false,
+          reason: "advance payment_event_id is null for unpaid or multi-payout states and equals the only ID for single-payout states"
+        };
+  }
+
   throw new Error(`Unknown semantic example rule ${JSON.stringify(example.rule)}`);
 }
 

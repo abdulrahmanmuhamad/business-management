@@ -10,6 +10,7 @@ import {
   allocateRecordedPayment,
   assignLocation,
   createDatabasePool,
+  createManagerAdvance,
   createPayout,
   createTenantFoundation,
   decideEmployeeAdvance,
@@ -47,6 +48,7 @@ const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false, 
 addFormats(ajv);
 ajv.addSchema(schemaDocument, schemaUri);
 const validateOwnPayPage = ajv.compile({ $ref: `${schemaUri}#/$defs/OwnPayPage` });
+const validateAdvance = ajv.compile({ $ref: `${schemaUri}#/$defs/Advance` });
 const validateRepaymentHistoryPage = ajv.compile({ $ref: `${schemaUri}#/$defs/AdvanceRepaymentPage` });
 const validateMutationReceipt = ajv.compile({ $ref: `${schemaUri}#/$defs/MutationReceipt` });
 
@@ -268,6 +270,27 @@ async function ownPayItem(sessionId: string, employeeLocationId: string): Promis
   ) as Record<string, unknown> | undefined;
   if (item === undefined) throw new Error("OwnPay item was not returned for the employee-location fixture.");
   return item;
+}
+
+function publicAdvance(value: Record<string, unknown>): Record<string, unknown> {
+  const serialized: Record<string, unknown> = {
+    id: value.id,
+    version: value.version,
+    subject_membership_id: value.subject_membership_id,
+    source: value.source,
+    amount: value.amount,
+    state: value.state,
+    payment_event_id: value.payment_event_id,
+    payment_event_ids: value.payment_event_ids,
+    location_id: value.location_id,
+    requested_date: value.requested_date,
+    created_at: value.created_at,
+    requested_by: value.requested_by,
+    payment_status: value.payment_status,
+    employee_location_id: value.employee_location_id
+  };
+  if (typeof value.notes === "string") serialized.notes = value.notes;
+  return serialized;
 }
 
 afterAll(async () => {
@@ -579,6 +602,14 @@ describe("BM-016 payroll Foundation", () => {
       requestedDate: "2026-09-24",
       idempotencyKey: randomUUID()
     });
+    expect(requested).toMatchObject({
+      source: "employee_request",
+      amount: { currency: "USD", minor_units: "20000" },
+      payment_event_id: null,
+      payment_event_ids: [],
+      requested_by: subject.userId
+    });
+    expectSchema(publicAdvance(requested as unknown as Record<string, unknown>), validateAdvance, "employee Advance response");
     expect((await listOwnAdvances(pool, { sessionId: subject.sessionId })).items.map((item) => item.id))
       .toContain(requested.id);
     const approved = await decideEmployeeAdvance(pool, {
@@ -621,10 +652,46 @@ describe("BM-016 payroll Foundation", () => {
       advanceId: approved.id
     })).toMatchObject({
       payment_status: "partly_recorded",
+      payment_event_id: payout.economicEventId,
+      payment_event_ids: [payout.economicEventId],
       disbursed_amount: { currency: "USD", minor_units: "10000" },
       outstanding_amount: { currency: "USD", minor_units: "10000" },
       undisbursed_amount: { currency: "USD", minor_units: "10000" }
     });
+    const secondPayout = await createPayout(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      occurredAt: await currentTestInstant(),
+      method: "Cash",
+      purpose: "Payroll",
+      amount: { currency: "USD", minorUnits: "10000" },
+      paySubjectId: employeeLocationId,
+      idempotencyKey: randomUUID()
+    });
+    if (!("economicEventId" in secondPayout) || secondPayout.economicEventId === null) throw new Error("Missing second payment event id.");
+    await allocateRecordedPayment(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      employeeLocationId,
+      paymentEventId: secondPayout.economicEventId,
+      expectedPaymentVersion: secondPayout.version,
+      amount: { currency: "USD", minorUnits: "10000" },
+      advanceId: approved.id,
+      idempotencyKey: randomUUID()
+    });
+    const fullyDisbursed = await getAuthorizedAdvance(pool, {
+      sessionId: target.owner.sessionId,
+      advanceId: approved.id
+    });
+    expect(fullyDisbursed).toMatchObject({
+      payment_status: "recorded",
+      payment_event_id: null,
+      disbursed_amount: { currency: "USD", minor_units: "20000" },
+      outstanding_amount: { currency: "USD", minor_units: "20000" },
+      undisbursed_amount: { currency: "USD", minor_units: "0" }
+    });
+    expect(new Set(fullyDisbursed?.payment_event_ids)).toEqual(new Set([payout.economicEventId, secondPayout.economicEventId]));
+    expectSchema(publicAdvance(fullyDisbursed as unknown as Record<string, unknown>), validateAdvance, "multi-payout Advance response");
     const repayKey = randomUUID();
     const repayment = await recordAdvanceRepayment(pool, {
       sessionId: target.owner.sessionId,
@@ -644,7 +711,7 @@ describe("BM-016 payroll Foundation", () => {
     await expect(recordAdvanceRepayment(pool, {
       sessionId: target.owner.sessionId,
       advanceId: approved.id,
-      amount: { currency: "USD", minorUnits: "5000" },
+      amount: { currency: "USD", minorUnits: "15000" },
       actualRepaymentAt: "2026-09-23T18:00:00Z",
       idempotencyKey: randomUUID()
     })).rejects.toMatchObject({ conflictKind: "STATE_CONFLICT" });
@@ -653,7 +720,7 @@ describe("BM-016 payroll Foundation", () => {
       advanceId: approved.id
     })).toMatchObject({
       net_repaid_amount: { currency: "USD", minor_units: "6000" },
-      outstanding_amount: { currency: "USD", minor_units: "4000" }
+      outstanding_amount: { currency: "USD", minor_units: "14000" }
     });
     await reverseAdvanceRepayment(pool, {
       sessionId: target.owner.sessionId,
@@ -672,7 +739,7 @@ describe("BM-016 payroll Foundation", () => {
       advanceId: approved.id
     })).toMatchObject({
       net_repaid_amount: { currency: "USD", minor_units: "0" },
-      outstanding_amount: { currency: "USD", minor_units: "10000" }
+      outstanding_amount: { currency: "USD", minor_units: "20000" }
     });
     const repaymentHistory = await listAdvanceRepaymentHistory(pool, {
       sessionId: target.owner.sessionId,
@@ -700,5 +767,125 @@ describe("BM-016 payroll Foundation", () => {
     })).toBeNull();
     expect((await listAuthorizedAdvances(pool, { sessionId: outsider.sessionId })).items)
       .toEqual([]);
+  });
+
+  it("creates manager-recorded advances from contracted input and preserves derived date on replay", async () => {
+    const target = await fixture("bm016-manager-advance");
+    const subject = await employee(target, "bm016-manager-advance-employee");
+    const employeeLocationId = requireEmployeeLocationId(subject);
+    const key = randomUUID();
+    const created = await createManagerAdvance(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      employeeLocationId,
+      amount: { currency: "USD", minorUnits: "7500" },
+      idempotencyKey: key
+    });
+    expect(created).toMatchObject({
+      source: "manager_recorded",
+      state: "approved",
+      amount: { currency: "USD", minor_units: "7500" },
+      requested_amount: { currency: "USD", minor_units: "7500" },
+      approved_amount: { currency: "USD", minor_units: "7500" },
+      payment_status: "unpaid",
+      payment_event_id: null,
+      payment_event_ids: [],
+      requested_by: target.owner.userId,
+      employee_location_id: employeeLocationId
+    });
+    expectSchema(publicAdvance(created as unknown as Record<string, unknown>), validateAdvance, "manager Advance response");
+    await inspector.query("BEGIN");
+    try {
+      await inspector.query("SET LOCAL ROLE bm_queue_executor");
+      await inspector.query("SELECT set_config('app.tenant_id',$1,true)", [target.tenantId]);
+      const internal = await inspector.query<{ source: string; requestedBy: string }>(
+        `SELECT source,
+                requested_by_actor_id::text AS "requestedBy"
+           FROM bm.payroll_advances
+          WHERE tenant_id=$1::uuid AND id=$2`,
+        [target.tenantId, created.id]
+      );
+      expect(internal.rows[0]).toEqual({
+        source: "manager_created",
+        requestedBy: target.owner.userId
+      });
+    } finally {
+      await inspector.query("ROLLBACK");
+    }
+    const replayed = await createManagerAdvance(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      employeeLocationId,
+      amount: { currency: "USD", minorUnits: "7500" },
+      idempotencyKey: key
+    });
+    expect(replayed).toEqual(created);
+    expect(replayed.requested_date).toBe(created.requested_date);
+  });
+
+  it("replays pre-043 manager-created idempotency entries through the contracted input", async () => {
+    const target = await fixture("bm016-manager-advance-pre043");
+    const subject = await employee(target, "bm016-manager-advance-pre043-employee");
+    const employeeLocationId = requireEmployeeLocationId(subject);
+    const key = randomUUID();
+    const advanceId = randomUUID();
+    await inspector.query("BEGIN");
+    try {
+      await inspector.query("SET LOCAL ROLE bm_queue_executor");
+      await inspector.query("SELECT set_config('app.tenant_id',$1,true)", [target.tenantId]);
+      await inspector.query(
+        `INSERT INTO bm.payroll_advances
+           (tenant_id,id,location_id,employee_location_assignment_id,subject_membership_id,source,state,
+            requested_amount_minor_units,approved_amount_minor_units,currency,requested_date,requested_by_actor_id,
+            decided_by_actor_id,decided_at,version,created_at,updated_at)
+         VALUES ($1,$2,$3,$4,$5,'manager_created','approved',
+                 9100,9100,'USD','2026-09-20',$6,$6,'2026-09-20T16:00:00Z',
+                 1,'2026-09-20T16:00:00Z','2026-09-20T16:00:00Z')`,
+        [target.tenantId, advanceId, target.locationId, employeeLocationId, subject.membershipId, target.owner.userId]
+      );
+      await inspector.query(
+        `INSERT INTO bm.payroll_advance_revisions
+           (tenant_id,id,advance_id,version,actor_user_id,actor_kind,action,saved_at)
+         VALUES ($1,$2,$3,1,$4,'user','manager_created','2026-09-20T16:00:00Z')`,
+        [target.tenantId, randomUUID(), advanceId, target.owner.userId]
+      );
+      await inspector.query(
+        `INSERT INTO bm.idempotency_records
+           (tenant_id,actor_id,operation,idempotency_key,request_hash,status,response,completed_at)
+         VALUES ($1,$2,'payroll.advance.manager_create',$3,
+                 bm.operations_command_hash(jsonb_build_object(
+                   'location_id',$4::uuid,
+                   'employee_location_id',$5::uuid,
+                   'amount_minor_units','9100',
+                   'currency','USD',
+                   'requested_date','2026-09-20'::date
+                 )),
+                 'completed',jsonb_build_object('advanceId',$6::uuid),'2026-09-20T16:00:00Z')`,
+        [target.tenantId, target.owner.userId, key, target.locationId, employeeLocationId, advanceId]
+      );
+      await inspector.query("COMMIT");
+    } catch (error) {
+      await inspector.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
+
+    const replayed = await createManagerAdvance(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      employeeLocationId,
+      amount: { currency: "USD", minorUnits: "9100" },
+      idempotencyKey: key
+    });
+    expect(replayed).toMatchObject({
+      id: advanceId,
+      source: "manager_recorded",
+      state: "approved",
+      amount: { currency: "USD", minor_units: "9100" },
+      requested_by: target.owner.userId,
+      requested_date: "2026-09-20",
+      payment_event_id: null,
+      payment_event_ids: []
+    });
+    expectSchema(publicAdvance(replayed as unknown as Record<string, unknown>), validateAdvance, "pre-043 replay Advance response");
   });
 });

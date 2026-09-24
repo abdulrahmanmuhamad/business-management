@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from "node:fs";
+import type { Socket } from "node:net";
 import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, assignLocation, createDatabasePool, createTenantFoundation,
@@ -37,9 +39,62 @@ async function runCleanup(stages: readonly { name: string; run: () => Promise<vo
   const failures: Error[] = [];
   for (const stage of stages) {
     try { await stage.run(); }
-    catch (error) { failures.push(new Error(`${stage.name}: ${error instanceof Error ? error.message : String(error)}`)); }
+    catch (error) { failures.push(new Error(`${stage.name}: ${error instanceof Error ? error.message : String(error)}`, { cause: error })); }
   }
   if (failures.length > 0) throw new AggregateError(failures, "BM-015 bridge cleanup failed.");
+}
+
+async function withCleanup(work: () => Promise<void>, cleanup: () => Promise<void>): Promise<void> {
+  const failures: unknown[] = [];
+  try { await work(); } catch (error) { failures.push(error); }
+  try { await cleanup(); } catch (error) { failures.push(error); }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, "Manager time-log operation and cleanup failed.");
+}
+
+interface ManagerCreateBackend {
+  pid: number;
+  role: string | null;
+  backend_type: string | null;
+  state: string | null;
+  application_name: string | null;
+}
+async function waitForManagerCreateDisconnect(
+  name: string, timeoutMs = 3_000,
+  onPending = (backends: ManagerCreateBackend[]): void => {
+    console.info("BM-015 manager-create disconnect pending", { database: name, backends });
+  }
+): Promise<void> {
+  if (!/^bm015_create_[0-9a-f]{16}$/u.test(name)) {
+    throw new Error("Not an exact disposable manager-create database.");
+  }
+  const deadline = performance.now() + timeoutMs;
+  let reported = false;
+  for (;;) {
+    const result = await sourceInspector.query<ManagerCreateBackend>(
+      `SELECT pid,usename AS role,backend_type,state,left(application_name,80) AS application_name
+         FROM pg_stat_activity WHERE datname=$1 ORDER BY pid LIMIT 20`, [name]
+    );
+    if (result.rows.length === 0) return;
+    if (!reported) { reported = true; onPending(result.rows); }
+    if (performance.now() >= deadline) {
+      throw new Error(`Exact manager-create database still has backends: ${JSON.stringify(result.rows)}`);
+    }
+    await delay(Math.min(25, Math.max(1, deadline - performance.now())));
+  }
+}
+
+async function dropManagerCreateDatabase(
+  name: string, onPending?: (backends: ManagerCreateBackend[]) => void
+): Promise<void> {
+  // pg-pool end() can resolve before PostgreSQL completes backend disconnection.
+  await waitForManagerCreateDisconnect(name, 3_000, onPending);
+  await sourceInspector.query(`DROP DATABASE ${name}`);
+}
+
+async function assertManagerCreateAbsent(name: string): Promise<void> {
+  const remaining = await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname=$1", [name]);
+  if (remaining.rowCount !== 0) throw new Error("Exact test database remains.");
 }
 
 beforeAll(async () => {
@@ -65,9 +120,10 @@ afterAll(async () => {
     { name: "close inspector pool", run: async () => { await inspector?.end(); } },
     { name: "drop exact bridge test database", run: async () => {
       if (!created) return;
-      await sourceInspector.query(`DROP DATABASE ${databaseName} WITH (FORCE)`);
-      const remaining = await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname=$1", [databaseName]);
-      if (remaining.rowCount !== 0) throw new Error("Exact test database remains.");
+      await dropManagerCreateDatabase(databaseName);
+    } },
+    { name: "verify exact bridge test database absent", run: async () => {
+      if (created) await assertManagerCreateAbsent(databaseName);
     } },
     { name: "close source inspector", run: async () => { await sourceInspector.end(); } }
   ]);
@@ -222,6 +278,99 @@ async function snapshot(target: Fixture) {
 }
 let reproduction: {target:Fixture; subject:Actor; manager:Actor; inputs:TimeLogCreateInput[]} | undefined;
 describe("BM-015 selected employee creation",()=>{
+  it("waits for its restricted-role backend after pool end without forcing or targeting another database", async () => {
+    const privileges = await sourceInspector.query<{ rolsuper: boolean; signal: boolean; runtime_member: boolean }>(
+      `SELECT rolsuper,pg_has_role(current_user,'pg_signal_backend','MEMBER') AS signal,
+              pg_has_role(current_user,$1,'MEMBER') AS runtime_member
+         FROM pg_roles WHERE rolname=current_user`, [new URL(testRuntimeUrl).username]
+    );
+    expect(privileges.rows[0]).toEqual({ rolsuper: false, signal: false, runtime_member: false });
+    await expect(waitForManagerCreateDisconnect("bm_test", 1)).rejects.toThrow(
+      "Not an exact disposable manager-create database."
+    );
+    const name = `bm015_create_${randomBytes(8).toString("hex")}`;
+    const url = new URL(testRuntimeUrl);
+    url.pathname = `/${name}`;
+    url.searchParams.set("application_name", "bm015_manager_disconnect_regression");
+    const closing = createDatabasePool(url.toString());
+    let stream: Socket | undefined;
+    let client: TenantClient | undefined;
+    let ended = false, databaseCreated = false;
+    await withCleanup(async () => {
+      await sourceInspector.query(`CREATE DATABASE ${name}`); databaseCreated = true;
+      client = await closing.connect();
+      const diagnostic = await client.query<ManagerCreateBackend>(
+        `SELECT pid,usename AS role,backend_type,state,application_name
+           FROM pg_stat_activity WHERE datname=$1 AND pid=pg_backend_pid()`, [name]
+      );
+      expect(diagnostic.rows[0]).toMatchObject({ role: new URL(testRuntimeUrl).username,
+        backend_type: "client backend", application_name: "bm015_manager_disconnect_regression" });
+      stream = (client as TenantClient & { connection: { stream: Socket } }).connection.stream;
+      stream.cork(); client.release(); client = undefined;
+      await closing.end(); ended = true;
+      expect(closing.totalCount).toBe(0);
+      await expect(sourceInspector.query(`DROP DATABASE ${name} WITH (FORCE)`))
+        .rejects.toMatchObject({ code: "42501", message: "permission denied to terminate process" });
+      let observed = false;
+      await dropManagerCreateDatabase(name, (backends) => {
+        expect(backends).toHaveLength(1);
+        expect(backends[0]?.pid).toBe(diagnostic.rows[0]?.pid);
+        observed = true;
+        stream?.uncork();
+      });
+      expect(observed).toBe(true);
+      await assertManagerCreateAbsent(name); databaseCreated = false;
+      expect((await sourceInspector.query<{ database: string }>("SELECT current_database() AS database")).rows)
+        .toEqual([{ database: "bm_test" }]);
+    }, async () => {
+      stream?.uncork(); client?.release();
+      await runCleanup([
+        { name: "close regression runtime", run: async () => { if (!ended) await closing.end(); } },
+        { name: "drop regression database", run: async () => {
+          if (databaseCreated) await dropManagerCreateDatabase(name);
+        } },
+        { name: "verify regression database absent", run: async () => { await assertManagerCreateAbsent(name); } }
+      ]);
+    });
+  });
+
+  it("bounds persistent-backend cleanup and retains original and independent cleanup failures", async () => {
+    const name = `bm015_create_${randomBytes(8).toString("hex")}`;
+    const url = new URL(testRuntimeUrl); url.pathname = `/${name}`;
+    const held = createDatabasePool(url.toString());
+    const original = new Error("original manager-create test failure");
+    let databaseCreated = false, attempted = false;
+    await withCleanup(async () => {
+      await sourceInspector.query(`CREATE DATABASE ${name}`); databaseCreated = true;
+      await held.query("SELECT 1");
+      const failure = await withCleanup(async () => { throw original; }, async () => { await runCleanup([
+        { name: "disconnect wait", run: async () => { await dropManagerCreateDatabase(name); } },
+        { name: "verify absence", run: async () => { attempted = true; await assertManagerCreateAbsent(name); } }
+      ]); }).then(() => null, (error: unknown) => error);
+      expect(failure).toBeInstanceOf(AggregateError);
+      const combined = (failure as AggregateError).errors as Error[];
+      expect(combined).toHaveLength(2);
+      expect(combined[0]).toBe(original);
+      const errors = (combined[1] as AggregateError).errors as Error[];
+      expect(errors).toHaveLength(2);
+      expect(errors[0]?.message).toContain("Exact manager-create database still has backends");
+      expect(errors[0]?.cause).toBeInstanceOf(Error);
+      expect(errors[1]?.message).toContain("Exact test database remains");
+      expect(attempted).toBe(true);
+      expect((await held.query("SELECT 1 AS alive")).rows).toEqual([{ alive: 1 }]);
+      expect((await sourceInspector.query<{ database: string }>("SELECT current_database() AS database")).rows)
+        .toEqual([{ database: "bm_test" }]);
+    }, async () => {
+      await runCleanup([
+        { name: "release held backend", run: async () => { await held.end(); } },
+        { name: "drop regression database", run: async () => {
+          if (databaseCreated) await dropManagerCreateDatabase(name);
+        } },
+        { name: "verify regression database absent", run: async () => { await assertManagerCreateAbsent(name); } }
+      ]);
+    });
+  });
+
   it("reproduces owner AND manager denial on unchanged 039 with real subject coverage",async()=>{
     const target=await fixture("general-before"), subject=await employee(target,"covered-subject");
     const delegated=await manager(target,"delegated-actor");

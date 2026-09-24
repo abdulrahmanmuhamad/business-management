@@ -7,6 +7,7 @@ export * from "./foundation.js";
 export * from "./identity.js";
 export * from "./jobs.js";
 export * from "./operations.js";
+export * from "./payroll.js";
 export {
   createAuthDatabasePool,
   createDatabasePool,

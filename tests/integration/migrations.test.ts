@@ -103,6 +103,8 @@ const bm015ManagerMigrations = ["040_bm015_manager_time_log_creation.sql"];
 const bm015ManagerChecksum = "cab4062e60cac3bd04d3bc0e69df10c99b3cd5e15db7c9bb419adcee29a8cd68";
 const bm015EmployeeLocationMigrations = ["041_bm015_employee_location_creation.sql"];
 const bm015EmployeeLocationChecksum = "00b1dae4b25b4ac23d45665c6dfed81736daee6d9b1e396b610a77b460385f45";
+const bm016PayrollMigrations = ["042_bm016_payroll_advances_allocations.sql"];
+const bm016PayrollChecksum = "1ef3d95d69400130f1449f8b592e99966d438cfad818fa7d09076a314157d343";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -111,7 +113,7 @@ const allMigrations = [
   ...mg04ConcurrencyMigrations, ...mg04PayoutMigrations, ...bm013FoundationMigrations,
   ...bm014FoundationMigrations, ...bm014ReasonVisibilityMigrations,
   ...bm015TimekeepingMigrations, ...bm015BridgeMigrations, ...bm015ManagerMigrations,
-  ...bm015EmployeeLocationMigrations
+  ...bm015EmployeeLocationMigrations, ...bm016PayrollMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -795,7 +797,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-11)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-12)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -806,7 +808,8 @@ describe("forward migration discipline", () => {
           "applied 038_bm015_timekeeping_foundation.sql",
           "applied 039_bm015_application_foundation_bridge.sql",
           "applied 040_bm015_manager_time_log_creation.sql",
-          "applied 041_bm015_employee_location_creation.sql"
+          "applied 041_bm015_employee_location_creation.sql",
+          "applied 042_bm016_payroll_advances_allocations.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1430,7 +1433,8 @@ describe("forward migration discipline", () => {
           "applied 038_bm015_timekeeping_foundation.sql",
           "applied 039_bm015_application_foundation_bridge.sql",
           "applied 040_bm015_manager_time_log_creation.sql",
-          "applied 041_bm015_employee_location_creation.sql"
+          "applied 041_bm015_employee_location_creation.sql",
+          "applied 042_bm016_payroll_advances_allocations.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1684,7 +1688,8 @@ describe("forward migration discipline", () => {
           "applied 038_bm015_timekeeping_foundation.sql",
           "applied 039_bm015_application_foundation_bridge.sql",
           "applied 040_bm015_manager_time_log_creation.sql",
-          "applied 041_bm015_employee_location_creation.sql"
+          "applied 041_bm015_employee_location_creation.sql",
+          "applied 042_bm016_payroll_advances_allocations.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1879,7 +1884,8 @@ describe("forward migration discipline", () => {
           "applied 038_bm015_timekeeping_foundation.sql",
           "applied 039_bm015_application_foundation_bridge.sql",
           "applied 040_bm015_manager_time_log_creation.sql",
-          "applied 041_bm015_employee_location_creation.sql"
+          "applied 041_bm015_employee_location_creation.sql",
+          "applied 042_bm016_payroll_advances_allocations.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2127,7 +2133,8 @@ describe("forward migration discipline", () => {
           "applied 038_bm015_timekeeping_foundation.sql",
           "applied 039_bm015_application_foundation_bridge.sql",
           "applied 040_bm015_manager_time_log_creation.sql",
-          "applied 041_bm015_employee_location_creation.sql"
+          "applied 041_bm015_employee_location_creation.sql",
+          "applied 042_bm016_payroll_advances_allocations.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2847,13 +2854,25 @@ describe("R2-01 clean checkout migration integrity", () => {
     expect(migrationChecksums(source).checksum).toBe(bm015BridgeChecksum);
   });
   it("adds only 041 after byte-identical 001-040 history and pins its checksum", () => {
-    expect(allMigrations.at(-1)).toBe(bm015EmployeeLocationMigrations[0]);
+    expect(allMigrations.at(40)).toBe(bm015EmployeeLocationMigrations[0]);
     expect(readdirSync(directory).filter((name) => /^041_.*\.sql$/u.test(name)))
       .toEqual(bm015EmployeeLocationMigrations);
     expect(migrationChecksums(readFileSync(resolve(directory,bm015EmployeeLocationMigrations[0] ?? ""))).checksum)
       .toBe(bm015EmployeeLocationChecksum);
     for (const name of allMigrations.slice(0,40)) {
       const blob=spawnSync("git",["show",`443b4e8c2eb8f5c0108d8a6ebb5caaff7e1ac6eb:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("adds only 042 after byte-identical 001-041 history and pins its checksum", () => {
+    expect(allMigrations.at(-1)).toBe(bm016PayrollMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^042_.*\.sql$/u.test(name)))
+      .toEqual(bm016PayrollMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,bm016PayrollMigrations[0] ?? ""))).checksum)
+      .toBe(bm016PayrollChecksum);
+    for (const name of allMigrations.slice(0,41)) {
+      const blob=spawnSync("git",["show",`3f9234a1efb5580128de63bd56429cf7db38cce1:packages/database/migrations/${name}`],{cwd:root});
       expect(blob.status,blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
@@ -2894,6 +2913,7 @@ describe("R2-01 clean checkout migration integrity", () => {
       const replay=run("migrate.mjs",url);
       expect(replay.status,replay.stderr).toBe(0);
       expect(replay.stdout).toContain("unchanged 041_bm015_employee_location_creation.sql");
+      expect(replay.stdout).toContain("unchanged 042_bm016_payroll_advances_allocations.sql");
     } finally { await database.end(); }
   }));
   it.each([38,39])("upgrades populated %s history without changing responses or business effects", async (priorCount) => {
@@ -3040,6 +3060,13 @@ describe("R2-01 clean checkout migration integrity", () => {
         const beforeBridge=await bridgeSnapshot();
         const before=await snapshot();
         const beforePay=await getOwnPay(runtime,{sessionId:employeeSession,limit:10});
+        const expectedPayAfter042={
+          ...beforePay,
+          items: beforePay.items.map((item) => ({
+            ...(item as Record<string, unknown>),
+            monetary_rounding_policy_id: "half_away_from_zero_v1"
+          }))
+        };
         await migrator.query("BEGIN");
         try {
           await expect(migrator.query(
@@ -3060,7 +3087,7 @@ describe("R2-01 clean checkout migration integrity", () => {
         const after=await snapshot();
         expect(after.rows).toEqual(before.rows);
         expect(await bridgeSnapshot()).toEqual(beforeBridge);
-        expect(await getOwnPay(runtime,{sessionId:employeeSession,limit:10})).toEqual(beforePay);
+        expect(await getOwnPay(runtime,{sessionId:employeeSession,limit:10})).toEqual(expectedPayAfter042);
         expect(await createTimeLog(runtime,creation)).toEqual(log);
         expect(await correctTimeLog(runtime,correction)).toEqual(stored);
         const security=await migrator.query(`SELECT pg_get_userbyid(p.proowner) AS owner,
@@ -3335,3 +3362,5 @@ describe("R2-01 clean checkout migration integrity", () => {
     }
   }), 45_000);
 });
+
+

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 import { idempotencyKey, requireSameOrigin, strictObjectBody, uuidString } from "../../apps/web/lib/api-security";
 import { authenticationIpOptions, resolveAuthEnvironment } from "../../apps/web/lib/auth-environment";
@@ -46,7 +47,24 @@ describe("BM-007 authentication security remediation", () => {
       "AUTH_MAIL_MODE", "AUTH_TEST_CAPTURE_TOKEN", "AUTH_TRUSTED_PROXY_CIDRS", "DATABASE_URL"
     ] as const;
     const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+    // These factories are downstream of environment validation. Loading their
+    // complete dependency graphs obscures this module-load security regression.
+    // Resolve from the web workspace, which owns these package dependencies.
+    const webRequire = createRequire(new URL("../../apps/web/package.json", import.meta.url));
+    const dependencyIds = ["better-auth", "better-auth/plugins", "@better-auth/passkey"]
+      .map((name) => webRequire.resolve(name).replaceAll("\\", "/"));
+    const initializeAuth = vi.fn(() => ({ handler: vi.fn() }));
+    const createPool = vi.fn(() => ({ query: vi.fn() }));
+    const emailOTP = vi.fn(() => ({}));
+    const passkey = vi.fn(() => ({}));
+    const consumeOtpPrincipalRateLimit = vi.fn();
+    const authGlobal = globalThis as typeof globalThis & { bmAuthPool?: unknown };
+    const previousPool = authGlobal.bmAuthPool;
     try {
+      vi.doMock(dependencyIds[0], () => ({ betterAuth: initializeAuth }));
+      vi.doMock(dependencyIds[1], () => ({ emailOTP }));
+      vi.doMock(dependencyIds[2], () => ({ passkey }));
+      vi.doMock("@bm/database", () => ({ createAuthDatabasePool: createPool, consumeOtpPrincipalRateLimit }));
       process.env.BM_ENV = "production";
       process.env.BETTER_AUTH_SECRET = "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM";
       process.env.AUTH_MAIL_MODE = "external";
@@ -58,7 +76,15 @@ describe("BM-007 authentication security remediation", () => {
       delete process.env.AUTH_TRUSTED_PROXY_CIDRS;
       vi.resetModules();
       await expect(import("../../apps/web/lib/auth?missing-deployed-origin")).rejects.toThrow("BETTER_AUTH_URL");
+      for (const factory of [initializeAuth, createPool, emailOTP, passkey, consumeOtpPrincipalRateLimit]) {
+        expect(factory).not.toHaveBeenCalled();
+      }
+      expect(authGlobal.bmAuthPool).toBe(previousPool);
     } finally {
+      for (const id of dependencyIds) vi.doUnmock(id);
+      vi.doUnmock("@bm/database");
+      if (previousPool === undefined) delete authGlobal.bmAuthPool;
+      else authGlobal.bmAuthPool = previousPool;
       for (const name of names) {
         const value = previous[name];
         if (value === undefined) Reflect.deleteProperty(process.env, name);

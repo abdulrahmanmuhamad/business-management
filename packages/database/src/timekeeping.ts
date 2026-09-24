@@ -343,7 +343,8 @@ function classifyTimekeepingConflict(error: unknown): OperationsConflictError | 
   if (error !== null && typeof error === "object" && "code" in error && "constraint" in error &&
       error.code === "BM409" && (
         error.constraint === "timekeeping_current_head_state_conflict" ||
-        error.constraint === "timekeeping_rate_overlap"
+        error.constraint === "timekeeping_rate_overlap" ||
+        error.constraint === "timekeeping_continuation_conflict"
       )) {
     return new OperationsConflictError("STATE_CONFLICT");
   }

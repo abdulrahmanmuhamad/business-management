@@ -3027,6 +3027,7 @@
           ]
         },
         "payment_event_id": {
+          "description": "Compatibility singular reference: null when unpaid or when more than one active payout has been allocated; otherwise the only active payout payment_event_id. Use payment_event_ids for the authoritative complete disbursement reference set.",
           "anyOf": [
             {
               "$ref": "#/$defs/Id"
@@ -3035,6 +3036,14 @@
               "type": "null"
             }
           ]
+        },
+        "payment_event_ids": {
+          "description": "Authoritative complete set of active payroll payout payment_event_id values allocated to this advance, ordered stably and never silently truncated. The set is bounded by persisted positive active allocation rows under the approved advance amount; the field does not create, choose or imply payment IDs. Unpaid advances return []; one payout returns the same ID as payment_event_id; multiple payouts return each distinct active payout ID while payment_event_id remains null.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
         },
         "location_id": {
           "$ref": "#/$defs/Id"
@@ -3077,6 +3086,7 @@
         "amount",
         "state",
         "payment_event_id",
+        "payment_event_ids",
         "location_id",
         "requested_date",
         "created_at",

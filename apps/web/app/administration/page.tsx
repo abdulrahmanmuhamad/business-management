@@ -9,7 +9,7 @@ export default async function AdministrationPage({ searchParams }: Administratio
   return (
     <BusinessShell active="administration" searchParams={searchParams}>
       {({ selection }) => selection.kind === "location" ? (
-        <AdministrationClient locationId={selection.location.locationId} locationName={selection.location.name} />
+        <AdministrationClient key={selection.location.locationId} locationId={selection.location.locationId} locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>
   );

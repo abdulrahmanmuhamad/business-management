@@ -9,7 +9,7 @@ export default async function OperationsPage({ searchParams }: OperationsPagePro
   return (
     <BusinessShell active="operations" searchParams={searchParams}>
       {({ selection }) => selection.kind === "location" ? (
-        <OperationsClient locationId={selection.location.locationId} locationName={selection.location.name} />
+        <OperationsClient key={selection.location.locationId} locationId={selection.location.locationId} locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>
   );

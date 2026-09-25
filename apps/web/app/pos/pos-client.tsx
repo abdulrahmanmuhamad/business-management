@@ -97,13 +97,11 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
       const result = await apiSend<ApiRecord>(`${endpoint}/pos-reports`, "POST", {
         business_date: String(form.get("business_date") ?? today()),
         shift_assignment_id: String(form.get("shift_assignment_id") || "") || null,
-        evidence_id: String(form.get("evidence_id") || evidence?.id || ""),
-        evidence_version: Number(form.get("evidence_version") || evidence?.version || 0),
-        replaces_report_id: String(form.get("replaces_report_id") || "") || null,
+        evidence_id: String(evidence?.id || ""),
+        evidence_version: Number(evidence?.version || 0),
+        replaces_report_id: form.get("replace_current") === "on" ? String(report?.id ?? "") : null,
         override_note: String(form.get("override_note") || "") || undefined,
-        ...(String(form.get("expected_replaced_version") || "") === "" ? {} : {
-          expected_replaced_version: Number(form.get("expected_replaced_version"))
-        })
+        ...(form.get("replace_current") === "on" ? { expected_replaced_version: Number(report?.version ?? 0) } : {})
       }, idempotencyKey("pos-report"));
       setReport(result);
       setStatus({ tone: "success", message: `POS report receipt received for ${shortId(result.id)}. This is not reconciliation or operational completion.` });
@@ -111,18 +109,6 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "POS report was not submitted." });
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function findReport(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const id = String(new FormData(event.currentTarget).get("report_id") ?? "").trim();
-    if (id === "") return;
-    try {
-      setReport(await apiGet<ApiRecord>(`${endpoint}/pos-reports/${id}`));
-      setStatus({ tone: "success", message: "POS report loaded by exact ID." });
-    } catch (error) {
-      setStatus({ tone: "error", message: error instanceof Error ? error.message : "POS report was not found." });
     }
   }
 
@@ -136,12 +122,12 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
     try {
       await apiSend(`${endpoint}/sales`, "POST", {
         business_date: String(form.get("business_date") ?? today()),
-        report_id: String(form.get("report_id") || report?.id || ""),
-        report_version: Number(form.get("report_version") || report?.version || 0),
+        report_id: String(report?.id || ""),
+        report_version: Number(report?.version || 0),
         gross_sales: { currency: "USD", minor_units: gross },
         void_total: { currency: "USD", minor_units: voidAmount },
         categories: [],
-        evidence_id: String(form.get("evidence_id") || evidence?.id || "")
+        evidence_id: String(evidence?.id || "")
       }, idempotencyKey("evidenced-sales"));
       setStatus({ tone: "success", message: "Evidenced sales accepted. Receipt received does not imply reconciliation." });
     } catch (error) {
@@ -173,31 +159,23 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
           <h2>Submit POS Report</h2>
           <Field label="Business date"><input name="business_date" type="date" defaultValue={today()} /></Field>
           <Field label="Responsible assignment"><select name="shift_assignment_id"><option value="">Authorized override or no assignment</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field>
-          <Field label="Evidence ID"><input name="evidence_id" defaultValue={String(evidence?.id ?? "")} /></Field>
-          <Field label="Evidence version"><input name="evidence_version" inputMode="numeric" defaultValue={String(evidence?.version ?? "")} /></Field>
-          <Field label="Replaces report ID"><input name="replaces_report_id" /></Field>
-          <Field label="Expected replaced version"><input name="expected_replaced_version" inputMode="numeric" /></Field>
+          <p className="field-note">{evidence === null ? "Upload and verify POS evidence first." : `Uploaded evidence version ${String(evidence.version ?? 1)} is selected.`}</p>
+          {report === null ? null : <label className="toggle-field"><input name="replace_current" type="checkbox" /> <span>Replace the currently open report</span></label>}
           <Field label="Override note"><textarea name="override_note" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit Receipt</button>
         </form>
       </div>
 
       <div className="module-grid module-grid--two">
-        <form className="module-card module-form" onSubmit={(event) => void findReport(event)}>
-          <h2>Find Report</h2>
-          <Field label="Report ID"><input name="report_id" /></Field>
-          <button className="module-button module-button--secondary" type="submit">Open Report</button>
-          <p className="field-note">The backend currently exposes exact-ID POS report reads, but no usable report list/search API.</p>
-        </form>
+        <section className="module-card"><h2>Report Recovery</h2><p className="empty-inline">Submitted reports remain available in this session. Reopening an older report requires a bounded, authorized report list/search API; the exact-ID route is not an ordinary-user discovery workflow.</p></section>
 
         <form className="module-card module-form" onSubmit={(event) => void recordSales(event)}>
           <h2>Evidenced Sales</h2>
           <Field label="Business date"><input name="business_date" type="date" defaultValue={today()} /></Field>
-          <Field label="Report ID"><input name="report_id" defaultValue={String(report?.id ?? "")} /></Field>
-          <Field label="Report version"><input name="report_version" inputMode="numeric" defaultValue={String(report?.version ?? "")} /></Field>
+          <p className="field-note">{report === null ? "Submit or replace a POS report first." : `Current report version ${String(report.version ?? 1)} is selected.`}</p>
           <Field label="Gross sales"><input name="gross_sales" inputMode="decimal" placeholder="1500.00" /></Field>
           <Field label="Void total"><input name="void_total" inputMode="decimal" placeholder="0.00" /></Field>
-          <Field label="Evidence ID"><input name="evidence_id" defaultValue={String(evidence?.id ?? "")} /></Field>
+          <p className="field-note">Category amounts cannot be entered until the backend exposes the location&apos;s authorized POS category configuration. Gross and void totals remain available.</p>
           <button className="module-button" disabled={busy} type="submit">Record Sales</button>
         </form>
       </div>
@@ -205,8 +183,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
       {report === null ? null : (
         <section className="module-card record-detail">
           <h2>Current POS Report</h2>
-          <p className="field-note">Receipt: {String(report.receipt ?? "unknown")} · Review: {String(report.review ?? "unknown")}</p>
-          <pre>{JSON.stringify(report, null, 2)}</pre>
+          <dl className="detail-grid"><div><dt>Business date</dt><dd>{String(report.business_date ?? "Not provided")}</dd></div><div><dt>Version</dt><dd>{String(report.version ?? 1)}</dd></div><div><dt>Receipt state</dt><dd>{String(report.receipt ?? report.state ?? "received")}</dd></div><div><dt>Review state</dt><dd>{String(report.review ?? "not reviewed")}</dd></div><div><dt>Submitted</dt><dd>{displayDateTime(report.created_at)}</dd></div><div><dt>Evidence</dt><dd>{evidence === null ? "Unavailable" : String(evidence.status ?? evidence.state ?? "processing")}</dd></div></dl>
         </section>
       )}
     </div>

@@ -1,308 +1,99 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import {
-  apiGet,
-  apiSend,
-  displayDateTime,
-  displayMoney,
-  idleState,
-  idempotencyKey,
-  moneyMinorUnits,
-  shortId,
-  today,
-  toInstant,
-  valueOf,
-  type ApiRecord,
-  type ApiState,
-  type PageResult
-} from "../module-client-utils";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { apiGet, apiSend, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, sha256Hex, today, toInstant, uploadEvidenceContent, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
 
-interface OperationsClientProps {
-  readonly locationId: string;
-  readonly locationName: string;
+interface Props { readonly locationId: string; readonly locationName: string }
+type Selection = { readonly kind: "safe-drop" | "payout"; readonly record: ApiRecord };
+const asText = (record: ApiRecord, key: string, fallback = "Not provided") => typeof record[key] === "string" && String(record[key]).trim() ? String(record[key]) : fallback;
+const asVersion = (record: ApiRecord) => typeof record.version === "number" ? record.version : 1;
+const attachments = (record: ApiRecord) => Array.isArray(record.evidence_ids) ? record.evidence_ids.filter((item): item is string => typeof item === "string") : [];
+
+function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) { return <label className="form-field"><span>{label}</span>{children}</label>; }
+function Notice({ state }: { readonly state: ApiState }) { return state.message ? <p className={`module-message module-message--${state.tone}`} role={state.tone === "error" ? "alert" : "status"}>{state.message}</p> : null; }
+function Detail({ selection }: { readonly selection: Selection }) {
+  const { kind, record } = selection;
+  return <dl className="detail-grid">
+    <div><dt>Type</dt><dd>{kind === "safe-drop" ? asText(record, "category") : asText(record, "purpose")}</dd></div>
+    <div><dt>Status</dt><dd><span className={`status-pill status-pill--${record.status === "cancelled" ? "danger" : "ok"}`}>{asText(record, "status", "active")}</span></dd></div>
+    <div><dt>Amount</dt><dd>{displayMoney(record.amount)}</dd></div>
+    <div><dt>Business date</dt><dd>{asText(record, "business_date")}</dd></div>
+    <div><dt>Occurred</dt><dd>{displayDateTime(record.occurred_at)}</dd></div>
+    <div><dt>Method</dt><dd>{kind === "payout" ? asText(record, "method") : "Safe deposit"}</dd></div>
+    {record.invoice_number ? <div><dt>Invoice</dt><dd>{asText(record, "invoice_number")}</dd></div> : null}
+    {record.check_number ? <div><dt>Check</dt><dd>{asText(record, "check_number")}</dd></div> : null}
+    {record.other_name ? <div><dt>Vendor</dt><dd>{asText(record, "other_name")}</dd></div> : null}
+    <div className="detail-grid__wide"><dt>Notes</dt><dd>{asText(record, "notes", "None")}</dd></div>
+    <div className="detail-grid__wide"><dt>Evidence</dt><dd>{attachments(record).length ? `${attachments(record).length} attachment(s)` : "None attached"}</dd></div>
+  </dl>;
+}
+function PayoutInputs({ record, vendors }: { readonly record?: ApiRecord; readonly vendors: readonly ApiRecord[] }) {
+  return <>
+    <div className="segmented-fields"><Field label="Purpose"><select name="purpose" defaultValue={asText(record ?? {}, "purpose", "Vendor")}><option>Vendor</option><option disabled>Payroll - employee selector unavailable</option><option>Owner Expense</option></select></Field><Field label="Method"><select name="method" defaultValue={asText(record ?? {}, "method", "Cash")}><option>Cash</option><option>Check</option></select></Field></div>
+    <Field label="Amount"><input name="amount" inputMode="decimal" required defaultValue={record ? displayMoney(record.amount).replace(/[^0-9.]/gu, "") : ""} /></Field>
+    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" required defaultValue={record ? asText(record, "occurred_at", "").slice(0, 16) : ""} /></Field>
+    <Field label="Permanent vendor"><select name="vendor_id" defaultValue={asText(record ?? {}, "vendor_id", "")}><option value="">Choose a vendor or enter Other</option>{vendors.map((vendor) => <option key={String(vendor.id)} value={String(vendor.id)}>{asText(vendor, "name")}</option>)}</select></Field>
+    <Field label="Other vendor name"><input name="other_name" defaultValue={asText(record ?? {}, "other_name", "")} /></Field>
+    <Field label="Invoice number"><input name="invoice_number" defaultValue={asText(record ?? {}, "invoice_number", "")} /></Field>
+    <Field label="Check number"><input name="check_number" defaultValue={asText(record ?? {}, "check_number", "")} /></Field>
+    <Field label="Notes"><textarea name="notes" rows={3} defaultValue={asText(record ?? {}, "notes", "")} /></Field>
+  </>;
 }
 
-function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
-  return (
-    <label className="form-field">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function Notice({ state }: { readonly state: ApiState }) {
-  if (state.message === "") return null;
-  return <p className={`module-message module-message--${state.tone}`} role={state.tone === "error" ? "alert" : "status"}>{state.message}</p>;
-}
-
-function RecordList({
-  title,
-  items,
-  onSelect,
-  empty
-}: {
-  readonly title: string;
-  readonly items: readonly ApiRecord[];
-  readonly onSelect?: (item: ApiRecord) => void;
-  readonly empty: string;
-}) {
-  return (
-    <section className="record-panel" aria-labelledby={`${title.replace(/\s+/gu, "-").toLowerCase()}-heading`}>
-      <h3 id={`${title.replace(/\s+/gu, "-").toLowerCase()}-heading`}>{title}</h3>
-      {items.length === 0 ? <p className="empty-inline">{empty}</p> : (
-        <div className="record-list">
-          {items.map((item) => (
-            <button className="record-row" type="button" key={String(item.id)} onClick={() => onSelect?.(item)}>
-              <span>
-                <strong>{valueOf(item, "category") || valueOf(item, "purpose") || valueOf(item, "name") || shortId(item.id)}</strong>
-                <small>{displayDateTime(item.occurred_at) || valueOf(item, "business_date") || valueOf(item, "status")}</small>
-              </span>
-              <span>{displayMoney(item.amount)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-export function OperationsClient({ locationId, locationName }: OperationsClientProps) {
+export function OperationsClient({ locationId, locationName }: Props) {
   const [businessDate, setBusinessDate] = useState(today());
-  const [safeDrops, setSafeDrops] = useState<readonly ApiRecord[]>([]);
-  const [safeTotals, setSafeTotals] = useState<ApiRecord | null>(null);
-  const [payouts, setPayouts] = useState<readonly ApiRecord[]>([]);
-  const [vendors, setVendors] = useState<readonly ApiRecord[]>([]);
-  const [employeeLocations, setEmployeeLocations] = useState<readonly ApiRecord[]>([]);
-  const [selected, setSelected] = useState<ApiRecord | null>(null);
-  const [status, setStatus] = useState<ApiState>(idleState);
-  const [busy, setBusy] = useState(false);
-
-  const endpoints = useMemo(() => ({
-    safeDrops: `/api/v1/locations/${locationId}/safe-drops`,
-    payouts: `/api/v1/locations/${locationId}/payouts`,
-    vendors: `/api/v1/locations/${locationId}/vendors`,
-    employeeLocations: `/api/v1/locations/${locationId}/employee-locations`
-  }), [locationId]);
+  const [safeDrops, setSafeDrops] = useState<readonly ApiRecord[]>([]), [payouts, setPayouts] = useState<readonly ApiRecord[]>([]), [vendors, setVendors] = useState<readonly ApiRecord[]>([]);
+  const [safeTotals, setSafeTotals] = useState<ApiRecord | null>(null), [selection, setSelection] = useState<Selection | null>(null), [attachment, setAttachment] = useState<ApiRecord | null>(null);
+  const [revisions, setRevisions] = useState<readonly ApiRecord[]>([]), [status, setStatus] = useState<ApiState>(idleState), [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
 
   async function load() {
-    setStatus({ tone: "idle", message: "Loading operations records..." });
+    const current = ++generation.current; setStatus({ tone: "idle", message: "Loading operations records..." });
     try {
-      const [safePage, payoutPage, vendorPage, employeePage] = await Promise.all([
-        apiGet<PageResult>(`${endpoints.safeDrops}?business_date=${businessDate}&limit=25`),
-        apiGet<PageResult>(`${endpoints.payouts}?business_date=${businessDate}&limit=25`),
-        apiGet<PageResult>(`${endpoints.vendors}?limit=100`),
-        apiGet<PageResult>(`${endpoints.employeeLocations}?limit=100`)
-      ]);
-      setSafeDrops(safePage.items ?? []);
-      setSafeTotals((safePage.safe_drop_totals as ApiRecord | undefined) ?? null);
-      setPayouts(payoutPage.items ?? []);
-      setVendors(vendorPage.items ?? []);
-      setEmployeeLocations(employeePage.items ?? []);
-      setStatus(idleState);
-    } catch (error) {
-      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Operations records could not be loaded." });
-    }
+      const [safePage, payoutPage, vendorPage] = await Promise.all([apiGet<PageResult>(`${endpoint}/safe-drops?business_date=${businessDate}&limit=50`), apiGet<PageResult>(`${endpoint}/payouts?business_date=${businessDate}&limit=50`), apiGet<PageResult>(`${endpoint}/vendors?limit=100`)]);
+      if (current !== generation.current) return;
+      setSafeDrops(safePage.items ?? []); setSafeTotals((safePage.safe_drop_totals as ApiRecord | undefined) ?? null); setPayouts(payoutPage.items ?? []); setVendors(vendorPage.items ?? []); setSelection(null); setRevisions([]); setStatus(idleState);
+    } catch (error) { if (current === generation.current) setStatus({ tone: "error", message: error instanceof Error ? error.message : "Operations records could not be loaded." }); }
   }
-
   useEffect(() => {
-    const handle = window.setTimeout(() => { void load(); }, 0);
-    return () => window.clearTimeout(handle);
+    generation.current += 1;
+    const handle = window.setTimeout(() => { setSelection(null); setAttachment(null); void load(); }, 0);
+    return () => { generation.current += 1; window.clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businessDate, endpoints.safeDrops, endpoints.payouts, endpoints.vendors, endpoints.employeeLocations]);
+  }, [businessDate, endpoint]);
 
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const file = new FormData(event.currentTarget).get("file"); if (!(file instanceof File) || !file.size) return setStatus({ tone: "error", message: "Choose a supporting file." }); setBusy(true);
+    try { const item = await apiSend<ApiRecord>(`${endpoint}/evidence`, "POST", { filename: file.name, media_type: file.type || "application/pdf", byte_size: file.size, sha256: await sha256Hex(file), purpose: "entry_attachment" }, idempotencyKey("operations-evidence")); await uploadEvidenceContent(`/api/v1/evidence/${String(item.id)}/content`, file, idempotencyKey("operations-evidence-content")); setAttachment(item); setStatus({ tone: "success", message: "Attachment uploaded and ready for the next record." }); }
+    catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Attachment upload failed." }); } finally { setBusy(false); }
+  }
   async function createSafeDrop(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const category = String(form.get("category") ?? "");
-    const amount = moneyMinorUnits(String(form.get("amount") ?? ""));
-    const occurred = toInstant(String(form.get("occurred_at") ?? ""));
-    if (amount === null || occurred === null) {
-      setStatus({ tone: "error", message: "Enter a valid amount and occurrence time." });
-      return;
-    }
-    if (category === "PNC Safe") {
-      setStatus({ tone: "error", message: "PNC Safe requires a machine selector API before this can be a finished business action." });
-      return;
-    }
-    setBusy(true);
-    try {
-      const result = await apiSend<ApiRecord>(endpoints.safeDrops, "POST", {
-        occurred_at: occurred,
-        shift_assignment_id: null,
-        category,
-        amount: { currency: "USD", minor_units: amount },
-        pnc_machine_id: null,
-        notes: String(form.get("notes") ?? "")
-      }, idempotencyKey("safe-drop"));
-      setStatus({ tone: "success", message: `Safe Drop saved. Record ${shortId(result.id)} is available in the list.` });
-      event.currentTarget.reset();
-      await load();
-    } catch (error) {
-      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Safe Drop was not saved." });
-    } finally {
-      setBusy(false);
-    }
+    event.preventDefault(); const form = new FormData(event.currentTarget), amount = moneyMinorUnits(String(form.get("amount") ?? "")), occurred = toInstant(String(form.get("occurred_at") ?? "")); if (!amount || !occurred) return setStatus({ tone: "error", message: "Enter a valid amount and occurrence time." }); setBusy(true);
+    try { await apiSend(`${endpoint}/safe-drops`, "POST", { occurred_at: occurred, shift_assignment_id: null, category: String(form.get("category")), amount: { currency: "USD", minor_units: amount }, pnc_machine_id: null, notes: String(form.get("notes") ?? ""), evidence_ids: attachment ? [String(attachment.id)] : [] }, idempotencyKey("safe-drop")); event.currentTarget.reset(); setAttachment(null); setStatus({ tone: "success", message: "Safe Drop saved." }); await load(); }
+    catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Safe Drop was not saved. Your entries remain in the form." }); } finally { setBusy(false); }
   }
-
-  async function createVendor(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const name = String(new FormData(event.currentTarget).get("name") ?? "").trim();
-    if (name === "") return setStatus({ tone: "error", message: "Vendor name is required." });
-    setBusy(true);
-    try {
-      await apiSend<ApiRecord>(endpoints.vendors, "POST", { name, location_ids: [locationId] }, idempotencyKey("vendor"));
-      setStatus({ tone: "success", message: "Vendor saved and available for payout selection." });
-      event.currentTarget.reset();
-      await load();
-    } catch (error) {
-      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Vendor was not saved." });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function createPayout(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const purpose = String(form.get("purpose") ?? "");
-    const method = String(form.get("method") ?? "");
-    const amount = moneyMinorUnits(String(form.get("amount") ?? ""));
-    const occurred = toInstant(String(form.get("occurred_at") ?? ""));
-    if (amount === null || occurred === null) return setStatus({ tone: "error", message: "Enter a valid amount and occurrence time." });
-    const body: ApiRecord = {
-      occurred_at: occurred,
-      shift_assignment_id: null,
-      method,
-      purpose,
-      amount: { currency: "USD", minor_units: amount },
-      notes: String(form.get("notes") ?? "")
-    };
+  function payoutBody(form: FormData, record?: ApiRecord) {
+    const purpose = String(form.get("purpose")), method = String(form.get("method")), amount = moneyMinorUnits(String(form.get("amount") ?? "")), occurred = toInstant(String(form.get("occurred_at") ?? "")); if (!amount || !occurred) throw new Error("Enter a valid amount and occurrence time.");
+    const body: ApiRecord = { occurred_at: occurred, method, purpose, amount: { currency: "USD", minor_units: amount }, notes: String(form.get("notes") ?? ""), evidence_ids: attachment ? [String(attachment.id)] : attachments(record ?? {}) }; if (!record) body.shift_assignment_id = null;
     if (method === "Check") body.check_number = String(form.get("check_number") ?? "").trim() || undefined;
-    if (purpose === "Vendor") {
-      const vendorMode = String(form.get("vendor_mode") ?? "permanent");
-      body.invoice_number = String(form.get("invoice_number") ?? "").trim();
-      if (vendorMode === "other") body.other_name = String(form.get("other_name") ?? "").trim();
-      else body.vendor_id = String(form.get("vendor_id") ?? "");
-    }
-    if (purpose === "Payroll") body.pay_subject_id = String(form.get("pay_subject_id") ?? "");
-    setBusy(true);
-    try {
-      const result = await apiSend<ApiRecord>(endpoints.payouts, "POST", body, idempotencyKey("payout"));
-      const record = "payout" in result && typeof result.payout === "object" && result.payout !== null
-        ? result.payout as ApiRecord : result;
-      setStatus({ tone: "success", message: `Payout saved. Record ${shortId(record.id)} can be reopened from the list.` });
-      event.currentTarget.reset();
-      await load();
-    } catch (error) {
-      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payout was not saved." });
-    } finally {
-      setBusy(false);
-    }
+    if (purpose === "Vendor") { body.invoice_number = String(form.get("invoice_number") ?? "").trim(); const vendor = String(form.get("vendor_id") ?? ""), other = String(form.get("other_name") ?? "").trim(); if (vendor) body.vendor_id = vendor; else body.other_name = other; }
+    return body;
   }
+  async function createPayout(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setBusy(true); try { await apiSend(`${endpoint}/payouts`, "POST", payoutBody(new FormData(event.currentTarget)), idempotencyKey("payout")); event.currentTarget.reset(); setAttachment(null); setStatus({ tone: "success", message: "Payout saved." }); await load(); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payout was not saved. Your entries remain in the form." }); } finally { setBusy(false); } }
+  async function createVendor(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const name = String(new FormData(event.currentTarget).get("name") ?? "").trim(); if (!name) return setStatus({ tone: "error", message: "Vendor name is required." }); setBusy(true); try { await apiSend(`${endpoint}/vendors`, "POST", { name, location_ids: [locationId] }, idempotencyKey("vendor")); event.currentTarget.reset(); setStatus({ tone: "success", message: "Vendor saved." }); await load(); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Vendor was not saved." }); } finally { setBusy(false); } }
+  async function open(kind: Selection["kind"], item: ApiRecord) { setStatus({ tone: "idle", message: "Loading record detail..." }); try { const base = `${endpoint}/${kind === "payout" ? "payouts" : "safe-drops"}/${String(item.id)}`, record = await apiGet<ApiRecord>(base); setSelection({ kind, record }); setRevisions(kind === "payout" && record.projection !== "restricted" ? (await apiGet<PageResult>(`${base}/revisions?limit=50`)).items ?? [] : []); setStatus(idleState); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Record detail could not be loaded." }); } }
+  async function correct(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (selection?.kind !== "payout") return; setBusy(true); try { const body = payoutBody(new FormData(event.currentTarget), selection.record); body.expected_version = asVersion(selection.record); await apiSend(`${endpoint}/payouts/${String(selection.record.id)}/corrections`, "POST", body, idempotencyKey("payout-correction")); setStatus({ tone: "success", message: "Payout correction saved and prior revisions retained." }); await load(); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Correction was not saved. Refresh if the record changed." }); } finally { setBusy(false); } }
+  async function cancel(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (selection?.kind !== "payout" || !window.confirm("Cancel this payout? Its history and evidence will be retained.")) return; const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim(); if (!reason) return setStatus({ tone: "error", message: "A cancellation reason is required." }); setBusy(true); try { await apiSend(`${endpoint}/payouts/${String(selection.record.id)}/cancellation`, "POST", { expected_version: asVersion(selection.record), cancellation_reason: reason }, idempotencyKey("payout-cancellation")); setStatus({ tone: "success", message: "Payout cancelled and retained in history." }); await load(); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payout was not cancelled." }); } finally { setBusy(false); } }
 
-  return (
-    <div className="module-stack">
-      <section className="module-hero" aria-labelledby="operations-heading">
-        <p className="module-eyebrow">{locationName}</p>
-        <h1 id="operations-heading">Operations Records</h1>
-        <p>Record and recover Safe Drops, payouts, vendors and payroll-subject payout selections using the authenticated location APIs.</p>
-      </section>
-
-      <div className="module-toolbar">
-        <Field label="Business date">
-          <input type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} />
-        </Field>
-        <button className="module-button module-button--secondary" type="button" onClick={() => void load()}>Refresh</button>
-      </div>
-      <Notice state={status} />
-
-      <div className="module-grid module-grid--two">
-        <form className="module-card module-form" onSubmit={(event) => void createSafeDrop(event)}>
-          <h2>New Safe Drop</h2>
-          <Field label="Category">
-            <select name="category" defaultValue="Reg Safe">
-              <option>Reg Safe</option>
-              <option>Liquid Cash</option>
-              <option>PNC Safe</option>
-            </select>
-          </Field>
-          <Field label="Amount">
-            <input name="amount" inputMode="decimal" placeholder="125.00" />
-          </Field>
-          <Field label="Occurred at">
-            <input name="occurred_at" type="datetime-local" />
-          </Field>
-          <Field label="Notes">
-            <textarea name="notes" rows={3} />
-          </Field>
-          <p className="field-note">PNC Safe is shown but blocked until the backend exposes authorized PNC machine discovery.</p>
-          <button className="module-button" disabled={busy} type="submit">Save Safe Drop</button>
-        </form>
-
-        <form className="module-card module-form" onSubmit={(event) => void createPayout(event)}>
-          <h2>New Payout</h2>
-          <div className="segmented-fields">
-            <Field label="Purpose">
-              <select name="purpose" defaultValue="Vendor">
-                <option>Vendor</option>
-                <option>Payroll</option>
-                <option>Owner Expense</option>
-              </select>
-            </Field>
-            <Field label="Method">
-              <select name="method" defaultValue="Cash">
-                <option>Cash</option>
-                <option>Check</option>
-              </select>
-            </Field>
-          </div>
-          <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="80.00" /></Field>
-          <Field label="Occurred at"><input name="occurred_at" type="datetime-local" /></Field>
-          <Field label="Vendor selector"><select name="vendor_id">{vendors.map((vendor) => <option key={String(vendor.id)} value={String(vendor.id)}>{valueOf(vendor, "name")}</option>)}</select></Field>
-          <Field label="Vendor mode"><select name="vendor_mode"><option value="permanent">Permanent vendor</option><option value="other">Other vendor</option></select></Field>
-          <Field label="Other vendor"><input name="other_name" /></Field>
-          <Field label="Invoice number"><input name="invoice_number" /></Field>
-          <Field label="Payroll subject"><select name="pay_subject_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{shortId(item.id)} {valueOf(item, "payroll_state")}</option>)}</select></Field>
-          <Field label="Check number"><input name="check_number" /></Field>
-          <Field label="Notes"><textarea name="notes" rows={3} /></Field>
-          <button className="module-button" disabled={busy} type="submit">Save Payout</button>
-        </form>
-      </div>
-
-      <div className="module-grid module-grid--two">
-        <form className="module-card module-form" onSubmit={(event) => void createVendor(event)}>
-          <h2>New Vendor</h2>
-          <Field label="Vendor name"><input name="name" /></Field>
-          <button className="module-button module-button--secondary" disabled={busy} type="submit">Add Vendor</button>
-        </form>
-
-        <section className="module-card">
-          <h2>Safe Drop Totals</h2>
-          {safeTotals === null ? <p className="empty-inline">No totals loaded.</p> : (
-            <dl className="metric-list">
-              <div><dt>PNC Safe</dt><dd>{displayMoney(safeTotals.pnc_safe)}</dd></div>
-              <div><dt>Reg Safe</dt><dd>{displayMoney(safeTotals.reg_safe)}</dd></div>
-              <div><dt>Liquid Cash</dt><dd>{displayMoney(safeTotals.liquid_cash)}</dd></div>
-              <div><dt>Total</dt><dd>{displayMoney(safeTotals.total)}</dd></div>
-            </dl>
-          )}
-        </section>
-      </div>
-
-      <div className="module-grid module-grid--two">
-        <RecordList title="Safe Drops" items={safeDrops} empty="No Safe Drops for this date." onSelect={setSelected} />
-        <RecordList title="Payouts" items={payouts} empty="No payouts for this date." onSelect={setSelected} />
-      </div>
-
-      {selected === null ? null : (
-        <section className="module-card record-detail" aria-labelledby="selected-record-heading">
-          <h2 id="selected-record-heading">Selected Record</h2>
-          <pre>{JSON.stringify(selected, null, 2)}</pre>
-          <button className="module-button module-button--secondary" type="button" onClick={() => setSelected(null)}>Close detail</button>
-        </section>
-      )}
-    </div>
-  );
+  const records = (title: string, kind: Selection["kind"], items: readonly ApiRecord[]) => <section className="record-panel"><h3>{title}</h3>{items.length ? <div className="record-list">{items.map((item) => <button className="record-row" type="button" key={String(item.id)} onClick={() => void open(kind, item)}><span><strong>{asText(item, kind === "safe-drop" ? "category" : "purpose")}</strong><small>{asText(item, "status", "active")} · {displayDateTime(item.occurred_at)}</small></span><span>{displayMoney(item.amount)}</span></button>)}</div> : <p className="empty-inline">No records for this date.</p>}</section>;
+  return <div className="module-stack">
+    <section className="module-hero"><p className="module-eyebrow">{locationName}</p><h1>Operations</h1><p>Record Safe Drops and payouts, attach source evidence, and review retained payout history. Approval and receipt do not mean reconciliation or payment.</p></section>
+    <div className="module-toolbar"><Field label="Business date"><input type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} /></Field><button className="module-button module-button--secondary" type="button" onClick={() => void load()}>Refresh</button></div><Notice state={status} />
+    <form className="module-card module-form module-form--inline" onSubmit={(event) => void upload(event)}><h2>Supporting Evidence</h2><Field label="Receipt, invoice, or supporting file"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field><button className="module-button module-button--secondary" disabled={busy}>Upload</button>{attachment ? <p className="field-note">Attachment ready for the next saved record.</p> : null}</form>
+    <div className="module-grid module-grid--two"><form className="module-card module-form" onSubmit={(event) => void createSafeDrop(event)}><h2>New Safe Drop</h2><Field label="Category"><select name="category"><option>Reg Safe</option><option>Liquid Cash</option><option disabled>PNC Safe - machine selector unavailable</option></select></Field><Field label="Amount"><input name="amount" inputMode="decimal" required /></Field><Field label="Occurred at"><input name="occurred_at" type="datetime-local" required /></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Safe Drop</button></form><form className="module-card module-form" onSubmit={(event) => void createPayout(event)}><h2>New Payout</h2><PayoutInputs vendors={vendors} /><button className="module-button" disabled={busy}>Save Payout</button></form></div>
+    <div className="module-grid module-grid--two"><form className="module-card module-form" onSubmit={(event) => void createVendor(event)}><h2>New Vendor</h2><Field label="Vendor name"><input name="name" required /></Field><button className="module-button module-button--secondary" disabled={busy}>Add Vendor</button></form><section className="module-card"><h2>Safe Drop Totals</h2>{safeTotals ? <dl className="metric-list"><div><dt>PNC Safe</dt><dd>{displayMoney(safeTotals.pnc_safe)}</dd></div><div><dt>Reg Safe</dt><dd>{displayMoney(safeTotals.reg_safe)}</dd></div><div><dt>Liquid Cash</dt><dd>{displayMoney(safeTotals.liquid_cash)}</dd></div><div><dt>Total</dt><dd>{displayMoney(safeTotals.total)}</dd></div></dl> : <p className="empty-inline">No totals loaded.</p>}</section></div>
+    <div className="module-grid module-grid--two">{records("Safe Drops", "safe-drop", safeDrops)}{records("Payouts", "payout", payouts)}</div>
+    {selection ? <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Record detail</p><h2>{selection.kind === "payout" ? "Payout" : "Safe Drop"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => setSelection(null)}>Close</button></div><Detail selection={selection} />{selection.kind === "safe-drop" ? <p className="module-message module-message--idle">The approved Safe Drop API supports create, list, and detail. It does not define correction or cancellation.</p> : selection.record.projection === "restricted" ? <p className="module-message module-message--idle">Payroll details are restricted for this account.</p> : <div className="module-grid module-grid--two detail-actions"><form className="module-form" onSubmit={(event) => void correct(event)}><h3>Correct Payout</h3><PayoutInputs record={selection.record} vendors={vendors} /><button className="module-button" disabled={busy || selection.record.status === "cancelled"}>Save Correction</button></form><div><form className="module-form" onSubmit={(event) => void cancel(event)}><h3>Cancel Payout</h3><Field label="Reason"><textarea name="reason" required rows={4} /></Field><button className="module-button module-button--danger" disabled={busy || selection.record.status === "cancelled"}>Cancel Payout</button></form><div className="revision-list"><h3>Revision History</h3>{revisions.map((item) => <div className="revision-item" key={String(item.revision_id)}><strong>{asText(item, "transition")}</strong><span>{displayDateTime(item.committed_at)}</span></div>)}</div></div></div>}</section> : null}
+  </div>;
 }

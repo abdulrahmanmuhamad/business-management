@@ -9,7 +9,7 @@ export default async function PosPage({ searchParams }: PosPageProps) {
   return (
     <BusinessShell active="pos" searchParams={searchParams}>
       {({ selection }) => selection.kind === "location" ? (
-        <PosClient locationId={selection.location.locationId} locationName={selection.location.name} />
+        <PosClient key={selection.location.locationId} locationId={selection.location.locationId} locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>
   );

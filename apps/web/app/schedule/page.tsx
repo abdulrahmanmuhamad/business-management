@@ -9,7 +9,7 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
   return (
     <BusinessShell active="schedule" searchParams={searchParams}>
       {({ selection }) => selection.kind === "location" ? (
-        <ScheduleClient locationId={selection.location.locationId} locationName={selection.location.name} />
+        <ScheduleClient key={selection.location.locationId} locationId={selection.location.locationId} locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { apiGet, apiSend, displayDateTime, idleState, idempotencyKey, shortId, today, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
+import { apiGet, apiSend, displayDateTime, idleState, idempotencyKey, shortId, today, toInstant, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
 
 interface ScheduleClientProps {
   readonly locationId: string;
@@ -114,6 +114,35 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
     }
   }
 
+  async function applyOverride(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (draft === null) return;
+    const form = new FormData(event.currentTarget);
+    const startsAt = toInstant(String(form.get("starts_at") ?? ""));
+    const endsAt = toInstant(String(form.get("ends_at") ?? ""));
+    const employee = employees.find((item) => String(item.id) === String(form.get("employee_location_id")));
+    if (startsAt === null || endsAt === null || typeof employee?.subject_membership_id !== "string") {
+      return setStatus({ tone: "error", message: "Choose an employee and enter a valid override window." });
+    }
+    setBusy(true);
+    try {
+      const result = await apiSend<ApiRecord>(`${endpoint}/schedules/${String(draft.id)}/overrides`, "POST", {
+        assignment_id: String(form.get("assignment_id") ?? ""),
+        expected_version: Number(draft.version),
+        starts_at: startsAt,
+        ends_at: endsAt,
+        subject_membership_id: employee.subject_membership_id,
+        notes: String(form.get("notes") ?? "")
+      }, idempotencyKey("schedule-override"));
+      setDraft(result);
+      setStatus({ tone: "success", message: "Schedule override saved in the current draft. Publish the draft to make it active." });
+    } catch (error) {
+      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Schedule override was not saved." });
+    } finally { setBusy(false); }
+  }
+
+  const draftAssignments = Array.isArray(draft?.assignments) ? draft.assignments.filter((item): item is ApiRecord => item !== null && typeof item === "object") : [];
+
   return (
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="schedule-heading">
@@ -137,7 +166,7 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
 
         <form className="module-card module-form" onSubmit={(event) => void createDraft(event)}>
           <h2>Schedule Draft</h2>
-          <Field label="Template ID"><input name="shift_template_id" value={templateId} onChange={(event) => setTemplateId(event.target.value)} /></Field>
+          <Field label="Shift template"><input name="shift_template_id" value={templateId === "" ? "Create a template first" : `Template ${shortId(templateId)}`} readOnly disabled /></Field>
           <Field label="Employee-location"><select name="employee_location_id">{employees.map((item) => <option key={String(item.id)} value={String(item.id)}>{shortId(item.id)} {String(item.subject_membership_id ?? "").slice(0, 8)}</option>)}</select></Field>
           <Field label="From date"><input name="from_date" type="date" defaultValue={today()} /></Field>
           <Field label="Through date"><input name="through_date" type="date" defaultValue={today()} /></Field>
@@ -147,6 +176,18 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
           <button className="module-button module-button--secondary" disabled={busy || draft === null} type="button" onClick={() => void publishDraft()}>Publish Current Draft</button>
         </form>
       </div>
+
+      {draft === null ? null : (
+        <form className="module-card module-form" onSubmit={(event) => void applyOverride(event)}>
+          <h2>Schedule Override</h2>
+          <p className="field-note">Change a draft assignment while preserving the published schedule history. This changes planned access, not attendance.</p>
+          <Field label="Draft assignment"><select name="assignment_id" required><option value="">Choose an assignment</option>{draftAssignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{displayDateTime(item.starts_at)} to {displayDateTime(item.ends_at)}</option>)}</select></Field>
+          <Field label="Employee-location"><select name="employee_location_id" required><option value="">Choose an employee</option>{employees.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized employee {index + 1}</option>)}</select></Field>
+          <div className="segmented-fields"><Field label="New start"><input name="starts_at" type="datetime-local" required /></Field><Field label="New end"><input name="ends_at" type="datetime-local" required /></Field></div>
+          <Field label="Reason or note"><textarea name="notes" rows={3} /></Field>
+          <button className="module-button" disabled={busy || draftAssignments.length === 0} type="submit">Save Override</button>
+        </form>
+      )}
 
       <div className="module-grid module-grid--two">
         <section className="record-panel">

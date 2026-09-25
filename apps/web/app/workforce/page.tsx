@@ -9,7 +9,7 @@ export default async function WorkforcePage({ searchParams }: WorkforcePageProps
   return (
     <BusinessShell active="workforce" searchParams={searchParams}>
       {({ selection }) => selection.kind === "location" ? (
-        <WorkforceClient locationId={selection.location.locationId} locationName={selection.location.name} />
+        <WorkforceClient key={selection.location.locationId} locationId={selection.location.locationId} locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>
   );

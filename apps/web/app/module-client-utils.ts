@@ -9,6 +9,7 @@ export type PageResult<T extends ApiRecord = ApiRecord> = {
 };
 
 export const idleState: ApiState = { tone: "idle", message: "" };
+const uncertainCommands = new Map<string, string>();
 
 export function idempotencyKey(prefix: string): string {
   return `${prefix}-${globalThis.crypto.randomUUID()}`;
@@ -77,19 +78,28 @@ export async function apiGet<T = unknown>(path: string): Promise<T> {
 }
 
 export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT", body: unknown, key: string): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "idempotency-key": key
-    },
-    body: JSON.stringify(body)
-  });
+  const serialized = JSON.stringify(body);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${method}\0${path}\0${serialized}`));
+  const command = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const retryKey = uncertainCommands.get(command) ?? key;
+  uncertainCommands.set(command, retryKey);
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey },
+      body: serialized
+    });
+  } catch (error) {
+    throw error;
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status < 500) uncertainCommands.delete(command);
     const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
     throw new Error(message);
   }
+  uncertainCommands.delete(command);
   return payload as T;
 }
 

@@ -1,6 +1,6 @@
 import type { DatabasePool, TenantClient } from "./pool.js";
 import { withApplicationTransaction } from "./pool.js";
-import { classifyOperationsConflict, type OperationsConflictError } from "./operations.js";
+import { classifyOperationsConflict, OperationsConflictError } from "./operations.js";
 
 export interface PosReport {
   readonly id: string;
@@ -159,11 +159,16 @@ async function selectJson<T>(
     if (value === undefined) throw new Error("POS database capability returned no result.");
     return value;
   } catch (error) {
-    throw classifyOperationsConflict(error) ?? error;
+    throw classifyPosConflict(error) ?? error;
   }
 }
 
 export function classifyPosConflict(error: unknown): OperationsConflictError | undefined {
+  if (error !== null && typeof error === "object" && "code" in error &&
+      "constraint" in error && error.code === "BM409" &&
+      error.constraint === "evidenced_sales_source_state_conflict") {
+    return new OperationsConflictError("STATE_CONFLICT");
+  }
   return classifyOperationsConflict(error);
 }
 

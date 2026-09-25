@@ -456,6 +456,7 @@ DECLARE
   gross_value numeric(19,0);
   void_value numeric(19,0);
   inserted_sales boolean := false;
+  existing_sales bm.evidenced_sales%ROWTYPE;
   result jsonb;
 BEGIN
   IF requested_business_date IS NULL OR requested_report_id IS NULL OR
@@ -568,16 +569,27 @@ BEGIN
   inserted_sales := FOUND;
 
   IF NOT inserted_sales THEN
-    SELECT existing.id INTO sales_id
+    SELECT * INTO existing_sales
       FROM bm.evidenced_sales AS existing
      WHERE existing.tenant_id = context.tenant_id
+       AND existing.location_id = requested_location_id
        AND existing.report_id = requested_report_id
        AND existing.report_version = requested_report_version
        AND existing.source_evidence_id = requested_evidence_id
        AND existing.source_evidence_object_version = report_row.evidence_object_version;
     IF NOT FOUND THEN
-      RAISE EXCEPTION 'sales source identity conflict' USING ERRCODE = 'BM409';
+      RAISE EXCEPTION 'sales source identity conflict'
+        USING ERRCODE = 'BM409', CONSTRAINT = 'evidenced_sales_source_state_conflict';
     END IF;
+    IF existing_sales.gross_currency IS DISTINCT FROM requested_gross_currency OR
+       existing_sales.gross_minor_units IS DISTINCT FROM gross_value OR
+       existing_sales.void_currency IS DISTINCT FROM requested_void_currency OR
+       existing_sales.void_minor_units IS DISTINCT FROM void_value OR
+       existing_sales.categories IS DISTINCT FROM requested_categories THEN
+      RAISE EXCEPTION 'sales source economic values conflict'
+        USING ERRCODE = 'BM409', CONSTRAINT = 'evidenced_sales_source_state_conflict';
+    END IF;
+    sales_id := existing_sales.id;
   END IF;
 
   IF inserted_sales THEN

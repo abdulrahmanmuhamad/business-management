@@ -14,6 +14,9 @@ The follow-up evidence task added dedicated BM-017 integration/concurrency tests
 in `tests/integration/bm017-pos-foundation.test.ts`. Those tests exposed and the
 task corrected a narrow `record_evidenced_sales` source-dedup defect in migration
 `044`; the handoff records the current checksum and executed evidence.
+The R1 follow-up then tightened duplicate-source handling so equal economic
+values converge and conflicting source values return canonical state conflict
+with no additional command, audit, outbox or economic effects.
 
 ## Starting identity
 

@@ -21,6 +21,7 @@ import {
   submitPosReport,
   type PosReport,
   type PublishedAssignmentInput,
+  type RecordEvidencedSalesInput,
   type SalesMutationReceipt,
   type TenantClient
 } from "@bm/database";
@@ -64,6 +65,7 @@ interface Fixture {
 
 type Outcome<T> = { readonly status: "fulfilled"; readonly value: T } |
   { readonly status: "rejected"; readonly reason: unknown };
+type SalesPayload = Pick<RecordEvidencedSalesInput, "gross_sales" | "void_total" | "categories">;
 
 function observed<T>(promise: Promise<T>): Promise<Outcome<T>> {
   return promise.then(
@@ -270,24 +272,74 @@ async function submit(target: Fixture, ev = evidence(target)): Promise<PosReport
   return report;
 }
 
-async function sales(target: Fixture, report: PosReport, key = randomUUID()): Promise<SalesMutationReceipt> {
-  const receipt = await recordEvidencedSales(pool, {
+function salesPayload(): SalesPayload {
+  return {
+    gross_sales: { currency: "USD", minor_units: "9007199254740993" },
+    void_total: { currency: "USD", minor_units: "25" },
+    categories: [
+      { category_id: "00000000-0000-5000-8000-000000000101", amount: { currency: "USD", minor_units: "9007199254740968" } },
+      { category_id: "00000000-0000-5000-8000-000000000102", amount: { currency: "USD", minor_units: "0" } }
+    ]
+  };
+}
+
+function salesInput(
+  target: Fixture,
+  report: PosReport,
+  payload: SalesPayload,
+  key = randomUUID()
+): RecordEvidencedSalesInput {
+  return {
     sessionId: target.owner.sessionId,
     locationId: target.locationId,
     business_date: report.business_date,
     report_id: report.id,
     report_version: report.version,
-    gross_sales: { currency: "USD", minor_units: "9007199254740993" },
-    void_total: null,
-    categories: [
-      { category_id: randomUUID(), amount: { currency: "USD", minor_units: "9007199254740993" } },
-      { category_id: randomUUID(), amount: { currency: "USD", minor_units: "0" } }
-    ],
+    ...payload,
     evidence_id: report.evidence_id,
     idempotencyKey: key
+  };
+}
+
+async function sales(
+  target: Fixture,
+  report: PosReport,
+  key = randomUUID(),
+  payload = salesPayload()
+): Promise<SalesMutationReceipt> {
+  const receipt = await recordEvidencedSales(pool, {
+    ...salesInput(target, report, payload, key)
   });
   expectSchema(receipt, validateMutationReceipt, "MutationReceipt");
   return receipt;
+}
+
+async function salesSnapshot(target: Fixture, report: PosReport) {
+  return (await inspector.query<{
+    rows: unknown; sales: string; commands: string; audits: string; outbox: string; reports: string; current_heads: string;
+  }>(
+    `SELECT
+       COALESCE(jsonb_agg(jsonb_build_object(
+         'id', id,
+         'gross_currency', gross_currency,
+         'gross_minor_units', gross_minor_units::text,
+         'void_currency', void_currency,
+         'void_minor_units', void_minor_units::text,
+         'categories', categories
+       ) ORDER BY id), '[]'::jsonb) AS rows,
+       count(*)::text AS sales,
+       (SELECT count(*) FROM bm.idempotency_records WHERE tenant_id=$1
+          AND operation='sales.record_evidenced')::text AS commands,
+       (SELECT count(*) FROM bm.audit_events WHERE tenant_id=$1
+          AND record_type='evidenced_sales')::text AS audits,
+       (SELECT count(*) FROM bm.outbox_events WHERE tenant_id=$1
+          AND aggregate_type='evidenced_sales')::text AS outbox,
+       (SELECT count(*) FROM bm.pos_reports WHERE tenant_id=$1)::text AS reports,
+       (SELECT count(*) FROM bm.pos_reports WHERE tenant_id=$1 AND is_current)::text AS current_heads
+     FROM bm.evidenced_sales
+     WHERE tenant_id=$1 AND location_id=$2 AND report_id=$3 AND report_version=$4`,
+    [target.tenantId, target.locationId, report.id, report.version]
+  )).rows[0];
 }
 
 async function counts(target: { tenantId: string }) {
@@ -359,12 +411,20 @@ async function submitSql(
   )).rows[0]?.result;
 }
 
-async function salesSql(client: TenantClient, target: Fixture, report: PosReport, key: string) {
+async function salesSql(
+  client: TenantClient,
+  target: Fixture,
+  report: PosReport,
+  key: string,
+  payload: SalesPayload = { gross_sales: { currency: "USD", minor_units: "100" }, void_total: null, categories: [] }
+) {
   return (await client.query<{ result: SalesMutationReceipt }>(
-    `SELECT bm.record_evidenced_sales($1,NULL,$2,$3::date,$4,$5,'USD','100',NULL,NULL,
-       $6::jsonb,$7,$8) AS result`,
+    `SELECT bm.record_evidenced_sales($1,NULL,$2,$3::date,$4,$5,$6,$7,$8,$9,
+       $10::jsonb,$11,$12) AS result`,
     [target.owner.sessionId, target.locationId, report.business_date, report.id, report.version,
-      JSON.stringify([]), report.evidence_id, key]
+      payload.gross_sales.currency, payload.gross_sales.minor_units,
+      payload.void_total?.currency ?? null, payload.void_total?.minor_units ?? null,
+      JSON.stringify(payload.categories), report.evidence_id, key]
   )).rows[0]?.result;
 }
 
@@ -532,8 +592,9 @@ describe("BM-017 POS report Foundation behavior", () => {
   it("validates sales relationships, source deduplication, nulls and category rules", async () => {
     const target = await fixture("sales-rules");
     const report = await submit(target);
-    const first = await sales(target, report, randomUUID());
-    const duplicate = await sales(target, report, randomUUID());
+    const payload = salesPayload();
+    const first = await sales(target, report, randomUUID(), payload);
+    const duplicate = await sales(target, report, randomUUID(), payload);
     expect(duplicate.id).toBe(first.id);
     expect(await counts(target)).toMatchObject({ sales: "1", audits: "2", outbox: "2" });
     expect(() => recordEvidencedSales(pool, {
@@ -564,6 +625,52 @@ describe("BM-017 POS report Foundation behavior", () => {
       idempotencyKey: randomUUID()
     })).rejects.toMatchObject({ code: "BM409" });
   });
+
+  it("rejects conflicting values for an existing sales source without side effects", async () => {
+    const target = await fixture("sales-source-conflicts");
+    const report = await submit(target);
+    const payload = salesPayload();
+    const first = await sales(target, report, randomUUID(), payload);
+    const equivalentKeyOrder = {
+      gross_sales: payload.gross_sales,
+      void_total: payload.void_total,
+      categories: payload.categories.map((category) => ({
+        amount: { minor_units: category.amount.minor_units, currency: category.amount.currency },
+        category_id: category.category_id
+      }))
+    };
+    expect((await sales(target, report, randomUUID(), equivalentKeyOrder)).id).toBe(first.id);
+    const before = await salesSnapshot(target, report);
+
+    const conflicts: readonly SalesPayload[] = [
+      { ...payload, gross_sales: { currency: "USD", minor_units: "9007199254740994" } },
+      { ...payload, void_total: { currency: "USD", minor_units: "26" } },
+      {
+        ...payload,
+        categories: [
+          { ...payload.categories[0], amount: { currency: "USD", minor_units: "9007199254740969" } },
+          payload.categories[1]
+        ]
+      },
+      {
+        ...payload,
+        categories: [
+          payload.categories[0],
+          { category_id: "00000000-0000-5000-8000-000000000103", amount: { currency: "USD", minor_units: "0" } }
+        ]
+      }
+    ];
+    for (const changed of conflicts) {
+      await expect(recordEvidencedSales(pool, salesInput(target, report, changed)))
+        .rejects.toMatchObject({ code: "BM409", conflictKind: "STATE_CONFLICT" });
+      expect(await salesSnapshot(target, report)).toEqual(before);
+    }
+    await expect(recordEvidencedSales(pool, {
+      ...salesInput(target, report, { ...payload, gross_sales: { currency: "USD", minor_units: "9007199254740995" } }),
+      idempotencyKey: first.request_id
+    })).rejects.toMatchObject({ code: "BM409", conflictKind: "IDEMPOTENCY_CONFLICT" });
+    expect(await salesSnapshot(target, report)).toEqual(before);
+  });
 });
 
 describe("BM-017 deterministic concurrency", () => {
@@ -587,10 +694,11 @@ describe("BM-017 deterministic concurrency", () => {
   it("serializes competing sales for one canonical source to one economic record", async () => {
     const target = await fixture("sales-race");
     const report = await submit(target);
+    const payload = { gross_sales: { currency: "USD", minor_units: "100" }, void_total: null, categories: [] };
     await withClients(async (first, second, firstPid, secondPid) => {
-      const winner = await salesSql(first, target, report, randomUUID());
+      const winner = await salesSql(first, target, report, randomUUID(), payload);
       expect(winner).toMatchObject({ status: "accepted" });
-      const waiting = observed(salesSql(second, target, report, randomUUID()));
+      const waiting = observed(salesSql(second, target, report, randomUUID(), payload));
       await expectBlocked(secondPid, firstPid, "competing sales");
       await first.query("COMMIT");
       const loser = await waiting;
@@ -599,6 +707,42 @@ describe("BM-017 deterministic concurrency", () => {
       await second.query("ROLLBACK");
     });
     expect(await counts(target)).toMatchObject({ sales: "1", audits: "2", outbox: "2" });
+  });
+
+  it("serializes conflicting sales for one source to one winner and one state conflict", async () => {
+    const payloads: readonly SalesPayload[] = [
+      { gross_sales: { currency: "USD", minor_units: "100" }, void_total: null, categories: [] },
+      { gross_sales: { currency: "USD", minor_units: "101" }, void_total: null, categories: [] }
+    ];
+    for (const firstIndex of [0, 1] as const) {
+      const target = await fixture(`sales-conflict-race-${firstIndex}`);
+      const report = await submit(target);
+      const winnerPayload = payloads[firstIndex];
+      const loserPayload = payloads[1 - firstIndex];
+      await withClients(async (first, second, firstPid, secondPid) => {
+        const winner = await salesSql(first, target, report, randomUUID(), winnerPayload);
+        expect(winner).toMatchObject({ status: "accepted" });
+        const waiting = observed(salesSql(second, target, report, randomUUID(), loserPayload));
+        await expectBlocked(secondPid, firstPid, "conflicting sales");
+        await first.query("COMMIT");
+        const loser = await waiting;
+        expect(loser).toMatchObject({
+          status: "rejected",
+          reason: { code: "BM409", constraint: "evidenced_sales_source_state_conflict" }
+        });
+        await second.query("ROLLBACK");
+      });
+      const after = await salesSnapshot(target, report);
+      expect(after).toMatchObject({ sales: "1", commands: "1", audits: "1", outbox: "1" });
+      expect(after.rows).toEqual([{
+        id: expect.any(String),
+        gross_currency: winnerPayload.gross_sales.currency,
+        gross_minor_units: winnerPayload.gross_sales.minor_units,
+        void_currency: null,
+        void_minor_units: null,
+        categories: []
+      }]);
+    }
   });
 
   it("serializes sales versus replacement in both operation orders", async () => {

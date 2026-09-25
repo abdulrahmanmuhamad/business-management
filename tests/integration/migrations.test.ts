@@ -108,7 +108,7 @@ const bm016PayrollChecksum = "5a1ef6f1d9c2ef4189ff4fce810f3e221a0f94a6a65fb055e5
 const bm016ApplicationAlignmentMigrations = ["043_bm016_application_contract_alignment.sql"];
 const bm016ApplicationAlignmentChecksum = "e1e401b9891d734c2c622cd01d63e723db128ecb0e738a1157ca824627c7f029";
 const bm017PosReportsSalesMigrations = ["044_bm017_pos_reports_sales.sql"];
-const bm017PosReportsSalesChecksum = "b19cc75317553223b880e2ae78e0bc64ccf188df6d593260d8803153c3366582";
+const bm017PosReportsSalesChecksum = "d5f85b530eedd267efc482e42754860bf1c59cfd54aee6ad59a6a377f37b5d54";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

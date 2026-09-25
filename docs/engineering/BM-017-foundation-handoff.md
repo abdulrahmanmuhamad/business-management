@@ -21,7 +21,7 @@ Prepared: 2026-09-25
 ## Migration
 
 - Added `packages/database/migrations/044_bm017_pos_reports_sales.sql`.
-- Migration checksum: `fb50d4fdee8f4eb789b15bc4d2332bc7e139ebe6ed8d1497bd7ac61eec0d1c3b`.
+- Migration checksum: `b19cc75317553223b880e2ae78e0bc64ccf188df6d593260d8803153c3366582`.
 - Existing migrations `001` through `043` were left byte-identical.
 - New tables are RLS/FORCE RLS protected and writable only by `bm_queue_executor`; `bm_app` receives execute-only access to fixed `SECURITY DEFINER` functions.
 - Direct application/worker table access remains revoked.
@@ -42,7 +42,28 @@ Prepared: 2026-09-25
 - `corepack pnpm db:migrate:test`: same initial atomic failure and fixed replay outcome as development migrations.
 - `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts`: first run failed 5 expected-output assertions that still stopped at `043`; after updating them for `044`, rerun passed 64/64.
 - `corepack pnpm check`: passed. Gates included env check, lint, all package typechecks, contract validation, 441 unit tests, migration replay, 557 integration tests, build, and 54 E2E tests. The E2E outage database was removed and absence verified.
+- Follow-up evidence task:
+  - `tests/integration/bm017-pos-foundation.test.ts` added dedicated exported-boundary and two-session BM-017 coverage.
+  - Initial focused run exposed a real `record_evidenced_sales` defect: source-dedup replay used `ON CONFLICT DO UPDATE`, requiring a table permission not granted to the function owner and producing duplicate audit/outbox effects. Migration `044` now uses insert-or-select source dedup and emits audit/outbox only for the first economic sales row.
+  - `corepack pnpm db:reset:test`: passed after the migration correction and applied `044` with checksum `b19cc75317553223b880e2ae78e0bc64ccf188df6d593260d8803153c3366582`.
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/bm017-pos-foundation.test.ts`: passed 9/9.
+- `corepack pnpm vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts`: passed 64/64 after checksum update.
+- `corepack pnpm --filter @bm/database typecheck`: passed.
+- `corepack pnpm contracts:check`: passed.
+- `git diff --check`: passed.
+- Final `corepack pnpm check`: passed. Gates included env check, lint, all package typechecks, contract validation, 441 unit tests, migration replay, 566 integration tests across 29 files, build and 54 E2E tests. The E2E outage database was removed and absence verified.
+
+## BM-017 test-to-requirement evidence
+
+| Area | Dedicated evidence |
+|---|---|
+| Authority | Responsible `pos_report` assignment submit succeeds; wrong-responsibility assignment denies; owner/manager override succeeds only with operations approval authority and true `submitted_by`; manager role without grant denies; foreign/wrong-location exact reads return `null`; replay after operations grant revocation denies before disclosure. |
+| Evidence | Clean same-tenant/location `pos_report` evidence/version succeeds; wrong purpose, wrong version, rejected, quarantined and wrong-location evidence deny with no partial reports, sales, audit, outbox or command effects; historical report projection retains original evidence/version after replacement. |
+| Reports | Initial submit returns canonical `received`/`not_reviewed`; same-key replay returns the same report; changed same-key payload conflicts; replacement requires current head/version, preserves old projection as `replaced`, and leaves exactly one current head. |
+| Sales | Current report/version/evidence/date/currency succeeds with `void_total: null`, empty-category concurrency path and exact money above JavaScript safe integer; duplicate category IDs reject at wrapper validation; repeated source under distinct keys returns the same sales ID and does not duplicate audit/outbox; stale report version denies. |
+| Security/effects | Success responses validate against canonical `PosReport` and `MutationReceipt`; direct `bm_app` table write is denied; POS functions are owned by `bm_queue_executor`, `SECURITY DEFINER`, fixed `search_path=pg_catalog`, executable by `bm_app`, not PUBLIC; events remain reference-only in asserted counts and payload shape. |
+| Concurrency | Two genuine sessions prove blocking for competing replacements, competing sales for one source, sales-before-replacement, replacement-before-sales and evidence-state invalidation. Outcomes assert one winner/replay/conflict, no duplicate current head/source effects, no loser partial effects and no deadlock. |
 
 ## Remaining gaps
 
-This delivery adds Foundation persistence and wrappers, but it does not yet include the full requested BM-017 integration/concurrency suite. In particular, there is no dedicated `tests/integration/bm017-pos*.test.ts` coverage yet for two-session replacement races, authority-loss replay, evidence invalidation races or canonical schema validation of every success response. The future HTTP consumer can call the three exports without handler SQL, fabricated fields, new client inputs or page scanning, but QA should require the missing focused BM-017 tests before merge approval.
+The future HTTP consumer can call the three exports without handler SQL, fabricated fields, new client inputs or page scanning. BM-017 still does not implement HTTP routes, UI, PNC extraction/comparison, report exports or accounting policy.

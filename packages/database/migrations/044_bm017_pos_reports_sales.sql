@@ -455,6 +455,7 @@ DECLARE
   submitted_at timestamptz := transaction_timestamp();
   gross_value numeric(19,0);
   void_value numeric(19,0);
+  inserted_sales boolean := false;
   result jsonb;
 BEGIN
   IF requested_business_date IS NULL OR requested_report_id IS NULL OR
@@ -562,51 +563,67 @@ BEGIN
      requested_gross_currency, gross_value, requested_void_currency, void_value,
      requested_categories, context.actor_id, submitted_at, command_id)
   ON CONFLICT (tenant_id, report_id, report_version, source_evidence_id, source_evidence_object_version)
-  DO UPDATE SET submitted_at = bm.evidenced_sales.submitted_at
+  DO NOTHING
   RETURNING id INTO sales_id;
+  inserted_sales := FOUND;
 
-  INSERT INTO bm.audit_events
-    (tenant_id, id, location_id, actor_id, actor_kind, support_grant_id,
-     action, record_type, record_id, record_version, details)
-  VALUES
-    (context.tenant_id, audit_id, requested_location_id, context.actor_id,
-     CASE WHEN context.support_grant_id IS NULL THEN 'user' ELSE 'support' END,
-     context.support_grant_id, 'sales.evidenced.recorded', 'evidenced_sales',
-     sales_id, 1,
-     jsonb_build_object(
-       'tenant_id', context.tenant_id,
-       'location_id', requested_location_id,
-       'business_date', to_char(requested_business_date, 'YYYY-MM-DD'),
-       'report_id', requested_report_id,
-       'report_version', requested_report_version,
-       'evidence_id', requested_evidence_id
-     ));
+  IF NOT inserted_sales THEN
+    SELECT existing.id INTO sales_id
+      FROM bm.evidenced_sales AS existing
+     WHERE existing.tenant_id = context.tenant_id
+       AND existing.report_id = requested_report_id
+       AND existing.report_version = requested_report_version
+       AND existing.source_evidence_id = requested_evidence_id
+       AND existing.source_evidence_object_version = report_row.evidence_object_version;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'sales source identity conflict' USING ERRCODE = 'BM409';
+    END IF;
+  END IF;
 
-  INSERT INTO bm.outbox_events
-    (tenant_id, id, location_id, aggregate_type, aggregate_id, aggregate_version,
-     event_type, schema_version, actor, causation_id, payload, occurred_at)
-  VALUES
-    (context.tenant_id, outbox_event_id, requested_location_id, 'evidenced_sales',
-     sales_id, 1, 'operation.changed.v1', 1,
-     jsonb_build_object('id', context.actor_id,
-       'kind', CASE WHEN context.support_grant_id IS NULL THEN 'user' ELSE 'support' END,
-       'support_grant_id', context.support_grant_id),
-     command_id,
-     jsonb_build_object(
-       'record_id', sales_id,
-       'record_kind', 'evidenced_sales',
-       'previous_version', NULL,
-       'new_version', 1,
-       'affected_periods', jsonb_build_array(jsonb_build_object(
+  IF inserted_sales THEN
+    INSERT INTO bm.audit_events
+      (tenant_id, id, location_id, actor_id, actor_kind, support_grant_id,
+       action, record_type, record_id, record_version, details)
+    VALUES
+      (context.tenant_id, audit_id, requested_location_id, context.actor_id,
+       CASE WHEN context.support_grant_id IS NULL THEN 'user' ELSE 'support' END,
+       context.support_grant_id, 'sales.evidenced.recorded', 'evidenced_sales',
+       sales_id, 1,
+       jsonb_build_object(
+         'tenant_id', context.tenant_id,
          'location_id', requested_location_id,
          'business_date', to_char(requested_business_date, 'YYYY-MM-DD'),
-         'pnc_window_id', NULL,
-         'pnc_machine_ids', '[]'::jsonb
-       )),
-       'change', 'created'
-     ), submitted_at);
-  INSERT INTO bm.outbox_deliveries (tenant_id, event_id, consumer)
-  VALUES (context.tenant_id, outbox_event_id, 'foundation-worker');
+         'report_id', requested_report_id,
+         'report_version', requested_report_version,
+         'evidence_id', requested_evidence_id
+       ));
+
+    INSERT INTO bm.outbox_events
+      (tenant_id, id, location_id, aggregate_type, aggregate_id, aggregate_version,
+       event_type, schema_version, actor, causation_id, payload, occurred_at)
+    VALUES
+      (context.tenant_id, outbox_event_id, requested_location_id, 'evidenced_sales',
+       sales_id, 1, 'operation.changed.v1', 1,
+       jsonb_build_object('id', context.actor_id,
+         'kind', CASE WHEN context.support_grant_id IS NULL THEN 'user' ELSE 'support' END,
+         'support_grant_id', context.support_grant_id),
+       command_id,
+       jsonb_build_object(
+         'record_id', sales_id,
+         'record_kind', 'evidenced_sales',
+         'previous_version', NULL,
+         'new_version', 1,
+         'affected_periods', jsonb_build_array(jsonb_build_object(
+           'location_id', requested_location_id,
+           'business_date', to_char(requested_business_date, 'YYYY-MM-DD'),
+           'pnc_window_id', NULL,
+           'pnc_machine_ids', '[]'::jsonb
+         )),
+         'change', 'created'
+       ), submitted_at);
+    INSERT INTO bm.outbox_deliveries (tenant_id, event_id, consumer)
+    VALUES (context.tenant_id, outbox_event_id, 'foundation-worker');
+  END IF;
 
   result := jsonb_build_object(
     'id', sales_id,

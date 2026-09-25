@@ -10,8 +10,10 @@ was preserved and included as authorized input. The Foundation task added migrat
 migration registry updates and `docs/engineering/BM-017-foundation-handoff.md`.
 No generated contracts, HTTP handlers, UI, PNC extraction/comparison, reporting
 export, accounting behavior, external service, deployment or push was added.
-Dedicated BM-017 integration/concurrency tests remain a documented gap in the
-handoff.
+The follow-up evidence task added dedicated BM-017 integration/concurrency tests
+in `tests/integration/bm017-pos-foundation.test.ts`. Those tests exposed and the
+task corrected a narrow `record_evidenced_sales` source-dedup defect in migration
+`044`; the handoff records the current checksum and executed evidence.
 
 ## Starting identity
 

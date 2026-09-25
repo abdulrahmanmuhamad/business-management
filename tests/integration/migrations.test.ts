@@ -116,7 +116,7 @@ const emptyPayoutDayChecksum = "b57f4d16e8e4b0288547420d42f3daea271062ae8ea20ee2
 const v1DiscoveryMigrations = ["046_v1_discovery.sql"];
 const v1DiscoveryChecksum = "8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47b2f09a9c08aea";
 const schedulePeopleDiscoveryMigrations = ["047_schedule_people_discovery.sql"];
-const schedulePeopleDiscoveryChecksum = "c29514220c14110217553402ad01ae05257fae04a7864813ee508cc94640fbca";
+const schedulePeopleDiscoveryChecksum = "7bd948d0da15cb8a198c029eafa85e2b3a62f86665a4ab5d66ec0696b3f93a69";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

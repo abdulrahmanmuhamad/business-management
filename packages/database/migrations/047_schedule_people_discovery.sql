@@ -40,3 +40,5 @@ $$;
 ALTER FUNCTION bm.discover_schedule_people(uuid,uuid,uuid,text,uuid,integer) OWNER TO bm_queue_executor;
 REVOKE ALL ON FUNCTION bm.discover_schedule_people(uuid,uuid,uuid,text,uuid,integer) FROM PUBLIC,bm_worker;
 GRANT EXECUTE ON FUNCTION bm.discover_schedule_people(uuid,uuid,uuid,text,uuid,integer) TO bm_app;
+
+REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor;

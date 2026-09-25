@@ -62,7 +62,7 @@ authority. Cursor tampering and location substitution return 400.
 |---|---|---|
 | 045 | `b57f4d16e8e4b0288547420d42f3daea271062ae8ea20ee2a7b63760e88d193d` | Empty payout-day snapshot prerequisite |
 | 046 | `8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47b2f09a9c08aea` | Authorized V1 discovery functions |
-| 047 | `c29514220c14110217553402ad01ae05257fae04a7864813ee508cc94640fbca` | Schedule-only people projection without payroll state |
+| 047 | `7bd948d0da15cb8a198c029eafa85e2b3a62f86665a4ab5d66ec0696b3f93a69` | Schedule-only people projection without payroll state |
 
 Migrations 001-044 are unchanged. Clean apply/replay and upgrade-preservation tests
 cover 045-047 using task-owned native PostgreSQL 18.6 on port 55439.
@@ -138,7 +138,10 @@ Focused passes before the final aggregate:
 
 The required one normal `corepack pnpm check`, its first result, protected migration
 byte verification, cumulative `git diff --check`, final commit SHA and stopped
-task-resource state are reported after the final integration run.
+task-resource state are reported after the final integration run. Its initial
+integration result failed 578/579 because discovery setup had not revoked a
+temporary `CREATE` grant from `bm_queue_executor`; the migration 047 cleanup and focused
+post-failure evidence are recorded in the final task response.
 
 ## Historical record
 

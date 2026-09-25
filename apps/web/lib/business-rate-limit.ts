@@ -29,13 +29,23 @@ export type BusinessMutationOperation =
   | "workforce.unscheduled.submit"
   | "workforce.unscheduled.correct"
   | "workforce.unscheduled.cancel"
-  | "workforce.unscheduled.review";
+  | "workforce.unscheduled.review"
+  | "payroll.advance.request"
+  | "payroll.advance.decide"
+  | "payroll.advance.manager_create"
+  | "payroll.payment.allocate"
+  | "payroll.advance.cancel"
+  | "payroll.repayment.record"
+  | "payroll.repayment.reverse";
 
 export type BusinessReadOperation =
   | "operations.payout.revisions.read"
   | "workforce.time_log.read"
   | "workforce.employee_location.read"
-  | "workforce.unscheduled.read";
+  | "workforce.unscheduled.read"
+  | "payroll.pay.read"
+  | "payroll.advance.read"
+  | "payroll.repayment.read";
 
 interface FixedWindowEntry {
   count: number;

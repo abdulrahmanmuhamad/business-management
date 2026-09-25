@@ -12,8 +12,6 @@ import {
   createTenantActor,
   grantOperations,
   grantPermission,
-  mutationHeaders,
-  ownerExpenseBody,
   runtimePool
 } from "./bm013-http-helpers.js";
 
@@ -112,11 +110,6 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   const owner = await actorContext(browser, target.owner);
   const worker = await actorContext(browser, employee);
   const managerContext = await actorContext(browser, manager);
-  const businessDayFixture = await owner.request.post(`/api/v1/locations/${locationId}/payouts`, {
-    headers: mutationHeaders(),
-    data: ownerExpenseBody({ occurred_at: "2026-09-25T08:00:00Z", notes: "Browser business-day fixture" })
-  });
-  expect(businessDayFixture.status()).toBe(201);
   const browserIssues: string[] = [];
   const ownerPage = await owner.newPage();
   const workerPage = await worker.newPage();
@@ -127,7 +120,28 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
 
   try {
     await ownerPage.setViewportSize({ width: 1366, height: 820 });
+    const emptyPayoutsPromise = ownerPage.waitForResponse((response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/v1/locations/${locationId}/payouts`
+    );
+    const emptySafeDropsPromise = ownerPage.waitForResponse((response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname === `/api/v1/locations/${locationId}/safe-drops`
+    );
     await ownerPage.goto(`/operations?location=${locationId}`);
+    const [emptyPayouts, emptySafeDrops] = await Promise.all([emptyPayoutsPromise, emptySafeDropsPromise]);
+    expect(emptyPayouts.status()).toBe(200);
+    await expect(emptyPayouts.json()).resolves.toMatchObject({ items: [], next_cursor: null });
+    expect(emptySafeDrops.status()).toBe(200);
+    await expect(emptySafeDrops.json()).resolves.toMatchObject({
+      items: [],
+      safe_drop_totals: {
+        pnc_safe: { currency: "USD", minor_units: "0" },
+        reg_safe: { currency: "USD", minor_units: "0" },
+        liquid_cash: { currency: "USD", minor_units: "0" },
+        total: { currency: "USD", minor_units: "0" }
+      }
+    });
     await expect(ownerPage.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
     await expect(ownerPage.locator(".metric-list")).toBeVisible();
     const payoutForm = formWithHeading(ownerPage, "New Payout");

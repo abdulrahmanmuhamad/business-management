@@ -579,9 +579,11 @@ test("browser same-origin workforce reads carry trusted fetch metadata", async (
   expect(crossTenant.body).toMatchObject({ code: "NOT_FOUND" });
   expect(crossTenant.body).not.toHaveProperty("items");
 
-  const responsePromise = page.waitForResponse((response) =>
-    response.url().includes(`/api/v1/locations/${fixture.locationAId}/employee-locations`)
-  );
+  const responsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === `/api/v1/locations/${fixture.locationAId}/discovery` &&
+      url.searchParams.get("kind") === "person";
+  });
   await page.goto(`/workforce?location=${fixture.locationAId}`);
   const response = await responsePromise;
   const headers = await response.request().allHeaders();

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import type { ShellRole } from "../../lib/ui-shell";
 import {
   apiGet,
   apiSend,
@@ -14,10 +15,12 @@ import {
   type ApiState,
   type PageResult
 } from "../module-client-utils";
+import { DiscoveryControls, useDiscovery } from "../discovery-client";
 
 interface WorkforceClientProps {
   readonly locationId: string;
   readonly locationName: string;
+  readonly role: ShellRole;
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
@@ -48,12 +51,8 @@ function WorkList({ title, items, kind, onSelect }: { readonly title: string; re
   );
 }
 
-export function WorkforceClient({ locationId, locationName }: WorkforceClientProps) {
+export function WorkforceClient({ locationId, locationName, role }: WorkforceClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
-  const [employeeLocations, setEmployeeLocations] = useState<readonly ApiRecord[]>([]);
-  const [memberships,setMemberships]=useState<readonly ApiRecord[]>([]);
-  const [calculationPolicies,setCalculationPolicies]=useState<readonly ApiRecord[]>([]);
-  const [workweekPolicies,setWorkweekPolicies]=useState<readonly ApiRecord[]>([]);
   const [ownLocations, setOwnLocations] = useState<readonly ApiRecord[]>([]);
   const [ownTimeLogs, setOwnTimeLogs] = useState<readonly ApiRecord[]>([]);
   const [locationTimeLogs, setLocationTimeLogs] = useState<readonly ApiRecord[]>([]);
@@ -71,30 +70,30 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
     rates: `/api/v1/locations/${locationId}/rates`,
     paydays: `/api/v1/locations/${locationId}/paydays`
   }), [locationId]);
+  const peopleDiscovery=useDiscovery(`/api/v1/locations/${locationId}/discovery`,"person");
+  const membershipDiscovery=useDiscovery("/api/v1/administration/discovery","membership",25,role==="primary_owner"||role==="partner");
+  const calculationDiscovery=useDiscovery(`/api/v1/locations/${locationId}/discovery`,"calculation_policy");
+  const workweekDiscovery=useDiscovery(`/api/v1/locations/${locationId}/discovery`,"workweek_policy");
+  const employeeLocations=peopleDiscovery.items,memberships=membershipDiscovery.items;
+  const calculationPolicies=calculationDiscovery.items,workweekPolicies=workweekDiscovery.items;
 
   async function load() {
     setStatus({ tone: "idle", message: "Loading workforce records..." });
     try {
-      const [assignmentPage, employeePage, ownEmployeePage, ownLogPage, locationLogPage, ownExceptionPage, reviewPage,membershipPage,calculationPage,workweekPage] = await Promise.all([
+      const [assignmentPage, ownEmployeePage, ownLogPage, locationLogPage, ownExceptionPage, reviewPage] = await Promise.all([
         apiGet<PageResult>(`${endpoints.assignments}?limit=100`),
-        apiGet<PageResult>(`/api/v1/locations/${locationId}/discovery?kind=person&limit=50`),
         apiGet<PageResult>("/api/v1/me/employee-locations?limit=100"),
         apiGet<PageResult>("/api/v1/me/time-logs?limit=25"),
         apiGet<PageResult>(`${endpoints.timeLogs}?limit=25`),
         apiGet<PageResult>("/api/v1/me/unscheduled-work?limit=25"),
-        apiGet<PageResult>("/api/v1/unscheduled-work?limit=25"),
-        apiGet<PageResult>("/api/v1/administration/discovery?kind=membership&limit=50").catch(()=>({items:[]})),
-        apiGet<PageResult>(`/api/v1/locations/${locationId}/discovery?kind=calculation_policy&limit=50`),
-        apiGet<PageResult>(`/api/v1/locations/${locationId}/discovery?kind=workweek_policy&limit=50`)
+        apiGet<PageResult>("/api/v1/unscheduled-work?limit=25")
       ]);
       setAssignments(assignmentPage.items ?? []);
-      setEmployeeLocations(employeePage.items ?? []);
       setOwnLocations(ownEmployeePage.items ?? []);
       setOwnTimeLogs(ownLogPage.items ?? []);
       setLocationTimeLogs(locationLogPage.items ?? []);
       setOwnExceptions(ownExceptionPage.items ?? []);
       setReviewExceptions(reviewPage.items ?? []);
-      setMemberships(membershipPage.items??[]);setCalculationPolicies(calculationPage.items??[]);setWorkweekPolicies(workweekPage.items??[]);
       setSelected(null);
       setStatus(idleState);
     } catch (error) {
@@ -129,9 +128,9 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
     setBusy(true);
     try {
       await apiSend(scope === "own" ? "/api/v1/me/time-logs" : endpoints.timeLogs, "POST", body, idempotencyKey(`${scope}-time-log`));
-      setStatus({ tone: "success", message: scope === "own" ? "Own time log submitted." : "Selected-employee time log submitted." });
       formElement.reset();
       await load();
+      setStatus({ tone: "success", message: scope === "own" ? "Own time log submitted." : "Selected-employee time log submitted." });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Time log was not submitted." });
     } finally {
@@ -159,9 +158,9 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
     setBusy(true);
     try {
       await apiSend(scope === "own" ? "/api/v1/me/unscheduled-work" : endpoints.unscheduled, "POST", body, idempotencyKey(`${scope}-unscheduled`));
-      setStatus({ tone: "success", message: scope === "own" ? "Unscheduled-work request submitted for review." : "Manager unscheduled work submitted." });
       formElement.reset();
       await load();
+      setStatus({ tone: "success", message: scope === "own" ? "Unscheduled-work request submitted for review." : "Manager unscheduled work submitted." });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Unscheduled work was not submitted." });
     } finally {
@@ -192,7 +191,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
     }
   }
 
-  async function createEmployeeLocation(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement);setBusy(true);try{await apiSend(endpoints.employeeLocations,"POST",{subject_membership_id:String(form.get("membership_id")??""),effective_from:String(form.get("effective_from")??today())},idempotencyKey("employee-location-create"));setStatus({tone:"success",message:"Employee work-location relationship created."});formElement.reset();await load();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Employee relationship was not created."});}finally{setBusy(false);}}
+  async function createEmployeeLocation(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement);setBusy(true);try{await apiSend(endpoints.employeeLocations,"POST",{subject_membership_id:String(form.get("membership_id")??""),effective_from:String(form.get("effective_from")??today())},idempotencyKey("employee-location-create"));formElement.reset();await load();peopleDiscovery.refresh();setStatus({tone:"success",message:"Employee work-location relationship created."});}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Employee relationship was not created."});}finally{setBusy(false);}}
 
   async function configureRate(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement),effective=toInstant(String(form.get("effective_from")??""));if(!effective)return setStatus({tone:"error",message:"Enter a valid rate effective time."});setBusy(true);try{await apiSend(endpoints.rates,"POST",{employee_location_id:String(form.get("employee_location_id")??""),hourly_rate:String(form.get("hourly_rate")??""),currency:"USD",effective_from:effective,effective_until:null,calculation_policy_id:String(form.get("calculation_policy_id")??"")},idempotencyKey("employee-rate"));setStatus({tone:"success",message:"Effective rate configuration saved."});formElement.reset();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Rate configuration was not saved."});}finally{setBusy(false);}}
 
@@ -202,7 +201,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
     if (item === undefined) return setStatus({ tone: "error", message: "Choose an authorized employee record." }); setBusy(true);
     try {
       await apiSend(`${endpoints.employeeLocations}/${String(item.id)}`, "PATCH", { expected_version: Number(item.version), status: String(form.get("status")), payroll_state: String(form.get("payroll_state")), employer_workweek_group_id: null }, idempotencyKey("employee-location-update"));
-      setStatus({ tone: "success", message: "Employee work-location settings updated." }); await load();
+      await load(); peopleDiscovery.refresh(); setStatus({ tone: "success", message: "Employee work-location settings updated." });
     } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Employee work-location settings were not updated." }); }
     finally { setBusy(false); }
   }
@@ -217,17 +216,17 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
   async function correctSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected === null) return; const exception = selected.kind.includes("exception");
     const path = selected.kind === "own-log" ? `/api/v1/me/time-logs/${String(selected.record.id)}/corrections` : selected.kind === "manager-log" ? `${endpoints.timeLogs}/${String(selected.record.id)}/corrections` : selected.kind === "own-exception" ? `/api/v1/me/unscheduled-work/${String(selected.record.id)}/corrections` : `/api/v1/unscheduled-work/${String(selected.record.id)}/corrections`;
-    setBusy(true); try { await apiSend(path, "POST", correctedBody(new FormData(event.currentTarget), selected.record, exception), idempotencyKey("workforce-correction")); setStatus({ tone: "success", message: "Correction saved with the original record retained." }); await load(); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Correction was not saved. Refresh if the record version changed." }); } finally { setBusy(false); }
+    setBusy(true); try { await apiSend(path, "POST", correctedBody(new FormData(event.currentTarget), selected.record, exception), idempotencyKey("workforce-correction")); await load(); setStatus({ tone: "success", message: "Correction saved with the original record retained." }); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Correction was not saved. Refresh if the record version changed." }); } finally { setBusy(false); }
   }
 
   async function decideSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected?.kind !== "review-exception") return; const form = new FormData(event.currentTarget); setBusy(true);
-    try { await apiSend(`/api/v1/unscheduled-work/${String(selected.record.id)}/decision`, "POST", { expected_version: Number(selected.record.version), decision: String(form.get("decision")), notes: String(form.get("notes") ?? "") }, idempotencyKey("unscheduled-decision")); setStatus({ tone: "success", message: "Review decision saved. Approval creates a time record but does not prove attendance." }); await load(); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Review decision was not saved." }); } finally { setBusy(false); }
+    try { await apiSend(`/api/v1/unscheduled-work/${String(selected.record.id)}/decision`, "POST", { expected_version: Number(selected.record.version), decision: String(form.get("decision")), notes: String(form.get("notes") ?? "") }, idempotencyKey("unscheduled-decision")); await load(); setStatus({ tone: "success", message: "Review decision saved. Approval creates a time record but does not prove attendance." }); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Review decision was not saved." }); } finally { setBusy(false); }
   }
 
   async function cancelSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected?.kind !== "own-exception" || !window.confirm("Cancel this unscheduled-work request?")) return; setBusy(true);
-    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes: String(new FormData(event.currentTarget).get("notes") ?? "") }, idempotencyKey("unscheduled-cancel")); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); await load(); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Request was not cancelled." }); } finally { setBusy(false); }
+    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes: String(new FormData(event.currentTarget).get("notes") ?? "") }, idempotencyKey("unscheduled-cancel")); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Request was not cancelled." }); } finally { setBusy(false); }
   }
 
   const employeeOptions = employeeLocations.length > 0 ? employeeLocations : ownLocations;
@@ -258,6 +257,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
 
         <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
           <h2>Manager Time Entry</h2>
+          <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
           <Field label="Shift assignment"><select name="shift_assignment_id">{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "local_date")} {displayDateTime(item.starts_at)}</option>)}</select></Field>
           <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
@@ -281,6 +281,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
 
         <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "location")}>
           <h2>Manager Unscheduled Entry</h2>
+          <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeOptions.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")||`Own work location ${index+1}`}</option>)}</select></Field>
           <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
           <Field label="End"><input name="ends_at" type="datetime-local" /></Field>
@@ -291,24 +292,27 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
       </div>
 
       <div className="module-grid module-grid--two">
-        <form className="module-card module-form" onSubmit={(event)=>void createEmployeeLocation(event)}><h2>Add Employee To Location</h2><Field label="Tenant member"><select name="membership_id" required><option value="">Choose a member</option>{memberships.filter((item)=>item.status==="active"&&!item.protected_primary).map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item,"role")}</option>)}</select></Field><Field label="Effective from"><input name="effective_from" type="date" defaultValue={today()}/></Field><button className="module-button" disabled={busy||memberships.length===0}>Create Relationship</button></form>
+        {role==="primary_owner"||role==="partner"?<form className="module-card module-form" onSubmit={(event)=>void createEmployeeLocation(event)}><h2>Add Employee To Location</h2><DiscoveryControls controller={membershipDiscovery} label="Search tenant members" /><Field label="Tenant member"><select name="membership_id" required><option value="">Choose a member</option>{memberships.filter((item)=>item.status==="active"&&!item.protected_primary).map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item,"role")}</option>)}</select></Field><Field label="Effective from"><input name="effective_from" type="date" defaultValue={today()}/></Field><button className="module-button" disabled={busy||memberships.length===0}>Create Relationship</button></form>:null}
         <form className="module-card module-form" onSubmit={(event) => void updateEmployeeLocation(event)}>
           <h2>Employee Work-Location</h2>
+          <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <Field label="Assignment status"><select name="status"><option value="active">Active</option><option value="inactive">Inactive</option></select></Field>
           <Field label="Payroll setup"><select name="payroll_state"><option value="configuration_required">Configuration required</option><option value="configured">Configured</option><option value="inactive">Inactive</option></select></Field>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Update Assignment</button>
         </form>
 
-        <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><Field label="Approved calculation policy"><select name="calculation_policy_id" required><option value="">Choose a policy</option>{calculationPolicies.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy||calculationPolicies.length===0}>Save Rate</button>{calculationPolicies.length===0?<p className="field-note">No approved calculation policy is configured for this tenant.</p>:null}</form>
+        <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><DiscoveryControls controller={peopleDiscovery} label="Search employees" /><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><DiscoveryControls controller={calculationDiscovery} label="Search calculation policies" /><Field label="Approved calculation policy"><select name="calculation_policy_id" required><option value="">Choose a policy</option>{calculationPolicies.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy||calculationPolicies.length===0}>Save Rate</button>{calculationPolicies.length===0?<p className="field-note">No approved calculation policy is configured for this tenant.</p>:null}</form>
 
         <form className="module-card module-form" onSubmit={(event) => void configurePayday(event)}>
           <h2>Payday Configuration</h2>
+          <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <Field label="Period start"><input name="period_start" type="date" defaultValue={today()} /></Field>
           <Field label="Period end"><input name="period_end" type="date" defaultValue={today()} /></Field>
           <Field label="Pay date"><input name="pay_date" type="date" defaultValue={today()} /></Field>
           <Field label="Schedule label"><input name="schedule_label" placeholder="Weekly payroll" /></Field>
+          <DiscoveryControls controller={workweekDiscovery} label="Search workweek policies" />
           <Field label="Workweek policy"><select name="workweek_policy_id"><option value="">No linked workweek policy</option>{workweekPolicies.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Save Payday</button>
         </form>

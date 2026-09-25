@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
+  addTenantMembership,
   createLocationShiftTemplate,
   createScheduleDraftIntent,
+  provisionIdentity,
   publishScheduleDraftIntent,
+  requestSupportGrant,
   submitOwnUnscheduledWork,
   withTenantTransaction
 } from "../../packages/database/dist/index.js";
@@ -13,6 +16,7 @@ import {
   createTenantActor,
   grantOperations,
   grantPermission,
+  inspectionPool,
   runtimePool
 } from "./bm013-http-helpers.js";
 
@@ -39,8 +43,48 @@ function formWithHeading(page: Page, heading: string) {
   return page.locator("form").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
 }
 
+async function selectFormOption(page:Page,heading:string,name:string,label:string):Promise<void>{
+  const target={heading,name,label};
+  await page.waitForFunction(({heading:formHeading,name:selectName,label:optionLabel})=>{
+    const form=[...document.querySelectorAll("form")].find((candidate)=>
+      [...candidate.querySelectorAll("h2,h3")].some((title)=>title.textContent?.trim()===formHeading));
+    const select=form?.querySelector<HTMLSelectElement>(`select[name="${selectName}"]`);
+    return select!==undefined&&select!==null&&[...select.options].some((option)=>option.text===optionLabel);
+  },target);
+  await page.evaluate(({heading:formHeading,name:selectName,label:optionLabel})=>{
+    const form=[...document.querySelectorAll("form")].find((candidate)=>
+      [...candidate.querySelectorAll("h2,h3")].some((title)=>title.textContent?.trim()===formHeading));
+    const select=form?.querySelector<HTMLSelectElement>(`select[name="${selectName}"]`);
+    const option=select===undefined||select===null?undefined:[...select.options].find((candidate)=>candidate.text===optionLabel);
+    if(select===undefined||select===null||option===undefined)throw new Error(`Option ${optionLabel} is unavailable in ${formHeading}.`);
+    select.value=option.value;select.dispatchEvent(new Event("input",{bubbles:true}));select.dispatchEvent(new Event("change",{bubbles:true}));
+  },target);
+}
+
+async function searchDiscovery(
+  page:Page,
+  scope:Locator,
+  inputLabel:string,
+  query:string,
+  pathname:string,
+  kind:string
+):Promise<void>{
+  const responsePromise=page.waitForResponse((response)=>{
+    const url=new URL(response.url());
+    return response.request().method()==="GET"&&url.pathname===pathname&&
+      url.searchParams.get("kind")===kind&&url.searchParams.get("q")===query;
+  });
+  const input=scope.getByLabel(inputLabel);
+  await input.fill(query);
+  await input.locator("xpath=..").getByRole("button",{name:"Search"}).click();
+  const response=await responsePromise;
+  expect(response.status(),await response.text()).toBe(200);
+}
+
 test("V1 modules hydrate persisted records and complete supported browser workflows", async ({ browser }, testInfo) => {
+  test.setTimeout(120_000);
   const pool = runtimePool();
+  const inspector = inspectionPool();
   const target = await createHttpTenant(pool, "v1-browser-read-workflows");
   const locationId = target.locations[0];
   const employee = await createTenantActor(pool, target, "employee", [locationId], "v1-browser-worker");
@@ -53,18 +97,36 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   }
   await grantPermission(pool, target, manager, locationId, "schedules", ["view"], ["schedule"]);
   await grantOperations(pool, target, manager, locationId, ["view"]);
-  const machineId=randomUUID(),salesCategoryId=randomUUID(),calculationPolicyId=randomUUID(),workweekPolicyId=randomUUID();
+  const salesCategoryId=randomUUID(),calculationPolicyId=randomUUID(),workweekPolicyId=randomUUID();
+  const machineIds=Array.from({length:27},()=>randomUUID()).sort();
+  const laterPageMachineId=machineIds.at(-1);
+  if(laterPageMachineId===undefined)throw new Error("Later-page machine fixture is missing.");
   await withTenantTransaction(pool,target.tenantId,async(client)=>{
-    await client.query(`INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from)
-      VALUES($1,$2,$3,'Front counter PNC',statement_timestamp()-interval '1 day'),
-            ($1,$4,$3,'Office PNC',statement_timestamp()-interval '1 day'),
-            ($1,$5,$3,'Rear counter PNC',statement_timestamp()-interval '1 day')`,[target.tenantId,machineId,locationId,randomUUID(),randomUUID()]);
+    for(const [index,id] of machineIds.entries())await client.query(`INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from)
+      VALUES($1,$2,$3,$4,statement_timestamp()-interval '1 day')`,[target.tenantId,id,locationId,id===laterPageMachineId?"Later-page PNC":`PNC machine ${String(index+1).padStart(2,"0")}`]);
     await client.query(`INSERT INTO bm.tenant_settings(tenant_id,key,value) VALUES
       ($1,'sales_categories',$2::jsonb),($1,'calculation_policies',$3::jsonb),($1,'workweek_policies',$4::jsonb)`,[
       target.tenantId,JSON.stringify([{id:salesCategoryId,label:"Fuel",active:true}]),
       JSON.stringify([{id:calculationPolicyId,label:"Standard hourly",active:true}]),
       JSON.stringify([{id:workweekPolicyId,label:"Monday workweek",active:true}])]);
   });
+  const relationshipUserId=await provisionIdentity(pool,{email:`relationship-${randomUUID()}@example.invalid`,name:"Later-page relationship member",emailVerified:true});
+  const relationshipMembershipId=await addTenantMembership(pool,{tenantId:target.tenantId,actorUserId:target.owner.userId,subjectUserId:relationshipUserId,role:"employee",idempotencyKey:randomUUID()});
+  const invitedEmail=`browser-invite-${randomUUID()}@example.invalid`;
+  const invitedUserId=await provisionIdentity(pool,{email:invitedEmail,name:"Browser invited member",emailVerified:true});
+  const administratorUserId=await provisionIdentity(pool,{email:`support-${randomUUID()}@example.invalid`,name:"Addressed browser administrator",emailVerified:true});
+  await inspector.query("INSERT INTO bm_auth.platform_administrators(user_id) VALUES($1)",[administratorUserId]);
+  const administratorSessionId=randomUUID(),administratorToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");
+  await pool.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at)
+    VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp())`,
+    [administratorSessionId,administratorUserId,administratorToken]);
+  const supportRequest=await requestSupportGrant(pool,{
+    sessionId:administratorSessionId,administratorId:administratorUserId,locationIds:[locationId],
+    actions:["view"],fields:["*"],startsAt:new Date(Date.now()-60_000).toISOString(),
+    endsAt:new Date(Date.now()+2*60*60_000).toISOString(),mode:"READ_ONLY",recordTypes:["operations"],
+    notes:"Seeded addressed request for browser approval",idempotencyKey:randomUUID()
+  });
+  const supportGrantId=supportRequest.id;
   const publishBrowserSchedule = async () => {
     const template = await createLocationShiftTemplate(pool, {
       sessionId: target.owner.sessionId,
@@ -156,13 +218,30 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       }
     });
     await expect(ownerPage.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
-    const discoveryHttp=await ownerPage.evaluate(async({location,other})=>{const first=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1`),body=await first.json() as {next_cursor:string};const tampered=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1&cursor=${body.next_cursor.slice(0,-1)}x`);const substituted=await fetch(`/api/v1/locations/${other}/discovery?kind=pnc_machine&limit=1&cursor=${encodeURIComponent(body.next_cursor)}`);return{status:first.status,cache:first.headers.get("cache-control"),body,tampered:tampered.status,substituted:substituted.status};},{location:locationId,other:target.locations[1]});
+    const discoveryHttp=await ownerPage.evaluate(async({location,other})=>{const first=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1`),body=await first.json() as {next_cursor:string};const [payload,tag]=body.next_cursor.split(".");if(payload===undefined||tag===undefined)throw new Error("Discovery cursor is malformed.");const changedTag=`${tag.startsWith("A")?"B":"A"}${tag.slice(1)}`;const tampered=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1&cursor=${encodeURIComponent(`${payload}.${changedTag}`)}`);const substituted=await fetch(`/api/v1/locations/${other}/discovery?kind=pnc_machine&limit=1&cursor=${encodeURIComponent(body.next_cursor)}`);return{status:first.status,cache:first.headers.get("cache-control"),body,tampered:tampered.status,substituted:substituted.status};},{location:locationId,other:target.locations[1]});
     expect(discoveryHttp).toMatchObject({status:200,cache:"no-store, private",tampered:400,substituted:400,body:{items:[expect.objectContaining({label:expect.any(String)})]}});expect(discoveryHttp.body.next_cursor).toEqual(expect.any(String));
     for(let index=browserIssues.length-1;index>=0;index-=1){const issue=browserIssues[index];if(issue?.includes("400")&&issue.includes("/discovery?"))browserIssues.splice(index,1);}
     await expect(ownerPage.locator(".metric-list")).toBeVisible();
     const safeDropForm=formWithHeading(ownerPage,"New Safe Drop");
     await safeDropForm.getByLabel("Category").selectOption({label:"PNC Safe"});
-    await safeDropForm.getByLabel("PNC machine").selectOption({label:"Front counter PNC"});
+    const laterPagePromise=ownerPage.waitForResponse((response)=>{
+      const url=new URL(response.url());
+      return url.pathname===`/api/v1/locations/${locationId}/discovery`&&
+        url.searchParams.get("kind")==="pnc_machine"&&url.searchParams.has("cursor")&&url.searchParams.get("limit")==="25";
+    });
+    await safeDropForm.getByRole("button",{name:"Load more"}).click();
+    const laterPage=await (await laterPagePromise).json() as {items:Array<{id:string;label:string}>};
+    const laterMachine=laterPage.items.find((item)=>item.label==="Later-page PNC");
+    expect(laterMachine).toMatchObject({id:expect.any(String),label:"Later-page PNC"});
+    if(laterMachine===undefined)throw new Error("Later-page machine discovery result is missing.");
+    await expect(safeDropForm.getByRole("status")).toHaveText("All matching results loaded.");
+    await ownerPage.evaluate((id)=>{
+      const select=document.querySelector<HTMLSelectElement>('select[name="pnc_machine_id"]');
+      if(select===null||![...select.options].some((option)=>option.value===id))throw new Error("Later-page machine option is unavailable.");
+      select.value=id;
+      select.dispatchEvent(new Event("input",{bubbles:true}));
+      select.dispatchEvent(new Event("change",{bubbles:true}));
+    },laterMachine.id);
     await safeDropForm.getByLabel("Amount").fill("12.34");await safeDropForm.getByLabel("Occurred at").fill("2026-09-25T08:30");
     await safeDropForm.getByRole("button",{name:"Save Safe Drop"}).click();
     const safeDropPanel=ownerPage.locator("section.record-panel").filter({has:ownerPage.getByRole("heading",{name:"Safe Drops",exact:true})});
@@ -184,7 +263,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await expect(ownerPage.getByRole("heading", { name: "Revision History", exact: true })).toBeVisible();
     await ownerPage.getByRole("button",{name:"Close"}).click();
     await payoutForm.getByLabel("Purpose").selectOption({label:"Payroll"});
-    await payoutForm.getByLabel("Payroll employee").selectOption({label:"v1-browser-worker employee"});
+    await selectFormOption(ownerPage,"New Payout","pay_subject_id","v1-browser-worker employee");
     await payoutForm.getByLabel("Method").selectOption({label:"Cash"});await payoutForm.getByLabel("Amount").fill("50.00");await payoutForm.getByLabel("Occurred at").fill("2026-09-25T09:30");
     await payoutForm.getByRole("button",{name:"Save Payout"}).click();await expect(payoutPanel.getByText("USD 50.00",{exact:true})).toBeVisible();
     await ownerPage.screenshot({ path: testInfo.outputPath("v1-operations-persisted-desktop.png"), fullPage: true });
@@ -213,13 +292,32 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       has: ownerPage.getByRole("heading", { name: "Location Time Logs", exact: true })
     });
     await expect(locationLogs.locator(".record-row")).toHaveCount(1);
+    const relationshipForm=formWithHeading(ownerPage,"Add Employee To Location");
+    await searchDiscovery(ownerPage,relationshipForm,"Search tenant members","Later-page relationship member","/api/v1/administration/discovery","membership");
+    await selectFormOption(ownerPage,"Add Employee To Location","membership_id","Later-page relationship member · employee");
+    await relationshipForm.getByLabel("Effective from").fill("2026-09-25");
+    await relationshipForm.getByRole("button",{name:"Create Relationship"}).click();
+    await expect(ownerPage.getByText("Employee work-location relationship created.",{exact:true})).toBeVisible();
+    const relationshipSettings=formWithHeading(ownerPage,"Employee Work-Location");
+    await searchDiscovery(ownerPage,relationshipSettings,"Search employees","Later-page relationship member",`/api/v1/locations/${locationId}/discovery`,"person");
+    await selectFormOption(ownerPage,"Employee Work-Location","employee_location_id","Later-page relationship member");
+    await relationshipSettings.getByLabel("Payroll setup").selectOption("configured");
+    await relationshipSettings.getByRole("button",{name:"Update Assignment"}).click();
+    await expect(ownerPage.getByText("Employee work-location settings updated.",{exact:true})).toBeVisible();
+    const relationshipStored=await inspector.query<{version:number;status:string;payroll_state:string}>(
+      `SELECT version,status,payroll_state FROM bm.employee_location_assignments
+        WHERE tenant_id=$1 AND location_id=$2 AND employee_membership_id=$3`,
+      [target.tenantId,locationId,relationshipMembershipId]
+    );
+    expect(relationshipStored.rows).toEqual([{version:2,status:"active",payroll_state:"configured"}]);
     const paydayForm=formWithHeading(ownerPage,"Payday Configuration");
-    await paydayForm.getByLabel("Employee").selectOption({label:"v1-browser-worker employee"});
-    await paydayForm.getByLabel("Period start").fill("2026-09-22");await paydayForm.getByLabel("Period end").fill("2026-09-28");await paydayForm.getByLabel("Pay date").fill("2026-09-30");await paydayForm.getByLabel("Schedule label").fill("Weekly payroll");await paydayForm.getByLabel("Workweek policy").selectOption({label:"Monday workweek"});
+    await searchDiscovery(ownerPage,paydayForm,"Search employees","v1-browser-worker",`/api/v1/locations/${locationId}/discovery`,"person");
+    await selectFormOption(ownerPage,"Payday Configuration","employee_location_id","v1-browser-worker employee");
+    await paydayForm.getByLabel("Period start").fill("2026-09-22");await paydayForm.getByLabel("Period end").fill("2026-09-28");await paydayForm.getByLabel("Pay date").fill("2026-09-30");await paydayForm.getByLabel("Schedule label").fill("Weekly payroll");await selectFormOption(ownerPage,"Payday Configuration","workweek_policy_id","Monday workweek");
     await paydayForm.getByRole("button",{name:"Save Payday"}).click();await expect(ownerPage.getByText("Payday configuration accepted.",{exact:true})).toBeVisible();
-    const rateForm=formWithHeading(ownerPage,"Effective Hourly Rate");await rateForm.getByLabel("Employee").selectOption({label:"v1-browser-worker employee"});await rateForm.getByLabel("Approved calculation policy").selectOption({label:"Standard hourly"});await rateForm.getByLabel("Hourly rate").fill("18.500000");await rateForm.getByLabel("Effective at").fill("2026-09-25T00:00");await rateForm.getByRole("button",{name:"Save Rate"}).click();await expect(ownerPage.getByText("Effective rate configuration saved.",{exact:true})).toBeVisible();
+    const rateForm=formWithHeading(ownerPage,"Effective Hourly Rate");await searchDiscovery(ownerPage,rateForm,"Search employees","v1-browser-worker",`/api/v1/locations/${locationId}/discovery`,"person");await selectFormOption(ownerPage,"Effective Hourly Rate","employee_location_id","v1-browser-worker employee");await selectFormOption(ownerPage,"Effective Hourly Rate","calculation_policy_id","Standard hourly");await rateForm.getByLabel("Hourly rate").fill("18.500000");await rateForm.getByLabel("Effective at").fill("2026-09-25T00:00");await rateForm.getByRole("button",{name:"Save Rate"}).click();await expect(ownerPage.getByText("Effective rate configuration saved.",{exact:true})).toBeVisible();
 
-    await ownerPage.goto(`/pay?location=${locationId}`);const allocationForm=formWithHeading(ownerPage,"Allocate Recorded Payroll Payment");await allocationForm.getByLabel("Payroll payout").selectOption({label:"v1-browser-worker employee · USD 5000 minor units · USD 50.00 remaining"});await allocationForm.getByLabel("Allocation target").selectOption({label:"v1-browser-worker employee · Weekly payroll · 2026-09-22 to 2026-09-28"});await allocationForm.getByLabel("Amount to allocate").fill("50.00");const allocationResponsePromise=ownerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pay-allocations`);await allocationForm.getByRole("button",{name:"Save Allocation"}).click();const allocationResponse=await allocationResponsePromise;expect(allocationResponse.status(),JSON.stringify(await allocationResponse.json())).toBe(201);
+    await ownerPage.goto(`/pay?location=${locationId}`);const allocationForm=formWithHeading(ownerPage,"Allocate Recorded Payroll Payment");await selectFormOption(ownerPage,"Allocate Recorded Payroll Payment","payout_id","v1-browser-worker employee · USD 5000 minor units · USD 50.00 remaining");await selectFormOption(ownerPage,"Allocate Recorded Payroll Payment","target","v1-browser-worker employee · Weekly payroll · 2026-09-22 to 2026-09-28");await allocationForm.getByLabel("Amount to allocate").fill("50.00");const allocationResponsePromise=ownerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pay-allocations`);await allocationForm.getByRole("button",{name:"Save Allocation"}).click();const allocationResponse=await allocationResponsePromise;expect(allocationResponse.status(),JSON.stringify(await allocationResponse.json())).toBe(201);
 
     await workerPage.setViewportSize({ width: 390, height: 844 });
     await workerPage.goto(`/pay?location=${locationId}`);
@@ -249,7 +347,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await expect(ownerPage.getByText("Evidence content uploaded and queued for verification.", { exact: false })).toBeVisible();
     await expect.poll(async () => {
       await evidenceForm.getByRole("button", { name: "Refresh Evidence Status" }).click();
-      return ownerPage.getByRole("status").textContent();
+      return ownerPage.locator("p.module-message[role=status]").textContent();
     }, { timeout: 20_000 }).toContain("Evidence status is clean.");
     const reportForm = formWithHeading(ownerPage, "Submit POS Report");
     await reportForm.getByLabel("Override note").fill("Owner browser acceptance override");
@@ -275,12 +373,82 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await expect(ownerPage.getByText("Evidenced sales accepted.", { exact: false })).toBeVisible();
     await ownerPage.reload();await expect(ownerPage.getByRole("heading",{name:"Report Recovery",exact:true})).toBeVisible();await ownerPage.getByRole("button",{name:/Open/u}).first().click();await expect(ownerPage.getByText("reopened.",{exact:false})).toBeVisible();
     const freshSessionId=randomUUID(),freshToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");await pool.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,[freshSessionId,target.owner.userId,freshToken,target.tenantId]);const freshOwner=await actorContext(browser,{...target.owner,sessionId:freshSessionId,sessionToken:freshToken});const freshPage=await freshOwner.newPage();watchBrowser(freshPage,browserIssues);await freshPage.goto(`/pos?location=${locationId}`);await freshPage.getByRole("button",{name:/Open/u}).first().click();await expect(freshPage.getByRole("heading",{name:"Current POS Report",exact:true})).toBeVisible();await freshOwner.close();
+    await evidenceForm.getByLabel("POS report file").setInputFiles({
+      name:"pos-browser-replacement.csv",mimeType:"text/csv",
+      buffer:Buffer.from("category,amount\ngross,102.00\nvoid,1.00\n")
+    });
+    await evidenceForm.getByRole("button",{name:"Upload Evidence"}).click();
+    await expect.poll(async()=>{await evidenceForm.getByRole("button",{name:"Refresh Evidence Status"}).click();return ownerPage.locator("p.module-message[role=status]").textContent();},{timeout:20_000}).toContain("Evidence status is clean.");
+    await reportForm.getByLabel("Replace the currently open report").check();
+    await reportForm.getByLabel("Override note").fill("Corrected source uploaded in browser acceptance");
+    const replacementResponsePromise=ownerPage.waitForResponse((response)=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pos-reports`);
+    await reportForm.getByRole("button",{name:"Submit Receipt"}).click();
+    const replacementResponse=await replacementResponsePromise;
+    const replacementPayload=await replacementResponse.json() as {id:string;version:number;supersedes_id:string};
+    expect(replacementResponse.status(),JSON.stringify(replacementPayload)).toBe(201);
+    expect(replacementPayload).toMatchObject({version:2,supersedes_id:reportPayload.id});
+    const replacementStored=await inspector.query<{id:string;version:number;supersedes_id:string|null;is_current:boolean;receipt:string}>(
+      `SELECT id,version,supersedes_id,is_current,receipt FROM bm.pos_reports
+        WHERE tenant_id=$1 AND location_id=$2 AND business_date='2026-09-25' ORDER BY version`,
+      [target.tenantId,locationId]
+    );
+    expect(replacementStored.rows).toEqual([
+      {id:reportPayload.id,version:1,supersedes_id:null,is_current:false,receipt:"replaced"},
+      {id:replacementPayload.id,version:2,supersedes_id:reportPayload.id,is_current:true,receipt:"received"}
+    ]);
+    const reportRecovery=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Report Recovery",exact:true})});
+    await expect(reportRecovery.getByText("Version 1 · Replaced",{exact:true})).toBeVisible();
+    await expect(reportRecovery.getByText("Version 2 · Current",{exact:true})).toBeVisible();
     await ownerPage.screenshot({ path: testInfo.outputPath("v1-pos-persisted-desktop.png"), fullPage: true });
 
     await ownerPage.goto(`/administration?location=${locationId}`);
     await expect(ownerPage.getByRole("heading", { name: "Update Membership", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Delegate Permission", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Support Grants", exact: true })).toBeVisible();
+    const findAccount=formWithHeading(ownerPage,"Find Account To Add");
+    await findAccount.getByLabel("Exact account email").fill(invitedEmail);
+    await findAccount.getByRole("button",{name:"Find Account"}).click();
+    await expect(ownerPage.getByText("Exact matching account found.",{exact:true})).toBeVisible();
+    const createMembership=formWithHeading(ownerPage,"Create Membership");
+    await selectFormOption(ownerPage,"Create Membership","user_id",`Browser invited member · ${invitedEmail}`);
+    await createMembership.getByRole("button",{name:"Add Member"}).click();
+    await expect(ownerPage.getByText("Membership created.",{exact:true})).toBeVisible();
+    const updateMembership=formWithHeading(ownerPage,"Update Membership");
+    await searchDiscovery(ownerPage,updateMembership,"Search members","Browser invited member","/api/v1/administration/discovery","membership");
+    await selectFormOption(ownerPage,"Update Membership","membership_id","Browser invited member · employee");
+    await updateMembership.getByLabel("Role").selectOption("manager");
+    await updateMembership.getByRole("button",{name:"Save Membership"}).click();
+    await expect(ownerPage.getByText("Membership updated.",{exact:true})).toBeVisible();
+    const delegateForm=formWithHeading(ownerPage,"Delegate Permission");
+    await searchDiscovery(ownerPage,delegateForm,"Search members","Browser invited member","/api/v1/administration/discovery","membership");
+    await selectFormOption(ownerPage,"Delegate Permission","membership_id","Browser invited member");
+    await delegateForm.getByLabel("Feature").selectOption("operations");
+    await delegateForm.getByLabel("Action").selectOption("view");
+    await delegateForm.getByRole("button",{name:"Delegate"}).click();
+    await expect(ownerPage.getByText("Permission delegated.",{exact:true})).toBeVisible();
+    const permissions=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Current Permissions",exact:true})});
+    await searchDiscovery(ownerPage,permissions,"Search permissions","Browser invited member","/api/v1/administration/discovery","permission_grant");
+    await expect(permissions.getByText("Browser invited member",{exact:true})).toBeVisible();
+    await permissions.getByRole("button",{name:"Revoke"}).click();
+    await expect(ownerPage.getByText("Permission revoked.",{exact:true})).toBeVisible();
+    const support=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Support Grants",exact:true})});
+    await searchDiscovery(ownerPage,support,"Search support grants","Addressed browser administrator","/api/v1/administration/discovery","support_grant");
+    await support.getByRole("button",{name:"Approve"}).click();
+    await expect(ownerPage.getByText("Support grant approved.",{exact:true})).toBeVisible();
+    await searchDiscovery(ownerPage,support,"Search support grants","Addressed browser administrator","/api/v1/administration/discovery","support_grant");
+    await support.getByRole("button",{name:"Revoke"}).click();
+    await expect(ownerPage.getByText("Support grant revoked.",{exact:true})).toBeVisible();
+    const administrationStored=await inspector.query<{role:string;membership_version:number;permission_revoked:boolean;support_status:string;support_version:number}>(
+      `SELECT membership.role,membership.version AS membership_version,
+        EXISTS(SELECT 1 FROM bm.permission_grants grant_row WHERE grant_row.tenant_id=membership.tenant_id
+          AND grant_row.membership_id=membership.id AND grant_row.feature='operations' AND grant_row.revoked_at IS NOT NULL) AS permission_revoked,
+        support.status AS support_status,support.version AS support_version
+       FROM bm.tenant_memberships membership
+       CROSS JOIN bm.support_grants support
+       WHERE membership.tenant_id=$1 AND membership.user_id=$2 AND support.tenant_id=$1 AND support.id=$3`,
+      [target.tenantId,invitedUserId,supportGrantId]
+    );
+    expect(administrationStored.rows).toEqual([{role:"manager",membership_version:2,permission_revoked:true,support_status:"revoked",support_version:3}]);
     await ownerPage.setViewportSize({width:320,height:568});expect(await ownerPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);await ownerPage.screenshot({path:testInfo.outputPath("v1-administration-320.png"),fullPage:true});
     await expect(ownerPage.getByText("Request origin is not authorized.", { exact: true })).toHaveCount(0);
     expect(browserIssues).toEqual([]);
@@ -289,5 +457,6 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await worker.close();
     await managerContext.close();
     await pool.end();
+    await inspector.end();
   }
 });

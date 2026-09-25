@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { ShellRole } from "../../lib/ui-shell";
 import { apiGet, apiSend, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, today, toInstant, valueOf, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
+import { DiscoveryControls, useDiscovery } from "../discovery-client";
 
 interface PayClientProps {
   readonly locationId: string;
@@ -45,15 +46,17 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
   const [ownAdvances, setOwnAdvances] = useState<readonly ApiRecord[]>([]);
   const [ownEmployeeLocations, setOwnEmployeeLocations] = useState<readonly ApiRecord[]>([]);
   const [authorizedAdvances, setAuthorizedAdvances] = useState<readonly ApiRecord[]>([]);
-  const [employeeLocations, setEmployeeLocations] = useState<readonly ApiRecord[]>([]);
   const [selected, setSelected] = useState<ApiRecord | null>(null);
   const [selectedIsOwn, setSelectedIsOwn] = useState(false);
   const [repayments, setRepayments] = useState<readonly ApiRecord[]>([]);
-  const [payrollPayouts, setPayrollPayouts] = useState<readonly ApiRecord[]>([]);
-  const [payPeriods,setPayPeriods]=useState<readonly ApiRecord[]>([]);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
+  const managerDiscovery=role!=="employee";
+  const peopleDiscovery=useDiscovery(`${endpoint}/discovery`,"person",25,managerDiscovery);
+  const payoutDiscovery=useDiscovery(`${endpoint}/discovery`,"payment_event",25,managerDiscovery);
+  const periodDiscovery=useDiscovery(`${endpoint}/discovery`,"pay_period",25,managerDiscovery);
+  const employeeLocations=peopleDiscovery.items,payrollPayouts=payoutDiscovery.items,payPeriods=periodDiscovery.items;
 
   async function load() {
     try {
@@ -67,23 +70,15 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
       setOwnEmployeeLocations(ownEmployeePage.items ?? []);
       if (role === "employee") {
         setAuthorizedAdvances([]);
-        setEmployeeLocations([]);
-        setPayrollPayouts([]);
-        setPayPeriods([]);
         setSelected(null);
         setRepayments([]);
         setStatus(idleState);
         return;
       }
-      const [authorizedPage, employeePage, payoutPage,periodPage] = await Promise.all([
-        apiGet<PageResult>("/api/v1/advances?limit=50"),
-        apiGet<PageResult>(`${endpoint}/discovery?kind=person&limit=50`),
-        apiGet<PageResult>(`${endpoint}/discovery?kind=payment_event&limit=50`),
-        apiGet<PageResult>(`${endpoint}/discovery?kind=pay_period&limit=50`)
+      const [authorizedPage] = await Promise.all([
+        apiGet<PageResult>("/api/v1/advances?limit=50")
       ]);
       setAuthorizedAdvances(authorizedPage.items ?? []);
-      setEmployeeLocations(employeePage.items ?? []);
-      setPayrollPayouts(payoutPage.items??[]);setPayPeriods(periodPage.items??[]);
       setSelected(null);
       setRepayments([]);
       setStatus(idleState);
@@ -206,7 +201,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
     setBusy(true);
     try {
       await apiSend(`/api/v1/me/advances/${String(selected.id)}/cancellation`, "POST", { expected_version: Number(selected.version), notes: String(new FormData(event.currentTarget).get("notes") ?? "") }, idempotencyKey("advance-cancellation"));
-      setStatus({ tone: "success", message: "Advance request cancelled." }); await load();
+      await load(); setStatus({ tone: "success", message: "Advance request cancelled." });
     } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Advance request was not cancelled." }); }
     finally { setBusy(false); }
   }
@@ -233,7 +228,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
     setBusy(true);
     try {
       await apiSend(`${endpoint}/pay-allocations`, "POST", { payment_event_id: payout.payment_event_id, expected_payment_version: Number(payout.version), employee_location_id: String(payout.employee_location_id), amount: { currency: "USD", minor_units: amount }, pay_period_id: payPeriod?.id ?? null, advance_id: advance?.id ?? null }, idempotencyKey("pay-allocation"));
-      setStatus({ tone: "success", message: "Recorded payroll payment allocated. This records a payment event; it does not send money." }); await load();
+      await load(); setStatus({ tone: "success", message: "Recorded payroll payment allocated. This records a payment event; it does not send money." });
     } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payment allocation was not saved." }); }
     finally { setBusy(false); }
   }
@@ -265,6 +260,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
 
         {role === "employee" ? null : <form className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
           <h2>Manager-Recorded Advance</h2>
+          <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="50.00" /></Field>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
@@ -275,7 +271,9 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
       {role === "employee" ? null : <form className="module-card module-form" onSubmit={(event) => void allocatePayment(event)}>
         <h2>Allocate Recorded Payroll Payment</h2>
         <p className="field-note">Uses the selected day&apos;s authorized payroll payout and current pay/advance projections. A payout record is not itself proof that an employee was paid.</p>
+        <DiscoveryControls controller={payoutDiscovery} label="Search payroll payouts" />
         <Field label="Payroll payout"><select name="payout_id" required><option value="">Choose a payout</option>{payrollPayouts.map((item) => <option key={String(item.id)} value={String(item.payment_event_id)}>{valueOf(item,"label")} · {displayMoney(item.remaining_amount)} remaining</option>)}</select></Field>
+        <DiscoveryControls controller={periodDiscovery} label="Search pay periods" />
         <Field label="Allocation target"><select name="target" required><option value="">Choose a target</option>{payPeriods.map((item) => <option key={`period:${String(item.id)}`} value={`period:${String(item.id)}`}>{valueOf(item,"label")}</option>)}{authorizedAdvances.filter((item) => item.state === "approved").map((item) => <option key={`advance:${String(item.id)}`} value={`advance:${String(item.id)}`}>Advance {displayMoney(item.amount)} · {valueOf(item, "payment_status")}</option>)}</select></Field>
         <Field label="Amount to allocate"><input name="amount" inputMode="decimal" required /></Field>
         <button className="module-button" disabled={busy || payrollPayouts.length === 0}>Save Allocation</button>

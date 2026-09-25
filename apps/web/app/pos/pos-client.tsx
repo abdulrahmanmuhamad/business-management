@@ -16,6 +16,7 @@ import {
   type ApiState,
   type PageResult
 } from "../module-client-utils";
+import { DiscoveryControls, useDiscovery } from "../discovery-client";
 
 interface PosClientProps {
   readonly locationId: string;
@@ -35,16 +36,17 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [evidence, setEvidence] = useState<ApiRecord | null>(null);
   const [report, setReport] = useState<ApiRecord | null>(null);
-  const [reports,setReports]=useState<readonly ApiRecord[]>([]);
-  const [categories,setCategories]=useState<readonly ApiRecord[]>([]);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
+  const reportDiscovery=useDiscovery(`${endpoint}/discovery`,"pos_report");
+  const categoryDiscovery=useDiscovery(`${endpoint}/discovery`,"sales_category");
+  const reports=reportDiscovery.items,categories=categoryDiscovery.items;
 
   async function loadAssignments() {
     try {
-      const [page,reportPage,categoryPage]=await Promise.all([apiGet<PageResult>(`${endpoint}/assignments?limit=100`),apiGet<PageResult>(`${endpoint}/discovery?kind=pos_report&limit=50`),apiGet<PageResult>(`${endpoint}/discovery?kind=sales_category&limit=50`)]);
-      setAssignments(page.items ?? []);setReports(reportPage.items??[]);setCategories(categoryPage.items??[]);setReport(null);setEvidence(null);
+      const [page]=await Promise.all([apiGet<PageResult>(`${endpoint}/assignments?limit=100`)]);
+      setAssignments(page.items ?? []);setReport(null);setEvidence(null);
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Assignments could not be loaded." });
     }
@@ -108,6 +110,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
         ...(form.get("replace_current") === "on" ? { expected_replaced_version: Number(report?.version ?? 0) } : {})
       }, idempotencyKey("pos-report"));
       setReport(result);
+      reportDiscovery.refresh();
       setStatus({ tone: "success", message: `POS report receipt received for ${shortId(result.id)}. This is not reconciliation or operational completion.` });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "POS report was not submitted." });
@@ -173,10 +176,11 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
       </div>
 
       <div className="module-grid module-grid--two">
-        <section className="module-card"><h2>Report Recovery</h2>{reports.length===0?<p className="empty-inline">No reports are available for this location.</p>:<div className="record-list">{reports.map((item)=><button className="record-row" type="button" key={String(item.id)} onClick={()=>void openReport(item)}><span><strong>{String(item.business_date)}</strong><small>Version {String(item.version)} · {item.is_current?"Current":"Replaced"}</small></span><span>Open</span></button>)}</div>}</section>
+        <section className="module-card"><h2>Report Recovery</h2><DiscoveryControls controller={reportDiscovery} label="Search report dates" />{reports.length===0?<p className="empty-inline">No reports are available for this location.</p>:<div className="record-list">{reports.map((item)=><button className="record-row" type="button" key={String(item.id)} onClick={()=>void openReport(item)}><span><strong>{String(item.business_date)}</strong><small>Version {String(item.version)} · {item.is_current?"Current":"Replaced"}</small></span><span>Open</span></button>)}</div>}</section>
 
         <form className="module-card module-form" onSubmit={(event) => void recordSales(event)}>
           <h2>Evidenced Sales</h2>
+          <DiscoveryControls controller={categoryDiscovery} label="Search sales categories" />
           <Field label="Business date"><input name="business_date" type="date" defaultValue={today()} /></Field>
           <p className="field-note">{report === null ? "Submit or replace a POS report first." : `Current report version ${String(report.version ?? 1)} is selected.`}</p>
           <Field label="Gross sales"><input name="gross_sales" inputMode="decimal" placeholder="1500.00" /></Field>

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { apiGet, apiSend, displayDateTime, idleState, idempotencyKey, shortId, today, toInstant, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
+import { DiscoveryControls, useDiscovery } from "../discovery-client";
 
 interface ScheduleClientProps {
   readonly locationId: string;
@@ -20,23 +21,22 @@ function Notice({ state }: { readonly state: ApiState }) {
 export function ScheduleClient({ locationId, locationName }: ScheduleClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [personal, setPersonal] = useState<readonly ApiRecord[]>([]);
-  const [employees, setEmployees] = useState<readonly ApiRecord[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [draft, setDraft] = useState<ApiRecord | null>(null);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
+  const employeeDiscovery=useDiscovery(`${endpoint}/discovery`,"schedule_person");
+  const employees=employeeDiscovery.items;
 
   async function load() {
     try {
-      const [assignmentPage, personalPage, employeePage] = await Promise.all([
+      const [assignmentPage, personalPage] = await Promise.all([
         apiGet<PageResult>(`${endpoint}/assignments?limit=100`),
-        apiGet<PageResult>("/api/v1/me/schedule?limit=100"),
-        apiGet<PageResult>(`${endpoint}/discovery?kind=schedule_person&limit=50`)
+        apiGet<PageResult>("/api/v1/me/schedule?limit=100")
       ]);
       setAssignments(assignmentPage.items ?? []);
       setPersonal(personalPage.items ?? []);
-      setEmployees(employeePage.items ?? []);
       setStatus(idleState);
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Schedule data could not be loaded." });
@@ -167,6 +167,7 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
         <form className="module-card module-form" onSubmit={(event) => void createDraft(event)}>
           <h2>Schedule Draft</h2>
           <Field label="Shift template"><input name="shift_template_id" value={templateId === "" ? "Create a template first" : `Template ${shortId(templateId)}`} readOnly disabled /></Field>
+          <DiscoveryControls controller={employeeDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id"><option value="">Choose an employee</option>{employees.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.label)}</option>)}</select></Field>
           <Field label="From date"><input name="from_date" type="date" defaultValue={today()} /></Field>
           <Field label="Through date"><input name="through_date" type="date" defaultValue={today()} /></Field>
@@ -182,6 +183,7 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
           <h2>Schedule Override</h2>
           <p className="field-note">Change a draft assignment while preserving the published schedule history. This changes planned access, not attendance.</p>
           <Field label="Draft assignment"><select name="assignment_id" required><option value="">Choose an assignment</option>{draftAssignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{displayDateTime(item.starts_at)} to {displayDateTime(item.ends_at)}</option>)}</select></Field>
+          <DiscoveryControls controller={employeeDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id" required><option value="">Choose an employee</option>{employees.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.label)}</option>)}</select></Field>
           <div className="segmented-fields"><Field label="New start"><input name="starts_at" type="datetime-local" required /></Field><Field label="New end"><input name="ends_at" type="datetime-local" required /></Field></div>
           <Field label="Reason or note"><textarea name="notes" rows={3} /></Field>

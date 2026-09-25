@@ -36,7 +36,9 @@ export type BusinessMutationOperation =
   | "payroll.payment.allocate"
   | "payroll.advance.cancel"
   | "payroll.repayment.record"
-  | "payroll.repayment.reverse";
+  | "payroll.repayment.reverse"
+  | "ingestion.pos_report.submit"
+  | "ingestion.sales.record";
 
 export type BusinessReadOperation =
   | "operations.payout.revisions.read"
@@ -45,7 +47,8 @@ export type BusinessReadOperation =
   | "workforce.unscheduled.read"
   | "payroll.pay.read"
   | "payroll.advance.read"
-  | "payroll.repayment.read";
+  | "payroll.repayment.read"
+  | "ingestion.pos_report.read";
 
 interface FixedWindowEntry {
   count: number;

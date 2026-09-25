@@ -8,9 +8,15 @@ interface AdministrationPageProps {
 export default async function AdministrationPage({ searchParams }: AdministrationPageProps) {
   return (
     <BusinessShell active="administration" searchParams={searchParams}>
-      {({ selection }) => selection.kind === "location" ? (
+      {({ selection,role }) => selection.kind === "location" && (role === "primary_owner" || role === "partner") ? (
         <AdministrationClient key={selection.location.locationId} locationId={selection.location.locationId} locationName={selection.location.name} />
-      ) : <RequireLocation selection={selection} />}
+      ) : selection.kind !== "location" ? <RequireLocation selection={selection} /> : (
+        <section className="module-hero module-hero--warning">
+          <p className="module-eyebrow">Administration unavailable</p>
+          <h1>Owner authority required</h1>
+          <p>Membership, delegated permission, and support-grant controls are not available to this account.</p>
+        </section>
+      )}
     </BusinessShell>
   );
 }

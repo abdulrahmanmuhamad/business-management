@@ -4,7 +4,8 @@ import {
   createLocationShiftTemplate,
   createScheduleDraftIntent,
   publishScheduleDraftIntent,
-  submitOwnUnscheduledWork
+  submitOwnUnscheduledWork,
+  withTenantTransaction
 } from "../../packages/database/dist/index.js";
 import {
   actorContext,
@@ -52,6 +53,18 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   }
   await grantPermission(pool, target, manager, locationId, "schedules", ["view"], ["schedule"]);
   await grantOperations(pool, target, manager, locationId, ["view"]);
+  const machineId=randomUUID(),salesCategoryId=randomUUID(),calculationPolicyId=randomUUID(),workweekPolicyId=randomUUID();
+  await withTenantTransaction(pool,target.tenantId,async(client)=>{
+    await client.query(`INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from)
+      VALUES($1,$2,$3,'Front counter PNC',statement_timestamp()-interval '1 day'),
+            ($1,$4,$3,'Office PNC',statement_timestamp()-interval '1 day'),
+            ($1,$5,$3,'Rear counter PNC',statement_timestamp()-interval '1 day')`,[target.tenantId,machineId,locationId,randomUUID(),randomUUID()]);
+    await client.query(`INSERT INTO bm.tenant_settings(tenant_id,key,value) VALUES
+      ($1,'sales_categories',$2::jsonb),($1,'calculation_policies',$3::jsonb),($1,'workweek_policies',$4::jsonb)`,[
+      target.tenantId,JSON.stringify([{id:salesCategoryId,label:"Fuel",active:true}]),
+      JSON.stringify([{id:calculationPolicyId,label:"Standard hourly",active:true}]),
+      JSON.stringify([{id:workweekPolicyId,label:"Monday workweek",active:true}])]);
+  });
   const publishBrowserSchedule = async () => {
     const template = await createLocationShiftTemplate(pool, {
       sessionId: target.owner.sessionId,
@@ -143,7 +156,17 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       }
     });
     await expect(ownerPage.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
+    const discoveryHttp=await ownerPage.evaluate(async({location,other})=>{const first=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1`),body=await first.json() as {next_cursor:string};const tampered=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1&cursor=${body.next_cursor.slice(0,-1)}x`);const substituted=await fetch(`/api/v1/locations/${other}/discovery?kind=pnc_machine&limit=1&cursor=${encodeURIComponent(body.next_cursor)}`);return{status:first.status,cache:first.headers.get("cache-control"),body,tampered:tampered.status,substituted:substituted.status};},{location:locationId,other:target.locations[1]});
+    expect(discoveryHttp).toMatchObject({status:200,cache:"no-store, private",tampered:400,substituted:400,body:{items:[expect.objectContaining({label:expect.any(String)})]}});expect(discoveryHttp.body.next_cursor).toEqual(expect.any(String));
+    for(let index=browserIssues.length-1;index>=0;index-=1){const issue=browserIssues[index];if(issue?.includes("400")&&issue.includes("/discovery?"))browserIssues.splice(index,1);}
     await expect(ownerPage.locator(".metric-list")).toBeVisible();
+    const safeDropForm=formWithHeading(ownerPage,"New Safe Drop");
+    await safeDropForm.getByLabel("Category").selectOption({label:"PNC Safe"});
+    await safeDropForm.getByLabel("PNC machine").selectOption({label:"Front counter PNC"});
+    await safeDropForm.getByLabel("Amount").fill("12.34");await safeDropForm.getByLabel("Occurred at").fill("2026-09-25T08:30");
+    await safeDropForm.getByRole("button",{name:"Save Safe Drop"}).click();
+    const safeDropPanel=ownerPage.locator("section.record-panel").filter({has:ownerPage.getByRole("heading",{name:"Safe Drops",exact:true})});
+    await expect(safeDropPanel.getByText("USD 12.34",{exact:true})).toBeVisible();
     const payoutForm = formWithHeading(ownerPage, "New Payout");
     await payoutForm.getByLabel("Purpose").selectOption({ label: "Owner Expense" });
     await payoutForm.getByLabel("Method").selectOption({ label: "Cash" });
@@ -159,6 +182,11 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await expect(ownerPage.getByRole("heading", { name: "Payout", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("definition").filter({ hasText: "Persisted browser payout" })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Revision History", exact: true })).toBeVisible();
+    await ownerPage.getByRole("button",{name:"Close"}).click();
+    await payoutForm.getByLabel("Purpose").selectOption({label:"Payroll"});
+    await payoutForm.getByLabel("Payroll employee").selectOption({label:"v1-browser-worker employee"});
+    await payoutForm.getByLabel("Method").selectOption({label:"Cash"});await payoutForm.getByLabel("Amount").fill("50.00");await payoutForm.getByLabel("Occurred at").fill("2026-09-25T09:30");
+    await payoutForm.getByRole("button",{name:"Save Payout"}).click();await expect(payoutPanel.getByText("USD 50.00",{exact:true})).toBeVisible();
     await ownerPage.screenshot({ path: testInfo.outputPath("v1-operations-persisted-desktop.png"), fullPage: true });
 
     await publishBrowserSchedule();
@@ -185,6 +213,13 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       has: ownerPage.getByRole("heading", { name: "Location Time Logs", exact: true })
     });
     await expect(locationLogs.locator(".record-row")).toHaveCount(1);
+    const paydayForm=formWithHeading(ownerPage,"Payday Configuration");
+    await paydayForm.getByLabel("Employee").selectOption({label:"v1-browser-worker employee"});
+    await paydayForm.getByLabel("Period start").fill("2026-09-22");await paydayForm.getByLabel("Period end").fill("2026-09-28");await paydayForm.getByLabel("Pay date").fill("2026-09-30");await paydayForm.getByLabel("Schedule label").fill("Weekly payroll");await paydayForm.getByLabel("Workweek policy").selectOption({label:"Monday workweek"});
+    await paydayForm.getByRole("button",{name:"Save Payday"}).click();await expect(ownerPage.getByText("Payday configuration accepted.",{exact:true})).toBeVisible();
+    const rateForm=formWithHeading(ownerPage,"Effective Hourly Rate");await rateForm.getByLabel("Employee").selectOption({label:"v1-browser-worker employee"});await rateForm.getByLabel("Approved calculation policy").selectOption({label:"Standard hourly"});await rateForm.getByLabel("Hourly rate").fill("18.500000");await rateForm.getByLabel("Effective at").fill("2026-09-25T00:00");await rateForm.getByRole("button",{name:"Save Rate"}).click();await expect(ownerPage.getByText("Effective rate configuration saved.",{exact:true})).toBeVisible();
+
+    await ownerPage.goto(`/pay?location=${locationId}`);const allocationForm=formWithHeading(ownerPage,"Allocate Recorded Payroll Payment");await allocationForm.getByLabel("Payroll payout").selectOption({label:"v1-browser-worker employee · USD 5000 minor units · USD 50.00 remaining"});await allocationForm.getByLabel("Allocation target").selectOption({label:"v1-browser-worker employee · Weekly payroll · 2026-09-22 to 2026-09-28"});await allocationForm.getByLabel("Amount to allocate").fill("50.00");const allocationResponsePromise=ownerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pay-allocations`);await allocationForm.getByRole("button",{name:"Save Allocation"}).click();const allocationResponse=await allocationResponsePromise;expect(allocationResponse.status(),JSON.stringify(await allocationResponse.json())).toBe(201);
 
     await workerPage.setViewportSize({ width: 390, height: 844 });
     await workerPage.goto(`/pay?location=${locationId}`);
@@ -235,14 +270,18 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     const salesForm = formWithHeading(ownerPage, "Evidenced Sales");
     await salesForm.getByLabel("Gross sales").fill("100.00");
     await salesForm.getByLabel("Void total").fill("1.00");
+    await salesForm.getByLabel("Fuel").fill("99.00");
     await salesForm.getByRole("button", { name: "Record Sales" }).click();
     await expect(ownerPage.getByText("Evidenced sales accepted.", { exact: false })).toBeVisible();
+    await ownerPage.reload();await expect(ownerPage.getByRole("heading",{name:"Report Recovery",exact:true})).toBeVisible();await ownerPage.getByRole("button",{name:/Open/u}).first().click();await expect(ownerPage.getByText("reopened.",{exact:false})).toBeVisible();
+    const freshSessionId=randomUUID(),freshToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");await pool.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,[freshSessionId,target.owner.userId,freshToken,target.tenantId]);const freshOwner=await actorContext(browser,{...target.owner,sessionId:freshSessionId,sessionToken:freshToken});const freshPage=await freshOwner.newPage();watchBrowser(freshPage,browserIssues);await freshPage.goto(`/pos?location=${locationId}`);await freshPage.getByRole("button",{name:/Open/u}).first().click();await expect(freshPage.getByRole("heading",{name:"Current POS Report",exact:true})).toBeVisible();await freshOwner.close();
     await ownerPage.screenshot({ path: testInfo.outputPath("v1-pos-persisted-desktop.png"), fullPage: true });
 
     await ownerPage.goto(`/administration?location=${locationId}`);
-    await expect(ownerPage.getByText("Raw identifiers are intentionally not accepted here.", { exact: false })).toBeVisible();
-    await expect(ownerPage.getByRole("heading", { name: "Membership and location access", exact: true })).toBeVisible();
-    await expect(ownerPage.getByRole("heading", { name: "Support grants", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: "Update Membership", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: "Delegate Permission", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: "Support Grants", exact: true })).toBeVisible();
+    await ownerPage.setViewportSize({width:320,height:568});expect(await ownerPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);await ownerPage.screenshot({path:testInfo.outputPath("v1-administration-320.png"),fullPage:true});
     await expect(ownerPage.getByText("Request origin is not authorized.", { exact: true })).toHaveCount(0);
     expect(browserIssues).toEqual([]);
   } finally {

@@ -50,7 +50,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
   const [selectedIsOwn, setSelectedIsOwn] = useState(false);
   const [repayments, setRepayments] = useState<readonly ApiRecord[]>([]);
   const [payrollPayouts, setPayrollPayouts] = useState<readonly ApiRecord[]>([]);
-  const [businessDate, setBusinessDate] = useState(today());
+  const [payPeriods,setPayPeriods]=useState<readonly ApiRecord[]>([]);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
@@ -69,19 +69,21 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
         setAuthorizedAdvances([]);
         setEmployeeLocations([]);
         setPayrollPayouts([]);
+        setPayPeriods([]);
         setSelected(null);
         setRepayments([]);
         setStatus(idleState);
         return;
       }
-      const [authorizedPage, employeePage, payoutPage] = await Promise.all([
+      const [authorizedPage, employeePage, payoutPage,periodPage] = await Promise.all([
         apiGet<PageResult>("/api/v1/advances?limit=50"),
-        apiGet<PageResult>(`${endpoint}/employee-locations?limit=100`),
-        apiGet<PageResult>(`${endpoint}/payouts?business_date=${businessDate}&limit=100`)
+        apiGet<PageResult>(`${endpoint}/discovery?kind=person&limit=50`),
+        apiGet<PageResult>(`${endpoint}/discovery?kind=payment_event&limit=50`),
+        apiGet<PageResult>(`${endpoint}/discovery?kind=pay_period&limit=50`)
       ]);
       setAuthorizedAdvances(authorizedPage.items ?? []);
       setEmployeeLocations(employeePage.items ?? []);
-      setPayrollPayouts((payoutPage.items ?? []).filter((item) => item.purpose === "Payroll" && typeof item.economic_event_id === "string"));
+      setPayrollPayouts(payoutPage.items??[]);setPayPeriods(periodPage.items??[]);
       setSelected(null);
       setRepayments([]);
       setStatus(idleState);
@@ -94,7 +96,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
     const handle = window.setTimeout(() => { void load(); }, 0);
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint, businessDate, role]);
+  }, [endpoint, role]);
 
   async function requestAdvance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -223,14 +225,14 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
 
   async function allocatePayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
-    const payout = payrollPayouts.find((item) => String(item.id) === String(form.get("payout_id")));
+    const payout = payrollPayouts.find((item) => String(item.payment_event_id) === String(form.get("payout_id")));
     const amount = moneyMinorUnits(String(form.get("amount") ?? "")); const target = String(form.get("target") ?? "");
-    const payPeriod = ownPay.find((item) => target === `period:${String(item.pay_schedule_id)}`);
+    const payPeriod = payPeriods.find((item) => target === `period:${String(item.id)}`);
     const advance = authorizedAdvances.find((item) => target === `advance:${String(item.id)}`);
     if (payout === undefined || amount === null || (payPeriod === undefined) === (advance === undefined)) return setStatus({ tone: "error", message: "Choose a payroll payout, one allocation target, and a valid amount." });
     setBusy(true);
     try {
-      await apiSend(`${endpoint}/pay-allocations`, "POST", { payment_event_id: payout.economic_event_id, expected_payment_version: Number(payout.version), employee_location_id: String(payout.pay_subject_id), amount: { currency: "USD", minor_units: amount }, pay_period_id: payPeriod?.pay_schedule_id ?? null, advance_id: advance?.id ?? null }, idempotencyKey("pay-allocation"));
+      await apiSend(`${endpoint}/pay-allocations`, "POST", { payment_event_id: payout.payment_event_id, expected_payment_version: Number(payout.version), employee_location_id: String(payout.employee_location_id), amount: { currency: "USD", minor_units: amount }, pay_period_id: payPeriod?.id ?? null, advance_id: advance?.id ?? null }, idempotencyKey("pay-allocation"));
       setStatus({ tone: "success", message: "Recorded payroll payment allocated. This records a payment event; it does not send money." }); await load();
     } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payment allocation was not saved." }); }
     finally { setBusy(false); }
@@ -243,7 +245,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
         <h1 id="pay-heading">Pay, Advances And Repayments</h1>
         <p>Review own pay, request advances, make authorized decisions and record manual repayments. The app does not initiate payment or automatic paycheck deductions.</p>
       </section>
-      <div className="module-toolbar"><Field label="Payroll payout date"><input type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} /></Field><button className="module-button module-button--secondary" type="button" onClick={() => void load()}>Refresh</button></div>
+      <div className="module-toolbar"><button className="module-button module-button--secondary" type="button" onClick={() => void load()}>Refresh Payroll Options</button></div>
       <Notice state={status} />
 
       <section className="record-panel">
@@ -263,7 +265,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
 
         {role === "employee" ? null : <form className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
           <h2>Manager-Recorded Advance</h2>
-          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized employee {index + 1}</option>)}</select></Field>
+          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="50.00" /></Field>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Record Advance</button>
@@ -273,8 +275,8 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
       {role === "employee" ? null : <form className="module-card module-form" onSubmit={(event) => void allocatePayment(event)}>
         <h2>Allocate Recorded Payroll Payment</h2>
         <p className="field-note">Uses the selected day&apos;s authorized payroll payout and current pay/advance projections. A payout record is not itself proof that an employee was paid.</p>
-        <Field label="Payroll payout"><select name="payout_id" required><option value="">Choose a payout</option>{payrollPayouts.map((item) => <option key={String(item.id)} value={String(item.id)}>{displayMoney(item.amount)} · {valueOf(item, "status") || "active"}</option>)}</select></Field>
-        <Field label="Allocation target"><select name="target" required><option value="">Choose a target</option>{ownPay.filter((item) => typeof item.pay_schedule_id === "string").map((item) => <option key={`period:${String(item.pay_schedule_id)}`} value={`period:${String(item.pay_schedule_id)}`}>Pay period {valueOf(item, "period_start")} to {valueOf(item, "period_end")}</option>)}{authorizedAdvances.filter((item) => item.state === "approved").map((item) => <option key={`advance:${String(item.id)}`} value={`advance:${String(item.id)}`}>Advance {displayMoney(item.amount)} · {valueOf(item, "payment_status")}</option>)}</select></Field>
+        <Field label="Payroll payout"><select name="payout_id" required><option value="">Choose a payout</option>{payrollPayouts.map((item) => <option key={String(item.id)} value={String(item.payment_event_id)}>{valueOf(item,"label")} · {displayMoney(item.remaining_amount)} remaining</option>)}</select></Field>
+        <Field label="Allocation target"><select name="target" required><option value="">Choose a target</option>{payPeriods.map((item) => <option key={`period:${String(item.id)}`} value={`period:${String(item.id)}`}>{valueOf(item,"label")}</option>)}{authorizedAdvances.filter((item) => item.state === "approved").map((item) => <option key={`advance:${String(item.id)}`} value={`advance:${String(item.id)}`}>Advance {displayMoney(item.amount)} · {valueOf(item, "payment_status")}</option>)}</select></Field>
         <Field label="Amount to allocate"><input name="amount" inputMode="decimal" required /></Field>
         <button className="module-button" disabled={busy || payrollPayouts.length === 0}>Save Allocation</button>
       </form>}

@@ -51,6 +51,9 @@ function WorkList({ title, items, kind, onSelect }: { readonly title: string; re
 export function WorkforceClient({ locationId, locationName }: WorkforceClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [employeeLocations, setEmployeeLocations] = useState<readonly ApiRecord[]>([]);
+  const [memberships,setMemberships]=useState<readonly ApiRecord[]>([]);
+  const [calculationPolicies,setCalculationPolicies]=useState<readonly ApiRecord[]>([]);
+  const [workweekPolicies,setWorkweekPolicies]=useState<readonly ApiRecord[]>([]);
   const [ownLocations, setOwnLocations] = useState<readonly ApiRecord[]>([]);
   const [ownTimeLogs, setOwnTimeLogs] = useState<readonly ApiRecord[]>([]);
   const [locationTimeLogs, setLocationTimeLogs] = useState<readonly ApiRecord[]>([]);
@@ -72,14 +75,17 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
   async function load() {
     setStatus({ tone: "idle", message: "Loading workforce records..." });
     try {
-      const [assignmentPage, employeePage, ownEmployeePage, ownLogPage, locationLogPage, ownExceptionPage, reviewPage] = await Promise.all([
+      const [assignmentPage, employeePage, ownEmployeePage, ownLogPage, locationLogPage, ownExceptionPage, reviewPage,membershipPage,calculationPage,workweekPage] = await Promise.all([
         apiGet<PageResult>(`${endpoints.assignments}?limit=100`),
-        apiGet<PageResult>(`${endpoints.employeeLocations}?limit=100`),
+        apiGet<PageResult>(`/api/v1/locations/${locationId}/discovery?kind=person&limit=50`),
         apiGet<PageResult>("/api/v1/me/employee-locations?limit=100"),
         apiGet<PageResult>("/api/v1/me/time-logs?limit=25"),
         apiGet<PageResult>(`${endpoints.timeLogs}?limit=25`),
         apiGet<PageResult>("/api/v1/me/unscheduled-work?limit=25"),
-        apiGet<PageResult>("/api/v1/unscheduled-work?limit=25")
+        apiGet<PageResult>("/api/v1/unscheduled-work?limit=25"),
+        apiGet<PageResult>("/api/v1/administration/discovery?kind=membership&limit=50").catch(()=>({items:[]})),
+        apiGet<PageResult>(`/api/v1/locations/${locationId}/discovery?kind=calculation_policy&limit=50`),
+        apiGet<PageResult>(`/api/v1/locations/${locationId}/discovery?kind=workweek_policy&limit=50`)
       ]);
       setAssignments(assignmentPage.items ?? []);
       setEmployeeLocations(employeePage.items ?? []);
@@ -88,6 +94,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
       setLocationTimeLogs(locationLogPage.items ?? []);
       setOwnExceptions(ownExceptionPage.items ?? []);
       setReviewExceptions(reviewPage.items ?? []);
+      setMemberships(membershipPage.items??[]);setCalculationPolicies(calculationPage.items??[]);setWorkweekPolicies(workweekPage.items??[]);
       setSelected(null);
       setStatus(idleState);
     } catch (error) {
@@ -173,7 +180,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
         period_start: String(form.get("period_start") ?? ""),
         period_end: String(form.get("period_end") ?? ""),
         pay_date: String(form.get("pay_date") ?? ""),
-        workweek_policy_id: null,
+        workweek_policy_id: String(form.get("workweek_policy_id")??"")||null,
         schedule_label: String(form.get("schedule_label") ?? "").trim()
       }, idempotencyKey("payday"));
       setStatus({ tone: "success", message: "Payday configuration accepted." });
@@ -184,6 +191,10 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
       setBusy(false);
     }
   }
+
+  async function createEmployeeLocation(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement);setBusy(true);try{await apiSend(endpoints.employeeLocations,"POST",{subject_membership_id:String(form.get("membership_id")??""),effective_from:String(form.get("effective_from")??today())},idempotencyKey("employee-location-create"));setStatus({tone:"success",message:"Employee work-location relationship created."});formElement.reset();await load();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Employee relationship was not created."});}finally{setBusy(false);}}
+
+  async function configureRate(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement),effective=toInstant(String(form.get("effective_from")??""));if(!effective)return setStatus({tone:"error",message:"Enter a valid rate effective time."});setBusy(true);try{await apiSend(endpoints.rates,"POST",{employee_location_id:String(form.get("employee_location_id")??""),hourly_rate:String(form.get("hourly_rate")??""),currency:"USD",effective_from:effective,effective_until:null,calculation_policy_id:String(form.get("calculation_policy_id")??"")},idempotencyKey("employee-rate"));setStatus({tone:"success",message:"Effective rate configuration saved."});formElement.reset();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Rate configuration was not saved."});}finally{setBusy(false);}}
 
   async function updateEmployeeLocation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
@@ -247,7 +258,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
 
         <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
           <h2>Manager Time Entry</h2>
-          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized employee {index + 1} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
+          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
           <Field label="Shift assignment"><select name="shift_assignment_id">{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "local_date")} {displayDateTime(item.starts_at)}</option>)}</select></Field>
           <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
           <Field label="End"><input name="ends_at" type="datetime-local" /></Field>
@@ -270,7 +281,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
 
         <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "location")}>
           <h2>Manager Unscheduled Entry</h2>
-          <Field label="Employee"><select name="employee_location_id">{employeeOptions.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized employee {index + 1}</option>)}</select></Field>
+          <Field label="Employee"><select name="employee_location_id">{employeeOptions.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")||`Own work location ${index+1}`}</option>)}</select></Field>
           <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
           <Field label="End"><input name="ends_at" type="datetime-local" /></Field>
           <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
@@ -280,22 +291,25 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
       </div>
 
       <div className="module-grid module-grid--two">
+        <form className="module-card module-form" onSubmit={(event)=>void createEmployeeLocation(event)}><h2>Add Employee To Location</h2><Field label="Tenant member"><select name="membership_id" required><option value="">Choose a member</option>{memberships.filter((item)=>item.status==="active"&&!item.protected_primary).map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item,"role")}</option>)}</select></Field><Field label="Effective from"><input name="effective_from" type="date" defaultValue={today()}/></Field><button className="module-button" disabled={busy||memberships.length===0}>Create Relationship</button></form>
         <form className="module-card module-form" onSubmit={(event) => void updateEmployeeLocation(event)}>
           <h2>Employee Work-Location</h2>
-          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized employee {index + 1}</option>)}</select></Field>
+          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <Field label="Assignment status"><select name="status"><option value="active">Active</option><option value="inactive">Inactive</option></select></Field>
           <Field label="Payroll setup"><select name="payroll_state"><option value="configuration_required">Configuration required</option><option value="configured">Configured</option><option value="inactive">Inactive</option></select></Field>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Update Assignment</button>
-          <p className="field-note">Hourly-rate entry is unavailable until the API exposes an authorized calculation-policy selector. The UI does not invent policy IDs.</p>
         </form>
+
+        <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><Field label="Approved calculation policy"><select name="calculation_policy_id" required><option value="">Choose a policy</option>{calculationPolicies.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy||calculationPolicies.length===0}>Save Rate</button>{calculationPolicies.length===0?<p className="field-note">No approved calculation policy is configured for this tenant.</p>:null}</form>
 
         <form className="module-card module-form" onSubmit={(event) => void configurePayday(event)}>
           <h2>Payday Configuration</h2>
-          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized employee {index + 1}</option>)}</select></Field>
+          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <Field label="Period start"><input name="period_start" type="date" defaultValue={today()} /></Field>
           <Field label="Period end"><input name="period_end" type="date" defaultValue={today()} /></Field>
           <Field label="Pay date"><input name="pay_date" type="date" defaultValue={today()} /></Field>
           <Field label="Schedule label"><input name="schedule_label" placeholder="Weekly payroll" /></Field>
+          <Field label="Workweek policy"><select name="workweek_policy_id"><option value="">No linked workweek policy</option>{workweekPolicies.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Save Payday</button>
         </form>
       </div>

@@ -15290,6 +15290,7 @@
                 "pos_report",
                 "sales_category",
                 "person",
+                "schedule_person",
                 "calculation_policy",
                 "workweek_policy",
                 "pay_period",

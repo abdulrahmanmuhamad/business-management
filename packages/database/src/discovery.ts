@@ -5,7 +5,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 export const locationDiscoveryKinds = [
   "pnc_machine", "pos_report", "sales_category", "person",
-  "calculation_policy", "workweek_policy", "pay_period", "payment_event"
+  "schedule_person", "calculation_policy", "workweek_policy", "pay_period", "payment_event"
 ] as const;
 export type LocationDiscoveryKind = typeof locationDiscoveryKinds[number];
 
@@ -49,10 +49,11 @@ export function discoverLocationOptions(pool: DatabasePool, input: {
   if (input.supportGrantId !== undefined) id(input.supportGrantId, "supportGrantId");
   if (!locationDiscoveryKinds.includes(input.kind)) throw new TypeError("kind is invalid.");
   const page = args(input);
-  return withApplicationTransaction(pool, (client) => selectPage(client,
-    "SELECT bm.discover_location_options($1,$2,$3,$4,$5,$6,$7) AS result",
-    [input.sessionId,input.supportGrantId ?? null,input.locationId,input.kind,page.query,page.afterId,page.limit]
-  ));
+  return withApplicationTransaction(pool, (client) => input.kind==="schedule_person"
+    ? selectPage(client,"SELECT bm.discover_schedule_people($1,$2,$3,$4,$5,$6) AS result",
+      [input.sessionId,input.supportGrantId??null,input.locationId,page.query,page.afterId,page.limit])
+    : selectPage(client,"SELECT bm.discover_location_options($1,$2,$3,$4,$5,$6,$7) AS result",
+      [input.sessionId,input.supportGrantId ?? null,input.locationId,input.kind,page.query,page.afterId,page.limit]));
 }
 
 export function discoverAdministrationOptions(pool: DatabasePool, input: {

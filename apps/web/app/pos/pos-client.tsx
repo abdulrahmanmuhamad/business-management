@@ -35,18 +35,22 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [evidence, setEvidence] = useState<ApiRecord | null>(null);
   const [report, setReport] = useState<ApiRecord | null>(null);
+  const [reports,setReports]=useState<readonly ApiRecord[]>([]);
+  const [categories,setCategories]=useState<readonly ApiRecord[]>([]);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
 
   async function loadAssignments() {
     try {
-      const page = await apiGet<PageResult>(`${endpoint}/assignments?limit=100`);
-      setAssignments(page.items ?? []);
+      const [page,reportPage,categoryPage]=await Promise.all([apiGet<PageResult>(`${endpoint}/assignments?limit=100`),apiGet<PageResult>(`${endpoint}/discovery?kind=pos_report&limit=50`),apiGet<PageResult>(`${endpoint}/discovery?kind=sales_category&limit=50`)]);
+      setAssignments(page.items ?? []);setReports(reportPage.items??[]);setCategories(categoryPage.items??[]);setReport(null);setEvidence(null);
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Assignments could not be loaded." });
     }
   }
+
+  async function openReport(item:ApiRecord){setBusy(true);try{const detail=await apiGet<ApiRecord>(`${endpoint}/pos-reports/${String(item.id)}`);setReport(detail);setEvidence({id:detail.evidence_id,object_version:detail.evidence_version,status:"linked"});setStatus({tone:"success",message:`POS report for ${String(detail.business_date)} reopened.`});}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Report could not be reopened."});}finally{setBusy(false);}}
 
   useEffect(() => {
     const handle = window.setTimeout(() => { void loadAssignments(); }, 0);
@@ -118,6 +122,8 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
     const gross = moneyMinorUnits(String(form.get("gross_sales") ?? ""));
     const voidAmount = String(form.get("void_total") ?? "").trim() === "" ? "0" : moneyMinorUnits(String(form.get("void_total") ?? ""));
     if (gross === null || voidAmount === null) return setStatus({ tone: "error", message: "Enter valid gross and void amounts." });
+    const categoryAmounts:ApiRecord[]=[];
+    for(const category of categories){const raw=String(form.get(`category_${String(category.id)}`)??"").trim();if(raw==="")continue;const amount=moneyMinorUnits(raw);if(amount===null)return setStatus({tone:"error",message:`Enter a valid amount for ${String(category.label)}.`});categoryAmounts.push({category_id:category.id,amount:{currency:"USD",minor_units:amount}});}
     setBusy(true);
     try {
       await apiSend(`${endpoint}/sales`, "POST", {
@@ -126,7 +132,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
         report_version: Number(report?.version || 0),
         gross_sales: { currency: "USD", minor_units: gross },
         void_total: { currency: "USD", minor_units: voidAmount },
-        categories: [],
+        categories: categoryAmounts,
         evidence_id: String(evidence?.id || "")
       }, idempotencyKey("evidenced-sales"));
       setStatus({ tone: "success", message: "Evidenced sales accepted. Receipt received does not imply reconciliation." });
@@ -167,7 +173,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
       </div>
 
       <div className="module-grid module-grid--two">
-        <section className="module-card"><h2>Report Recovery</h2><p className="empty-inline">Submitted reports remain available in this session. Reopening an older report requires a bounded, authorized report list/search API; the exact-ID route is not an ordinary-user discovery workflow.</p></section>
+        <section className="module-card"><h2>Report Recovery</h2>{reports.length===0?<p className="empty-inline">No reports are available for this location.</p>:<div className="record-list">{reports.map((item)=><button className="record-row" type="button" key={String(item.id)} onClick={()=>void openReport(item)}><span><strong>{String(item.business_date)}</strong><small>Version {String(item.version)} · {item.is_current?"Current":"Replaced"}</small></span><span>Open</span></button>)}</div>}</section>
 
         <form className="module-card module-form" onSubmit={(event) => void recordSales(event)}>
           <h2>Evidenced Sales</h2>
@@ -175,7 +181,8 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
           <p className="field-note">{report === null ? "Submit or replace a POS report first." : `Current report version ${String(report.version ?? 1)} is selected.`}</p>
           <Field label="Gross sales"><input name="gross_sales" inputMode="decimal" placeholder="1500.00" /></Field>
           <Field label="Void total"><input name="void_total" inputMode="decimal" placeholder="0.00" /></Field>
-          <p className="field-note">Category amounts cannot be entered until the backend exposes the location&apos;s authorized POS category configuration. Gross and void totals remain available.</p>
+          {categories.map((category)=><Field key={String(category.id)} label={String(category.label)}><input name={`category_${String(category.id)}`} inputMode="decimal" placeholder="Optional"/></Field>)}
+          {categories.length===0?<p className="field-note">No supported sales categories are configured. Gross and void totals remain available.</p>:null}
           <button className="module-button" disabled={busy} type="submit">Record Sales</button>
         </form>
       </div>

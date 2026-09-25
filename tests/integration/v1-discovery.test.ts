@@ -68,6 +68,8 @@ describe("V1 selector discovery Foundation",()=>{
     expect(people?.items).toHaveLength(1);
     expect(people?.items[0]).toMatchObject({label:"Employee Person",role:"employee",location_role:"employee"});
     expect(people?.items[0]).not.toHaveProperty("email");
+    const schedulePeople=await discoverLocationOptions(runtime,{sessionId:ownerSession,locationId,kind:"schedule_person"});
+    expect(schedulePeople?.items[0]).not.toHaveProperty("payroll_state");
     expect(await discoverLocationOptions(runtime,{sessionId:employeeSession,locationId,kind:"person"})).toBeNull();
     await inspector.query("UPDATE bm_auth.sessions SET expires_at=statement_timestamp()-interval '1 second' WHERE id=$1",[ownerSession]);
     await expect(discoverLocationOptions(runtime,{sessionId:ownerSession,locationId,kind:"pnc_machine"})).rejects.toMatchObject({code:"BM403"});

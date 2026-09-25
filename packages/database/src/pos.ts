@@ -70,6 +70,7 @@ export interface RecordEvidencedSalesInput {
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const moneyPattern = /^(0|[1-9][0-9]{0,18})$/u;
+const maxMoneyMinorUnits = 9_223_372_036_854_775_807n;
 
 function assertUuid(value: string, field: string): void {
   if (!uuidPattern.test(value)) throw new TypeError(`${field} must be a UUID.`);
@@ -89,6 +90,9 @@ function assertDate(value: string, field: string): void {
 function assertMoney(value: Money, field: string): void {
   if (!/^[A-Z]{3}$/u.test(value.currency)) throw new TypeError(`${field}.currency is invalid.`);
   if (!moneyPattern.test(value.minor_units)) throw new TypeError(`${field}.minor_units is invalid.`);
+  if (BigInt(value.minor_units) > maxMoneyMinorUnits) {
+    throw new TypeError(`${field}.minor_units exceeds the canonical money bound.`);
+  }
 }
 
 function assertCommandKey(value: string): void {

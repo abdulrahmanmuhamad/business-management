@@ -66,6 +66,8 @@ interface Fixture {
 type Outcome<T> = { readonly status: "fulfilled"; readonly value: T } |
   { readonly status: "rejected"; readonly reason: unknown };
 type SalesPayload = Pick<RecordEvidencedSalesInput, "gross_sales" | "void_total" | "categories">;
+const maxMoney = "9223372036854775807";
+const overMaxMoney = "9223372036854775808";
 
 function observed<T>(promise: Promise<T>): Promise<Outcome<T>> {
   return promise.then(
@@ -340,6 +342,15 @@ async function salesSnapshot(target: Fixture, report: PosReport) {
      WHERE tenant_id=$1 AND location_id=$2 AND report_id=$3 AND report_version=$4`,
     [target.tenantId, target.locationId, report.id, report.version]
   )).rows[0];
+}
+
+async function commandCount(target: Fixture, key: string): Promise<string> {
+  return (await inspector.query<{ count: string }>(
+    `SELECT count(*)::text AS count
+       FROM bm.idempotency_records
+      WHERE tenant_id=$1 AND operation='sales.record_evidenced' AND idempotency_key=$2`,
+    [target.tenantId, key]
+  )).rows[0]?.count ?? "0";
 }
 
 async function counts(target: { tenantId: string }) {
@@ -630,7 +641,8 @@ describe("BM-017 POS report Foundation behavior", () => {
     const target = await fixture("sales-source-conflicts");
     const report = await submit(target);
     const payload = salesPayload();
-    const first = await sales(target, report, randomUUID(), payload);
+    const firstKey = randomUUID();
+    const first = await sales(target, report, firstKey, payload);
     const equivalentKeyOrder = {
       gross_sales: payload.gross_sales,
       void_total: payload.void_total,
@@ -667,9 +679,143 @@ describe("BM-017 POS report Foundation behavior", () => {
     }
     await expect(recordEvidencedSales(pool, {
       ...salesInput(target, report, { ...payload, gross_sales: { currency: "USD", minor_units: "9007199254740995" } }),
-      idempotencyKey: first.request_id
+      idempotencyKey: firstKey
     })).rejects.toMatchObject({ code: "BM409", conflictKind: "IDEMPOTENCY_CONFLICT" });
     expect(await salesSnapshot(target, report)).toEqual(before);
+  });
+
+  it("enforces canonical sales money bounds through the exported wrapper", async () => {
+    const zeroTarget = await fixture("sales-money-zero");
+    const zero = await submit(zeroTarget);
+    expectSchema(await sales(zeroTarget, zero, randomUUID(), {
+      gross_sales: { currency: "USD", minor_units: "0" },
+      void_total: { currency: "USD", minor_units: "0" },
+      categories: [
+        { category_id: "00000000-0000-5000-8000-000000000121", amount: { currency: "USD", minor_units: "0" } }
+      ]
+    }), validateMutationReceipt, "zero money receipt");
+
+    const maxTarget = await fixture("sales-money-max");
+    const maxReport = await submit(maxTarget);
+    expectSchema(await sales(maxTarget, maxReport, randomUUID(), {
+      gross_sales: { currency: "USD", minor_units: maxMoney },
+      void_total: { currency: "USD", minor_units: maxMoney },
+      categories: [
+        { category_id: "00000000-0000-5000-8000-000000000122", amount: { currency: "USD", minor_units: maxMoney } }
+      ]
+    }), validateMutationReceipt, "max money receipt");
+
+    const exactTarget = await fixture("sales-money-exact");
+    const exactReport = await submit(exactTarget);
+    await sales(exactTarget, exactReport, randomUUID(), salesPayload());
+    const exactRows = (await salesSnapshot(exactTarget, exactReport)).rows;
+    expect(exactRows).toEqual([expect.objectContaining({
+      gross_minor_units: "9007199254740993",
+      categories: [
+        { category_id: "00000000-0000-5000-8000-000000000101", amount: { currency: "USD", minor_units: "9007199254740968" } },
+        { category_id: "00000000-0000-5000-8000-000000000102", amount: { currency: "USD", minor_units: "0" } }
+      ]
+    })]);
+
+    const rejects: readonly SalesPayload[] = [
+      { gross_sales: { currency: "USD", minor_units: overMaxMoney }, void_total: null, categories: [] },
+      { gross_sales: { currency: "USD", minor_units: "100" }, void_total: { currency: "USD", minor_units: overMaxMoney }, categories: [] },
+      {
+        gross_sales: { currency: "USD", minor_units: "100" },
+        void_total: null,
+        categories: [
+          { category_id: "00000000-0000-5000-8000-000000000123", amount: { currency: "USD", minor_units: overMaxMoney } }
+        ]
+      },
+      { gross_sales: { currency: "USD", minor_units: "9999999999999999999" }, void_total: null, categories: [] }
+    ];
+    for (const [index, payload] of rejects.entries()) {
+      const target = await fixture(`sales-money-reject-${index}`);
+      const report = await submit(target);
+      const key = randomUUID();
+      const before = await salesSnapshot(target, report);
+      expect(() => recordEvidencedSales(pool, salesInput(target, report, payload, key)))
+        .toThrow("minor_units exceeds the canonical money bound");
+      expect(await salesSnapshot(target, report)).toEqual(before);
+      expect(await commandCount(target, key)).toBe("0");
+    }
+  });
+
+  it("enforces SQL money bounds when the wrapper is bypassed through restricted execution", async () => {
+    const cases: readonly SalesPayload[] = [
+      { gross_sales: { currency: "USD", minor_units: overMaxMoney }, void_total: null, categories: [] },
+      { gross_sales: { currency: "USD", minor_units: "100" }, void_total: { currency: "USD", minor_units: overMaxMoney }, categories: [] },
+      {
+        gross_sales: { currency: "USD", minor_units: "100" },
+        void_total: null,
+        categories: [
+          { category_id: "00000000-0000-5000-8000-000000000124", amount: { currency: "USD", minor_units: overMaxMoney } }
+        ]
+      }
+    ];
+    for (const [index, payload] of cases.entries()) {
+      const target = await fixture(`sales-sql-money-bounds-${index}`);
+      const report = await submit(target);
+      const key = randomUUID();
+      const before = await salesSnapshot(target, report);
+      const client = await pool.connect();
+      try {
+        await beginApp(client);
+        await expect(salesSql(client, target, report, key, payload)).rejects.toMatchObject({ code: "BM422" });
+        await client.query("ROLLBACK");
+      } finally {
+        await client.query("ROLLBACK").catch(() => undefined);
+        client.release();
+      }
+      expect(await salesSnapshot(target, report)).toEqual(before);
+      expect(await commandCount(target, key)).toBe("0");
+    }
+  });
+
+  it("uses schema-valid receipt identities without shortening idempotency keys", async () => {
+    const target = await fixture("receipt-identity");
+    const report = await submit(target);
+    const payload = { gross_sales: { currency: "USD", minor_units: "100" }, void_total: null, categories: [] };
+    const prefix = "k".repeat(100);
+    const key100 = prefix;
+    const key101 = `${prefix}A`;
+    const first = await sales(target, report, key100, payload);
+    expectSchema(first, validateMutationReceipt, "100-char key receipt");
+    expect(first.request_id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu);
+    expect(await sales(target, report, key100, payload)).toEqual(first);
+    await expect(recordEvidencedSales(pool, salesInput(target, report, {
+      ...payload,
+      gross_sales: { currency: "USD", minor_units: "101" }
+    }, key100))).rejects.toMatchObject({ code: "BM409", conflictKind: "IDEMPOTENCY_CONFLICT" });
+
+    const sameSource = await sales(target, report, key101, payload);
+    expect(sameSource).toEqual(first);
+    expect(await commandCount(target, key100)).toBe("1");
+    expect(await commandCount(target, key101)).toBe("1");
+    await expect(recordEvidencedSales(pool, salesInput(target, report, {
+      ...payload,
+      gross_sales: { currency: "USD", minor_units: "102" }
+    }, `${prefix}B`))).rejects.toMatchObject({ code: "BM409", conflictKind: "STATE_CONFLICT" });
+
+    const maxTarget = await fixture("receipt-identity-max");
+    const maxKey = "m".repeat(200);
+    const maxReport = await submit(maxTarget);
+    const maxReceipt = await sales(maxTarget, maxReport, maxKey, {
+      gross_sales: { currency: "USD", minor_units: "200" },
+      void_total: null,
+      categories: []
+    });
+    expectSchema(maxReceipt, validateMutationReceipt, "200-char key receipt");
+    expect(await commandCount(maxTarget, maxKey)).toBe("1");
+
+    const invalidTarget = await fixture("receipt-identity-invalid");
+    const invalidKey = "x".repeat(201);
+    const invalidReport = await submit(invalidTarget);
+    const before = await salesSnapshot(invalidTarget, invalidReport);
+    expect(() => recordEvidencedSales(pool, salesInput(invalidTarget, invalidReport, payload, invalidKey)))
+      .toThrow("idempotencyKey must contain 1 to 200 characters");
+    expect(await salesSnapshot(invalidTarget, invalidReport)).toEqual(before);
+    expect(await commandCount(invalidTarget, invalidKey)).toBe("0");
   });
 });
 

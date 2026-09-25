@@ -64,6 +64,28 @@ CREATE INDEX pos_reports_exact_read_idx
 CREATE INDEX pos_reports_evidence_idx
   ON bm.pos_reports (tenant_id, evidence_id, evidence_object_version, id);
 
+CREATE FUNCTION bm.evidenced_sales_categories_canonical(categories jsonb)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog
+AS $$
+  SELECT categories IS NOT NULL
+     AND jsonb_typeof(categories) = 'array'
+     AND NOT EXISTS (
+       SELECT 1
+         FROM jsonb_array_elements(categories) AS item(value)
+        WHERE jsonb_typeof(item.value) <> 'object'
+           OR jsonb_typeof(item.value->'amount') <> 'object'
+           OR COALESCE(item.value->'amount'->>'minor_units', '') !~ '^(0|[1-9][0-9]{0,18})$'
+           OR CASE
+                WHEN COALESCE(item.value->'amount'->>'minor_units', '') ~ '^(0|[1-9][0-9]{0,18})$'
+                THEN (item.value->'amount'->>'minor_units')::numeric(19,0) > 9223372036854775807
+                ELSE true
+              END
+     )
+$$;
+
 CREATE TABLE bm.evidenced_sales (
   tenant_id uuid NOT NULL,
   id uuid NOT NULL,
@@ -75,10 +97,10 @@ CREATE TABLE bm.evidenced_sales (
   source_evidence_id uuid NOT NULL,
   source_evidence_object_version integer NOT NULL CHECK (source_evidence_object_version > 0),
   gross_currency text NOT NULL CHECK (gross_currency ~ '^[A-Z]{3}$'),
-  gross_minor_units numeric(19,0) NOT NULL CHECK (gross_minor_units >= 0),
+  gross_minor_units numeric(19,0) NOT NULL CHECK (gross_minor_units >= 0 AND gross_minor_units <= 9223372036854775807),
   void_currency text,
-  void_minor_units numeric(19,0) CHECK (void_minor_units IS NULL OR void_minor_units >= 0),
-  categories jsonb NOT NULL CHECK (jsonb_typeof(categories) = 'array'),
+  void_minor_units numeric(19,0) CHECK (void_minor_units IS NULL OR (void_minor_units >= 0 AND void_minor_units <= 9223372036854775807)),
+  categories jsonb NOT NULL CHECK (bm.evidenced_sales_categories_canonical(categories)),
   submitted_by_actor_id uuid NOT NULL REFERENCES bm_auth.users(id) ON DELETE RESTRICT,
   submitted_at timestamptz NOT NULL,
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
@@ -463,13 +485,15 @@ BEGIN
      requested_report_version IS NULL OR requested_report_version < 1 OR
      requested_evidence_id IS NULL OR requested_gross_currency !~ '^[A-Z]{3}$' OR
      requested_gross_minor_units !~ '^(0|[1-9][0-9]{0,18})$' OR
+     requested_gross_minor_units::numeric(19,0) > 9223372036854775807 OR
      requested_categories IS NULL OR jsonb_typeof(requested_categories) <> 'array' THEN
     RAISE EXCEPTION 'invalid evidenced sales input' USING ERRCODE = 'BM422';
   END IF;
   IF (requested_void_currency IS NULL) <> (requested_void_minor_units IS NULL) OR
      (requested_void_currency IS NOT NULL AND
       (requested_void_currency <> requested_gross_currency OR
-       requested_void_minor_units !~ '^(0|[1-9][0-9]{0,18})$')) THEN
+       requested_void_minor_units !~ '^(0|[1-9][0-9]{0,18})$' OR
+       requested_void_minor_units::numeric(19,0) > 9223372036854775807)) THEN
     RAISE EXCEPTION 'invalid void total' USING ERRCODE = 'BM422';
   END IF;
   gross_value := requested_gross_minor_units::numeric(19,0);
@@ -486,6 +510,11 @@ BEGIN
         OR jsonb_typeof(item.value->'amount') <> 'object'
         OR (item.value->'amount'->>'currency') IS DISTINCT FROM requested_gross_currency
         OR COALESCE(item.value->'amount'->>'minor_units', '') !~ '^(0|[1-9][0-9]{0,18})$'
+        OR CASE
+             WHEN COALESCE(item.value->'amount'->>'minor_units', '') ~ '^(0|[1-9][0-9]{0,18})$'
+             THEN (item.value->'amount'->>'minor_units')::numeric(19,0) > 9223372036854775807
+             ELSE true
+           END
   ) OR (
     SELECT count(*) <> count(DISTINCT item.value->>'category_id')
       FROM jsonb_array_elements(requested_categories) AS item(value)
@@ -641,7 +670,7 @@ BEGIN
     'id', sales_id,
     'version', 1,
     'status', 'accepted',
-    'request_id', command_key
+    'request_id', CASE WHEN inserted_sales THEN command_id ELSE existing_sales.command_id END
   );
   PERFORM bm.complete_operations_command(
     context.tenant_id, context.actor_id, 'sales.record_evidenced', command_key, result
@@ -651,6 +680,7 @@ END
 $$;
 
 ALTER FUNCTION bm.project_pos_report(bm.pos_reports) OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.evidenced_sales_categories_canonical(jsonb) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.pos_report_context_authorized(uuid,uuid,uuid,text,uuid,uuid,text)
   OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.submit_pos_report(uuid,uuid,uuid,date,uuid,uuid,integer,uuid,text,integer,text)
@@ -660,6 +690,7 @@ ALTER FUNCTION bm.record_evidenced_sales(uuid,uuid,uuid,date,uuid,integer,text,t
   OWNER TO bm_queue_executor;
 
 REVOKE ALL ON FUNCTION bm.project_pos_report(bm.pos_reports) FROM PUBLIC;
+REVOKE ALL ON FUNCTION bm.evidenced_sales_categories_canonical(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION bm.pos_report_context_authorized(uuid,uuid,uuid,text,uuid,uuid,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION bm.submit_pos_report(uuid,uuid,uuid,date,uuid,uuid,integer,uuid,text,integer,text)
   FROM PUBLIC;

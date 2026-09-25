@@ -17,6 +17,9 @@ task corrected a narrow `record_evidenced_sales` source-dedup defect in migratio
 The R1 follow-up then tightened duplicate-source handling so equal economic
 values converge and conflicting source values return canonical state conflict
 with no additional command, audit, outbox or economic effects.
+The R2 follow-up enforces the canonical signed-64-bit money bound for BM-017
+sales inputs and uses a generated schema-valid receipt `request_id` while
+preserving full-length idempotency keys.
 
 ## Starting identity
 

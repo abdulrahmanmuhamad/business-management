@@ -2,7 +2,7 @@
 
 import { NavigationItem, RoleBadge } from "@bm/ui";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import type { ShellNavigationItem } from "../lib/ui-shell";
 
 export interface LocationOption {
@@ -17,6 +17,7 @@ export interface LocationSwitcherProps {
 
 export function LocationSwitcher({ options, selectedValue }: LocationSwitcherProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const [value, setValue] = useState(selectedValue);
   const [isNavigating, setIsNavigating] = useState(false);
 
@@ -25,7 +26,7 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
     if (!options.some((option) => option.value === value)) return;
     setIsNavigating(true);
     const query = new URLSearchParams({ location: value });
-    router.push(`/?${query.toString()}`);
+    router.push(`${pathname}?${query.toString()}`);
   }
 
   if (options.length === 0) {
@@ -66,12 +67,12 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
 
 export interface MobileNavigationProps {
   readonly items: readonly ShellNavigationItem[];
-  readonly homeHref: string;
+  readonly activeId: ShellNavigationItem["id"];
   readonly userName: string;
   readonly role: string;
 }
 
-export function MobileNavigation({ items, homeHref, userName, role }: MobileNavigationProps) {
+export function MobileNavigation({ items, activeId, userName, role }: MobileNavigationProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreTriggerFocusRef = useRef(false);
@@ -135,8 +136,8 @@ export function MobileNavigation({ items, homeHref, userName, role }: MobileNavi
             <NavigationItem
               key={item.id}
               label={item.label}
-              {...(item.id === "home" ? { href: homeHref } : item.href === undefined ? {} : { href: item.href })}
-              active={item.id === "home"}
+              {...(item.href === undefined ? {} : { href: item.href })}
+              active={item.id === activeId}
               {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
               onNavigate={closeNavigation}
             />

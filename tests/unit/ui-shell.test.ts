@@ -81,14 +81,17 @@ describe("BM-023 role labels and navigation", () => {
 
   it("keeps employee navigation reduced and excludes administration", () => {
     const labels = shellNavigation("employee").map((item) => item.label);
-    expect(labels).toEqual(["Home", "My work", "My schedule", "Documents"]);
+    expect(labels).toEqual(["Home", "My work", "My schedule", "My pay", "POS reports", "Documents"]);
     expect(labels).not.toContain("Administration");
     expect(labels).not.toContain("Workforce");
   });
 
-  it("marks unfinished management areas as unavailable rather than functional links", () => {
-    const navigation = shellNavigation("manager");
-    expect(navigation.find((item) => item.id === "home")?.href).toBe("/");
-    expect(navigation.filter((item) => item.id !== "home").every((item) => item.href === undefined)).toBe(true);
+  it("links implemented management areas and keeps unfinished areas unavailable", () => {
+    const navigation = shellNavigation("manager", ownerLocations[0]?.locationId);
+    expect(navigation.find((item) => item.id === "home")?.href).toBe("/?location=00000000-0000-4000-8000-000000000101");
+    expect(navigation.find((item) => item.id === "operations")?.href).toBe("/operations?location=00000000-0000-4000-8000-000000000101");
+    expect(navigation.find((item) => item.id === "workforce")?.href).toBe("/workforce?location=00000000-0000-4000-8000-000000000101");
+    expect(navigation.find((item) => item.id === "reports")?.href).toBeUndefined();
+    expect(navigation.find((item) => item.id === "documents")?.href).toBeUndefined();
   });
 });

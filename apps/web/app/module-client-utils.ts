@@ -1,0 +1,116 @@
+"use client";
+
+export type ApiState = { readonly tone: "idle" | "success" | "error"; readonly message: string };
+export type ApiRecord = Record<string, unknown>;
+export type PageResult<T extends ApiRecord = ApiRecord> = {
+  readonly items?: readonly T[];
+  readonly next_cursor?: string | null;
+  readonly [key: string]: unknown;
+};
+
+export const idleState: ApiState = { tone: "idle", message: "" };
+
+export function idempotencyKey(prefix: string): string {
+  return `${prefix}-${globalThis.crypto.randomUUID()}`;
+}
+
+export function toInstant(value: string): string | null {
+  if (value.trim() === "") return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+export function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function moneyMinorUnits(decimal: string): string | null {
+  const trimmed = decimal.trim();
+  const match = /^(0|[1-9]\d{0,15})(?:\.(\d{0,2}))?$/u.exec(trimmed);
+  if (match === null) return null;
+  const dollars = match[1] ?? "0";
+  const cents = (match[2] ?? "").padEnd(2, "0");
+  const combined = `${dollars}${cents}`.replace(/^0+(?=\d)/u, "");
+  return combined === "0" ? null : combined;
+}
+
+export function quantityText(value: string): string | null {
+  const trimmed = value.trim();
+  return /^(0|[1-9][0-9]{0,13})(?:\.[0-9]{1,6})?$/u.test(trimmed) ? trimmed : null;
+}
+
+export function displayMoney(value: unknown): string {
+  const money = value as { readonly currency?: unknown; readonly minor_units?: unknown } | null;
+  if (money === null || typeof money.currency !== "string" || typeof money.minor_units !== "string") return "Restricted";
+  const sign = money.minor_units.startsWith("-") ? "-" : "";
+  const raw = sign === "" ? money.minor_units : money.minor_units.slice(1);
+  const padded = raw.padStart(3, "0");
+  return `${sign}${money.currency} ${padded.slice(0, -2)}.${padded.slice(-2)}`;
+}
+
+export function shortId(value: unknown): string {
+  return typeof value === "string" && value.length >= 8 ? value.slice(0, 8) : "unknown";
+}
+
+export function displayDateTime(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString() : value;
+}
+
+export function valueOf(record: ApiRecord, key: string): string {
+  const value = record[key];
+  if (value === null || value === undefined) return "";
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+    ? String(value)
+    : JSON.stringify(value);
+}
+
+export async function apiGet<T = unknown>(path: string): Promise<T> {
+  const response = await fetch(path, { cache: "no-store" });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
+    throw new Error(message);
+  }
+  return payload as T;
+}
+
+export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT", body: unknown, key: string): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "idempotency-key": key
+    },
+    body: JSON.stringify(body)
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
+    throw new Error(message);
+  }
+  return payload as T;
+}
+
+export async function uploadEvidenceContent(path: string, file: File, key: string): Promise<unknown> {
+  const response = await fetch(path, {
+    method: "PUT",
+    headers: {
+      "content-type": "application/octet-stream",
+      "idempotency-key": key
+    },
+    body: file
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = typeof payload.message === "string" ? payload.message : `Upload failed with ${response.status}.`;
+    throw new Error(message);
+  }
+  return payload;
+}
+
+export async function sha256Hex(file: File): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}

@@ -1,0 +1,169 @@
+import {
+  AccessBadge,
+  AppShell,
+  NavigationItem,
+  RoleBadge,
+  Sidebar,
+  TopBar
+} from "@bm/ui";
+import { redirect } from "next/navigation";
+import type { ReactNode } from "react";
+import { authenticatedContext } from "../lib/server-context";
+import {
+  canSelectAllManagedLocations,
+  locationHref,
+  resolveLocationSelection,
+  roleLabel,
+  shellNavigation,
+  type LocationSelection,
+  type ShellNavigationItem,
+  type ShellLocation,
+  type ShellRole
+} from "../lib/ui-shell";
+import { authorizedShellLocations } from "../lib/ui-shell-server";
+import { LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
+
+export interface BusinessShellState {
+  readonly current: NonNullable<Awaited<ReturnType<typeof authenticatedContext>>>;
+  readonly role: ShellRole;
+  readonly roleLabel: string;
+  readonly userName: string;
+  readonly selection: LocationSelection;
+  readonly selectedLabel: string;
+  readonly locations: readonly ShellLocation[];
+  readonly supportActive: boolean;
+}
+
+interface BusinessShellProps {
+  readonly active: ShellNavigationItem["id"];
+  readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
+  readonly children: (state: BusinessShellState) => ReactNode;
+}
+
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/u).filter(Boolean);
+  return parts.slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "BM";
+}
+
+export async function BusinessShell({ active, searchParams, children }: BusinessShellProps) {
+  const current = await authenticatedContext();
+  if (current === null) redirect("/sign-in");
+  if (current.policy.pending) redirect("/pending");
+
+  const parameters = await searchParams;
+  const requestedLocation = typeof parameters.location === "string"
+    ? parameters.location
+    : parameters.location === undefined ? undefined : "invalid-selection";
+  const locations = await authorizedShellLocations(current);
+  const selection = resolveLocationSelection(locations, requestedLocation);
+  if (selection.invalidRequest) redirect(locationHref(selection.value));
+
+  const supportActive = current.policy.support !== undefined;
+  const role: ShellRole | undefined = supportActive ? "support" : current.policy.membership?.role;
+  if (role === undefined) redirect("/pending");
+
+  const userName = current.session.user.name || current.session.user.email;
+  const humanRole = roleLabel(role);
+  const selectedLabel = selection.kind === "all"
+    ? "All Managed Locations"
+    : selection.kind === "location" ? selection.location.name : "No active location";
+  const navigation = shellNavigation(role, selection.value);
+  const options = [
+    ...(canSelectAllManagedLocations(locations)
+      ? [{ value: "all", label: "All Managed Locations" }]
+      : []),
+    ...locations.map((location) => ({ value: location.locationId, label: location.name }))
+  ];
+
+  const sidebar = (
+    <Sidebar footer={
+      <div className="sidebar-profile">
+        <span className="sidebar-profile__avatar" aria-hidden="true">{initials(userName)}</span>
+        <span className="sidebar-profile__copy">
+          <strong>{userName}</strong>
+          <span>{humanRole}</span>
+        </span>
+      </div>
+    }>
+      <nav className="primary-navigation" aria-label="Primary navigation">
+        <p className="navigation-label">Workspace</p>
+        {navigation.map((item) => (
+          <NavigationItem
+            key={item.id}
+            label={item.label}
+            active={item.id === active}
+            {...(item.href === undefined ? {} : { href: item.href })}
+            {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
+          />
+        ))}
+      </nav>
+      <nav className="account-navigation" aria-label="Account navigation">
+        <p className="navigation-label">Account</p>
+        <NavigationItem label="Account security" href="/account/security" />
+      </nav>
+    </Sidebar>
+  );
+
+  const topBar = (
+    <TopBar
+      leading={
+        <MobileNavigation
+          items={navigation}
+          activeId={active}
+          userName={userName}
+          role={humanRole}
+        />
+      }
+      context={<LocationSwitcher key={selection.value} options={options} selectedValue={selection.value} />}
+      account={
+        <a className="top-bar-profile" href="/account/security" aria-label={`Account security for ${userName}`}>
+          <span className="top-bar-profile__avatar" aria-hidden="true">{initials(userName)}</span>
+          <span className="top-bar-profile__copy">
+            <strong>{userName}</strong>
+            <span>{humanRole}</span>
+          </span>
+        </a>
+      }
+    />
+  );
+
+  return (
+    <>
+      <a className="skip-link" href="#main-content">Skip to main content</a>
+      <AppShell sidebar={sidebar} topBar={topBar}>
+        {supportActive ? (
+          <div className="support-banner" role="status">
+            <span className="support-banner__icon" aria-hidden="true">i</span>
+            <div>
+              <strong>Support access is active</strong>
+              <p>Actions remain attributed to your administrator identity. This is not impersonation.</p>
+            </div>
+            <AccessBadge mode={current.policy.support?.mode ?? "READ_ONLY"} />
+          </div>
+        ) : null}
+        {children({
+          current,
+          role,
+          roleLabel: humanRole,
+          userName,
+          selection,
+          selectedLabel,
+          locations,
+          supportActive
+        })}
+      </AppShell>
+    </>
+  );
+}
+
+export function RequireLocation({ selection }: { readonly selection: LocationSelection }) {
+  if (selection.kind === "location") return null;
+  return (
+    <section className="module-hero module-hero--warning" aria-labelledby="location-required-heading">
+      <p className="module-eyebrow">Location required</p>
+      <h1 id="location-required-heading">Choose a location</h1>
+      <p>Business actions run against one authorized location at a time. Select a location in the top bar to continue.</p>
+      <RoleBadge>Server-authorized locations only</RoleBadge>
+    </section>
+  );
+}

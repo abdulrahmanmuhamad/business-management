@@ -7,7 +7,7 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "schedule" | "reports" | "documents" | "workforce" | "administration";
+  readonly id: "home" | "operations" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
@@ -70,30 +70,45 @@ export function locationHref(selection: string): string {
   return `/?${query.toString()}`;
 }
 
-export function shellNavigation(role: ShellRole): readonly ShellNavigationItem[] {
-  const home: ShellNavigationItem = { id: "home", label: "Home", href: "/" };
+export function moduleHref(path: string, selection: string): string {
+  if (selection === "") return path;
+  const query = new URLSearchParams({ location: selection });
+  return `${path}?${query.toString()}`;
+}
+
+export function shellNavigation(role: ShellRole, selection = ""): readonly ShellNavigationItem[] {
+  const home: ShellNavigationItem = { id: "home", label: "Home", href: locationHref(selection) };
+  const operations: ShellNavigationItem = { id: "operations", label: role === "employee" ? "My work" : "Operations", href: moduleHref("/operations", selection) };
+  const schedule: ShellNavigationItem = { id: "schedule", label: role === "employee" ? "My schedule" : "Schedule", href: moduleHref("/schedule", selection) };
+  const pay: ShellNavigationItem = { id: "pay", label: role === "employee" ? "My pay" : "Pay", href: moduleHref("/pay", selection) };
+  const pos: ShellNavigationItem = { id: "pos", label: "POS reports", href: moduleHref("/pos", selection) };
   if (role === "employee") {
     return [
       home,
-      { id: "operations", label: "My work", supportingText: "Available in a later milestone" },
-      { id: "schedule", label: "My schedule", supportingText: "Available in a later milestone" },
+      operations,
+      schedule,
+      pay,
+      pos,
       { id: "documents", label: "Documents", supportingText: "Available in a later milestone" }
     ];
   }
   if (role === "support") {
     return [
       home,
-      { id: "operations", label: "Scoped operations", supportingText: "No shell actions in this milestone" },
+      { ...operations, label: "Scoped operations" },
+      pos,
       { id: "reports", label: "Scoped reports", supportingText: "Available in a later milestone" }
     ];
   }
   return [
     home,
-    { id: "operations", label: "Operations", supportingText: "Available in a later milestone" },
-    { id: "schedule", label: "Schedule", supportingText: "Available in a later milestone" },
+    operations,
+    schedule,
+    { id: "workforce", label: "Workforce", href: moduleHref("/workforce", selection) },
+    pay,
+    pos,
     { id: "reports", label: "Reports", supportingText: "Available in a later milestone" },
     { id: "documents", label: "Documents", supportingText: "Available in a later milestone" },
-    { id: "workforce", label: "Workforce", supportingText: "Available in a later milestone" },
-    { id: "administration", label: "Administration", supportingText: "Available in a later milestone" }
+    { id: "administration", label: "Administration", href: moduleHref("/administration", selection) }
   ];
 }

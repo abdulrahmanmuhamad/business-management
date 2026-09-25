@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   parsePosReportCreate,
+  parsePosIdempotencyKey,
   parseSalesCreate,
   posDatabaseError,
   projectPosReport,
@@ -20,6 +21,23 @@ const id = (index: number) => ids[index] ?? randomUUID();
 const money = (minorUnits: string) => ({ currency: "USD", minor_units: minorUnits });
 
 describe("BM-017 POS HTTP boundary", () => {
+  it("parses POS idempotency keys according to the BM-017 header contract", () => {
+    expect(parsePosIdempotencyKey(null)).toBeNull();
+    expect(parsePosIdempotencyKey("")).toBeNull();
+    expect(parsePosIdempotencyKey("a")).toBe("a");
+    expect(parsePosIdempotencyKey("1234567")).toBe("1234567");
+    const max = "k".repeat(128);
+    expect(parsePosIdempotencyKey(max)).toBe(max);
+    expect(parsePosIdempotencyKey("k".repeat(129))).toBeNull();
+    expect(parsePosIdempotencyKey("k".repeat(200))).toBeNull();
+    const punctuation = "pos key !#$%&'()*+,/;<=>?@[\\]^`{|}~";
+    expect(parsePosIdempotencyKey(punctuation)).toBe(punctuation);
+    expect(parsePosIdempotencyKey("inner spaces remain unchanged")).toBe("inner spaces remain unchanged");
+    expect(parsePosIdempotencyKey("line\nbreak")).toBeNull();
+    expect(parsePosIdempotencyKey("tab\tkey")).toBeNull();
+    expect(parsePosIdempotencyKey("delete\u007fkey")).toBeNull();
+  });
+
   it("strictly parses contracted POS report bodies and replacement preconditions", () => {
     expect(parsePosReportCreate({
       business_date: "2026-09-14",

@@ -77,6 +77,153 @@ async function counts(inspector: ReturnType<typeof inspectionPool>, tenantId: st
   )).rows[0];
 }
 
+test("BM-017 honors contracted POS idempotency header parsing over authenticated HTTP", async ({ browser }) => {
+  const pool = runtimePool();
+  const inspector = inspectionPool();
+  const target = await createHttpTenant(pool, "bm017-idempotency-headers");
+  const owner = await actorContext(browser, target.owner);
+  const locationId = target.locations[0];
+  let day = 14;
+  const nextDate = () => `2026-10-${String(day++).padStart(2, "0")}`;
+  const reportBody = async (businessDate: string, note: string) => ({
+    business_date: businessDate,
+    shift_assignment_id: null,
+    evidence_id: await createCleanEvidence(inspector, target, locationId, "operational", "pos_report"),
+    evidence_version: 1,
+    replaces_report_id: null,
+    override_note: note
+  });
+  const createReportForSales = async (businessDate: string) => {
+    const evidenceId = await createCleanEvidence(inspector, target, locationId, "operational", "pos_report");
+    const report = await submitPosReport(pool, {
+      sessionId: target.owner.sessionId,
+      locationId,
+      business_date: businessDate,
+      shift_assignment_id: null,
+      evidence_id: evidenceId,
+      evidence_version: 1,
+      replaces_report_id: null,
+      override_note: `Sales fixture ${businessDate}`,
+      idempotencyKey: randomUUID()
+    });
+    return {
+      business_date: businessDate,
+      report_id: report.id,
+      report_version: report.version,
+      gross_sales: money("1000"),
+      void_total: null,
+      categories: [],
+      evidence_id: evidenceId
+    };
+  };
+  try {
+    for (const key of ["p", "r".repeat(128), "report key + punctuation!"]) {
+      const response = await owner.request.post(`/api/v1/locations/${locationId}/pos-reports`, {
+        headers: idempotent(key),
+        data: await reportBody(nextDate(), `Report key ${key.length}`)
+      });
+      expect(response.status(), `POS report key length ${key.length}`).toBe(201);
+      expect(await response.json()).toMatchObject({
+        id: expect.any(String),
+        version: 1,
+        receipt: "received",
+        review: "not_reviewed"
+      });
+    }
+
+    const replayBody = await reportBody(nextDate(), "Replay preserves POS report result");
+    const replayKey = "report replay + punctuation!";
+    const firstReportReplay = await owner.request.post(`/api/v1/locations/${locationId}/pos-reports`, {
+      headers: idempotent(replayKey),
+      data: replayBody
+    });
+    expect(firstReportReplay.status()).toBe(201);
+    const firstReportReplayBody = await firstReportReplay.json();
+    const beforeReportReplay = await counts(inspector, target.tenantId);
+    const secondReportReplay = await owner.request.post(`/api/v1/locations/${locationId}/pos-reports`, {
+      headers: idempotent(replayKey),
+      data: replayBody
+    });
+    expect(secondReportReplay.status()).toBe(201);
+    expect(await secondReportReplay.json()).toEqual(firstReportReplayBody);
+    expect(await counts(inspector, target.tenantId)).toEqual(beforeReportReplay);
+    const changedReportReplay = await owner.request.post(`/api/v1/locations/${locationId}/pos-reports`, {
+      headers: idempotent(replayKey),
+      data: { ...replayBody, override_note: "Changed payload must conflict" }
+    });
+    await expectErrorEnvelope(changedReportReplay, 409, "IDEMPOTENCY_CONFLICT");
+    expect(await counts(inspector, target.tenantId)).toEqual(beforeReportReplay);
+
+    for (const [label, headers] of [
+      ["missing", { origin: ORIGIN.origin, "sec-fetch-site": "same-origin", "content-type": "application/json" }],
+      ["empty", idempotent("")],
+      ["overlength", idempotent("x".repeat(129))]
+    ] as const) {
+      const beforeInvalid = await counts(inspector, target.tenantId);
+      const response = await owner.request.post(`/api/v1/locations/${locationId}/pos-reports`, {
+        headers,
+        data: await reportBody(nextDate(), `Invalid report key ${label}`)
+      });
+      await expectErrorEnvelope(response, 400, "INVALID_REQUEST");
+      expect(await counts(inspector, target.tenantId), `POS report invalid key ${label}`).toEqual(beforeInvalid);
+    }
+
+    for (const key of ["s", "s".repeat(128), "sales key + punctuation!"]) {
+      const response = await owner.request.post(`/api/v1/locations/${locationId}/sales`, {
+        headers: idempotent(key),
+        data: await createReportForSales(nextDate())
+      });
+      expect(response.status(), `sales key length ${key.length}`).toBe(201);
+      expect(await response.json()).toMatchObject({
+        id: expect.any(String),
+        version: 1,
+        status: "accepted",
+        request_id: expect.any(String)
+      });
+    }
+
+    const salesReplayBody = await createReportForSales(nextDate());
+    const salesReplayKey = "sales replay + punctuation!";
+    const firstSalesReplay = await owner.request.post(`/api/v1/locations/${locationId}/sales`, {
+      headers: idempotent(salesReplayKey),
+      data: salesReplayBody
+    });
+    expect(firstSalesReplay.status()).toBe(201);
+    const firstSalesReplayBody = await firstSalesReplay.json();
+    const beforeSalesReplay = await counts(inspector, target.tenantId);
+    const secondSalesReplay = await owner.request.post(`/api/v1/locations/${locationId}/sales`, {
+      headers: idempotent(salesReplayKey),
+      data: salesReplayBody
+    });
+    expect(secondSalesReplay.status()).toBe(201);
+    expect(await secondSalesReplay.json()).toEqual(firstSalesReplayBody);
+    expect(await counts(inspector, target.tenantId)).toEqual(beforeSalesReplay);
+    const changedSalesReplay = await owner.request.post(`/api/v1/locations/${locationId}/sales`, {
+      headers: idempotent(salesReplayKey),
+      data: { ...salesReplayBody, gross_sales: money("1001") }
+    });
+    await expectErrorEnvelope(changedSalesReplay, 409, "IDEMPOTENCY_CONFLICT");
+    expect(await counts(inspector, target.tenantId)).toEqual(beforeSalesReplay);
+
+    for (const [label, headers] of [
+      ["missing", { origin: ORIGIN.origin, "sec-fetch-site": "same-origin", "content-type": "application/json" }],
+      ["empty", idempotent("")],
+      ["overlength", idempotent("x".repeat(129))]
+    ] as const) {
+      const salesInvalidBody = await createReportForSales(nextDate());
+      const beforeInvalid = await counts(inspector, target.tenantId);
+      const response = await owner.request.post(`/api/v1/locations/${locationId}/sales`, {
+        headers,
+        data: salesInvalidBody
+      });
+      await expectErrorEnvelope(response, 400, "INVALID_REQUEST");
+      expect(await counts(inspector, target.tenantId), `sales invalid key ${label}`).toEqual(beforeInvalid);
+    }
+  } finally {
+    await owner.close(); await pool.end(); await inspector.end();
+  }
+});
+
 test("BM-017 exposes POS reports and evidenced sales over authenticated HTTP", async ({ browser }) => {
   const pool = runtimePool();
   const inspector = inspectionPool();

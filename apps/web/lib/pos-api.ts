@@ -6,7 +6,7 @@ import {
   type PosReport,
   type SalesMutationReceipt
 } from "@bm/database";
-import { idempotencyKey, strictObjectBody, uuidString } from "./api-security";
+import { strictObjectBody, uuidString } from "./api-security";
 import { isScheduleJsonRequest, readScheduleJson } from "./scheduling-api";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
@@ -117,7 +117,13 @@ export function posSession(current: { readonly session: { readonly session: { re
 }
 export const posJsonRequest = isScheduleJsonRequest;
 export const readPosJson = readScheduleJson;
-export const posIdempotencyKey = idempotencyKey;
+export function parsePosIdempotencyKey(key: string | null): string | null {
+  return key !== null && key.length >= 1 && key.length <= 128 && !/[\u0000-\u001f\u007f]/u.test(key)
+    ? key : null;
+}
+export function posIdempotencyKey(request: Request): string | null {
+  return parsePosIdempotencyKey(request.headers.get("idempotency-key"));
+}
 export function validNoQuery(url: URL): boolean { return url.searchParams.size === 0; }
 export function posPathId(value: string): string | null { return uuidString(value); }
 

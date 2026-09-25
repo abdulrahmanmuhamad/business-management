@@ -113,6 +113,8 @@ const bm017PosReportsSalesMigrations = ["044_bm017_pos_reports_sales.sql"];
 const bm017PosReportsSalesChecksum = "3f319070263a54ee5dc4cca8dab570302c3089c0ec21384f38ba11d5ee15f78f";
 const emptyPayoutDayMigrations = ["045_empty_payout_day_snapshot.sql"];
 const emptyPayoutDayChecksum = "b57f4d16e8e4b0288547420d42f3daea271062ae8ea20ee2a7b63760e88d193d";
+const v1DiscoveryMigrations = ["046_v1_discovery.sql"];
+const v1DiscoveryChecksum = "8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47b2f09a9c08aea";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -123,7 +125,7 @@ const allMigrations = [
   ...bm015TimekeepingMigrations, ...bm015BridgeMigrations, ...bm015ManagerMigrations,
   ...bm015EmployeeLocationMigrations, ...bm016PayrollMigrations,
   ...bm016ApplicationAlignmentMigrations, ...bm017PosReportsSalesMigrations,
-  ...emptyPayoutDayMigrations
+  ...emptyPayoutDayMigrations, ...v1DiscoveryMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -2928,6 +2930,17 @@ describe("R2-01 clean checkout migration integrity", () => {
       .toBe(emptyPayoutDayChecksum);
     for (const name of allMigrations.slice(0,44)) {
       const blob=spawnSync("git",["show",`7ae8bb44436efff31b0ac1f03790a9332ef79b9c:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("adds only 046 after byte-identical 001-045 history and pins its checksum", () => {
+    expect(allMigrations.at(45)).toBe(v1DiscoveryMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^046_.*\.sql$/u.test(name))).toEqual(v1DiscoveryMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,v1DiscoveryMigrations[0] ?? ""))).checksum)
+      .toBe(v1DiscoveryChecksum);
+    for (const name of allMigrations.slice(0,45)) {
+      const blob=spawnSync("git",["show",`3e72625:packages/database/migrations/${name}`],{cwd:root});
       expect(blob.status,blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }

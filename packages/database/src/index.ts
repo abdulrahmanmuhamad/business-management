@@ -1,6 +1,7 @@
 export * from "./access.js";
 export * from "./auth-rate-limit.js";
 export * from "./command.js";
+export * from "./discovery.js";
 export * from "./evidence.js";
 export * from "./evidence-verification.js";
 export * from "./foundation.js";

@@ -107,6 +107,8 @@ const bm016PayrollMigrations = ["042_bm016_payroll_advances_allocations.sql"];
 const bm016PayrollChecksum = "5a1ef6f1d9c2ef4189ff4fce810f3e221a0f94a6a65fb055e5b3d50192f13aca";
 const bm016ApplicationAlignmentMigrations = ["043_bm016_application_contract_alignment.sql"];
 const bm016ApplicationAlignmentChecksum = "e1e401b9891d734c2c622cd01d63e723db128ecb0e738a1157ca824627c7f029";
+const bm017PosReportsSalesMigrations = ["044_bm017_pos_reports_sales.sql"];
+const bm017PosReportsSalesChecksum = "fb50d4fdee8f4eb789b15bc4d2332bc7e139ebe6ed8d1497bd7ac61eec0d1c3b";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -116,7 +118,7 @@ const allMigrations = [
   ...bm014FoundationMigrations, ...bm014ReasonVisibilityMigrations,
   ...bm015TimekeepingMigrations, ...bm015BridgeMigrations, ...bm015ManagerMigrations,
   ...bm015EmployeeLocationMigrations, ...bm016PayrollMigrations,
-  ...bm016ApplicationAlignmentMigrations
+  ...bm016ApplicationAlignmentMigrations, ...bm017PosReportsSalesMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -800,7 +802,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-13)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-14)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -813,7 +815,8 @@ describe("forward migration discipline", () => {
           "applied 040_bm015_manager_time_log_creation.sql",
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
-          "applied 043_bm016_application_contract_alignment.sql"
+          "applied 043_bm016_application_contract_alignment.sql",
+          "applied 044_bm017_pos_reports_sales.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1439,7 +1442,8 @@ describe("forward migration discipline", () => {
           "applied 040_bm015_manager_time_log_creation.sql",
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
-          "applied 043_bm016_application_contract_alignment.sql"
+          "applied 043_bm016_application_contract_alignment.sql",
+          "applied 044_bm017_pos_reports_sales.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1695,7 +1699,8 @@ describe("forward migration discipline", () => {
           "applied 040_bm015_manager_time_log_creation.sql",
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
-          "applied 043_bm016_application_contract_alignment.sql"
+          "applied 043_bm016_application_contract_alignment.sql",
+          "applied 044_bm017_pos_reports_sales.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1892,7 +1897,8 @@ describe("forward migration discipline", () => {
           "applied 040_bm015_manager_time_log_creation.sql",
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
-          "applied 043_bm016_application_contract_alignment.sql"
+          "applied 043_bm016_application_contract_alignment.sql",
+          "applied 044_bm017_pos_reports_sales.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2142,7 +2148,8 @@ describe("forward migration discipline", () => {
           "applied 040_bm015_manager_time_log_creation.sql",
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
-          "applied 043_bm016_application_contract_alignment.sql"
+          "applied 043_bm016_application_contract_alignment.sql",
+          "applied 044_bm017_pos_reports_sales.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2885,13 +2892,25 @@ describe("R2-01 clean checkout migration integrity", () => {
     }
   });
   it("adds only 043 after byte-identical 001-042 history and pins its checksum", () => {
-    expect(allMigrations.at(-1)).toBe(bm016ApplicationAlignmentMigrations[0]);
+    expect(allMigrations.at(-2)).toBe(bm016ApplicationAlignmentMigrations[0]);
     expect(readdirSync(directory).filter((name) => /^043_.*\.sql$/u.test(name)))
       .toEqual(bm016ApplicationAlignmentMigrations);
     expect(migrationChecksums(readFileSync(resolve(directory,bm016ApplicationAlignmentMigrations[0] ?? ""))).checksum)
       .toBe(bm016ApplicationAlignmentChecksum);
     for (const name of allMigrations.slice(0,42)) {
       const blob=spawnSync("git",["show",`20ee56f4debc0e067689a0a73a12ffcaa1ca46c8:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("adds only 044 after byte-identical 001-043 history and pins its checksum", () => {
+    expect(allMigrations.at(-1)).toBe(bm017PosReportsSalesMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^044_.*\.sql$/u.test(name)))
+      .toEqual(bm017PosReportsSalesMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,bm017PosReportsSalesMigrations[0] ?? ""))).checksum)
+      .toBe(bm017PosReportsSalesChecksum);
+    for (const name of allMigrations.slice(0,43)) {
+      const blob=spawnSync("git",["show",`5d4dcbdeb3b3b826dffe99ad9b60fb58934b82c8:packages/database/migrations/${name}`],{cwd:root});
       expect(blob.status,blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }

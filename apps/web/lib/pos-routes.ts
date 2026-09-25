@@ -1,5 +1,5 @@
 import { getPosReport, recordEvidencedSales, submitPosReport } from "@bm/database";
-import { requireSameOrigin } from "./api-security";
+import { requireSameOrigin, requireSameOriginRead } from "./api-security";
 import {
   consumeBusinessMutationRateLimit,
   consumeBusinessReadRateLimit,
@@ -28,7 +28,10 @@ type Current = NonNullable<Awaited<ReturnType<typeof authenticatedContext>>>;
 type Params<T> = { params: Promise<T> };
 
 async function current(request: Request): Promise<Current | Response> {
-  if (!requireSameOrigin(request)) return posError("FORBIDDEN", 403, "Request origin is not authorized.");
+  const originAllowed = request.method === "GET" || request.method === "HEAD"
+    ? requireSameOriginRead(request)
+    : requireSameOrigin(request);
+  if (!originAllowed) return posError("FORBIDDEN", 403, "Request origin is not authorized.");
   if (!validNoQuery(new URL(request.url))) {
     return posError("INVALID_REQUEST", 400, "Query parameters are not accepted for this operation.");
   }

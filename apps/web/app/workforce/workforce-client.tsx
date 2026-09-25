@@ -103,7 +103,8 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
 
   async function submitTimeLog(event: FormEvent<HTMLFormElement>, scope: "own" | "location") {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const startsAt = toInstant(String(form.get("starts_at") ?? ""));
     const endsAt = toInstant(String(form.get("ends_at") ?? ""));
     if (startsAt === null || endsAt === null) return setStatus({ tone: "error", message: "Enter valid start and end times." });
@@ -122,7 +123,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
     try {
       await apiSend(scope === "own" ? "/api/v1/me/time-logs" : endpoints.timeLogs, "POST", body, idempotencyKey(`${scope}-time-log`));
       setStatus({ tone: "success", message: scope === "own" ? "Own time log submitted." : "Selected-employee time log submitted." });
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Time log was not submitted." });
@@ -133,7 +134,8 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
 
   async function submitUnscheduled(event: FormEvent<HTMLFormElement>, scope: "own" | "location") {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const startsAt = toInstant(String(form.get("starts_at") ?? ""));
     const endsAt = toInstant(String(form.get("ends_at") ?? ""));
     if (startsAt === null || endsAt === null) return setStatus({ tone: "error", message: "Enter valid start and end times." });
@@ -151,7 +153,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
     try {
       await apiSend(scope === "own" ? "/api/v1/me/unscheduled-work" : endpoints.unscheduled, "POST", body, idempotencyKey(`${scope}-unscheduled`));
       setStatus({ tone: "success", message: scope === "own" ? "Unscheduled-work request submitted for review." : "Manager unscheduled work submitted." });
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Unscheduled work was not submitted." });
@@ -162,7 +164,8 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
 
   async function configurePayday(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setBusy(true);
     try {
       await apiSend(endpoints.paydays, "POST", {
@@ -174,7 +177,7 @@ export function WorkforceClient({ locationId, locationName }: WorkforceClientPro
         schedule_label: String(form.get("schedule_label") ?? "").trim()
       }, idempotencyKey("payday"));
       setStatus({ tone: "success", message: "Payday configuration accepted." });
-      event.currentTarget.reset();
+      formElement.reset();
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payday was not configured." });
     } finally {

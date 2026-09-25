@@ -69,7 +69,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
         purpose: "pos_report"
       }, idempotencyKey("pos-evidence-intake"));
       await uploadEvidenceContent(`/api/v1/evidence/${String(intake.id)}/content`, file, idempotencyKey("pos-evidence-content"));
-      setEvidence(intake);
+      setEvidence({ ...intake, object_version: 1 });
       setStatus({ tone: "success", message: "Evidence content uploaded and queued for verification. Submit only after it is clean." });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Evidence upload failed." });
@@ -82,7 +82,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
     if (evidence === null) return;
     try {
       const metadata = await apiGet<ApiRecord>(`/api/v1/evidence/${String(evidence.id)}`);
-      setEvidence(metadata);
+      setEvidence({ ...metadata, object_version: evidence.object_version });
       setStatus({ tone: "success", message: `Evidence status is ${String(metadata.status ?? "available")}.` });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Evidence status is not available yet." });
@@ -98,7 +98,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
         business_date: String(form.get("business_date") ?? today()),
         shift_assignment_id: String(form.get("shift_assignment_id") || "") || null,
         evidence_id: String(evidence?.id || ""),
-        evidence_version: Number(evidence?.version || 0),
+        evidence_version: Number(evidence?.object_version || 0),
         replaces_report_id: form.get("replace_current") === "on" ? String(report?.id ?? "") : null,
         override_note: String(form.get("override_note") || "") || undefined,
         ...(form.get("replace_current") === "on" ? { expected_replaced_version: Number(report?.version ?? 0) } : {})

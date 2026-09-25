@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import type { ShellRole } from "../../lib/ui-shell";
 import { apiGet, apiSend, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, today, toInstant, valueOf, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
 
 interface PayClientProps {
   readonly locationId: string;
   readonly locationName: string;
+  readonly role: ShellRole;
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
@@ -38,9 +40,10 @@ function AdvanceList({ title, items, onSelect }: { readonly title: string; reado
   );
 }
 
-export function PayClient({ locationId, locationName }: PayClientProps) {
+export function PayClient({ locationId, locationName, role }: PayClientProps) {
   const [ownPay, setOwnPay] = useState<readonly ApiRecord[]>([]);
   const [ownAdvances, setOwnAdvances] = useState<readonly ApiRecord[]>([]);
+  const [ownEmployeeLocations, setOwnEmployeeLocations] = useState<readonly ApiRecord[]>([]);
   const [authorizedAdvances, setAuthorizedAdvances] = useState<readonly ApiRecord[]>([]);
   const [employeeLocations, setEmployeeLocations] = useState<readonly ApiRecord[]>([]);
   const [selected, setSelected] = useState<ApiRecord | null>(null);
@@ -54,15 +57,28 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
 
   async function load() {
     try {
-      const [payPage, ownAdvancePage, authorizedPage, employeePage, payoutPage] = await Promise.all([
+      const [payPage, ownAdvancePage, ownEmployeePage] = await Promise.all([
         apiGet<PageResult>("/api/v1/me/pay?limit=50"),
         apiGet<PageResult>("/api/v1/me/advances?limit=50"),
+        apiGet<PageResult>("/api/v1/me/employee-locations?limit=100")
+      ]);
+      setOwnPay(payPage.items ?? []);
+      setOwnAdvances(ownAdvancePage.items ?? []);
+      setOwnEmployeeLocations(ownEmployeePage.items ?? []);
+      if (role === "employee") {
+        setAuthorizedAdvances([]);
+        setEmployeeLocations([]);
+        setPayrollPayouts([]);
+        setSelected(null);
+        setRepayments([]);
+        setStatus(idleState);
+        return;
+      }
+      const [authorizedPage, employeePage, payoutPage] = await Promise.all([
         apiGet<PageResult>("/api/v1/advances?limit=50"),
         apiGet<PageResult>(`${endpoint}/employee-locations?limit=100`),
         apiGet<PageResult>(`${endpoint}/payouts?business_date=${businessDate}&limit=100`)
       ]);
-      setOwnPay(payPage.items ?? []);
-      setOwnAdvances(ownAdvancePage.items ?? []);
       setAuthorizedAdvances(authorizedPage.items ?? []);
       setEmployeeLocations(employeePage.items ?? []);
       setPayrollPayouts((payoutPage.items ?? []).filter((item) => item.purpose === "Payroll" && typeof item.economic_event_id === "string"));
@@ -78,11 +94,12 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
     const handle = window.setTimeout(() => { void load(); }, 0);
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint, businessDate]);
+  }, [endpoint, businessDate, role]);
 
   async function requestAdvance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const amount = moneyMinorUnits(String(form.get("amount") ?? ""));
     if (amount === null) return setStatus({ tone: "error", message: "Enter a valid advance amount." });
     setBusy(true);
@@ -94,7 +111,7 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
         notes: String(form.get("notes") ?? "")
       }, idempotencyKey("own-advance"));
       setStatus({ tone: "success", message: "Advance request submitted. Approval is not a paid status." });
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Advance request was not submitted." });
@@ -105,7 +122,8 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
 
   async function managerAdvance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const amount = moneyMinorUnits(String(form.get("amount") ?? ""));
     if (amount === null) return setStatus({ tone: "error", message: "Enter a valid advance amount." });
     setBusy(true);
@@ -116,7 +134,7 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
         notes: String(form.get("notes") ?? "")
       }, idempotencyKey("manager-advance"));
       setStatus({ tone: "success", message: "Manager-recorded advance saved as approved but unpaid unless payment is separately allocated." });
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Manager advance was not saved." });
@@ -127,7 +145,8 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
 
   async function decideAdvance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     setBusy(true);
     try {
       const advance = authorizedAdvances.find((item) => String(item.id) === String(form.get("advance_id")));
@@ -138,7 +157,7 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
         notes: String(form.get("notes") ?? "")
       }, idempotencyKey("advance-decision"));
       setStatus({ tone: "success", message: "Advance decision saved. Payment status remains separate." });
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Decision was not saved." });
@@ -149,7 +168,8 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
 
   async function recordRepayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const amount = moneyMinorUnits(String(form.get("amount") ?? ""));
     const actual = toInstant(String(form.get("actual_repayment_at") ?? ""));
     if (amount === null || actual === null) return setStatus({ tone: "error", message: "Enter a valid repayment amount and time." });
@@ -160,7 +180,7 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
         actual_repayment_at: actual
       }, idempotencyKey("advance-repayment"));
       setStatus({ tone: "success", message: "Manual repayment recorded. This does not initiate any external payment." });
-      event.currentTarget.reset();
+      formElement.reset();
       await load();
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Repayment was not recorded." });
@@ -231,35 +251,35 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
         {ownPay.length === 0 ? <p className="empty-inline">No pay periods are available, or configuration is required.</p> : ownPay.map((item) => <div className="record-row record-row--static" key={`${String(item.employee_location_id)}-${String(item.period_start)}`}><span><strong>{valueOf(item, "period_start")} to {valueOf(item, "period_end")}</strong><small>Earned {displayMoney(item.earned)} · Paid {displayMoney(item.paid)} · Due {displayMoney(item.due)}</small></span><span>{valueOf(item, "status")}</span></div>)}
       </section>
 
-      <div className="module-grid module-grid--two">
+      <div className={role === "employee" ? "module-grid" : "module-grid module-grid--two"}>
         <form className="module-card module-form" onSubmit={(event) => void requestAdvance(event)}>
           <h2>Own Advance Request</h2>
-          <Field label="Work location"><select name="employee_location_id">{employeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized work assignment {index + 1}</option>)}</select></Field>
+          <Field label="Work location"><select name="employee_location_id">{ownEmployeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized work assignment {index + 1}</option>)}</select></Field>
           <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="200.00" /></Field>
           <Field label="Requested date"><input name="requested_date" type="date" defaultValue={today()} /></Field>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Request Advance</button>
         </form>
 
-        <form className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
+        {role === "employee" ? null : <form className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
           <h2>Manager-Recorded Advance</h2>
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized employee {index + 1}</option>)}</select></Field>
           <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="50.00" /></Field>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Record Advance</button>
-        </form>
+        </form>}
       </div>
 
-      <form className="module-card module-form" onSubmit={(event) => void allocatePayment(event)}>
+      {role === "employee" ? null : <form className="module-card module-form" onSubmit={(event) => void allocatePayment(event)}>
         <h2>Allocate Recorded Payroll Payment</h2>
         <p className="field-note">Uses the selected day&apos;s authorized payroll payout and current pay/advance projections. A payout record is not itself proof that an employee was paid.</p>
         <Field label="Payroll payout"><select name="payout_id" required><option value="">Choose a payout</option>{payrollPayouts.map((item) => <option key={String(item.id)} value={String(item.id)}>{displayMoney(item.amount)} · {valueOf(item, "status") || "active"}</option>)}</select></Field>
         <Field label="Allocation target"><select name="target" required><option value="">Choose a target</option>{ownPay.filter((item) => typeof item.pay_schedule_id === "string").map((item) => <option key={`period:${String(item.pay_schedule_id)}`} value={`period:${String(item.pay_schedule_id)}`}>Pay period {valueOf(item, "period_start")} to {valueOf(item, "period_end")}</option>)}{authorizedAdvances.filter((item) => item.state === "approved").map((item) => <option key={`advance:${String(item.id)}`} value={`advance:${String(item.id)}`}>Advance {displayMoney(item.amount)} · {valueOf(item, "payment_status")}</option>)}</select></Field>
         <Field label="Amount to allocate"><input name="amount" inputMode="decimal" required /></Field>
         <button className="module-button" disabled={busy || payrollPayouts.length === 0}>Save Allocation</button>
-      </form>
+      </form>}
 
-      <div className="module-grid module-grid--two">
+      {role === "employee" ? null : <div className="module-grid module-grid--two">
         <form className="module-card module-form" onSubmit={(event) => void decideAdvance(event)}>
           <h2>Advance Decision</h2>
           <Field label="Advance"><select name="advance_id">{authorizedAdvances.map((item) => <option key={String(item.id)} value={String(item.id)}>{displayMoney(item.amount)} · {valueOf(item, "state")}</option>)}</select></Field>
@@ -275,18 +295,18 @@ export function PayClient({ locationId, locationName }: PayClientProps) {
           <Field label="Actual repayment time"><input name="actual_repayment_at" type="datetime-local" /></Field>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Record Repayment</button>
         </form>
-      </div>
+      </div>}
 
-      <div className="module-grid module-grid--two">
+      <div className={role === "employee" ? "module-grid" : "module-grid module-grid--two"}>
         <AdvanceList title="Own Advances" items={ownAdvances} onSelect={(item) => void openAdvance(item, true)} />
-        <AdvanceList title="Authorized Advance Queue" items={authorizedAdvances} onSelect={(item) => void openAdvance(item, false)} />
+        {role === "employee" ? null : <AdvanceList title="Authorized Advance Queue" items={authorizedAdvances} onSelect={(item) => void openAdvance(item, false)} />}
       </div>
 
       {selected === null ? null : <section className="module-card record-detail">
         <div className="section-heading-row"><div><p className="module-eyebrow">Private payroll record</p><h2>Advance Detail</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => setSelected(null)}>Close</button></div>
         <dl className="detail-grid"><div><dt>Amount</dt><dd>{displayMoney(selected.amount)}</dd></div><div><dt>State</dt><dd>{valueOf(selected, "state")}</dd></div><div><dt>Payment status</dt><dd>{valueOf(selected, "payment_status")}</dd></div><div><dt>Requested date</dt><dd>{valueOf(selected, "requested_date")}</dd></div><div><dt>Outstanding</dt><dd>{displayMoney(selected.outstanding_amount)}</dd></div><div><dt>Repaid</dt><dd>{displayMoney(selected.net_repaid_amount)}</dd></div><div className="detail-grid__wide"><dt>Notes</dt><dd>{valueOf(selected, "notes") || "None"}</dd></div></dl>
         {selectedIsOwn && selected.state === "requested" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelOwn(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Advance Request</button></form> : null}
-        <div className="revision-list"><h3>Repayment History</h3>{repayments.length === 0 ? <p className="empty-inline">No repayments recorded.</p> : repayments.map((item) => <div className="repayment-row" key={String(item.id)}><span><strong>{displayMoney(item.amount)}</strong><small>{displayDateTime(item.actual_repayment_at)}{item.reversed_at ? " · Reversed" : ""}</small></span>{item.reversed_at ? null : <button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void reverseRepayment(item)}>Reverse</button>}</div>)}</div>
+        <div className="revision-list"><h3>Repayment History</h3>{repayments.length === 0 ? <p className="empty-inline">No repayments recorded.</p> : repayments.map((item) => <div className="repayment-row" key={String(item.id)}><span><strong>{displayMoney(item.amount)}</strong><small>{displayDateTime(item.actual_repayment_at)}{item.reversed_at ? " · Reversed" : ""}</small></span>{item.reversed_at || role === "employee" ? null : <button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void reverseRepayment(item)}>Reverse</button>}</div>)}</div>
       </section>}
     </div>
   );

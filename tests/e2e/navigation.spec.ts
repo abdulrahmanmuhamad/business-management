@@ -551,6 +551,48 @@ test("implemented module pages render without overflow across release viewports"
   }
 });
 
+test("browser same-origin workforce reads carry trusted fetch metadata", async ({ page, request }) => {
+  const pool = createDatabasePool(requiredDatabaseUrl("TEST_DATABASE_URL"));
+  let fixture: TenantFixture;
+  let foreign: TenantFixture;
+  try {
+    fixture = await createTwoLocationTenant(pool, "V1 Browser Read");
+    foreign = await createTwoLocationTenant(pool, "V1 Foreign Browser Read");
+  }
+  finally { await pool.end(); }
+
+  await page.goto("/sign-in");
+  const unauthenticated = await page.evaluate(async (path) => {
+    const response = await fetch(path);
+    return { status: response.status, body: await response.json() as unknown };
+  }, `/api/v1/locations/${fixture.locationAId}/employee-locations`);
+  expect(unauthenticated.status).toBe(401);
+  expect(unauthenticated.body).toMatchObject({ code: "UNAUTHENTICATED" });
+  expect(unauthenticated.body).not.toHaveProperty("items");
+
+  await signInWithOtp(page, request, fixture.ownerEmail);
+  const crossTenant = await page.evaluate(async (path) => {
+    const response = await fetch(path);
+    return { status: response.status, body: await response.json() as unknown };
+  }, `/api/v1/locations/${foreign.locationAId}/employee-locations`);
+  expect(crossTenant.status).toBe(404);
+  expect(crossTenant.body).toMatchObject({ code: "NOT_FOUND" });
+  expect(crossTenant.body).not.toHaveProperty("items");
+
+  const responsePromise = page.waitForResponse((response) =>
+    response.url().includes(`/api/v1/locations/${fixture.locationAId}/employee-locations`)
+  );
+  await page.goto(`/workforce?location=${fixture.locationAId}`);
+  const response = await responsePromise;
+  const headers = await response.request().allHeaders();
+
+  expect(headers.origin).toBeUndefined();
+  expect(headers["sec-fetch-site"]).toBe("same-origin");
+  expect(response.status()).toBe(200);
+  await expect(response.json()).resolves.toMatchObject({ items: expect.any(Array) });
+  await expect(page.getByText("Request origin is not authorized.", { exact: true })).toHaveCount(0);
+});
+
 test("platform administrators without a valid support grant receive no business shell", async ({ browser, request }) => {
   const pool = createDatabasePool(requiredDatabaseUrl("TEST_DATABASE_URL"));
   const inspector = createDatabasePool(requiredDatabaseUrl("TEST_MIGRATION_DATABASE_URL"));

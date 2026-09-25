@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
-import { idempotencyKey, requireSameOrigin, strictObjectBody, uuidString } from "../../apps/web/lib/api-security";
+import {
+  idempotencyKey, requireSameOrigin, requireSameOriginRead, strictObjectBody, uuidString
+} from "../../apps/web/lib/api-security";
 import { authenticationIpOptions, resolveAuthEnvironment } from "../../apps/web/lib/auth-environment";
 import { projectPasskeyResponse } from "../../apps/web/lib/passkey-response";
 import { isSessionValidAt } from "../../apps/web/lib/session-validity";
@@ -185,6 +187,40 @@ describe("BM-007 authentication security remediation", () => {
       expect(requireSameOrigin(new Request("https://app.example.invalid/api", {
         headers: { origin: "https://evil.example.invalid", "sec-fetch-site": "cross-site" }
       }))).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.BETTER_AUTH_URL;
+      else process.env.BETTER_AUTH_URL = previous;
+    }
+  });
+
+  it("accepts canonical same-origin browser reads without weakening mutation checks", () => {
+    const previous = process.env.BETTER_AUTH_URL;
+    process.env.BETTER_AUTH_URL = "https://app.example.invalid";
+    try {
+      const request = (headers?: HeadersInit, method = "GET", url = "https://app.example.invalid/api") =>
+        new Request(url, { method, headers });
+
+      expect(requireSameOriginRead(request({ "sec-fetch-site": "same-origin" }))).toBe(true);
+      expect(requireSameOriginRead(request({ "sec-fetch-site": "same-origin" }, "HEAD"))).toBe(true);
+      expect(requireSameOriginRead(request({ origin: "https://app.example.invalid" }))).toBe(true);
+      expect(requireSameOriginRead(request({
+        origin: "https://app.example.invalid", "sec-fetch-site": "same-origin"
+      }))).toBe(true);
+
+      expect(requireSameOriginRead(request())).toBe(false);
+      expect(requireSameOriginRead(request({ "sec-fetch-site": "same-origin" }, "POST"))).toBe(false);
+      expect(requireSameOrigin(request({ "sec-fetch-site": "same-origin" }, "POST"))).toBe(false);
+      expect(requireSameOriginRead(request({ origin: "null", "sec-fetch-site": "same-origin" }))).toBe(false);
+      expect(requireSameOriginRead(request({
+        origin: "https://evil.example.invalid", "sec-fetch-site": "same-origin"
+      }))).toBe(false);
+      expect(requireSameOriginRead(request({
+        origin: "https://app.example.invalid", "sec-fetch-site": "cross-site"
+      }))).toBe(false);
+      expect(requireSameOriginRead(request({ "sec-fetch-site": "cross-site" }))).toBe(false);
+      expect(requireSameOriginRead(request(
+        { origin: "https://app.example.invalid" }, "GET", "https://other.example.invalid/api"
+      ))).toBe(false);
     } finally {
       if (previous === undefined) delete process.env.BETTER_AUTH_URL;
       else process.env.BETTER_AUTH_URL = previous;

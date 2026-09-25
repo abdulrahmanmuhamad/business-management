@@ -7,7 +7,7 @@ import {
   setPayday, submitOwnUnscheduledWork, submitUnscheduledWork, updateEmployeeLocation,
   type WorkforceContinuation
 } from "@bm/database";
-import { requireSameOrigin, uuidString } from "./api-security";
+import { requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import {
   consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit,
   type BusinessMutationOperation, type BusinessReadOperation
@@ -27,7 +27,10 @@ type Current = NonNullable<Awaited<ReturnType<typeof authenticatedContext>>>;
 type Params<T> = { params: Promise<T> };
 
 async function current(request: Request, allowListQuery = false): Promise<Current | Response> {
-  if (!requireSameOrigin(request)) return workforceError("FORBIDDEN", 403, "Request origin is not authorized.");
+  const originAllowed = request.method === "GET" || request.method === "HEAD"
+    ? requireSameOriginRead(request)
+    : requireSameOrigin(request);
+  if (!originAllowed) return workforceError("FORBIDDEN", 403, "Request origin is not authorized.");
   if (!allowListQuery && new URL(request.url).searchParams.size !== 0) {
     return workforceError("INVALID_REQUEST", 400, "Query parameters are not accepted for this operation.");
   }

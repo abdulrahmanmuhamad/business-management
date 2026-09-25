@@ -210,3 +210,104 @@ Browser screenshots, real local authenticated API workflows, full `pnpm check`, 
 - Membership/support/permission administration needs user, membership, grant and support-grant list/search selectors to be ordinary-user complete.
 
 Verdict: **UI PARTIAL — SPECIFIC DEPENDENCIES REMAIN**.
+
+## Browser read compatibility continuation
+
+Task boundary: repair authenticated same-origin browser GET compatibility for
+the implemented V1 modules. This continuation does not add selector APIs,
+database behavior, contracts, CORS, or deployment configuration.
+
+### Pre-fix browser reproduction
+
+An authenticated Chromium page at `http://localhost:3100/workforce` issued
+`GET /api/v1/locations/{locationId}/employee-locations` with no `Origin`
+header and `Sec-Fetch-Site: same-origin`. The server returned HTTP 403 with
+`{ code: "FORBIDDEN", request_id: string, message: "Request origin is not authorized." }`.
+The rejecting boundary was `requireSameOrigin` in
+`apps/web/lib/api-security.ts`, reached through the shared Workforce route
+helper. The visible Workforce result was the same error banner with empty
+selectors and record lists. The reproduction used the real production build,
+an authenticated browser session, and isolated local PostgreSQL; no request
+headers were injected.
+
+Workforce, Payroll and POS reads each use a shared module route helper. Payout
+revision history performs the same check directly. Mutation consumers continue
+to use the original `requireSameOrigin` helper.
+
+### Selected read policy
+
+`requireSameOriginRead` accepts only GET/HEAD requests whose request URL
+origin matches the configured `BETTER_AUTH_URL` origin. A present `Origin`
+must match that configured origin. A present `Sec-Fetch-Site` must be exactly
+`same-origin`; `same-site` is not accepted. When `Origin` is absent, an
+exact `Sec-Fetch-Site: same-origin` is required. Requests missing both signals,
+using `Origin: null`, naming a foreign origin, carrying cross-site or
+contradictory metadata, targeting another origin, or using a mutation method
+fail closed. Authentication, tenant/location policy, private projections,
+rate limits, cursor scope, and no-store response behavior remain downstream
+and unchanged. POST/PATCH/PUT/DELETE retain the original Origin requirement.
+
+### Real browser acceptance
+
+The tracked browser workflow uses persisted synthetic fixtures and real
+authenticated owner, manager, and employee sessions. It verified:
+
+- Operations hydration, payout creation, selected payout detail, and revision history.
+- A published Schedule assignment visible to the authorized manager.
+- Workforce review hydration and approval of persisted unscheduled work.
+- Employee Own Pay hydration and an own advance request at a 390x844 viewport;
+  manager-only payment and advance controls are absent.
+- POS evidence upload, worker verification to `clean`, report submission,
+  browser GET of the exact report through the shared POS read helper, and
+  evidenced gross/void sales.
+- Administration's intentional no-raw-ID dependency state.
+
+The workflow rejects console errors, page errors, failed requests, and API
+responses at or above 400. Desktop Operations/POS and phone Pay screenshots
+were inspected after successful hydration. They contain persisted values and
+no origin-error panels.
+
+The empty-day payout snapshot path exposed an existing database foreign-key
+failure before any payout exists. The acceptance fixture establishes a real
+business day through the supported payout-create API before loading Operations;
+no database/schema change was made in this frontend task.
+
+### Continuation validation
+
+- Focused unit/security run: 30 files, 449 tests passed.
+- Focused browser same-origin regression: passed.
+- The browser-shaped absent-Origin regression also proved unauthenticated 401
+  and cross-tenant 404 envelopes without protected data.
+- Focused persisted V1 browser workflow: passed.
+- Normal `corepack pnpm check`: environment, lint, typecheck, contracts and
+  unit passed; integration reported one transient immediate worker-readiness
+  result (HTTP 503 instead of 200) and stopped the aggregate before build/E2E.
+- Unmodified full integration rerun: 29 files, 571 tests passed.
+- Full build: passed.
+- Full E2E rerun: 63/63 passed, including the new browser workflow.
+- Migrations 001-044 replayed unchanged. Database/domain source, dependencies,
+  generated contracts, schemas and events are unchanged.
+- The task-owned native PostgreSQL instance on `127.0.0.1:55439` was stopped;
+  retained local test data remains under the worktree's ignored `.local` path.
+
+The earlier aggregate history remains as recorded above: its first run failed
+59/61 on focus contrast, followed by focused and E2E-only green runs. Neither
+that historical E2E pass nor this continuation's post-failure build/E2E pass is
+described as a green full aggregate.
+
+### Remaining selector dependencies
+
+- PNC Safe needs a tenant/location-scoped active machine projection with stable
+  identifiers and human-readable labels.
+- POS needs bounded location/date/status report discovery and active category
+  configuration discovery; the exact-ID route is not user-facing discovery.
+- Schedule, Workforce, and Pay need bounded people/membership,
+  employee-location, calculation-policy, and pay-period projections for the
+  remaining ordinary-user selectors.
+- Administration/support needs bounded membership, assignment, permission,
+  support-grant, and addressed platform-administrator discovery with scope,
+  status, expiry, version, and cross-tenant concealment.
+- Safe Drop correction/cancellation remains unsupported by the current route
+  contract and was not fabricated.
+
+Current verdict remains: **UI PARTIAL — CONFIRMED SELECTOR DEPENDENCIES REMAIN**.

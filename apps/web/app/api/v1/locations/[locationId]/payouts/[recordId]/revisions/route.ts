@@ -1,4 +1,4 @@
-import { requireSameOrigin, uuidString } from "../../../../../../../../lib/api-security";
+import { requireSameOriginRead, uuidString } from "../../../../../../../../lib/api-security";
 import { consumeBusinessReadRateLimit } from "../../../../../../../../lib/business-rate-limit";
 import { listPayoutRevisionsApplication, operationsSession } from "../../../../../../../../lib/operations";
 import {
@@ -19,7 +19,7 @@ import { authenticatedContext, policyPool } from "../../../../../../../../lib/se
 const PRIVATE_HEADERS = { "cache-control": "no-store, private", pragma: "no-cache" } as const;
 
 export async function GET(request: Request, context: { params: Promise<{ locationId: string; recordId: string }> }) {
-  if (!requireSameOrigin(request)) return operationsError("FORBIDDEN", 403, "Request origin is not authorized.");
+  if (!requireSameOriginRead(request)) return operationsError("FORBIDDEN", 403, "Request origin is not authorized.");
   const current = await authenticatedContext();
   if (current === null) return operationsError("UNAUTHENTICATED", 401, "Authentication is required.");
   const { locationId, recordId } = await context.params;

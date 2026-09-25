@@ -54,9 +54,11 @@ describe("BM-015 workforce HTTP boundary", () => {
     expect(parseUnscheduledCreate({ employee_location_id: id("6"), starts_at: work.starts_at,
       ends_at: work.ends_at, breaks: work.breaks, reason: "Actual unscheduled work" })).not.toBeNull();
     expect(parseRate({ hourly_rate: "18.125000", currency: "USD", effective_from: work.starts_at,
-      effective_until: null, calculation_policy_id: id("8"), employee_location_id: id("6") })).not.toBeNull();
-    expect(parseRate({ hourly_rate: 18.125, currency: "USD", effective_from: work.starts_at,
+      effective_until: null, employee_location_id: id("6") })).not.toBeNull();
+    expect(parseRate({ hourly_rate: "18.125000", currency: "USD", effective_from: work.starts_at,
       effective_until: null, calculation_policy_id: id("8"), employee_location_id: id("6") })).toBeNull();
+    expect(parseRate({ hourly_rate: 18.125, currency: "USD", effective_from: work.starts_at,
+      effective_until: null, employee_location_id: id("6") })).toBeNull();
     expect(parsePayday({ period_start: "2026-09-21", period_end: "2026-09-27", pay_date: "2026-10-02",
       workweek_policy_id: null, employee_location_id: id("6"), schedule_label: "Friday" })).not.toBeNull();
     expect(parseEmployeeLocationChange({ expected_version: 1, status: "active", payroll_state: "configured",

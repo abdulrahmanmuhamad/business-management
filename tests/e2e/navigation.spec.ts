@@ -705,7 +705,7 @@ test("support mode identifies scope and loses business context after revocation"
     await signInWithOtp(administratorPage, request, administratorEmail);
     const selection = await administratorPage.request.post("/api/v1/session/support-grant", {
       headers: { origin: "http://localhost:3100", "content-type": "application/json" },
-      data: { tenantId: fixture.tenantId, grantId: supportGrantId }
+      data: { grantId: supportGrantId }
     });
     expect(selection.status()).toBe(200);
     await administratorPage.goto("/");

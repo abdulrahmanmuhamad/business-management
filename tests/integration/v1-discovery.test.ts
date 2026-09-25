@@ -4,6 +4,7 @@ import {
   addTenantMembership, assignLocation, createDatabasePool, createTenantFoundation,
   discoverAdministrationOptions, discoverLocationOptions, provisionIdentity,
   provisionTenantPrimaryOwner, withTenantTransaction
+  , mutateSalesCategory
 } from "../../packages/database/src/index.js";
 
 const runtimeUrl=process.env.TEST_DATABASE_URL;
@@ -48,6 +49,7 @@ beforeAll(async()=>{
         JSON.stringify([{id:randomUUID(),label:"Fuel",active:true},{id:randomUUID(),label:"Hidden",active:false}]),
         JSON.stringify([{id:randomUUID(),label:"Standard hourly",active:true}])]);
   });
+  await mutateSalesCategory(runtime,{sessionId:ownerSession,locationId,action:"create",label:"Fuel",idempotencyKey:randomUUID()});
 });
 afterAll(async()=>{await runtime.end();await inspector.end();});
 

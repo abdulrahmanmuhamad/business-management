@@ -72,10 +72,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
   }), [locationId]);
   const peopleDiscovery=useDiscovery(`/api/v1/locations/${locationId}/discovery`,"person");
   const membershipDiscovery=useDiscovery("/api/v1/administration/discovery","membership",25,role==="primary_owner"||role==="partner");
-  const calculationDiscovery=useDiscovery(`/api/v1/locations/${locationId}/discovery`,"calculation_policy");
-  const workweekDiscovery=useDiscovery(`/api/v1/locations/${locationId}/discovery`,"workweek_policy");
   const employeeLocations=peopleDiscovery.items,memberships=membershipDiscovery.items;
-  const calculationPolicies=calculationDiscovery.items,workweekPolicies=workweekDiscovery.items;
 
   async function load() {
     setStatus({ tone: "idle", message: "Loading workforce records..." });
@@ -179,7 +176,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
         period_start: String(form.get("period_start") ?? ""),
         period_end: String(form.get("period_end") ?? ""),
         pay_date: String(form.get("pay_date") ?? ""),
-        workweek_policy_id: String(form.get("workweek_policy_id")??"")||null,
+        workweek_policy_id: null,
         schedule_label: String(form.get("schedule_label") ?? "").trim()
       }, idempotencyKey("payday"));
       setStatus({ tone: "success", message: "Payday configuration accepted." });
@@ -193,7 +190,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
 
   async function createEmployeeLocation(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement);setBusy(true);try{await apiSend(endpoints.employeeLocations,"POST",{subject_membership_id:String(form.get("membership_id")??""),effective_from:String(form.get("effective_from")??today())},idempotencyKey("employee-location-create"));formElement.reset();await load();peopleDiscovery.refresh();setStatus({tone:"success",message:"Employee work-location relationship created."});}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Employee relationship was not created."});}finally{setBusy(false);}}
 
-  async function configureRate(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement),effective=toInstant(String(form.get("effective_from")??""));if(!effective)return setStatus({tone:"error",message:"Enter a valid rate effective time."});setBusy(true);try{await apiSend(endpoints.rates,"POST",{employee_location_id:String(form.get("employee_location_id")??""),hourly_rate:String(form.get("hourly_rate")??""),currency:"USD",effective_from:effective,effective_until:null,calculation_policy_id:String(form.get("calculation_policy_id")??"")},idempotencyKey("employee-rate"));setStatus({tone:"success",message:"Effective rate configuration saved."});formElement.reset();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Rate configuration was not saved."});}finally{setBusy(false);}}
+  async function configureRate(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement),effective=toInstant(String(form.get("effective_from")??""));if(!effective)return setStatus({tone:"error",message:"Enter a valid rate effective time."});setBusy(true);try{await apiSend(endpoints.rates,"POST",{employee_location_id:String(form.get("employee_location_id")??""),hourly_rate:String(form.get("hourly_rate")??""),currency:"USD",effective_from:effective,effective_until:null},idempotencyKey("employee-rate"));setStatus({tone:"success",message:"Effective rate configuration saved."});formElement.reset();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Rate configuration was not saved."});}finally{setBusy(false);}}
 
   async function updateEmployeeLocation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
@@ -302,7 +299,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Update Assignment</button>
         </form>
 
-        <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><DiscoveryControls controller={peopleDiscovery} label="Search employees" /><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><DiscoveryControls controller={calculationDiscovery} label="Search calculation policies" /><Field label="Approved calculation policy"><select name="calculation_policy_id" required><option value="">Choose a policy</option>{calculationPolicies.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy||calculationPolicies.length===0}>Save Rate</button>{calculationPolicies.length===0?<p className="field-note">No approved calculation policy is configured for this tenant.</p>:null}</form>
+        <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><DiscoveryControls controller={peopleDiscovery} label="Search employees" /><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><div className="field-note"><strong>V1 hourly earnings</strong><br/>Approved work seconds are multiplied by the effective hourly rate. Final money uses half-away-from-zero rounding.</div><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy}>Save Rate</button></form>
 
         <form className="module-card module-form" onSubmit={(event) => void configurePayday(event)}>
           <h2>Payday Configuration</h2>
@@ -312,8 +309,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
           <Field label="Period end"><input name="period_end" type="date" defaultValue={today()} /></Field>
           <Field label="Pay date"><input name="pay_date" type="date" defaultValue={today()} /></Field>
           <Field label="Schedule label"><input name="schedule_label" placeholder="Weekly payroll" /></Field>
-          <DiscoveryControls controller={workweekDiscovery} label="Search workweek policies" />
-          <Field label="Workweek policy"><select name="workweek_policy_id"><option value="">No linked workweek policy</option>{workweekPolicies.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
+          <p className="field-note">V1 payday records remain separate for each employee-location. Cross-location workweek grouping, overtime, and deductions are not applied.</p>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Save Payday</button>
         </form>
       </div>

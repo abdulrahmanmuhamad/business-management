@@ -6,6 +6,7 @@ import {
   createScheduleDraftIntent,
   provisionIdentity,
   publishScheduleDraftIntent,
+  mutateSalesCategory,
   requestSupportGrant,
   submitOwnUnscheduledWork,
   withTenantTransaction
@@ -97,7 +98,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   }
   await grantPermission(pool, target, manager, locationId, "schedules", ["view"], ["schedule"]);
   await grantOperations(pool, target, manager, locationId, ["view"]);
-  const salesCategoryId=randomUUID(),calculationPolicyId=randomUUID(),workweekPolicyId=randomUUID();
+  const calculationPolicyId=randomUUID(),workweekPolicyId=randomUUID();
   const machineIds=Array.from({length:27},()=>randomUUID()).sort();
   const laterPageMachineId=machineIds.at(-1);
   if(laterPageMachineId===undefined)throw new Error("Later-page machine fixture is missing.");
@@ -106,10 +107,11 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       VALUES($1,$2,$3,$4,statement_timestamp()-interval '1 day')`,[target.tenantId,id,locationId,id===laterPageMachineId?"Later-page PNC":`PNC machine ${String(index+1).padStart(2,"0")}`]);
     await client.query(`INSERT INTO bm.tenant_settings(tenant_id,key,value) VALUES
       ($1,'sales_categories',$2::jsonb),($1,'calculation_policies',$3::jsonb),($1,'workweek_policies',$4::jsonb)`,[
-      target.tenantId,JSON.stringify([{id:salesCategoryId,label:"Fuel",active:true}]),
+      target.tenantId,JSON.stringify([]),
       JSON.stringify([{id:calculationPolicyId,label:"Standard hourly",active:true}]),
       JSON.stringify([{id:workweekPolicyId,label:"Monday workweek",active:true}])]);
   });
+  await mutateSalesCategory(pool,{sessionId:target.owner.sessionId,locationId,action:"create",label:"Fuel",idempotencyKey:randomUUID()});
   const relationshipUserId=await provisionIdentity(pool,{email:`relationship-${randomUUID()}@example.invalid`,name:"Later-page relationship member",emailVerified:true});
   const relationshipMembershipId=await addTenantMembership(pool,{tenantId:target.tenantId,actorUserId:target.owner.userId,subjectUserId:relationshipUserId,role:"employee",idempotencyKey:randomUUID()});
   const invitedEmail=`browser-invite-${randomUUID()}@example.invalid`;
@@ -313,9 +315,9 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     const paydayForm=formWithHeading(ownerPage,"Payday Configuration");
     await searchDiscovery(ownerPage,paydayForm,"Search employees","v1-browser-worker",`/api/v1/locations/${locationId}/discovery`,"person");
     await selectFormOption(ownerPage,"Payday Configuration","employee_location_id","v1-browser-worker employee");
-    await paydayForm.getByLabel("Period start").fill("2026-09-22");await paydayForm.getByLabel("Period end").fill("2026-09-28");await paydayForm.getByLabel("Pay date").fill("2026-09-30");await paydayForm.getByLabel("Schedule label").fill("Weekly payroll");await selectFormOption(ownerPage,"Payday Configuration","workweek_policy_id","Monday workweek");
+    await paydayForm.getByLabel("Period start").fill("2026-09-22");await paydayForm.getByLabel("Period end").fill("2026-09-28");await paydayForm.getByLabel("Pay date").fill("2026-09-30");await paydayForm.getByLabel("Schedule label").fill("Weekly payroll");
     await paydayForm.getByRole("button",{name:"Save Payday"}).click();await expect(ownerPage.getByText("Payday configuration accepted.",{exact:true})).toBeVisible();
-    const rateForm=formWithHeading(ownerPage,"Effective Hourly Rate");await searchDiscovery(ownerPage,rateForm,"Search employees","v1-browser-worker",`/api/v1/locations/${locationId}/discovery`,"person");await selectFormOption(ownerPage,"Effective Hourly Rate","employee_location_id","v1-browser-worker employee");await selectFormOption(ownerPage,"Effective Hourly Rate","calculation_policy_id","Standard hourly");await rateForm.getByLabel("Hourly rate").fill("18.500000");await rateForm.getByLabel("Effective at").fill("2026-09-25T00:00");await rateForm.getByRole("button",{name:"Save Rate"}).click();await expect(ownerPage.getByText("Effective rate configuration saved.",{exact:true})).toBeVisible();
+    const rateForm=formWithHeading(ownerPage,"Effective Hourly Rate");await searchDiscovery(ownerPage,rateForm,"Search employees","v1-browser-worker",`/api/v1/locations/${locationId}/discovery`,"person");await selectFormOption(ownerPage,"Effective Hourly Rate","employee_location_id","v1-browser-worker employee");await expect(rateForm.getByText("V1 hourly earnings",{exact:true})).toBeVisible();await rateForm.getByLabel("Hourly rate").fill("18.500000");await rateForm.getByLabel("Effective at").fill("2026-09-25T00:00");await rateForm.getByRole("button",{name:"Save Rate"}).click();await expect(ownerPage.getByText("Effective rate configuration saved.",{exact:true})).toBeVisible();
 
     await ownerPage.goto(`/pay?location=${locationId}`);const allocationForm=formWithHeading(ownerPage,"Allocate Recorded Payroll Payment");await selectFormOption(ownerPage,"Allocate Recorded Payroll Payment","payout_id","v1-browser-worker employee · USD 5000 minor units · USD 50.00 remaining");await selectFormOption(ownerPage,"Allocate Recorded Payroll Payment","target","v1-browser-worker employee · Weekly payroll · 2026-09-22 to 2026-09-28");await allocationForm.getByLabel("Amount to allocate").fill("50.00");const allocationResponsePromise=ownerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pay-allocations`);await allocationForm.getByRole("button",{name:"Save Allocation"}).click();const allocationResponse=await allocationResponsePromise;expect(allocationResponse.status(),JSON.stringify(await allocationResponse.json())).toBe(201);
 
@@ -405,6 +407,23 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await expect(ownerPage.getByRole("heading", { name: "Update Membership", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Delegate Permission", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Support Grants", exact: true })).toBeVisible();
+    const categoryPanel=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Sales Categories",exact:true})});
+    const categoryForm=categoryPanel.locator("form").first();
+    await categoryForm.getByLabel("New category label").fill("Prepared food");
+    await categoryForm.getByRole("button",{name:"Create Category"}).click();
+    await expect(ownerPage.getByText("Sales category created.",{exact:true})).toBeVisible();
+    await expect(categoryPanel.getByText("Prepared food",{exact:true})).toBeVisible();
+    const preparedRow=categoryPanel.locator(".record-row").filter({hasText:"Prepared food"});
+    await preparedRow.getByRole("button",{name:"Hide Here"}).click();await expect(preparedRow).toContainText("Unavailable here");
+    await preparedRow.getByRole("button",{name:"History"}).click();await expect(categoryPanel.getByRole("heading",{name:"Category History",exact:true})).toBeVisible();
+    const invitePanel=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Invite Support Administrator",exact:true})});
+    const administratorEmail=String((await inspector.query<{email:string}>("SELECT email FROM bm_auth.users WHERE id=$1",[administratorUserId])).rows[0]?.email);
+    await invitePanel.getByLabel("Exact verified administrator email").fill(administratorEmail);await invitePanel.getByRole("button",{name:"Find Administrator"}).click();
+    await expect(ownerPage.getByText("Verified administrator found.",{exact:true})).toBeVisible();
+    await invitePanel.getByLabel("Starts at").fill("2026-09-25T10:00");await invitePanel.getByLabel("Ends at").fill("2026-09-25T11:00");
+    await invitePanel.getByRole("button",{name:"Create 24-Hour Invitation"}).click();await expect(ownerPage.getByText("Support invitation created. Copy the link below.",{exact:true})).toBeVisible();
+    await expect(invitePanel.getByLabel("Private invitation link")).toHaveValue(/#token=/u);
+    await invitePanel.getByRole("button",{name:"Revoke"}).first().click();await expect(ownerPage.getByText("Invitation revoked.",{exact:true})).toBeVisible();
     const findAccount=formWithHeading(ownerPage,"Find Account To Add");
     await findAccount.getByLabel("Exact account email").fill(invitedEmail);
     await findAccount.getByRole("button",{name:"Find Account"}).click();

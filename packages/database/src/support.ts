@@ -55,6 +55,17 @@ export interface RevokeSupportGrantInput extends SupportSessionContext {
   readonly idempotencyKey: string;
 }
 
+export interface SupportInvitationScope {
+  readonly administratorId:string; readonly locationIds:readonly string[]; readonly mode:SupportMode;
+  readonly recordTypes:readonly SupportRecordType[]; readonly actions:readonly SupportAction[];
+  readonly fields:readonly string[]; readonly startsAt:string; readonly endsAt:string; readonly notes?:string;
+}
+export interface SupportInvitationProjection {
+  readonly id:string; readonly version:number; readonly administrator_id:string;
+  readonly location_ids:readonly string[]; readonly state:"issued"|"expired"|"revoked"|"redeemed";
+  readonly expires_at:string;
+}
+
 function positiveVersion(value: number): void {
   if (!Number.isSafeInteger(value) || value < 1) {
     throw new TypeError("Support grant expected version must be a positive integer.");
@@ -128,4 +139,39 @@ export function revokeSupportGrant(
     "SELECT bm.revoke_support_grant($1,$2,$3,$4,$5) AS result",
     [input.sessionId, input.grantId, input.expectedVersion, input.notes ?? null, input.idempotencyKey]
   ));
+}
+
+export function findVerifiedAdministrator(pool:DatabasePool,input:SupportSessionContext&{email:string}){
+  return withApplicationTransaction(pool,async client=>(await client.query<{result:{id:string;label:string;email:string}|null}>(
+    "SELECT bm.find_verified_administrator($1,$2) AS result",[input.sessionId,input.email.trim().toLowerCase()])).rows[0]?.result??null);
+}
+export function createSupportInvitation(pool:DatabasePool,input:SupportSessionContext&SupportInvitationScope&{tokenHash:Buffer;idempotencyKey:string}){
+  return withApplicationTransaction(pool,client=>selectJson<SupportInvitationProjection>(client,
+    `SELECT bm.create_support_invitation($1,$2,$3::uuid[],$4,$5::text[],$6::text[],$7::text[],
+      $8::timestamptz,$9::timestamptz,$10,$11::bytea,$12) AS result`,
+    [input.sessionId,input.administratorId,[...input.locationIds],input.mode,[...input.recordTypes],[...input.actions],
+      [...input.fields],input.startsAt,input.endsAt,input.notes??null,input.tokenHash,input.idempotencyKey]));
+}
+export function revokeSupportInvitation(pool:DatabasePool,input:SupportSessionContext&{invitationId:string;expectedVersion:number;idempotencyKey:string}){
+  positiveVersion(input.expectedVersion);
+  return withApplicationTransaction(pool,client=>selectJson<SupportInvitationProjection>(client,
+    "SELECT bm.revoke_support_invitation($1,$2,$3,$4) AS result",
+    [input.sessionId,input.invitationId,input.expectedVersion,input.idempotencyKey]));
+}
+export function redeemSupportInvitation(pool:DatabasePool,input:SupportSessionContext&{invitationId:string;tokenHash:Buffer;idempotencyKey:string}){
+  return withApplicationTransaction(pool,client=>selectJson<PublicSupportGrant>(client,
+    "SELECT bm.redeem_support_invitation($1,$2,$3::bytea,$4) AS result",
+    [input.sessionId,input.invitationId,input.tokenHash,input.idempotencyKey]));
+}
+export function listSupportInvitations(pool:DatabasePool,input:SupportSessionContext){
+  return withApplicationTransaction(pool,client=>selectJson<{items:readonly SupportInvitationProjection[]}>(client,
+    "SELECT bm.list_support_invitations($1) AS result",[input.sessionId]));
+}
+export function listOwnSupportGrants(pool:DatabasePool,input:SupportSessionContext){
+  return withApplicationTransaction(pool,client=>selectJson<{items:readonly PublicSupportGrant[]}>(client,
+    "SELECT bm.list_own_support_grants($1) AS result",[input.sessionId]));
+}
+export function activateSupportGrantSession(pool:DatabasePool,input:SupportSessionContext&{grantId:string}){
+  return withApplicationTransaction(pool,client=>selectJson<{selected:true;tenant_id:string;grant_id:string}>(client,
+    "SELECT bm.activate_support_grant_session($1,$2) AS result",[input.sessionId,input.grantId]));
 }

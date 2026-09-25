@@ -138,10 +138,14 @@ Focused results on the exact pre-documentation tree:
   request or API errors.
 - `git diff --check`: PASS apart from Git's informational LF-to-CRLF warnings.
 
-The required final normal `corepack pnpm check` is run only after this handoff edit;
-its exact result is reported in the final delivery response. The earlier aggregate that
-failed 578/579 on retained executor CREATE remains a failed historical run and is not
-reclassified.
+The required final normal `corepack pnpm check` was run once after the implementation
+and failed in the unit stage with 449/450 passing because the workforce parser test
+still expected a client-supplied calculation-policy UUID. The test was corrected to
+assert the approved server-owned policy boundary; its focused rerun passed 3/3 and
+the complete unit suite then passed 450/450.
+The aggregate stopped before integration, build, and E2E and was not rerun or
+reclassified. The earlier aggregate that failed 578/579 on retained executor CREATE
+also remains a failed historical run.
 
 Inspected populated screenshots:
 
@@ -156,7 +160,51 @@ Inspected populated screenshots:
 
 ## Next dependency-ready work
 
-Obtain product approval for the calculation-policy alignment, sales-category lifecycle,
-and privacy-safe support invitation. Then issue a bounded Foundation contract ticket
-before adding provisioning or bootstrap UI. No other approved V1 selector or mutation
-work remains in this task.
+The calculation-policy alignment, sales-category lifecycle, and privacy-safe support
+invitation decisions were approved and implemented in migration 049. The next
+dependency-ready task is independent QA of the configuration and invitation races,
+followed by lead approval for merge. No deferred workweek grouping or unsupported
+daily-operation module is unlocked by this change.
+
+## Approved V1 configuration closure
+
+- Migration `049_v1_configuration_support_bootstrap.sql` is additive; migrations
+  001-048 remain byte-identical. It introduces the `sales_categories` functional
+  permission, stable tenant category definitions, location availability, definition
+  and availability history, and evidenced-sales category snapshots.
+- A tenant-scoped category grant covers current and future category identities.
+  A location-scoped grant can change availability only at that location and cannot
+  rename, activate, deactivate, or create shared definitions.
+- `v1_hourly_earnings` version 1 is an immutable system policy. New rates select it
+  automatically. Its rounding component remains `half_away_from_zero_v1`; existing
+  policy UUIDs and historical payroll records are not remapped.
+- Employer/workweek grouping remains nullable, separate per employee-location, and
+  excluded from V1. The payday UI no longer presents an unfinished grouping control.
+- Primary owners can issue 24-hour, revocable, exact-recipient support invitations.
+  Only a hash is persisted. Redemption creates the existing requested grant state;
+  owner approval and administrator activation remain separate operations.
+- Rollback is forward-fix only for migration 049. UI/API rollback may remove the new
+  workflows, but retained configuration, audit, invitation, and category snapshot
+  records must not be deleted or rewritten.
+
+Migration 049 SHA-256: `58fa43cc5f33d8c928122eb6a2b8bc4c91f2d70a903c749c98dceffd1697cc44`.
+
+Focused acceptance on the final implementation:
+
+- Clean reset/apply through migration 049 and unchanged replay: PASS.
+- Configuration/support PostgreSQL suite: PASS, 6 tests; combined discovery run:
+  PASS, 9 tests. Coverage includes future-category grants, history, revoked authority,
+  competing updates, recipient binding, idempotent redemption, expiry, revocation,
+  activation separation, and redemption/revocation races.
+- Targeted migration regressions for exact-030 and populated-032 upgrades: PASS.
+  The complete migration run reached 66/68 before two test-expectation updates; both
+  affected cases passed on the focused rerun.
+- Authenticated configuration browser journey: PASS, 1/1 at desktop and 390px,
+  including category create/availability/history, invitation redemption, owner
+  approval, and administrator activation.
+- Final normal `corepack pnpm check`: FAIL at unit tests, 449/450; corrected focused
+  workforce HTTP-boundary suite: PASS, 3/3; complete unit rerun: PASS, 450/450. The
+  aggregate did not reach its later integration, build, or browser stages.
+- The broader persisted browser journey failed in its pre-existing payroll-payout
+  step before reaching the new screens (`The requested payout was not found`). This
+  remains a recorded residual test failure and was not reclassified.

@@ -169,7 +169,7 @@ test("BM-011 request, approval, extension, and revocation use the frozen HTTP co
     }
     const rejectedSelection = await administratorPage.request.post("/api/v1/session/support-grant", {
       headers: { origin: "http://localhost:3100", "content-type": "application/json" },
-      data: { tenantId, grantId: legacyGrantId }
+      data: { grantId: legacyGrantId }
     });
     expect(rejectedSelection.status()).toBe(404);
     const selectedLegacyInspector = createDatabasePool(migrationDatabaseUrl);

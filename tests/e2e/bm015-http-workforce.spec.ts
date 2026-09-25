@@ -200,7 +200,7 @@ test("BM-015 exposes all 22 contracted workforce operations over authenticated H
 
     const rate = await owner.request.post(`/api/v1/locations/${locationId}/rates`, { headers: idempotent(), data: {
       employee_location_id: relationship.id, hourly_rate: "18.125000", currency: "USD",
-      effective_from: `${today}T00:00:00Z`, effective_until: null, calculation_policy_id: randomUUID()
+      effective_from: `${today}T00:00:00Z`, effective_until: null
     } });
     expect(rate.status()).toBe(200);
     expect(await rate.json()).toMatchObject({ status: "accepted" });

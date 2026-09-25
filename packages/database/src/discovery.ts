@@ -49,7 +49,10 @@ export function discoverLocationOptions(pool: DatabasePool, input: {
   if (input.supportGrantId !== undefined) id(input.supportGrantId, "supportGrantId");
   if (!locationDiscoveryKinds.includes(input.kind)) throw new TypeError("kind is invalid.");
   const page = args(input);
-  return withApplicationTransaction(pool, (client) => input.kind==="schedule_person"
+  return withApplicationTransaction(pool, (client) => input.kind==="sales_category"
+    ? selectPage(client,"SELECT bm.discover_sales_categories($1,$2,$3,$4,$5,$6) AS result",
+      [input.sessionId,input.supportGrantId??null,input.locationId,page.query,page.afterId,page.limit])
+    : input.kind==="schedule_person"
     ? selectPage(client,"SELECT bm.discover_schedule_people($1,$2,$3,$4,$5,$6) AS result",
       [input.sessionId,input.supportGrantId??null,input.locationId,page.query,page.afterId,page.limit])
     : selectPage(client,"SELECT bm.discover_location_options($1,$2,$3,$4,$5,$6,$7) AS result",

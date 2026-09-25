@@ -15393,6 +15393,50 @@
         }
       }
     },
+    "/locations/{locationId}/sales-categories": {
+      "get": {
+        "operationId": "listSalesCategories",
+        "summary": "List the authorized tenant sales catalogue and location availability",
+        "responses": { "200": { "description": "Authorized catalogue", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/SalesCategory" } } }, "required": ["items"], "additionalProperties": false } } } } }
+      },
+      "post": {
+        "operationId": "createSalesCategory",
+        "summary": "Create a stable tenant sales category",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 } }],
+        "responses": { "201": { "description": "Created category", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SalesCategory" } } } } }
+      }
+    },
+    "/locations/{locationId}/sales-categories/{categoryId}": {
+      "get": {
+        "operationId": "getSalesCategoryHistory",
+        "summary": "Read retained definition and location-availability history",
+        "responses": { "200": { "description": "Authorized category history" } }
+      },
+      "patch": {
+        "operationId": "updateSalesCategory",
+        "summary": "Rename, activate, deactivate, or change location availability",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 } }],
+        "responses": { "200": { "description": "Updated category", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SalesCategory" } } } } }
+      }
+    },
+    "/support-invitations": {
+      "post": {
+        "operationId": "createSupportInvitation",
+        "summary": "Issue a 24-hour single-use invitation to one exact verified administrator",
+        "description": "The returned copy link contains the one-time secret in its URL fragment. The secret is not persisted in logs or audit.",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 } }],
+        "responses": { "201": { "description": "Invitation issued", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SupportInvitation" } } } } }
+      }
+    },
+    "/support-invitations/{invitationId}/redeem": {
+      "post": {
+        "operationId": "redeemSupportInvitation",
+        "summary": "Submit the invitation's exact scope as a support request",
+        "description": "Redemption grants no business-data access. Owner approval and administrator activation remain separate.",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 } }],
+        "responses": { "200": { "description": "Canonical support request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SupportGrant" } } } } }
+      }
+    },
     "/administration/discovery": {
       "get": {
         "operationId": "discoverAdministrationOptions",
@@ -16301,6 +16345,12 @@
           }
         },
         "additionalProperties": false
+      },
+      "SalesCategory": {
+        "$ref": "schemas.json#/$defs/SalesCategory"
+      },
+      "SupportInvitation": {
+        "$ref": "schemas.json#/$defs/SupportInvitation"
       }
     }
   }

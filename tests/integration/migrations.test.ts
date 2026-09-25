@@ -118,6 +118,7 @@ const v1DiscoveryChecksum = "8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47
 const schedulePeopleDiscoveryMigrations = ["047_schedule_people_discovery.sql"];
 const schedulePeopleDiscoveryChecksum = "7bd948d0da15cb8a198c029eafa85e2b3a62f86665a4ab5d66ec0696b3f93a69";
 const payoutSnapshotGuardMigrations = ["048_payout_snapshot_business_day_guard.sql"];
+const v1ConfigurationMigrations = ["049_v1_configuration_support_bootstrap.sql"];
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -129,7 +130,7 @@ const allMigrations = [
   ...bm015EmployeeLocationMigrations, ...bm016PayrollMigrations,
   ...bm016ApplicationAlignmentMigrations, ...bm017PosReportsSalesMigrations,
   ...emptyPayoutDayMigrations, ...v1DiscoveryMigrations, ...schedulePeopleDiscoveryMigrations,
-  ...payoutSnapshotGuardMigrations
+  ...payoutSnapshotGuardMigrations, ...v1ConfigurationMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -816,7 +817,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-18)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-19)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -835,6 +836,7 @@ describe("forward migration discipline", () => {
           "applied 046_v1_discovery.sql",
           "applied 047_schedule_people_discovery.sql",
           "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1194,7 +1196,8 @@ describe("forward migration discipline", () => {
                             WHERE row.tenant_id=$1 AND row.id=$2),
              'permissions',(SELECT jsonb_agg(to_jsonb(row) ORDER BY row.id)
                               FROM bm.permission_grants AS row
-                             WHERE row.tenant_id=$1 AND row.membership_id=$2),
+                             WHERE row.tenant_id=$1 AND row.membership_id=$2
+                               AND row.feature<>'sales_categories'),
              'schedule',(SELECT to_jsonb(row) FROM bm.schedule_location_settings AS row
                          WHERE row.tenant_id=$1 AND row.location_id=$3),
              'support',(SELECT to_jsonb(row) FROM bm.support_grants AS row
@@ -1253,6 +1256,9 @@ describe("forward migration discipline", () => {
           }
         ]);
         expect(await dataSnapshot()).toEqual(dataBefore);
+        expect((await database.query<{count:string}>(`SELECT count(*) FROM bm.permission_grants
+          WHERE tenant_id=$1 AND membership_id=$2 AND feature='sales_categories' AND grant_source='role_template'`,
+          [tenantId,ownerMembershipId])).rows[0]?.count).toBe("1");
         await checkApplied(url);
       } finally {
         await Promise.all([runtime.end(), database.end()]);
@@ -1466,6 +1472,7 @@ describe("forward migration discipline", () => {
           "applied 046_v1_discovery.sql",
           "applied 047_schedule_people_discovery.sql",
           "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1727,6 +1734,7 @@ describe("forward migration discipline", () => {
           "applied 046_v1_discovery.sql",
           "applied 047_schedule_people_discovery.sql",
           "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1929,6 +1937,7 @@ describe("forward migration discipline", () => {
           "applied 046_v1_discovery.sql",
           "applied 047_schedule_people_discovery.sql",
           "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2184,6 +2193,7 @@ describe("forward migration discipline", () => {
           "applied 046_v1_discovery.sql",
           "applied 047_schedule_people_discovery.sql",
           "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 

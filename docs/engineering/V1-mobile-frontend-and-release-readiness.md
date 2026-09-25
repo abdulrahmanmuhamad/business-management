@@ -470,3 +470,16 @@ Environment requirements before production:
 No local database, browser, dev server, test suite, package install or production
 probe was run. Source inspection was sufficient for the planning question because
 the missing business frontend routes are directly visible in the current tree.
+
+## V1 configuration acceptance addendum
+
+| Workflow | Desktop/mobile surface | Foundation boundary | Release state |
+|---|---|---|---|
+| Sales category catalogue | Administration create, rename, activate/deactivate, per-location availability and history | Migration 049 versioned catalogue and exported configuration commands | Implemented; authenticated browser QA required before merge |
+| Effective rate policy | Workforce readable V1 policy summary; no UUID or formula input | Immutable `v1_hourly_earnings` registry entry and automatic selector | Implemented without changing historical rate references |
+| Workweek grouping | No unfinished selector; payday remains usable | Existing nullable field preserved and submitted as null | Explicitly deferred from V1 |
+| Support bootstrap | Owner exact-email lookup, location selection, copy link, revoke; administrator redeem and activate | Hashed 24-hour invitation, canonical request, existing approval, exported activation | Implemented; no email delivery or directory exposure |
+
+Migration 049 requires no external service, credential, or message-provider
+configuration. Production release still requires lead/QA approval and the existing
+environment, backup, authentication, and monitoring gates above.

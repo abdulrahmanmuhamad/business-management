@@ -2,155 +2,161 @@
 
 Prepared: 2026-09-25
 
-Task: Complete V1 discovery APIs, selector integration and empty-state reliability
+Task: Finish V1 selector usability and acceptance; resolve exact contract gaps
 
 Branch: `codex/v1-completed-modules-ui`
 
-Required start: `7ae8bb44436efff31b0ac1f03790a9332ef79b9c`
+Required start: `cebf06ead347ce8a55782bc69d473ed05bbadeaa`
 
 Original protected base: `14869dca04c1e582a28a69aa9f26b4f48d9a6107`
 
 ## Authoritative current status
 
-This section replaces all earlier current-status matrices. The historical record at
-the end is evidence history only and must not be read as the present status.
+Verdict: **APPROVED V1 UI WORK COMPLETE; TWO PRODUCT DECISION AREAS REMAIN**.
 
-Verdict: **UI PARTIAL - CONTRACT AND ACCEPTANCE GAPS REMAIN**.
+Every included workflow supported by an approved API is implemented and validated,
+including bounded selector search/continuation and the previously unproven browser
+mutations. This is not labeled `UI COMPLETE - READY FOR INDEPENDENT QA` because
+ordinary configuration provisioning and support-request bootstrap require the exact
+decisions below. No raw-ID fallback, unrestricted directory, invented financial
+policy or owner-controlled support activation was added.
 
-The empty-day payout defect and the confirmed discovery API dependencies are
-repaired. Their supported selectors are connected to Operations, Schedule,
-Workforce, Pay, POS and Administration. The requested final verdict is withheld
-because support-request bootstrap, ordinary configuration provisioning, selector
-load-more/search, and several browser mutation journeys remain incomplete or
-untested. No raw-ID form or fake success was added to conceal those gaps.
+Independent QA and merge approval remain required. Production deployment is separate.
 
 ## Ordered commits
 
-1. `3e726258863fd250724c34f4e80e8c0e34fc015c` - `fix(database): support empty payout day snapshots`
-   - Migration 045 and its Foundation, browser and migration regressions.
-2. `e4c01e62d69270e9d363a99e13acc22863ae5e49` - `feat(discovery): add authorized selector APIs`
-   - Location and administration discovery routes, cursor helper, canonical and
-     generated contracts, migration 046, database wrapper and focused tests.
-3. Selector/browser integration - current final task slice. Its SHA is reported in
-   the final task response because a commit cannot include its own SHA.
+1. `3e726258863fd250724c34f4e80e8c0e34fc015c` - empty payout-day snapshot support.
+2. `e4c01e62d69270e9d363a99e13acc22863ae5e49` - authorized discovery APIs.
+3. `305f059` - initial selector integration.
+4. `cebf06ead347ce8a55782bc69d473ed05bbadeaa` - migration 047 privilege cleanup.
+5. `b3cc772` - additive payout snapshot guard and permanent migration privilege assertion.
+6. `b0aef63` - complete selector controls, visible refresh success and browser mutation acceptance.
+7. Documentation commit - reported in the final delivery response because it cannot contain its own SHA.
 
-## Empty-day closure
+## Coverage register
 
-Migration 045 makes `bm.list_payouts_frozen` persist the synthetic business day
-after current authority is established and before its snapshot row references that
-day. A valid authorized location/date with no payouts now returns `items: []` and
-`next_cursor: null`; Safe Drop totals remain exact zero USD values. The read creates
-no payout, economic event, business audit event or outbox record. Focused PostgreSQL
-coverage also proves first payout creation and concurrent first-read/create snapshot
-behavior.
-
-## Discovery endpoint matrix
-
-| Endpoint | Kinds and projection | Authority and privacy | Paging |
-|---|---|---|---|
-| `GET /api/v1/locations/{locationId}/discovery` | `pnc_machine`: active ID/label; `pos_report`: ID/version/date/current; `sales_category`: configured ID/label; `person`: name, membership and employee-location identity/version/status; `schedule_person`: name and schedule identity only; `calculation_policy`, `workweek_policy`: configured ID/label; `pay_period`: employee-location period identity/label; `payment_event`: eligible event/version/remaining exact money | Exact current tenant/location and feature authority in Foundation; payroll-bearing `person`, period and payment-event projections are unavailable to scheduling-only viewers; `schedule_person` contains no payroll state | `limit` 1-50, search up to 100 characters, stable ID order, HMAC cursor bound to session/location/kind/query/limit |
-| `GET /api/v1/administration/discovery` | membership, exact-email invitable user, assignment, permission grant, addressed support grant, approved administrator identity | Active owner/partner tenant context; protected-primary marker retained; no global user or administrator directory; unaddressed support identities are absent | Same bounded signed-cursor contract; exact-email lookup is not paged |
-
-Both routes require normal same-origin browser reads, return `Cache-Control:
-no-store, private`, use Foundation wrappers instead of handler SQL, and map
-inaccessible scope nondisclosively. Each continuation re-establishes current session
-authority. Cursor tampering and location substitution return 400.
-
-## Migrations
-
-| Migration | SHA-256 | Purpose |
+| Capability | Result | Evidence |
 |---|---|---|
-| 045 | `b57f4d16e8e4b0288547420d42f3daea271062ae8ea20ee2a7b63760e88d193d` | Empty payout-day snapshot prerequisite |
-| 046 | `8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47b2f09a9c08aea` | Authorized V1 discovery functions |
-| 047 | `7bd948d0da15cb8a198c029eafa85e2b3a62f86665a4ab5d66ec0696b3f93a69` | Schedule-only people projection without payroll state |
+| Empty authorized payout day | Completed and tested | Empty payout list and exact zero Safe Drop totals; focused regression and integration suite pass. |
+| Paginated selectors | Completed and tested | Search, reset, dedupe, loading, empty, exhausted, failed and stale states; generation guard prevents late-response replacement; location/component changes invalidate state. |
+| Later-page selection | Completed and tested | Browser fixture creates 27 UUID-ordered PNC machines, loads page two, selects `Later-page PNC` from the returned DOM option and successfully creates the USD 12.34 PNC Safe Drop. |
+| Operations, Schedule, Workforce, Pay, POS, Administration selectors | Completed and tested | All discovery-backed selectors expose bounded user search and continuation without automatic scanning or result counts. |
+| Employee-location lifecycle | Completed and tested | Browser creates the relationship, updates payroll state, and verifies persisted version 2 / active / configured. |
+| POS recovery and replacement | Completed and tested | Browser uploads, verifies, submits, reloads, reopens in a fresh session, replaces, and verifies immutable version 1 replaced / version 2 current lineage. |
+| Membership and permission commands | Completed and tested | Exact-email account lookup, membership create/update, permission delegate/revoke, visible success, and persisted role/version/revocation assertions. |
+| Owner support approve/revoke | Completed and tested | Canonically seeded addressed request, owner approval/revocation, visible success, persisted revoked version 3. This does not prove bootstrap. |
+| Configuration provisioning | Blocked by exact decisions | Discovery and consuming forms work for provisioned values; no approved ordinary-user lifecycle exists. See decision table. |
+| Support request bootstrap | Blocked by exact decision | Addressed owner-side lifecycle is complete; pending administrator target identification is not approved. See decision table. |
+| Global support directory, owner activation, editable fixed rounding policy | Unsupported/outside scope | Each would violate current privacy or accepted policy boundaries. |
 
-Migrations 001-044 are unchanged. Clean apply/replay and upgrade-preservation tests
-cover 045-047 using task-owned native PostgreSQL 18.6 on port 55439.
+## Selector behavior
 
-## Capability mapping
+`useDiscovery` issues only the initial bounded page, an explicit search, an explicit
+load-more request or a mutation refresh. Search changes clear cursor/results before
+replacement. Continuations retain the applied query. IDs are deduplicated across
+pages. A request generation token prevents stale responses from changing newer
+search/location state. Disabled authority clears results. The UI distinguishes
+loading, empty, more-available, exhausted, failed and stale-continuation states and
+offers retry where applicable.
 
-| Capability | UI | API / Foundation | Browser evidence | Status |
-|---|---|---|---|---|
-| Empty authorized payout day | Operations date load | payout list snapshot | Empty list and zero Safe Drop totals before any payout | Complete |
-| PNC Safe | Labeled category/machine selectors | location discovery plus existing Safe Drop create | Selected `Front counter PNC`; USD 12.34 created | Complete for first page |
-| Payroll payout | Labeled employee selector | payroll-authorized `person` plus payout create | USD 50.00 payout to named worker | Complete for first page |
-| Scheduling people | Named employee selector | payroll-free `schedule_person` | Scheduling-only manager loads published assignment without payroll fields | Complete for first page |
-| Employee relationship and policies | Membership, employee, calculation-policy and workweek-policy selectors | discovery plus existing employee-location/rate/payday commands | Rate and payday mutations pass; relationship form renders but create/update mutation is not exercised | Partial |
-| Payroll allocation | Named payout event and pay-period selectors | `payment_event`, `pay_period`, allocation command | Browser receives 201 allocating USD 50.00 | Complete for first page |
-| POS recovery and categories | Report recovery and configured category inputs | `pos_report`, exact detail, `sales_category` | Upload, clean verification, submit, Fuel sales, reload and fresh-session reopen pass | Partial: replacement mutation is not exercised |
-| Membership and permission administration | Exact-email account lookup, membership/assignment/delegation forms and discovered lists | administration discovery and existing commands | Owner page hydrates and is responsive; mutation journey is not exercised | Partial |
-| Support approval/revocation | Addressed grant list and owner-authorized actions | `support_grant`, approval and revoke commands | API suites cover commands; new UI actions are not exercised in this task browser journey | Partial |
-| Support request/activation | No misleading owner controls | request requires ungranted platform administrator; activation requires addressed administrator | No complete UI journey is possible with current bootstrap model | Blocked |
+Location discovery remains session/location/kind/query/limit bound by signed cursor;
+administration discovery remains owner/partner scoped. The browser test asserts
+cache privacy, deterministic signature tampering rejection and cross-location cursor
+substitution rejection. No hidden total is returned or rendered.
 
-## Browser evidence
+## Configuration decisions
 
-The focused persisted-data browser test passes with genuine sessions and network
-operations. It covers empty Operations, PNC Safe, owner and Payroll payouts,
-scheduling-only access, unscheduled-work review, rate/payday setup, payroll
-allocation, employee advance, POS evidence/sales, reload recovery, fresh-session
-recovery, Administration hydration and a 320px overflow assertion. Expected cursor
-tamper/scope-substitution 400 responses are asserted explicitly and excluded from
-the unexpected-error collector; all other console, page, network and API failures
-must remain empty.
+| Area | Existing evidence | Exact question | Recommended choice | Alternatives | Release effect |
+|---|---|---|---|---|---|
+| Evidenced sales categories | M0 requirements make categories optional evidenced POS fields. Migration 046 reads tenant `sales_categories`; no approved mutation, effective-date, disable, rename or historical-label contract exists. Historical sales retain submitted category JSON/source references. | Who may create/rename/disable a category, is it tenant- or location-scoped, when is a change effective, and which label is shown for historical sales? | Tenant-owned, owner/partner-managed effective-dated categories; immutable ID; rename creates a new effective label; disable blocks new use while historical submissions retain their captured label/source. | Fixed system list; location-owned lists; immutable create-only categories. | Category discovery remains usable for provisioned tenants, but ordinary-user setup cannot ship until selected and contracted. |
+| Calculation policy | D-39 fixes monetary rounding to string ID `half_away_from_zero_v1`; no editable payroll formula is approved. Migration 038 rate input currently accepts a UUID `calculation_policy_id`, while discovery reads fixture UUIDs from tenant settings. | Should the UUID rate field be removed/replaced by the fixed D-39 string, or should a reviewed registry map UUIDs to fixed versioned calculation semantics? | Remove tenant CRUD and align the rate contract/storage to the fixed D-39 string policy through a separately reviewed forward migration. | System registry with immutable UUID-to-policy mapping; defer calculation-policy selection entirely. | Current provisioned selector works, but production provisioning must not fabricate UUID policy semantics. This mismatch blocks declaring payroll policy setup complete. |
+| Workweek policy / employer grouping | D-08 and AT-26 keep employee-location payroll separate in P1; workweek/employer grouping is optional future policy and must not silently consolidate. Migration 038 accepts nullable UUID references but defines no lifecycle. | Is a P1 workweek record needed now; if so, what employer scope, week boundary, effective dating, change history and historical-pay effect apply? | Keep it nullable and nonblocking in V1; defer editable provisioning until overtime/consolidation semantics are approved. | System-defined week-boundary registry; tenant effective-dated employer groups; location-only schedule labels. | No V1 local estimate is blocked. Do not ship a workweek-policy CRUD screen or imply cross-location payroll behavior. |
 
-The repository viewport test passes across 320x568, 390x844, 768x1024 and
-1366x820 for all six module pages. Screenshots inspected during this task include
-loaded Operations desktop, Pay phone, POS desktop and Administration 320px, plus
-empty-state Operations 320px, POS tablet and Workforce desktop. The post-build
-final screenshots and aggregate result are recorded in the final task response.
+No Foundation command/API/UI was added because each provisioning option would select
+material authorization, history or financial semantics absent from approved requirements.
 
-## Remaining genuine gaps
+## Support bootstrap decision
 
-1. **Support request bootstrap.** `POST /support-grants` correctly requires the
-   addressed active platform administrator to request access for itself. An
-   administrator without a grant is intentionally pending and has no business
-   shell. No authorized tenant/location discovery or invitation/request token
-   exists for that pending identity. The owner cannot request on its behalf and no
-   global tenant/location or administrator directory may be invented. A new product
-   contract is required for an owner-issued invitation or another privacy-safe
-   bootstrap mechanism, followed by a platform-admin request/activation UI.
-2. **Configuration provisioning.** Sales categories, calculation policies and
-   workweek policies are read from `tenant_settings`, but no public command or
-   ordinary-user setup workflow provisions those arrays. Tests use Foundation
-   fixtures to prove the read projection; that is not a production setup path. The
-   product needs schemas, authorization, history and mutation contracts before a
-   configuration UI can be complete.
-3. **Selector continuation UI.** APIs and tests support bounded search and signed
-   continuation beyond page one. Current screens load only the first bounded page
-   for most selectors and do not expose load-more/search controls. This prevents a
-   completion claim for tenants with more than 50 matching records.
-4. **Missing browser mutation evidence.** POS replacement, employee-location
-   create/update, membership/permission commands, and support approval/revoke are
-   not completed as browser journeys in this task slice.
+Migration 031 requires the active platform administrator to request its own exact
+tenant/location scope. Enrollment is a privileged row in
+`bm_auth.platform_administrators`; an ungranted administrator receives pending state
+and has no tenant/location discovery. Owners may approve/revoke an addressed request
+but may not create or activate access for that actor. There is no approved target
+identification mechanism, and an unguessable tenant/location ID is not authorization.
 
-## Validation record
+Exact decision: how does an enrolled but ungranted administrator obtain an owner-
+intended tenant and location scope without a global directory or preexisting business
+access?
 
-Focused passes before the final aggregate:
+Recommended choice: an owner issues a single-use, short-lived, scoped support-request
+invitation naming the administrator and exact locations. Redemption only permits that
+administrator to submit the canonical request; it grants no business access. The owner
+must still approve, and the administrator must explicitly activate the approved grant.
 
-- typecheck and lint
-- canonical/generated contract synchronization and contract validation
-- discovery cursor unit test
-- PostgreSQL discovery integration suite, empty-payout regression and migration
-  clean/replay/upgrade checks
-- production build with migrations 001-047
-- persisted V1 browser workflow: 1/1
-- release viewport matrix: 1/1, 24 screenshots, no horizontal overflow
+Alternatives: a privileged operator issues the same scoped invitation after verified
+contact, or an owner communicates a separately approved exact-location challenge code.
+Do not expose tenant search, treat raw IDs as authority, let owners activate support,
+or widen platform-admin reads. Release effect: owner-side approval/revocation is ready;
+self-service request/activate remains unavailable until this decision is approved and
+specified.
 
-The required one normal `corepack pnpm check`, its first result, protected migration
-byte verification, cumulative `git diff --check`, final commit SHA and stopped
-task-resource state are reported after the final integration run. Its initial
-integration result failed 578/579 because discovery setup had not revoked a
-temporary `CREATE` grant from `bm_queue_executor`; the migration 047 cleanup and focused
-post-failure evidence are recorded in the final task response.
+## Migration and security
 
-## Historical record
+Migrations 001-044 remain immutable. Migrations 045-047 are byte-identical to the
+required starting SHA:
 
-Earlier work established the six responsive module screens and browser-compatible
-same-origin reads. Its initial handoff correctly identified PNC, POS, people,
-payroll and administration discovery as dependencies, but its old `UI PARTIAL`
-matrices and pre-discovery browser banners are superseded by this document's
-authoritative sections. The prior aggregate passed environment, lint, typecheck,
-contracts, unit, integration and build; its initial full E2E run had two focus-ring
-contrast failures, and a later focused/full E2E rerun passed after correcting the
-shared focus color. That historical initial aggregate remains recorded as failed and
-is not reclassified.
+| Migration | SHA-256 |
+|---|---|
+| 045 | `b57f4d16e8e4b0288547420d42f3daea271062ae8ea20ee2a7b63760e88d193d` |
+| 046 | `8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47b2f09a9c08aea` |
+| 047 | `7bd948d0da15cb8a198c029eafa85e2b3a62f86665a4ab5d66ec0696b3f93a69` |
+| 048 | `477070b47fc5911e514684a8804c385fbefc36e96f0a96c2d5a6c6093b783a13` |
+
+Migration 048 is an additive repair for migration 045's empty-day set-returning helper
+gap. Its narrow security-definer trigger materializes the canonical business day before
+the snapshot foreign key is checked, uses `search_path = pg_catalog`, has no PUBLIC/app/
+worker execute grant, and revokes the temporary schema CREATE privilege. The migration
+itself fails if `bm_queue_executor` retains CREATE; `checkApplied` repeats that assertion
+permanently for clean, replay and upgrade cases. Existing runtime/worker RLS, function
+execution and table-grant assertions remain in the migration suite.
+
+Rollback is forward-fix only: do not rewrite 001-048 or delete retained business,
+revision, audit or outbox history. UI rollback removes the selector client/integrations
+and browser additions; migration 048 requires a separately reviewed additive rollback.
+
+## Validation and browser evidence
+
+Focused results on the exact pre-documentation tree:
+
+- `corepack pnpm lint`: PASS.
+- `corepack pnpm typecheck`: PASS.
+- `corepack pnpm build`: PASS; static collection logged known Better Auth schema
+  diagnostics against the development URL but the command exited 0.
+- Empty-payout focused integration: PASS, 1 passed / 20 skipped.
+- Integration and migration/security run: PASS, 30 files / 579 tests in 345.24s.
+- Persisted V1 browser journey: PASS, 1/1 in 14.3s; no unexpected console, page,
+  request or API errors.
+- `git diff --check`: PASS apart from Git's informational LF-to-CRLF warnings.
+
+The required final normal `corepack pnpm check` is run only after this handoff edit;
+its exact result is reported in the final delivery response. The earlier aggregate that
+failed 578/579 on retained executor CREATE remains a failed historical run and is not
+reclassified.
+
+Inspected populated screenshots:
+
+- `v1-operations-persisted-desktop.png` at 1366px: later-page PNC Safe Drop, payouts
+  and exact totals are visible.
+- `v1-pay-persisted-phone.png` at 390px: private advance state is readable without
+  horizontal overflow.
+- `v1-pos-persisted-desktop.png` at 1366px: version 2 current and version 1 replaced
+  recovery rows, clean evidence and current detail are visible.
+- `v1-administration-320.png` at 320px: searched membership, revoked permission,
+  revoked addressed support grant and assignments remain usable without overflow.
+
+## Next dependency-ready work
+
+Obtain product approval for the calculation-policy alignment, sales-category lifecycle,
+and privacy-safe support invitation. Then issue a bounded Foundation contract ticket
+before adding provisioning or bootstrap UI. No other approved V1 selector or mutation
+work remains in this task.

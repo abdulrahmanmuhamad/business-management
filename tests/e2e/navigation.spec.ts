@@ -526,6 +526,31 @@ test("320px shell keeps All Managed readable and long locations usable without o
   await page.screenshot({ path: testInfo.outputPath("bm023-manager-320-menu-long-location.png"), fullPage: true });
 });
 
+test("implemented module pages render without overflow across release viewports", async ({ page, request }, testInfo) => {
+  const pool = createDatabasePool(requiredDatabaseUrl("TEST_DATABASE_URL"));
+  let fixture: TenantFixture;
+  try { fixture = await createTwoLocationTenant(pool, "V1 Module Visual"); }
+  finally { await pool.end(); }
+
+  await signInWithOtp(page, request, fixture.ownerEmail);
+  const modules = [
+    ["operations", "Operations"], ["schedule", "Schedules And Access Windows"],
+    ["workforce", "Schedule And Workforce"], ["pay", "Pay, Advances And Repayments"],
+    ["pos", "POS Reports And Evidenced Sales"], ["administration", "Access And Support Administration"]
+  ] as const;
+  const viewports = [[320, 568], [390, 844], [768, 1024], [1366, 820]] as const;
+
+  for (const [width, height] of viewports) {
+    await page.setViewportSize({ width, height });
+    for (const [path, heading] of modules) {
+      await page.goto(`/${path}?location=${fixture.locationAId}`);
+      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`v1-${path}-${width}x${height}.png`), fullPage: true });
+    }
+  }
+});
+
 test("platform administrators without a valid support grant receive no business shell", async ({ browser, request }) => {
   const pool = createDatabasePool(requiredDatabaseUrl("TEST_DATABASE_URL"));
   const inspector = createDatabasePool(requiredDatabaseUrl("TEST_MIGRATION_DATABASE_URL"));

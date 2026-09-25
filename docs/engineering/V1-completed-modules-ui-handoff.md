@@ -4,6 +4,120 @@ Prepared: 2026-09-25
 
 Task branch: `codex/v1-completed-modules-ui`
 
+## Continuation checkpoint: corrected register and browser evidence
+
+Continuation start: `03f2ecc864598bbfede43072859c2ef75ee87976` (clean worktree, preserved).
+
+The first checkpoint's changed-file inventory was incomplete. Git shows
+`tests/unit/ui-shell.test.ts` in commit `03f2ecc` with 8 additions and 5 deletions;
+the handoff list omitted it. The current register uses Git inventory, not the old
+manual list.
+
+Classification used below:
+
+- **A — existing API, frontend incomplete:** payout revisions/correction/cancel,
+  workforce correction/review/cancel, schedule override, advance cancel/detail,
+  repayment history/reversal, allocation and support-session activation all have
+  routes. Their UI mechanics are now implemented where an authoritative selected
+  record supplies IDs and versions, but browser hydration is blocked as described
+  under B.
+- **B — confirmed API dependency:** authorized discovery is absent for PNC
+  machines, POS reports/categories, tenant people/memberships/permission grants,
+  support administrators/grants, calculation policies, and manager-visible pay
+  periods. Several read routes also require an `Origin` header on same-origin GET;
+  normal browsers omit that header and JavaScript cannot set it.
+- **C — unsupported capability previously assumed:** Safe Drop correction and
+  cancellation are not approved BM-012 routes. Current support is create/list/detail;
+  no endpoint should be invented.
+- **D — implemented UI without complete workflow evidence:** all six module pages
+  render responsively, but mutation journeys cannot be called independently QA-ready
+  until the browser-readable projections in B work and seeded record journeys pass.
+
+### Continuation capability matrix
+
+| Capability | Screen | Current API | Frontend state | Browser evidence |
+|---|---|---|---|---|
+| Safe Drop create/list/detail/evidence | `/operations` | safe-drop collection/detail; evidence intake/content | Readable detail and exact money implemented; PNC disabled; no unsupported edit/cancel | Rendered at 4 viewports; GET hydration blocked by Origin guard |
+| Payout create/detail/correct/cancel/history/evidence | `/operations` | payout collection/detail/corrections/cancellation/revisions | Selected-record flow, current-version commands, conditional vendor/check fields, readable history | Rendered; live list/detail blocked by Origin guard |
+| Schedule template/draft/publish/override | `/schedule` | templates, schedules, publish, override, assignments | Override added; no raw template ID; manager employee identity remains non-human-readable | Rendered; reads blocked by Origin guard |
+| Time logs and breaks | `/workforce` | own/location create/list/corrections | Optional break capture and selected-record correction added | Rendered; reads blocked by Origin guard |
+| Unscheduled work | `/workforce` | own/review list/detail/correct/cancel/decision | Selected-record detail, correction, employee cancellation and manager decision added | Rendered; reads blocked by Origin guard |
+| Employee-location and payday | `/workforce` | list/create/update, payday command | Update and payday forms use selected versions; create and manager selection await identity discovery | Rendered; reads blocked by Origin guard |
+| Advances and repayments | `/pay` | own/authorized list/detail/decision/cancel; repayment GET/POST/reversal | Detail, own cancellation, history and once-only reversal added; no raw ID/version inputs | Rendered; reads blocked by Origin guard |
+| Payment allocation | `/pay` | pay-allocation command plus payout/own-pay/advance projections | Uses payroll payout event/version and current projected targets; broader employee pay-period discovery remains missing | Rendered; reads blocked by Origin guard |
+| POS report and sales | `/pos` | submit/exact detail/sales; evidence | Session-current replacement and readable detail; raw report/evidence IDs removed; gross/void supported | Rendered; report/category discovery missing |
+| Membership, permission and support | `/administration` | command routes including support-session activation | Raw-ID forms removed; precise unavailable states shown | Rendered at 4 viewports |
+
+### Browser execution
+
+The tracked Playwright test `implemented module pages render without overflow across
+release viewports` authenticated a synthetic primary owner against migrated local
+PostgreSQL and the current production build. It visited Operations, Schedule,
+Workforce, Pay, POS and Administration at 320x568, 390x844, 768x1024 and
+1366x820, asserted no page-level horizontal overflow, and captured 24 full-page
+screenshots under the ignored Playwright `test-results` output. This is browser
+emulation, not real-device testing.
+
+Visual inspection found no clipped controls or incoherent overlap. It did expose
+the browser GET failure banners on Operations, Schedule, Workforce and Pay. Those
+are functional blockers, not cosmetic findings and are not hidden by the UI.
+
+### Minimal additive dependency briefs
+
+1. **Browser-readable GET guard.** User workflow: every hydrated list/detail page.
+   Missing capability: a same-origin read guard compatible with browser GET
+   semantics. Nearby APIs work in HTTP tests only because tests manually send
+   `Origin`. Repair the shared read guard or read routes without weakening session,
+   tenant, support-grant, location, privacy or cursor enforcement. Accept browser
+   GETs carrying normal same-origin Fetch Metadata, reject cross-site requests,
+   and add browser tests proving list/detail, authority loss and location switching.
+2. **PNC machine discovery.** User workflow: record a PNC Safe drop. Add a bounded,
+   location-filtered active-machine projection returning stable ID and human label.
+   Existing Safe Drop create accepts a machine ID but cannot discover one. Conceal
+   foreign/inactive machines and test cursor authority changes. Do not add PNC
+   reconciliation.
+3. **POS report and category discovery.** User workflow: reopen/replace a report and
+   enter contracted categories. Exact-ID detail and sales submit cannot discover
+   records or configured categories. Add bounded location/date/status report search
+   and active category projection; preserve responsibility, evidence, version and
+   tenant filters. Test replacement conflict, missing report and cross-tenant concealment.
+4. **People and workforce policy discovery.** User workflow: identify employees,
+   create/update employee-location records, schedule, configure rate/payday, and
+   allocate another employee's pay period. Add bounded tenant/location people and
+   membership projection with display name, active role, employee-location ID/version;
+   add authorized calculation-policy and pay-period projections. Existing command
+   routes and identifier-only employee-location rows do not suffice. Payroll fields
+   remain owner/authorized-manager private.
+5. **Administration and support discovery.** User workflow: membership/assignment/
+   permission administration and support request/approval/revoke/activation. Add
+   bounded user/member/grant/platform-administrator and addressed support-grant
+   projections with status, scope, expiry and version. Existing commands and
+   `/session/support-grant` cannot supply safe selectors. Enforce tenant isolation,
+   protected-primary-owner rules, addressed-admin privacy, grant expiry/revocation,
+   and cursor authority changes.
+
+Current verdict: **UI PARTIAL — CONFIRMED DEPENDENCIES REMAIN**.
+
+### Continuation validation record
+
+- Isolated native PostgreSQL 18.6 started on `127.0.0.1:55439` after the
+  documented default `55432` was found occupied. Development and test databases
+  applied migrations 001–044; the normal check replay reported all 44 unchanged.
+- Focused final checks: typecheck pass; lint pass; contracts pass; build pass;
+  unit 30 files / 448 tests pass; integration 29 files / 571 tests pass;
+  `git diff --check` pass.
+- Focused module browser matrix: 1 test pass, 24 screenshots inspected. The first
+  normal `pnpm check` reached E2E with 59/61 passing; two focus-contrast assertions
+  failed after the new global ring used a light color on white. The ring was
+  corrected through the existing `--focus-ring` variable without changing tests.
+  Both focused failures then passed 2/2 and the final full E2E suite passed 61/61.
+- The normal `pnpm check` itself is recorded as failed because of those initial two
+  E2E results; its environment, lint, typecheck, contracts, unit, integration and
+  build stages passed. No retry count or timeout was changed.
+- Protected diff from original base for `packages/database/migrations`,
+  `apps/web/app/api`, and `packages/contracts/src/generated`: empty. No schema,
+  API route, generated contract, event, external account or deployment changed.
+
 Base verified:
 
 - Worktree root: `D:\bm-v1-completed-modules-ui`.
@@ -68,6 +182,7 @@ Base verified:
 - `apps/web/app/administration/administration-client.tsx`
 - `docs/engineering/V1-mobile-frontend-and-release-readiness.md`
 - `docs/engineering/V1-completed-modules-ui-handoff.md`
+- `tests/unit/ui-shell.test.ts`
 
 ## Validation
 

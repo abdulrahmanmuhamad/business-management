@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, assignLocation, createDatabasePool, createTenantFoundation,
@@ -7,6 +8,7 @@ import {
   , mutateSalesCategory
 } from "../../packages/database/src/index.js";
 
+if(existsSync(".env"))process.loadEnvFile(".env");
 const runtimeUrl=process.env.TEST_DATABASE_URL;
 const migrationUrl=process.env.TEST_MIGRATION_DATABASE_URL;
 if(!runtimeUrl || !migrationUrl)throw new Error("Discovery integration tests require test database URLs.");

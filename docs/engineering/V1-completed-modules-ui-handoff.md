@@ -6,20 +6,19 @@ Task: Finish V1 selector usability and acceptance; resolve exact contract gaps
 
 Branch: `codex/v1-completed-modules-ui`
 
-Required start: `cebf06ead347ce8a55782bc69d473ed05bbadeaa`
+Required validation start: `1886c431538ef70f33aceedfab5978402690bffa`
 
 Original protected base: `14869dca04c1e582a28a69aa9f26b4f48d9a6107`
 
 ## Authoritative current status
 
-Verdict: **APPROVED V1 UI WORK COMPLETE; TWO PRODUCT DECISION AREAS REMAIN**.
+Verdict: **READY FOR INDEPENDENT WHOLE-BRANCH QA**.
 
 Every included workflow supported by an approved API is implemented and validated,
 including bounded selector search/continuation and the previously unproven browser
-mutations. This is not labeled `UI COMPLETE - READY FOR INDEPENDENT QA` because
-ordinary configuration provisioning and support-request bootstrap require the exact
-decisions below. No raw-ID fallback, unrestricted directory, invented financial
-policy or owner-controlled support activation was added.
+mutations. The approved configuration provisioning and support-request bootstrap
+decisions are implemented and validated. No raw-ID fallback, unrestricted directory,
+invented financial policy or owner-controlled support activation was added.
 
 Independent QA and merge approval remain required. Production deployment is separate.
 
@@ -202,9 +201,141 @@ Focused acceptance on the final implementation:
 - Authenticated configuration browser journey: PASS, 1/1 at desktop and 390px,
   including category create/availability/history, invitation redemption, owner
   approval, and administrator activation.
-- Final normal `corepack pnpm check`: FAIL at unit tests, 449/450; corrected focused
-  workforce HTTP-boundary suite: PASS, 3/3; complete unit rerun: PASS, 450/450. The
-  aggregate did not reach its later integration, build, or browser stages.
-- The broader persisted browser journey failed in its pre-existing payroll-payout
-  step before reaching the new screens (`The requested payout was not found`). This
-  remains a recorded residual test failure and was not reclassified.
+- Final normal `corepack pnpm check` after the authorized policy-boundary correction
+  initially failed at unit tests, 449/450; corrected focused workforce HTTP-boundary
+  suite: PASS, 3/3; complete unit rerun: PASS, 450/450. That historical aggregate did
+  not reach its later integration, build, or browser stages.
+
+## Final validation closure
+
+Starting state was verified on branch `codex/v1-completed-modules-ui` at
+`1886c431538ef70f33aceedfab5978402690bffa` with a clean source tree before this
+validation pass. The isolated environment used `COMPOSE_PROJECT_NAME=
+bm_v1_completed_modules_ui_validation`, PostgreSQL on `127.0.0.1:55449`, and only
+ignored local `.env` / `.local` state.
+
+Payout failure reproduction and root cause:
+
+- Command misuse was recorded first: `corepack pnpm test:e2e
+  tests/e2e/v1-browser-read-workflows.spec.ts --project=chromium` failed because this
+  repository has no named Playwright projects.
+- The actual broader authenticated browser journey was reproduced with
+  `corepack pnpm test:e2e tests/e2e/v1-browser-read-workflows.spec.ts` and failed in
+  the payroll-payout step with UI alert `The requested payout was not found`.
+- The failed request was the Payroll payout create call for `USD 50.00`; the selected
+  `v1-browser-worker employee` remained visible, but no payout row was persisted for
+  the browser journey.
+- Foundation correctly preserved nondisclosing BM404 behavior. The demonstrated
+  cause was an invalid/stale browser fixture authority state: `createTenantActor`
+  created the worker membership at `statement_timestamp()`, while the test backdated
+  the payout to `2026-09-25T09:30:00.000Z`. Migration 035 requires the pay-subject
+  membership to be active at `NEW.occurred_at`, so the employee location was not an
+  authorized pay subject for that historical payout instant.
+- The correction is limited to the browser fixture: the worker membership is dated to
+  `2020-01-01T00:00:00Z` before the payout step. The regression waits for the exact
+  location payout POST, asserts HTTP 201, verifies `USD 50.00` is rendered, and proves
+  the persisted `bm.operation_records` / `bm.payout_revisions` row has purpose
+  `Payroll`, amount `5000`, the expected pay-subject employee location, and a
+  non-null economic event. No production authorization, payout contract, idempotency,
+  privacy behavior or financial effect was broadened.
+
+Approved decision-boundary confirmation:
+
+- Category delegation is functional: a tenant-scoped `sales_categories` grant covers
+  the whole category lifecycle, including categories created after the grant. No
+  per-category delegation is required.
+- Tenant-wide category management and location-scoped availability management remain
+  distinct. Location-scoped authority cannot create, rename, activate, deactivate, or
+  otherwise mutate shared tenant definitions.
+- Historical category snapshots and financial results remain unchanged; evidenced
+  sales retain captured category/source JSON, and BM-017 fixtures now create approved
+  category definitions instead of relying on obsolete hardcoded IDs.
+- Calculation policy selection is server-owned. New V1 hourly earnings rates select
+  `v1_hourly_earnings`; existing policy UUID references and historical payroll rows
+  are not silently assigned guessed semantics.
+- Support invitations are exact-recipient, hash-stored, revocable, single-use through
+  idempotent redemption, and expire after 24 hours.
+- Invitation redemption alone grants no business access. Owner approval and separate
+  administrator activation are still required before any business shell/discovery
+  access is available.
+- Optional workweek grouping remains explicitly deferred; the V1 UI does not expose a
+  grouping control or imply cross-location payroll consolidation.
+- Event `configuration.sales-category.changed.v1` has synchronized canonical and
+  generated definitions. The emitted payload is bounded and privacy-safe; it carries
+  category and location identifiers plus action/revision metadata, not business
+  evidence payloads or support invitation secrets.
+
+Initial final-validation failures preserved:
+
+- First post-payout aggregate `corepack pnpm check`: env, lint, typecheck,
+  contracts, and unit passed; integration failed with 4 failed files / 27 passed
+  files, 5 failed tests / 571 passed tests. Causes were direct Vitest env loading for
+  V1 integration files, BM-017 fixtures that lacked now-required configured category
+  rows, and default PUBLIC execute visibility on V1 configuration helper routines.
+- Second aggregate after targeted fixes: env, lint, typecheck, contracts, unit, and
+  most integration passed; migration integration failed with 1 failed file / 30 passed
+  files, 1 failed test / 584 passed tests because a migration replay expectation still
+  sliced the last 19 migrations after additive migration 050. The stale assertion was
+  updated to the last 20 migrations.
+
+Final required gates on the corrected tree:
+
+- `corepack pnpm contracts:check`: PASS; OpenAPI 3.1, 18 event bindings, 126 schema
+  examples, and 59 semantic examples.
+- Focused broader browser regression:
+  `corepack pnpm test:e2e tests/e2e/v1-browser-read-workflows.spec.ts`: PASS, 1/1 in
+  25.1s, including the persisted Payroll payout row and the V1 category/support
+  workflows.
+- Focused integration after the demonstrated fixes:
+  `corepack pnpm exec vitest run --config vitest.integration.config.ts
+  tests/integration/bm017-pos-foundation.test.ts tests/integration/evidence-queue.test.ts
+  tests/integration/v1-configuration-support.test.ts tests/integration/v1-discovery.test.ts
+  --no-file-parallelism`: PASS, 4 files / 71 tests.
+- Focused migration regression:
+  `corepack pnpm exec vitest run --config vitest.integration.config.ts
+  tests/integration/migrations.test.ts --no-file-parallelism`: PASS, 1 file / 68
+  tests.
+- Final normal `corepack pnpm check`: PASS. Unit: 31 files / 450 tests. Integration:
+  31 files / 585 tests. E2E: 64/64 tests in 2.5m. Build completed before E2E, and the
+  outage database was removed and absence verified.
+- `git diff --check`: PASS with only informational LF-to-CRLF warnings for modified
+  test files.
+- `git diff 1886c431538ef70f33aceedfab5978402690bffa --check`: PASS with the same
+  informational LF-to-CRLF warnings.
+
+Migration hashes and inventory:
+
+- Migration 049 SHA-256:
+  `58FA43CC5F33D8C928122EB6A2B8BC4C91F2D70A903C749C98DCEFFD1697CC44`.
+- Migration 050 SHA-256:
+  `F965F3067EA015E14F1802257FE3F8EBD327FC8AC177D2232E0FB8415F8BDF5D`.
+- Migrations 001-049 were not modified by this validation pass. Additive migration
+  050 only hardens helper function ownership/execute grants for internal
+  configuration routines; it does not change runtime contracts, canonical events, or
+  persisted business data.
+
+Changed-file inventory:
+
+- `packages/database/migrations/050_v1_configuration_helper_execute_hardening.sql`
+  adds the privilege hardening forward migration.
+- `tests/e2e/v1-browser-read-workflows.spec.ts` fixes the stale employee membership
+  fixture date and adds persisted payout regression proof.
+- `tests/integration/bm017-pos-foundation.test.ts` creates explicit configured sales
+  categories for BM-017 evidenced sales fixtures.
+- `tests/integration/migrations.test.ts` registers migration 050 and updates replay
+  expectations.
+- `tests/integration/v1-configuration-support.test.ts` and
+  `tests/integration/v1-discovery.test.ts` load ignored local `.env` settings when
+  run directly through Vitest.
+- `docs/engineering/V1-completed-modules-ui-handoff.md` records this closure.
+
+Cleanup and remaining gaps:
+
+- Temporary payout inspection script was deleted. Only ignored local environment/data
+  files remain for validation infrastructure.
+- No complete in-scope UI or acceptance blocker remains. Independent whole-branch QA,
+  lead approval before merge, and human approval before production release are still
+  required.
+- Rollback remains forward-fix only for migrations 049 and 050. Do not rewrite
+  retained configuration, audit, invitation, category snapshot, payout, payroll or
+  outbox history.

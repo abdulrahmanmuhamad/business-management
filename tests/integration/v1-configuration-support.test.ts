@@ -1,4 +1,5 @@
 import { createHash,randomBytes,randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { afterAll,beforeAll,describe,expect,it } from "vitest";
 import {
   activateSupportGrantSession,addTenantMembership,approveOrExtendSupportGrant,assignLocation,
@@ -8,6 +9,7 @@ import {
   resolvePolicyContext,revokeSupportInvitation
 } from "../../packages/database/src/index.js";
 
+if(existsSync(".env"))process.loadEnvFile(".env");
 const runtimeUrl=process.env.TEST_DATABASE_URL,migrationUrl=process.env.TEST_MIGRATION_DATABASE_URL;
 if(!runtimeUrl||!migrationUrl)throw new Error("V1 configuration tests require test database URLs.");
 const runtime=createDatabasePool(runtimeUrl),inspector=createDatabasePool(migrationUrl);

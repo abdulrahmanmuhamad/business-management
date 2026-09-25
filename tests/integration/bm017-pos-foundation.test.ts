@@ -12,6 +12,7 @@ import {
   createTenantFoundation,
   delegatePermission,
   getPosReport,
+  mutateSalesCategory,
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
@@ -68,6 +69,13 @@ type Outcome<T> = { readonly status: "fulfilled"; readonly value: T } |
 type SalesPayload = Pick<RecordEvidencedSalesInput, "gross_sales" | "void_total" | "categories">;
 const maxMoney = "9223372036854775807";
 const overMaxMoney = "9223372036854775808";
+const configuredSalesCategories = [
+  "00000000-0000-5000-8000-000000000101",
+  "00000000-0000-5000-8000-000000000102",
+  "00000000-0000-5000-8000-000000000103",
+  "00000000-0000-5000-8000-000000000121",
+  "00000000-0000-5000-8000-000000000122"
+] as const;
 
 function observed<T>(promise: Promise<T>): Promise<Outcome<T>> {
   return promise.then(
@@ -167,6 +175,16 @@ async function fixture(label: string, responsibility: "pos_report" | "safe_drops
   const ownerUserId = await identity(`${label}-owner`);
   const ownerMembershipId = await provisionTenantPrimaryOwner(pool, tenantId, ownerUserId);
   const owner = { userId: ownerUserId, membershipId: ownerMembershipId, sessionId: await session(ownerUserId, tenantId) };
+  for (const [index, categoryId] of configuredSalesCategories.entries()) {
+    await mutateSalesCategory(pool, {
+      sessionId: owner.sessionId,
+      locationId,
+      categoryId,
+      action: "create",
+      label: `BM-017 category ${index + 1}`,
+      idempotencyKey: randomUUID()
+    });
+  }
   const employee = await actor({ tenantId, locationId, owner }, "employee", `${label}-employee`);
   const employeeOperationsGrantId = await grantOperations({ tenantId, locationId, owner }, employee.membershipId, ["view", "create"]);
   const assignmentId = await publishAssignment({ tenantId, locationId, owner }, employee, responsibility);

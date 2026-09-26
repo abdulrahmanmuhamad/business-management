@@ -114,12 +114,12 @@ export function parseEmployeeLocationChange(value: unknown) {
       employerWorkweekGroupId: body.employer_workweek_group_id as string | null } : null;
 }
 export function parseRate(value: unknown) {
-  const body = strict(value, ["hourly_rate", "currency", "effective_from", "effective_until", "calculation_policy_id", "employee_location_id"]);
+  const body = strict(value, ["hourly_rate", "currency", "effective_from", "effective_until", "employee_location_id"]);
   return body !== null && typeof body.hourly_rate === "string" && QUANTITY.test(body.hourly_rate) &&
     typeof body.currency === "string" && /^[A-Z]{3}$/u.test(body.currency) && instant(body.effective_from) &&
-    (body.effective_until === null || instant(body.effective_until)) && uuid(body.calculation_policy_id) && uuid(body.employee_location_id)
+    (body.effective_until === null || instant(body.effective_until)) && uuid(body.employee_location_id)
     ? { hourlyRate: body.hourly_rate, currency: body.currency, effectiveFrom: body.effective_from,
-      effectiveUntil: body.effective_until as string | null, calculationPolicyId: body.calculation_policy_id,
+      effectiveUntil: body.effective_until as string | null,
       employeeLocationId: body.employee_location_id } : null;
 }
 export function parsePayday(value: unknown) {

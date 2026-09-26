@@ -15,7 +15,7 @@ export const permissionFeatures = [
   "about", "profitability", "margins", "payroll", "employee_rates", "bank_card_data",
   "financial_reports", "tax_review_flags", "integration_settings", "support_grants",
   "memberships", "location_assignments", "permissions", "evidence", "schedules",
-  "operations", "advances", "retention"
+  "operations", "advances", "retention", "sales_categories"
 ] as const;
 
 export type PermissionFeature = typeof permissionFeatures[number];
@@ -105,7 +105,7 @@ export function canDelegateGrant(
   return actorGrants.some((grant) =>
     grant.canDelegate && grant.feature === proposed.feature &&
     (grant.locationId === proposed.locationId ||
-      (["evidence", "schedules", "operations"].includes(grant.feature) &&
+      (["evidence", "schedules", "operations", "sales_categories"].includes(grant.feature) &&
         grant.locationId === null && proposed.locationId !== null)) &&
     proposed.actions.every((action) => grant.actions.includes(action)) &&
     proposed.fields.every((field) => grant.fields.includes("*") || grant.fields.includes(field)) &&

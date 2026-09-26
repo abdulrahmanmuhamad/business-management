@@ -141,9 +141,72 @@ async function vendorState(tenantId: string) {
     , [tenantId])).rows[0];
 }
 
+async function payoutEffects(tenantId: string) {
+  return (await inspector.query<{
+    payouts: number; audits: number; outbox: number; economic_events: number;
+  }>(
+    `SELECT
+       (SELECT count(*)::int FROM bm.operation_records WHERE tenant_id=$1 AND kind='payout') AS payouts,
+       (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1 AND action='operations.payout.created') AS audits,
+       (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_type='payout') AS outbox,
+       (SELECT count(*)::int FROM bm.economic_events WHERE tenant_id=$1) AS economic_events`,
+    [tenantId]
+  )).rows[0];
+}
+
 afterAll(async () => { await pool.end(); await inspector.end(); });
 
 describe("BM-013 Foundation follow-up", () => {
+  it("returns a stable empty payout snapshot before the first payout exists", async () => {
+    const target = await fixture("empty-payout-day");
+    const before = await payoutEffects(target.tenantId);
+
+    const page = await listPayouts(pool, {
+      sessionId: target.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17",
+      limit: 25
+    });
+
+    expect(page).toMatchObject({
+      snapshotId: expect.any(String),
+      asOf: expect.any(String),
+      items: [],
+      hasMore: false,
+      nextKey: null
+    });
+    expect(await payoutEffects(target.tenantId)).toEqual(before);
+
+    const created = await createPayout(pool, payoutInput(target, "2026-09-17T12:00:00-04:00"));
+    expect(created).toMatchObject({ version: 1, businessDate: "2026-09-17" });
+    const fresh = await listPayouts(pool, {
+      sessionId: target.sessionId,
+      locationId: target.locationId,
+      businessDate: "2026-09-17",
+      limit: 25
+    });
+    expect(fresh.items).toHaveLength(1);
+    expect(fresh.items[0]).toMatchObject({ id: created.id });
+
+    const concurrentTarget = await fixture("concurrent-empty-payout-day");
+    const [concurrentPage, concurrentCreated] = await Promise.all([
+      listPayouts(pool, {
+        sessionId: concurrentTarget.sessionId,
+        locationId: concurrentTarget.locationId,
+        businessDate: "2026-09-18",
+        limit: 25
+      }),
+      createPayout(pool, payoutInput(concurrentTarget, "2026-09-18T12:00:00-04:00"))
+    ]);
+    expect(concurrentPage.items).toSatisfy((items: readonly unknown[]) => items.length <= 1);
+    expect((await listPayouts(pool, {
+      sessionId: concurrentTarget.sessionId,
+      locationId: concurrentTarget.locationId,
+      businessDate: "2026-09-18",
+      limit: 25
+    })).items).toContainEqual(expect.objectContaining({ id: concurrentCreated.id }));
+  });
+
   it("enforces tenant-wide normalized identity atomically without exposing it", async () => {
     const target = await fixture("identity");
     const command = {

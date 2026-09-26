@@ -3,7 +3,7 @@ import {
   getAuthorizedAdvance, getOwnPay, listAdvanceRepaymentHistory, listAuthorizedAdvances,
   listOwnAdvances, recordAdvanceRepayment, requestOwnAdvance, reverseAdvanceRepayment
 } from "@bm/database";
-import { requireSameOrigin } from "./api-security";
+import { requireSameOrigin, requireSameOriginRead } from "./api-security";
 import {
   consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit,
   type BusinessMutationOperation, type BusinessReadOperation
@@ -23,7 +23,10 @@ type Current = NonNullable<Awaited<ReturnType<typeof authenticatedContext>>>;
 type Params<T> = { params: Promise<T> };
 
 async function current(request: Request, allowListQuery = false): Promise<Current | Response> {
-  if (!requireSameOrigin(request)) return payrollError("FORBIDDEN", 403, "Request origin is not authorized.");
+  const originAllowed = request.method === "GET" || request.method === "HEAD"
+    ? requireSameOriginRead(request)
+    : requireSameOrigin(request);
+  if (!originAllowed) return payrollError("FORBIDDEN", 403, "Request origin is not authorized.");
   if (!allowListQuery && new URL(request.url).searchParams.size !== 0) {
     return payrollError("INVALID_REQUEST", 400, "Query parameters are not accepted for this operation.");
   }

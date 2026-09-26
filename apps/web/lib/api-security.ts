@@ -6,6 +6,27 @@ export function requireSameOrigin(request: Request): boolean {
   return origin === new URL(configured).origin && (fetchSite === null || fetchSite === "same-origin");
 }
 
+export function requireSameOriginRead(request: Request): boolean {
+  if (request.method !== "GET" && request.method !== "HEAD") return false;
+  const configured = process.env.BETTER_AUTH_URL;
+  if (configured === undefined) return false;
+  let configuredOrigin: string;
+  let requestOrigin: string;
+  try {
+    configuredOrigin = new URL(configured).origin;
+    requestOrigin = new URL(request.url).origin;
+  } catch {
+    return false;
+  }
+  if (requestOrigin !== configuredOrigin) return false;
+
+  const origin = request.headers.get("origin");
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite !== null && fetchSite !== "same-origin") return false;
+  if (origin !== null) return origin === configuredOrigin;
+  return fetchSite === "same-origin";
+}
+
 export function objectBody(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }

@@ -2976,11 +2976,11 @@
     {
       "name": "advance repayment create request",
       "schema": "AdvanceRepaymentCreate",
-    "valid": true,
-    "value": {
-      "amount": {
-        "currency": "USD",
-        "minor_units": "6000"
+      "valid": true,
+      "value": {
+        "amount": {
+          "currency": "USD",
+          "minor_units": "6000"
         },
         "actual_repayment_at": "2026-09-23T17:00:00Z"
       }

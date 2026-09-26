@@ -162,7 +162,8 @@ export interface RateInput extends TimekeepingSessionContext {
   readonly currency: string;
   readonly effectiveFrom: string;
   readonly effectiveUntil: string | null;
-  readonly calculationPolicyId: string;
+  /** Historical callers may provide an explicit policy. New V1 callers use the approved system policy. */
+  readonly calculationPolicyId?: string;
   readonly idempotencyKey: string;
 }
 
@@ -519,16 +520,18 @@ export function setEffectiveRate(pool: DatabasePool, input: RateInput): Promise<
   if (!/^[A-Z]{3}$/u.test(input.currency)) throw new TypeError("currency must be ISO-style uppercase text.");
   assertInstant(input.effectiveFrom, "effectiveFrom");
   if (input.effectiveUntil !== null) assertInstant(input.effectiveUntil, "effectiveUntil");
-  assertUuid(input.calculationPolicyId, "calculationPolicyId");
+  if (input.calculationPolicyId !== undefined) assertUuid(input.calculationPolicyId, "calculationPolicyId");
   assertIdempotencyKey(input.idempotencyKey);
-  return withApplicationTransaction(pool, (client) => selectJson(client,
-    `SELECT bm.set_employee_location_rate(
-       $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9,$10
-     ) AS result`,
-    [input.sessionId, input.supportGrantId ?? null, input.locationId, input.employeeLocationId,
-      input.hourlyRate, input.currency, input.effectiveFrom, input.effectiveUntil,
-      input.calculationPolicyId, input.idempotencyKey]
-  ));
+  return withApplicationTransaction(pool, (client) => input.calculationPolicyId === undefined
+    ? selectJson(client, `SELECT bm.set_employee_location_rate_v1(
+       $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9) AS result`,
+      [input.sessionId,input.supportGrantId??null,input.locationId,input.employeeLocationId,
+        input.hourlyRate,input.currency,input.effectiveFrom,input.effectiveUntil,input.idempotencyKey])
+    : selectJson(client, `SELECT bm.set_employee_location_rate(
+       $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz,$9,$10) AS result`,
+      [input.sessionId,input.supportGrantId??null,input.locationId,input.employeeLocationId,
+        input.hourlyRate,input.currency,input.effectiveFrom,input.effectiveUntil,
+        input.calculationPolicyId,input.idempotencyKey]));
 }
 
 export function setPayday(pool: DatabasePool, input: PaydayInput): Promise<MutationReceipt> {

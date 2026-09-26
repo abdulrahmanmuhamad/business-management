@@ -526,6 +526,75 @@ test("320px shell keeps All Managed readable and long locations usable without o
   await page.screenshot({ path: testInfo.outputPath("bm023-manager-320-menu-long-location.png"), fullPage: true });
 });
 
+test("implemented module pages render without overflow across release viewports", async ({ page, request }, testInfo) => {
+  const pool = createDatabasePool(requiredDatabaseUrl("TEST_DATABASE_URL"));
+  let fixture: TenantFixture;
+  try { fixture = await createTwoLocationTenant(pool, "V1 Module Visual"); }
+  finally { await pool.end(); }
+
+  await signInWithOtp(page, request, fixture.ownerEmail);
+  const modules = [
+    ["operations", "Operations"], ["schedule", "Schedules And Access Windows"],
+    ["workforce", "Schedule And Workforce"], ["pay", "Pay, Advances And Repayments"],
+    ["pos", "POS Reports And Evidenced Sales"], ["administration", "Access And Support Administration"]
+  ] as const;
+  const viewports = [[320, 568], [390, 844], [768, 1024], [1366, 820]] as const;
+
+  for (const [width, height] of viewports) {
+    await page.setViewportSize({ width, height });
+    for (const [path, heading] of modules) {
+      await page.goto(`/${path}?location=${fixture.locationAId}`);
+      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`v1-${path}-${width}x${height}.png`), fullPage: true });
+    }
+  }
+});
+
+test("browser same-origin workforce reads carry trusted fetch metadata", async ({ page, request }) => {
+  const pool = createDatabasePool(requiredDatabaseUrl("TEST_DATABASE_URL"));
+  let fixture: TenantFixture;
+  let foreign: TenantFixture;
+  try {
+    fixture = await createTwoLocationTenant(pool, "V1 Browser Read");
+    foreign = await createTwoLocationTenant(pool, "V1 Foreign Browser Read");
+  }
+  finally { await pool.end(); }
+
+  await page.goto("/sign-in");
+  const unauthenticated = await page.evaluate(async (path) => {
+    const response = await fetch(path);
+    return { status: response.status, body: await response.json() as unknown };
+  }, `/api/v1/locations/${fixture.locationAId}/employee-locations`);
+  expect(unauthenticated.status).toBe(401);
+  expect(unauthenticated.body).toMatchObject({ code: "UNAUTHENTICATED" });
+  expect(unauthenticated.body).not.toHaveProperty("items");
+
+  await signInWithOtp(page, request, fixture.ownerEmail);
+  const crossTenant = await page.evaluate(async (path) => {
+    const response = await fetch(path);
+    return { status: response.status, body: await response.json() as unknown };
+  }, `/api/v1/locations/${foreign.locationAId}/employee-locations`);
+  expect(crossTenant.status).toBe(404);
+  expect(crossTenant.body).toMatchObject({ code: "NOT_FOUND" });
+  expect(crossTenant.body).not.toHaveProperty("items");
+
+  const responsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === `/api/v1/locations/${fixture.locationAId}/discovery` &&
+      url.searchParams.get("kind") === "person";
+  });
+  await page.goto(`/workforce?location=${fixture.locationAId}`);
+  const response = await responsePromise;
+  const headers = await response.request().allHeaders();
+
+  expect(headers.origin).toBeUndefined();
+  expect(headers["sec-fetch-site"]).toBe("same-origin");
+  expect(response.status()).toBe(200);
+  await expect(response.json()).resolves.toMatchObject({ items: expect.any(Array) });
+  await expect(page.getByText("Request origin is not authorized.", { exact: true })).toHaveCount(0);
+});
+
 test("platform administrators without a valid support grant receive no business shell", async ({ browser, request }) => {
   const pool = createDatabasePool(requiredDatabaseUrl("TEST_DATABASE_URL"));
   const inspector = createDatabasePool(requiredDatabaseUrl("TEST_MIGRATION_DATABASE_URL"));
@@ -636,7 +705,7 @@ test("support mode identifies scope and loses business context after revocation"
     await signInWithOtp(administratorPage, request, administratorEmail);
     const selection = await administratorPage.request.post("/api/v1/session/support-grant", {
       headers: { origin: "http://localhost:3100", "content-type": "application/json" },
-      data: { tenantId: fixture.tenantId, grantId: supportGrantId }
+      data: { grantId: supportGrantId }
     });
     expect(selection.status()).toBe(200);
     await administratorPage.goto("/");

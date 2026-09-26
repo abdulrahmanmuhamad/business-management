@@ -13,6 +13,7 @@ import {
   claimNextDurableJob,
   commitEvidenceContent,
   createDatabasePool,
+  createPayout,
   createSafeDrop,
   createTenantFoundation,
   createScheduleVersion,
@@ -21,6 +22,7 @@ import {
   delegatePermission,
   executeClaimedDurableJob,
   getEvidenceUploadContext,
+  listPayouts,
   processOneEvidenceVerificationJobEnqueue,
   provisionIdentity,
   provisionTenantPrimaryOwner,
@@ -109,6 +111,15 @@ const bm016ApplicationAlignmentMigrations = ["043_bm016_application_contract_ali
 const bm016ApplicationAlignmentChecksum = "e1e401b9891d734c2c622cd01d63e723db128ecb0e738a1157ca824627c7f029";
 const bm017PosReportsSalesMigrations = ["044_bm017_pos_reports_sales.sql"];
 const bm017PosReportsSalesChecksum = "3f319070263a54ee5dc4cca8dab570302c3089c0ec21384f38ba11d5ee15f78f";
+const emptyPayoutDayMigrations = ["045_empty_payout_day_snapshot.sql"];
+const emptyPayoutDayChecksum = "b57f4d16e8e4b0288547420d42f3daea271062ae8ea20ee2a7b63760e88d193d";
+const v1DiscoveryMigrations = ["046_v1_discovery.sql"];
+const v1DiscoveryChecksum = "8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47b2f09a9c08aea";
+const schedulePeopleDiscoveryMigrations = ["047_schedule_people_discovery.sql"];
+const schedulePeopleDiscoveryChecksum = "7bd948d0da15cb8a198c029eafa85e2b3a62f86665a4ab5d66ec0696b3f93a69";
+const payoutSnapshotGuardMigrations = ["048_payout_snapshot_business_day_guard.sql"];
+const v1ConfigurationMigrations = ["049_v1_configuration_support_bootstrap.sql"];
+const v1ConfigurationHardeningMigrations = ["050_v1_configuration_helper_execute_hardening.sql"];
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -118,7 +129,9 @@ const allMigrations = [
   ...bm014FoundationMigrations, ...bm014ReasonVisibilityMigrations,
   ...bm015TimekeepingMigrations, ...bm015BridgeMigrations, ...bm015ManagerMigrations,
   ...bm015EmployeeLocationMigrations, ...bm016PayrollMigrations,
-  ...bm016ApplicationAlignmentMigrations, ...bm017PosReportsSalesMigrations
+  ...bm016ApplicationAlignmentMigrations, ...bm017PosReportsSalesMigrations,
+  ...emptyPayoutDayMigrations, ...v1DiscoveryMigrations, ...schedulePeopleDiscoveryMigrations,
+  ...payoutSnapshotGuardMigrations, ...v1ConfigurationMigrations, ...v1ConfigurationHardeningMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -208,6 +221,9 @@ async function checkApplied(url: string) {
     const rows = (await pool.query("SELECT name, checksum FROM bm_migrations.applied ORDER BY name")).rows;
     expect(rows.map((row) => row.name)).toEqual(allMigrations);
     for (const row of rows) expect(row.checksum).toBe(migrationChecksums(readFileSync(resolve(directory, row.name))).checksum);
+    expect((await pool.query(
+      "SELECT has_schema_privilege('bm_queue_executor','bm','CREATE') AS allowed"
+    )).rows).toEqual([{ allowed: false }]);
     expect((await pool.query("SELECT relforcerowsecurity FROM pg_class WHERE oid = 'bm.outbox_deliveries'::regclass")).rows[0]?.relforcerowsecurity).toBe(true);
     const currentScheduleIndex = (await pool.query<{ indexdef: string }>(
       `SELECT indexdef FROM pg_indexes
@@ -802,7 +818,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-14)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-20)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -816,7 +832,13 @@ describe("forward migration discipline", () => {
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
           "applied 043_bm016_application_contract_alignment.sql",
-          "applied 044_bm017_pos_reports_sales.sql"
+          "applied 044_bm017_pos_reports_sales.sql",
+          "applied 045_empty_payout_day_snapshot.sql",
+          "applied 046_v1_discovery.sql",
+          "applied 047_schedule_people_discovery.sql",
+          "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
+          ,"applied 050_v1_configuration_helper_execute_hardening.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1176,7 +1198,8 @@ describe("forward migration discipline", () => {
                             WHERE row.tenant_id=$1 AND row.id=$2),
              'permissions',(SELECT jsonb_agg(to_jsonb(row) ORDER BY row.id)
                               FROM bm.permission_grants AS row
-                             WHERE row.tenant_id=$1 AND row.membership_id=$2),
+                             WHERE row.tenant_id=$1 AND row.membership_id=$2
+                               AND row.feature<>'sales_categories'),
              'schedule',(SELECT to_jsonb(row) FROM bm.schedule_location_settings AS row
                          WHERE row.tenant_id=$1 AND row.location_id=$3),
              'support',(SELECT to_jsonb(row) FROM bm.support_grants AS row
@@ -1235,6 +1258,9 @@ describe("forward migration discipline", () => {
           }
         ]);
         expect(await dataSnapshot()).toEqual(dataBefore);
+        expect((await database.query<{count:string}>(`SELECT count(*) FROM bm.permission_grants
+          WHERE tenant_id=$1 AND membership_id=$2 AND feature='sales_categories' AND grant_source='role_template'`,
+          [tenantId,ownerMembershipId])).rows[0]?.count).toBe("1");
         await checkApplied(url);
       } finally {
         await Promise.all([runtime.end(), database.end()]);
@@ -1443,7 +1469,13 @@ describe("forward migration discipline", () => {
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
           "applied 043_bm016_application_contract_alignment.sql",
-          "applied 044_bm017_pos_reports_sales.sql"
+          "applied 044_bm017_pos_reports_sales.sql",
+          "applied 045_empty_payout_day_snapshot.sql",
+          "applied 046_v1_discovery.sql",
+          "applied 047_schedule_people_discovery.sql",
+          "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
+          ,"applied 050_v1_configuration_helper_execute_hardening.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1700,7 +1732,13 @@ describe("forward migration discipline", () => {
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
           "applied 043_bm016_application_contract_alignment.sql",
-          "applied 044_bm017_pos_reports_sales.sql"
+          "applied 044_bm017_pos_reports_sales.sql",
+          "applied 045_empty_payout_day_snapshot.sql",
+          "applied 046_v1_discovery.sql",
+          "applied 047_schedule_people_discovery.sql",
+          "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
+          ,"applied 050_v1_configuration_helper_execute_hardening.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1898,7 +1936,13 @@ describe("forward migration discipline", () => {
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
           "applied 043_bm016_application_contract_alignment.sql",
-          "applied 044_bm017_pos_reports_sales.sql"
+          "applied 044_bm017_pos_reports_sales.sql",
+          "applied 045_empty_payout_day_snapshot.sql",
+          "applied 046_v1_discovery.sql",
+          "applied 047_schedule_people_discovery.sql",
+          "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
+          ,"applied 050_v1_configuration_helper_execute_hardening.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2149,7 +2193,13 @@ describe("forward migration discipline", () => {
           "applied 041_bm015_employee_location_creation.sql",
           "applied 042_bm016_payroll_advances_allocations.sql",
           "applied 043_bm016_application_contract_alignment.sql",
-          "applied 044_bm017_pos_reports_sales.sql"
+          "applied 044_bm017_pos_reports_sales.sql",
+          "applied 045_empty_payout_day_snapshot.sql",
+          "applied 046_v1_discovery.sql",
+          "applied 047_schedule_people_discovery.sql",
+          "applied 048_payout_snapshot_business_day_guard.sql"
+          ,"applied 049_v1_configuration_support_bootstrap.sql"
+          ,"applied 050_v1_configuration_helper_execute_hardening.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2892,7 +2942,7 @@ describe("R2-01 clean checkout migration integrity", () => {
     }
   });
   it("adds only 043 after byte-identical 001-042 history and pins its checksum", () => {
-    expect(allMigrations.at(-2)).toBe(bm016ApplicationAlignmentMigrations[0]);
+    expect(allMigrations.at(42)).toBe(bm016ApplicationAlignmentMigrations[0]);
     expect(readdirSync(directory).filter((name) => /^043_.*\.sql$/u.test(name)))
       .toEqual(bm016ApplicationAlignmentMigrations);
     expect(migrationChecksums(readFileSync(resolve(directory,bm016ApplicationAlignmentMigrations[0] ?? ""))).checksum)
@@ -2904,7 +2954,7 @@ describe("R2-01 clean checkout migration integrity", () => {
     }
   });
   it("adds only 044 after byte-identical 001-043 history and pins its checksum", () => {
-    expect(allMigrations.at(-1)).toBe(bm017PosReportsSalesMigrations[0]);
+    expect(allMigrations.at(43)).toBe(bm017PosReportsSalesMigrations[0]);
     expect(readdirSync(directory).filter((name) => /^044_.*\.sql$/u.test(name)))
       .toEqual(bm017PosReportsSalesMigrations);
     expect(migrationChecksums(readFileSync(resolve(directory,bm017PosReportsSalesMigrations[0] ?? ""))).checksum)
@@ -2915,6 +2965,99 @@ describe("R2-01 clean checkout migration integrity", () => {
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
   });
+  it("adds only 045 after byte-identical 001-044 history and pins its checksum", () => {
+    expect(allMigrations.at(44)).toBe(emptyPayoutDayMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^045_.*\.sql$/u.test(name)))
+      .toEqual(emptyPayoutDayMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,emptyPayoutDayMigrations[0] ?? ""))).checksum)
+      .toBe(emptyPayoutDayChecksum);
+    for (const name of allMigrations.slice(0,44)) {
+      const blob=spawnSync("git",["show",`7ae8bb44436efff31b0ac1f03790a9332ef79b9c:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("adds only 046 after byte-identical 001-045 history and pins its checksum", () => {
+    expect(allMigrations.at(45)).toBe(v1DiscoveryMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^046_.*\.sql$/u.test(name))).toEqual(v1DiscoveryMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,v1DiscoveryMigrations[0] ?? ""))).checksum)
+      .toBe(v1DiscoveryChecksum);
+    for (const name of allMigrations.slice(0,45)) {
+      const blob=spawnSync("git",["show",`3e72625:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("adds only 047 after byte-identical 001-046 history and pins its checksum", () => {
+    expect(allMigrations.at(46)).toBe(schedulePeopleDiscoveryMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^047_.*\.sql$/u.test(name))).toEqual(schedulePeopleDiscoveryMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,schedulePeopleDiscoveryMigrations[0] ?? ""))).checksum)
+      .toBe(schedulePeopleDiscoveryChecksum);
+    for (const name of allMigrations.slice(0,46)) {
+      const blob=spawnSync("git",["show",`e4c01e6:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("upgrades populated 044 payout history and replays 045 unchanged", () => disposable(async (url) => {
+    await applyExactMigrations(url, allMigrations.slice(0,44));
+    const runtimeUrl=new URL(process.env.TEST_DATABASE_URL ?? "");
+    runtimeUrl.pathname=new URL(url).pathname;
+    const database=createDatabasePool(url);
+    const runtime=createDatabasePool(runtimeUrl.toString());
+    try {
+      const tenantId=randomUUID(),legalEntityId=randomUUID(),locationId=randomUUID();
+      await createTenantFoundation(runtime,{
+        tenantId,legalEntityId,locationId,tenantName:"Synthetic 045 upgrade tenant",
+        legalEntityName:"Synthetic 045 upgrade entity",locationName:"Synthetic 045 upgrade location",
+        locationType:"gas_station",timezone:"America/New_York",currency:"USD",currencyPrecision:2,
+        pncWindowCutoff:"22:00:00",businessDayCutoff:"04:00:00"
+      });
+      const userId=await provisionIdentity(runtime,{
+        email:`migration-045-${randomUUID()}@example.test`,
+        name:"Synthetic 045 owner",emailVerified:true
+      });
+      await provisionTenantPrimaryOwner(runtime,tenantId,userId);
+      const sessionId=randomUUID();
+      await runtime.query(`INSERT INTO bm_auth.sessions
+        (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+        VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',
+               statement_timestamp(),$4)`,
+      [sessionId,userId,randomUUID().replaceAll("-",""),tenantId]);
+      const payout=await createPayout(runtime,{
+        sessionId,locationId,occurredAt:"2026-09-17T12:00:00-04:00",
+        shiftAssignmentId:null,method:"Cash",purpose:"Owner Expense",
+        amount:{currency:"USD",minorUnits:"1234"},idempotencyKey:randomUUID()
+      });
+      const before=await database.query(`SELECT
+        (SELECT count(*)::int FROM bm.operation_records WHERE tenant_id=$1) AS records,
+        (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1) AS audits,
+        (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1) AS outbox,
+        (SELECT count(*)::int FROM bm.economic_events WHERE tenant_id=$1) AS economic`,[tenantId]);
+      expect((await listPayouts(runtime,{
+        sessionId,locationId,businessDate:"2026-09-17",limit:25
+      })).items).toContainEqual(expect.objectContaining({id:payout.id}));
+
+      const upgrade=run("migrate.mjs",url);
+      expect(upgrade.status,upgrade.stderr).toBe(0);
+      expect(upgrade.stdout).toContain("applied 045_empty_payout_day_snapshot.sql");
+      expect((await database.query(`SELECT
+        (SELECT count(*)::int FROM bm.operation_records WHERE tenant_id=$1) AS records,
+        (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1) AS audits,
+        (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1) AS outbox,
+        (SELECT count(*)::int FROM bm.economic_events WHERE tenant_id=$1) AS economic`,[tenantId])).rows)
+        .toEqual(before.rows);
+      expect((await listPayouts(runtime,{
+        sessionId,locationId,businessDate:"2026-09-17",limit:25
+      })).items).toContainEqual(expect.objectContaining({id:payout.id}));
+      const replay=run("migrate.mjs",url);
+      expect(replay.status,replay.stderr).toBe(0);
+      expect(replay.stdout).toContain("unchanged 045_empty_payout_day_snapshot.sql");
+    } finally {
+      await runtime.end();
+      await database.end();
+    }
+  }));
   it("upgrades populated 040 transactionally and replays 041 unchanged", () => disposable(async (url) => {
     await applyExactMigrations(url, allMigrations.slice(0,40));
     const database=createDatabasePool(url);

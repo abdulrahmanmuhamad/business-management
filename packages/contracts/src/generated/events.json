@@ -126,6 +126,13 @@
       "payload_schema": "schemas.json#/$defs/ChangedPayload",
       "producer": "Foundation",
       "consumers": "PNC scope validation and affected report invalidation"
+    },
+    {
+      "type": "configuration.sales-category.changed.v1",
+      "schema": "schemas.json#/$defs/Event18",
+      "payload_schema": "schemas.json#/$defs/ChangedPayload",
+      "producer": "Foundation",
+      "consumers": "POS selector invalidation and audit projections"
     }
   ],
   "status": "Amended unpublished event v1 proposals; no deployed consumers."

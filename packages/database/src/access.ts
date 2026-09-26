@@ -248,12 +248,19 @@ export async function loadEffectiveGrants(
        WHERE child.grant_source = 'owner_delegation'
          AND parent.can_delegate AND parent.feature = child.feature
          AND (parent.location_id IS NOT DISTINCT FROM child.location_id OR
-              (parent.location_id IS NULL AND parent.feature IN ('evidence','schedules','operations') AND
+              (parent.location_id IS NULL AND parent.feature IN ('evidence','schedules','operations','sales_categories') AND
                child.location_id IS NOT NULL))
          AND child.actions <@ parent.actions
          AND (ARRAY['*']::text[] <@ parent.fields OR child.fields <@ parent.fields)
          AND (
            child.membership_role = 'partner' OR
+           (child.feature = 'sales_categories' AND child.location_id IS NULL AND child.membership_role = 'manager' AND EXISTS (
+             SELECT 1 FROM bm.employee_location_assignments tenant_assignment
+             WHERE tenant_assignment.tenant_id = child.tenant_id
+               AND tenant_assignment.employee_membership_id = child.membership_id
+               AND tenant_assignment.status = 'active' AND tenant_assignment.active_from <= CURRENT_DATE
+               AND (tenant_assignment.active_until IS NULL OR tenant_assignment.active_until >= CURRENT_DATE)
+           )) OR
            EXISTS (
              SELECT 1 FROM bm.employee_location_assignments assignment
              WHERE assignment.tenant_id = child.tenant_id
@@ -324,7 +331,7 @@ function roleTemplate(role: TenantRole, locationId: string | null): readonly Eff
     // triggers. Keeping the original template list stable also lets current
     // binaries operate while a rolling migration has applied only 001-026.
     const roleFeatures = permissionFeatures.filter((feature) =>
-      !["schedules", "operations", "advances", "retention"].includes(feature)
+      !["schedules", "operations", "advances", "retention", "sales_categories"].includes(feature)
     );
     return roleFeatures.map((feature) => ({
       locationId: null, feature, actions: allActions, fields: allFields, canDelegate: true

@@ -15263,6 +15263,296 @@
           }
         }
       }
+    },
+    "/locations/{locationId}/discovery": {
+      "get": {
+        "operationId": "discoverLocationOptions",
+        "summary": "Discover bounded location selector options",
+        "description": "Revalidates current session, tenant, location and feature authority on every page. Payroll variants require payroll authority and never expose payroll values to scheduling-only viewers. Reads are side-effect free.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pnc_machine",
+                "pos_report",
+                "sales_category",
+                "person",
+                "schedule_person",
+                "calculation_policy",
+                "workweek_policy",
+                "pay_period",
+                "payment_event"
+              ]
+            },
+            "description": "Authorized selector projection."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "Bounded case-insensitive label search; invitable_user requires an exact email."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "description": "Opaque session, scope, query and limit-bound continuation."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private authorized discovery page.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store, private"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed filter, bound, or cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-site request or insufficient feature authority.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Location or discovery scope is absent or inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/locations/{locationId}/sales-categories": {
+      "get": {
+        "operationId": "listSalesCategories",
+        "summary": "List the authorized tenant sales catalogue and location availability",
+        "responses": { "200": { "description": "Authorized catalogue", "content": { "application/json": { "schema": { "type": "object", "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/SalesCategory" } } }, "required": ["items"], "additionalProperties": false } } } } }
+      },
+      "post": {
+        "operationId": "createSalesCategory",
+        "summary": "Create a stable tenant sales category",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 } }],
+        "responses": { "201": { "description": "Created category", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SalesCategory" } } } } }
+      }
+    },
+    "/locations/{locationId}/sales-categories/{categoryId}": {
+      "get": {
+        "operationId": "getSalesCategoryHistory",
+        "summary": "Read retained definition and location-availability history",
+        "responses": { "200": { "description": "Authorized category history" } }
+      },
+      "patch": {
+        "operationId": "updateSalesCategory",
+        "summary": "Rename, activate, deactivate, or change location availability",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 } }],
+        "responses": { "200": { "description": "Updated category", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SalesCategory" } } } } }
+      }
+    },
+    "/support-invitations": {
+      "post": {
+        "operationId": "createSupportInvitation",
+        "summary": "Issue a 24-hour single-use invitation to one exact verified administrator",
+        "description": "The returned copy link contains the one-time secret in its URL fragment. The secret is not persisted in logs or audit.",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 } }],
+        "responses": { "201": { "description": "Invitation issued", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SupportInvitation" } } } } }
+      }
+    },
+    "/support-invitations/{invitationId}/redeem": {
+      "post": {
+        "operationId": "redeemSupportInvitation",
+        "summary": "Submit the invitation's exact scope as a support request",
+        "description": "Redemption grants no business-data access. Owner approval and administrator activation remain separate.",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 } }],
+        "responses": { "200": { "description": "Canonical support request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SupportGrant" } } } } }
+      }
+    },
+    "/administration/discovery": {
+      "get": {
+        "operationId": "discoverAdministrationOptions",
+        "summary": "Discover bounded administration selector options",
+        "description": "Tenant owners and delegated partners see only their tenant. Platform administrators can discover only themselves before a request; tenant administrators see only administrators already addressed by their grants. Exact-email invitable-user lookup is not a directory.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "membership",
+                "invitable_user",
+                "assignment",
+                "permission_grant",
+                "support_grant",
+                "administrator"
+              ]
+            },
+            "description": "Authorized selector projection."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "Bounded case-insensitive label search; invitable_user requires an exact email."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "description": "Opaque session, scope, query and limit-bound continuation."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Private authorized discovery page.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store, private"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiscoveryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed filter, bound, or cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated or expired session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-site request or insufficient administration authority.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Location or discovery scope is absent or inaccessible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15844,6 +16134,223 @@
       },
       "AdvanceRepaymentPage": {
         "$ref": "schemas.json#/$defs/AdvanceRepaymentPage"
+      },
+      "DiscoveryOption": {
+        "type": "object",
+        "description": "Minimal authorized selector projection. Properties not applicable to the selected kind are omitted.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "employee_location_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "location_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "employee_label": {
+            "type": "string"
+          },
+          "member_label": {
+            "type": "string"
+          },
+          "location_label": {
+            "type": "string"
+          },
+          "administrator_label": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "location_role": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "payroll_state": {
+            "type": "string"
+          },
+          "business_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "is_current": {
+            "type": "boolean"
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "receipt": {
+            "type": "string"
+          },
+          "review": {
+            "type": "string"
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date"
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date"
+          },
+          "pay_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "schedule_label": {
+            "type": "string"
+          },
+          "payment_event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "remaining_amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "feature": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "can_delegate": {
+            "type": "boolean"
+          },
+          "protected_primary": {
+            "type": "boolean"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "location_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "record_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "DiscoveryPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/DiscoveryOption"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SalesCategory": {
+        "$ref": "schemas.json#/$defs/SalesCategory"
+      },
+      "SupportInvitation": {
+        "$ref": "schemas.json#/$defs/SupportInvitation"
       }
     }
   }

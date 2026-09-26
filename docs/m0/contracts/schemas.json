@@ -9004,6 +9004,24 @@
         "payload"
       ]
     },
+    "Event18": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": { "$ref": "#/$defs/Id" },
+        "type": { "const": "configuration.sales-category.changed.v1" },
+        "schema_version": { "const": 1 },
+        "tenant_id": { "$ref": "#/$defs/Id" },
+        "location_id": { "anyOf": [{ "$ref": "#/$defs/Id" }, { "type": "null" }] },
+        "aggregate_id": { "$ref": "#/$defs/Id" },
+        "aggregate_version": { "$ref": "#/$defs/Version" },
+        "recorded_at": { "$ref": "#/$defs/Instant" },
+        "actor": { "$ref": "#/$defs/Actor" },
+        "causation_id": { "$ref": "#/$defs/Id" },
+        "payload": { "$ref": "#/$defs/ChangedPayload" }
+      },
+      "required": ["event_id", "type", "schema_version", "tenant_id", "location_id", "aggregate_id", "aggregate_version", "recorded_at", "actor", "causation_id", "payload"]
+    },
     "EmployeeLocationChange": {
       "type": "object",
       "additionalProperties": false,
@@ -9437,6 +9455,243 @@
         "cancelled_by"
       ],
       "description": "Redacted cancellation metadata for creator-amount projections. It never contains reason, renamed reason, placeholders for reason, audit details or other private cancellation fields."
+    },
+    "DiscoveryOption": {
+      "type": "object",
+      "description": "Minimal authorized selector projection. Properties not applicable to the selected kind are omitted.",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "employee_location_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "membership_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "location_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "employee_label": {
+          "type": "string"
+        },
+        "member_label": {
+          "type": "string"
+        },
+        "location_label": {
+          "type": "string"
+        },
+        "administrator_label": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "location_role": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "payroll_state": {
+          "type": "string"
+        },
+        "business_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "submitted_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "is_current": {
+          "type": "boolean"
+        },
+        "supersedes_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "receipt": {
+          "type": "string"
+        },
+        "review": {
+          "type": "string"
+        },
+        "period_start": {
+          "type": "string",
+          "format": "date"
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date"
+        },
+        "pay_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "schedule_label": {
+          "type": "string"
+        },
+        "payment_event_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amount": {
+          "$ref": "#/$defs/Money"
+        },
+        "remaining_amount": {
+          "$ref": "#/$defs/Money"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        },
+        "feature": {
+          "type": "string"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "can_delegate": {
+          "type": "boolean"
+        },
+        "protected_primary": {
+          "type": "boolean"
+        },
+        "ends_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revoked_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "location_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "record_types": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mode": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SalesCategory": {
+      "type": "object",
+      "required": ["id", "label", "version", "active", "available", "location_version"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "version": { "$ref": "#/$defs/Version" },
+        "active": { "type": "boolean" },
+        "available": { "type": "boolean" },
+        "location_version": { "$ref": "#/$defs/Version" }
+      },
+      "additionalProperties": true
+    },
+    "SupportInvitation": {
+      "type": "object",
+      "required": ["id", "version", "administrator_id", "location_ids", "state", "expires_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "version": { "$ref": "#/$defs/Version" },
+        "administrator_id": { "$ref": "#/$defs/Id" },
+        "location_ids": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Id" } },
+        "state": { "type": "string", "enum": ["issued", "expired", "revoked", "redeemed"] },
+        "expires_at": { "$ref": "#/$defs/Instant" }
+      },
+      "additionalProperties": true
+    },
+    "DiscoveryPage": {
+      "type": "object",
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/DiscoveryOption"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

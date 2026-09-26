@@ -339,3 +339,85 @@ Cleanup and remaining gaps:
 - Rollback remains forward-fix only for migrations 049 and 050. Do not rewrite
   retained configuration, audit, invitation, category snapshot, payout, payroll or
   outbox history.
+
+## Operations UI pagination and PNC validation fix
+
+Starting state for this pass was verified on branch `codex/v1-completed-modules-ui`
+at `7e34d36a6c2ccd79787fae1c3856f3b8591223c7` with a clean source tree.
+
+Reproductions and root causes:
+
+- Safe Drops, Payouts, and Vendors list routes already returned signed
+  `next_cursor` values with bounded `limit` up to 100 and default 50. The Operations
+  client fetched one initial page but discarded each cursor. Vendors were fetched with
+  `limit=100`, so later-page vendors were silently unavailable only after larger data
+  sets. Safe Drops and Payouts had no visible continuation control.
+- Selecting `PNC Safe` without a PNC machine set the shared Operations `busy` state
+  before client validation and returned early. That sent no mutation request, but it
+  left the page controls disabled until a reload.
+
+Fix:
+
+- `apps/web/app/operations/operations-client.tsx` now keeps independent page state
+  for Safe Drops, Payouts, and Vendors: loaded items, retryable cursor, loading state,
+  and error text. Each `Load more` action sends exactly one bounded request using the
+  server-returned cursor and the original route filters/snapshot state, merges records
+  by record ID without reordering, prevents overlapping continuation requests, and
+  preserves loaded records if continuation fails. Refresh restarts pagination for the
+  current context so stale/invalid cursor errors do not mix old snapshots with new
+  pages.
+- Post-mutation refreshes restart all three lists from the selected current filters
+  instead of appending into old snapshots.
+- PNC Safe validation now runs before setting `busy`, preserves form input, sends no
+  mutation request when the machine is missing, and allows a subsequent machine
+  selection and successful save without reloading.
+
+Browser evidence:
+
+- New focused authenticated browser regression:
+  `corepack pnpm test:e2e tests/e2e/operations-pagination.spec.ts`: PASS, 1/1.
+  It covers more than one page for Safe Drops, Payouts, and Vendors; opens a
+  later-page Safe Drop detail; opens a later-page Payout detail; loads and selects a
+  later-page Vendor in a supported Vendor payout workflow; verifies duplicate vendor
+  options are not introduced; verifies context reset clears later-page records and
+  restores first-page continuation; verifies a canonical continuation conflict keeps
+  loaded payout rows and exposes a refresh action; and verifies PNC validation sends
+  no mutation, keeps form values, recovers controls, then persists a PNC Safe Drop.
+- Viewport coverage in that regression includes 320px, 390px, and desktop widths for
+  the changed controls.
+- Existing V1 workflow was updated only to use explicit business dates for its
+  Operations and POS records. Focused rerun:
+  `corepack pnpm test:e2e tests/e2e/v1-browser-read-workflows.spec.ts`: PASS, 1/1.
+
+Final validation:
+
+- First normal aggregate after the Operations fix failed only in
+  `tests/e2e/v1-browser-read-workflows.spec.ts` because the existing test relied on
+  the browser's current date while creating 2026-09-25 Operations/POS records. The
+  failure was preserved and the test fixture now selects the intended business date.
+- Final normal `corepack pnpm check`: PASS. Unit: 31 files / 450 tests. Integration:
+  31 files / 585 tests. E2E: 65/65 tests in 2.7m. The outage database was removed
+  and absence verified.
+- `git diff --check`: PASS with only informational LF-to-CRLF warnings for modified
+  text files.
+- `git diff 14869dca04c1e582a28a69aa9f26b4f48d9a6107 --check`: PASS with the same
+  informational LF-to-CRLF warnings.
+- Migrations 001-050 are byte-identical to the starting HEAD for this pass; no
+  migrations, database/Foundation code, API routes, contracts/events, dependencies,
+  lockfile, auth policy, or infrastructure files were changed.
+
+Changed-file inventory for this pass:
+
+- `apps/web/app/operations/operations-client.tsx` implements Operations list
+  continuation and pre-busy PNC validation.
+- `tests/e2e/operations-pagination.spec.ts` adds the focused authenticated browser
+  regression.
+- `tests/e2e/v1-browser-read-workflows.spec.ts` pins existing V1 Operations/POS
+  fixture records to their intended business date.
+- `docs/engineering/V1-completed-modules-ui-handoff.md` records this closure.
+
+Cleanup:
+
+- No task-owned disposable outage database remained after validation. Task-owned
+  infrastructure should be stopped after commit; retained Docker volume data remains
+  local validation data only.

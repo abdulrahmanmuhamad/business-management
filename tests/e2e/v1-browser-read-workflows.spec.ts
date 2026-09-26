@@ -230,6 +230,8 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     expect(discoveryHttp).toMatchObject({status:200,cache:"no-store, private",tampered:400,substituted:400,body:{items:[expect.objectContaining({label:expect.any(String)})]}});expect(discoveryHttp.body.next_cursor).toEqual(expect.any(String));
     for(let index=browserIssues.length-1;index>=0;index-=1){const issue=browserIssues[index];if(issue?.includes("400")&&issue.includes("/discovery?"))browserIssues.splice(index,1);}
     await expect(ownerPage.locator(".metric-list")).toBeVisible();
+    await ownerPage.getByLabel("Business date").fill("2026-09-25");
+    await ownerPage.getByRole("button",{name:"Refresh"}).click();
     const safeDropForm=formWithHeading(ownerPage,"New Safe Drop");
     await safeDropForm.getByLabel("Category").selectOption({label:"PNC Safe"});
     const laterPagePromise=ownerPage.waitForResponse((response)=>{
@@ -372,6 +374,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       return ownerPage.locator("p.module-message[role=status]").textContent();
     }, { timeout: 20_000 }).toContain("Evidence status is clean.");
     const reportForm = formWithHeading(ownerPage, "Submit POS Report");
+    await reportForm.getByLabel("Business date").fill("2026-09-25");
     await reportForm.getByLabel("Override note").fill("Owner browser acceptance override");
     const reportResponsePromise = ownerPage.waitForResponse((response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/locations/${locationId}/pos-reports`
@@ -388,6 +391,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     expect(reportRead.status).toBe(200);
     expect(reportRead.body).toMatchObject({ id: reportPayload.id });
     const salesForm = formWithHeading(ownerPage, "Evidenced Sales");
+    await salesForm.getByLabel("Business date").fill("2026-09-25");
     await salesForm.getByLabel("Gross sales").fill("100.00");
     await salesForm.getByLabel("Void total").fill("1.00");
     await salesForm.getByLabel("Fuel").fill("99.00");
@@ -401,6 +405,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     });
     await evidenceForm.getByRole("button",{name:"Upload Evidence"}).click();
     await expect.poll(async()=>{await evidenceForm.getByRole("button",{name:"Refresh Evidence Status"}).click();return ownerPage.locator("p.module-message[role=status]").textContent();},{timeout:20_000}).toContain("Evidence status is clean.");
+    await reportForm.getByLabel("Business date").fill("2026-09-25");
     await reportForm.getByLabel("Replace the currently open report").check();
     await reportForm.getByLabel("Override note").fill("Corrected source uploaded in browser acceptance");
     const replacementResponsePromise=ownerPage.waitForResponse((response)=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pos-reports`);

@@ -32,7 +32,7 @@ test("Operations lists paginate independently and PNC validation recovers withou
   const machineId = randomUUID();
   await withTenantTransaction(pool, target.tenantId, (client) => client.query(
     `INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from)
-     VALUES($1,$2,$3,'Pagination PNC machine',statement_timestamp()-interval '1 day')`,
+     VALUES($1,$2,$3,'Pagination PNC machine','2020-01-01T00:00:00Z')`,
     [target.tenantId, machineId, locationId]
   ));
   const seeded = { safeIds: [] as string[], payoutIds: [] as string[], vendorIds: [] as string[] };
@@ -204,7 +204,9 @@ test("Operations lists paginate independently and PNC validation recovers withou
       response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/locations/${locationId}/safe-drops`
     );
     await safeDropForm.getByRole("button", { name: "Save Safe Drop" }).click();
-    expect((await pncResponse).status()).toBe(201);
+    const pncResult = await pncResponse;
+    const pncResultBody = await pncResult.json() as unknown;
+    expect(pncResult.status(), JSON.stringify(pncResultBody)).toBe(201);
     await expect(safePanel.getByText("USD 12.34", { exact: true })).toBeVisible();
     page.off("request", mutationListener);
 

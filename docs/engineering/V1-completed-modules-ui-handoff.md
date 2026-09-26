@@ -421,3 +421,79 @@ Cleanup:
 - No task-owned disposable outage database remained after validation. Task-owned
   infrastructure should be stopped after commit; retained Docker volume data remains
   local validation data only.
+
+## Hosted CI PNC Safe Drop follow-up
+
+Starting state for this pass was verified on branch `codex/v1-completed-modules-ui`
+at `2d893693c32adb385d1b75065a73f39bb51dac11` with a clean source tree.
+
+Artifact access and initial failures:
+
+- Hosted run `36217433468` and artifact
+  `bm-test-failure-36217433468-1` could not be read in this environment because
+  `gh` had no authenticated account or token configured. Commands attempted:
+  `gh run view 36217433468 --repo abdulrahmanmuhamad/business-management --log-failed`
+  and `gh run download 36217433468 --repo abdulrahmanmuhamad/business-management --name bm-test-failure-36217433468-1 --dir .local/ci-pnc-36217433468/artifact`.
+  No cookies, credentials, or tokens were logged.
+- The first local UTC reproduction attempt failed before browser execution because
+  the isolated test database was not running on `127.0.0.1:55449`. After starting
+  task-owned infrastructure, the pre-fix focused UTC browser run passed locally
+  because the local database wall clock was before the fixed 2026 occurrence date.
+
+Root cause:
+
+- The hosted CI failure was a valid HTTP 422 from the existing Safe Drop contract:
+  `PNC Safe` requires the selected PNC machine to be effective at
+  `requested_occurred_at`.
+- The focused browser test submitted the PNC Safe Drop occurrence as
+  `2026-09-25T03:34` through the browser. In hosted CI around
+  `2026-09-26T04:38Z`, the fixture-created PNC machine used
+  `statement_timestamp() - interval '1 day'`, making `active_from` roughly
+  `2026-09-25T04:38Z`, after the submitted occurrence. The server therefore
+  rejected the otherwise valid UI submission as "PNC machine is unavailable for
+  this occurrence." This was an invalid, wall-clock-sensitive test fixture rather
+  than a production validation or authorization defect.
+
+Fix:
+
+- `tests/e2e/operations-pagination.spec.ts` now creates the pagination PNC machine
+  with deterministic `active_from = '2020-01-01T00:00:00Z'`, explicitly before the
+  test's historical safe-drop occurrence. Production validation, idempotency,
+  authorization, business-date rules, money handling, API routes, contracts,
+  migrations, dependencies, workflows, and infrastructure were not changed.
+- The PNC submit assertion now reads the bounded JSON response body and includes it
+  in the status assertion message while still requiring HTTP 201.
+
+Validation:
+
+- Focused Operations regression under hosted-like UTC process timezone:
+  `TZ=UTC corepack pnpm test:e2e tests/e2e/operations-pagination.spec.ts`: PASS,
+  1/1. It preserves missing-machine zero-mutation validation, form recovery,
+  later-page Safe Drop/Payout/Vendor access, deduplication, context reset, and a
+  successful PNC Safe Drop save.
+- Broader V1 browser workflow under UTC:
+  `TZ=UTC corepack pnpm test:e2e tests/e2e/v1-browser-read-workflows.spec.ts`:
+  PASS, 1/1.
+- Final normal `corepack pnpm check`: PASS. Unit: 31 files / 450 tests.
+  Integration: 31 files / 585 tests. E2E: 65/65 tests in 2.5m. The outage
+  database was removed and absence verified.
+- `git diff --check`: PASS with only informational LF-to-CRLF warnings.
+- `git diff 2d893693c32adb385d1b75065a73f39bb51dac11 --check`: PASS with the same
+  informational LF-to-CRLF warning.
+- Protected paths are unchanged: migrations 001-050, database/Foundation code, API
+  routes, contracts/events, dependency files, workflows, and infrastructure. Full
+  SHA-256 values remained `58FA43CC5F33D8C928122EB6A2B8BC4C91F2D70A903C749C98DCEFFD1697CC44`
+  for migration 049 and `F965F3067EA015E14F1802257FE3F8EBD327FC8AC177D2232E0FB8415F8BDF5D`
+  for migration 050.
+
+Changed-file inventory for this pass:
+
+- `tests/e2e/operations-pagination.spec.ts` stabilizes the PNC machine fixture and
+  preserves a bounded response body in the HTTP 201 assertion.
+- `docs/engineering/V1-completed-modules-ui-handoff.md` records this closure.
+
+Cleanup:
+
+- The ignored artifact directory `.local/ci-pnc-36217433468/` remains empty except
+  for any local ignored directory structure created for the blocked artifact
+  retrieval attempt. Task-owned infrastructure should be stopped after commit.

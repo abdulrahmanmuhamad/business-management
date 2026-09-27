@@ -14,7 +14,8 @@ if (!/^laila26_(?:staging|qa_[a-z0-9_]+)$/u.test(database)) throw new Error("POS
 const passwords = new Map([
   ["bm_migrator", required("MIGRATION_DATABASE_PASSWORD")],
   ["bm_web_runtime", required("DATABASE_PASSWORD")],
-  ["bm_worker_runtime", required("WORKER_DATABASE_PASSWORD")]
+  ["bm_worker_runtime", required("WORKER_DATABASE_PASSWORD")],
+  ["bm_observer", required("OBSERVABILITY_DATABASE_PASSWORD")]
 ]);
 
 const pool = new pg.Pool({ connectionString: adminUrl, max: 1, connectionTimeoutMillis: 5000 });
@@ -47,7 +48,7 @@ try {
   const identifier = databaseSql.rows[0].identifier;
   await client.query(`ALTER DATABASE ${identifier} OWNER TO bm_migrator`);
   await client.query(`REVOKE CONNECT ON DATABASE ${identifier} FROM PUBLIC`);
-  await client.query(`GRANT CONNECT ON DATABASE ${identifier} TO bm_migrator, bm_web_runtime, bm_worker_runtime`);
+  await client.query(`GRANT CONNECT ON DATABASE ${identifier} TO bm_migrator, bm_web_runtime, bm_worker_runtime, bm_observer`);
   await client.query("COMMIT");
   console.log("Staging database roles are provisioned.");
 } catch {

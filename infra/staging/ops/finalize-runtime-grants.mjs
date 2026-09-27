@@ -9,7 +9,9 @@ const grants = [
   "GRANT USAGE ON SCHEMA bm_auth TO bm_web_runtime",
   "GRANT SELECT, INSERT, UPDATE, DELETE ON bm_auth.users, bm_auth.sessions, bm_auth.accounts, bm_auth.verifications, bm_auth.passkeys, bm_auth.rate_limits TO bm_web_runtime",
   "GRANT SELECT, INSERT, UPDATE ON bm_auth.platform_administrators TO bm_web_runtime",
-  "GRANT SELECT, INSERT ON bm_auth.security_events TO bm_web_runtime"
+  "GRANT SELECT, INSERT ON bm_auth.security_events TO bm_web_runtime",
+  "GRANT USAGE ON SCHEMA bm_migrations TO bm_observer",
+  "GRANT SELECT ON bm_migrations.applied TO bm_observer"
 ];
 
 const expected = [
@@ -37,6 +39,8 @@ try {
     );
     if (result.rows[0]?.allowed !== true) throw new Error("Auth table grant verification failed.");
   }
+  const observer = await client.query("SELECT has_table_privilege('bm_observer', 'bm_migrations.applied', 'SELECT') AS can_read, has_table_privilege('bm_observer', 'bm_migrations.applied', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') AS can_write");
+  if (observer.rows[0]?.can_read !== true || observer.rows[0]?.can_write !== false) throw new Error("Observer migration-history boundary verification failed.");
   await client.query("COMMIT");
   console.log("Staging web authentication grants are finalized and verified.");
 } catch (error) {

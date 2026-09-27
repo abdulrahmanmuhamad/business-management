@@ -1,4 +1,4 @@
-name: laila26-staging
+name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}
 
 x-app-security: &app-security
   read_only: true
@@ -20,7 +20,7 @@ services:
   postgres:
     image: postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af
     environment:
-      POSTGRES_DB: ${POSTGRES_DATABASE:-laila26_staging}
+      POSTGRES_DB: ${POSTGRES_DATABASE:?set POSTGRES_DATABASE}
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       PGDATA: /var/lib/postgresql/18/docker
@@ -31,6 +31,7 @@ services:
       retries: 12
       start_period: 20s
     restart: unless-stopped
+    read_only: true
     shm_size: 256m
     security_opt:
       - no-new-privileges:true
@@ -46,6 +47,9 @@ services:
       - data
     volumes:
       - postgres-data:/var/lib/postgresql
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+      - /var/run/postgresql:rw,noexec,nosuid,nodev,size=16m,mode=3775,uid=999,gid=999
     deploy:
       resources:
         limits:
@@ -58,11 +62,12 @@ services:
   provision-roles:
     image: ${BM_OPS_IMAGE:?set BM_OPS_IMAGE}
     environment:
-      POSTGRES_DATABASE: ${POSTGRES_DATABASE:-laila26_staging}
+      POSTGRES_DATABASE: ${POSTGRES_DATABASE:?set POSTGRES_DATABASE}
       POSTGRES_ADMIN_DATABASE_URL: ${POSTGRES_ADMIN_DATABASE_URL:?set POSTGRES_ADMIN_DATABASE_URL}
       MIGRATION_DATABASE_PASSWORD: ${MIGRATION_DATABASE_PASSWORD:?set MIGRATION_DATABASE_PASSWORD}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD}
       WORKER_DATABASE_PASSWORD: ${WORKER_DATABASE_PASSWORD:?set WORKER_DATABASE_PASSWORD}
+      OBSERVABILITY_DATABASE_PASSWORD: ${OBSERVABILITY_DATABASE_PASSWORD:?set OBSERVABILITY_DATABASE_PASSWORD}
     command: ["/opt/bm/infra/staging/ops/provision-roles.sh"]
     depends_on:
       postgres:
@@ -97,6 +102,22 @@ services:
     restart: "no"
     logging: *logging
 
+  migration-status:
+    image: ${BM_OPS_IMAGE:?set BM_OPS_IMAGE}
+    environment:
+      OBSERVABILITY_DATABASE_URL: ${OBSERVABILITY_DATABASE_URL:?set OBSERVABILITY_DATABASE_URL}
+      BM_MIGRATION_HEAD: ${BM_MIGRATION_HEAD:?set BM_MIGRATION_HEAD}
+    entrypoint: ["node"]
+    command: ["/opt/bm/infra/staging/ops/verify-migrations.mjs"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    networks: ["data"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    restart: "no"
+    logging: *logging
+
   web:
     <<: *app-security
     image: ${BM_WEB_IMAGE:?set BM_WEB_IMAGE}
@@ -107,9 +128,9 @@ services:
       PRIVATE_OBJECT_STORAGE_ROOT: /var/lib/laila26/private-evidence
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://staging.laila26.com}
-      AUTH_RP_ID: ${AUTH_RP_ID:-staging.laila26.com}
-      AUTH_RP_ORIGIN: ${AUTH_RP_ORIGIN:-https://staging.laila26.com}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}
+      AUTH_RP_ID: ${AUTH_RP_ID:?set AUTH_RP_ID}
+      AUTH_RP_ORIGIN: ${AUTH_RP_ORIGIN:?set AUTH_RP_ORIGIN}
       AUTH_TRUSTED_PROXY_CIDRS: ${AUTH_TRUSTED_PROXY_CIDRS:-172.16.0.0/12}
       AUTH_MAIL_MODE: external
       AUTH_MAIL_FROM: ${AUTH_MAIL_FROM:-Laila 26 - Business Management <login@auth.laila26.com>}
@@ -131,7 +152,7 @@ services:
       - /app/apps/web/.next/cache:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001
     volumes:
       - type: bind
-        source: ${BM_EVIDENCE_HOST_PATH:-/opt/laila26/data/private-evidence}
+        source: ${BM_EVIDENCE_HOST_PATH:?set BM_EVIDENCE_HOST_PATH}
         target: /var/lib/laila26/private-evidence
         bind:
           create_host_path: false
@@ -172,7 +193,7 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
     volumes:
       - type: bind
-        source: ${BM_EVIDENCE_HOST_PATH:-/opt/laila26/data/private-evidence}
+        source: ${BM_EVIDENCE_HOST_PATH:?set BM_EVIDENCE_HOST_PATH}
         target: /var/lib/laila26/private-evidence
         bind:
           create_host_path: false
@@ -187,17 +208,17 @@ services:
           memory: 256M
 
   caddy:
-    image: caddy:2.10.2-alpine
+    image: ${BM_CADDY_IMAGE:?set BM_CADDY_IMAGE}
     depends_on:
       web:
         condition: service_healthy
         restart: true
     ports:
-      - "${BM_HTTP_BIND:-0.0.0.0}:${BM_HTTP_PORT:-80}:80"
-      - "${BM_HTTPS_BIND:-0.0.0.0}:${BM_HTTPS_PORT:-443}:443"
-      - "${BM_HTTPS_BIND:-0.0.0.0}:${BM_HTTPS_PORT:-443}:443/udp"
+      - "${BM_HTTP_BIND:?set BM_HTTP_BIND}:${BM_HTTP_PORT:?set BM_HTTP_PORT}:80"
+      - "${BM_HTTPS_BIND:?set BM_HTTPS_BIND}:${BM_HTTPS_PORT:?set BM_HTTPS_PORT}:443"
+      - "${BM_HTTPS_BIND:?set BM_HTTPS_BIND}:${BM_HTTPS_PORT:?set BM_HTTPS_PORT}:443/udp"
     environment:
-      STAGING_HOST: ${STAGING_HOST:-staging.laila26.com}
+      STAGING_HOST: ${STAGING_HOST:?set STAGING_HOST}
       ACME_CONTACT_EMAIL: ${ACME_CONTACT_EMAIL:?set ACME_CONTACT_EMAIL}
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     read_only: true
@@ -207,7 +228,7 @@ services:
     cap_add: ["NET_BIND_SERVICE"]
     networks: ["edge", "app"]
     volumes:
-      - ${BM_CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ${BM_CADDYFILE:?set BM_CADDYFILE}:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     tmpfs:
@@ -233,6 +254,9 @@ services:
       POSTGRES_ADMIN_DATABASE_URL: ${POSTGRES_ADMIN_DATABASE_URL:?set POSTGRES_ADMIN_DATABASE_URL}
       BACKUP_AGE_RECIPIENT: ${BACKUP_AGE_RECIPIENT:?set BACKUP_AGE_RECIPIENT}
       BM_RELEASE_SHA: ${BM_RELEASE_SHA:?set BM_RELEASE_SHA}
+      BM_MIGRATION_HEAD: ${BM_MIGRATION_HEAD:?set BM_MIGRATION_HEAD}
+      BACKUP_BOUNDARY_STARTED_AT: ${BACKUP_BOUNDARY_STARTED_AT:-}
+      BACKUP_WRITERS_QUIESCED: ${BACKUP_WRITERS_QUIESCED:-false}
     command: ["/opt/bm/infra/staging/ops/backup.sh"]
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -242,11 +266,11 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777
     volumes:
       - type: bind
-        source: ${BM_EVIDENCE_HOST_PATH:-/opt/laila26/data/private-evidence}
+        source: ${BM_EVIDENCE_HOST_PATH:?set BM_EVIDENCE_HOST_PATH}
         target: /evidence
         read_only: true
       - type: bind
-        source: ${BM_BACKUP_HOST_PATH:-/opt/laila26/backups}
+        source: ${BM_BACKUP_HOST_PATH:?set BM_BACKUP_HOST_PATH}
         target: /backups
     restart: "no"
     logging: *logging
@@ -256,19 +280,22 @@ services:
     profiles: ["operations"]
     environment:
       BACKUP_SET: ${BACKUP_SET:-}
+      EXPECTED_RELEASE_SHA: ${BM_RELEASE_SHA:?set BM_RELEASE_SHA}
+      EXPECTED_MIGRATION_HEAD: ${BM_MIGRATION_HEAD:?set BM_MIGRATION_HEAD}
     command: ["/opt/bm/infra/staging/ops/verify-backup.sh"]
     read_only: true
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
+    network_mode: none
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777
     volumes:
       - type: bind
-        source: ${BM_BACKUP_HOST_PATH:-/opt/laila26/backups}
+        source: ${BM_BACKUP_HOST_PATH:?set BM_BACKUP_HOST_PATH}
         target: /backups
         read_only: true
       - type: bind
-        source: ${BACKUP_AGE_IDENTITY_HOST_PATH:-/opt/laila26/secrets/backup-age-identity}
+        source: ${BACKUP_AGE_IDENTITY_HOST_PATH:?set BACKUP_AGE_IDENTITY_HOST_PATH}
         target: /run/secrets/backup-age-identity
         read_only: true
     restart: "no"
@@ -280,6 +307,8 @@ services:
     environment:
       POSTGRES_ADMIN_DATABASE_URL: ${POSTGRES_ADMIN_DATABASE_URL:?set POSTGRES_ADMIN_DATABASE_URL}
       BACKUP_SET: ${BACKUP_SET:-}
+      EXPECTED_RELEASE_SHA: ${BM_RELEASE_SHA:?set BM_RELEASE_SHA}
+      EXPECTED_MIGRATION_HEAD: ${BM_MIGRATION_HEAD:?set BM_MIGRATION_HEAD}
     command: ["/opt/bm/infra/staging/ops/restore-verify.sh"]
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -289,15 +318,15 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=2g,mode=1777
     volumes:
       - type: bind
-        source: ${BM_BACKUP_HOST_PATH:-/opt/laila26/backups}
+        source: ${BM_BACKUP_HOST_PATH:?set BM_BACKUP_HOST_PATH}
         target: /backups
         read_only: true
       - type: bind
-        source: ${BACKUP_AGE_IDENTITY_HOST_PATH:-/opt/laila26/secrets/backup-age-identity}
+        source: ${BACKUP_AGE_IDENTITY_HOST_PATH:?set BACKUP_AGE_IDENTITY_HOST_PATH}
         target: /run/secrets/backup-age-identity
         read_only: true
       - type: bind
-        source: ${BM_RESTORE_HOST_PATH:-/opt/laila26/restore-verify}
+        source: ${BM_RESTORE_HOST_PATH:?set BM_RESTORE_HOST_PATH}
         target: /restore
         bind:
           create_host_path: false
@@ -309,7 +338,7 @@ services:
     profiles: ["bootstrap"]
     environment:
       BM_ENV: staging
-      POSTGRES_DATABASE: ${POSTGRES_DATABASE:-laila26_staging}
+      POSTGRES_DATABASE: ${POSTGRES_DATABASE:?set POSTGRES_DATABASE}
       MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?set MIGRATION_DATABASE_URL}
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       WORKER_DATABASE_URL: ${WORKER_DATABASE_URL:?set WORKER_DATABASE_URL}
@@ -321,9 +350,9 @@ services:
       WORKER_ENABLED: "true"
       PRIVATE_OBJECT_STORAGE_ROOT: /var/lib/laila26/private-evidence
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://staging.laila26.com}
-      AUTH_RP_ID: ${AUTH_RP_ID:-staging.laila26.com}
-      AUTH_RP_ORIGIN: ${AUTH_RP_ORIGIN:-https://staging.laila26.com}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}
+      AUTH_RP_ID: ${AUTH_RP_ID:?set AUTH_RP_ID}
+      AUTH_RP_ORIGIN: ${AUTH_RP_ORIGIN:?set AUTH_RP_ORIGIN}
       AUTH_MAIL_MODE: external
       AUTH_MAIL_FROM: ${AUTH_MAIL_FROM:-Laila 26 - Business Management <login@auth.laila26.com>}
       RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY}

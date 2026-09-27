@@ -5,7 +5,7 @@
 	}
 }
 
-{$STAGING_HOST:staging.laila26.test} {
+{$STAGING_HOST} {
 	tls internal
 	encode zstd gzip
 	request_body {

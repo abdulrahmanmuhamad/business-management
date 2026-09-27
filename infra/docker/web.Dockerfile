@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-ARG NODE_IMAGE=node:24.21.0-bookworm-slim
+ARG NODE_IMAGE=node:24.21.0-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6
 FROM ${NODE_IMAGE} AS dependencies
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 WORKDIR /workspace
@@ -34,7 +34,7 @@ RUN pnpm --filter @bm/domain build && pnpm --filter @bm/contracts build && \
 
 FROM ${NODE_IMAGE} AS runtime
 ARG VCS_REF=unknown
-LABEL org.opencontainers.image.source="business-management" \
+LABEL org.opencontainers.image.source="https://github.com/abdulrahmanmuhamad/business-management" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${VCS_REF}"
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0 \

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-ARG NODE_IMAGE=node:24.21.0-bookworm-slim
+ARG NODE_IMAGE=node:24.21.0-bookworm-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6
 FROM ${NODE_IMAGE} AS dependencies
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 WORKDIR /workspace
@@ -19,7 +19,7 @@ RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --prod --frozen-l
 
 FROM postgres:18.6-bookworm@sha256:1c59e2c3c818eaa0f0628f695b36e7c9e362d6b219b36a54a32df645cbd7e1af AS runtime
 ARG VCS_REF=unknown
-LABEL org.opencontainers.image.source="business-management" \
+LABEL org.opencontainers.image.source="https://github.com/abdulrahmanmuhamad/business-management" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="${VCS_REF}"
 RUN apt-get update && apt-get install --yes --no-install-recommends age ca-certificates curl xz-utils && \

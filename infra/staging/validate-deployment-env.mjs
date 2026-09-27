@@ -29,7 +29,7 @@ const exact = qa ? {
   AUTH_MAIL_FROM: "Laila 26 - Business Management <login@auth.laila26.com>"
 };
 for (const [name, value] of Object.entries(exact)) if (supplied[name] !== value) throw new Error(`${name} must equal the reviewed staging value.`);
-for (const name of ["POSTGRES_PASSWORD", "MIGRATION_DATABASE_PASSWORD", "DATABASE_PASSWORD", "WORKER_DATABASE_PASSWORD"]) {
+for (const name of ["POSTGRES_PASSWORD", "MIGRATION_DATABASE_PASSWORD", "DATABASE_PASSWORD", "WORKER_DATABASE_PASSWORD", "OBSERVABILITY_DATABASE_PASSWORD"]) {
   const value = supplied[name] ?? "";
   if (value.length < 32 || /[<>]|placeholder|change.?me|development|localhost|capture/iu.test(value)) throw new Error(`${name} is missing or unsafe.`);
 }
@@ -37,7 +37,8 @@ const databaseExpectations = [
   ["POSTGRES_ADMIN_DATABASE_URL", "postgres", "POSTGRES_PASSWORD"],
   ["MIGRATION_DATABASE_URL", "bm_migrator", "MIGRATION_DATABASE_PASSWORD"],
   ["DATABASE_URL", "bm_web_runtime", "DATABASE_PASSWORD"],
-  ["WORKER_DATABASE_URL", "bm_worker_runtime", "WORKER_DATABASE_PASSWORD"]
+  ["WORKER_DATABASE_URL", "bm_worker_runtime", "WORKER_DATABASE_PASSWORD"],
+  ["OBSERVABILITY_DATABASE_URL", "bm_observer", "OBSERVABILITY_DATABASE_PASSWORD"]
 ];
 const databaseName = supplied.POSTGRES_DATABASE ?? "";
 if (qa ? !/^laila26_qa_[a-z0-9_]+$/u.test(databaseName) : databaseName !== "laila26_staging") {
@@ -61,4 +62,8 @@ if (!/^re_[A-Za-z0-9_-]{12,}$/u.test(resendKey) ||
 }
 if (!/^age1[0-9a-z]{20,}$/u.test(supplied.BACKUP_AGE_RECIPIENT ?? "")) throw new Error("BACKUP_AGE_RECIPIENT must be an age public recipient.");
 if (supplied.BM_BOOTSTRAP_DATABASE_URL) throw new Error("BM_BOOTSTRAP_DATABASE_URL must not be retained in the persistent runtime file.");
+if (process.argv[3]) {
+  const profile = parseEnv(readFileSync(process.argv[3], "utf8"));
+  if (profile.STAGING_HOST !== supplied.AUTH_RP_ID || `https://${profile.STAGING_HOST}` !== supplied.BETTER_AUTH_URL || supplied.AUTH_RP_ORIGIN !== supplied.BETTER_AUTH_URL) throw new Error("Deployment hostname and authentication origins contradict each other.");
+}
 console.log("Staging deployment environment is structurally valid; values were not printed.");

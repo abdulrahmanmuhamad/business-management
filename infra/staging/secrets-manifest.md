@@ -14,11 +14,14 @@ bytes; base64url is acceptable).
 | `MIGRATION_DATABASE_PASSWORD` / `MIGRATION_DATABASE_URL` | database owner | provisioner, migration job | distinct 32-byte CSPRNG and matching URL | rotate login, update URL, prove migration checksum query |
 | `DATABASE_PASSWORD` / `DATABASE_URL` | application owner | provisioner, web | distinct 32-byte CSPRNG and matching URL | rotate login and web configuration, then replace web |
 | `WORKER_DATABASE_PASSWORD` / `WORKER_DATABASE_URL` | worker owner | provisioner, worker | distinct 32-byte CSPRNG and matching URL | rotate login and worker configuration, then replace worker |
+| `OBSERVABILITY_DATABASE_PASSWORD` / `OBSERVABILITY_DATABASE_URL` | database owner | provisioner, read-only migration status | distinct 32-byte CSPRNG and matching `bm_observer` URL | rotate login, update URL, prove SELECT-only migration status |
 | `BETTER_AUTH_SECRET` | security owner | web | 32-byte CSPRNG encoded base64url | planned session/invitation invalidation window |
 | `RESEND_API_KEY` | mail owner | web | Resend restricted API key | create replacement, deploy, verify one login, revoke old key |
 | `BACKUP_AGE_RECIPIENT` | recovery owner | backup job | public recipient from an offline-held age identity | dual-recipient transition, restore proof, then retire old identity |
 | `BM_BOOTSTRAP_DATABASE_URL` | database owner | one-shot bootstrap only | temporary login with only `bm_bootstrap_executor` | revoke membership, terminate sessions, disable/drop login, delete file immediately |
 
-`ACME_CONTACT_EMAIL`, public origins, RP ID, proxy CIDRs, image identities and the
-age recipient are configuration rather than secret material, but the runtime file
-keeps the complete deploy input in one root-readable location.
+`ACME_CONTACT_EMAIL`, public origins, RP ID, proxy CIDRs and the age recipient are
+configuration rather than secret material but remain in the root-readable runtime
+file. Project, hostname, ports, Caddyfile selection and storage paths live in the
+separate non-secret deployment profile. Immutable image/config digests live only
+in generated release records.

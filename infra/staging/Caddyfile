@@ -6,7 +6,7 @@
 	}
 }
 
-{$STAGING_HOST:staging.laila26.com} {
+{$STAGING_HOST} {
 	encode zstd gzip
 	request_body {
 		max_size 21MB

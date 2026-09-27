@@ -34,7 +34,26 @@ export interface AuthRuntimeEnvironment {
   readonly rpOrigin: string;
   readonly secret: string;
   readonly mailMode: "capture" | "external";
+  readonly mailFrom?: string;
+  readonly resendApiKey?: string;
   readonly trustedProxyCidrs: readonly string[];
+}
+
+function authenticationMailFrom(value: string | undefined): string {
+  const trimmed = value?.trim() ?? "";
+  const match = /^([^<>\r\n]+)\s<([^<>\s@]+@[^<>\s@]+\.[^<>\s@]+)>$/u.exec(trimmed);
+  if (match === null || trimmed.length > 320) {
+    throw new Error("AUTH_MAIL_FROM must be a display name and email address such as Name <login@example.com>.");
+  }
+  return trimmed;
+}
+
+function resendApiKey(value: string | undefined): string {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed.length < 12 || /[\s\r\n]/u.test(trimmed)) {
+    throw new Error("RESEND_API_KEY is required when AUTH_MAIL_MODE=external.");
+  }
+  return trimmed;
 }
 
 function trustedProxyCidrs(value: string | undefined): readonly string[] {
@@ -97,9 +116,14 @@ export function resolveAuthEnvironment(env: NodeJS.ProcessEnv): AuthRuntimeEnvir
   if (deployed && env.AUTH_TEST_CAPTURE_TOKEN) {
     throw new Error("Deployed configuration must not contain AUTH_TEST_CAPTURE_TOKEN.");
   }
+  const externalMail = env.AUTH_MAIL_MODE === "external";
+  const mailFrom = externalMail ? authenticationMailFrom(env.AUTH_MAIL_FROM) : undefined;
+  const apiKey = externalMail ? resendApiKey(env.RESEND_API_KEY) : undefined;
   return {
     mode: mode as AuthRuntimeEnvironment["mode"], deployed, baseURL: base.origin,
     rpID, rpOrigin: rpOrigin.origin, secret, mailMode: env.AUTH_MAIL_MODE,
+    ...(mailFrom === undefined ? {} : { mailFrom }),
+    ...(apiKey === undefined ? {} : { resendApiKey: apiKey }),
     trustedProxyCidrs: trustedProxyCidrs(env.AUTH_TRUSTED_PROXY_CIDRS)
   };
 }

@@ -71,12 +71,18 @@ describe("BM-006 environment and destructive-command boundaries", () => {
       TEST_WORKER_DATABASE_URL: "",
       BETTER_AUTH_SECRET: "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM",
       BETTER_AUTH_URL: "https://example.invalid", AUTH_RP_ID: "example.invalid",
-      AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external", AUTH_TEST_CAPTURE_TOKEN: "" };
+      AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external",
+      AUTH_MAIL_FROM: "Laila 26 - Business Management <login@auth.laila26.com>",
+      RESEND_API_KEY: "re_test_key_000000000000", AUTH_TEST_CAPTURE_TOKEN: "" };
     expect(validateEnvironment(deployed).mode).toBe(mode);
     expect(() => validateEnvironment({ ...deployed, BETTER_AUTH_URL: "" })).toThrow("BETTER_AUTH_URL");
     expect(() => validateEnvironment({ ...deployed,
       BETTER_AUTH_SECRET: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     })).toThrow("high-entropy");
+    expect(() => validateEnvironment({ ...deployed, AUTH_MAIL_MODE: "capture" })).toThrow("OTP capture");
+    expect(() => validateEnvironment({ ...deployed, AUTH_MAIL_FROM: "" })).toThrow("AUTH_MAIL_FROM");
+    expect(() => validateEnvironment({ ...deployed, AUTH_MAIL_FROM: "login@auth.laila26.com" })).toThrow("AUTH_MAIL_FROM");
+    expect(() => validateEnvironment({ ...deployed, RESEND_API_KEY: "" })).toThrow("RESEND_API_KEY");
     expect(() => validateEnvironment({ ...deployed, TEST_DATABASE_URL: local.TEST_DATABASE_URL })).toThrow("must not contain test");
     expect(() => requireLocalInfrastructure(deployed)).toThrow("Local infrastructure");
     expect(() => requireTestReset(deployed)).toThrow("Test reset");
@@ -95,7 +101,9 @@ describe("BM-006 environment and destructive-command boundaries", () => {
         TEST_WORKER_DATABASE_URL: "",
         BETTER_AUTH_SECRET: "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM",
         BETTER_AUTH_URL: "https://example.invalid", AUTH_RP_ID: "example.invalid",
-        AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external", AUTH_TEST_CAPTURE_TOKEN: "" },
+        AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external",
+        AUTH_MAIL_FROM: "Laila 26 - Business Management <login@auth.laila26.com>",
+        RESEND_API_KEY: "re_test_key_000000000000", AUTH_TEST_CAPTURE_TOKEN: "" },
       encoding: "utf8", timeout: 5000
     });
     expect(child.status).toBe(1);

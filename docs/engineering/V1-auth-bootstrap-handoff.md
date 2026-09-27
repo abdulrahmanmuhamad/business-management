@@ -116,6 +116,338 @@ is reference-only: `tenant_id`, `legal_entity_id`, `location_id`, `owner_user_id
 and `owner_membership_id`. Contract validation rejects private owner email, address,
 or business-name payload fields for this event.
 
+## Bootstrap role provisioning runbook
+
+This runbook is for staging and production managed PostgreSQL clusters. It is not
+deployment authorization. `infra/postgres/init/001_local_roles.sql` is local
+container provisioning only; it is not automatically applied to an already-existing
+managed PostgreSQL cluster. Run these steps separately for staging and production
+with each environment's own database, operator, temporary login, and secret.
+
+The responsible operator is the approved database administrator for the target
+environment. Steps explicitly marked database-administrator authority must be run
+from the provider database console, an approved admin session, or an approved
+database change workflow. Do not run them from web or worker service credentials.
+
+Ordering is mandatory:
+
+1. Create or verify the two permanent NOLOGIN bootstrap roles before applying
+   migration `051`.
+2. Apply migrations through `051`.
+3. Create the temporary LOGIN role and secret only for the bootstrap CLI.
+4. Run `corepack pnpm bootstrap:first-business` once with the approved inputs.
+5. Revoke and disable the temporary LOGIN immediately after completion.
+
+Do not drop `bm_bootstrap_owner` or `bm_bootstrap_executor` after migration `051`;
+the function owner, ACLs, and policies depend on them. Dropping those NOLOGIN roles
+is not rollback-safe and requires a reviewed compensating migration.
+
+### Permanent roles
+
+Database-administrator authority: create or verify the permanent owner role using
+the same attributes as local provisioning:
+
+```sql
+CREATE ROLE bm_bootstrap_owner
+  NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+```
+
+If the role already exists, verify it instead of recreating it:
+
+```sql
+SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+       rolinherit, rolbypassrls, rolreplication
+  FROM pg_roles
+ WHERE rolname = 'bm_bootstrap_owner';
+```
+
+Expected: one row, `rolcanlogin=false`, and every privilege flag above is `false`.
+
+Database-administrator authority: create or verify the permanent executor role
+using the same attributes as local provisioning:
+
+```sql
+CREATE ROLE bm_bootstrap_executor
+  NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+```
+
+Verify it:
+
+```sql
+SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+       rolinherit, rolbypassrls, rolreplication
+  FROM pg_roles
+ WHERE rolname = 'bm_bootstrap_executor';
+```
+
+Expected: one row, `rolcanlogin=false`, and every privilege flag above is `false`.
+
+Apply only the role relationship required by the reviewed implementation. The
+migrator role must be able to make `bm_bootstrap_owner` own the SECURITY DEFINER
+function during migration `051`; the bootstrap CLI login is not granted owner
+membership. Replace `bm_migration_runtime` with the environment's approved migration
+role:
+
+```sql
+GRANT bm_bootstrap_owner TO bm_migration_runtime;
+```
+
+Do not grant `bm_bootstrap_executor` to `bm_app`, `bm_worker`,
+`bm_queue_executor`, web runtime, worker runtime, or the migration role. Do not
+grant `bm_bootstrap_owner` to the temporary bootstrap login.
+
+Verify the permanent role graph before migration:
+
+```sql
+SELECT pg_has_role('bm_migration_runtime', 'bm_bootstrap_owner', 'MEMBER') AS migrator_can_own,
+       pg_has_role('bm_app', 'bm_bootstrap_executor', 'MEMBER') AS app_executor_member,
+       pg_has_role('bm_worker', 'bm_bootstrap_executor', 'MEMBER') AS worker_executor_member,
+       pg_has_role('bm_queue_executor', 'bm_bootstrap_executor', 'MEMBER') AS queue_executor_member;
+```
+
+Expected: `migrator_can_own=true`; every other column is `false`.
+
+Apply migrations through `051` with the approved migration process, then verify:
+
+```sql
+SELECT name, checksum
+  FROM bm_migrations.applied
+ WHERE name = '051_v1_first_business_bootstrap.sql';
+```
+
+Expected checksum:
+
+```text
+030027630f77301a4c7031c0d95f79f33f7f14b9492e1e0b71949a85dec79c25
+```
+
+### Temporary bootstrap login
+
+Database-administrator authority: create a temporary dedicated LOGIN role only
+after migration `051` is applied and only for the bootstrap execution window. Use
+an environment-specific name such as `bm_bootstrap_runtime_20260927_prod`. The role
+must have no inheritance and no unrelated memberships:
+
+```sql
+CREATE ROLE bm_bootstrap_runtime_20260927_prod
+  LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+GRANT bm_bootstrap_executor TO bm_bootstrap_runtime_20260927_prod;
+```
+
+Generate and store the login password with the deployment provider's secret
+manager. Never place the password in Git, documentation, ticket text, shell
+history, process arguments, copied SQL, screenshots, or logs. Prefer the provider's
+console password field or secret-manager rotation workflow. If only interactive
+PostgreSQL access is approved, set the password from an interactive `psql` session
+using `\password bm_bootstrap_runtime_20260927_prod` so the value is not pasted into shell
+history or committed files.
+
+Construct `BM_BOOTSTRAP_DATABASE_URL` in the secret manager for the one-time CLI
+environment only. The URL must target the same database endpoint as
+`MIGRATION_DATABASE_URL`, `DATABASE_URL`, and `WORKER_DATABASE_URL`, and its
+username/password must be the temporary bootstrap login's credentials. The current
+CLI validator requires a credentialed PostgreSQL URL with a database name and no
+query string; require TLS through the managed database endpoint or provider secret
+configuration for this secret. Do not inject `BM_BOOTSTRAP_DATABASE_URL` into web
+or worker services.
+
+Verify the temporary role before use:
+
+```sql
+SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+       rolinherit, rolbypassrls, rolreplication
+  FROM pg_roles
+ WHERE rolname = 'bm_bootstrap_runtime_20260927_prod';
+
+SELECT pg_has_role('bm_bootstrap_runtime_20260927_prod', 'bm_bootstrap_executor', 'MEMBER') AS executor_member,
+       pg_has_role('bm_bootstrap_runtime_20260927_prod', 'bm_bootstrap_owner', 'MEMBER') AS owner_member,
+       pg_has_role('bm_bootstrap_runtime_20260927_prod', 'bm_app', 'MEMBER') AS app_member,
+       pg_has_role('bm_bootstrap_runtime_20260927_prod', 'bm_worker', 'MEMBER') AS worker_member,
+       pg_has_role('bm_bootstrap_runtime_20260927_prod', 'bm_queue_executor', 'MEMBER') AS queue_member;
+```
+
+Expected: the first query returns one LOGIN row with no elevated privilege flags;
+the second query returns `executor_member=true` and all other columns `false`.
+
+Verify function ACLs after migration:
+
+```sql
+SELECT pg_get_userbyid(proc.proowner) AS owner,
+       has_function_privilege('bm_bootstrap_executor',
+         'bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)', 'EXECUTE') AS bootstrap_execute,
+       has_function_privilege('bm_app',
+         'bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)', 'EXECUTE') AS app_execute,
+       has_function_privilege('bm_worker',
+         'bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)', 'EXECUTE') AS worker_execute,
+       has_function_privilege('bm_queue_executor',
+         'bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)', 'EXECUTE') AS queue_execute,
+       EXISTS (
+         SELECT 1 FROM aclexplode(proc.proacl) acl
+          WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+       ) AS public_execute
+  FROM pg_proc proc
+ WHERE proc.oid =
+       'bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)'::regprocedure;
+```
+
+Expected: owner `bm_bootstrap_owner`, `bootstrap_execute=true`, and every app,
+worker, queue, and PUBLIC execute column `false`.
+
+Verify direct writes remain denied from the temporary login. Connect with the
+temporary login secret from an approved secure shell that does not echo the secret,
+then run:
+
+```sql
+BEGIN;
+SET LOCAL ROLE bm_bootstrap_executor;
+INSERT INTO bm.tenants (id, name)
+VALUES (gen_random_uuid(), 'forbidden direct bootstrap write');
+ROLLBACK;
+```
+
+Expected: the `INSERT` fails with PostgreSQL `42501` permission denied. Roll back
+the transaction after the check.
+
+### Bootstrap execution
+
+Before invoking the CLI, verify the intended owner has completed a real
+verified-email login in the target environment. The owner email must be:
+
+```text
+elghanaminc@gmail.com
+```
+
+Run the CLI from an approved one-time execution environment that receives
+`BM_BOOTSTRAP_DATABASE_URL` from the secret manager and does not expose secrets in
+process arguments, shell history, or logs. Do not add the bootstrap URL secret to
+web or worker service environments.
+
+Approved business inputs:
+
+```text
+FIRST_BUSINESS_OWNER_EMAIL=elghanaminc@gmail.com
+FIRST_BUSINESS_LEGAL_NAME=Elghanam INC.
+FIRST_BUSINESS_DISPLAY_NAME=Elghanam INC.
+FIRST_BUSINESS_LOCATION_NAME=Crown Belair
+FIRST_BUSINESS_ADDRESS=5901 Belair Rd, Baltimore, MD 21206
+FIRST_BUSINESS_TIMEZONE=America/New_York
+FIRST_BUSINESS_CURRENCY=USD
+FIRST_BUSINESS_LOCATION_TYPE=gas_station
+FIRST_BUSINESS_BUSINESS_DAY_CUTOFF=00:00
+FIRST_BUSINESS_PNC_WINDOW_CUTOFF=22:00
+```
+
+Invoke:
+
+```text
+corepack pnpm bootstrap:first-business
+```
+
+Expected stdout:
+
+```text
+First-business bootstrap completed.
+```
+
+No owner user ID, owner membership ID, tenant ID, connection URL, password, API key,
+or OTP should appear in stdout or stderr.
+
+Verify database completion:
+
+```sql
+SELECT count(*)::int AS bootstrap_records
+  FROM bm.first_business_bootstrap_records;
+
+SELECT count(*)::int AS tenants FROM bm.tenants;
+
+SELECT record.requested_owner_email,
+       record.requested_legal_name,
+       record.requested_display_name,
+       record.requested_location_name,
+       record.requested_address_text,
+       record.requested_timezone,
+       record.requested_currency,
+       record.requested_location_type
+  FROM bm.first_business_bootstrap_records record
+ WHERE record.id = 'v1';
+
+SELECT count(*)::int AS bootstrap_events
+  FROM bm.outbox_events
+ WHERE event_type = 'business.bootstrap.completed.v1';
+```
+
+Expected: one bootstrap record, one tenant, one bootstrap event, and the retained
+metadata matches the approved business inputs. To prove no second
+business/bootstrap was created, rerun the first two count queries after any
+identical replay or recovery attempt; both counts must remain `1`.
+
+### Immediate revocation
+
+Database-administrator authority: immediately revoke the temporary login after
+successful completion:
+
+```sql
+REVOKE bm_bootstrap_executor FROM bm_bootstrap_runtime_20260927_prod;
+ALTER ROLE bm_bootstrap_runtime_20260927_prod NOLOGIN;
+SELECT pg_terminate_backend(pid)
+  FROM pg_stat_activity
+ WHERE usename = 'bm_bootstrap_runtime_20260927_prod'
+   AND pid <> pg_backend_pid();
+```
+
+Then remove `BM_BOOTSTRAP_DATABASE_URL` from the secret manager and from the
+one-time execution environment. Do not remove the permanent NOLOGIN roles.
+
+After revocation, verify the temporary login can no longer connect. If a provider
+connection test reports only a generic authentication failure, record that bounded
+failure without copying the password or URL into the evidence. Also verify no
+runtime membership remains:
+
+```sql
+SELECT pg_has_role('bm_bootstrap_runtime_20260927_prod', 'bm_bootstrap_executor', 'MEMBER') AS executor_member,
+       rolcanlogin
+  FROM pg_roles
+ WHERE rolname = 'bm_bootstrap_runtime_20260927_prod';
+```
+
+Expected after `NOLOGIN`: either one row with `executor_member=false` and
+`rolcanlogin=false`, or no row if the approved procedure dropped the temporary
+login instead:
+
+```sql
+DROP ROLE bm_bootstrap_runtime_20260927_prod;
+```
+
+Only drop the temporary login after membership is revoked and its sessions are
+terminated. Never drop `bm_bootstrap_owner` or `bm_bootstrap_executor` as part of
+bootstrap revocation.
+
+### Recovery and rotation
+
+If the CLI fails before transactional commit, the function rolls back and there
+should be no bootstrap record, tenant, legal entity, location, owner membership,
+audit row, or outbox event from the failed attempt. Confirm with the completion
+queries above before retrying.
+
+If the CLI fails after the database transaction commits but before the operator
+sees stdout, inspect the completion queries. If exactly one bootstrap record and
+one tenant exist with the approved inputs, rerun the CLI once with identical inputs
+to confirm the bounded replay output. If the replay returns `BM409` or `BM403`,
+stop and escalate; do not edit rows manually.
+
+If the temporary password may have been exposed before completion, rotate by
+creating a new temporary bootstrap login, granting only `bm_bootstrap_executor` to
+the new login, moving `BM_BOOTSTRAP_DATABASE_URL` to the new secret, revoking and
+disabling the old login, and terminating only the old login's sessions. If exposure
+is detected after completion, perform immediate revocation and remove the secret.
+
+Staging must be handled separately from production. Use a staging-specific
+temporary login, staging-specific secret, and staging-specific verified owner
+login. Successful staging bootstrap proves the procedure only for staging; it is
+not evidence that production was bootstrapped. Production requires a separate
+operator record with its own verification, execution, completion, and revocation
+evidence.
+
 ## Manual live Resend staging test
 
 Do not perform this until staging DNS and secrets are approved:

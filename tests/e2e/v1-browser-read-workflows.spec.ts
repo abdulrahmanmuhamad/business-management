@@ -110,7 +110,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   if(laterPageMachineId===undefined)throw new Error("Later-page machine fixture is missing.");
   await withTenantTransaction(pool,target.tenantId,async(client)=>{
     for(const [index,id] of machineIds.entries())await client.query(`INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from)
-      VALUES($1,$2,$3,$4,statement_timestamp()-interval '1 day')`,[target.tenantId,id,locationId,id===laterPageMachineId?"Later-page PNC":`PNC machine ${String(index+1).padStart(2,"0")}`]);
+      VALUES($1,$2,$3,$4,'2026-09-01T00:00:00Z'::timestamptz)`,[target.tenantId,id,locationId,id===laterPageMachineId?"Later-page PNC":`PNC machine ${String(index+1).padStart(2,"0")}`]);
     await client.query(`INSERT INTO bm.tenant_settings(tenant_id,key,value) VALUES
       ($1,'sales_categories',$2::jsonb),($1,'calculation_policies',$3::jsonb),($1,'workweek_policies',$4::jsonb)`,[
       target.tenantId,JSON.stringify([]),
@@ -245,15 +245,12 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     expect(laterMachine).toMatchObject({id:expect.any(String),label:"Later-page PNC"});
     if(laterMachine===undefined)throw new Error("Later-page machine discovery result is missing.");
     await expect(safeDropForm.getByRole("status")).toHaveText("All matching results loaded.");
-    await ownerPage.evaluate((id)=>{
-      const select=document.querySelector<HTMLSelectElement>('select[name="pnc_machine_id"]');
-      if(select===null||![...select.options].some((option)=>option.value===id))throw new Error("Later-page machine option is unavailable.");
-      select.value=id;
-      select.dispatchEvent(new Event("input",{bubbles:true}));
-      select.dispatchEvent(new Event("change",{bubbles:true}));
-    },laterMachine.id);
+    await safeDropForm.locator('select[name="pnc_machine_id"]').selectOption(laterMachine.id);
     await safeDropForm.getByLabel("Amount").fill("12.34");await safeDropForm.getByLabel("Occurred at").fill("2026-09-25T08:30");
+    const safeDropResponsePromise=ownerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops`);
     await safeDropForm.getByRole("button",{name:"Save Safe Drop"}).click();
+    const safeDropResponse=await safeDropResponsePromise;
+    expect(safeDropResponse.status(),JSON.stringify(await safeDropResponse.json())).toBe(201);
     const safeDropPanel=ownerPage.locator("section.record-panel").filter({has:ownerPage.getByRole("heading",{name:"Safe Drops",exact:true})});
     await expect(safeDropPanel.getByText("USD 12.34",{exact:true})).toBeVisible();
     const payoutForm = formWithHeading(ownerPage, "New Payout");

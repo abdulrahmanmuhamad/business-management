@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 const root = resolve(process.argv[2] ?? "");
 if (!process.argv[2] || !(await stat(root)).isDirectory()) throw new Error("Backup root must be a directory.");
 
-const required = ["manifest.json", "database.dump.age", "private-evidence.tar.gz.age"];
+const required = ["manifest.json.age", "database.dump.age", "private-evidence.tar.gz.age"];
 const sets = [];
 for (const entry of await readdir(root, { withFileTypes: true })) {
   const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-([0-9a-f]{12})$/u.exec(entry.name);

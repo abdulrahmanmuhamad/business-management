@@ -4,28 +4,39 @@ umask 077
 [[ "${BACKUP_SET:-}" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$ ]] || { echo "BACKUP_SET is unsafe." >&2; exit 1; }
 set_dir="/backups/$BACKUP_SET"
 test -d /restore && test -z "$(find /restore -mindepth 1 -print -quit)" || { echo "Restore destination must exist and be empty." >&2; exit 1; }
-(cd "$set_dir" && sha256sum --check <(node /opt/bm/infra/staging/ops/manifest-checksums.mjs manifest.json))
 node /opt/bm/infra/staging/ops/configure-pg.mjs POSTGRES_ADMIN_DATABASE_URL
-# shellcheck disable=SC1091
-set -a
-source /tmp/pg.env
-set +a
-restore_db="laila26_restore_verify_$(date -u +%Y%m%d%H%M%S)"
-[[ "$restore_db" =~ ^laila26_restore_verify_[0-9]{14}$ ]]
-dump_file="/tmp/restore.dump"
+set -a; source /tmp/pg.env; set +a
+restore_db="laila26_restore_verify_$(date -u +%Y%m%d%H%M%S)"; dump_file="$(mktemp)"; manifest="$(mktemp)"; created=false; verified=false
 cleanup() {
-  rm -f -- "$dump_file"
-  dropdb --if-exists --force -- "$restore_db" >/dev/null 2>&1 || true
+  local original="$1" cleanup_status=0
+  trap - EXIT INT TERM
+  rm -f -- "$dump_file" "$manifest" || cleanup_status=1
+  rm -rf -- /restore/evidence || cleanup_status=1
+  test -z "$(find /restore -mindepth 1 -print -quit)" || cleanup_status=1
+  if test "$created" = true; then
+    dropdb --force -- "$restore_db" || cleanup_status=1
+    exists="$(psql --dbname=postgres --no-password --tuples-only --no-align --command="SELECT count(*) FROM pg_database WHERE datname = '$restore_db'")" || cleanup_status=1
+    test "$exists" = "0" || cleanup_status=1
+  fi
+  if test "$original" -ne 0; then exit "$original"; fi
+  test "$cleanup_status" -eq 0 || { echo "Disposable restore cleanup failed." >&2; exit 1; }
+  test "$verified" = true && echo "Disposable database and authoritative evidence reconciliation passed; database and plaintext were removed."
 }
-trap cleanup EXIT
-age --decrypt --identity /run/secrets/backup-age-identity "/backups/$BACKUP_SET/database.dump.age" >"$dump_file"
-createdb -- "$restore_db"
+on_exit() { cleanup "$?"; }
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+/opt/bm/infra/staging/ops/verify-backup.sh >/dev/null
+age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/manifest.json.age" >"$manifest"
+node /opt/bm/infra/staging/ops/validate-backup-manifest.mjs "$manifest" >/dev/null
+age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/database.dump.age" >"$dump_file"
+createdb -- "$restore_db"; created=true
 pg_restore --exit-on-error --no-owner --no-privileges --dbname="$restore_db" "$dump_file"
 PGDATABASE="$restore_db" psql --no-password --tuples-only --no-align --command="SELECT CASE WHEN count(*) = 51 AND max(name) = '051_v1_first_business_bootstrap.sql' THEN 'ok' ELSE 'invalid' END FROM bm_migrations.applied" | grep -Fx ok >/dev/null
-PGDATABASE="$restore_db" psql --no-password --tuples-only --no-align --command="SELECT count(*) FROM bm.tenants" >/dev/null
 mkdir -m 0700 /restore/evidence
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/private-evidence.tar.gz.age" | tar --extract --gzip --no-same-owner --no-same-permissions --directory=/restore/evidence
-read -r expected_evidence_sha expected_evidence_count < <(node /opt/bm/infra/staging/ops/manifest-evidence.mjs "$set_dir/manifest.json")
-read -r actual_evidence_sha actual_evidence_count < <(node /opt/bm/infra/staging/ops/evidence-tree-hash.mjs /restore/evidence)
-test "$actual_evidence_sha" = "$expected_evidence_sha" && test "$actual_evidence_count" = "$expected_evidence_count" || { echo "Restored evidence does not match the backup manifest." >&2; exit 1; }
-echo "Disposable database restore verified and removed; private evidence restored with an exact tree hash."
+read -r expected_sha expected_count < <(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1])); console.log(m.evidence_tree.sha256,m.evidence_tree.file_count)' "$manifest")
+read -r actual_sha actual_count < <(node /opt/bm/infra/staging/ops/evidence-tree-hash.mjs /restore/evidence)
+test "$actual_sha" = "$expected_sha" && test "$actual_count" = "$expected_count" || { echo "Restored evidence tree identity mismatch." >&2; exit 1; }
+PGDATABASE="$restore_db" node /opt/bm/infra/staging/ops/reconcile-restored-evidence.mjs /restore/evidence >/dev/null
+verified=true

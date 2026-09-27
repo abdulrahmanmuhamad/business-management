@@ -1,0 +1,12 @@
+[Unit]
+Description=Laila26 staging health and backup freshness alert
+After=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/laila26/source
+ExecStart=/usr/bin/bash /opt/laila26/source/infra/staging/bin/alert-check.sh
+UMask=0077
+NoNewPrivileges=true

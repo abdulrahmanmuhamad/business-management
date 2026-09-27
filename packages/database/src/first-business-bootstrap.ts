@@ -1,5 +1,5 @@
 import type { DatabasePool } from "./pool.js";
-import { withApplicationTransaction } from "./pool.js";
+import { withBootstrapTransaction } from "./pool.js";
 
 export interface FirstBusinessBootstrapInput {
   readonly ownerEmail: string;
@@ -33,7 +33,7 @@ export async function bootstrapFirstBusiness(
   pool: DatabasePool,
   input: FirstBusinessBootstrapInput
 ): Promise<FirstBusinessBootstrapResult> {
-  return withApplicationTransaction(pool, async (client) => {
+  return withBootstrapTransaction(pool, async (client) => {
     const result = await client.query<{ result: FirstBusinessBootstrapResult }>(
       `SELECT bm.bootstrap_first_business(
         $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::text,$8::text,$9::time,$10::time

@@ -18,6 +18,7 @@ export {
   databaseErrorCode,
   databaseIsReady,
   withApplicationTransaction,
+  withBootstrapTransaction,
   withEvidenceActorTransaction,
   withTenantTransaction,
   withWorkerTransaction

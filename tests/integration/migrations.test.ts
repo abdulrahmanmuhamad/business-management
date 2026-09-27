@@ -121,6 +121,7 @@ const payoutSnapshotGuardMigrations = ["048_payout_snapshot_business_day_guard.s
 const v1ConfigurationMigrations = ["049_v1_configuration_support_bootstrap.sql"];
 const v1ConfigurationHardeningMigrations = ["050_v1_configuration_helper_execute_hardening.sql"];
 const v1FirstBusinessBootstrapMigrations = ["051_v1_first_business_bootstrap.sql"];
+const v1FirstBusinessBootstrapChecksum = "030027630f77301a4c7031c0d95f79f33f7f14b9492e1e0b71949a85dec79c25";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -3038,6 +3039,10 @@ describe("R2-01 clean checkout migration integrity", () => {
       expect(blob.status,blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
+  });
+  it("pins the V1 first-business bootstrap migration checksum", () => {
+    expect(migrationChecksums(readFileSync(resolve(directory,v1FirstBusinessBootstrapMigrations[0] ?? ""))).checksum)
+      .toBe(v1FirstBusinessBootstrapChecksum);
   });
   it("upgrades populated 044 payout history and replays 045 unchanged", () => disposable(async (url) => {
     await applyExactMigrations(url, allMigrations.slice(0,44));

@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseEnv } from "node:util";
 import { describe, expect, it } from "vitest";
-import { databaseVariables, requireLocalInfrastructure, requireTestReset, validateEnvironment } from "../../scripts/environment.mjs";
+import {
+  bootstrapDatabaseVariables,
+  databaseVariables,
+  requireLocalInfrastructure,
+  requireTestReset,
+  validateEnvironment
+} from "../../scripts/environment.mjs";
 import { pnpmCommand } from "../../scripts/pnpm-command.mjs";
 
 const local = parseEnv(readFileSync(".env.example", "utf8"));
@@ -23,6 +29,12 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   });
   it.each(databaseVariables)("rejects missing or empty %s without printing supplied credentials", (variable: string) => {
     for (const value of [undefined, ""]) expect(() => validateEnvironment({ ...ci, [variable]: value })).toThrow(variable);
+  });
+  it.each(bootstrapDatabaseVariables)("accepts optional %s but rejects malformed or shared bootstrap credentials", (variable: string) => {
+    expect(validateEnvironment({ ...ci, [variable]: "" }).mode).toBe("ci");
+    expect(() => validateEnvironment({ ...ci, [variable]: "postgresql://shared:shared@remote.invalid/bm_dev" })).toThrow();
+    const runtimeVariable = variable === "BM_BOOTSTRAP_DATABASE_URL" ? "DATABASE_URL" : "TEST_DATABASE_URL";
+    expect(() => validateEnvironment({ ...ci, [variable]: ci[runtimeVariable] })).toThrow("distinct");
   });
   it("rejects a shared database even with different URL strings and a loopback alias", () => {
     expect(() => validateEnvironment({ ...ci,
@@ -68,7 +80,7 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   });
   it.each(["staging", "production"])("supports %s configuration shape while excluding test credentials and local tooling", (mode) => {
     const deployed = { ...local, BM_ENV: mode, TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "",
-      TEST_WORKER_DATABASE_URL: "",
+      TEST_WORKER_DATABASE_URL: "", TEST_BOOTSTRAP_DATABASE_URL: "",
       BETTER_AUTH_SECRET: "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM",
       BETTER_AUTH_URL: "https://example.invalid", AUTH_RP_ID: "example.invalid",
       AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external",
@@ -98,7 +110,7 @@ describe("BM-006 environment and destructive-command boundaries", () => {
   it.each(["seed-demo.mjs", "reset-test.mjs", "dev-infra.mjs", "dev.mjs"])("%s rejects production before connecting or starting anything", (script) => {
     const child = spawnSync(process.execPath, [`scripts/${script}`], {
       env: { ...process.env, ...local, CI: "", BM_ENV: "production", TEST_DATABASE_URL: "", TEST_MIGRATION_DATABASE_URL: "",
-        TEST_WORKER_DATABASE_URL: "",
+        TEST_WORKER_DATABASE_URL: "", TEST_BOOTSTRAP_DATABASE_URL: "",
         BETTER_AUTH_SECRET: "s9IF3nlCyZ4G7vUdq2OPxLm0keTjW5aH8bNr6Qp1KcM",
         BETTER_AUTH_URL: "https://example.invalid", AUTH_RP_ID: "example.invalid",
         AUTH_RP_ORIGIN: "https://example.invalid", AUTH_MAIL_MODE: "external",

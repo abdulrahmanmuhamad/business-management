@@ -2,19 +2,30 @@
 -- This adds no public endpoint and creates no demo/sample operational records.
 
 DO $migration$
+DECLARE
+  role_name text;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'bm_queue_executor') THEN
-    RAISE EXCEPTION '051 requires the reviewed bm_queue_executor role';
-  END IF;
-  IF pg_has_role('bm_app', 'bm_queue_executor', 'MEMBER') OR
-     pg_has_role('bm_worker', 'bm_queue_executor', 'MEMBER') THEN
-    RAISE EXCEPTION '051: runtime roles must not assume bm_queue_executor';
+  FOREACH role_name IN ARRAY ARRAY[
+    'bm_app', 'bm_worker', 'bm_queue_executor', 'bm_bootstrap_owner', 'bm_bootstrap_executor'
+  ] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+      RAISE EXCEPTION '051 requires reviewed bootstrap database roles';
+    END IF;
+  END LOOP;
+  IF pg_has_role('bm_app', 'bm_bootstrap_executor', 'MEMBER') OR
+     pg_has_role('bm_worker', 'bm_bootstrap_executor', 'MEMBER') OR
+     pg_has_role('bm_queue_executor', 'bm_bootstrap_executor', 'MEMBER') OR
+     pg_has_role('bm_app', 'bm_bootstrap_owner', 'MEMBER') OR
+     pg_has_role('bm_worker', 'bm_bootstrap_owner', 'MEMBER') OR
+     pg_has_role('bm_queue_executor', 'bm_bootstrap_owner', 'MEMBER') THEN
+    RAISE EXCEPTION '051: ordinary runtime and queue roles must not assume bootstrap authority';
   END IF;
 END
 $migration$;
 
-GRANT CREATE ON SCHEMA bm TO bm_queue_executor;
-GRANT USAGE ON SCHEMA bm_auth TO bm_queue_executor;
+GRANT CREATE, USAGE ON SCHEMA bm TO bm_bootstrap_owner;
+GRANT USAGE ON SCHEMA bm_auth TO bm_bootstrap_owner;
+GRANT USAGE ON SCHEMA bm TO bm_bootstrap_executor;
 
 CREATE TABLE bm.first_business_bootstrap_records (
   id text PRIMARY KEY CHECK (id = 'v1'),
@@ -46,9 +57,9 @@ CREATE TABLE bm.first_business_bootstrap_records (
 ALTER TABLE bm.first_business_bootstrap_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE bm.first_business_bootstrap_records FORCE ROW LEVEL SECURITY;
 CREATE POLICY first_business_bootstrap_executor_access
-  ON bm.first_business_bootstrap_records TO bm_queue_executor USING (true) WITH CHECK (true);
-REVOKE ALL ON bm.first_business_bootstrap_records FROM PUBLIC, bm_app, bm_worker;
-GRANT SELECT, INSERT ON bm.first_business_bootstrap_records TO bm_queue_executor;
+  ON bm.first_business_bootstrap_records TO bm_bootstrap_owner USING (true) WITH CHECK (true);
+REVOKE ALL ON bm.first_business_bootstrap_records FROM PUBLIC, bm_app, bm_worker, bm_queue_executor, bm_bootstrap_executor;
+GRANT SELECT, INSERT ON bm.first_business_bootstrap_records TO bm_bootstrap_owner;
 
 CREATE FUNCTION bm.bootstrap_first_business(
   requested_owner_email text,
@@ -107,8 +118,7 @@ BEGIN
     FROM bm_auth.users
    WHERE email = normalized_email
      AND email_verified
-     AND status = 'active'
-   FOR SHARE;
+     AND status = 'active';
   IF NOT FOUND THEN
     RAISE EXCEPTION 'bootstrap owner identity is not available' USING ERRCODE = 'BM403';
   END IF;
@@ -237,26 +247,32 @@ END
 $$;
 
 ALTER FUNCTION bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)
-  OWNER TO bm_queue_executor;
+  OWNER TO bm_bootstrap_owner;
 REVOKE ALL ON FUNCTION bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)
-  FROM PUBLIC, bm_worker;
+  FROM PUBLIC, bm_app, bm_worker, bm_queue_executor;
 GRANT EXECUTE ON FUNCTION bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)
-  TO bm_app;
+  TO bm_bootstrap_executor;
 
 GRANT SELECT, INSERT ON bm.tenants, bm.legal_entities, bm.locations,
   bm.tenant_memberships, bm.permission_grants, bm.audit_events, bm.outbox_events
-  TO bm_queue_executor;
-GRANT SELECT ON bm_auth.users TO bm_queue_executor;
+  TO bm_bootstrap_owner;
+GRANT SELECT ON bm_auth.users TO bm_bootstrap_owner;
+GRANT EXECUTE ON FUNCTION bm.current_tenant_id(), bm.current_actor_id(), bm.current_support_grant_id()
+  TO bm_bootstrap_owner;
 
 CREATE POLICY first_business_bootstrap_tenants_executor_access
-  ON bm.tenants TO bm_queue_executor USING (true) WITH CHECK (true);
+  ON bm.tenants TO bm_bootstrap_owner USING (true) WITH CHECK (true);
 CREATE POLICY first_business_bootstrap_legal_entities_executor_access
-  ON bm.legal_entities TO bm_queue_executor USING (true) WITH CHECK (true);
+  ON bm.legal_entities TO bm_bootstrap_owner USING (true) WITH CHECK (true);
 CREATE POLICY first_business_bootstrap_locations_executor_access
-  ON bm.locations TO bm_queue_executor USING (true) WITH CHECK (true);
+  ON bm.locations TO bm_bootstrap_owner USING (true) WITH CHECK (true);
 CREATE POLICY first_business_bootstrap_memberships_executor_access
-  ON bm.tenant_memberships TO bm_queue_executor USING (true) WITH CHECK (true);
+  ON bm.tenant_memberships TO bm_bootstrap_owner USING (true) WITH CHECK (true);
 CREATE POLICY first_business_bootstrap_permissions_executor_access
-  ON bm.permission_grants TO bm_queue_executor USING (true) WITH CHECK (true);
+  ON bm.permission_grants TO bm_bootstrap_owner USING (true) WITH CHECK (true);
+CREATE POLICY first_business_bootstrap_audit_owner_access
+  ON bm.audit_events TO bm_bootstrap_owner USING (true) WITH CHECK (true);
+CREATE POLICY first_business_bootstrap_outbox_owner_insert
+  ON bm.outbox_events FOR INSERT TO bm_bootstrap_owner WITH CHECK (true);
 
-REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor;
+REVOKE CREATE ON SCHEMA bm FROM bm_bootstrap_owner;

@@ -60,6 +60,7 @@ corepack pnpm bootstrap:first-business
 Required environment variables:
 
 ```text
+BM_BOOTSTRAP_DATABASE_URL=<dedicated bootstrap runtime PostgreSQL URL>
 FIRST_BUSINESS_OWNER_EMAIL=elghanaminc@gmail.com
 FIRST_BUSINESS_LEGAL_NAME=Elghanam INC.
 FIRST_BUSINESS_DISPLAY_NAME=Elghanam INC.
@@ -79,8 +80,15 @@ FIRST_BUSINESS_PNC_WINDOW_CUTOFF=22:00
 
 The owner auth user must already exist, be active, and have verified email exactly
 matching the normalized owner email. The command calls the reviewed database
-function `bm.bootstrap_first_business(...)` through the normal app runtime role; it
-does not expose a browser or unauthenticated endpoint.
+function `bm.bootstrap_first_business(...)` through a dedicated bootstrap
+connection. `BM_BOOTSTRAP_DATABASE_URL` authenticates as a bootstrap login that can
+`SET LOCAL ROLE bm_bootstrap_executor`; that executor has only `USAGE` on schema
+`bm` and `EXECUTE` on the exact bootstrap function. The SECURITY DEFINER function
+is owned by `bm_bootstrap_owner`, which is not grantable to the CLI login and holds
+only the internal table/helper permissions required for the atomic bootstrap. The
+normal app runtime, worker runtime, queue executor, `bm_app`, `bm_worker`, and
+PUBLIC cannot execute the function or assume bootstrap executor authority. The
+command does not expose a browser or unauthenticated endpoint.
 
 Created atomically on an empty database:
 
@@ -142,6 +150,12 @@ migration requires a reviewed compensating migration if production state exists.
 cf7f885d9c3c1aab0c8988187a4f0df8a732c6eb863a184de7c2b1a96691c034
 ```
 
+QA remediation checksum after isolating first-business bootstrap authority:
+
+```text
+030027630f77301a4c7031c0d95f79f33f7f14b9492e1e0b71949a85dec79c25
+```
+
 ## Changed files
 
 - `apps/web/lib/auth-environment.ts`
@@ -150,6 +164,8 @@ cf7f885d9c3c1aab0c8988187a4f0df8a732c6eb863a184de7c2b1a96691c034
 - `docs/m0/contracts/examples.json`
 - `docs/m0/contracts/openapi.json`
 - `docs/m0/contracts/schemas.json`
+- `.env.example`
+- `infra/postgres/init/001_local_roles.sql`
 - `infra/env/staging.env.example`
 - `infra/env/production.env.example`
 - `package.json`
@@ -161,11 +177,14 @@ cf7f885d9c3c1aab0c8988187a4f0df8a732c6eb863a184de7c2b1a96691c034
 - `packages/database/migrations/051_v1_first_business_bootstrap.sql`
 - `packages/database/src/first-business-bootstrap.ts`
 - `packages/database/src/index.ts`
+- `packages/database/src/pool.ts`
 - `scripts/bootstrap-first-business.mjs`
+- `scripts/environment.mjs`
 - `tests/e2e/v1-browser-read-workflows.spec.ts`
 - `tests/unit/auth-mail.test.ts`
 - `tests/unit/auth-security-remediation.test.ts`
 - `tests/unit/environment.test.ts`
+- `tests/integration/evidence-queue.test.ts`
 - `tests/integration/v1-first-business-bootstrap.test.ts`
 - `tests/integration/migrations.test.ts`
 - `docs/engineering/V1-auth-bootstrap-handoff.md`
@@ -180,21 +199,22 @@ cf7f885d9c3c1aab0c8988187a4f0df8a732c6eb863a184de7c2b1a96691c034
 - `corepack pnpm typecheck`: PASS.
 - `corepack pnpm lint`: PASS.
 - `corepack pnpm contracts:check`: PASS; OpenAPI 3.1, JSON Schema 2020-12, 19 event bindings, 128 schema examples, 59 semantic examples.
-- `corepack pnpm test:unit`: PASS, 32 files / 452 tests.
-- `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/v1-first-business-bootstrap.test.ts --no-file-parallelism`: final PASS, 1 file / 4 tests.
-- `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts --no-file-parallelism`: final PASS, 1 file / 69 tests.
+- `corepack pnpm test:unit`: PASS, 32 files / 454 tests.
+- `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/v1-first-business-bootstrap.test.ts --no-file-parallelism`: final PASS, 1 file / 5 tests.
+- `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts --no-file-parallelism`: final PASS, 1 file / 70 tests.
+- `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/evidence-queue.test.ts --no-file-parallelism`: final PASS, 1 file / 48 tests.
 - `corepack pnpm test:e2e -- tests/e2e/v1-browser-read-workflows.spec.ts`: final PASS, 1 browser test.
 - `corepack pnpm db:reset:test`: PASS after each migration checksum-changing fix; applied migrations `001` through `051`.
-- `corepack pnpm check`: final PASS. Stages passed: env validation, lint, typecheck, contracts, 32 unit files / 452 tests, 32 integration files / 590 tests, build, and 65 E2E tests. Better Auth emitted expected diagnostics during build and negative-path auth tests, but the command exited `0`.
+- `corepack pnpm check`: final PASS. Stages passed: env validation, lint, typecheck, contracts, 32 unit files / 454 tests, 32 integration files / 592 tests, build, and 65 E2E tests. Better Auth emitted expected diagnostics during build and negative-path auth tests, but the command exited `0`.
 - `git diff --check`: PASS with only informational LF-to-CRLF warnings.
 
 Initial failures resolved during validation:
 
-- Focused bootstrap integration exposed a migration `051` ACL issue from row-locking `bm.first_business_bootstrap_records`; fixed by relying on the advisory lock and removing the row-lock clause.
-- Full check exposed a persistent test DB with an older `051` checksum; fixed by resetting the test database after migration changes.
-- Full integration exposed a duplicate `outbox_events` policy; fixed by using existing executor audit/outbox policies and keeping only new bootstrap-table policies.
-- Full E2E exposed a V1 browser fixture date bug: PNC machines were activated relative to current time while the scenario uses `2026-09-25`. The fixture now uses a stable pre-occurrence active date and awaits the Safe Drop POST.
-- Bootstrap integration cleanup attempted `pg_terminate_backend` without server privilege; cleanup now waits for its own pools to release connections before dropping the disposable database.
+- Focused bootstrap integration exposed that the initial bootstrap owner split still used a row-locking auth-user read; fixed by removing the unnecessary `FOR SHARE` because the global bootstrap advisory lock serializes the command.
+- Focused bootstrap integration then exposed missing execute authority for existing tenant-context helper functions called by RLS; fixed with exact `bm_bootstrap_owner` helper grants.
+- Focused bootstrap integration then exposed missing bootstrap-owner outbox RLS; fixed with explicit bootstrap-owner audit/outbox policies.
+- Focused bootstrap CLI coverage exposed that the root script could not import the TypeScript database barrel under plain Node; fixed by resolving `pg` through the database package and keeping the CLI's dedicated bootstrap transaction local to the script.
+- First aggregate `corepack pnpm check` exposed an older evidence-queue catalog inventory assertion missing the new bootstrap outbox policy; fixed by adding the exact policy name while preserving the no-PUBLIC/no-`bm_worker` assertions.
 
 ## Remaining gates
 

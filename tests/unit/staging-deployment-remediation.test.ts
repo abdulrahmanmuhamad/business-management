@@ -22,6 +22,13 @@ describe("V1 staging deployment R1 remediation", () => {
     expect(read("infra/staging/bin/preflight.sh")).toContain("Archive-mode preflight requires the exact release identity");
   });
 
+  it("makes the immutable public Caddy configuration readable through its bind mount", () => {
+    const build = read("infra/staging/bin/build.sh");
+    expect(build).toContain('install -d -m 0755 -- "$record_dir"');
+    expect(build).toContain('install -m 0444 -- "$caddy_source" "$record_dir/Caddyfile"');
+    expect(build).toContain('chmod 0600 "$release_tmp"');
+  });
+
   it("uses a pending release and promotes bookkeeping only after health and smoke", () => {
     const deploy = read("infra/staging/bin/deploy.sh");
     expect(deploy.indexOf('pending="$RELEASE_STORE/pending.env"')).toBeLessThan(deploy.indexOf('mv -- "$pending" "$current"'));

@@ -37,8 +37,8 @@ caddy_digest="sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618
 caddy_source="$(env_value "$DEPLOYMENT_FILE" BM_CADDYFILE_SOURCE)"
 test -f "$caddy_source" || { echo "Selected Caddyfile source is absent." >&2; exit 1; }
 record_dir="$RELEASE_STORE/records/$sha"
-install -d -m 0700 -- "$record_dir"
-install -m 0600 -- "$caddy_source" "$record_dir/Caddyfile"
+install -d -m 0755 -- "$record_dir"
+install -m 0444 -- "$caddy_source" "$record_dir/Caddyfile"
 caddy_sha="$(sha256sum "$record_dir/Caddyfile" | cut -d' ' -f1)"
 release_tmp="$RELEASE_FILE.tmp"
 {

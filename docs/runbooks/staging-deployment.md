@@ -126,6 +126,10 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    must be empty before and after every drill.
 3. Run `bash infra/staging/bin/build.sh`. This produces web, worker and operations
    images plus ignored `.release.env` with exact immutable identities.
+   The copied Caddyfile is public configuration (never a secret): its release
+   directory is mode `0755` and the immutable file is mode `0444` so Docker user
+   namespace mappings can traverse and read the bind mount. The release record
+   itself remains mode `0600`.
    In a normal checkout it requires a clean Git HEAD. In archive-only QA, set
    `BM_SOURCE_ARCHIVE`, `BM_SOURCE_ARCHIVE_SHA256`, and `BM_SOURCE_COMMIT`; the
    builder verifies the bundle checksum and compares the complete extracted tree

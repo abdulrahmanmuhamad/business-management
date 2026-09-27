@@ -75,6 +75,23 @@ const revisionHistoryMetadataFields = [
   "cancelled_by"
 ];
 const distinctiveCancellationReason = "Duplicate payout entered in error.";
+const bootstrapPayloadFields = [
+  "tenant_id",
+  "legal_entity_id",
+  "location_id",
+  "owner_user_id",
+  "owner_membership_id"
+];
+const bootstrapPayloadForbiddenFields = [
+  "owner_email",
+  "requested_owner_email",
+  "legal_name",
+  "display_name",
+  "location_name",
+  "address",
+  "address_text",
+  "requested_address_text"
+];
 
 function sortedKeys(value) {
   return Object.keys(value).sort();
@@ -202,6 +219,30 @@ for (const example of examples.cases) {
       }
     });
   }
+}
+
+const bootstrapPayloadSchema = schemaDocument.$defs.BootstrapCompletedPayload;
+assertExactSet(
+  Object.keys(bootstrapPayloadSchema.properties ?? {}),
+  bootstrapPayloadFields,
+  "BootstrapCompletedPayload property set"
+);
+assertExactSet(
+  bootstrapPayloadSchema.required ?? [],
+  bootstrapPayloadFields,
+  "BootstrapCompletedPayload required field set"
+);
+for (const field of bootstrapPayloadForbiddenFields) {
+  if (Object.hasOwn(bootstrapPayloadSchema.properties ?? {}, field)) {
+    throw new Error(`BootstrapCompletedPayload must not expose ${field}`);
+  }
+}
+const bootstrapEvent = events.events.find((event) => event.type === "business.bootstrap.completed.v1");
+if (!bootstrapEvent) {
+  throw new Error("Missing business.bootstrap.completed.v1 event binding");
+}
+if (bootstrapEvent.payload_schema !== "schemas.json#/$defs/BootstrapCompletedPayload") {
+  throw new Error("business.bootstrap.completed.v1 must use BootstrapCompletedPayload");
 }
 
 function validateSemanticCase(example) {

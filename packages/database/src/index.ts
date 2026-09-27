@@ -5,6 +5,7 @@ export * from "./configuration.js";
 export * from "./discovery.js";
 export * from "./evidence.js";
 export * from "./evidence-verification.js";
+export * from "./first-business-bootstrap.js";
 export * from "./foundation.js";
 export * from "./identity.js";
 export * from "./jobs.js";
@@ -17,6 +18,7 @@ export {
   databaseErrorCode,
   databaseIsReady,
   withApplicationTransaction,
+  withBootstrapTransaction,
   withEvidenceActorTransaction,
   withTenantTransaction,
   withWorkerTransaction

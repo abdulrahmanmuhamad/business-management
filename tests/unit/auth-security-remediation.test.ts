@@ -31,7 +31,9 @@ describe("BM-007 authentication security remediation", () => {
       BETTER_AUTH_URL: "https://auth.example.invalid",
       AUTH_RP_ID: "auth.example.invalid",
       AUTH_RP_ORIGIN: "https://auth.example.invalid",
-      AUTH_MAIL_MODE: "external"
+      AUTH_MAIL_MODE: "external",
+      AUTH_MAIL_FROM: "Laila 26 - Business Management <login@auth.laila26.com>",
+      RESEND_API_KEY: "re_test_key_000000000000"
     } as NodeJS.ProcessEnv;
     expect(resolveAuthEnvironment(secure)).toMatchObject({ deployed: true, rpID: "auth.example.invalid" });
     expect(() => resolveAuthEnvironment({ ...secure, BETTER_AUTH_URL: undefined })).toThrow("BETTER_AUTH_URL");
@@ -46,7 +48,8 @@ describe("BM-007 authentication security remediation", () => {
   it("fails during authentication module load when deployed origins are absent", async () => {
     const names = [
       "BM_ENV", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "AUTH_RP_ID", "AUTH_RP_ORIGIN",
-      "AUTH_MAIL_MODE", "AUTH_TEST_CAPTURE_TOKEN", "AUTH_TRUSTED_PROXY_CIDRS", "DATABASE_URL"
+      "AUTH_MAIL_MODE", "AUTH_MAIL_FROM", "RESEND_API_KEY", "AUTH_TEST_CAPTURE_TOKEN",
+      "AUTH_TRUSTED_PROXY_CIDRS", "DATABASE_URL"
     ] as const;
     const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
     // These factories are downstream of environment validation. Loading their

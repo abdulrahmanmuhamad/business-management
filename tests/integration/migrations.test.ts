@@ -120,6 +120,8 @@ const schedulePeopleDiscoveryChecksum = "7bd948d0da15cb8a198c029eafa85e2b3a62f86
 const payoutSnapshotGuardMigrations = ["048_payout_snapshot_business_day_guard.sql"];
 const v1ConfigurationMigrations = ["049_v1_configuration_support_bootstrap.sql"];
 const v1ConfigurationHardeningMigrations = ["050_v1_configuration_helper_execute_hardening.sql"];
+const v1FirstBusinessBootstrapMigrations = ["051_v1_first_business_bootstrap.sql"];
+const v1FirstBusinessBootstrapChecksum = "e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -131,7 +133,8 @@ const allMigrations = [
   ...bm015EmployeeLocationMigrations, ...bm016PayrollMigrations,
   ...bm016ApplicationAlignmentMigrations, ...bm017PosReportsSalesMigrations,
   ...emptyPayoutDayMigrations, ...v1DiscoveryMigrations, ...schedulePeopleDiscoveryMigrations,
-  ...payoutSnapshotGuardMigrations, ...v1ConfigurationMigrations, ...v1ConfigurationHardeningMigrations
+  ...payoutSnapshotGuardMigrations, ...v1ConfigurationMigrations, ...v1ConfigurationHardeningMigrations,
+  ...v1FirstBusinessBootstrapMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -695,6 +698,39 @@ describe("forward migration discipline", () => {
     expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name) => `unchanged ${name}`));
     await checkApplied(url);
   }));
+  it("rolls back migration 051 without residue before successful apply", () => disposable(async (url) => {
+    const migration051 = v1FirstBusinessBootstrapMigrations[0] ?? "";
+    await applyExactMigrations(url, allMigrations.slice(0, allMigrations.indexOf(migration051)));
+    const database = createDatabasePool(url);
+    const client = await database.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(readFileSync(resolve(directory, migration051), "utf8"));
+      await client.query("ROLLBACK");
+      const residue = await database.query<{
+        table_name: string | null;
+        function_name: string | null;
+        applied_count: number;
+      }>(
+        `SELECT
+          to_regclass('bm.first_business_bootstrap_records')::text AS table_name,
+          to_regprocedure('bm.bootstrap_first_business(text,text,text,text,text,text,text,text,time,time)')::text AS function_name,
+          (SELECT count(*)::int FROM bm_migrations.applied WHERE name = $1) AS applied_count`,
+        [migration051]
+      );
+      expect(residue.rows).toEqual([{ table_name: null, function_name: null, applied_count: 0 }]);
+      const migrated = run("migrate.mjs", url);
+      expect(migrated.status, migrated.stderr).toBe(0);
+      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-1)).toEqual([`applied ${migration051}`]);
+      const replay = run("migrate.mjs", url);
+      expect(replay.status, replay.stderr).toBe(0);
+      expect(replay.stdout.trim().split(/\r?\n/u).slice(-1)).toEqual([`unchanged ${migration051}`]);
+    } finally {
+      await client.query("ROLLBACK").catch(() => undefined);
+      client.release();
+      await database.end();
+    }
+  }));
   it("atomically rejects migration 035 when migration-034 vendor state is nonempty", () =>
     disposable(async (url) => {
       await applyExactMigrations(url, allMigrations.slice(0, allMigrations.indexOf(bm013FoundationMigrations[0] ?? "")));
@@ -818,7 +854,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-20)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-21)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -839,6 +875,7 @@ describe("forward migration discipline", () => {
           "applied 048_payout_snapshot_business_day_guard.sql"
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
+          ,"applied 051_v1_first_business_bootstrap.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1476,6 +1513,7 @@ describe("forward migration discipline", () => {
           "applied 048_payout_snapshot_business_day_guard.sql"
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
+          ,"applied 051_v1_first_business_bootstrap.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1739,6 +1777,7 @@ describe("forward migration discipline", () => {
           "applied 048_payout_snapshot_business_day_guard.sql"
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
+          ,"applied 051_v1_first_business_bootstrap.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1943,6 +1982,7 @@ describe("forward migration discipline", () => {
           "applied 048_payout_snapshot_business_day_guard.sql"
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
+          ,"applied 051_v1_first_business_bootstrap.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2200,6 +2240,7 @@ describe("forward migration discipline", () => {
           "applied 048_payout_snapshot_business_day_guard.sql"
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
+          ,"applied 051_v1_first_business_bootstrap.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2998,6 +3039,10 @@ describe("R2-01 clean checkout migration integrity", () => {
       expect(blob.status,blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
+  });
+  it("pins the V1 first-business bootstrap migration checksum", () => {
+    expect(migrationChecksums(readFileSync(resolve(directory,v1FirstBusinessBootstrapMigrations[0] ?? ""))).checksum)
+      .toBe(v1FirstBusinessBootstrapChecksum);
   });
   it("upgrades populated 044 payout history and replays 045 unchanged", () => disposable(async (url) => {
     await applyExactMigrations(url, allMigrations.slice(0,44));

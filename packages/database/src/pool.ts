@@ -147,6 +147,36 @@ export async function withWorkerTransaction<T>(
   }
 }
 
+/**
+ * Dedicated first-business bootstrap boundary. The supplied pool must
+ * authenticate as a bootstrap login that can assume only bm_bootstrap_executor.
+ */
+export async function withBootstrapTransaction<T>(
+  pool: DatabasePool,
+  callback: (client: TenantClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect();
+  let discard = false;
+  const onError = (error: Error): void => {
+    discard = true;
+    console.error("BM database bootstrap transaction connection error", { code: databaseErrorCode(error) });
+  };
+  client.on("error", onError);
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL ROLE bm_bootstrap_executor");
+    const result = await callback(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => { discard = true; });
+    throw error;
+  } finally {
+    client.release(discard);
+    client.off("error", onError);
+  }
+}
+
 /** Business-facing evidence boundary; row policies recheck location authority. */
 export async function withEvidenceActorTransaction<T>(
   pool: DatabasePool,

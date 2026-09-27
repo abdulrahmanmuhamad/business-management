@@ -647,6 +647,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
     expect(policies.rows.some((row) => row.roles.includes("public") || row.roles.includes("bm_worker"))).toBe(false);
     expect(policies.rows.map((row) => row.policyname).sort()).toEqual([
       "consumer_effects_app_read", "consumer_effects_executor_access",
+      "first_business_bootstrap_outbox_owner_insert",
       "outbox_deliveries_app_access", "outbox_deliveries_executor_access",
       "outbox_events_app_access", "outbox_events_executor_read", "outbox_events_foundation_insert",
       "queue_executor_command_access", "queue_executor_command_access",

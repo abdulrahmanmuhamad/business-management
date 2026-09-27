@@ -133,6 +133,12 @@
       "payload_schema": "schemas.json#/$defs/ChangedPayload",
       "producer": "Foundation",
       "consumers": "POS selector invalidation and audit projections"
+    },
+    {
+      "type": "business.bootstrap.completed.v1",
+      "version": 1,
+      "schema": "schemas.json#/$defs/Event19",
+      "payload_schema": "schemas.json#/$defs/BootstrapCompletedPayload"
     }
   ],
   "status": "Amended unpublished event v1 proposals; no deployed consumers."

@@ -126,6 +126,11 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    must be empty before and after every drill.
 3. Run `bash infra/staging/bin/build.sh`. This produces web, worker and operations
    images plus ignored `.release.env` with exact immutable identities.
+   In a normal checkout it requires a clean Git HEAD. In archive-only QA, set
+   `BM_SOURCE_ARCHIVE`, `BM_SOURCE_ARCHIVE_SHA256`, and `BM_SOURCE_COMMIT`; the
+   builder verifies the bundle checksum and compares the complete extracted tree
+   (excluding only generated dependency/build/test directories) before using the
+   supplied exact commit identity. A mismatch stops before any image build.
 4. Run `sudo BM_STAGING_SECRETS_FILE=/opt/laila26/secrets/staging.env bash
    infra/staging/bin/preflight.sh`.
 5. Run `sudo bash infra/staging/bin/deploy.sh`. It safely starts only PostgreSQL,

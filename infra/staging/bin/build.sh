@@ -3,13 +3,24 @@ set -Eeuo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 test -f "$DEPLOYMENT_FILE" || { echo "Missing deployment profile file." >&2; exit 1; }
 node "$STAGING_DIR/validate-deployment-profile.mjs" "$DEPLOYMENT_FILE" >/dev/null
-sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+archive_verify=""
+if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+  test -z "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no)" || { echo "Tracked checkout must be clean before an image build." >&2; exit 1; }
+else
+  archive="${BM_SOURCE_ARCHIVE:-}"; expected_archive_sha="${BM_SOURCE_ARCHIVE_SHA256:-}"; sha="${BM_SOURCE_COMMIT:-}"
+  test -f "$archive" && [[ "$expected_archive_sha" =~ ^[0-9a-f]{64}$ ]] && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Archive-mode build requires exact source archive, SHA-256 and commit identity." >&2; exit 1; }
+  test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$expected_archive_sha" || { echo "Source archive checksum mismatch." >&2; exit 1; }
+  archive_verify="$(mktemp -d)"
+  trap 'rm -rf -- "$archive_verify"' EXIT INT TERM
+  tar --extract --gzip --file "$archive" --directory "$archive_verify" --no-same-owner --no-same-permissions
+  diff --recursive --brief --no-dereference --exclude=node_modules --exclude=.next --exclude=dist --exclude=.local --exclude=coverage --exclude=playwright-report --exclude=test-results "$archive_verify" "$REPO_ROOT" >/dev/null || { echo "Working tree does not match the authenticated source archive." >&2; exit 1; }
+fi
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
 migration_head="$(find "$REPO_ROOT/packages/database/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9]_*.sql' -printf '%f\n' | sort | tail -n 1)"
 test "$migration_head" = "051_v1_first_business_bootstrap.sql" || { echo "Migration head is invalid." >&2; exit 1; }
-test -z "$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no)" || { echo "Tracked checkout must be clean before an image build." >&2; exit 1; }
 work="$(mktemp -d)"
-cleanup() { rm -rf -- "$work"; }
+cleanup() { rm -rf -- "$work"; test -z "$archive_verify" || rm -rf -- "$archive_verify"; }
 trap cleanup EXIT INT TERM
 for image in web worker ops; do
   docker buildx build --load --pull=false --provenance=false --build-arg "VCS_REF=$sha" \

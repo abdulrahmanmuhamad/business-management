@@ -7,6 +7,8 @@ if (!process.env.CI && existsSync(rootEnvironment)) process.loadEnvFile(rootEnvi
 
 const nextConfig: NextConfig = {
   agentRules: false,
+  output: "standalone",
+  outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
   serverExternalPackages: ["pdfjs-dist"],
   transpilePackages: ["@bm/database", "@bm/ui"]
 };

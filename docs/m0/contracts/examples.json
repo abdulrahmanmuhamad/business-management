@@ -3039,6 +3039,63 @@
         ],
         "next_cursor": null
       }
+    },
+    {
+      "name": "business bootstrap completed event",
+      "schema": "OutboxEvent",
+      "valid": true,
+      "value": {
+        "event_id": "00000000-0000-4000-8000-000000000041",
+        "type": "business.bootstrap.completed.v1",
+        "schema_version": 1,
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "aggregate_id": "00000000-0000-4000-8000-000000000001",
+        "aggregate_version": 1,
+        "recorded_at": "2026-09-10T21:00:00Z",
+        "actor": {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "kind": "user",
+          "support_grant_id": null
+        },
+        "causation_id": "00000000-0000-4000-8000-000000000040",
+        "payload": {
+          "tenant_id": "00000000-0000-4000-8000-000000000001",
+          "legal_entity_id": "00000000-0000-4000-8000-000000000004",
+          "location_id": "00000000-0000-4000-8000-000000000002",
+          "owner_user_id": "00000000-0000-4000-8000-000000000003",
+          "owner_membership_id": "00000000-0000-4000-8000-000000000005"
+        }
+      }
+    },
+    {
+      "name": "business bootstrap completed event rejects private owner email",
+      "schema": "OutboxEvent",
+      "valid": false,
+      "value": {
+        "event_id": "00000000-0000-4000-8000-000000000041",
+        "type": "business.bootstrap.completed.v1",
+        "schema_version": 1,
+        "tenant_id": "00000000-0000-4000-8000-000000000001",
+        "location_id": "00000000-0000-4000-8000-000000000002",
+        "aggregate_id": "00000000-0000-4000-8000-000000000001",
+        "aggregate_version": 1,
+        "recorded_at": "2026-09-10T21:00:00Z",
+        "actor": {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "kind": "user",
+          "support_grant_id": null
+        },
+        "causation_id": "00000000-0000-4000-8000-000000000040",
+        "payload": {
+          "tenant_id": "00000000-0000-4000-8000-000000000001",
+          "legal_entity_id": "00000000-0000-4000-8000-000000000004",
+          "location_id": "00000000-0000-4000-8000-000000000002",
+          "owner_user_id": "00000000-0000-4000-8000-000000000003",
+          "owner_membership_id": "00000000-0000-4000-8000-000000000005",
+          "owner_email": "elghanaminc@gmail.com"
+        }
+      }
     }
   ],
   "scenario_index": {

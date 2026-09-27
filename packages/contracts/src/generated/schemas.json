@@ -6994,6 +6994,12 @@
         },
         {
           "$ref": "#/$defs/Event17"
+        },
+        {
+          "$ref": "#/$defs/Event18"
+        },
+        {
+          "$ref": "#/$defs/Event19"
         }
       ]
     },
@@ -9008,19 +9014,60 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "event_id": { "$ref": "#/$defs/Id" },
-        "type": { "const": "configuration.sales-category.changed.v1" },
-        "schema_version": { "const": 1 },
-        "tenant_id": { "$ref": "#/$defs/Id" },
-        "location_id": { "anyOf": [{ "$ref": "#/$defs/Id" }, { "type": "null" }] },
-        "aggregate_id": { "$ref": "#/$defs/Id" },
-        "aggregate_version": { "$ref": "#/$defs/Version" },
-        "recorded_at": { "$ref": "#/$defs/Instant" },
-        "actor": { "$ref": "#/$defs/Actor" },
-        "causation_id": { "$ref": "#/$defs/Id" },
-        "payload": { "$ref": "#/$defs/ChangedPayload" }
+        "event_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "type": {
+          "const": "configuration.sales-category.changed.v1"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "tenant_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aggregate_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "aggregate_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "causation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "payload": {
+          "$ref": "#/$defs/ChangedPayload"
+        }
       },
-      "required": ["event_id", "type", "schema_version", "tenant_id", "location_id", "aggregate_id", "aggregate_version", "recorded_at", "actor", "causation_id", "payload"]
+      "required": [
+        "event_id",
+        "type",
+        "schema_version",
+        "tenant_id",
+        "location_id",
+        "aggregate_id",
+        "aggregate_version",
+        "recorded_at",
+        "actor",
+        "causation_id",
+        "payload"
+      ]
     },
     "EmployeeLocationChange": {
       "type": "object",
@@ -9640,27 +9687,77 @@
     },
     "SalesCategory": {
       "type": "object",
-      "required": ["id", "label", "version", "active", "available", "location_version"],
+      "required": [
+        "id",
+        "label",
+        "version",
+        "active",
+        "available",
+        "location_version"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/Id" },
-        "label": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "version": { "$ref": "#/$defs/Version" },
-        "active": { "type": "boolean" },
-        "available": { "type": "boolean" },
-        "location_version": { "$ref": "#/$defs/Version" }
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "location_version": {
+          "$ref": "#/$defs/Version"
+        }
       },
       "additionalProperties": true
     },
     "SupportInvitation": {
       "type": "object",
-      "required": ["id", "version", "administrator_id", "location_ids", "state", "expires_at"],
+      "required": [
+        "id",
+        "version",
+        "administrator_id",
+        "location_ids",
+        "state",
+        "expires_at"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/Id" },
-        "version": { "$ref": "#/$defs/Version" },
-        "administrator_id": { "$ref": "#/$defs/Id" },
-        "location_ids": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Id" } },
-        "state": { "type": "string", "enum": ["issued", "expired", "revoked", "redeemed"] },
-        "expires_at": { "$ref": "#/$defs/Instant" }
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "administrator_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "location_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "issued",
+            "expired",
+            "revoked",
+            "redeemed"
+          ]
+        },
+        "expires_at": {
+          "$ref": "#/$defs/Instant"
+        }
       },
       "additionalProperties": true
     },
@@ -9692,6 +9789,94 @@
         }
       },
       "additionalProperties": false
+    },
+    "BootstrapCompletedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenant_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "legal_entity_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "location_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "owner_user_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "owner_membership_id": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "legal_entity_id",
+        "location_id",
+        "owner_user_id",
+        "owner_membership_id"
+      ],
+      "description": "Reference-only completion notice for the production first-business bootstrap. Private owner email, address, legal/display names, and input text remain out of the event payload."
+    },
+    "Event19": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "type": {
+          "const": "business.bootstrap.completed.v1"
+        },
+        "schema_version": {
+          "const": 1
+        },
+        "tenant_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "aggregate_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "aggregate_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "causation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "payload": {
+          "$ref": "#/$defs/BootstrapCompletedPayload"
+        }
+      },
+      "required": [
+        "event_id",
+        "type",
+        "schema_version",
+        "tenant_id",
+        "location_id",
+        "aggregate_id",
+        "aggregate_version",
+        "recorded_at",
+        "actor",
+        "causation_id",
+        "payload"
+      ]
     }
   }
 }

@@ -19,6 +19,7 @@ describe("V1 staging deployment R1 remediation", () => {
     expect(read("infra/staging/ops/validate-release-record.mjs")).toContain("endsWith");
     expect(read("infra/staging/bin/build.sh")).toContain("BM_SOURCE_ARCHIVE_SHA256");
     expect(read("infra/staging/bin/build.sh")).toContain("Working tree does not match the authenticated source archive");
+    expect(read("infra/staging/bin/preflight.sh")).toContain("Archive-mode preflight requires the exact release identity");
   });
 
   it("uses a pending release and promotes bookkeeping only after health and smoke", () => {

@@ -17,7 +17,18 @@ for name in COMPOSE_PROJECT_NAME STAGING_HOST BM_HTTP_BIND BM_HTTP_PORT BM_HTTPS
   test "$(env_value "$RELEASE_FILE" "$name")" = "$(env_value "$DEPLOYMENT_FILE" "$name")" || { echo "Release record and selected deployment profile disagree." >&2; exit 1; }
 done
 release_sha="$(env_value "$RELEASE_FILE" BM_RELEASE_SHA)"; migration_head="$(env_value "$RELEASE_FILE" BM_MIGRATION_HEAD)"
-test "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$release_sha" || { echo "Checkout does not match release SHA." >&2; exit 1; }
+if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  test "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$release_sha" || { echo "Checkout does not match release SHA." >&2; exit 1; }
+else
+  archive="${BM_SOURCE_ARCHIVE:-}"; expected_archive_sha="${BM_SOURCE_ARCHIVE_SHA256:-}"; source_commit="${BM_SOURCE_COMMIT:-}"
+  test -f "$archive" && [[ "$expected_archive_sha" =~ ^[0-9a-f]{64}$ ]] && test "$source_commit" = "$release_sha" || { echo "Archive-mode preflight requires the exact release identity." >&2; exit 1; }
+  test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$expected_archive_sha" || { echo "Source archive checksum mismatch." >&2; exit 1; }
+  archive_verify="$(mktemp -d)"
+  cleanup_archive() { rm -rf -- "$archive_verify"; }
+  trap cleanup_archive EXIT INT TERM
+  tar --extract --gzip --file "$archive" --directory "$archive_verify" --no-same-owner --no-same-permissions
+  diff --recursive --brief --no-dereference --exclude=node_modules --exclude=.next --exclude=dist --exclude=.local --exclude=coverage --exclude=playwright-report --exclude=test-results "$archive_verify" "$REPO_ROOT" >/dev/null || { echo "Working tree does not match the authenticated source archive." >&2; exit 1; }
+fi
 actual_head="$(find "$REPO_ROOT/packages/database/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9]_*.sql' -printf '%f\n' | sort | tail -n 1)"
 test "$actual_head" = "$migration_head" || { echo "Checkout migration head does not match release metadata." >&2; exit 1; }
 for directory in "$(env_value "$RELEASE_FILE" BM_EVIDENCE_HOST_PATH)" "$(env_value "$RELEASE_FILE" BM_BACKUP_HOST_PATH)" "$(env_value "$RELEASE_FILE" BM_RESTORE_HOST_PATH)"; do

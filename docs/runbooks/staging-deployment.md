@@ -8,8 +8,9 @@ part of deployment.
 ## Fixed topology and trust boundary
 
 The target is Ubuntu 24.04 LTS on the reviewed 4-vCPU/8-GB/154-GB host. Docker
-Server must be `29.8.1` and Compose must be `5.5.1`. The Compose project is always
-`laila26-staging`. Caddy alone publishes TCP 80, TCP 443 and UDP 443. Web, worker
+Server must be `29.8.1` and Compose must be `5.5.1`. The Compose project is set by
+the validated `COMPOSE_PROJECT_NAME` profile. Caddy alone publishes the validated
+HTTP/HTTPS ports. Web, worker
 and PostgreSQL publish no host port. The `app` and `data` networks are internal;
 PostgreSQL is attached only to `data`.
 
@@ -20,18 +21,21 @@ encrypted host storage, root-owned with an application-writable restricted group
 and never serve or list it from Caddy. The application enforces a 20 MiB evidence
 limit; Caddy permits 21 MB to allow request overhead.
 
-Images are locally named by the exact 40-character Git SHA and carry the same OCI
-revision/version label. Web and worker run as UID/GID 10001, with read-only roots,
+Application images are deployed only by manifest digest and carry the canonical
+GitHub source plus exact 40-character OCI revision/version label. Node, PostgreSQL
+and Caddy bases are digest-pinned. Web and worker run as UID/GID 10001, with read-only roots,
 tmpfs scratch/cache, all capabilities dropped and `no-new-privileges`. PostgreSQL
-retains only the capabilities required by its official entrypoint. JSON logs are
+retains only the capabilities required by its official entrypoint and has a
+read-only root with explicit data/tmp/runtime writes. JSON logs are
 limited to five 10-MiB files per container.
 
 ## Configuration and secrets
 
 Use [staging.deployment.env.example](../../infra/env/staging.deployment.env.example)
-as a names/explanations template. Create values on an approved local operator
-machine, copy only the completed file to `/opt/laila26/secrets/staging.env`, and
-set `root:root` mode `0600`. Do not put it in the release checkout. See
+for the non-secret deployment profile and [staging.env.example](../../infra/env/staging.env.example)
+for secrets. Install them outside the checkout as
+`/opt/laila26/config/staging.deployment.env` (`root:root`, `0644`) and
+`/opt/laila26/secrets/staging.env` (`root:root`, `0600`). See
 [secrets-manifest.md](../../infra/staging/secrets-manifest.md) for owners,
 generators, consumers and rotation.
 
@@ -46,6 +50,8 @@ The four database passwords and URLs are distinct:
 - `bm_web_runtime` is only a member of `bm_app`.
 - `bm_runtime` and `bm_test_runtime` are inert `NOLOGIN` compatibility grantees required by the immutable historical auth migrations; the migration finalizer copies only their auth-schema privileges directly to `bm_web_runtime`.
 - `bm_worker_runtime` is only a member of `bm_worker`.
+- `bm_observer` has only database connect, migration-schema usage and SELECT on
+  `bm_migrations.applied`; health/status cannot apply migrations or mutate data.
 
 The PostgreSQL superuser password is never an application password. Web never
 receives admin, migrator or worker secrets. Worker never receives web, admin or
@@ -65,9 +71,10 @@ Complete environment inventory:
 | Scope | Variables |
 |---|---|
 | Compose/runtime fixed by reviewed topology | `BM_ENV`, `WEB_PORT`, `PORT`, `WORKER_PORT`, `WORKER_POLL_INTERVAL_MS`, `WORKER_ENABLED`, `PRIVATE_OBJECT_STORAGE_ROOT`, `AUTH_MAIL_MODE` |
-| Persistent root-readable configuration/secrets | `POSTGRES_DATABASE`, `POSTGRES_PASSWORD`, `POSTGRES_ADMIN_DATABASE_URL`, `MIGRATION_DATABASE_PASSWORD`, `MIGRATION_DATABASE_URL`, `DATABASE_PASSWORD`, `DATABASE_URL`, `WORKER_DATABASE_PASSWORD`, `WORKER_DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `AUTH_RP_ID`, `AUTH_RP_ORIGIN`, `AUTH_TRUSTED_PROXY_CIDRS`, `AUTH_MAIL_FROM`, `RESEND_API_KEY`, `ACME_CONTACT_EMAIL`, `BACKUP_AGE_RECIPIENT` |
-| Generated non-secret release identity | `BM_RELEASE_SHA`, `BM_MIGRATION_HEAD`, `BM_WEB_IMAGE`, `BM_WORKER_IMAGE`, `BM_OPS_IMAGE`, `BM_EVIDENCE_HOST_PATH`, `BM_BACKUP_HOST_PATH` |
-| Operator-only transient controls | `BM_STAGING_SECRETS_FILE`, `BM_RELEASE_FILE`, `BACKUP_SET`, `BACKUP_AGE_IDENTITY_HOST_PATH`, `BM_BOOTSTRAP_SECRETS_FILE` |
+| Deployment profile | `COMPOSE_PROJECT_NAME`, `BM_CADDYFILE_SOURCE`, `STAGING_HOST`, `BM_HTTP_BIND`, `BM_HTTP_PORT`, `BM_HTTPS_BIND`, `BM_HTTPS_PORT`, `BETTER_AUTH_URL`, `BM_EVIDENCE_HOST_PATH`, `BM_BACKUP_HOST_PATH`, `BM_RESTORE_HOST_PATH`, `BACKUP_AGE_IDENTITY_HOST_PATH` |
+| Persistent root-readable configuration/secrets | `POSTGRES_DATABASE`, `POSTGRES_PASSWORD`, `POSTGRES_ADMIN_DATABASE_URL`, `MIGRATION_DATABASE_PASSWORD`, `MIGRATION_DATABASE_URL`, `DATABASE_PASSWORD`, `DATABASE_URL`, `WORKER_DATABASE_PASSWORD`, `WORKER_DATABASE_URL`, `OBSERVABILITY_DATABASE_PASSWORD`, `OBSERVABILITY_DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `AUTH_RP_ID`, `AUTH_RP_ORIGIN`, `AUTH_TRUSTED_PROXY_CIDRS`, `AUTH_MAIL_FROM`, `RESEND_API_KEY`, `ACME_CONTACT_EMAIL`, `BACKUP_AGE_RECIPIENT` |
+| Immutable release identity | `BM_RELEASE_FORMAT`, `BM_RELEASE_SHA`, `BM_MIGRATION_HEAD`, each `BM_{WEB,WORKER,OPS,CADDY}_{IMAGE,DIGEST}`, `BM_CADDYFILE`, `BM_CADDYFILE_SHA256`, plus the exact profile values above except `BM_CADDYFILE_SOURCE` |
+| Operator-only controls | `BM_STAGING_SECRETS_FILE`, `BM_STAGING_DEPLOYMENT_FILE`, `BM_RELEASE_FILE`, `BM_RELEASE_STORE`, `BACKUP_SET`, `BM_BOOTSTRAP_SECRETS_FILE`; `BM_DEPLOY_FAIL_STAGE` is test-only |
 | Temporary bootstrap file/service | `BM_BOOTSTRAP_DATABASE_URL`, `FIRST_BUSINESS_OWNER_EMAIL`, `FIRST_BUSINESS_LEGAL_NAME`, `FIRST_BUSINESS_DISPLAY_NAME`, `FIRST_BUSINESS_LOCATION_NAME`, `FIRST_BUSINESS_ADDRESS`, `FIRST_BUSINESS_TIMEZONE`, `FIRST_BUSINESS_CURRENCY`, `FIRST_BUSINESS_LOCATION_TYPE`, `FIRST_BUSINESS_BUSINESS_DAY_CUTOFF`, `FIRST_BUSINESS_PNC_WINDOW_CUTOFF` |
 | Explicitly forbidden in deployed processes | `AUTH_TEST_CAPTURE_TOKEN`, `TEST_MIGRATION_DATABASE_URL`, `TEST_DATABASE_URL`, `TEST_WORKER_DATABASE_URL`, `TEST_BOOTSTRAP_DATABASE_URL`, `BM_POSTGRES_PORT`, `BM_INFRA_MODE`, `BM_POSTGRES_BIN` |
 
@@ -76,6 +83,14 @@ values above, or the isolated Linux-QA tuple `staging.laila26.test` with an
 `laila26_qa_` database, QA sender and nonfunctional `re_qa_` token. The QA
 profile exists only for local/internal-CA validation and is not deployment
 authorization.
+
+For isolated QA use exactly `COMPOSE_PROJECT_NAME=<task-owned-name>`,
+`STAGING_HOST=staging.laila26.test`, loopback binds, ports `18080`/`18443`, and
+`BM_CADDYFILE_SOURCE=/opt/laila26/.../infra/staging/Caddyfile.qa`. Do not edit
+the source Caddyfile remotely. Map the hostname to `127.0.0.1` for the request;
+`profile-curl.sh` retrieves the task-owned Caddy internal root CA into a temporary
+file, uses `--cacert`/`--resolve`, and removes it. Never install the QA CA as a
+system/global trust anchor.
 
 Production uses the same variable classes but its own independently generated
 credentials, origin/domain, mail configuration, storage, backup recipient and
@@ -106,20 +121,26 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
 1. Verify `git rev-parse HEAD` is the human-approved SHA and the full normal CI
    gate passed for that same SHA.
 2. Create `/opt/laila26/data/private-evidence`, `/opt/laila26/backups`,
-   `/opt/laila26/releases` and `/opt/laila26/secrets` with restricted ownership.
+   `/opt/laila26/restore-verify`, `/opt/laila26/releases`, `/opt/laila26/config`
+   and `/opt/laila26/secrets` with restricted ownership. The restore directory
+   must be empty before and after every drill.
 3. Run `bash infra/staging/bin/build.sh`. This produces web, worker and operations
    images plus ignored `.release.env` with exact immutable identities.
 4. Run `sudo BM_STAGING_SECRETS_FILE=/opt/laila26/secrets/staging.env bash
    infra/staging/bin/preflight.sh`.
-5. Run `sudo bash infra/staging/bin/deploy.sh`. If a database already exists, the
-   command first creates an encrypted pre-migration database/evidence backup under
-   the currently deployed commit. Role provisioning is idempotent, migrations
+5. Run `sudo bash infra/staging/bin/deploy.sh`. It safely starts only PostgreSQL,
+   even if its prior container was stopped, and inspects the persistent volume
+   without migrating. Populated state requires a coordinated encrypted database/
+   evidence backup and offline verification before migration; only a truly empty
+   first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
 6. Migration `051_v1_first_business_bootstrap.sql` must be the verified head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
-7. Run `bash infra/staging/bin/health-check.sh`, `bash
+7. The candidate remains `pending.env` until start, read-only migration-head
+   health and profile-aware TLS smoke pass. Only then is it promoted to
+   `current.env`; failure restores the former application/Caddy release. Run `bash infra/staging/bin/health-check.sh`, `bash
    infra/staging/bin/smoke-test.sh`, and `bash infra/staging/bin/status.sh`.
 
 A populated database upgrade always requires the encrypted backup first. Never
@@ -160,23 +181,29 @@ No schedule or application state may be described as physical attendance.
 
 ## Backup, retention and off-host recovery
 
-`bash infra/staging/bin/backup.sh` uses the backup/admin connection (required to
+`bash infra/staging/bin/backup.sh` records the running writer set and stops web,
+worker, Caddy and mutation-capable one-shot services. It keeps them quiesced
+across both snapshots, restores their prior state on every failure, and uses the backup/admin connection (required to
 bypass forced row security for a complete logical export) and streams `pg_dump`
 directly into age encryption;
 no plaintext dump file is created. It separately streams the private-evidence tree
-into an encrypted archive. The JSON manifest records UTC timestamp, exact app
-commit, migration head, SHA-256, byte sizes and encryption state. A failed pipeline
-removes `.partial` outputs. Database credentials are provided through a 0600
+into an encrypted archive. The canonical JSON manifest is itself age-encrypted;
+it binds the backup-set directory, exact release, migration head, coordinated
+start/completion boundary, writer state, exact artifact names, byte sizes,
+checksums and evidence-tree identity. A completed set contains exactly
+`database.dump.age`, `private-evidence.tar.gz.age`, and `manifest.json.age`.
+A failed pipeline removes the incomplete set. Database credentials are provided through a 0600
 temporary pgpass file, never process arguments.
 
 Mount the offline-held age identity only for verification and run:
 
-- `BACKUP_AGE_IDENTITY_HOST_PATH=/secure/path/identity bash
-  infra/staging/bin/backup-verify.sh <set>` to validate checksums and both archive
+- `bash infra/staging/bin/backup-verify.sh <set>` to decrypt/authenticate the
+  manifest in tmpfs, reject renamed/substituted/extra/missing artifacts, and validate exact sizes/checksums and both archive
   formats without retaining plaintext.
 - The same prefix with `restore-verify.sh <set>` to create an exact-name disposable
-  database, restore it, verify migration head/table access, and drop only that
-  disposable database on exit.
+  database, restore it, reconcile every authoritative evidence storage key, size
+  and SHA against the restored tree, and strictly drop only that disposable
+  database plus all plaintext on EXIT/INT/TERM. Cleanup failure fails the drill.
 
 Retain 14 daily, 8 weekly and 12 monthly verified backup sets unless the data owner
 approves a stricter policy. Do not automate deletion until an off-host copy and a
@@ -188,6 +215,21 @@ read-only 14-daily/8-weekly/12-monthly keep plan over complete backup sets. Its
 `eligible_for_deletion_review` output is not deletion authorization: independently
 prove the off-host copy and newer verified restore prerequisites, then obtain the
 data owner's approval before removing any set.
+
+Install executable backup/retention and local-alert schedules with
+`sudo bash infra/staging/bin/install-schedules.sh`; inspect them with
+`bash infra/staging/bin/schedule-status.sh`; remove only the units/timers with
+`sudo bash infra/staging/bin/remove-schedules.sh`. Removal retains backups,
+volumes, release records and data. Units are root-owned mode `0644` and execute as
+`root` so they can read the mode-`0600` secrets/identity. Services use
+`UMask=0077` and send failures to the local journal through `systemd-cat`.
+External alert/provider forwarding is an operator integration
+boundary and is not mutated by this package.
+Retention deletes a complete eligible set only when matching root-controlled
+markers `<set>.offhost-verified`, `<set>.restore-verified`, and
+`<set>.owner-approved` all exist under `/opt/laila26/retention-approvals`; absent
+markers retain the set without failing the daily backup. Removing the schedule
+does not remove approval markers or backup data.
 
 Backups must not live only on the Droplet. The human owner must select an encrypted
 off-server provider. Required interface: authenticated upload/download of opaque
@@ -219,9 +261,12 @@ bodies. `logs.sh` is bounded to named project services and defaults to 200 lines
 
 ## Failure and rollback matrix
 
-- **Application-only failure:** use `rollback.sh`. It accepts only the recorded
-  previous release, verifies each OCI revision label, replaces web/worker/Caddy,
-  and leaves PostgreSQL/evidence untouched.
+- **Application-only failure:** use `rollback.sh`. It accepts only the complete
+  immutable previous record, verifies application digests/source/revision,
+  Caddy digest and copied Caddyfile checksum, checks migration compatibility,
+  replaces web/worker/Caddy, and runs health/TLS smoke before atomically swapping
+  bookkeeping. Failure restores the former current release and leaves PostgreSQL/
+  evidence untouched.
 - **Reverse-proxy failure:** validate the previous Caddyfile/image, restore only
   Caddy from the recorded release, retain certificate volumes, then rerun HTTPS
   and header checks.
@@ -244,15 +289,16 @@ bodies. `logs.sh` is bounded to named project services and defaults to 200 lines
   successful.
 
 For database/evidence recovery, stop and obtain human approval before changing the
-live target. Docker cleanup must remain scoped to `laila26-staging`; never use broad
+live target. Docker cleanup must remain scoped to the validated
+`COMPOSE_PROJECT_NAME`; never use broad
 volume/image/system pruning. Named database, evidence and certificate state are
 preserved by normal deploy and application rollback.
 
-## Validated candidate and release boundary
+## Pre-remediation evidence and R1 release boundary
 
-The package based on approved HEAD
-`95fa80425c9a41f3362646a052123a4043e8d4b8` passed the final r17 isolated
-Linux/Docker aggregate on 2026-09-27. The command was the repository's unmodified
+The r17 isolated Linux/Docker aggregate on 2026-09-27 exercised pre-commit source
+based on `95fa80425c9a41f3362646a052123a4043e8d4b8`. It did not independently
+validate candidate `63dd6f2` and cannot validate this R1 remediation. Its command was the repository's unmodified
 `corepack pnpm check`; both the check and enclosing command exited zero. It passed
 environment validation, lint, all workspace typechecks, contract validation,
 33 unit files / 464 tests, migrations through 051, 32 integration files / 593
@@ -266,7 +312,9 @@ Sentinel: `V1_STAGING_DEPLOYMENT_R17_AGGREGATE_PASSED`. See
 `docs/engineering/V1-staging-deployment-handoff.md` for hashes and the complete
 candidate handoff.
 
-This evidence authorizes review of the local deployment package only. It is not
+This historical evidence describes the implementation environment only. A fresh
+full aggregate using the exact final committed R1 HEAD is mandatory, and tracked
+files must not change after it passes. Neither result is
 authorization to push, merge, publish, change DNS, request a public certificate,
 send email, run first-business bootstrap, or mutate DigitalOcean, Cloudflare,
 Resend, GitHub or another provider. Rerun the full aggregate if executable tracked

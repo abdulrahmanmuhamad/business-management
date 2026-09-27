@@ -50,7 +50,7 @@ Primary evidence inspected:
   `docs/engineering/V1-mobile-frontend-and-release-readiness.md`,
   `docs/engineering/BM-017-readiness-and-implementation-plan.md`.
 - Runtime code: `apps/web`, `apps/worker`, `packages/database`,
-  `packages/integrations`, scripts, migrations `001` through `050`.
+  `packages/integrations`, scripts, migrations `001` through `051`.
 - Provider capability checks for recommendation only: Render pricing/docs,
   DigitalOcean App Platform pricing docs, and AWS Lightsail pricing docs.
 
@@ -468,13 +468,13 @@ plan.
    `infra/postgres/init/001_local_roles.sql` unchanged for staging because it is
    explicitly development/CI-only and uses synthetic credentials.
 
-### C. Apply migrations 001-050
+### C. Apply migrations 001-051
 
 1. Inject only staging `MIGRATION_DATABASE_URL`.
 2. Run the actual migrator:
    `corepack pnpm --filter @bm/database migrate`
    or root alias `corepack pnpm db:migrate`.
-3. Verify output applies or reports unchanged migrations `001` through `050`.
+3. Verify output applies or reports unchanged migrations `001` through `051`.
 4. Re-run the migrator once to prove replay/checksum behavior.
 5. Do not run `db:reset:test`, `db:migrate:test`, test seed, or synthetic demo seed
    against staging/production.
@@ -674,15 +674,17 @@ Ready for a controlled staging deployment only if these constraints are accepted
 No dependency installation, database startup, migration run, test suite, browser
 test, deployment, external account change, or production probe was performed.
 
-## 10. Implemented-package validation record
+## 10. Pre-remediation implementation-environment evidence
 
-The final mandatory Linux/Docker aggregate was executed once as the unmodified
-root command `corepack pnpm check` against the preserved candidate based on
-`95fa80425c9a41f3362646a052123a4043e8d4b8`. This supersedes the planning-only
-statement in section 9 for the implemented deployment package; section 9 remains
-the historical record of the earlier readiness-plan task.
+The r17 Linux/Docker aggregate was executed as the unmodified root command
+`corepack pnpm check` against pre-commit source based on
+`95fa80425c9a41f3362646a052123a4043e8d4b8`. It is useful only as evidence about
+that implementation environment. It did not independently validate candidate
+`63dd6f212b1e5abff23a525f285ca0f9a344b82e` and cannot validate the R1 remediation.
+A fresh full aggregate is mandatory against the exact final committed R1 HEAD;
+tracked files must not change afterward.
 
-| Gate | Final r17 result |
+| Gate | Pre-remediation r17 environment result |
 |---|---|
 | Approved and actual source HEAD | `95fa80425c9a41f3362646a052123a4043e8d4b8` |
 | Node / pnpm | `v24.21.0` / `12.3.4` |

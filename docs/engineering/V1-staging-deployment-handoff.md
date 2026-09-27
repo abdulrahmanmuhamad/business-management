@@ -27,9 +27,12 @@ The three logical commit groups are:
 No migration, canonical/generated contract, dependency lockfile, application API
 contract, business schema or event contract is part of this package.
 
-## Final r17 aggregate evidence
+## Historical r17 implementation-environment evidence
 
-The mandatory aggregate ran on isolated synthetic Linux QA resources. It did not
+The r17 aggregate ran on isolated synthetic Linux QA resources against the
+pre-commit source tree. It did not independently validate candidate `63dd6f2` and
+does not validate the R1 remediation. A fresh aggregate on the exact final R1
+commit is required before release review. It did not
 use production credentials or business data, publish the application, contact
 Resend, change DNS, request a public certificate, or run first-business bootstrap.
 
@@ -66,11 +69,14 @@ The retained `SHA256SUMS` file contains a pre-finalization digest for
 files. The sentinel, final summary, aggregate exit and cleanup state were also
 read independently.
 
-## Configuration and release requirements
+## R1 configuration and release requirements
 
-- Supply all values named in `infra/env/staging.deployment.env.example` through a
-  root-owned `0600` secrets file outside the release checkout.
-- Keep database administrator, migrator, web runtime, worker runtime and temporary
+- Install the non-secret `infra/env/staging.deployment.env.example` profile as
+  `/opt/laila26/config/staging.deployment.env` and the values named by
+  `infra/env/staging.env.example` as root-owned mode `0600`
+  `/opt/laila26/secrets/staging.env` outside the release checkout.
+- Keep database administrator, migrator, web runtime, worker runtime, read-only
+  observer and temporary
   bootstrap credentials distinct. Never expose test variables to staging.
 - Use the reviewed Docker Server 29.8.1, Compose 5.5.1 and PostgreSQL 18.6
   topology. Only Caddy may publish 80/443; database and application networks stay
@@ -85,8 +91,12 @@ read independently.
 
 ## Rollback and limitations
 
-Application rollback is bounded to the recorded previous image revision and does
-not reverse migrations, PostgreSQL data, certificate state or evidence. Migrations
+Application rollback uses the previous immutable release record: application and
+Caddy manifest digests, copied Caddyfile identity, migration head, origin, project,
+ports and storage paths. Transactional deploy keeps `pending.env` separate and
+promotes it only after health and smoke; failure restores the former healthy
+application/Caddy release without changing `current.env`. Rollback does not reverse
+migrations, PostgreSQL data, certificate state or evidence. Migrations
 are forward-only; after an applied migration, use only a schema-compatible prior
 application or a reviewed forward fix. Database/evidence recovery requires an
 encrypted verified set, a disposable restore drill, evidence reconciliation and

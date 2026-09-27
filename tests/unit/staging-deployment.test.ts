@@ -10,8 +10,8 @@ const caddy = read("infra/staging/Caddyfile");
 
 describe("V1 staging deployment package", () => {
   it("publishes only Caddy HTTP/HTTPS ports and leaves PostgreSQL internal", () => {
-    expect(compose).toContain('${BM_HTTP_BIND:-0.0.0.0}:${BM_HTTP_PORT:-80}:80');
-    expect(compose.match(/\$\{BM_HTTPS_BIND:-0\.0\.0\.0\}:\$\{BM_HTTPS_PORT:-443\}:443/gu)).toHaveLength(2);
+    expect(compose).toContain('${BM_HTTP_BIND:?set BM_HTTP_BIND}:${BM_HTTP_PORT:?set BM_HTTP_PORT}:80');
+    expect(compose.match(/\$\{BM_HTTPS_BIND:\?set BM_HTTPS_BIND\}:\$\{BM_HTTPS_PORT:\?set BM_HTTPS_PORT\}:443/gu)).toHaveLength(2);
     const postgres = compose.split("  postgres:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0] ?? "";
     expect(postgres).toMatch(/networks:\s*\n\s*- data/u);
     expect(postgres).not.toContain("ports:");
@@ -31,7 +31,7 @@ describe("V1 staging deployment package", () => {
   it("uses hardened non-root application images with exact revision labels", () => {
     for (const path of ["infra/docker/web.Dockerfile", "infra/docker/worker.Dockerfile"]) {
       const dockerfile = read(path);
-      expect(dockerfile).toContain("node:24.21.0-bookworm-slim");
+      expect(dockerfile).toMatch(/node:24\.21\.0-bookworm-slim@sha256:[0-9a-f]{64}/u);
       expect(dockerfile).toContain("pnpm@12.3.4");
       expect(dockerfile).toContain("org.opencontainers.image.revision");
       expect(dockerfile).toContain("USER 10001:10001");
@@ -63,7 +63,7 @@ describe("V1 staging deployment package", () => {
     expect(caddy).toContain("max_size 21MB");
     expect(caddy).toContain("Strict-Transport-Security");
     expect(caddy).toContain("reverse_proxy web:3000");
-    expect(compose).toContain("BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://staging.laila26.com}");
+    expect(compose).toContain("BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}");
     expect(compose).toContain("AUTH_MAIL_MODE: external");
     expect(compose).toContain("Laila 26 - Business Management <login@auth.laila26.com>");
   });
@@ -71,15 +71,15 @@ describe("V1 staging deployment package", () => {
   it("defines log rotation, exact project scoping, encrypted backup and bounded rollback", () => {
     expect(compose).toContain("max-size: 10m");
     expect(compose).toContain('max-file: "5"');
-    expect(read("infra/staging/bin/common.sh")).toContain('PROJECT="laila26-staging"');
+    expect(read("infra/staging/bin/common.sh")).toContain("COMPOSE_PROJECT_NAME");
     expect(read("infra/staging/ops/backup.sh")).toMatch(/pg_dump[\s\S]*\| age/u);
-    expect(read("infra/staging/ops/backup.sh")).not.toContain("database.dump\"");
-    expect(read("infra/staging/ops/backup.sh")).toMatch(/set -a\s+source \/tmp\/pg\.env\s+set \+a/u);
-    expect(read("infra/staging/ops/restore-verify.sh")).toContain("evidence-tree-hash.mjs /restore/evidence");
-    expect(read("infra/staging/ops/restore-verify.sh")).toMatch(/set -a\s+source \/tmp\/pg\.env\s+set \+a/u);
+    expect(read("infra/staging/ops/backup.sh")).toContain("manifest.json.age");
+    expect(read("infra/staging/ops/backup.sh")).toMatch(/set -a; source \/tmp\/pg\.env; set \+a/u);
+    expect(read("infra/staging/ops/restore-verify.sh")).toContain("reconcile-restored-evidence.mjs /restore/evidence");
+    expect(read("infra/staging/ops/restore-verify.sh")).toMatch(/set -a; source \/tmp\/pg\.env; set \+a/u);
     expect(read("infra/staging/ops/configure-pg.mjs")).toContain('url.port || "5432", "*"');
     expect(compose).toContain("BM_RESTORE_HOST_PATH");
-    expect(read("infra/staging/bin/rollback.sh")).toContain("org.opencontainers.image.revision");
+    expect(read("infra/staging/bin/common.sh")).toContain("org.opencontainers.image.revision");
     expect(read("infra/staging/bin/rollback.sh")).toContain("database migrations were not reversed");
   });
 
@@ -110,7 +110,8 @@ describe("V1 staging deployment package", () => {
       POSTGRES_PASSWORD: "AdminPassword_0123456789_ABCDEFGH",
       MIGRATION_DATABASE_PASSWORD: "MigratorPassword_0123456789_ABCDE",
       DATABASE_PASSWORD: "RuntimePassword_0123456789_ABCDEFG",
-      WORKER_DATABASE_PASSWORD: "WorkerPassword_0123456789_ABCDEFGH"
+      WORKER_DATABASE_PASSWORD: "WorkerPassword_0123456789_ABCDEFGH",
+      OBSERVABILITY_DATABASE_PASSWORD: "ObserverPassword_0123456789_ABCDE"
     };
     const valid = [
       ...Object.entries(passwords).map(([name, value]) => `${name}=${value}`),
@@ -119,6 +120,7 @@ describe("V1 staging deployment package", () => {
       `MIGRATION_DATABASE_URL=postgresql://bm_migrator:${passwords.MIGRATION_DATABASE_PASSWORD}@postgres/laila26_staging`,
       `DATABASE_URL=postgresql://bm_web_runtime:${passwords.DATABASE_PASSWORD}@postgres/laila26_staging`,
       `WORKER_DATABASE_URL=postgresql://bm_worker_runtime:${passwords.WORKER_DATABASE_PASSWORD}@postgres/laila26_staging`,
+      `OBSERVABILITY_DATABASE_URL=postgresql://bm_observer:${passwords.OBSERVABILITY_DATABASE_PASSWORD}@postgres/laila26_staging`,
       "BETTER_AUTH_SECRET=Zf9qP2yN7wKm4cRx8tVu1aHs6eJd3gLb0oXi5sACQWE",
       "BETTER_AUTH_URL=https://staging.laila26.com",
       "AUTH_RP_ID=staging.laila26.com",
@@ -171,7 +173,7 @@ describe("V1 staging deployment package", () => {
         names.push(name);
         const set = join(directory, name);
         mkdirSync(set);
-        for (const artifact of ["manifest.json", "database.dump.age", "private-evidence.tar.gz.age"]) writeFileSync(join(set, artifact), "synthetic");
+        for (const artifact of ["manifest.json.age", "database.dump.age", "private-evidence.tar.gz.age"]) writeFileSync(join(set, artifact), "synthetic");
       }
       const planned = spawnSync(process.execPath, ["infra/staging/ops/retention-plan.mjs", directory], { encoding: "utf8" });
       expect(planned.status).toBe(0);

@@ -35,7 +35,11 @@ for directory in "$(env_value "$RELEASE_FILE" BM_EVIDENCE_HOST_PATH)" "$(env_val
   test -d "$directory" && test -w "$directory" || { echo "Required private directory is absent or not writable: $directory" >&2; exit 1; }
 done
 identity="$(env_value "$RELEASE_FILE" BACKUP_AGE_IDENTITY_HOST_PATH)"
-test -f "$identity" && test ! -L "$identity" && test "$(stat -c '%a' "$identity")" = 600 && test "$(stat -c '%U' "$identity")" = "$expected_owner" || { echo "Backup age identity owner/type/mode is invalid." >&2; exit 1; }
+test -f "$identity" && test ! -L "$identity" \
+  && test "$(stat -c '%a' "$identity")" = 640 \
+  && test "$(stat -c '%U' "$identity")" = "$expected_owner" \
+  && test "$(stat -c '%g' "$identity")" = 10001 \
+  || { echo "Backup age identity owner/group/type/mode is invalid." >&2; exit 1; }
 free_kb="$(df -Pk "$(env_value "$RELEASE_FILE" BM_BACKUP_HOST_PATH)" | awk 'NR==2 {print $4}')"
 test "$free_kb" -ge 20971520 || { echo "At least 20 GiB free disk is required." >&2; exit 1; }
 compose config --quiet

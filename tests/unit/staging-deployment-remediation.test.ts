@@ -81,6 +81,18 @@ describe("V1 staging deployment R1 remediation", () => {
     expect(restore).toContain("reconcile-restored-evidence.mjs");
   });
 
+  it("makes the private recovery identity readable only by the operations principal", () => {
+    const preflight = read("infra/staging/bin/preflight.sh");
+    expect(preflight).toContain(`stat -c '%a' "$identity")" = 640`);
+    expect(preflight).toContain(`stat -c '%U' "$identity")" = "$expected_owner"`);
+    expect(preflight).toContain(`stat -c '%g' "$identity")" = 10001`);
+    for (const service of ["backup-verify", "restore-verify"]) {
+      const definition = compose.split(`  ${service}:`)[1]?.split(/^  [a-z]/mu)[0] ?? "";
+      expect(definition).toContain("BACKUP_AGE_IDENTITY_HOST_PATH");
+      expect(definition).toContain("read_only: true");
+    }
+  });
+
   it("rejects renamed, duplicate, omitted and unexpected manifest identities", () => {
     const directory = mkdtempSync(join(tmpdir(), "bm-manifest-"));
     const path = join(directory, "manifest.json");

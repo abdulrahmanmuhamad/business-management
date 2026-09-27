@@ -123,7 +123,11 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
 2. Create `/opt/laila26/data/private-evidence`, `/opt/laila26/backups`,
    `/opt/laila26/restore-verify`, `/opt/laila26/releases`, `/opt/laila26/config`
    and `/opt/laila26/secrets` with restricted ownership. The restore directory
-   must be empty before and after every drill.
+   must be empty before and after every drill. Keep the offline age identity a
+   regular non-symlink file owned by the deployment operator (`root` outside the
+   `.test` QA profile), group-owned by numeric GID `10001`, and mode `0640`.
+   This grants read access only to the non-root operations container principal;
+   no web or worker service mounts the identity.
 3. Run `bash infra/staging/bin/build.sh`. This produces web, worker and operations
    images plus ignored `.release.env` with exact immutable identities.
    The copied Caddyfile is public configuration (never a secret): its release
@@ -230,7 +234,8 @@ Install executable backup/retention and local-alert schedules with
 `bash infra/staging/bin/schedule-status.sh`; remove only the units/timers with
 `sudo bash infra/staging/bin/remove-schedules.sh`. Removal retains backups,
 volumes, release records and data. Units are root-owned mode `0644` and execute as
-`root` so they can read the mode-`0600` secrets/identity. Services use
+`root` so they can read mode-`0600` secrets and the mode-`0640`, GID-`10001`
+recovery identity. Services use
 `UMask=0077` and send failures to the local journal through `systemd-cat`.
 External alert/provider forwarding is an operator integration
 boundary and is not mutated by this package.

@@ -218,7 +218,7 @@ SELECT name, checksum
 Expected checksum:
 
 ```text
-030027630f77301a4c7031c0d95f79f33f7f14b9492e1e0b71949a85dec79c25
+e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea
 ```
 
 ### Temporary bootstrap login
@@ -476,6 +476,31 @@ migration requires a reviewed compensating migration if production state exists.
 
 ## Migration checksum
 
+### Temporary-object shadowing remediation
+
+Independent QA reproduced a PostgreSQL catalog-shadowing vulnerability through
+the dedicated bootstrap login. The login created a temporary relation named
+`pg_timezone_names`, inserted `Fake/Zone`, granted the effective function owner
+`bm_bootstrap_owner` permission to read it, used the approved `SET LOCAL ROLE
+bm_bootstrap_executor` boundary, and successfully bootstrapped a location with
+the fake timezone because unqualified relation lookup considers `pg_temp` first.
+
+Migration `051` now validates against the authoritative catalog using exactly:
+
+```sql
+SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name = timezone_name
+```
+
+The function retains `SECURITY DEFINER` and its fixed `SET search_path =
+pg_catalog`. A real PostgreSQL regression recreates the temporary relation and
+grant through the bootstrap login, requires canonical `BM422` rejection for
+`Fake/Zone`, proves zero tenant, legal entity, location, membership, bootstrap
+record, audit, and outbox effects, removes temporary probe state in `finally`,
+and then proves `America/New_York` still succeeds. Restoring the original
+unqualified relation makes this regression fail because the fake timezone is
+accepted. Inspection of migration `051` found no other unqualified PostgreSQL
+catalog relation inside a `SECURITY DEFINER` function.
+
 `051_v1_first_business_bootstrap.sql` canonical SHA-256:
 
 ```text
@@ -486,6 +511,12 @@ QA remediation checksum after isolating first-business bootstrap authority:
 
 ```text
 030027630f77301a4c7031c0d95f79f33f7f14b9492e1e0b71949a85dec79c25
+```
+
+Temporary-object shadowing remediation checksum:
+
+```text
+e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea
 ```
 
 ## Changed files

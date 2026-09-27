@@ -121,7 +121,7 @@ const payoutSnapshotGuardMigrations = ["048_payout_snapshot_business_day_guard.s
 const v1ConfigurationMigrations = ["049_v1_configuration_support_bootstrap.sql"];
 const v1ConfigurationHardeningMigrations = ["050_v1_configuration_helper_execute_hardening.sql"];
 const v1FirstBusinessBootstrapMigrations = ["051_v1_first_business_bootstrap.sql"];
-const v1FirstBusinessBootstrapChecksum = "030027630f77301a4c7031c0d95f79f33f7f14b9492e1e0b71949a85dec79c25";
+const v1FirstBusinessBootstrapChecksum = "e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

@@ -110,7 +110,7 @@ BEGIN
   IF location_kind NOT IN ('gas_station','restaurant') OR currency_code !~ '^[A-Z]{3}$' THEN
     RAISE EXCEPTION 'bootstrap input is invalid' USING ERRCODE = 'BM422';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = timezone_name) THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name = timezone_name) THEN
     RAISE EXCEPTION 'bootstrap timezone is invalid' USING ERRCODE = 'BM422';
   END IF;
 

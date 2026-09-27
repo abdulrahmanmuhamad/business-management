@@ -255,6 +255,61 @@ describe("V1 first-business bootstrap", () => {
       }
     }));
 
+  it("rejects a temporary pg_timezone_names shadow without bootstrap effects", () =>
+    disposableDatabase(async ({ runtime, bootstrap, inspector }) => {
+      await provisionIdentity(runtime, {
+        email: approvedInput.ownerEmail,
+        name: "Elghanam Owner",
+        emailVerified: true
+      });
+
+      const bootstrapClient = await bootstrap.connect();
+      try {
+        await bootstrapClient.query("CREATE TEMPORARY TABLE pg_timezone_names (name text)");
+        await bootstrapClient.query("INSERT INTO pg_temp.pg_timezone_names (name) VALUES ('Fake/Zone')");
+        await bootstrapClient.query("GRANT SELECT ON pg_temp.pg_timezone_names TO bm_bootstrap_owner");
+        await bootstrapClient.query("BEGIN");
+        await bootstrapClient.query("SET LOCAL ROLE bm_bootstrap_executor");
+        await expect(bootstrapClient.query(
+          `SELECT bm.bootstrap_first_business(
+            $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::text,$8::text,$9::time,$10::time
+          )`,
+          [
+            approvedInput.ownerEmail, approvedInput.legalName, approvedInput.displayName,
+            approvedInput.locationName, approvedInput.addressText, "Fake/Zone",
+            approvedInput.currency, approvedInput.locationType, approvedInput.businessDayCutoff,
+            approvedInput.pncWindowCutoff
+          ]
+        )).rejects.toMatchObject({ code: "BM422" });
+        await bootstrapClient.query("ROLLBACK");
+        expect(await counts(inspector)).toMatchObject({
+          tenants: 0,
+          legal_entities: 0,
+          locations: 0,
+          memberships: 0,
+          audit_events: 0,
+          outbox_events: 0,
+          bootstrap_records: 0
+        });
+      } finally {
+        await bootstrapClient.query("ROLLBACK").catch(() => undefined);
+        await bootstrapClient.query("DROP TABLE IF EXISTS pg_temp.pg_timezone_names").catch(() => undefined);
+        bootstrapClient.release();
+      }
+
+      const created = await bootstrapFirstBusiness(bootstrap, approvedInput);
+      expect(created.timezone).toBe("America/New_York");
+      expect(await counts(inspector)).toMatchObject({
+        tenants: 1,
+        legal_entities: 1,
+        locations: 1,
+        memberships: 1,
+        audit_events: 1,
+        outbox_events: 1,
+        bootstrap_records: 1
+      });
+    }));
+
   it("creates the approved first business once and returns the existing result for identical reruns", () =>
     disposableDatabase(async ({ runtime, bootstrap, inspector }) => {
       await provisionIdentity(runtime, {

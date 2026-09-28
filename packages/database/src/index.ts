@@ -17,6 +17,7 @@ export {
   createAuthDatabasePool,
   createDatabasePool,
   databaseErrorCode,
+  databaseErrorConstraint,
   databaseIsReady,
   withApplicationTransaction,
   withBootstrapTransaction,

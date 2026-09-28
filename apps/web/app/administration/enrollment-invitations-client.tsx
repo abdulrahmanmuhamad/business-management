@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
-import { apiGet, apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ApiRequestError, apiGet, apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
 
 export function EnrollmentInvitationsClient() {
   const [items, setItems] = useState<readonly ApiRecord[]>([]);
   const [link, setLink] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const pendingRotation = useRef(new Map<string, string>());
   async function load() {
     const result = await apiGet<{ items: ApiRecord[] }>("/api/v1/enrollment-invitations");
     setItems(result.items ?? []);
@@ -30,13 +31,22 @@ export function EnrollmentInvitationsClient() {
   async function action(item: ApiRecord, operation: "revoke" | "rotate") {
     setBusy(true); setLink(""); setMessage("");
     try {
-      const result = await apiSend<ApiRecord>(`/api/v1/enrollment-invitations/${String(item.id)}/${operation}`, "POST",
-        operation === "rotate" ? { expectedVersion: Number(item.version), expiresInHours: 24 } : { expectedVersion: Number(item.version) },
+      const commandId = `${String(item.id)}:${Number(item.version)}`;
+      const replacementSecret = pendingRotation.current.get(commandId) ?? (() => {
+        const bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
+        return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+      })();
+      if (operation === "rotate") pendingRotation.current.set(commandId, replacementSecret);
+      await apiSend<ApiRecord>(`/api/v1/enrollment-invitations/${String(item.id)}/${operation}`, "POST",
+        operation === "rotate" ? { expectedVersion: Number(item.version), expiresInHours: 24, replacementSecret } : { expectedVersion: Number(item.version) },
         idempotencyKey(`user-enrollment-${operation}`));
-      if (operation === "rotate") setLink(`${window.location.origin}${String(result.redeem_url ?? "")}`);
+      if (operation === "rotate") { setLink(`${window.location.origin}/enroll#token=${encodeURIComponent(replacementSecret)}`); pendingRotation.current.delete(commandId); }
       setMessage(operation === "rotate" ? "Invitation rotated. The previous link is invalid." : "Invitation revoked.");
       await load();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Invitation could not be updated."); }
+    } catch (error) {
+      if (operation === "rotate" && error instanceof ApiRequestError && error.status < 500) pendingRotation.current.delete(`${String(item.id)}:${Number(item.version)}`);
+      setMessage(error instanceof Error ? error.message : "Invitation could not be updated.");
+    }
     finally { setBusy(false); }
   }
   return <section className="module-card" aria-labelledby="user-enrollment-heading">

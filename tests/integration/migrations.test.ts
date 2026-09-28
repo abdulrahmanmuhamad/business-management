@@ -123,7 +123,7 @@ const v1ConfigurationHardeningMigrations = ["050_v1_configuration_helper_execute
 const v1FirstBusinessBootstrapMigrations = ["051_v1_first_business_bootstrap.sql"];
 const v1FirstBusinessBootstrapChecksum = "e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea";
 const v1ControlledEnrollmentMigrations = ["052_v1_controlled_user_enrollment.sql"];
-const v1ControlledEnrollmentChecksum = "2f0cffeac64be8340a58579787d7102ba4d272320c3d35bab1030b101e9e3e4f";
+const v1ControlledEnrollmentChecksum = "32e53d44fc0b4dd36faf4c65b51930d4c783fdc19e00a60eece6bb0daf68f69f";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,

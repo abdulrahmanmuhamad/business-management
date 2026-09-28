@@ -1,13 +1,17 @@
-import { createEnrollmentInvitation, databaseErrorCode, listEnrollmentInvitations } from "@bm/database";
+import { createEnrollmentInvitation, listEnrollmentInvitations } from "@bm/database";
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, strictObjectBody } from "../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../lib/server-context";
+import { canManageEnrollment } from "../../../../lib/enrollment-authority";
+import { enrollmentHeaders as headers, enrollmentMutationError, enrollmentRateLimit } from "../../../../lib/enrollment-http";
 
-const headers = { "Cache-Control": "private, no-store", Pragma: "no-cache" };
 
 export async function GET(request: Request) {
   if (!requireSameOriginRead(request)) return Response.json({ error: "forbidden" }, { status: 403, headers });
   const current = await authenticatedContext();
-  if (current === null) return Response.json({ error: "unauthenticated" }, { status: 401, headers });
+  if (current === null) { const anonymousLimit = enrollmentRateLimit(request, "enrollment.invitation.list"); if (anonymousLimit !== null) return anonymousLimit; return Response.json({ error: "unauthenticated" }, { status: 401, headers }); }
+  const limited = enrollmentRateLimit(request, "enrollment.invitation.list", current);
+  if (limited !== null) return limited;
+  if (!canManageEnrollment(current.policy)) return Response.json({ error: "forbidden" }, { status: 403, headers });
   try {
     return Response.json({ items: await listEnrollmentInvitations(policyPool(), current.session.session.id) }, { headers });
   } catch {
@@ -18,7 +22,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403, headers });
   const current = await authenticatedContext();
-  if (current === null) return Response.json({ error: "unauthenticated" }, { status: 401, headers });
+  if (current === null) { const anonymousLimit = enrollmentRateLimit(request, "enrollment.invitation.create"); if (anonymousLimit !== null) return anonymousLimit; return Response.json({ error: "unauthenticated" }, { status: 401, headers }); }
+  const limited = enrollmentRateLimit(request, "enrollment.invitation.create", current);
+  if (limited !== null) return limited;
+  if (!canManageEnrollment(current.policy)) return Response.json({ error: "forbidden" }, { status: 403, headers });
   const key = idempotencyKey(request);
   const body = strictObjectBody(await request.json().catch(() => null), ["email", "role", "expiresInHours"]);
   const role = body?.role;
@@ -39,9 +46,5 @@ export async function POST(request: Request) {
       id: created.id, version: created.version, expires_at: created.expires_at,
       redeem_url: `/enroll#token=${encodeURIComponent(created.secret)}`
     }, { status: 201, headers });
-  } catch (error) {
-    const code = databaseErrorCode(error);
-    return Response.json({ error: code === "BM422" ? "invalid_request" : code === "BM409" ? "state_conflict" : "forbidden" },
-      { status: code === "BM422" ? 400 : code === "BM409" ? 409 : 403, headers });
-  }
+  } catch (error) { return enrollmentMutationError(error); }
 }

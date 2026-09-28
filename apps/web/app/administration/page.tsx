@@ -1,6 +1,7 @@
 import { BusinessShell, RequireLocation } from "../business-shell";
 import { AdministrationClient } from "./administration-client";
 import { EnrollmentInvitationsClient } from "./enrollment-invitations-client";
+import { canManageEnrollment } from "../../lib/enrollment-authority";
 
 interface AdministrationPageProps {
   readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
@@ -14,7 +15,7 @@ export default async function AdministrationPage({ searchParams }: Administratio
           (grant.feature==="sales_categories" && (grant.locationId===null||grant.locationId===selection.location.locationId)) ||
           (grant.feature==="memberships" && grant.locationId===null && grant.actions.includes("manage_assignments")))
       ) ? (<>
-        {(role==="primary_owner"||current.policy.grants.some(grant=>grant.feature==="memberships"&&grant.locationId===null&&grant.actions.includes("manage_assignments")))?<EnrollmentInvitationsClient/>:null}
+        {canManageEnrollment(current.policy)?<EnrollmentInvitationsClient/>:null}
         <AdministrationClient key={selection.location.locationId} locationId={selection.location.locationId}
           locationName={selection.location.name} role={role} locations={locations}
           fullAdministration={role === "primary_owner" || role === "partner"}

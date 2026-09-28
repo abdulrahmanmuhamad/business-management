@@ -66,27 +66,26 @@ export async function listEnrollmentInvitations(pool: DatabasePool, sessionId: s
   });
 }
 
-export async function revokeEnrollmentInvitation(pool: DatabasePool, sessionId: string, id: string, version: number) {
+export async function revokeEnrollmentInvitation(pool: DatabasePool, sessionId: string, id: string, version: number, idempotencyKey: string) {
   return withApplicationTransaction(pool, async (client) => {
     const query = await client.query<{ value: Record<string, unknown> }>(
-      "SELECT bm.revoke_user_enrollment_invitation($1::uuid,$2::uuid,$3::integer) AS value", [sessionId, id, version]
+      "SELECT bm.revoke_user_enrollment_invitation($1::uuid,$2::uuid,$3::integer,$4::text) AS value", [sessionId, id, version, idempotencyKey]
     );
     return query.rows[0]?.value;
   });
 }
 
 export async function rotateEnrollmentInvitation(pool: DatabasePool, input: {
-  readonly sessionId: string; readonly id: string; readonly version: number; readonly expiresAt: string;
-}): Promise<Record<string, unknown> & { secret: string }> {
-  const secret = newEnrollmentSecret();
-  const value = await withApplicationTransaction(pool, async (client) => {
+  readonly sessionId: string; readonly id: string; readonly version: number; readonly expiresInHours: number;
+  readonly replacementSecret: string; readonly idempotencyKey: string;
+}): Promise<Record<string, unknown>> {
+  return withApplicationTransaction(pool, async (client) => {
     const query = await client.query<{ value: Record<string, unknown> }>(
-      "SELECT bm.rotate_user_enrollment_invitation($1::uuid,$2::uuid,$3::integer,$4::text,$5::timestamptz) AS value",
-      [input.sessionId, input.id, input.version, hashEnrollmentSecret(secret), input.expiresAt]
+      "SELECT bm.rotate_user_enrollment_invitation($1::uuid,$2::uuid,$3::integer,$4::text,$5::integer,$6::text) AS value",
+      [input.sessionId, input.id, input.version, hashEnrollmentSecret(input.replacementSecret), input.expiresInHours, input.idempotencyKey]
     );
     return query.rows[0]?.value ?? {};
   });
-  return { ...value, secret };
 }
 
 export async function enrollmentInvitationStatus(pool: DatabasePool, secret: string) {
@@ -117,11 +116,11 @@ export async function enrollmentTokenAllowsEmail(pool: DatabasePool, secret: str
   });
 }
 
-export async function redeemEnrollmentInvitation(pool: DatabasePool, sessionId: string, secret: string) {
+export async function redeemEnrollmentInvitation(pool: DatabasePool, sessionId: string, secret: string, idempotencyKey: string) {
   return withApplicationTransaction(pool, async (client) => {
     const query = await client.query<{ value: Record<string, unknown> }>(
-      "SELECT bm.redeem_user_enrollment_invitation($1::uuid,$2::text) AS value",
-      [sessionId, hashEnrollmentSecret(secret)]
+      "SELECT bm.redeem_user_enrollment_invitation($1::uuid,$2::text,$3::text) AS value",
+      [sessionId, hashEnrollmentSecret(secret), idempotencyKey]
     );
     return query.rows[0]?.value ?? { state: "unavailable" };
   });

@@ -39,7 +39,8 @@ export function strictObjectBody(value: unknown, allowedKeys: readonly string[])
 
 export function idempotencyKey(request: Request): string | null {
   const key = request.headers.get("idempotency-key");
-  return key !== null && /^[A-Za-z0-9._:-]{8,200}$/u.test(key) ? key : null;
+  return key !== null && key.length >= 8 && key.length <= 200 &&
+    !/[\u0000-\u001f\u007f-\u009f]/u.test(key) ? key : null;
 }
 
 export function stringArray(value: unknown): string[] | null {

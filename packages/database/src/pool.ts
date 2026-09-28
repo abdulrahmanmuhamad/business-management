@@ -9,6 +9,12 @@ export function databaseErrorCode(error: unknown): string {
   return "UNKNOWN";
 }
 
+export function databaseErrorConstraint(error: unknown): string | undefined {
+  if (error !== null && typeof error === "object" && "constraint" in error &&
+      typeof error.constraint === "string" && /^[a-z0-9_]{1,100}$/u.test(error.constraint)) return error.constraint;
+  return undefined;
+}
+
 export function createDatabasePool(
   connectionString: string, onIdleError?: (error: Error) => void
 ): DatabasePool {

@@ -138,6 +138,12 @@ describe("BM-007 authentication security remediation", () => {
     expect(idempotencyKey(new Request("https://example.invalid", {
       headers: { "Idempotency-Key": "short" }
     }))).toBeNull();
+    expect(idempotencyKey(new Request("https://example.invalid", {
+      headers: { "Idempotency-Key": "commande-éé" }
+    }))).toBe("commande-éé");
+    expect(idempotencyKey(new Request("https://example.invalid", {
+      headers: { "Idempotency-Key": "command\u007fkey" }
+    }))).toBeNull();
     expect(uuidString("00000000-0000-4000-8000-000000000001")).not.toBeNull();
     expect(uuidString("00000000000040008000000000000001")).toBeNull();
     expect(strictObjectBody({ expectedVersion: 1, unexpected: true }, ["expectedVersion"])).toBeNull();

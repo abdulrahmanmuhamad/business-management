@@ -10,6 +10,7 @@ import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins";
 import { sendAuthenticationOtp } from "./otp-transport";
 import { authenticationIpOptions, resolveAuthEnvironment } from "./auth-environment";
+import { executeOtpPublicEnvelope, type OtpResponseTiming } from "./otp-envelope";
 
 const globalAuth = globalThis as typeof globalThis & {
   bmAuthPool?: ReturnType<typeof createAuthDatabasePool>;
@@ -196,12 +197,23 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
 
 export const auth = createBusinessAuth();
 
+export const OTP_PUBLIC_RESPONSE_DURATION_MILLISECONDS = 5_250;
+export const OTP_PUBLIC_RESPONSE_TOLERANCE_MILLISECONDS = 25;
+
+const defaultOtpTiming: OtpResponseTiming = {
+  now: () => performance.now(),
+  wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  durationMilliseconds: environment.mode === "test" || environment.mode === "ci"
+    ? 1 : OTP_PUBLIC_RESPONSE_DURATION_MILLISECONDS
+};
+
 export function createBusinessAuthRequestHandler(
   businessAuth: ReturnType<typeof createBusinessAuth>,
   database: DatabasePool,
-  secret = environment.secret
-): (request: Request) => Promise<Response> {
-  return async (request) => {
+  secret = environment.secret,
+  timing: OtpResponseTiming = defaultOtpTiming
+): (request: Request, additionalEligibility?: (email: string) => Promise<boolean>) => Promise<Response> {
+  return async (request, additionalEligibility) => {
     if (request.method === "POST") {
       const path = authenticationPath(request.url);
       const rule = path === undefined ? undefined : otpPrincipalRules.get(path);
@@ -221,9 +233,12 @@ export function createBusinessAuthRequestHandler(
                 }
               });
             }
-            if (path === "/email-otp/send-verification-otp" &&
-                !(await enrollmentEmailEligible(database, email))) {
-              return Response.json({ success: true });
+            if (path === "/email-otp/send-verification-otp") {
+              return executeOtpPublicEnvelope({ timing,
+                eligible: async () => await enrollmentEmailEligible(database, email) &&
+                  (additionalEligibility === undefined || await additionalEligibility(email)),
+                deliver: async () => { await businessAuth.handler(request); }
+              });
             }
           } catch {
             return Response.json({ message: "Authentication is temporarily unavailable." }, { status: 503 });

@@ -15556,38 +15556,43 @@
       "get": {
         "operationId": "listUserEnrollmentInvitations",
         "summary": "List controlled user enrollment invitations",
-        "responses": { "200": { "description": "Private invitation list." }, "401": { "description": "Unauthenticated." }, "403": { "description": "Insufficient exact membership-management authority." } }
+        "responses": {
+          "200": { "description": "Private invitation list.", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "private, no-store" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/UserEnrollmentInvitation" } } }, "additionalProperties": false }, "example": { "items": [] } } } },
+          "401": { "$ref": "#/components/responses/Unauthenticated" }, "403": { "$ref": "#/components/responses/Forbidden" }, "429": { "$ref": "#/components/responses/RateLimited" }
+        }
       },
       "post": {
         "operationId": "createUserEnrollmentInvitation",
         "summary": "Create an exact-recipient tenant-role enrollment invitation",
         "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 8, "maxLength": 200 } }],
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["email", "role", "expiresInHours"], "properties": { "email": { "type": "string", "format": "email", "maxLength": 254 }, "role": { "type": "string", "enum": ["employee", "manager", "partner"] }, "expiresInHours": { "type": "integer", "minimum": 1, "maximum": 168 } }, "additionalProperties": false } } } },
-        "responses": { "201": { "description": "Invitation created; fragment-bearing link shown once." }, "400": { "description": "Invalid request." }, "403": { "description": "Insufficient authority." }, "409": { "description": "Canonical state or idempotency conflict." } }
+        "responses": { "201": { "description": "Invitation created; fragment-bearing link shown once.", "headers": { "Cache-Control": { "schema": { "type": "string", "const": "private, no-store" } } }, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserEnrollmentInvitationCreated" }, "example": { "id": "c6d19638-d922-4d86-8974-a906e2196cf7", "version": 1, "expires_at": "2026-09-29T12:00:00Z", "redeem_url": "/enroll#token=private-fragment-secret" } } } }, "400": { "$ref": "#/components/responses/InvalidRequest" }, "401": { "$ref": "#/components/responses/Unauthenticated" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "$ref": "#/components/responses/EnrollmentConflict" }, "429": { "$ref": "#/components/responses/RateLimited" } }
       }
     },
     "/enrollment-invitations/{invitationId}/revoke": {
       "post": {
         "operationId": "revokeUserEnrollmentInvitation", "summary": "Revoke a pending user enrollment invitation",
-        "parameters": [{ "name": "invitationId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
-        "responses": { "200": { "description": "Invitation revoked." }, "403": { "description": "Insufficient authority." }, "409": { "description": "State conflict." } }
+        "parameters": [{ "name": "invitationId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }, { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 8, "maxLength": 200 } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["expectedVersion"], "properties": { "expectedVersion": { "type": "integer", "minimum": 1 } }, "additionalProperties": false }, "example": { "expectedVersion": 1 } } } },
+        "responses": { "200": { "description": "Invitation revoked.", "content": { "application/json": { "schema": { "type": "object", "required": ["id", "version", "state"], "properties": { "id": { "type": "string", "format": "uuid" }, "version": { "type": "integer", "minimum": 2 }, "state": { "const": "revoked" } }, "additionalProperties": false } } } }, "400": { "$ref": "#/components/responses/InvalidRequest" }, "401": { "$ref": "#/components/responses/Unauthenticated" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "$ref": "#/components/responses/EnrollmentConflict" }, "429": { "$ref": "#/components/responses/RateLimited" } }
       }
     },
     "/enrollment-invitations/{invitationId}/rotate": {
       "post": {
         "operationId": "rotateUserEnrollmentInvitation", "summary": "Rotate a pending invitation secret and expiry",
-        "parameters": [{ "name": "invitationId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
-        "responses": { "200": { "description": "Prior secret invalidated; replacement fragment-bearing link shown once." }, "403": { "description": "Insufficient authority." }, "409": { "description": "State conflict." } }
+        "parameters": [{ "name": "invitationId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }, { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 8, "maxLength": 200 } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["expectedVersion", "expiresInHours", "replacementSecret"], "properties": { "expectedVersion": { "type": "integer", "minimum": 1 }, "expiresInHours": { "type": "integer", "minimum": 1, "maximum": 168 }, "replacementSecret": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" } }, "additionalProperties": false }, "example": { "expectedVersion": 1, "expiresInHours": 24, "replacementSecret": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } } } },
+        "responses": { "200": { "description": "Prior secret invalidated; the client retains the replacement secret.", "content": { "application/json": { "schema": { "type": "object", "required": ["id", "version", "expires_at"], "properties": { "id": { "type": "string", "format": "uuid" }, "version": { "type": "integer", "minimum": 2 }, "expires_at": { "type": "string", "format": "date-time" } }, "additionalProperties": false } } } }, "400": { "$ref": "#/components/responses/InvalidRequest" }, "401": { "$ref": "#/components/responses/Unauthenticated" }, "403": { "$ref": "#/components/responses/Forbidden" }, "409": { "$ref": "#/components/responses/EnrollmentConflict" }, "429": { "$ref": "#/components/responses/RateLimited" } }
       }
     },
     "/enrollment/status": {
-      "post": { "operationId": "readUserEnrollmentStatus", "summary": "Read nondisclosing recipient invitation status", "security": [], "responses": { "200": { "description": "Nondisclosing status." } } }
+      "post": { "operationId": "readUserEnrollmentStatus", "summary": "Read nondisclosing recipient invitation status", "security": [], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserEnrollmentTokenRequest" }, "example": { "token": "private-fragment-secret" } } } }, "responses": { "200": { "description": "Nondisclosing status.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserEnrollmentStatus" } } } }, "429": { "$ref": "#/components/responses/RateLimited" } } }
     },
     "/enrollment/otp": {
-      "post": { "operationId": "requestUserEnrollmentOtp", "summary": "Request OTP for the exact invitation-bound email", "security": [], "responses": { "200": { "description": "Nondisclosing eligibility response." } } }
+      "post": { "operationId": "requestUserEnrollmentOtp", "summary": "Request OTP for the exact invitation-bound email", "security": [], "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["token", "email"], "properties": { "token": { "type": "string", "minLength": 32, "maxLength": 200 }, "email": { "type": "string", "format": "email", "maxLength": 254 } }, "additionalProperties": false }, "example": { "token": "private-fragment-secret", "email": "invitee@example.com" } } } }, "responses": { "200": { "description": "Fixed-envelope nondisclosing eligibility response.", "content": { "application/json": { "schema": { "type": "object", "required": ["success"], "properties": { "success": { "const": true } }, "additionalProperties": false }, "example": { "success": true } } } }, "429": { "$ref": "#/components/responses/RateLimited" } } }
     },
     "/enrollment/redeem": {
-      "post": { "operationId": "redeemUserEnrollmentInvitation", "summary": "Redeem once after verified recipient authentication", "responses": { "200": { "description": "Nondisclosing redemption state." }, "401": { "description": "No verified authenticated session." } } }
+      "post": { "operationId": "redeemUserEnrollmentInvitation", "summary": "Redeem once after verified recipient authentication", "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 8, "maxLength": 200 } }], "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserEnrollmentTokenRequest" } } } }, "responses": { "200": { "description": "Nondisclosing redemption state.", "content": { "application/json": { "schema": { "type": "object", "required": ["state"], "properties": { "state": { "enum": ["redeemed", "unavailable"] }, "membership_id": { "type": "string", "format": "uuid" } }, "additionalProperties": false } } } }, "400": { "$ref": "#/components/responses/InvalidRequest" }, "401": { "$ref": "#/components/responses/Unauthenticated" }, "409": { "$ref": "#/components/responses/EnrollmentConflict" }, "429": { "$ref": "#/components/responses/RateLimited" } } }
     },
     "/administration/discovery": {
       "get": {
@@ -16498,6 +16503,19 @@
         },
         "additionalProperties": false
       },
+      "UserEnrollmentInvitation": {
+        "type": "object", "required": ["id", "recipient_label", "intended_role", "created_at", "expires_at", "version", "state"],
+        "properties": { "id": { "type": "string", "format": "uuid" }, "recipient_label": { "type": "string" }, "intended_role": { "enum": ["employee", "manager", "partner"] }, "created_at": { "type": "string", "format": "date-time" }, "expires_at": { "type": "string", "format": "date-time" }, "version": { "type": "integer", "minimum": 1 }, "state": { "enum": ["pending", "redeemed", "expired", "revoked"] } }, "additionalProperties": false
+      },
+      "UserEnrollmentInvitationCreated": {
+        "type": "object", "required": ["id", "version", "expires_at", "redeem_url"], "properties": { "id": { "type": "string", "format": "uuid" }, "version": { "const": 1 }, "expires_at": { "type": "string", "format": "date-time" }, "redeem_url": { "type": "string", "pattern": "^/enroll#token=" } }, "additionalProperties": false
+      },
+      "UserEnrollmentTokenRequest": {
+        "type": "object", "required": ["token"], "properties": { "token": { "type": "string", "minLength": 32, "maxLength": 200 } }, "additionalProperties": false
+      },
+      "UserEnrollmentStatus": {
+        "type": "object", "required": ["available", "state"], "properties": { "available": { "type": "boolean" }, "state": { "enum": ["pending", "expired", "redeemed", "unavailable"] }, "recipient_label": { "type": "string" }, "intended_role": { "enum": ["employee", "manager", "partner"] }, "expires_at": { "type": "string", "format": "date-time" } }, "additionalProperties": false
+      },
       "SalesCategory": {
         "$ref": "schemas.json#/$defs/SalesCategory"
       },
@@ -16513,6 +16531,13 @@
       "Event19": {
         "$ref": "schemas.json#/$defs/Event19"
       }
+    },
+    "responses": {
+      "InvalidRequest": { "description": "Invalid request.", "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "const": "invalid_request" } }, "additionalProperties": false } } } },
+      "Unauthenticated": { "description": "Authentication is required.", "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "const": "unauthenticated" } }, "additionalProperties": false } } } },
+      "Forbidden": { "description": "Exact enrollment authority is required.", "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "const": "forbidden" } }, "additionalProperties": false } } } },
+      "EnrollmentConflict": { "description": "State or payload-bound idempotency conflict.", "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "enum": ["state_conflict", "idempotency_conflict"] } }, "additionalProperties": false } } } },
+      "RateLimited": { "description": "Operation-specific rate limit exceeded.", "headers": { "Retry-After": { "required": true, "schema": { "type": "string", "pattern": "^[1-9][0-9]*$" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "const": "rate_limited" } }, "additionalProperties": false } } } }
     }
   }
 }

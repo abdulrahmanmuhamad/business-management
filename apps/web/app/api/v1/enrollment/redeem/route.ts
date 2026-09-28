@@ -1,13 +1,16 @@
 import { redeemEnrollmentInvitation } from "@bm/database";
-import { requireSameOrigin, strictObjectBody } from "../../../../../lib/api-security";
+import { idempotencyKey, requireSameOrigin, strictObjectBody } from "../../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
+import { enrollmentHeaders as headers, enrollmentMutationError, enrollmentRateLimit } from "../../../../../lib/enrollment-http";
 
-const headers = { "Cache-Control": "private, no-store", Pragma: "no-cache" };
 export async function POST(request: Request) {
   if (!requireSameOrigin(request)) return Response.json({ state: "unavailable" }, { headers });
   const current = await authenticatedContext();
   const body = strictObjectBody(await request.json().catch(() => null), ["token"]);
-  if (current === null || typeof body?.token !== "string") return Response.json({ state: "unavailable" }, { headers });
-  try { return Response.json(await redeemEnrollmentInvitation(policyPool(), current.session.session.id, body.token), { headers }); }
-  catch { return Response.json({ state: "unavailable" }, { headers }); }
+  if (current === null) { const anonymousLimit = enrollmentRateLimit(request, "enrollment.redeem"); if (anonymousLimit !== null) return anonymousLimit; return Response.json({ error: "unauthenticated" }, { status: 401, headers }); }
+  const limited = enrollmentRateLimit(request, "enrollment.redeem", current); if (limited !== null) return limited;
+  const key = idempotencyKey(request);
+  if (key === null || typeof body?.token !== "string") return Response.json({ error: "invalid_request" }, { status: 400, headers });
+  try { return Response.json(await redeemEnrollmentInvitation(policyPool(), current.session.session.id, body.token, key), { headers }); }
+  catch (error) { return enrollmentMutationError(error); }
 }

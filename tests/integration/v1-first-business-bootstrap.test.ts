@@ -11,6 +11,7 @@ import {
   enrollFirstOwner,
   enrollmentEmailEligible,
   enrollmentInvitationStatus,
+  newEnrollmentSecret,
   redeemEnrollmentInvitation,
   revokeEnrollmentInvitation,
   rotateEnrollmentInvitation,
@@ -164,7 +165,7 @@ describe("V1 controlled user enrollment", () => {
       expect(JSON.stringify((await inspector.query(
         "SELECT details FROM bm.audit_events WHERE record_type='enrollment_invitation'"
       )).rows)).not.toMatch(/new\.user|example\.invalid|token|secret|hash/ui);
-      expect(await redeemEnrollmentInvitation(runtime, ownerSession, invitation.secret)).toEqual({ state: "unavailable" });
+      expect(await redeemEnrollmentInvitation(runtime, ownerSession, invitation.secret, "redeem-wrong-owner-001")).toEqual({ state: "unavailable" });
       const invited = await inspector.query<{ id: string }>("SELECT id FROM bm_auth.users WHERE email='new.user@example.invalid'");
       const recipientSession = randomUUID();
       await runtime.query(
@@ -172,10 +173,10 @@ describe("V1 controlled user enrollment", () => {
          VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp())`,
         [recipientSession, invited.rows[0]?.id, `recipient-${randomUUID()}-synthetic-session-token`]
       );
-      expect(await redeemEnrollmentInvitation(runtime, recipientSession, invitation.secret)).toEqual({ state: "unavailable" });
+      expect(await redeemEnrollmentInvitation(runtime, recipientSession, invitation.secret, "redeem-unverified-001")).toEqual({ state: "unavailable" });
       expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenant_memberships")).rows[0]).toEqual({ count: 1 });
       await inspector.query("UPDATE bm_auth.users SET email_verified=true WHERE id=$1", [invited.rows[0]?.id]);
-      const results = await Promise.all(Array.from({ length: 4 }, () => redeemEnrollmentInvitation(runtime, recipientSession, invitation.secret)));
+      const results = await Promise.all(Array.from({ length: 4 }, () => redeemEnrollmentInvitation(runtime, recipientSession, invitation.secret, "redeem-same-key-001")));
       expect(results.every(result => result.state === "redeemed")).toBe(true);
       const membership = await inspector.query<{ role: string; protected_primary: boolean }>(
         "SELECT role,protected_primary FROM bm.tenant_memberships WHERE user_id=$1", [invited.rows[0]?.id]
@@ -210,14 +211,14 @@ describe("V1 controlled user enrollment", () => {
         [sessionId,userId,`role-only-${role}-${randomUUID()}`,business.tenant_id]);
         await expect(createEnrollmentInvitation(runtime,{sessionId,email:`denied-${role}@example.invalid`,role:"employee",
           expiresInHours:1,idempotencyKey:`role-only-${role}-denied`})).rejects.toMatchObject({code:"BM403"});
-        if(role==="partner") {
+        if(role==="partner"||role==="manager") {
           await inspector.query(`INSERT INTO bm.permission_grants
             (tenant_id,id,membership_id,location_id,feature,actions,fields,can_delegate,
              granted_by_membership_id,grant_source)
             VALUES($1,$2,$3,NULL,'memberships',ARRAY['manage_assignments'],ARRAY['enrollment_invitation'],false,$4,'owner_delegation')`,
           [business.tenant_id,randomUUID(),membershipId,ownerMembership]);
-          await expect(createEnrollmentInvitation(runtime,{sessionId,email:"delegated@example.invalid",role:"employee",
-            expiresInHours:1,idempotencyKey:"delegated-partner-allowed"})).resolves.toMatchObject({version:1});
+          await expect(createEnrollmentInvitation(runtime,{sessionId,email:`delegated-${role}@example.invalid`,role:"employee",
+            expiresInHours:1,idempotencyKey:`delegated-${role}-allowed`})).resolves.toMatchObject({version:1});
         }
       }
     }));
@@ -251,8 +252,8 @@ describe("V1 controlled user enrollment", () => {
 
       const revokeRace=await prepare("revoke");
       await Promise.allSettled([
-        revokeEnrollmentInvitation(runtime,ownerSession,revokeRace.invitation.id,revokeRace.invitation.version),
-        redeemEnrollmentInvitation(runtime,revokeRace.session,revokeRace.invitation.secret)
+        revokeEnrollmentInvitation(runtime,ownerSession,revokeRace.invitation.id,revokeRace.invitation.version,"revoke-race-key-001"),
+        redeemEnrollmentInvitation(runtime,revokeRace.session,revokeRace.invitation.secret,"redeem-revoke-race-001")
       ]);
       const revokeState=(await inspector.query<{revoked:boolean;redeemed:boolean}>(`SELECT
         revoked_at IS NOT NULL AS revoked,redeemed_at IS NOT NULL AS redeemed
@@ -264,14 +265,45 @@ describe("V1 controlled user enrollment", () => {
       const rotateRace=await prepare("rotate");
       await Promise.allSettled([
         rotateEnrollmentInvitation(runtime,{sessionId:ownerSession,id:rotateRace.invitation.id,
-          version:rotateRace.invitation.version,expiresAt:new Date(Date.now()+3_600_000).toISOString()}),
-        redeemEnrollmentInvitation(runtime,rotateRace.session,rotateRace.invitation.secret)
+          version:rotateRace.invitation.version,expiresInHours:1,replacementSecret:newEnrollmentSecret(),idempotencyKey:"rotate-race-key-001"}),
+        redeemEnrollmentInvitation(runtime,rotateRace.session,rotateRace.invitation.secret,"redeem-rotate-race-001")
       ]);
       const rotateState=(await inspector.query<{version:number;redeemed:boolean}>(`SELECT version,
         redeemed_at IS NOT NULL AS redeemed FROM bm.user_enrollment_invitations WHERE id=$1`,[rotateRace.invitation.id])).rows[0];
       expect(rotateState?.version).toBe(2);
       expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenant_memberships WHERE user_id=$1",[rotateRace.user])).rows[0])
         .toEqual({count:rotateState?.redeemed?1:0});
+
+      const revokeSame=await prepare("revoke-same");
+      const revokeResults=await Promise.all(Array.from({length:4},()=>revokeEnrollmentInvitation(runtime,ownerSession,
+        revokeSame.invitation.id,revokeSame.invitation.version,"revoke-parallel-same-key")));
+      expect(new Set(revokeResults.map(result=>JSON.stringify(result))).size).toBe(1);
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.audit_events WHERE action='enrollment.invitation.revoked' AND record_id=$1",[revokeSame.invitation.id])).rows[0]).toEqual({count:1});
+
+      const rotateSame=await prepare("rotate-same"),replacementSecret=newEnrollmentSecret();
+      const rotateInput={sessionId:ownerSession,id:rotateSame.invitation.id,version:rotateSame.invitation.version,
+        expiresInHours:1,replacementSecret,idempotencyKey:"rotate-parallel-same-key"};
+      const rotateResults=await Promise.all(Array.from({length:4},()=>rotateEnrollmentInvitation(runtime,rotateInput)));
+      expect(new Set(rotateResults.map(result=>JSON.stringify(result))).size).toBe(1);
+      expect((await enrollmentInvitationStatus(runtime,rotateSame.invitation.secret)).available).toBe(false);
+      expect((await enrollmentInvitationStatus(runtime,replacementSecret)).available).toBe(true);
+      await expect(rotateEnrollmentInvitation(runtime,{...rotateInput,expiresInHours:2})).rejects.toMatchObject({code:"BM409",constraint:"user_enrollment_idempotency_conflict"});
+
+      const rotateCompeting=await prepare("rotate-competing");
+      const rotateCompetition=await Promise.allSettled(["a","b"].map(label=>rotateEnrollmentInvitation(runtime,{
+        sessionId:ownerSession,id:rotateCompeting.invitation.id,version:1,expiresInHours:1,
+        replacementSecret:newEnrollmentSecret(),idempotencyKey:`rotate-competing-${label}`})));
+      expect(rotateCompetition.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+
+      const revokeCompeting=await prepare("revoke-competing");
+      const revokeCompetition=await Promise.allSettled(["a","b"].map(label=>revokeEnrollmentInvitation(runtime,
+        ownerSession,revokeCompeting.invitation.id,1,`revoke-competing-${label}`)));
+      expect(revokeCompetition.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+
+      const redeemCompeting=await prepare("redeem-competing");
+      const redeemCompetition=await Promise.all(["a","b"].map(label=>redeemEnrollmentInvitation(runtime,
+        redeemCompeting.session,redeemCompeting.invitation.secret,`redeem-competing-${label}`)));
+      expect(redeemCompetition[0]).toEqual(redeemCompetition[1]);
     }));
 });
 

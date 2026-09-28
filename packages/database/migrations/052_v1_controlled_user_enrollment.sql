@@ -122,6 +122,7 @@ CREATE TABLE bm.user_enrollment_commands (
   created_at timestamptz NOT NULL DEFAULT transaction_timestamp(),
   PRIMARY KEY (tenant_id, actor_id, operation, idempotency_key),
   FOREIGN KEY (tenant_id) REFERENCES bm.tenants(id) ON DELETE RESTRICT
+  ,CHECK (char_length(idempotency_key) BETWEEN 8 AND 200 AND idempotency_key !~ '[[:cntrl:]]')
 );
 
 ALTER TABLE bm.user_enrollment_invitations ENABLE ROW LEVEL SECURITY;
@@ -184,7 +185,7 @@ AS $$
               AND parent.feature=child.feature AND parent.location_id IS NOT DISTINCT FROM child.location_id
               AND child.actions<@parent.actions
               AND (ARRAY['*']::text[]<@parent.fields OR child.fields<@parent.fields)
-              AND child.subject_role='partner'
+              AND child.subject_role IN ('partner','manager')
          )
          SELECT 1 FROM effective permission WHERE permission.membership_id=membership.id
            AND permission.location_id IS NULL AND permission.feature='memberships'
@@ -228,11 +229,13 @@ BEGIN
      requested_role NOT IN ('employee','manager','partner') OR
      requested_expires_in_hours IS NULL OR requested_expires_in_hours < 1 OR requested_expires_in_hours > 168 OR
      requested_token_hash !~ '^[0-9a-f]{64}$' OR
-     requested_idempotency_key !~ '^[A-Za-z0-9._:-]{8,200}$' THEN
+     requested_idempotency_key IS NULL OR char_length(requested_idempotency_key) NOT BETWEEN 8 AND 200 OR
+     requested_idempotency_key ~ '[[:cntrl:]]' THEN
     RAISE EXCEPTION 'invalid enrollment invitation request' USING ERRCODE='BM422';
   END IF;
   request_hash := encode(sha256(convert_to(jsonb_build_object(
-    'email',normalized_email,'role',requested_role,'expires_in_hours',requested_expires_in_hours
+    'operation','enrollment.create','tenant_id',context.tenant_id,'email',normalized_email,
+    'role',requested_role,'expires_in_hours',requested_expires_in_hours,'token_hash',requested_token_hash
   )::text,'UTF8')),'hex');
   PERFORM pg_advisory_xact_lock(hashtextextended(context.tenant_id::text || ':' || context.actor_id::text || ':' || requested_idempotency_key, 52052));
   SELECT * INTO prior FROM bm.user_enrollment_commands
@@ -291,14 +294,26 @@ BEGIN
 END
 $$;
 
-CREATE FUNCTION bm.revoke_user_enrollment_invitation(requested_session_id uuid, requested_id uuid, requested_version integer)
+CREATE FUNCTION bm.revoke_user_enrollment_invitation(requested_session_id uuid, requested_id uuid, requested_version integer, requested_idempotency_key text)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$
-DECLARE context record; current_row record;
+DECLARE context record; current_row record; prior record; request_hash text; result jsonb;
 BEGIN
   SELECT * INTO context FROM bm.enrollment_management_context(requested_session_id);
   IF NOT FOUND THEN RAISE EXCEPTION 'enrollment invitation is unavailable' USING ERRCODE='BM403'; END IF;
+  IF requested_id IS NULL OR requested_version IS NULL OR requested_version < 1 OR requested_idempotency_key IS NULL OR
+     char_length(requested_idempotency_key) NOT BETWEEN 8 AND 200 OR requested_idempotency_key ~ '[[:cntrl:]]' THEN
+    RAISE EXCEPTION 'invalid enrollment invitation request' USING ERRCODE='BM422'; END IF;
+  request_hash:=encode(sha256(convert_to(jsonb_build_object('operation','enrollment.revoke','tenant_id',context.tenant_id,
+    'invitation_id',requested_id,'expected_version',requested_version)::text,'UTF8')),'hex');
+  PERFORM pg_advisory_xact_lock(hashtextextended(context.tenant_id::text||':'||context.actor_id::text||':'||requested_idempotency_key,52054));
+  SELECT * INTO prior FROM bm.user_enrollment_commands WHERE tenant_id=context.tenant_id AND actor_id=context.actor_id
+    AND operation='enrollment.revoke' AND idempotency_key=requested_idempotency_key;
+  IF FOUND THEN
+    IF prior.request_hash<>request_hash THEN RAISE EXCEPTION 'enrollment invitation idempotency conflict' USING ERRCODE='BM409',CONSTRAINT='user_enrollment_idempotency_conflict'; END IF;
+    RETURN prior.response;
+  END IF;
   SELECT * INTO current_row FROM bm.user_enrollment_invitations WHERE tenant_id=context.tenant_id AND id=requested_id FOR UPDATE;
   IF NOT FOUND OR current_row.redeemed_at IS NOT NULL OR current_row.revoked_at IS NOT NULL THEN
     RAISE EXCEPTION 'enrollment invitation is unavailable' USING ERRCODE='BM409'; END IF;
@@ -307,26 +322,46 @@ BEGIN
    WHERE tenant_id=context.tenant_id AND id=requested_id;
   INSERT INTO bm.audit_events(tenant_id,id,actor_id,actor_kind,action,record_type,record_id,record_version,details)
   VALUES(context.tenant_id,gen_random_uuid(),context.actor_id,'user','enrollment.invitation.revoked','enrollment_invitation',requested_id,requested_version+1,jsonb_build_object('invitation_id',requested_id));
-  RETURN jsonb_build_object('id',requested_id,'version',requested_version+1,'state','revoked');
+  result:=jsonb_build_object('id',requested_id,'version',requested_version+1,'state','revoked');
+  INSERT INTO bm.user_enrollment_commands(tenant_id,actor_id,operation,idempotency_key,request_hash,response)
+  VALUES(context.tenant_id,context.actor_id,'enrollment.revoke',requested_idempotency_key,request_hash,result);
+  RETURN result;
 END $$;
 
-CREATE FUNCTION bm.rotate_user_enrollment_invitation(requested_session_id uuid, requested_id uuid, requested_version integer, requested_token_hash text, requested_expires_at timestamptz)
+CREATE FUNCTION bm.rotate_user_enrollment_invitation(requested_session_id uuid, requested_id uuid, requested_version integer, requested_token_hash text, requested_expires_in_hours integer, requested_idempotency_key text)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$
-DECLARE context record; current_row record;
+DECLARE context record; current_row record; prior record; request_hash text; requested_expires_at timestamptz; result jsonb;
 BEGIN
   SELECT * INTO context FROM bm.enrollment_management_context(requested_session_id);
-  IF NOT FOUND OR requested_token_hash !~ '^[0-9a-f]{64}$' OR requested_expires_at < statement_timestamp()+interval '15 minutes' OR requested_expires_at>statement_timestamp()+interval '7 days' THEN
-    RAISE EXCEPTION 'enrollment invitation is unavailable' USING ERRCODE='BM403'; END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'enrollment invitation is unavailable' USING ERRCODE='BM403'; END IF;
+  IF requested_id IS NULL OR requested_version IS NULL OR requested_version<1 OR requested_token_hash !~ '^[0-9a-f]{64}$' OR
+     requested_expires_in_hours IS NULL OR requested_expires_in_hours<1 OR requested_expires_in_hours>168 OR
+     requested_idempotency_key IS NULL OR char_length(requested_idempotency_key) NOT BETWEEN 8 AND 200 OR requested_idempotency_key ~ '[[:cntrl:]]' THEN
+    RAISE EXCEPTION 'invalid enrollment invitation request' USING ERRCODE='BM422'; END IF;
+  request_hash:=encode(sha256(convert_to(jsonb_build_object('operation','enrollment.rotate','tenant_id',context.tenant_id,
+    'invitation_id',requested_id,'expected_version',requested_version,'expires_in_hours',requested_expires_in_hours,
+    'token_hash',requested_token_hash)::text,'UTF8')),'hex');
+  PERFORM pg_advisory_xact_lock(hashtextextended(context.tenant_id::text||':'||context.actor_id::text||':'||requested_idempotency_key,52053));
+  SELECT * INTO prior FROM bm.user_enrollment_commands WHERE tenant_id=context.tenant_id AND actor_id=context.actor_id
+    AND operation='enrollment.rotate' AND idempotency_key=requested_idempotency_key;
+  IF FOUND THEN
+    IF prior.request_hash<>request_hash THEN RAISE EXCEPTION 'enrollment invitation idempotency conflict' USING ERRCODE='BM409',CONSTRAINT='user_enrollment_idempotency_conflict'; END IF;
+    RETURN prior.response;
+  END IF;
   SELECT * INTO current_row FROM bm.user_enrollment_invitations WHERE tenant_id=context.tenant_id AND id=requested_id FOR UPDATE;
   IF NOT FOUND OR current_row.redeemed_at IS NOT NULL OR current_row.revoked_at IS NOT NULL OR current_row.version<>requested_version THEN
     RAISE EXCEPTION 'enrollment invitation is unavailable' USING ERRCODE='BM409'; END IF;
+  requested_expires_at:=statement_timestamp()+make_interval(hours=>requested_expires_in_hours);
   UPDATE bm.user_enrollment_invitations SET token_hash=requested_token_hash,expires_at=requested_expires_at,
     version=version+1,updated_at=transaction_timestamp() WHERE tenant_id=context.tenant_id AND id=requested_id;
   INSERT INTO bm.audit_events(tenant_id,id,actor_id,actor_kind,action,record_type,record_id,record_version,details)
   VALUES(context.tenant_id,gen_random_uuid(),context.actor_id,'user','enrollment.invitation.rotated','enrollment_invitation',requested_id,requested_version+1,jsonb_build_object('invitation_id',requested_id));
-  RETURN jsonb_build_object('id',requested_id,'version',requested_version+1,'expires_at',requested_expires_at);
+  result:=jsonb_build_object('id',requested_id,'version',requested_version+1,'expires_at',requested_expires_at);
+  INSERT INTO bm.user_enrollment_commands(tenant_id,actor_id,operation,idempotency_key,request_hash,response)
+  VALUES(context.tenant_id,context.actor_id,'enrollment.rotate',requested_idempotency_key,request_hash,result);
+  RETURN result;
 END $$;
 
 CREATE FUNCTION bm.user_enrollment_invitation_status(requested_token_hash text)
@@ -369,11 +404,11 @@ AS $$
       AND statement_timestamp()<invitation.expires_at)
 $$;
 
-CREATE FUNCTION bm.redeem_user_enrollment_invitation(requested_session_id uuid, requested_token_hash text)
+CREATE FUNCTION bm.redeem_user_enrollment_invitation(requested_session_id uuid, requested_token_hash text, requested_idempotency_key text)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$
-DECLARE session_row record; invitation record; existing record; resolved_membership_id uuid:=gen_random_uuid();
+DECLARE session_row record; invitation record; existing record; prior record; resolved_membership_id uuid:=gen_random_uuid(); request_hash text; result jsonb;
 BEGIN
   SELECT session.user_id,identity.email,identity.email_verified INTO session_row
     FROM bm_auth.sessions session JOIN bm_auth.users identity ON identity.id=session.user_id
@@ -381,11 +416,31 @@ BEGIN
      AND session.authenticated_at<=statement_timestamp() AND statement_timestamp()<session.expires_at
      AND identity.status='active';
   IF NOT FOUND OR NOT session_row.email_verified THEN RETURN jsonb_build_object('state','unavailable'); END IF;
+  IF requested_token_hash !~ '^[0-9a-f]{64}$' OR requested_idempotency_key IS NULL OR
+     char_length(requested_idempotency_key) NOT BETWEEN 8 AND 200 OR requested_idempotency_key ~ '[[:cntrl:]]' THEN
+    RAISE EXCEPTION 'invalid enrollment invitation request' USING ERRCODE='BM422'; END IF;
   SELECT * INTO invitation FROM bm.user_enrollment_invitations WHERE token_hash=requested_token_hash FOR UPDATE;
-  IF NOT FOUND OR invitation.recipient_email<>session_row.email OR invitation.revoked_at IS NOT NULL OR statement_timestamp()>=invitation.expires_at THEN
+  IF NOT FOUND OR invitation.recipient_email<>session_row.email THEN
+    RETURN jsonb_build_object('state','unavailable'); END IF;
+  request_hash:=encode(sha256(convert_to(jsonb_build_object('operation','enrollment.redeem','tenant_id',invitation.tenant_id,
+    'invitation_id',invitation.id,'token_hash',requested_token_hash,'user_id',session_row.user_id,
+    'email',lower(btrim(session_row.email)))::text,'UTF8')),'hex');
+  PERFORM pg_advisory_xact_lock(hashtextextended(invitation.tenant_id::text||':'||session_row.user_id::text||':'||requested_idempotency_key,52055));
+  SELECT * INTO prior FROM bm.user_enrollment_commands WHERE tenant_id=invitation.tenant_id AND actor_id=session_row.user_id
+    AND operation='enrollment.redeem' AND idempotency_key=requested_idempotency_key;
+  IF FOUND THEN
+    IF prior.request_hash<>request_hash THEN RAISE EXCEPTION 'enrollment invitation idempotency conflict' USING ERRCODE='BM409',CONSTRAINT='user_enrollment_idempotency_conflict'; END IF;
+    RETURN prior.response;
+  END IF;
+  IF invitation.revoked_at IS NOT NULL OR statement_timestamp()>=invitation.expires_at THEN
     RETURN jsonb_build_object('state','unavailable'); END IF;
   IF invitation.redeemed_at IS NOT NULL THEN
-    IF invitation.redeemed_by_user_id=session_row.user_id THEN RETURN jsonb_build_object('state','redeemed','membership_id',invitation.membership_id); END IF;
+    IF invitation.redeemed_by_user_id=session_row.user_id THEN
+      result:=jsonb_build_object('state','redeemed','membership_id',invitation.membership_id);
+      INSERT INTO bm.user_enrollment_commands(tenant_id,actor_id,operation,idempotency_key,request_hash,response)
+      VALUES(invitation.tenant_id,session_row.user_id,'enrollment.redeem',requested_idempotency_key,request_hash,result);
+      RETURN result;
+    END IF;
     RETURN jsonb_build_object('state','unavailable');
   END IF;
   SELECT id INTO existing FROM bm.tenant_memberships WHERE tenant_id=invitation.tenant_id AND user_id=session_row.user_id FOR UPDATE;
@@ -397,25 +452,28 @@ BEGIN
    WHERE tenant_id=invitation.tenant_id AND id=invitation.id;
   INSERT INTO bm.audit_events(tenant_id,id,actor_id,actor_kind,action,record_type,record_id,record_version,details)
   VALUES(invitation.tenant_id,gen_random_uuid(),session_row.user_id,'user','enrollment.invitation.redeemed','enrollment_invitation',invitation.id,invitation.version+1,jsonb_build_object('invitation_id',invitation.id,'membership_id',resolved_membership_id));
-  RETURN jsonb_build_object('state','redeemed','membership_id',resolved_membership_id);
+  result:=jsonb_build_object('state','redeemed','membership_id',resolved_membership_id);
+  INSERT INTO bm.user_enrollment_commands(tenant_id,actor_id,operation,idempotency_key,request_hash,response)
+  VALUES(invitation.tenant_id,session_row.user_id,'enrollment.redeem',requested_idempotency_key,request_hash,result);
+  RETURN result;
 END $$;
 
 ALTER FUNCTION bm.create_user_enrollment_invitation(uuid,text,text,integer,text,text) OWNER TO bm_bootstrap_owner;
 ALTER FUNCTION bm.list_user_enrollment_invitations(uuid,integer) OWNER TO bm_bootstrap_owner;
-ALTER FUNCTION bm.revoke_user_enrollment_invitation(uuid,uuid,integer) OWNER TO bm_bootstrap_owner;
-ALTER FUNCTION bm.rotate_user_enrollment_invitation(uuid,uuid,integer,text,timestamptz) OWNER TO bm_bootstrap_owner;
+ALTER FUNCTION bm.revoke_user_enrollment_invitation(uuid,uuid,integer,text) OWNER TO bm_bootstrap_owner;
+ALTER FUNCTION bm.rotate_user_enrollment_invitation(uuid,uuid,integer,text,integer,text) OWNER TO bm_bootstrap_owner;
 ALTER FUNCTION bm.user_enrollment_invitation_status(text) OWNER TO bm_bootstrap_owner;
 ALTER FUNCTION bm.user_enrollment_email_eligible(text) OWNER TO bm_bootstrap_owner;
 ALTER FUNCTION bm.user_enrollment_token_allows_email(text,text) OWNER TO bm_bootstrap_owner;
-ALTER FUNCTION bm.redeem_user_enrollment_invitation(uuid,text) OWNER TO bm_bootstrap_owner;
+ALTER FUNCTION bm.redeem_user_enrollment_invitation(uuid,text,text) OWNER TO bm_bootstrap_owner;
 REVOKE ALL ON FUNCTION bm.create_user_enrollment_invitation(uuid,text,text,integer,text,text),
-  bm.list_user_enrollment_invitations(uuid,integer),bm.revoke_user_enrollment_invitation(uuid,uuid,integer),
-  bm.rotate_user_enrollment_invitation(uuid,uuid,integer,text,timestamptz),bm.user_enrollment_invitation_status(text),
+  bm.list_user_enrollment_invitations(uuid,integer),bm.revoke_user_enrollment_invitation(uuid,uuid,integer,text),
+  bm.rotate_user_enrollment_invitation(uuid,uuid,integer,text,integer,text),bm.user_enrollment_invitation_status(text),
   bm.user_enrollment_email_eligible(text),bm.user_enrollment_token_allows_email(text,text),
-  bm.redeem_user_enrollment_invitation(uuid,text) FROM PUBLIC,bm_worker,bm_queue_executor;
+  bm.redeem_user_enrollment_invitation(uuid,text,text) FROM PUBLIC,bm_worker,bm_queue_executor;
 GRANT EXECUTE ON FUNCTION bm.create_user_enrollment_invitation(uuid,text,text,integer,text,text),
-  bm.list_user_enrollment_invitations(uuid,integer),bm.revoke_user_enrollment_invitation(uuid,uuid,integer),
-  bm.rotate_user_enrollment_invitation(uuid,uuid,integer,text,timestamptz),bm.redeem_user_enrollment_invitation(uuid,text)
+  bm.list_user_enrollment_invitations(uuid,integer),bm.revoke_user_enrollment_invitation(uuid,uuid,integer,text),
+  bm.rotate_user_enrollment_invitation(uuid,uuid,integer,text,integer,text),bm.redeem_user_enrollment_invitation(uuid,text,text)
   TO bm_app;
 GRANT EXECUTE ON FUNCTION bm.user_enrollment_invitation_status(text),bm.user_enrollment_email_eligible(text)
   TO bm_app, bm_bootstrap_executor;

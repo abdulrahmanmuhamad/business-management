@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { authClient } from "../../lib/auth-client";
+import { apiSend, idempotencyKey } from "../module-client-utils";
 
 type InvitationState = { available?: boolean; state?: string; recipient_label?: string; intended_role?: string; expires_at?: string };
 
@@ -13,6 +14,7 @@ export function EnrollmentClient() {
   const [otp, setOtp] = useState("");
   const [sent, setSent] = useState(false);
   const [message, setMessage] = useState("");
+  const identityVerified = useRef(false);
   useEffect(() => {
     const secret = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
     history.replaceState(null, "", window.location.pathname);
@@ -29,11 +31,13 @@ export function EnrollmentClient() {
   }
   async function verify(event: FormEvent) {
     event.preventDefault(); setMessage("");
-    const verified = await authClient.signIn.emailOtp({ email, otp });
-    if (verified.error !== null) { setMessage("The code was not accepted."); return; }
-    const response = await fetch("/api/v1/enrollment/redeem", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: token.current }) });
-    const result = await response.json() as { state?: string };
+    if (!identityVerified.current) {
+      const verified = await authClient.signIn.emailOtp({ email, otp });
+      if (verified.error !== null) { setMessage("The code was not accepted."); return; }
+      identityVerified.current = true;
+    }
+    const result = await apiSend<{ state?: string }>("/api/v1/enrollment/redeem", "POST",
+      { token: token.current }, idempotencyKey("user-enrollment-redeem"));
     if (result.state === "redeemed") { setState({ state: "redeemed" }); setMessage("Enrollment completed. You can continue to Business Management."); }
     else { setState({ state: "unavailable" }); setMessage("This invitation is unavailable."); }
   }

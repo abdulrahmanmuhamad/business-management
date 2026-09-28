@@ -44,10 +44,16 @@ validate_release_images() {
   image="$(env_value "$release" BM_CADDY_IMAGE)"; digest="$(env_value "$release" BM_CADDY_DIGEST)"
   [[ "$image" == *"@$digest" ]] && docker image inspect "$image" >/dev/null
 }
+bootstrap_metadata_valid() {
+  local file="$1"
+  test "$(stat -c '%a' "$file")" = 600 &&
+    test "$(stat -c '%u' "$file")" = "${BM_BOOTSTRAP_EXPECTED_UID:-0}" &&
+    test "$(stat -c '%g' "$file")" = "${BM_BOOTSTRAP_EXPECTED_GID:-0}"
+}
 validate_bootstrap_file() {
   local file="$1" expected="/opt/laila26/secrets/bootstrap-once.env"
   test "$file" = "$expected" && test -f "$file" && test ! -L "$file" || { echo "Bootstrap file must be the expected regular non-symlink file." >&2; return 1; }
   test "$(realpath -- "$file")" = "$expected" || { echo "Bootstrap file escaped its bounded location." >&2; return 1; }
-  test "$(stat -c '%a' "$file")" = 600 && test "$(stat -c '%U' "$file")" = "${BM_BOOTSTRAP_EXPECTED_OWNER:-root}" || { echo "Bootstrap file owner or mode is invalid." >&2; return 1; }
+  bootstrap_metadata_valid "$file" || { echo "Bootstrap file owner, group or mode is invalid." >&2; return 1; }
   node "$STAGING_DIR/ops/validate-bootstrap-env-file.mjs" "$file" >/dev/null
 }

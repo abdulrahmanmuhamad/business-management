@@ -11,6 +11,10 @@ export type PageResult<T extends ApiRecord = ApiRecord> = {
 export const idleState: ApiState = { tone: "idle", message: "" };
 const uncertainCommands = new Map<string, string>();
 
+export class ApiRequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); this.name = "ApiRequestError"; }
+}
+
 export function idempotencyKey(prefix: string): string {
   return `${prefix}-${globalThis.crypto.randomUUID()}`;
 }
@@ -72,7 +76,7 @@ export async function apiGet<T = unknown>(path: string): Promise<T> {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
-    throw new Error(message);
+    throw new ApiRequestError(message, response.status);
   }
   return payload as T;
 }
@@ -97,7 +101,7 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   if (!response.ok) {
     if (response.status < 500) uncertainCommands.delete(command);
     const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
-    throw new Error(message);
+    throw new ApiRequestError(message, response.status);
   }
   uncertainCommands.delete(command);
   return payload as T;

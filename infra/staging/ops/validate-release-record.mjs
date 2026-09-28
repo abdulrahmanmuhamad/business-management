@@ -14,7 +14,7 @@ const required = [
 ];
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-if (!/^051_[a-z0-9_]+\.sql$/u.test(env.BM_MIGRATION_HEAD)) throw new Error("Release migration head is invalid.");
+if (env.BM_MIGRATION_HEAD !== "052_v1_controlled_user_enrollment.sql") throw new Error("Release migration head is invalid.");
 for (const prefix of ["WEB", "WORKER", "OPS", "CADDY"]) {
   if (!/^sha256:[0-9a-f]{64}$/u.test(env[`BM_${prefix}_DIGEST`])) throw new Error(`${prefix} digest is invalid.`);
   if (!env[`BM_${prefix}_IMAGE`].endsWith(`@${env[`BM_${prefix}_DIGEST`]}`)) throw new Error(`${prefix} image is not bound to its digest.`);

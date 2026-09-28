@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+STAGING_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
+REPO_ROOT="$(cd -- "$STAGING_DIR/../.." && pwd -P)"
+COMPOSE_FILE="$STAGING_DIR/compose.yaml"
+SECRETS_FILE="${BM_STAGING_SECRETS_FILE:-/opt/laila26/secrets/staging.env}"
+DEPLOYMENT_FILE="${BM_STAGING_DEPLOYMENT_FILE:-/opt/laila26/config/staging.deployment.env}"
+RELEASE_FILE="${BM_RELEASE_FILE:-$STAGING_DIR/.release.env}"
+RELEASE_STORE="${BM_RELEASE_STORE:-/opt/laila26/releases}"
+[[ "$REPO_ROOT" != "/" && -f "$REPO_ROOT/package.json" && -f "$COMPOSE_FILE" ]] || { echo "Unsafe repository path." >&2; exit 1; }
+env_value() { node "$STAGING_DIR/ops/read-env-value.mjs" "$1" "$2"; }
+PROJECT="${COMPOSE_PROJECT_NAME:-}"
+if test -z "$PROJECT" && test -f "$RELEASE_FILE"; then PROJECT="$(env_value "$RELEASE_FILE" COMPOSE_PROJECT_NAME)"; fi
+if test -z "$PROJECT" && test -f "$DEPLOYMENT_FILE"; then PROJECT="$(env_value "$DEPLOYMENT_FILE" COMPOSE_PROJECT_NAME)"; fi
+compose() {
+  test -n "$PROJECT" || { echo "COMPOSE_PROJECT_NAME is required." >&2; return 1; }
+  docker compose --project-name "$PROJECT" --env-file "$SECRETS_FILE" --env-file "$DEPLOYMENT_FILE" --env-file "$RELEASE_FILE" --file "$COMPOSE_FILE" "$@"
+}
+require_files() {
+  test -f "$SECRETS_FILE" || { echo "Missing root-readable staging secret file." >&2; exit 1; }
+  test -f "$DEPLOYMENT_FILE" || { echo "Missing deployment profile file." >&2; exit 1; }
+  test -f "$RELEASE_FILE" || { echo "Missing exact release identity file." >&2; exit 1; }
+  node "$STAGING_DIR/ops/validate-release-record.mjs" "$RELEASE_FILE" >/dev/null
+}
+compose_with_release() {
+  local release="$1" release_project; shift
+  release_project="$(env_value "$release" COMPOSE_PROJECT_NAME)"
+  docker compose --project-name "$release_project" --env-file "$SECRETS_FILE" --env-file "$DEPLOYMENT_FILE" --env-file "$release" --file "$COMPOSE_FILE" "$@"
+}
+validate_release_images() {
+  local release="$1" sha image digest actual_source actual_revision
+  node "$STAGING_DIR/ops/validate-release-record.mjs" "$release" >/dev/null
+  sha="$(env_value "$release" BM_RELEASE_SHA)"
+  test "$(sha256sum "$(env_value "$release" BM_CADDYFILE)" | cut -d' ' -f1)" = "$(env_value "$release" BM_CADDYFILE_SHA256)" || { echo "Caddy configuration identity mismatch." >&2; return 1; }
+  for kind in WEB WORKER OPS; do
+    image="$(env_value "$release" "BM_${kind}_IMAGE")"; digest="$(env_value "$release" "BM_${kind}_DIGEST")"
+    [[ "$image" == *"@$digest" ]] || return 1
+    actual_source="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$image")"
+    actual_revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")"
+    test "$actual_source" = "https://github.com/abdulrahmanmuhamad/business-management" && test "$actual_revision" = "$sha" || { echo "Application image provenance mismatch." >&2; return 1; }
+  done
+  image="$(env_value "$release" BM_CADDY_IMAGE)"; digest="$(env_value "$release" BM_CADDY_DIGEST)"
+  [[ "$image" == *"@$digest" ]] && docker image inspect "$image" >/dev/null
+}
+validate_bootstrap_file() {
+  local file="$1" expected="/opt/laila26/secrets/bootstrap-once.env"
+  test "$file" = "$expected" && test -f "$file" && test ! -L "$file" || { echo "Bootstrap file must be the expected regular non-symlink file." >&2; return 1; }
+  test "$(realpath -- "$file")" = "$expected" || { echo "Bootstrap file escaped its bounded location." >&2; return 1; }
+  test "$(stat -c '%a' "$file")" = 600 && test "$(stat -c '%U' "$file")" = "${BM_BOOTSTRAP_EXPECTED_OWNER:-root}" || { echo "Bootstrap file owner or mode is invalid." >&2; return 1; }
+  node "$STAGING_DIR/ops/validate-bootstrap-env-file.mjs" "$file" >/dev/null
+}

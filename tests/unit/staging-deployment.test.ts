@@ -1,0 +1,189 @@
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
+
+const read = (path: string) => readFileSync(path, "utf8");
+const compose = read("infra/staging/compose.yaml");
+const caddy = read("infra/staging/Caddyfile");
+
+describe("V1 staging deployment package", () => {
+  it("publishes only Caddy HTTP/HTTPS ports and leaves PostgreSQL internal", () => {
+    expect(compose).toContain('${BM_HTTP_BIND:?set BM_HTTP_BIND}:${BM_HTTP_PORT:?set BM_HTTP_PORT}:80');
+    expect(compose.match(/\$\{BM_HTTPS_BIND:\?set BM_HTTPS_BIND\}:\$\{BM_HTTPS_PORT:\?set BM_HTTPS_PORT\}:443/gu)).toHaveLength(2);
+    const postgres = compose.split("  postgres:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0] ?? "";
+    expect(postgres).toMatch(/networks:\s*\n\s*- data/u);
+    expect(postgres).not.toContain("ports:");
+    expect(compose).toMatch(/data:\s*\n\s+internal: true/u);
+  });
+
+  it("gates both runtimes on successful migrations and bounded health checks", () => {
+    for (const service of ["web", "worker"]) {
+      const section = compose.split(`  ${service}:`)[1]?.split(/^  [a-z][a-z-]+:/mu)[0] ?? "";
+      expect(section).toContain("migrate:");
+      expect(section).toContain("condition: service_completed_successfully");
+      expect(section).toContain("healthcheck:");
+    }
+    expect(compose).toContain("condition: service_healthy");
+  });
+
+  it("uses hardened non-root application images with exact revision labels", () => {
+    for (const path of ["infra/docker/web.Dockerfile", "infra/docker/worker.Dockerfile"]) {
+      const dockerfile = read(path);
+      expect(dockerfile).toMatch(/node:24\.21\.0-bookworm-slim@sha256:[0-9a-f]{64}/u);
+      expect(dockerfile).toContain("pnpm@12.3.4");
+      expect(dockerfile).toContain("org.opencontainers.image.revision");
+      expect(dockerfile).toContain("USER 10001:10001");
+      expect(dockerfile).toContain("HEALTHCHECK");
+    }
+    expect(compose.match(/read_only: true/gu)?.length).toBeGreaterThanOrEqual(7);
+    expect(compose).toContain("no-new-privileges:true");
+    expect(compose).toContain("cap_drop:");
+    const dockerignore = read(".dockerignore");
+    expect(dockerignore).toContain(".env.*");
+    expect(dockerignore).toContain("node_modules");
+    for (const path of ["infra/docker/web.Dockerfile", "infra/docker/worker.Dockerfile", "infra/docker/ops.Dockerfile"]) {
+      expect(read(path)).not.toMatch(/ARG\s+(?:SECRET|PASSWORD|TOKEN|API_KEY)/iu);
+      expect(read(path)).not.toMatch(/COPY\s+.*\.env/iu);
+    }
+    expect(read("infra/docker/worker.Dockerfile")).toContain("--config.allow-unused-patches=true");
+    expect(read("infra/docker/ops.Dockerfile")).toContain("--config.allow-unused-patches=true");
+  });
+
+  it("persists private evidence and certificate/database state", () => {
+    expect(compose.match(/target: \/var\/lib\/laila26\/private-evidence/gu)).toHaveLength(2);
+    expect(compose).toContain("postgres-data:/var/lib/postgresql");
+    expect(compose).toContain("caddy-data:/data");
+    expect(compose).toContain("create_host_path: false");
+  });
+
+  it("configures the exact HTTPS origin, bounded uploads, headers and private Caddy admin", () => {
+    expect(caddy).toContain("admin 127.0.0.1:2019");
+    expect(caddy).toContain("max_size 21MB");
+    expect(caddy).toContain("Strict-Transport-Security");
+    expect(caddy).toContain("reverse_proxy web:3000");
+    expect(compose).toContain("BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}");
+    expect(compose).toContain("AUTH_MAIL_MODE: external");
+    expect(compose).toContain("Laila 26 - Business Management <login@auth.laila26.com>");
+  });
+
+  it("defines log rotation, exact project scoping, encrypted backup and bounded rollback", () => {
+    expect(compose).toContain("max-size: 10m");
+    expect(compose).toContain('max-file: "5"');
+    expect(read("infra/staging/bin/common.sh")).toContain("COMPOSE_PROJECT_NAME");
+    expect(read("infra/staging/ops/backup.sh")).toMatch(/pg_dump[\s\S]*\| age/u);
+    expect(read("infra/staging/ops/backup.sh")).toContain("manifest.json.age");
+    expect(read("infra/staging/ops/backup.sh")).toMatch(/set -a; source \/tmp\/pg\.env; set \+a/u);
+    expect(read("infra/staging/ops/restore-verify.sh")).toContain("reconcile-restored-evidence.mjs /restore/evidence");
+    expect(read("infra/staging/ops/restore-verify.sh")).toMatch(/set -a; source \/tmp\/pg\.env; set \+a/u);
+    expect(read("infra/staging/ops/configure-pg.mjs")).toContain('url.port || "5432", "*"');
+    expect(compose).toContain("BM_RESTORE_HOST_PATH");
+    expect(read("infra/staging/bin/common.sh")).toContain("org.opencontainers.image.revision");
+    expect(read("infra/staging/bin/rollback.sh")).toContain("database migrations were not reversed");
+  });
+
+  it("retains the temporary bootstrap executor boundary", () => {
+    const provision = read("infra/staging/ops/provision-bootstrap.mjs");
+    const revoke = read("infra/staging/ops/revoke-bootstrap.mjs");
+    expect(provision).toContain("GRANT bm_bootstrap_executor");
+    expect(provision).toContain("unsafe membership");
+    expect(provision).toContain("POSTGRES_DATABASE");
+    expect(revoke).toContain("REVOKE bm_bootstrap_executor");
+    expect(revoke).toContain("NOLOGIN");
+    expect(revoke).toContain("pg_terminate_backend");
+    const roles = read("infra/staging/ops/provision-roles.mjs");
+    expect(roles).toContain("POSTGRES_DATABASE");
+    expect(roles).toContain('"bm_runtime", "bm_test_runtime"');
+    expect(roles).toContain('role === "bm_migrator" ? "INHERIT" : "NOINHERIT"');
+    expect(roles).toContain("ALTER ROLE bm_migrator INHERIT");
+    const finalize = read("infra/staging/ops/finalize-runtime-grants.mjs");
+    expect(finalize).toContain("TO bm_web_runtime");
+    expect(finalize).toContain("has_table_privilege");
+    expect(read("infra/staging/ops/migrate.sh")).toContain("finalize-runtime-grants.mjs");
+  });
+
+  it("accepts the reviewed deployed shape and rejects unsafe values without disclosing them", () => {
+    const directory = mkdtempSync(join(tmpdir(), "bm-staging-env-"));
+    const path = join(directory, "staging.env");
+    const passwords = {
+      POSTGRES_PASSWORD: "AdminPassword_0123456789_ABCDEFGH",
+      MIGRATION_DATABASE_PASSWORD: "MigratorPassword_0123456789_ABCDE",
+      DATABASE_PASSWORD: "RuntimePassword_0123456789_ABCDEFG",
+      WORKER_DATABASE_PASSWORD: "WorkerPassword_0123456789_ABCDEFGH",
+      OBSERVABILITY_DATABASE_PASSWORD: "ObserverPassword_0123456789_ABCDE"
+    };
+    const valid = [
+      ...Object.entries(passwords).map(([name, value]) => `${name}=${value}`),
+      "POSTGRES_DATABASE=laila26_staging",
+      `POSTGRES_ADMIN_DATABASE_URL=postgresql://postgres:${passwords.POSTGRES_PASSWORD}@postgres/laila26_staging`,
+      `MIGRATION_DATABASE_URL=postgresql://bm_migrator:${passwords.MIGRATION_DATABASE_PASSWORD}@postgres/laila26_staging`,
+      `DATABASE_URL=postgresql://bm_web_runtime:${passwords.DATABASE_PASSWORD}@postgres/laila26_staging`,
+      `WORKER_DATABASE_URL=postgresql://bm_worker_runtime:${passwords.WORKER_DATABASE_PASSWORD}@postgres/laila26_staging`,
+      `OBSERVABILITY_DATABASE_URL=postgresql://bm_observer:${passwords.OBSERVABILITY_DATABASE_PASSWORD}@postgres/laila26_staging`,
+      "BETTER_AUTH_SECRET=Zf9qP2yN7wKm4cRx8tVu1aHs6eJd3gLb0oXi5sACQWE",
+      "BETTER_AUTH_URL=https://staging.laila26.com",
+      "AUTH_RP_ID=staging.laila26.com",
+      "AUTH_RP_ORIGIN=https://staging.laila26.com",
+      "AUTH_MAIL_MODE=external",
+      "AUTH_MAIL_FROM=Laila 26 - Business Management <login@auth.laila26.com>",
+      "RESEND_API_KEY=re_live_AbCDefghijklmnopqrstuv",
+      "BACKUP_AGE_RECIPIENT=age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "ACME_CONTACT_EMAIL=ops@laila26.com"
+    ].join("\n");
+    try {
+      writeFileSync(path, valid);
+      const accepted = spawnSync(process.execPath, ["infra/staging/validate-deployment-env.mjs", path], { encoding: "utf8" });
+      expect(accepted.status).toBe(0);
+      expect(accepted.stdout).toContain("structurally valid");
+      const marker = "do-not-disclose-this-placeholder";
+      writeFileSync(path, valid.replace(passwords.DATABASE_PASSWORD, marker));
+      const rejected = spawnSync(process.execPath, ["infra/staging/validate-deployment-env.mjs", path], { encoding: "utf8" });
+      expect(rejected.status).not.toBe(0);
+      expect(`${rejected.stdout}${rejected.stderr}`).not.toContain(marker);
+
+      const qa = valid
+        .replace("POSTGRES_DATABASE=laila26_staging", "POSTGRES_DATABASE=laila26_qa_95fa8042")
+        .replaceAll("/laila26_staging", "/laila26_qa_95fa8042")
+        .replaceAll("staging.laila26.com", "staging.laila26.test")
+        .replace("Laila 26 - Business Management <login@auth.laila26.com>", "Laila 26 QA <qa@staging.laila26.test>")
+        .replace("re_live_AbCDefghijklmnopqrstuv", "re_qa_nonfunctional_AbCDefghijklmnopqrstuv");
+      writeFileSync(path, qa);
+      const qaAccepted = spawnSync(process.execPath, ["infra/staging/validate-deployment-env.mjs", path], { encoding: "utf8" });
+      expect(qaAccepted.status).toBe(0);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not alter the historical migration inventory", () => {
+    const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
+    expect(migrations).toHaveLength(51);
+    expect(migrations.at(-1)).toBe("051_v1_first_business_bootstrap.sql");
+  });
+
+  it("plans retention against complete sets without deleting task-owned files", () => {
+    const directory = mkdtempSync(join(tmpdir(), "bm-retention-"));
+    try {
+      const names: string[] = [];
+      for (let offset = 0; offset < 45; offset += 1) {
+        const date = new Date(Date.UTC(2026, 8, 27 - offset, 3, 0, 0));
+        const stamp = date.toISOString().replace(/[-:]/gu, "").replace(".000", "");
+        const name = `${stamp}-${offset.toString(16).padStart(12, "0")}`;
+        names.push(name);
+        const set = join(directory, name);
+        mkdirSync(set);
+        for (const artifact of ["manifest.json.age", "database.dump.age", "private-evidence.tar.gz.age"]) writeFileSync(join(set, artifact), "synthetic");
+      }
+      const planned = spawnSync(process.execPath, ["infra/staging/ops/retention-plan.mjs", directory], { encoding: "utf8" });
+      expect(planned.status).toBe(0);
+      const plan = JSON.parse(planned.stdout) as { keep: string[]; eligible_for_deletion_review: string[]; note: string };
+      expect(plan.keep).toContain(names[0]);
+      expect(plan.eligible_for_deletion_review.length).toBeGreaterThan(0);
+      expect(plan.note).toContain("no files were changed");
+      expect(readdirSync(directory)).toHaveLength(45);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});

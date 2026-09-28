@@ -1,0 +1,27 @@
+# Staging secrets manifest
+
+No value belongs in Git, an image layer, a command argument, or an operator log.
+The persistent runtime file is `/opt/laila26/secrets/staging.env`, owned by root
+with mode `0600`. The temporary bootstrap file is separate and destroyed after
+revocation. Generate random values locally with a CSPRNG (at least 32 random
+bytes; base64url is acceptable).
+
+| Name | Owner | Consumer | Generator / source | Rotation |
+|---|---|---|---|---|
+| `POSTGRES_PASSWORD` | infrastructure owner | PostgreSQL, role provisioner | 32-byte CSPRNG | maintenance window; change server login and file together |
+| `POSTGRES_DATABASE` | database owner | PostgreSQL, health check, URL validation | reviewed database name (`laila26_staging`; isolated QA uses a `laila26_qa_` name) | immutable after initialization |
+| `POSTGRES_ADMIN_DATABASE_URL` | infrastructure owner | one-shot role provisioner only | URL using the PostgreSQL admin password | rotate with admin password; never inject into web/worker |
+| `MIGRATION_DATABASE_PASSWORD` / `MIGRATION_DATABASE_URL` | database owner | provisioner, migration job | distinct 32-byte CSPRNG and matching URL | rotate login, update URL, prove migration checksum query |
+| `DATABASE_PASSWORD` / `DATABASE_URL` | application owner | provisioner, web | distinct 32-byte CSPRNG and matching URL | rotate login and web configuration, then replace web |
+| `WORKER_DATABASE_PASSWORD` / `WORKER_DATABASE_URL` | worker owner | provisioner, worker | distinct 32-byte CSPRNG and matching URL | rotate login and worker configuration, then replace worker |
+| `OBSERVABILITY_DATABASE_PASSWORD` / `OBSERVABILITY_DATABASE_URL` | database owner | provisioner, read-only migration status | distinct 32-byte CSPRNG and matching `bm_observer` URL | rotate login, update URL, prove SELECT-only migration status |
+| `BETTER_AUTH_SECRET` | security owner | web | 32-byte CSPRNG encoded base64url | planned session/invitation invalidation window |
+| `RESEND_API_KEY` | mail owner | web | Resend restricted API key | create replacement, deploy, verify one login, revoke old key |
+| `BACKUP_AGE_RECIPIENT` | recovery owner | backup job | public recipient from an offline-held age identity | dual-recipient transition, restore proof, then retire old identity |
+| `BM_BOOTSTRAP_DATABASE_URL` | database owner | one-shot bootstrap only | temporary login with only `bm_bootstrap_executor` | revoke membership, terminate sessions, disable/drop login, delete file immediately |
+
+`ACME_CONTACT_EMAIL`, public origins, RP ID, proxy CIDRs and the age recipient are
+configuration rather than secret material but remain in the root-readable runtime
+file. Project, hostname, ports, Caddyfile selection and storage paths live in the
+separate non-secret deployment profile. Immutable image/config digests live only
+in generated release records.

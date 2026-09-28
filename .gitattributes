@@ -4,3 +4,11 @@ packages/database/migrations/**/*.sql text eol=lf
 
 # pnpm patch artifacts must remain LF so their syntax is portable on Windows.
 patches/**/*.patch text eol=lf
+
+# Deployment artifacts execute on Linux even when authored from Windows.
+*.sh text eol=lf
+*.mjs text eol=lf
+*.Dockerfile text eol=lf
+Caddyfile text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf

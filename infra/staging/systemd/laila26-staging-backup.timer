@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Laila26 staging encrypted backup
+
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

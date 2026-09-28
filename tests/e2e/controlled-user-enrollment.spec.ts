@@ -1,0 +1,55 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { actorContext, runtimePool } from "./bm013-http-helpers.js";
+
+const ownerId = "00000000-0000-4000-8000-000000000778";
+const tenantId = "00000000-0000-4000-8000-000000000801";
+
+test("an owner invitation requires recipient OTP before the membership is redeemed", async ({ browser, request }) => {
+  const pool=runtimePool(),sessionId=randomUUID(),sessionToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");
+  await pool.query(`INSERT INTO bm_auth.sessions
+    (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+    VALUES($1,$2,$3,transaction_timestamp()+interval '4 hours','passkey',transaction_timestamp(),$4)`,
+  [sessionId,ownerId,sessionToken,tenantId]);
+  const owner=await actorContext(browser,{userId:ownerId,sessionId,sessionToken,employeeLocationIds:[]});
+  const page=await owner.newPage();
+  const recipientEmail=`e2e-enrolled-${randomUUID()}@example.invalid`;
+  try {
+    await page.goto("/administration?location=00000000-0000-4000-8000-000000000803");
+    await expect(page.getByRole("heading", { name: "Invite New User" })).toBeVisible();
+    await page.getByLabel("Exact recipient email").fill(recipientEmail.toUpperCase());
+    await page.getByLabel("Intended tenant role").selectOption("manager");
+    await page.getByRole("button", { name: "Create Invitation" }).click();
+    await expect(page.getByText("Invitation created. This private link is shown once.")).toBeVisible();
+    const invitationUrl = await page.getByLabel("Private invitation link — copy now").inputValue();
+    expect(invitationUrl).toContain("/enroll#token=");
+
+    await page.goto("/account/security");
+    await page.getByRole("button", { name: "Sign out and revoke this session" }).click();
+    await page.goto(invitationUrl);
+    await expect(page).not.toHaveURL(/#token=/u);
+    await expect(page.getByText(/manager · expires/u)).toBeVisible();
+    await page.getByLabel("Invited email address").fill(recipientEmail);
+    await page.getByRole("button", { name: "Send one-time code" }).click();
+    await expect(page.getByText("if this invitation and email are eligible")).toBeVisible();
+    const captured = await request.get(`/api/test/otp?email=${encodeURIComponent(recipientEmail)}`, {
+      headers: { authorization: `Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}` }
+    });
+    expect(captured.status()).toBe(200);
+    const payload = await captured.json() as { otp: string };
+    await page.getByLabel("One-time code").fill(payload.otp);
+    await page.getByRole("button", { name: "Verify and accept invitation" }).click();
+    await expect(page.getByText("Enrollment completed.")).toBeVisible();
+    await page.getByRole("link", { name: "Continue" }).click();
+    await expect(page).not.toHaveURL(/pending/u);
+  } finally { await Promise.all([owner.close(),pool.end()]); }
+});
+
+test("the unavailable invitation state does not overflow supported mobile widths", async ({ page }) => {
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/enroll#token=invalid-token");
+    await expect(page.getByText("This invitation is invalid or unavailable.")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+});

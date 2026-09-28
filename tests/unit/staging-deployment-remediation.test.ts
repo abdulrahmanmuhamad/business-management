@@ -96,7 +96,7 @@ describe("V1 staging deployment R1 remediation", () => {
   it("rejects renamed, duplicate, omitted and unexpected manifest identities", () => {
     const directory = mkdtempSync(join(tmpdir(), "bm-manifest-"));
     const path = join(directory, "manifest.json");
-    const valid = { format: "laila26-staging-backup-v2", backup_set: "20260927T120000Z-123456789abc", release_sha: "a".repeat(40), migration_head: "051_v1_first_business_bootstrap.sql", boundary: { started_at: "2026-09-27T12:00:00Z", completed_at: "2026-09-27T12:00:01Z", writers_quiesced: true }, evidence_tree: { sha256: "b".repeat(64), file_count: 0 }, artifacts: [{ name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 }, { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }] };
+    const valid = { format: "laila26-staging-backup-v2", backup_set: "20260927T120000Z-123456789abc", release_sha: "a".repeat(40), migration_head: "052_v1_controlled_user_enrollment.sql", boundary: { started_at: "2026-09-27T12:00:00Z", completed_at: "2026-09-27T12:00:01Z", writers_quiesced: true }, evidence_tree: { sha256: "b".repeat(64), file_count: 0 }, artifacts: [{ name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 }, { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }] };
     try {
       for (const mutation of [
         { ...valid, backup_set: "20260927T120000Z-deadbeefdead" },

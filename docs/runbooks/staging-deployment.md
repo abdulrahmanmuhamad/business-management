@@ -148,7 +148,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `051_v1_first_business_bootstrap.sql` must be the verified head before
+6. Migration `052_v1_controlled_user_enrollment.sql` must be the verified head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -162,28 +162,36 @@ hand, or run a destructive reset. A checksum mismatch is a stop condition.
 
 ## First email login and one-time business bootstrap
 
-Before bootstrap, verify `login@auth.laila26.com` is a Resend-approved sender with
-reviewed SPF/DKIM/DMARC. With `AUTH_MAIL_MODE=external`, request one real sign-in
-for `elghanaminc@gmail.com`. Confirm delivery and successful one-time use without
-recording the OTP, API key or message body. Confirm logs contain none of them.
+Before enrollment, verify `login@auth.laila26.com` is a Resend-approved sender with
+reviewed SPF/DKIM/DMARC. Do not request a code until the bounded enrollment command
+has completed; public signup remains disabled and an unknown email sends no mail.
 
 Create `/opt/laila26/secrets/bootstrap-once.env` from the tracked template with a
 new role name `bm_bootstrap_runtime_YYYYMMDD_<random>` and distinct strong password
 in its URL. Set root ownership and mode `0600`, then:
 
+Set `BM_FIRST_OWNER_EMAIL=elghanaminc@gmail.com` in that same one-time file. Then:
+
 1. `bash infra/staging/bin/bootstrap-provision.sh` creates/enables only that login,
    grants only `bm_bootstrap_executor`, and rejects business/worker/owner authority.
-2. `bash infra/staging/bin/bootstrap-run.sh` invokes the fixed reviewed inputs:
+2. `bash infra/staging/bin/enroll-first-owner.sh` runs the bounded pre-enrollment.
+   Its only successful output is `First-owner enrollment completed.`; it creates
+   one active, unverified authentication identity and no tenant or business authority.
+3. With `AUTH_MAIL_MODE=external`, the owner requests a real code at `/sign-in`.
+   Confirm Resend delivery and successful one-time verification without recording
+   the OTP, API key or provider body. Confirm logs contain none of them.
+4. Only after the identity is verified, `bash infra/staging/bin/bootstrap-run.sh`
+   invokes the fixed reviewed inputs:
    owner `elghanaminc@gmail.com`; legal/display name `Elghanam INC.`; location
    `Crown Belair`; address `5901 Belair Rd, Baltimore, MD 21206`; timezone
    `America/New_York`; currency `USD`; gas-station type; midnight business cutoff;
    10 PM PNC cutoff.
-3. The wrapper verifies exactly one bootstrap record, tenant, legal entity,
+5. The wrapper verifies exactly one bootstrap record, tenant, legal entity,
    location, primary-owner membership and completion event.
-4. Immediately run `bash infra/staging/bin/bootstrap-revoke.sh`. It revokes executor
+6. Immediately run `bash infra/staging/bin/bootstrap-revoke.sh`. It revokes executor
    membership, sets `NOLOGIN`, terminates that login's sessions, verifies both
    conditions and deletes only `bootstrap-once.env`.
-5. Independently prove a new connection fails and `SET ROLE
+7. Independently prove a new connection fails and `SET ROLE
    bm_bootstrap_executor` fails for the disabled login. Never remove permanent
    `bm_bootstrap_owner` or `bm_bootstrap_executor` roles.
 

@@ -3,7 +3,7 @@ import { sendResendAuthenticationOtp } from "../../apps/web/lib/otp-transport";
 
 describe("external authentication mail", () => {
   it("sends OTP mail through the Resend HTTP boundary without logging secrets", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('{"id":"synthetic-message"}', { status: 200 }));
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await sendResendAuthenticationOtp({
@@ -55,5 +55,18 @@ describe("external authentication mail", () => {
       fetchImpl: vi.fn<typeof fetch>().mockRejectedValue(new Error("authorization failed")),
       timeoutMs: 1
     })).rejects.toThrow("Authentication email could not be sent. Please try again shortly.");
+
+    for (const response of [
+      new Response('{"id":"rate-limited-private-body"}', { status: 429 }),
+      new Response('{"id":"provider-private-body"}', { status: 500 }),
+      new Response("not-json", { status: 200 }),
+      new Response('{"unexpected":"shape"}', { status: 200 })
+    ]) {
+      await expect(sendResendAuthenticationOtp({
+        email: "owner@example.invalid", otp: "654321", type: "sign-in",
+        from: "Laila 26 - Business Management <login@auth.laila26.com>", apiKey: "re_secret_test_key",
+        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(response)
+      })).rejects.toThrow("Authentication email could not be sent. Please try again shortly.");
+    }
   });
 });

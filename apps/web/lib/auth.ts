@@ -2,6 +2,7 @@ import { passkey } from "@better-auth/passkey";
 import {
   consumeOtpPrincipalRateLimit,
   createAuthDatabasePool,
+  enrollmentEmailEligible,
   type DatabasePool,
   type OtpPrincipalOperation
 } from "@bm/database";
@@ -219,6 +220,10 @@ export function createBusinessAuthRequestHandler(
                   "X-Retry-After": String(result.retryAfterSeconds)
                 }
               });
+            }
+            if (path === "/email-otp/send-verification-otp" &&
+                !(await enrollmentEmailEligible(database, email))) {
+              return Response.json({ success: true });
             }
           } catch {
             return Response.json({ message: "Authentication is temporarily unavailable." }, { status: 503 });

@@ -15552,6 +15552,43 @@
         }
       }
     },
+    "/enrollment-invitations": {
+      "get": {
+        "operationId": "listUserEnrollmentInvitations",
+        "summary": "List controlled user enrollment invitations",
+        "responses": { "200": { "description": "Private invitation list." }, "401": { "description": "Unauthenticated." }, "403": { "description": "Insufficient exact membership-management authority." } }
+      },
+      "post": {
+        "operationId": "createUserEnrollmentInvitation",
+        "summary": "Create an exact-recipient tenant-role enrollment invitation",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 8, "maxLength": 200 } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["email", "role", "expiresInHours"], "properties": { "email": { "type": "string", "format": "email", "maxLength": 254 }, "role": { "type": "string", "enum": ["employee", "manager", "partner"] }, "expiresInHours": { "type": "integer", "minimum": 1, "maximum": 168 } }, "additionalProperties": false } } } },
+        "responses": { "201": { "description": "Invitation created; fragment-bearing link shown once." }, "400": { "description": "Invalid request." }, "403": { "description": "Insufficient authority." }, "409": { "description": "Canonical state or idempotency conflict." } }
+      }
+    },
+    "/enrollment-invitations/{invitationId}/revoke": {
+      "post": {
+        "operationId": "revokeUserEnrollmentInvitation", "summary": "Revoke a pending user enrollment invitation",
+        "parameters": [{ "name": "invitationId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "Invitation revoked." }, "403": { "description": "Insufficient authority." }, "409": { "description": "State conflict." } }
+      }
+    },
+    "/enrollment-invitations/{invitationId}/rotate": {
+      "post": {
+        "operationId": "rotateUserEnrollmentInvitation", "summary": "Rotate a pending invitation secret and expiry",
+        "parameters": [{ "name": "invitationId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "Prior secret invalidated; replacement fragment-bearing link shown once." }, "403": { "description": "Insufficient authority." }, "409": { "description": "State conflict." } }
+      }
+    },
+    "/enrollment/status": {
+      "post": { "operationId": "readUserEnrollmentStatus", "summary": "Read nondisclosing recipient invitation status", "security": [], "responses": { "200": { "description": "Nondisclosing status." } } }
+    },
+    "/enrollment/otp": {
+      "post": { "operationId": "requestUserEnrollmentOtp", "summary": "Request OTP for the exact invitation-bound email", "security": [], "responses": { "200": { "description": "Nondisclosing eligibility response." } } }
+    },
+    "/enrollment/redeem": {
+      "post": { "operationId": "redeemUserEnrollmentInvitation", "summary": "Redeem once after verified recipient authentication", "responses": { "200": { "description": "Nondisclosing redemption state." }, "401": { "description": "No verified authenticated session." } } }
+    },
     "/administration/discovery": {
       "get": {
         "operationId": "discoverAdministrationOptions",

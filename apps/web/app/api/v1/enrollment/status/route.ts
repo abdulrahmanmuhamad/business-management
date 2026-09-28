@@ -1,0 +1,13 @@
+import { enrollmentInvitationStatus } from "@bm/database";
+import { requireSameOrigin, strictObjectBody } from "../../../../../lib/api-security";
+import { policyPool } from "../../../../../lib/server-context";
+
+const headers = { "Cache-Control": "private, no-store", Pragma: "no-cache" };
+export async function POST(request: Request) {
+  if (!requireSameOrigin(request)) return Response.json({ available: false, state: "unavailable" }, { headers });
+  const body = strictObjectBody(await request.json().catch(() => null), ["token"]);
+  if (typeof body?.token !== "string" || body.token.length < 32 || body.token.length > 200)
+    return Response.json({ available: false, state: "unavailable" }, { headers });
+  try { return Response.json(await enrollmentInvitationStatus(policyPool(), body.token), { headers }); }
+  catch { return Response.json({ available: false, state: "unavailable" }, { headers }); }
+}

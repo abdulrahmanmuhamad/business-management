@@ -85,6 +85,11 @@ export async function sendResendAuthenticationOtp(input: {
     if (!response.ok) {
       throw new Error("Authentication email provider rejected the request.");
     }
+    const receipt: unknown = await response.json();
+    if (receipt === null || typeof receipt !== "object" || !("id" in receipt) ||
+        typeof receipt.id !== "string" || receipt.id.length < 1 || receipt.id.length > 200) {
+      throw new Error("Authentication email provider returned an invalid receipt.");
+    }
   } catch {
     throw new Error("Authentication email could not be sent. Please try again shortly.");
   } finally {

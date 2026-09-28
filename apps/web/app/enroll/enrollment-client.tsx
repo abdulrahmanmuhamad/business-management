@@ -1,0 +1,49 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { authClient } from "../../lib/auth-client";
+
+type InvitationState = { available?: boolean; state?: string; recipient_label?: string; intended_role?: string; expires_at?: string };
+
+export function EnrollmentClient() {
+  const token = useRef("");
+  const [state, setState] = useState<InvitationState>({ state: "loading" });
+  const [email, setEmail] = useState("");
+  const [otp, setOtp] = useState("");
+  const [sent, setSent] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    const secret = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
+    history.replaceState(null, "", window.location.pathname);
+    token.current = secret;
+    void fetch("/api/v1/enrollment/status", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: secret }) }).then(async response => setState(await response.json() as InvitationState))
+      .catch(() => setState({ state: "unavailable" }));
+  }, []);
+  async function send(event: FormEvent) {
+    event.preventDefault(); setMessage("");
+    await fetch("/api/v1/enrollment/otp", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: token.current, email }) });
+    setSent(true); setMessage("A one-time code was sent if this invitation and email are eligible.");
+  }
+  async function verify(event: FormEvent) {
+    event.preventDefault(); setMessage("");
+    const verified = await authClient.signIn.emailOtp({ email, otp });
+    if (verified.error !== null) { setMessage("The code was not accepted."); return; }
+    const response = await fetch("/api/v1/enrollment/redeem", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: token.current }) });
+    const result = await response.json() as { state?: string };
+    if (result.state === "redeemed") { setState({ state: "redeemed" }); setMessage("Enrollment completed. You can continue to Business Management."); }
+    else { setState({ state: "unavailable" }); setMessage("This invitation is unavailable."); }
+  }
+  if (state.state === "loading") return <p role="status">Checking invitation…</p>;
+  if (state.state === "redeemed") return <div className="auth-actions"><p className="form-message" role="status">{message || "This invitation has already been redeemed."}</p><Link className="primary enrollment-link" href="/">Continue</Link></div>;
+  if (!state.available) return <p className="form-message" role="alert">{state.state === "expired" ? "This invitation has expired." : "This invitation is invalid or unavailable."}</p>;
+  return <div className="auth-actions">
+    <div className="invitation-summary"><strong>{state.recipient_label}</strong><span>{state.intended_role} · expires {state.expires_at}</span></div>
+    {!sent ? <form onSubmit={(event) => void send(event)}><label htmlFor="enrollment-email">Invited email address</label><input id="enrollment-email" type="email" required maxLength={254} autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} /><button type="submit">Send one-time code</button></form>
+      : <form onSubmit={(event) => void verify(event)}><label htmlFor="enrollment-otp">One-time code</label><input id="enrollment-otp" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6} required value={otp} onChange={event => setOtp(event.target.value)} /><button type="submit">Verify and accept invitation</button><button className="text-button" type="button" onClick={() => { setSent(false); setOtp(""); }}>Use another email</button></form>}
+    <p className="form-message" role="status" aria-live="polite">{message}</p>
+  </div>;
+}

@@ -16,16 +16,20 @@ export * from "./pos.js";
 export {
   createAuthDatabasePool,
   createDatabasePool,
+  deadlineAwareDatabasePool,
   databaseErrorCode,
   databaseErrorConstraint,
+  DatabaseDeadlineExceededError,
   databaseIsReady,
   withApplicationTransaction,
   withBootstrapTransaction,
+  withDatabaseDeadlineClient,
+  withDatabaseDeadline,
   withEvidenceActorTransaction,
   withTenantTransaction,
   withWorkerTransaction
 } from "./pool.js";
-export type { DatabasePool, TenantClient } from "./pool.js";
+export type { DatabaseDeadline, DatabasePool, DeadlineQuery, TenantClient } from "./pool.js";
 export * from "./schedule.js";
 export * from "./support.js";
 export * from "./timekeeping.js";

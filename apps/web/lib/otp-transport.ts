@@ -1,3 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+
 type OtpType = "sign-in" | "email-verification" | "forget-password" | "change-email";
 
 interface CapturedOtp {
@@ -72,41 +76,83 @@ export async function sendResendAuthenticationOtp(input: {
   readonly from: string;
   readonly apiKey: string;
   readonly endpoint?: string;
-  readonly fetchImpl?: typeof fetch;
   readonly timeoutMs?: number;
 }): Promise<void> {
-  const endpoint = input.endpoint ?? defaultResendEndpoint;
-  const fetcher = input.fetchImpl ?? fetch;
-  const timeout = input.timeoutMs ?? resendTimeoutMs;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+  const endpoint = new URL(input.endpoint ?? defaultResendEndpoint);
+  if (!['http:', 'https:'].includes(endpoint.protocol)) {
+    throw new Error("Authentication email could not be sent. Please try again shortly.");
+  }
+  const timeout = Math.max(1, Math.floor(input.timeoutMs ?? resendTimeoutMs));
+  const payload = JSON.stringify({
+    from: input.from,
+    to: [input.email],
+    subject: otpSubject(input.type),
+    text: `Use this code to continue signing in to Business Management: ${input.otp}\n\nThis code expires in 5 minutes.`
+  });
   try {
-    const response = await fetcher(endpoint, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        authorization: `Bearer ${input.apiKey}`,
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({
-        from: input.from,
-        to: [input.email],
-        subject: otpSubject(input.type),
-        text: `Use this code to continue signing in to Business Management: ${input.otp}\n\nThis code expires in 5 minutes.`
-      })
+    await new Promise<void>((resolve, reject) => {
+      let outcome: Error | null | undefined;
+      let responseBytes = 0;
+      const responseChunks: Buffer[] = [];
+      const transport = endpoint.protocol === "https:" ? httpsRequest : httpRequest;
+      const request = transport(endpoint, {
+        method: "POST",
+        agent: false,
+        headers: {
+          authorization: `Bearer ${input.apiKey}`,
+          "connection": "close",
+          "content-length": String(Buffer.byteLength(payload)),
+          "content-type": "application/json"
+        }
+      }, (response) => {
+        response.on("data", (chunk: Buffer) => {
+          responseBytes += chunk.byteLength;
+          if (responseBytes > 4_096) {
+            outcome = new Error("Authentication email provider response was too large.");
+            response.destroy(outcome);
+            request.destroy(outcome);
+            return;
+          }
+          responseChunks.push(chunk);
+        });
+        response.once("aborted", () => {
+          outcome ??= new Error("Authentication email provider closed the response early.");
+          request.destroy(outcome);
+        });
+        response.once("error", (error) => {
+          outcome ??= error;
+          request.destroy(error);
+        });
+        response.once("end", () => {
+          try {
+            if (response.statusCode === undefined || response.statusCode < 200 || response.statusCode >= 300) {
+              throw new Error("Authentication email provider rejected the request.");
+            }
+            const receipt = JSON.parse(Buffer.concat(responseChunks).toString("utf8")) as unknown;
+            if (receipt === null || typeof receipt !== "object" || !("id" in receipt) ||
+                typeof receipt.id !== "string" || receipt.id.length < 1 || receipt.id.length > 200) {
+              throw new Error("Authentication email provider returned an invalid receipt.");
+            }
+            outcome = null;
+          } catch (error) {
+            outcome = error instanceof Error ? error : new Error("Invalid authentication email provider response.");
+          }
+          request.destroy(outcome ?? undefined);
+        });
+      });
+      const timer = setTimeout(() => {
+        outcome = new Error("Authentication email provider deadline expired.");
+        request.destroy(outcome);
+      }, timeout);
+      request.once("error", (error) => { outcome ??= error; });
+      request.once("close", () => {
+        clearTimeout(timer);
+        if (outcome === null) resolve();
+        else reject(outcome ?? new Error("Authentication email provider connection closed."));
+      });
+      request.end(payload);
     });
-    if (!response.ok) {
-      throw new Error("Authentication email provider rejected the request.");
-    }
-    const receipt: unknown = await response.json();
-    if (receipt === null || typeof receipt !== "object" || !("id" in receipt) ||
-        typeof receipt.id !== "string" || receipt.id.length < 1 || receipt.id.length > 200) {
-      throw new Error("Authentication email provider returned an invalid receipt.");
-    }
   } catch {
     throw new Error("Authentication email could not be sent. Please try again shortly.");
-  } finally {
-    clearTimeout(timer);
   }
 }
-import { AsyncLocalStorage } from "node:async_hooks";

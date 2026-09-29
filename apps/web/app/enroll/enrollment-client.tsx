@@ -16,6 +16,8 @@ export function EnrollmentClient() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const identityVerified = useRef(false);
+  const emailInput = useRef<HTMLInputElement>(null);
+  const otpInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const fragmentSecret = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
     const retainedSecret = typeof history.state?.enrollmentToken === "string" ? history.state.enrollmentToken : "";
@@ -31,9 +33,21 @@ export function EnrollmentClient() {
     try {
       const response = await fetch("/api/v1/enrollment/otp", { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ token: token.current, email }) });
-      if (!response.ok) { setMessage("The request could not be completed. Try again."); return; }
+      if (response.status === 429) {
+        setMessage("Too many requests. Please try again later.");
+        queueMicrotask(() => emailInput.current?.focus());
+        return;
+      }
+      if (!response.ok) {
+        setMessage("The request could not be completed. Try again.");
+        queueMicrotask(() => emailInput.current?.focus());
+        return;
+      }
       setSent(true); setMessage("A one-time code was sent if this invitation and email are eligible.");
-    } catch { setMessage("The request could not be completed. Try again."); }
+    } catch {
+      setMessage("The request could not be completed. Try again.");
+      queueMicrotask(() => emailInput.current?.focus());
+    }
     finally { setBusy(false); }
   }
   async function verify(event: FormEvent) {
@@ -41,14 +55,21 @@ export function EnrollmentClient() {
     try {
       if (!identityVerified.current) {
         const verified = await authClient.signIn.emailOtp({ email, otp });
-        if (verified.error !== null) { setMessage("The code was not accepted."); return; }
+        if (verified.error !== null) {
+          setMessage("The code was not accepted.");
+          queueMicrotask(() => otpInput.current?.focus());
+          return;
+        }
         identityVerified.current = true;
       }
       const result = await apiSend<{ state?: string }>("/api/v1/enrollment/redeem", "POST",
         { token: token.current }, idempotencyKey("user-enrollment-redeem"));
       if (result.state === "redeemed") { setState({ state: "redeemed" }); setMessage("Enrollment completed. You can continue to Business Management."); }
       else { setState({ state: "unavailable" }); setMessage("This invitation is unavailable."); }
-    } catch { setMessage("The request could not be completed. Try again."); }
+    } catch {
+      setMessage("The request could not be completed. Try again.");
+      queueMicrotask(() => otpInput.current?.focus());
+    }
     finally { setBusy(false); }
   }
   if (state.state === "loading") return <p role="status">Checking invitation…</p>;
@@ -56,8 +77,8 @@ export function EnrollmentClient() {
   if (!state.available) return <p className="form-message" role="alert">{state.state === "expired" ? "This invitation has expired." : "This invitation is invalid or unavailable."}</p>;
   return <div className="auth-actions">
     <div className="invitation-summary"><strong>{state.recipient_label}</strong><span>{state.intended_role} · expires {state.expires_at}</span></div>
-    {!sent ? <form onSubmit={(event) => void send(event)}><label htmlFor="enrollment-email">Invited email address</label><input id="enrollment-email" type="email" required maxLength={254} autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} /><button type="submit" disabled={busy}>Send one-time code</button></form>
-      : <form onSubmit={(event) => void verify(event)}><label htmlFor="enrollment-otp">One-time code</label><input id="enrollment-otp" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6} required value={otp} onChange={event => setOtp(event.target.value)} /><button type="submit" disabled={busy}>Verify and accept invitation</button><button className="text-button" type="button" disabled={busy} onClick={() => { setSent(false); setOtp(""); }}>Use another email</button></form>}
+    {!sent ? <form onSubmit={(event) => void send(event)}><label htmlFor="enrollment-email">Invited email address</label><input ref={emailInput} id="enrollment-email" type="email" required maxLength={254} autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} /><button type="submit" disabled={busy}>Send one-time code</button></form>
+      : <form onSubmit={(event) => void verify(event)}><label htmlFor="enrollment-otp">One-time code</label><input ref={otpInput} id="enrollment-otp" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6} required value={otp} onChange={event => setOtp(event.target.value)} /><button type="submit" disabled={busy}>Verify and accept invitation</button><button className="text-button" type="button" disabled={busy} onClick={() => { setSent(false); setOtp(""); }}>Use another email</button></form>}
     <p className="form-message" role="status" aria-live="polite">{message}</p>
   </div>;
 }

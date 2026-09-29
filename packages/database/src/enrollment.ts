@@ -100,6 +100,8 @@ export async function enrollmentInvitationStatus(pool: DatabasePool, secret: str
 export async function enrollmentEmailEligible(pool: DatabasePool, email: string, options?: {
   readonly invitationSecret?: string;
   readonly statementTimeoutMilliseconds?: number;
+  readonly absoluteDeadlineMilliseconds?: number;
+  readonly now?: () => number;
 }): Promise<boolean> {
   return withApplicationTransaction(pool, async (client) => {
     const query = await client.query<{ eligible: boolean }>(
@@ -108,7 +110,10 @@ export async function enrollmentEmailEligible(pool: DatabasePool, email: string,
       [email, options?.invitationSecret === undefined ? null : hashEnrollmentSecret(options.invitationSecret)]
     );
     return query.rows[0]?.eligible === true;
-  }, options?.statementTimeoutMilliseconds);
+  }, options?.absoluteDeadlineMilliseconds === undefined ? options?.statementTimeoutMilliseconds : {
+    absoluteMilliseconds: options.absoluteDeadlineMilliseconds,
+    ...(options.now === undefined ? {} : { now: options.now })
+  });
 }
 
 export async function enrollmentTokenAllowsEmail(pool: DatabasePool, secret: string, email: string): Promise<boolean> {

@@ -82,7 +82,7 @@ test.describe("BM-013 HTTP actor and authority composition", () => {
         ["revoked support", revoked, 401, 401, 401],
         ["wrong-tenant owner", foreign.owner, 403, 403, 404],
         ["wrong-location manager", wrongLocation, 403, 403, 404],
-        ["grace-only employee", graceOnly, 403, 403, 404],
+        ["grace-only employee (read window only)", graceOnly, 403, 200, 200],
         ["absolute-expired session", absoluteExpired, 401, 401, 401]
       ] as const;
 

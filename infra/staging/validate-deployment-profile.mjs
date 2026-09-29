@@ -5,9 +5,10 @@ import { isAbsolute, normalize } from "node:path";
 const path = process.argv[2];
 if (!path) throw new Error("Deployment profile path is required.");
 const env = parseEnv(readFileSync(path, "utf8"));
-const required = ["COMPOSE_PROJECT_NAME", "BM_CADDYFILE_SOURCE", "STAGING_HOST", "BM_HTTP_BIND", "BM_HTTP_PORT", "BM_HTTPS_BIND", "BM_HTTPS_PORT", "BETTER_AUTH_URL", "BM_EVIDENCE_HOST_PATH", "BM_BACKUP_HOST_PATH", "BM_RESTORE_HOST_PATH", "BACKUP_AGE_IDENTITY_HOST_PATH"];
+const required = ["COMPOSE_PROJECT_NAME", "BM_CADDYFILE_SOURCE", "STAGING_HOST", "BM_HTTP_BIND", "BM_HTTP_PORT", "BM_HTTPS_BIND", "BM_HTTPS_PORT", "BETTER_AUTH_URL", "BM_EVIDENCE_HOST_PATH", "BM_BACKUP_HOST_PATH", "BM_RESTORE_HOST_PATH", "BACKUP_AGE_IDENTITY_HOST_PATH", "BM_MAIL_EGRESS_NETWORK"];
 for (const name of required) if (!env[name]) throw new Error(`${name} is required in the deployment profile.`);
 if (!/^[a-z0-9][a-z0-9_-]{2,63}$/u.test(env.COMPOSE_PROJECT_NAME)) throw new Error("COMPOSE_PROJECT_NAME is unsafe.");
+if (!/^[a-z0-9][a-z0-9_.-]{2,127}$/u.test(env.BM_MAIL_EGRESS_NETWORK)) throw new Error("BM_MAIL_EGRESS_NETWORK is unsafe.");
 for (const name of ["BM_CADDYFILE_SOURCE", "BM_EVIDENCE_HOST_PATH", "BM_BACKUP_HOST_PATH", "BM_RESTORE_HOST_PATH", "BACKUP_AGE_IDENTITY_HOST_PATH"]) {
   if (!isAbsolute(env[name]) || normalize(env[name]) !== env[name] || !env[name].startsWith("/opt/laila26/")) throw new Error(`${name} must be an absolute bounded path.`);
 }

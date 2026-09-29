@@ -9,10 +9,10 @@ import {
 } from "../../packages/database/dist/index.js";
 
 const safeDropKeys = [
-  "amount", "business_date", "category", "created_at", "economic_event_id", "editable_until",
-  "evidence_ids", "id", "location_id", "notes", "occurred_at", "original_author_id",
-  "pnc_machine_id", "shift_assignment_id", "source_kind", "status", "tenant_id", "updated_at",
-  "version"
+  "amount", "business_date", "category", "correction_deadline_at", "created_at", "economic_event_id",
+  "editable_until", "evidence_ids", "id", "is_active_for_operational_totals", "location_id", "notes",
+  "occurred_at", "original_author_id", "pnc_machine_id", "revision_id", "revision_number",
+  "shift_assignment_id", "source_kind", "status", "tenant_id", "updated_at", "version"
 ] as const;
 
 async function signInWithOtp(page: Page, request: APIRequestContext, email: string): Promise<void> {
@@ -219,7 +219,11 @@ test("BM-012 Safe Drop API journey is strict, private, idempotent, and snapshot 
   const recordId = String(created.id);
   const detail = await page.request.get(`${endpoint}/${recordId}`);
   expect(detail.status()).toBe(200);
-  expect(await detail.json()).toEqual(created);
+  const detailed = await detail.json() as Record<string, unknown>;
+  expect(detailed).toEqual({
+    ...created,
+    capabilities: { can_cancel: true, can_correct: true }
+  });
   expect((await page.request.get(`${endpoint}/${randomUUID()}`)).status()).toBe(404);
   expect((await page.request.get(
     `/api/v1/locations/${otherLocationId}/safe-drops/${recordId}`

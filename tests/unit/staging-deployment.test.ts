@@ -18,6 +18,22 @@ describe("V1 staging deployment package", () => {
     expect(compose).toMatch(/data:\s*\n\s+internal: true/u);
   });
 
+  it("reattaches only web to the persistent external mail-egress bridge",()=>{
+    const web=compose.split("  web:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
+    const worker=compose.split("  worker:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
+    const postgres=compose.split("  postgres:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
+    expect(web).toContain("- mail-egress");
+    expect(worker).not.toContain("mail-egress");
+    expect(postgres).not.toContain("mail-egress");
+    expect(compose).toContain("name: ${BM_MAIL_EGRESS_NETWORK:-laila26-staging-mail-egress}");
+    expect(compose).toMatch(/mail-egress:\s*\n\s+name:[^\n]+\n\s+external: true/u);
+    const preflight=read("infra/staging/bin/preflight.sh");
+    expect(preflight).toContain("docker network inspect \"$mail_egress_network\"");
+    expect(preflight).toContain("Required manually managed mail-egress network is absent");
+    expect(read("infra/staging/validate-deployment-profile.mjs")).toContain("BM_MAIL_EGRESS_NETWORK");
+    expect(read("infra/staging/ops/validate-release-record.mjs")).toContain("BM_MAIL_EGRESS_NETWORK");
+  });
+
   it("gates both runtimes on successful migrations and bounded health checks", () => {
     for (const service of ["web", "worker"]) {
       const section = compose.split(`  ${service}:`)[1]?.split(/^  [a-z][a-z-]+:/mu)[0] ?? "";
@@ -158,8 +174,46 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(52);
-    expect(migrations.at(-1)).toBe("052_v1_controlled_user_enrollment.sql");
+    expect(migrations).toHaveLength(55);
+    expect(migrations.at(-1)).toBe("055_v1_daily_operations_qa_remediation.sql");
+  });
+
+  it("validates an old-release recovery manifest as its recorded head without relabelling it", () => {
+    const directory = mkdtempSync(join(tmpdir(), "bm-backup-manifest-"));
+    const backupSet = "20260929T120000Z-012345abcdef";
+    const path = join(directory, "manifest.json");
+    const manifest = {
+      format: "laila26-staging-backup-v2",
+      backup_set: backupSet,
+      release_sha: "a".repeat(40),
+      migration_head: "052_v1_controlled_user_enrollment.sql",
+      boundary: {
+        started_at: "2026-09-29T12:00:00Z",
+        completed_at: "2026-09-29T12:01:00Z",
+        writers_quiesced: true
+      },
+      evidence_tree: { sha256: "b".repeat(64), file_count: 0 },
+      artifacts: [
+        { name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 },
+        { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }
+      ]
+    };
+    try {
+      writeFileSync(path, JSON.stringify(manifest));
+      const run = (expectedHead?: string) => spawnSync(process.execPath,
+        ["infra/staging/ops/validate-backup-manifest.mjs", path], {
+          encoding: "utf8",
+          env: { ...process.env, BACKUP_SET: backupSet,
+            ...(expectedHead === undefined ? {} : { EXPECTED_MIGRATION_HEAD: expectedHead }) }
+        });
+      expect(run().status).toBe(0);
+      expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
+      expect(run("055_v1_daily_operations_qa_remediation.sql").status).not.toBe(0);
+      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "055_unreviewed.sql" }));
+      expect(run().status).not.toBe(0);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("plans retention against complete sets without deleting task-owned files", () => {

@@ -4,6 +4,8 @@ import { normalizePermanentVendorName } from "@bm/domain";
 
 export const safeDropCategories = ["PNC Safe", "Reg Safe", "Liquid Cash"] as const;
 export type SafeDropCategory = typeof safeDropCategories[number];
+export const operationStatusFilters = ["active", "cancelled", "all"] as const;
+export type OperationStatusFilter = typeof operationStatusFilters[number];
 
 export interface ExactMoney {
   readonly currency: string;
@@ -31,6 +33,12 @@ export interface SafeDropProjection {
   readonly category: SafeDropCategory;
   readonly amount: ExactMoney;
   readonly pncMachineId: string | null;
+  readonly revisionId?: string;
+  readonly revisionNumber?: number;
+  readonly correctionDeadlineAt?: string;
+  readonly isActiveForOperationalTotals?: boolean;
+  readonly cancellation?: { readonly cancelledAt: string; readonly cancelledBy: string; readonly reason: string };
+  readonly capabilities?: { readonly canCorrect: boolean; readonly canCancel: boolean };
 }
 
 export interface SafeDropCreateResult extends SafeDropProjection {
@@ -109,7 +117,59 @@ export interface ListSafeDropsInput extends OperationsSessionContext {
   readonly locationId: string;
   readonly businessDate: string;
   readonly limit?: number;
+  readonly status?: OperationStatusFilter;
   readonly continuation?: SafeDropContinuation;
+}
+
+export interface SafeDropExpectedCurrent {
+  readonly expectedVersion?: number;
+  readonly expectedRevisionId?: string;
+}
+
+export interface SafeDropCorrectionInput extends OperationsSessionContext, SafeDropExpectedCurrent {
+  readonly locationId: string;
+  readonly recordId: string;
+  readonly occurredAt: string;
+  readonly notes?: string;
+  readonly evidenceIds?: readonly string[];
+  readonly category: SafeDropCategory;
+  readonly amount: ExactMoney;
+  readonly pncMachineId: string | null;
+  readonly idempotencyKey: string;
+}
+
+export interface SafeDropCancellationInput extends OperationsSessionContext, SafeDropExpectedCurrent {
+  readonly locationId: string;
+  readonly recordId: string;
+  readonly cancellationReason: string;
+  readonly idempotencyKey: string;
+}
+
+export interface SafeDropRevision {
+  readonly revision_id: string;
+  readonly revision_number: number;
+  readonly version: number;
+  readonly committed_at: string;
+  readonly transition: "created" | "corrected" | "cancelled";
+  readonly actor: { readonly id: string; readonly kind: "user" | "support" | "service" };
+  readonly safe_drop: SafeDropProjection;
+}
+
+export interface SafeDropMutationResult {
+  readonly safeDrop: SafeDropProjection;
+  readonly revision: SafeDropRevision;
+}
+
+export interface SafeDropRevisionPage {
+  readonly items: readonly SafeDropRevision[];
+  readonly nextRevisionNumber: number | null;
+}
+
+export interface ListSafeDropRevisionsInput extends OperationsSessionContext {
+  readonly locationId: string;
+  readonly recordId: string;
+  readonly afterRevisionNumber?: number;
+  readonly limit?: number;
 }
 
 export interface ValidatedSafeDropCreate {
@@ -228,6 +288,9 @@ export function classifyOperationsConflict(error: unknown): OperationsConflictEr
   if (error.constraint === "payout_current_head_state_conflict") {
     return new OperationsConflictError("STATE_CONFLICT");
   }
+  if (error.constraint === "safe_drop_current_head_state_conflict") {
+    return new OperationsConflictError("STATE_CONFLICT");
+  }
   if (error.constraint === "operations_idempotency_conflict") {
     return new OperationsConflictError("IDEMPOTENCY_CONFLICT");
   }
@@ -247,6 +310,61 @@ export function createSafeDrop(
       validated.sourceUtcOffsetMinutes, input.shiftAssignmentId ?? null, validated.notes,
       [...validated.evidenceIds], input.category, input.amount.currency,
       input.amount.minorUnits, input.pncMachineId, input.idempotencyKey]
+  ));
+}
+
+function assertSafeDropExpectedCurrent(input: SafeDropExpectedCurrent): void {
+  const hasVersion = input.expectedVersion !== undefined;
+  const hasRevision = input.expectedRevisionId !== undefined;
+  if (hasVersion === hasRevision) {
+    throw new TypeError("Exactly one of expectedVersion or expectedRevisionId is required.");
+  }
+  if (input.expectedVersion !== undefined &&
+      (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1)) {
+    throw new TypeError("expectedVersion must be a positive integer.");
+  }
+  if (input.expectedRevisionId !== undefined) assertUuid(input.expectedRevisionId, "expectedRevisionId");
+}
+
+export function correctSafeDrop(
+  pool: DatabasePool,
+  input: SafeDropCorrectionInput
+): Promise<SafeDropMutationResult> {
+  assertUuid(input.recordId, "recordId");
+  assertSafeDropExpectedCurrent(input);
+  const validated = validateSafeDropCreateInput(input);
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    `SELECT bm.correct_safe_drop(
+       $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::smallint,$9,$10::uuid[],$11,$12,$13,$14,$15
+     ) AS result`,
+    [input.sessionId, input.supportGrantId ?? null, input.locationId, input.recordId,
+      input.expectedVersion ?? null, input.expectedRevisionId ?? null, input.occurredAt,
+      validated.sourceUtcOffsetMinutes, validated.notes, [...validated.evidenceIds],
+      input.category, input.amount.currency, input.amount.minorUnits, input.pncMachineId,
+      input.idempotencyKey]
+  ));
+}
+
+export function cancelSafeDrop(
+  pool: DatabasePool,
+  input: SafeDropCancellationInput
+): Promise<SafeDropMutationResult> {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.locationId, "locationId");
+  assertUuid(input.recordId, "recordId");
+  assertSafeDropExpectedCurrent(input);
+  const reason = input.cancellationReason.trim();
+  if (reason.length === 0 || reason.length > 4000) {
+    throw new TypeError("cancellationReason must contain 1 to 4000 nonblank characters.");
+  }
+  if (input.idempotencyKey.trim().length === 0 || input.idempotencyKey.length > 200) {
+    throw new TypeError("idempotencyKey must contain 1 to 200 characters.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    "SELECT bm.cancel_safe_drop($1,$2,$3,$4,$5,$6,$7,$8) AS result",
+    [input.sessionId, input.supportGrantId ?? null, input.locationId, input.recordId,
+      input.expectedVersion ?? null, input.expectedRevisionId ?? null, reason, input.idempotencyKey]
   ));
 }
 
@@ -275,6 +393,8 @@ export function listSafeDrops(
   if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
   assertUuid(input.locationId, "locationId");
   assertBusinessDate(input.businessDate);
+  const status = input.status ?? "active";
+  if (!operationStatusFilters.includes(status)) throw new TypeError("status is invalid.");
   const limit = input.limit ?? 50;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
     throw new TypeError("limit must be an integer from 1 through 100.");
@@ -290,12 +410,37 @@ export function listSafeDrops(
   }
   return withApplicationTransaction(pool, (client) => selectJson(client,
     `SELECT bm.list_safe_drops(
-       $1,$2,$3,$4::date,$5,$6::timestamptz,$7::timestamptz,$8,$9
+       $1,$2,$3,$4::date,$5,$6,$7::timestamptz,$8::timestamptz,$9,$10
      ) AS result`,
     [input.sessionId, input.supportGrantId ?? null, input.locationId, input.businessDate,
-      continuation?.snapshotId ?? null, continuation?.asOf ?? null,
+      status, continuation?.snapshotId ?? null, continuation?.asOf ?? null,
       continuation?.after?.occurredAt ?? null, continuation?.after?.recordId ?? null, limit]
   ));
+}
+
+export function listSafeDropRevisions(
+  pool: DatabasePool,
+  input: ListSafeDropRevisionsInput
+): Promise<SafeDropRevisionPage | null> {
+  assertUuid(input.sessionId, "sessionId");
+  if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
+  assertUuid(input.locationId, "locationId"); assertUuid(input.recordId, "recordId");
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError("limit must be an integer from 1 through 100.");
+  }
+  if (input.afterRevisionNumber !== undefined &&
+      (!Number.isSafeInteger(input.afterRevisionNumber) || input.afterRevisionNumber < 1)) {
+    throw new TypeError("afterRevisionNumber must be a positive integer.");
+  }
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: SafeDropRevisionPage | null }>(
+      "SELECT bm.list_safe_drop_revisions($1,$2,$3,$4,$5,$6) AS result",
+      [input.sessionId, input.supportGrantId ?? null, input.locationId, input.recordId,
+        input.afterRevisionNumber ?? null, limit]
+    );
+    return result.rows[0]?.result ?? null;
+  });
 }
 
 export const payoutMethods = ["Cash", "Check"] as const;
@@ -663,6 +808,7 @@ export interface ListPayoutsInput extends OperationsSessionContext {
   readonly locationId: string;
   readonly businessDate: string;
   readonly limit?: number;
+  readonly status?: OperationStatusFilter;
   readonly continuation?: PayoutTraversalContinuation;
   /** @deprecated Migration-034 compatibility only; new callers use continuation. */
   readonly after?: PayoutKeyset;
@@ -684,6 +830,8 @@ export function listPayouts(
   if (input.supportGrantId !== undefined) assertUuid(input.supportGrantId, "supportGrantId");
   assertUuid(input.locationId, "locationId");
   assertBusinessDate(input.businessDate);
+  const status = input.status ?? "active";
+  if (!operationStatusFilters.includes(status)) throw new TypeError("status is invalid.");
   const limit = input.limit ?? 50;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
     throw new TypeError("limit must be an integer from 1 through 100.");
@@ -701,6 +849,9 @@ export function listPayouts(
     assertUuid(input.after.recordId, "after.recordId");
   }
   if (input.after !== undefined && input.continuation === undefined) {
+    if (status !== "active") {
+      throw new TypeError("Legacy payout continuation supports only the active status filter.");
+    }
     const after = input.after;
     return withApplicationTransaction(pool, async (client) => {
       const legacy = await selectJson<Omit<PayoutPage, "snapshotId" | "asOf">>(client,
@@ -715,12 +866,23 @@ export function listPayouts(
       };
     });
   }
+  if (status === "active") {
+    return withApplicationTransaction(pool, (client) => selectJson(client,
+      `SELECT bm.list_payouts_frozen(
+         $1,$2,$3,$4::date,$5,$6::timestamptz,$7::timestamptz,$8,$9
+       ) AS result`,
+      [input.sessionId, input.supportGrantId ?? null, input.locationId,
+        input.businessDate, input.continuation?.snapshotId ?? null,
+        input.continuation?.asOf ?? null, input.continuation?.after?.occurredAt ?? null,
+        input.continuation?.after?.recordId ?? null, limit]
+    ));
+  }
   return withApplicationTransaction(pool, (client) => selectJson(client,
     `SELECT bm.list_payouts_frozen(
-       $1,$2,$3,$4::date,$5,$6::timestamptz,$7::timestamptz,$8,$9
+       $1,$2,$3,$4::date,$5,$6,$7::timestamptz,$8::timestamptz,$9,$10
      ) AS result`,
     [input.sessionId, input.supportGrantId ?? null, input.locationId,
-      input.businessDate, input.continuation?.snapshotId ?? null,
+      input.businessDate, status, input.continuation?.snapshotId ?? null,
       input.continuation?.asOf ?? null,
       input.continuation?.after?.occurredAt ?? null,
       input.continuation?.after?.recordId ?? null, limit]

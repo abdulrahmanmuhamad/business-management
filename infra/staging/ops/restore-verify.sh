@@ -29,10 +29,11 @@ trap 'exit 143' TERM
 /opt/bm/infra/staging/ops/verify-backup.sh >/dev/null
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/manifest.json.age" >"$manifest"
 node /opt/bm/infra/staging/ops/validate-backup-manifest.mjs "$manifest" >/dev/null
+read -r expected_migration_head expected_migration_count < <(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1])); console.log(m.migration_head,Number(m.migration_head.slice(0,3)))' "$manifest")
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/database.dump.age" >"$dump_file"
 createdb -- "$restore_db"; created=true
 pg_restore --exit-on-error --no-owner --no-privileges --dbname="$restore_db" "$dump_file"
-PGDATABASE="$restore_db" psql --no-password --tuples-only --no-align --command="SELECT CASE WHEN count(*) = 52 AND max(name) = '052_v1_controlled_user_enrollment.sql' THEN 'ok' ELSE 'invalid' END FROM bm_migrations.applied" | grep -Fx ok >/dev/null
+PGDATABASE="$restore_db" psql --no-password --tuples-only --no-align --set=expected_head="$expected_migration_head" --set=expected_count="$expected_migration_count" --command="SELECT CASE WHEN count(*) = :'expected_count'::integer AND max(name) = :'expected_head' THEN 'ok' ELSE 'invalid' END FROM bm_migrations.applied" | grep -Fx ok >/dev/null
 mkdir -m 0700 /restore/evidence
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/private-evidence.tar.gz.age" | tar --extract --gzip --no-same-owner --no-same-permissions --directory=/restore/evidence
 read -r expected_sha expected_count < <(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1])); console.log(m.evidence_tree.sha256,m.evidence_tree.file_count)' "$manifest")

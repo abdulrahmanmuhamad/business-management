@@ -13,9 +13,14 @@ test "$compose_version" = "5.5.1" || { echo "Docker Compose 5.5.1 is required." 
 node "$STAGING_DIR/validate-deployment-profile.mjs" "$DEPLOYMENT_FILE"
 node "$STAGING_DIR/validate-deployment-env.mjs" "$SECRETS_FILE" "$DEPLOYMENT_FILE"
 node "$STAGING_DIR/ops/validate-release-record.mjs" "$RELEASE_FILE" --verify-caddyfile
-for name in COMPOSE_PROJECT_NAME STAGING_HOST BM_HTTP_BIND BM_HTTP_PORT BM_HTTPS_BIND BM_HTTPS_PORT BETTER_AUTH_URL BM_EVIDENCE_HOST_PATH BM_BACKUP_HOST_PATH BM_RESTORE_HOST_PATH BACKUP_AGE_IDENTITY_HOST_PATH; do
+for name in COMPOSE_PROJECT_NAME STAGING_HOST BM_HTTP_BIND BM_HTTP_PORT BM_HTTPS_BIND BM_HTTPS_PORT BETTER_AUTH_URL BM_EVIDENCE_HOST_PATH BM_BACKUP_HOST_PATH BM_RESTORE_HOST_PATH BACKUP_AGE_IDENTITY_HOST_PATH BM_MAIL_EGRESS_NETWORK; do
   test "$(env_value "$RELEASE_FILE" "$name")" = "$(env_value "$DEPLOYMENT_FILE" "$name")" || { echo "Release record and selected deployment profile disagree." >&2; exit 1; }
 done
+mail_egress_network="$(env_value "$RELEASE_FILE" BM_MAIL_EGRESS_NETWORK)"
+docker network inspect "$mail_egress_network" >/dev/null 2>&1 || {
+  echo "Required manually managed mail-egress network is absent: $mail_egress_network" >&2
+  exit 1
+}
 release_sha="$(env_value "$RELEASE_FILE" BM_RELEASE_SHA)"; migration_head="$(env_value "$RELEASE_FILE" BM_MIGRATION_HEAD)"
 if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   test "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$release_sha" || { echo "Checkout does not match release SHA." >&2; exit 1; }

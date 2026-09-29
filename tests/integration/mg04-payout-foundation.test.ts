@@ -2006,6 +2006,24 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     });
     expect(page.items).toEqual([]);
     assertNoNestedKeyOrValue(page, "reason", cancellationReason);
+    const cancelledPage = await listPayouts(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      businessDate: "2026-09-17",
+      status: "cancelled"
+    });
+    expect(cancelledPage.items).toHaveLength(1);
+    expect(cancelledPage.items[0]).toMatchObject({ id: created.id, status: "cancelled" });
+    assertNoNestedKeyOrValue(cancelledPage, "reason", cancellationReason);
+    const allPage = await listPayouts(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      businessDate: "2026-09-17",
+      status: "all"
+    });
+    expect(allPage.items).toHaveLength(1);
+    expect(allPage.items[0]).toMatchObject({ id: created.id, status: "cancelled" });
+    assertNoNestedKeyOrValue(allPage, "reason", cancellationReason);
     const history = await listPayoutRevisions(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationA,

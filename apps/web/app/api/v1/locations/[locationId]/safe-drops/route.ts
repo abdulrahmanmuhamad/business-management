@@ -11,6 +11,7 @@ import {
   operationsDatabaseError,
   operationsError,
   operationsRateLimitError,
+  parseOperationStatus,
   parseSafeDropLimit,
   readOperationsJson,
   safeDropIdempotencyKey
@@ -69,7 +70,7 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
     return operationsError("NOT_FOUND", 404, "The requested Safe Drop scope was not found.");
   }
   const url = new URL(request.url);
-  const allowed = ["business_date", "cursor", "limit"];
+  const allowed = ["business_date", "cursor", "limit", "status"];
   if ([...url.searchParams.keys()].some((key) => !allowed.includes(key)) ||
       allowed.some((key) => url.searchParams.getAll(key).length > 1)) {
     return operationsError("INVALID_REQUEST", 400, "Safe Drop query is invalid.");
@@ -78,6 +79,8 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
   if (!isSafeDropBusinessDate(businessDate)) {
     return operationsError("INVALID_REQUEST", 400, "A valid business_date is required.");
   }
+  const status = parseOperationStatus(url.searchParams.get("status"));
+  if (status === null) return operationsError("INVALID_REQUEST", 400, "Safe Drop status is invalid.");
   const requestedLimit = url.searchParams.has("limit")
     ? parseSafeDropLimit(url.searchParams.get("limit")) : null;
   if (url.searchParams.has("limit") && requestedLimit === null) {
@@ -91,7 +94,8 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
       tenantId: current.policy.tenantId,
       locationId,
       supportGrantId: current.policy.supportGrantId ?? null,
-      businessDate
+      businessDate,
+      status
     };
     const cursorValue = url.searchParams.get("cursor");
     const cursor = cursorValue === null ? null : parseSafeDropCursor(cursorValue, secret, scope);
@@ -103,7 +107,7 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
       return operationsError("INVALID_REQUEST", 400, "Safe Drop cursor limit cannot change.");
     }
     const result = await listSafeDropsApplication(policyPool(), {
-      ...operationsSession(current), locationId, businessDate, limit,
+      ...operationsSession(current), locationId, businessDate, status, limit,
       ...(cursor === null ? {} : {
         continuation: { snapshotId: cursor.snapshotId, asOf: cursor.asOf, after: cursor.after }
       })

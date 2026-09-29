@@ -11,7 +11,7 @@ export default async function SecurityPage() {
       <p className="eyebrow">Account</p>
       <h1>Security</h1>
       <p>{current.session.user.email}</p>
-      <SecurityControls />
+      <SecurityControls initialName={current.session.user.name||""} />
       <Link className="text-link security-shell__back" href="/">← Back to Business Management</Link>
     </main>
   );

@@ -13,6 +13,8 @@ export type BusinessMutationOperation =
   | "operations.payout.correct"
   | "operations.vendor.create"
   | "operations.safe_drop.create"
+  | "operations.safe_drop.correct"
+  | "operations.safe_drop.cancel"
   | "schedule.template.create"
   | "schedule.draft.create"
   | "schedule.publish"
@@ -44,6 +46,7 @@ export type BusinessMutationOperation =
 
 export type BusinessReadOperation =
   | "operations.payout.revisions.read"
+  | "operations.safe_drop.revisions.read"
   | "workforce.time_log.read"
   | "workforce.employee_location.read"
   | "workforce.unscheduled.read"

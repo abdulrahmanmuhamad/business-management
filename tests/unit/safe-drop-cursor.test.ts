@@ -35,15 +35,18 @@ describe("BM-012 opaque Safe Drop snapshot cursor", () => {
   });
 
   it("rejects a cursor across actor, session, tenant, location, support, or business-date scope", () => {
-    const cursor = encodeSafeDropCursor(secret, scope, state);
+    const filteredScope = { ...scope, status: "cancelled" as const };
+    const cursor = encodeSafeDropCursor(secret, filteredScope, state);
     const other = "20000000-0000-4000-8000-000000000001";
     for (const changed of [
-      { ...scope, actorUserId: other },
-      { ...scope, sessionId: other },
-      { ...scope, tenantId: other },
-      { ...scope, locationId: other },
-      { ...scope, supportGrantId: other },
-      { ...scope, businessDate: "2026-09-18" }
+      { ...filteredScope, actorUserId: other },
+      { ...filteredScope, sessionId: other },
+      { ...filteredScope, tenantId: other },
+      { ...filteredScope, locationId: other },
+      { ...filteredScope, supportGrantId: other },
+      { ...filteredScope, businessDate: "2026-09-18" },
+      { ...filteredScope, status: "active" as const },
+      { ...filteredScope, status: "all" as const }
     ]) expect(parseSafeDropCursor(cursor, secret, changed)).toBeNull();
   });
 

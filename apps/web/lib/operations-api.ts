@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { databaseErrorCode, OperationsConflictError } from "@bm/database";
+import { databaseErrorCode, OperationsConflictError, type OperationStatusFilter } from "@bm/database";
 import { OperationsProjectionConflictError, SafeDropProjectionConflictError } from "./operations";
 import {
   isScheduleJsonRequest,
@@ -18,6 +18,11 @@ export function parseSafeDropLimit(value: string | null): number | null {
   return /^\d{1,3}$/u.test(value) && Number(value) >= 1 && Number(value) <= 100 ? Number(value) : null;
 }
 export const parseOperationsLimit = parseSafeDropLimit;
+
+export function parseOperationStatus(value: string | null): OperationStatusFilter | null {
+  if (value === null) return "active";
+  return value === "active" || value === "cancelled" || value === "all" ? value : null;
+}
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).sort().join(",")}]`;
@@ -48,7 +53,10 @@ export function operationsRateLimitError(retryAfterSeconds: number): Response {
   });
 }
 
-export function operationsDatabaseError(error: unknown, operation: "create" | "get" | "list"): Response {
+export function operationsDatabaseError(
+  error: unknown,
+  operation: "create" | "correct" | "cancel" | "get" | "list" | "history"
+): Response {
   if (error instanceof OperationsConflictError) {
     return error.conflictKind === "STATE_CONFLICT"
       ? operationsError("STATE_CONFLICT", 409, "The requested operation conflicts with current state.")
@@ -80,7 +88,7 @@ export function operationsDatabaseError(error: unknown, operation: "create" | "g
     case "55000":
       return operation === "create"
         ? operationsError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.")
-        : operationsError("STATE_CONFLICT", 409, "The Safe Drop snapshot changed. Restart pagination.");
+        : operationsError("STATE_CONFLICT", 409, "The Safe Drop state changed. Refresh and try again.");
     case "BM422":
     case "22003":
     case "22023":

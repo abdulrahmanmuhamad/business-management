@@ -10,6 +10,8 @@ import {
   addTenantMembership,
   approveOrExtendSupportGrant,
   assignLocation,
+  cancelSafeDrop,
+  correctSafeDrop,
   createDatabasePool,
   createScheduleVersion,
   createTemporaryCoverageGrantForSubject,
@@ -22,10 +24,14 @@ import {
   revokePermission,
   revokeSupportGrant,
   revokeTemporaryCoverageGrantForSubject,
+  listSafeDropRevisions,
+  listSafeDrops,
   withTenantTransaction
 } from "@bm/database";
 import { type SafeDropCreateCommand } from "@bm/domain";
 import {
+  cancelSafeDropApplication,
+  correctSafeDropApplication,
   createSafeDropApplication,
   getSafeDropApplication,
   listSafeDropsApplication
@@ -54,6 +60,7 @@ addFormats(ajv);
 ajv.addSchema(JSON.parse(readFileSync(schemaPath, "utf8")) as object, schemaUri);
 const validateSafeDrop = ajv.compile({ $ref: `${schemaUri}#/$defs/SafeDrop` });
 const validateSafeDropPage = ajv.compile({ $ref: `${schemaUri}#/$defs/SafeDropPage` });
+const validateSafeDropMutationResult = ajv.compile({ $ref: `${schemaUri}#/$defs/SafeDropMutationResult` });
 
 interface Actor {
   readonly userId: string;
@@ -174,7 +181,7 @@ async function assignedActor(target: Fixture, label: string, role: "employee" | 
 async function grant(
   target: Fixture,
   subjectMembershipId: string,
-  actions: readonly ("view" | "create")[]
+  actions: readonly ("view" | "create" | "edit" | "cancel")[]
 ): Promise<string> {
   return delegatePermission(pool, {
     tenantId: target.tenantId,
@@ -199,7 +206,7 @@ async function scheduleGrant(target: Fixture, subjectMembershipId: string): Prom
     grant: {
       locationId: target.locationId,
       feature: "schedules",
-      actions: ["view", "create"],
+      actions: ["view", "create", "edit", "cancel"],
       fields: ["operations.*"],
       canDelegate: false
     },
@@ -393,7 +400,7 @@ describe("BM-012 Safe Drop application create", () => {
     });
     expect(Date.parse(result.editable_until) - Date.parse(result.created_at)).toBe(36 * 60 * 60 * 1000);
     expect(validateSafeDrop(result), JSON.stringify(validateSafeDrop.errors)).toBe(true);
-    expect(Object.keys(result)).toHaveLength(19);
+    expect(Object.keys(result)).toHaveLength(23);
   });
 
   it("replays one authorized result and maps changed-payload idempotency to 409", async () => {
@@ -561,6 +568,230 @@ describe("BM-012 Safe Drop application create", () => {
   });
 });
 
+describe("V1 Safe Drop immutable transaction lifecycle", () => {
+  it("corrects, replays, cancels, retains history/evidence, and rediscovers cancelled rows", async () => {
+    const target = await fixture("v1-safe-lifecycle");
+    const evidenceId = await cleanEvidence(target);
+    const created = await create(target, {
+      category: "Reg Safe", pncMachineId: null, evidenceIds: [evidenceId],
+      notes: "Original count", amount: { currency: "USD", minorUnits: "100" }
+    });
+    const correctionKey = randomUUID();
+    const correction = await correctSafeDropApplication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      recordId: created.id,
+      body: {
+        expectedVersion: created.version,
+        occurredAt: "2026-09-18T11:00:00-04:00",
+        notes: "Corrected count", evidenceIds: [evidenceId],
+        category: "Liquid Cash", amount: { currency: "USD", minorUnits: "125" },
+        pncMachineId: null
+      },
+      idempotencyKey: correctionKey
+    });
+    expect(validateSafeDropMutationResult(correction),
+      JSON.stringify(validateSafeDropMutationResult.errors)).toBe(true);
+    const corrected = correction.safe_drop as Record<string, unknown>;
+    expect(corrected).toMatchObject({
+      id: created.id, version: 2, revision_number: 2, status: "active",
+      original_author_id: created.original_author_id, created_at: created.created_at,
+      editable_until: created.editable_until,
+      correction_deadline_at: created.editable_until,
+      category: "Liquid Cash", amount: { currency: "USD", minor_units: "125" },
+      evidence_ids: [evidenceId]
+    });
+    await expect(correctSafeDropApplication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      recordId: created.id,
+      body: {
+        expectedVersion: created.version,
+        occurredAt: "2026-09-18T11:00:00-04:00", notes: "Corrected count",
+        evidenceIds: [evidenceId], category: "Liquid Cash",
+        amount: { currency: "USD", minorUnits: "125" }, pncMachineId: null
+      }, idempotencyKey: correctionKey
+    })).resolves.toEqual(correction);
+    await expect(correctSafeDrop(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      recordId: created.id, expectedVersion: 1,
+      occurredAt: "2026-09-18T11:00:00-04:00", category: "Reg Safe",
+      amount: { currency: "USD", minorUnits: "130" }, pncMachineId: null,
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ conflictKind: "STATE_CONFLICT" });
+
+    const cancellationKey = randomUUID();
+    const cancelled = await cancelSafeDropApplication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      recordId: created.id,
+      body: { expectedVersion: 2, cancellationReason: "Duplicate Safe Drop entered in error." },
+      idempotencyKey: cancellationKey
+    });
+    expect(validateSafeDropMutationResult(cancelled),
+      JSON.stringify(validateSafeDropMutationResult.errors)).toBe(true);
+    expect(cancelled.safe_drop).toMatchObject({
+      id: created.id, version: 3, status: "cancelled",
+      is_active_for_operational_totals: false,
+      evidence_ids: [evidenceId],
+      cancellation: { reason: "Duplicate Safe Drop entered in error." }
+    });
+    await expect(cancelSafeDrop(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      recordId: created.id, expectedVersion: 2,
+      cancellationReason: "Duplicate Safe Drop entered in error.",
+      idempotencyKey: cancellationKey
+    })).resolves.toMatchObject({ safeDrop: { id: created.id, status: "cancelled" } });
+    await expect(correctSafeDrop(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      recordId: created.id, expectedVersion: 3,
+      occurredAt: "2026-09-18T11:00:00-04:00", category: "Reg Safe",
+      amount: { currency: "USD", minorUnits: "140" }, pncMachineId: null,
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ conflictKind: "STATE_CONFLICT" });
+
+    const active = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      businessDate: "2026-09-18", status: "active"
+    });
+    expect(active.items).toEqual([]);
+    expect(active.totals.total.minorUnits).toBe("0");
+    const cancelledPage = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      businessDate: "2026-09-18", status: "cancelled"
+    });
+    expect(cancelledPage.items).toHaveLength(1);
+    expect(cancelledPage.items[0]).toMatchObject({ id: created.id, status: "cancelled", version: 3 });
+    expect(JSON.stringify(cancelledPage)).not.toContain("Duplicate Safe Drop entered in error.");
+    expect(cancelledPage.totals.total.minorUnits).toBe("0");
+    const all = await listSafeDrops(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId,
+      businessDate: "2026-09-18", status: "all"
+    });
+    expect(all.items).toHaveLength(1);
+    expect(all.totals.total.minorUnits).toBe("0");
+    const detail = await getSafeDropApplication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId, recordId: created.id
+    });
+    expect(detail).toMatchObject({
+      id: created.id, status: "cancelled",
+      cancellation: { reason: "Duplicate Safe Drop entered in error." },
+      capabilities: { can_correct: false, can_cancel: false }
+    });
+    const history = await listSafeDropRevisions(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId, recordId: created.id
+    });
+    expect(history?.items.map((revision) => revision.transition)).toEqual([
+      "created", "corrected", "cancelled"
+    ]);
+    expect(history?.items.every((revision) => revision.safe_drop.evidenceIds.includes(evidenceId))).toBe(true);
+  });
+
+  it("allows one winner for a genuine correction/cancellation race with no partial loser effects", async () => {
+    const target = await fixture("v1-safe-race");
+    const created = await create(target, { category: "Reg Safe", pncMachineId: null });
+    const [correction,cancellation] = await Promise.allSettled([
+      correctSafeDrop(pool, {
+        sessionId: target.owner.sessionId, locationId: target.locationId,
+        recordId: created.id, expectedVersion: 1, occurredAt: "2026-09-17T12:30:00-04:00",
+        category: "Reg Safe", amount: { currency: "USD", minorUnits: "110" },
+        pncMachineId: null, idempotencyKey: randomUUID()
+      }),
+      cancelSafeDrop(pool, {
+        sessionId: target.owner.sessionId, locationId: target.locationId,
+        recordId: created.id, expectedVersion: 1, cancellationReason: "Race cancellation",
+        idempotencyKey: randomUUID()
+      })
+    ]);
+    expect([correction.status,cancellation.status].toSorted()).toEqual(["fulfilled","rejected"]);
+    const facts = await inspector.query<{
+      revisions:number; audits:number; outbox:number; commands:number;
+    }>(`SELECT
+      (SELECT count(*)::int FROM bm.operation_record_revisions WHERE tenant_id=$1 AND operation_record_id=$2) AS revisions,
+      (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1 AND record_id=$2) AS audits,
+      (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2) AS outbox,
+      (SELECT count(*)::int FROM bm.idempotency_records WHERE tenant_id=$1 AND response->>'recordId'=$2::text) AS commands`,
+      [target.tenantId,created.id]);
+    expect(facts.rows[0]).toEqual({ revisions: 2, audits: 2, outbox: 2, commands: 1 });
+  });
+
+  it("enforces employee own/edit/live access and separate cancellation permission on command and replay", async () => {
+    const target=await fixture("v1-safe-employee","UTC");
+    const employee=await assignedActor(target,"v1-safe-employee-author","employee");
+    const other=await assignedActor(target,"v1-safe-other-employee","employee");
+    const employeeGrantId=await grant(target,employee.membershipId,["view","create","edit"]);
+    await grant(target,other.membershipId,["view","edit"]);
+    await scheduleGrant(target,employee.membershipId);await scheduleGrant(target,other.membershipId);
+    const now=Math.floor(Date.now()/1000)*1000;
+    const assignments=await publishAssignments(target,[
+      {actor:employee,startsAt:new Date(now-10*60_000),endsAt:new Date(now+10*60_000)},
+      {actor:other,startsAt:new Date(now-10*60_000),endsAt:new Date(now+10*60_000)}
+    ]);
+    const assignmentId=assignments[0];
+    if(assignmentId===undefined)throw new Error("Employee assignment missing.");
+    const created=await create(target,{occurredAt:new Date(now).toISOString(),
+      shiftAssignmentId:assignmentId,category:"Reg Safe",pncMachineId:null},employee);
+    const correctionKey=randomUUID();
+    const correctionInput={sessionId:employee.sessionId,locationId:target.locationId,
+      recordId:created.id,expectedVersion:1,occurredAt:new Date(now+1000).toISOString(),
+      category:"Reg Safe" as const,amount:{currency:"USD",minorUnits:"101"},
+      pncMachineId:null,idempotencyKey:correctionKey};
+    await expect(correctSafeDrop(pool,correctionInput)).resolves.toMatchObject({
+      safeDrop:{id:created.id,version:2,originalAuthorId:employee.membershipId,
+        editableUntil:created.editable_until}
+    });
+    await expect(correctSafeDrop(pool,{...correctionInput,sessionId:other.sessionId,
+      expectedVersion:2,idempotencyKey:randomUUID()})).rejects.toMatchObject({code:"42501"});
+    const foreign=await fixture("v1-safe-foreign","UTC");
+    await expect(correctSafeDrop(pool,{...correctionInput,sessionId:foreign.owner.sessionId,
+      expectedVersion:2,idempotencyKey:randomUUID()})).rejects.toMatchObject({code:"42501"});
+    await expect(cancelSafeDrop(pool,{sessionId:employee.sessionId,locationId:target.locationId,
+      recordId:created.id,expectedVersion:2,cancellationReason:"Employee correction was duplicate",
+      idempotencyKey:randomUUID()})).rejects.toMatchObject({code:"42501"});
+    await revokePermission(pool,{tenantId:target.tenantId,actorUserId:target.owner.userId,
+      grantId:employeeGrantId,expectedVersion:1,idempotencyKey:randomUUID()});
+    await expect(correctSafeDrop(pool,correctionInput)).rejects.toMatchObject({code:"42501"});
+    await grant(target,employee.membershipId,["view","create","edit","cancel"]);
+    await expect(cancelSafeDrop(pool,{sessionId:employee.sessionId,locationId:target.locationId,
+      recordId:created.id,expectedVersion:2,cancellationReason:"Employee correction was duplicate",
+      idempotencyKey:randomUUID()})).resolves.toMatchObject({
+        safeDrop:{id:created.id,status:"cancelled",originalAuthorId:employee.membershipId}
+      });
+  });
+
+  it("closes employee/manager correction exactly at 36 elapsed hours and preserves owner authority", async () => {
+    const target=await fixture("v1-safe-boundary","UTC");
+    const employee=await assignedActor(target,"v1-safe-boundary-employee","employee");
+    const manager=await assignedActor(target,"v1-safe-boundary-manager","manager");
+    await grant(target,employee.membershipId,["view","create","edit"]);
+    await grant(target,manager.membershipId,["view","edit"]);
+    await scheduleGrant(target,employee.membershipId);
+    const now=Math.floor(Date.now()/1000)*1000;
+    const assignments=await publishAssignments(target,[{
+      actor:employee,startsAt:new Date(now-10*60_000),endsAt:new Date(now+10*60_000)
+    }]);
+    const assignmentId=assignments[0];if(assignmentId===undefined)throw new Error("Boundary assignment missing.");
+    await create(target,{occurredAt:new Date(now).toISOString(),
+      shiftAssignmentId:assignmentId,category:"Reg Safe",pncMachineId:null},employee);
+    const firstSaved=new Date(now-36*60*60_000).toISOString();
+    const authority=async(actor:Actor,role:"employee"|"manager"|"primary_owner",instantExpression:string)=>
+      (await inspector.query<{allowed:boolean}>(`SELECT COALESCE((bm.safe_drop_mutation_authority(
+        $1,$2,$3,$4,NULL,$5,'tenant_membership',$6,$7::timestamptz,'edit',
+        $7::timestamptz + ${instantExpression}
+      )->>'allowed')::boolean,false) AS allowed`,[
+        target.tenantId,actor.userId,actor.membershipId,role,target.locationId,
+        employee.membershipId,firstSaved
+      ])).rows[0]?.allowed;
+    await expect(authority(employee,"employee","interval '36 hours' - interval '1 microsecond'"))
+      .resolves.toBe(true);
+    await expect(authority(manager,"manager","interval '36 hours' - interval '1 microsecond'"))
+      .resolves.toBe(true);
+    await expect(authority(employee,"employee","interval '36 hours'"))
+      .resolves.toBe(false);
+    await expect(authority(manager,"manager","interval '36 hours'"))
+      .resolves.toBe(false);
+    await expect(authority(target.owner,"primary_owner","interval '36 hours'"))
+      .resolves.toBe(true);
+  });
+});
+
 describe("BM-012 Safe Drop application get and list", () => {
   it("gets an authorized record and non-discloses unknown, wrong-location, and foreign-tenant IDs", async () => {
     const target = await fixture("get-nondisclosure");
@@ -568,7 +799,7 @@ describe("BM-012 Safe Drop application get and list", () => {
     const created = await create(target);
     await expect(getSafeDropApplication(pool, {
       sessionId: target.owner.sessionId, locationId: target.locationId, recordId: created.id
-    })).resolves.toEqual(created);
+    })).resolves.toMatchObject({ ...created, capabilities: { can_correct: true, can_cancel: true } });
     for (const input of [
       { sessionId: target.owner.sessionId, locationId: target.locationId, recordId: randomUUID() },
       { sessionId: target.owner.sessionId, locationId: target.otherLocationId, recordId: created.id },
@@ -604,7 +835,7 @@ describe("BM-012 Safe Drop application get and list", () => {
     }, live);
     await expect(getSafeDropApplication(pool, {
       sessionId: live.sessionId, locationId: target.locationId, recordId: created.id
-    })).resolves.toEqual(created);
+    })).resolves.toMatchObject({ ...created, capabilities: { can_cancel: false } });
     await expect(getSafeDropApplication(pool, {
       sessionId: outside.sessionId, locationId: target.locationId, recordId: created.id
     })).resolves.toBeNull();

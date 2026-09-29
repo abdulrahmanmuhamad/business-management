@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SafeDropContinuation, SafeDropKeyset } from "@bm/database";
+import type { OperationStatusFilter } from "@bm/database";
 import { isSafeDropBusinessDate, isSafeDropInstant } from "@bm/domain";
 
 const CURSOR_DOMAIN = "bm:safe-drop-cursor:v1";
@@ -15,6 +16,7 @@ export interface SafeDropCursorScope {
   readonly locationId: string;
   readonly supportGrantId: string | null;
   readonly businessDate: string;
+  readonly status?: OperationStatusFilter;
 }
 
 export interface SafeDropCursorState extends SafeDropContinuation {
@@ -30,6 +32,7 @@ interface SafeDropCursorPayload {
   readonly l: string;
   readonly g: string | null;
   readonly b: string;
+  readonly f: OperationStatusFilter;
   readonly p: typeof CURSOR_PROJECTION;
   readonly s: string;
   readonly o: string;
@@ -62,7 +65,8 @@ function validKeyset(value: unknown): value is SafeDropCursorPayload["k"] {
 function validScope(scope: SafeDropCursorScope): boolean {
   return UUID.test(scope.actorUserId) && UUID.test(scope.sessionId) && UUID.test(scope.tenantId) &&
     UUID.test(scope.locationId) && (scope.supportGrantId === null || UUID.test(scope.supportGrantId)) &&
-    isSafeDropBusinessDate(scope.businessDate);
+    isSafeDropBusinessDate(scope.businessDate) &&
+    ["active", "cancelled", "all"].includes(scope.status ?? "active");
 }
 
 export function safeDropCursorSecret(env: NodeJS.ProcessEnv = process.env): string {
@@ -91,6 +95,7 @@ export function encodeSafeDropCursor(
     l: scope.locationId,
     g: scope.supportGrantId,
     b: scope.businessDate,
+    f: scope.status ?? "active",
     p: CURSOR_PROJECTION,
     s: state.snapshotId,
     o: state.asOf,
@@ -121,12 +126,13 @@ export function parseSafeDropCursor(
     const bytes = Buffer.from(parts[1], "base64url");
     if (parts[1] !== bytes.toString("base64url")) return null;
     const payload = strictObject(JSON.parse(bytes.toString("utf8")) as unknown, [
-      "v", "a", "e", "t", "l", "g", "b", "p", "s", "o", "n", "k"
+      "v", "a", "e", "t", "l", "g", "b", "f", "p", "s", "o", "n", "k"
     ]);
     if (payload === null || payload.v !== 1 || payload.p !== CURSOR_PROJECTION ||
         payload.a !== scope.actorUserId || payload.e !== scope.sessionId ||
         payload.t !== scope.tenantId || payload.l !== scope.locationId ||
         payload.g !== scope.supportGrantId || payload.b !== scope.businessDate ||
+        payload.f !== (scope.status ?? "active") ||
         typeof payload.s !== "string" || !UUID.test(payload.s) || !isSafeDropInstant(payload.o) ||
         !Number.isSafeInteger(payload.n) || Number(payload.n) < 1 || Number(payload.n) > 100 ||
         !validKeyset(payload.k)) return null;

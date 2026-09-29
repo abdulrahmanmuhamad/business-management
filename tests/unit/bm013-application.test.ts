@@ -258,7 +258,7 @@ describe("BM-013 typed errors, rate buckets, and cursors", () => {
     const substitutions: PayoutCursorScope[] = [
       { ...scope, actorUserId: id(8) }, { ...scope, sessionId: id(8) }, { ...scope, tenantId: id(8) },
       { ...scope, locationId: id(8) }, { ...scope, supportGrantId: null },
-      { ...scope, businessDate: "2026-09-19" }
+      { ...scope, businessDate: "2026-09-19" }, { ...scope, status: "cancelled" }, { ...scope, status: "all" }
     ];
     for (const changed of substitutions) expect(parsePayoutCursor(cursor, secret, changed)).toBeNull();
     for (const malformed of ["", cursor.slice(0, -1), `${cursor}x`, `${cursor}.x`, "x".repeat(2001),

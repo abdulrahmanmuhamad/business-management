@@ -18,7 +18,7 @@ else
 fi
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
 migration_head="$(find "$REPO_ROOT/packages/database/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9]_*.sql' -printf '%f\n' | sort | tail -n 1)"
-test "$migration_head" = "052_v1_controlled_user_enrollment.sql" || { echo "Migration head is invalid." >&2; exit 1; }
+test "$migration_head" = "055_v1_daily_operations_qa_remediation.sql" || { echo "Migration head is invalid." >&2; exit 1; }
 work="$(mktemp -d)"
 cleanup() { rm -rf -- "$work"; test -z "$archive_verify" || rm -rf -- "$archive_verify"; }
 trap cleanup EXIT INT TERM
@@ -48,7 +48,7 @@ release_tmp="$RELEASE_FILE.tmp"
   printf 'BM_OPS_IMAGE=laila26-ops@%s\nBM_OPS_DIGEST=%s\n' "$ops_digest" "$ops_digest"
   printf 'BM_CADDY_IMAGE=caddy:2.10.2-alpine@%s\nBM_CADDY_DIGEST=%s\n' "$caddy_digest" "$caddy_digest"
   printf 'BM_CADDYFILE=%s\nBM_CADDYFILE_SHA256=%s\n' "$record_dir/Caddyfile" "$caddy_sha"
-  for name in COMPOSE_PROJECT_NAME STAGING_HOST BM_HTTP_BIND BM_HTTP_PORT BM_HTTPS_BIND BM_HTTPS_PORT BETTER_AUTH_URL BM_EVIDENCE_HOST_PATH BM_BACKUP_HOST_PATH BM_RESTORE_HOST_PATH BACKUP_AGE_IDENTITY_HOST_PATH; do
+  for name in COMPOSE_PROJECT_NAME STAGING_HOST BM_HTTP_BIND BM_HTTP_PORT BM_HTTPS_BIND BM_HTTPS_PORT BETTER_AUTH_URL BM_EVIDENCE_HOST_PATH BM_BACKUP_HOST_PATH BM_RESTORE_HOST_PATH BACKUP_AGE_IDENTITY_HOST_PATH BM_MAIL_EGRESS_NETWORK; do
     printf '%s=%s\n' "$name" "$(env_value "$DEPLOYMENT_FILE" "$name")"
   done
 } >"$release_tmp"

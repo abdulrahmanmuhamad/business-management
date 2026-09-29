@@ -21,6 +21,14 @@ encrypted host storage, root-owned with an application-writable restricted group
 and never serve or list it from Caddy. The application enforces a 20 MiB evidence
 limit; Caddy permits 21 MB to allow request overhead.
 
+The web service is declaratively attached to the pre-existing external Docker
+bridge named by `BM_MAIL_EGRESS_NETWORK` (`laila26-staging-mail-egress` in the
+reviewed profile). Preflight requires that manually managed network before a
+deployment, and Compose reattaches web whenever the container is recreated. Worker,
+PostgreSQL, and operations services are not attached to it. A Docker network name
+does not restrict destinations to Resend; use a separately reviewed host firewall
+or egress proxy if destination allowlisting is required.
+
 Application images are deployed only by manifest digest and carry the canonical
 GitHub source plus exact 40-character OCI revision/version label. Node, PostgreSQL
 and Caddy bases are digest-pinned. Web and worker run as UID/GID 10001, with read-only roots,
@@ -71,7 +79,7 @@ Complete environment inventory:
 | Scope | Variables |
 |---|---|
 | Compose/runtime fixed by reviewed topology | `BM_ENV`, `WEB_PORT`, `PORT`, `WORKER_PORT`, `WORKER_POLL_INTERVAL_MS`, `WORKER_ENABLED`, `PRIVATE_OBJECT_STORAGE_ROOT`, `AUTH_MAIL_MODE` |
-| Deployment profile | `COMPOSE_PROJECT_NAME`, `BM_CADDYFILE_SOURCE`, `STAGING_HOST`, `BM_HTTP_BIND`, `BM_HTTP_PORT`, `BM_HTTPS_BIND`, `BM_HTTPS_PORT`, `BETTER_AUTH_URL`, `BM_EVIDENCE_HOST_PATH`, `BM_BACKUP_HOST_PATH`, `BM_RESTORE_HOST_PATH`, `BACKUP_AGE_IDENTITY_HOST_PATH` |
+| Deployment profile | `COMPOSE_PROJECT_NAME`, `BM_CADDYFILE_SOURCE`, `STAGING_HOST`, `BM_HTTP_BIND`, `BM_HTTP_PORT`, `BM_HTTPS_BIND`, `BM_HTTPS_PORT`, `BETTER_AUTH_URL`, `BM_EVIDENCE_HOST_PATH`, `BM_BACKUP_HOST_PATH`, `BM_RESTORE_HOST_PATH`, `BACKUP_AGE_IDENTITY_HOST_PATH`, `BM_MAIL_EGRESS_NETWORK` |
 | Persistent root-readable configuration/secrets | `POSTGRES_DATABASE`, `POSTGRES_PASSWORD`, `POSTGRES_ADMIN_DATABASE_URL`, `MIGRATION_DATABASE_PASSWORD`, `MIGRATION_DATABASE_URL`, `DATABASE_PASSWORD`, `DATABASE_URL`, `WORKER_DATABASE_PASSWORD`, `WORKER_DATABASE_URL`, `OBSERVABILITY_DATABASE_PASSWORD`, `OBSERVABILITY_DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `AUTH_RP_ID`, `AUTH_RP_ORIGIN`, `AUTH_TRUSTED_PROXY_CIDRS`, `AUTH_MAIL_FROM`, `RESEND_API_KEY`, `ACME_CONTACT_EMAIL`, `BACKUP_AGE_RECIPIENT` |
 | Immutable release identity | `BM_RELEASE_FORMAT`, `BM_RELEASE_SHA`, `BM_MIGRATION_HEAD`, each `BM_{WEB,WORKER,OPS,CADDY}_{IMAGE,DIGEST}`, `BM_CADDYFILE`, `BM_CADDYFILE_SHA256`, plus the exact profile values above except `BM_CADDYFILE_SOURCE` |
 | Operator-only controls | `BM_STAGING_SECRETS_FILE`, `BM_STAGING_DEPLOYMENT_FILE`, `BM_RELEASE_FILE`, `BM_RELEASE_STORE`, `BACKUP_SET`, `BM_BOOTSTRAP_SECRETS_FILE`; `BM_DEPLOY_FAIL_STAGE` is test-only |
@@ -148,7 +156,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `052_v1_controlled_user_enrollment.sql` must be the verified head before
+6. Migration `055_v1_daily_operations_qa_remediation.sql` must be the verified candidate head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -156,8 +164,15 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    `current.env`; failure restores the former application/Caddy release. Run `bash infra/staging/bin/health-check.sh`, `bash
    infra/staging/bin/smoke-test.sh`, and `bash infra/staging/bin/status.sh`.
 
-A populated database upgrade always requires the encrypted backup first. Never
-edit migrations `001`-`051`, delete `bm_migrations.applied`, transfer ownership by
+A populated database upgrade always requires the encrypted backup first. Before a
+052-to-055, 053-to-055, or 054-to-055 upgrade, that recovery set is verified against the exact
+old head recorded in its manifest; it is not rejected for differing from the
+candidate and is never relabelled as 055. The deployment wrapper invokes the
+bounded historical-release validation mode only for the former release backup;
+candidate build/preflight/promotion continues to require exact head 055. The
+restored drill must prove that same
+old head before migration proceeds. Never
+edit migrations `001`-`054`, delete `bm_migrations.applied`, transfer ownership by
 hand, or run a destructive reset. A checksum mismatch is a stop condition.
 
 ## First email login and one-time business bootstrap
@@ -270,7 +285,7 @@ warnings at 30/14/7 days. Run status/health at a reviewed cadence and alert on:
 
 - unhealthy/restarting PostgreSQL, web, worker or Caddy;
 - worker `/ready` failure or queue backlog/failure growth;
-- migration head other than `052_v1_controlled_user_enrollment.sql` or checksum mismatch;
+- migration head other than candidate `055_v1_daily_operations_qa_remediation.sql` after migration, or any checksum mismatch;
 - evidence write probe failure or evidence filesystem >80%;
 - backup job failure, missing daily manifest, failed checksum/restore drill, or
   missing off-host receipt;

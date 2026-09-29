@@ -1,5 +1,7 @@
 import {
+  cancelSafeDrop,
   cancelPayout,
+  correctSafeDrop,
   correctPayout,
   createPayout,
   createPermanentVendor,
@@ -11,14 +13,17 @@ import {
   listPayoutRevisions,
   listPermanentVendors,
   listSafeDrops,
+  listSafeDropRevisions,
   type DatabasePool,
   type OperationsSessionContext,
   type PayoutPage,
   type PayoutRevisionPage,
+  type OperationStatusFilter,
   type PermanentVendorPage,
   type SafeDropContinuation,
   type SafeDropKeyset,
-  type SafeDropPage
+  type SafeDropPage,
+  type SafeDropRevisionPage
 } from "@bm/database";
 import {
   projectPayout,
@@ -29,12 +34,17 @@ import {
   projectPermanentVendor,
   projectPermanentVendorPage,
   projectSafeDrop,
+  projectSafeDropMutationResult,
   projectSafeDropPage,
+  projectSafeDropRevision,
+  projectSafeDropRevisionPage,
   type PublicSafeDrop,
   type PublicSafeDropPage,
   type PayoutCreateCommand,
   type PayoutCancellationCommand,
   type PayoutCorrectionCommand,
+  type SafeDropCancellationCommand,
+  type SafeDropCorrectionCommand,
   type SafeDropCreateCommand
 } from "@bm/domain";
 
@@ -76,6 +86,42 @@ export function createSafeDropApplication(
   }).then(projectSafeDrop);
 }
 
+export function correctSafeDropApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly recordId: string; readonly body: SafeDropCorrectionCommand;
+  readonly idempotencyKey: string;
+}): Promise<Record<string, unknown>> {
+  const body = input.body;
+  return correctSafeDrop(pool, {
+    sessionId: input.sessionId,
+    ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
+    locationId: input.locationId, recordId: input.recordId,
+    ...(body.expectedVersion === undefined ? {} : { expectedVersion: body.expectedVersion }),
+    ...(body.expectedRevisionId === undefined ? {} : { expectedRevisionId: body.expectedRevisionId }),
+    occurredAt: body.occurredAt,
+    ...(body.notes === undefined ? {} : { notes: body.notes }),
+    ...(body.evidenceIds === undefined ? {} : { evidenceIds: body.evidenceIds }),
+    category: body.category, amount: body.amount, pncMachineId: body.pncMachineId,
+    idempotencyKey: input.idempotencyKey
+  }).then((result) => projectSafeDropMutationResult(result));
+}
+
+export function cancelSafeDropApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly recordId: string; readonly body: SafeDropCancellationCommand;
+  readonly idempotencyKey: string;
+}): Promise<Record<string, unknown>> {
+  return cancelSafeDrop(pool, {
+    sessionId: input.sessionId,
+    ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
+    locationId: input.locationId, recordId: input.recordId,
+    ...(input.body.expectedVersion === undefined ? {} : { expectedVersion: input.body.expectedVersion }),
+    ...(input.body.expectedRevisionId === undefined ? {} : {
+      expectedRevisionId: input.body.expectedRevisionId
+    }),
+    cancellationReason: input.body.cancellationReason,
+    idempotencyKey: input.idempotencyKey
+  }).then((result) => projectSafeDropMutationResult(result));
+}
+
 export async function getSafeDropApplication(
   pool: DatabasePool,
   input: OperationsSessionContext & { readonly locationId: string; readonly recordId: string }
@@ -90,6 +136,7 @@ export async function listSafeDropsApplication(
     readonly locationId: string;
     readonly businessDate: string;
     readonly limit: number;
+    readonly status?: OperationStatusFilter;
     readonly continuation?: SafeDropContinuation;
   }
 ): Promise<SafeDropApplicationPage> {
@@ -107,6 +154,24 @@ export async function listSafeDropsApplication(
       totals: foundation.totals,
       nextCursor
     })
+  };
+}
+
+export interface SafeDropRevisionApplicationPage {
+  readonly foundation: SafeDropRevisionPage;
+  readonly project: (nextCursor: string | null) => ReturnType<typeof projectSafeDropRevisionPage>;
+}
+
+export async function listSafeDropRevisionsApplication(pool: DatabasePool, input: OperationsSessionContext & {
+  readonly locationId: string; readonly recordId: string; readonly limit: number;
+  readonly afterRevisionNumber?: number;
+}): Promise<SafeDropRevisionApplicationPage | null> {
+  const foundation = await listSafeDropRevisions(pool, input);
+  if (foundation === null) return null;
+  safeProject(() => foundation.items.map(projectSafeDropRevision));
+  return {
+    foundation,
+    project: (nextCursor) => safeProject(() => projectSafeDropRevisionPage(foundation.items, nextCursor))
   };
 }
 
@@ -193,6 +258,7 @@ export interface PayoutApplicationPage {
 
 export async function listPayoutsApplication(pool: DatabasePool, input: OperationsSessionContext & {
   readonly locationId: string; readonly businessDate: string; readonly limit: number;
+  readonly status?: OperationStatusFilter;
   readonly continuation?: Parameters<typeof listPayouts>[1]["continuation"];
 }): Promise<PayoutApplicationPage> {
   const foundation = await listPayouts(pool, {
@@ -201,6 +267,7 @@ export async function listPayoutsApplication(pool: DatabasePool, input: Operatio
     locationId: input.locationId,
     businessDate: input.businessDate,
     limit: input.limit,
+    ...(input.status === undefined ? {} : { status: input.status }),
     ...(input.continuation === undefined ? {} : { continuation: input.continuation })
   });
   if (foundation.hasMore !== (foundation.nextKey !== null)) throw new OperationsProjectionConflictError();

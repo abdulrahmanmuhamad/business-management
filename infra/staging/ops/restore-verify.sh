@@ -32,7 +32,7 @@ node /opt/bm/infra/staging/ops/validate-backup-manifest.mjs "$manifest" >/dev/nu
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/database.dump.age" >"$dump_file"
 createdb -- "$restore_db"; created=true
 pg_restore --exit-on-error --no-owner --no-privileges --dbname="$restore_db" "$dump_file"
-PGDATABASE="$restore_db" psql --no-password --tuples-only --no-align --command="SELECT CASE WHEN count(*) = 52 AND max(name) = '052_v1_controlled_user_enrollment.sql' THEN 'ok' ELSE 'invalid' END FROM bm_migrations.applied" | grep -Fx ok >/dev/null
+PGDATABASE="$restore_db" psql --no-password --tuples-only --no-align --command="SELECT CASE WHEN count(*) = 53 AND max(name) = '053_v1_daily_operations_readiness.sql' THEN 'ok' ELSE 'invalid' END FROM bm_migrations.applied" | grep -Fx ok >/dev/null
 mkdir -m 0700 /restore/evidence
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/private-evidence.tar.gz.age" | tar --extract --gzip --no-same-owner --no-same-permissions --directory=/restore/evidence
 read -r expected_sha expected_count < <(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1])); console.log(m.evidence_tree.sha256,m.evidence_tree.file_count)' "$manifest")

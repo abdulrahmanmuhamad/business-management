@@ -4,7 +4,7 @@ umask 077
 test -n "${BACKUP_AGE_RECIPIENT:-}" || { echo "BACKUP_AGE_RECIPIENT is required." >&2; exit 1; }
 test "${BACKUP_WRITERS_QUIESCED:-}" = "true" || { echo "Writers must be quiesced before backup." >&2; exit 1; }
 [[ "${BM_RELEASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "Exact release SHA is required." >&2; exit 1; }
-test "${BM_MIGRATION_HEAD:-}" = "052_v1_controlled_user_enrollment.sql" || { echo "Exact migration head is required." >&2; exit 1; }
+test "${BM_MIGRATION_HEAD:-}" = "053_v1_daily_operations_readiness.sql" || { echo "Exact migration head is required." >&2; exit 1; }
 [[ "${BACKUP_BOUNDARY_STARTED_AT:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "Backup boundary is required." >&2; exit 1; }
 node /opt/bm/infra/staging/ops/configure-pg.mjs POSTGRES_ADMIN_DATABASE_URL
 set -a; source /tmp/pg.env; set +a

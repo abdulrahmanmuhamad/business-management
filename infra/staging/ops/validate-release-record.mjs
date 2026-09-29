@@ -10,17 +10,19 @@ const required = [
   "BM_WORKER_IMAGE", "BM_WORKER_DIGEST", "BM_OPS_IMAGE", "BM_OPS_DIGEST", "BM_CADDY_IMAGE",
   "BM_CADDY_DIGEST", "BM_CADDYFILE", "BM_CADDYFILE_SHA256", "COMPOSE_PROJECT_NAME", "STAGING_HOST",
   "BM_HTTP_BIND", "BM_HTTP_PORT", "BM_HTTPS_BIND", "BM_HTTPS_PORT", "BETTER_AUTH_URL",
-  "BM_EVIDENCE_HOST_PATH", "BM_BACKUP_HOST_PATH", "BM_RESTORE_HOST_PATH", "BACKUP_AGE_IDENTITY_HOST_PATH"
+  "BM_EVIDENCE_HOST_PATH", "BM_BACKUP_HOST_PATH", "BM_RESTORE_HOST_PATH", "BACKUP_AGE_IDENTITY_HOST_PATH",
+  "BM_MAIL_EGRESS_NETWORK"
 ];
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-if (env.BM_MIGRATION_HEAD !== "052_v1_controlled_user_enrollment.sql") throw new Error("Release migration head is invalid.");
+if (env.BM_MIGRATION_HEAD !== "053_v1_daily_operations_readiness.sql") throw new Error("Release migration head is invalid.");
 for (const prefix of ["WEB", "WORKER", "OPS", "CADDY"]) {
   if (!/^sha256:[0-9a-f]{64}$/u.test(env[`BM_${prefix}_DIGEST`])) throw new Error(`${prefix} digest is invalid.`);
   if (!env[`BM_${prefix}_IMAGE`].endsWith(`@${env[`BM_${prefix}_DIGEST`]}`)) throw new Error(`${prefix} image is not bound to its digest.`);
 }
 if (!/^[0-9a-f]{64}$/u.test(env.BM_CADDYFILE_SHA256)) throw new Error("Caddyfile identity is invalid.");
 if (!/^[a-z0-9][a-z0-9_-]{2,63}$/u.test(env.COMPOSE_PROJECT_NAME)) throw new Error("Compose project is invalid.");
+if (!/^[a-z0-9][a-z0-9_.-]{2,127}$/u.test(env.BM_MAIL_EGRESS_NETWORK)) throw new Error("Mail egress network is invalid.");
 if (env.BETTER_AUTH_URL !== `https://${env.STAGING_HOST}`) throw new Error("Release origin does not match its hostname.");
 if (!/^(?:127\.0\.0\.1|0\.0\.0\.0)$/u.test(env.BM_HTTP_BIND) || env.BM_HTTP_BIND !== env.BM_HTTPS_BIND) throw new Error("Release bind addresses are invalid or contradictory.");
 if (!/^[1-9][0-9]{0,4}$/u.test(env.BM_HTTP_PORT) || !/^[1-9][0-9]{0,4}$/u.test(env.BM_HTTPS_PORT) || Number(env.BM_HTTP_PORT) > 65535 || Number(env.BM_HTTPS_PORT) > 65535) throw new Error("Release ports are invalid.");

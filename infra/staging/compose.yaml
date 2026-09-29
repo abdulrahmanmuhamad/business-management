@@ -159,6 +159,7 @@ services:
     networks:
       - app
       - data
+      - mail-egress
     deploy:
       resources:
         limits:
@@ -383,6 +384,9 @@ networks:
     internal: true
   data:
     internal: true
+  mail-egress:
+    name: ${BM_MAIL_EGRESS_NETWORK:-laila26-staging-mail-egress}
+    external: true
 
 volumes:
   postgres-data:

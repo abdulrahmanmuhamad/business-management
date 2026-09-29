@@ -18,6 +18,22 @@ describe("V1 staging deployment package", () => {
     expect(compose).toMatch(/data:\s*\n\s+internal: true/u);
   });
 
+  it("reattaches only web to the persistent external mail-egress bridge",()=>{
+    const web=compose.split("  web:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
+    const worker=compose.split("  worker:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
+    const postgres=compose.split("  postgres:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
+    expect(web).toContain("- mail-egress");
+    expect(worker).not.toContain("mail-egress");
+    expect(postgres).not.toContain("mail-egress");
+    expect(compose).toContain("name: ${BM_MAIL_EGRESS_NETWORK:-laila26-staging-mail-egress}");
+    expect(compose).toMatch(/mail-egress:\s*\n\s+name:[^\n]+\n\s+external: true/u);
+    const preflight=read("infra/staging/bin/preflight.sh");
+    expect(preflight).toContain("docker network inspect \"$mail_egress_network\"");
+    expect(preflight).toContain("Required manually managed mail-egress network is absent");
+    expect(read("infra/staging/validate-deployment-profile.mjs")).toContain("BM_MAIL_EGRESS_NETWORK");
+    expect(read("infra/staging/ops/validate-release-record.mjs")).toContain("BM_MAIL_EGRESS_NETWORK");
+  });
+
   it("gates both runtimes on successful migrations and bounded health checks", () => {
     for (const service of ["web", "worker"]) {
       const section = compose.split(`  ${service}:`)[1]?.split(/^  [a-z][a-z-]+:/mu)[0] ?? "";
@@ -158,8 +174,8 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(52);
-    expect(migrations.at(-1)).toBe("052_v1_controlled_user_enrollment.sql");
+    expect(migrations).toHaveLength(53);
+    expect(migrations.at(-1)).toBe("053_v1_daily_operations_readiness.sql");
   });
 
   it("plans retention against complete sets without deleting task-owned files", () => {

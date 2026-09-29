@@ -96,7 +96,7 @@ describe("V1 staging deployment R1 remediation", () => {
   it("rejects renamed, duplicate, omitted and unexpected manifest identities", () => {
     const directory = mkdtempSync(join(tmpdir(), "bm-manifest-"));
     const path = join(directory, "manifest.json");
-    const valid = { format: "laila26-staging-backup-v2", backup_set: "20260927T120000Z-123456789abc", release_sha: "a".repeat(40), migration_head: "052_v1_controlled_user_enrollment.sql", boundary: { started_at: "2026-09-27T12:00:00Z", completed_at: "2026-09-27T12:00:01Z", writers_quiesced: true }, evidence_tree: { sha256: "b".repeat(64), file_count: 0 }, artifacts: [{ name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 }, { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }] };
+    const valid = { format: "laila26-staging-backup-v2", backup_set: "20260927T120000Z-123456789abc", release_sha: "a".repeat(40), migration_head: "053_v1_daily_operations_readiness.sql", boundary: { started_at: "2026-09-27T12:00:00Z", completed_at: "2026-09-27T12:00:01Z", writers_quiesced: true }, evidence_tree: { sha256: "b".repeat(64), file_count: 0 }, artifacts: [{ name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 }, { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }] };
     try {
       for (const mutation of [
         { ...valid, backup_set: "20260927T120000Z-deadbeefdead" },
@@ -111,20 +111,20 @@ describe("V1 staging deployment R1 remediation", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it("accepts the exact migration-052 backup manifest", () => {
+  it("accepts the exact migration-053 backup manifest", () => {
     const directory = mkdtempSync(join(tmpdir(), "bm-manifest-positive-"));
     const path = join(directory, "manifest.json");
     const backupSet = "20260927T120000Z-123456789abc";
     try {
       writeFileSync(path, JSON.stringify({ format: "laila26-staging-backup-v2", backup_set: backupSet,
-        release_sha: "a".repeat(40), migration_head: "052_v1_controlled_user_enrollment.sql",
+        release_sha: "a".repeat(40), migration_head: "053_v1_daily_operations_readiness.sql",
         boundary: { started_at: "2026-09-27T12:00:00Z", completed_at: "2026-09-27T12:00:01Z", writers_quiesced: true },
         evidence_tree: { sha256: "b".repeat(64), file_count: 0 }, artifacts: [
           { name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 },
           { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }
         ] }));
       expect(spawnSync(process.execPath, ["infra/staging/ops/validate-backup-manifest.mjs", path],
-        { encoding: "utf8", env: { ...process.env, BACKUP_SET: backupSet, EXPECTED_MIGRATION_HEAD: "052_v1_controlled_user_enrollment.sql" } }).status).toBe(0);
+        { encoding: "utf8", env: { ...process.env, BACKUP_SET: backupSet, EXPECTED_MIGRATION_HEAD: "053_v1_daily_operations_readiness.sql" } }).status).toBe(0);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 

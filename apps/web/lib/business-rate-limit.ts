@@ -83,18 +83,6 @@ export function createBusinessRateLimitStore(): BusinessRateLimitStore {
   return { entries: new Map() };
 }
 
-export function resetEnrollmentRateLimitsForTests(): number {
-  if (!["test", "ci"].includes(process.env.BM_ENV ?? "")) {
-    throw new Error("Enrollment rate-limit reset is available only to tests.");
-  }
-  const store = defaultStore();
-  let removed = 0;
-  for (const key of store.entries.keys()) {
-    if (key.includes('"enrollment.')) { store.entries.delete(key); removed += 1; }
-  }
-  return removed;
-}
-
 function defaultStore(): BusinessRateLimitStore {
   globalRateLimit.bmBusinessMutationRateLimit ??= createBusinessRateLimitStore();
   return globalRateLimit.bmBusinessMutationRateLimit;

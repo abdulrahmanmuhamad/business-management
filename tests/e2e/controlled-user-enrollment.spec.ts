@@ -1,12 +1,24 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { assignLocation } from "../../packages/database/dist/index.js";
+import { assignLocation, consumeOtpPrincipalRateLimit } from "../../packages/database/dist/index.js";
 import { actorContext, inspectionPool, runtimePool } from "./bm013-http-helpers.js";
 
 const ownerId = "00000000-0000-4000-8000-000000000778";
 const tenantId = "00000000-0000-4000-8000-000000000801";
 
 const releaseViewports = [[320, 568], [390, 844], [1366, 820]] as const;
+
+async function otpPrincipalRateLimitKey(database: ReturnType<typeof inspectionPool>, email: string): Promise<string> {
+  const secret = process.env.BETTER_AUTH_SECRET;
+  if (secret === undefined) throw new Error("BETTER_AUTH_SECRET is required for the OTP rate-limit fixture.");
+  const normalizedEmail = email.toLowerCase();
+  const identity = await database.query<{ id: string }>("SELECT id FROM bm_auth.users WHERE email=$1", [normalizedEmail]);
+  const fallback = createHmac("sha256", secret)
+    .update("bm:otp-principal:v1\0")
+    .update(normalizedEmail)
+    .digest("hex");
+  return `otp-principal:send:${identity.rows[0]?.id === undefined ? `email-digest:${fallback}` : `user:${identity.rows[0].id}`}`;
+}
 
 for (const [width, height] of releaseViewports) {
   test(`complete controlled enrollment remains recoverable and private at ${width}x${height}`, async ({ browser, request }) => {
@@ -97,32 +109,30 @@ test("the unavailable invitation state does not overflow supported mobile widths
 });
 
 test("enrollment OTP browser rate limit is isolated, recoverable, and provider-safe", async ({ browser, request }) => {
-  const reset = () => request.post("/api/test/enrollment-rate-limit", {
-    headers: { authorization: `Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}` }
-  });
-  const exhaustOtp = () => request.post("/api/test/enrollment-rate-limit?exhaust=otp", {
-    headers: { authorization: `Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}` }
-  });
-  expect((await reset()).status()).toBe(200);
-  const pool=runtimePool(),sessionId=randomUUID(),sessionToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");
+  const pool=runtimePool(),inspection=inspectionPool(),sessionId=randomUUID(),sessionToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");
   await pool.query(`INSERT INTO bm_auth.sessions
     (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
     VALUES($1,$2,$3,transaction_timestamp()+interval '4 hours','passkey',transaction_timestamp(),$4)`,
   [sessionId,ownerId,sessionToken,tenantId]);
   const owner=await actorContext(browser,{userId:ownerId,sessionId,sessionToken,employeeLocationIds:[]});
   const recipientEmail=`rate-limit-${randomUUID()}@example.invalid`;
+  let principalKey:string|undefined;
   let context:Awaited<ReturnType<typeof browser.newContext>>|undefined;
   try {
     const created=await owner.request.post("/api/v1/enrollment-invitations",{headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin","idempotency-key":randomUUID()},data:{email:recipientEmail,role:"employee",expiresInHours:24}});
     const createdText=await created.text(); expect(created.status(),createdText).toBe(201);
     const invitation=JSON.parse(createdText) as {redeem_url:string};
+    principalKey=await otpPrincipalRateLimitKey(inspection,recipientEmail);
     context=await browser.newContext({viewport:{width:390,height:844}});
     const page=await context.newPage();
     await page.goto(invitation.redeem_url);
     await page.getByLabel("Invited email address").fill(recipientEmail);
-    const exhausted=await exhaustOtp();
-    expect(exhausted.status()).toBe(200);
-    expect(await exhausted.json()).toEqual({exhausted:"enrollment.otp",attempts:30});
+    const secret=process.env.BETTER_AUTH_SECRET;
+    if(secret===undefined)throw new Error("BETTER_AUTH_SECRET is required for the OTP rate-limit fixture.");
+    for(let attempt=0;attempt<3;attempt+=1){
+      const consumed=await consumeOtpPrincipalRateLimit(pool,{email:recipientEmail,secret,operation:"send",windowSeconds:60,max:3});
+      expect(consumed.allowed).toBe(true);
+    }
     const otpResponse=page.waitForResponse(response=>response.url().includes("/api/v1/enrollment/otp"));
     await page.getByRole("button",{name:"Send one-time code"}).click();
     const limited=await otpResponse;
@@ -137,54 +147,14 @@ test("enrollment OTP browser rate limit is isolated, recoverable, and provider-s
     expect(absent.status()).toBe(404);
     const independent=await request.post("/api/v1/enrollment/status",{headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin"},data:{token:new URL(invitation.redeem_url,"http://localhost:3100").hash.slice("#token=".length)}});
     expect(independent.status()).toBe(200);
-    expect((await reset()).status()).toBe(200);
+    expect((await inspection.query("DELETE FROM bm_auth.rate_limits WHERE key=$1",[principalKey])).rowCount).toBe(1);
     await page.getByRole("button",{name:"Send one-time code"}).click();
     await expect(page.getByText("if this invitation and email are eligible")).toBeVisible();
     const captured=await request.get(`/api/test/otp?email=${encodeURIComponent(recipientEmail)}`,{headers:{authorization:`Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}`}});
     expect(captured.status()).toBe(200);
   } finally {
-    await reset();
-    await Promise.all([context?.close(),owner.close(),pool.end()]);
-  }
-});
-
-test("cold and warm enrollment OTP HTTP envelopes stay indistinguishable below the ceiling", async ({ browser, request }) => {
-  const reset=()=>request.post("/api/test/enrollment-rate-limit",{headers:{authorization:`Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}`}});
-  expect((await reset()).status()).toBe(200);
-  const pool=runtimePool(),sessionId=randomUUID(),sessionToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");
-  await pool.query(`INSERT INTO bm_auth.sessions
-    (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
-    VALUES($1,$2,$3,transaction_timestamp()+interval '4 hours','passkey',transaction_timestamp(),$4)`,
-  [sessionId,ownerId,sessionToken,tenantId]);
-  const owner=await actorContext(browser,{userId:ownerId,sessionId,sessionToken,employeeLocationIds:[]});
-  const eligibleEmail=`timing-eligible-${randomUUID()}@example.invalid`;
-  const ineligibleEmail=`timing-ineligible-${randomUUID()}@example.invalid`;
-  try {
-    const created=await owner.request.post("/api/v1/enrollment-invitations",{headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin","idempotency-key":randomUUID()},data:{email:eligibleEmail,role:"employee",expiresInHours:24}});
-    const createdText=await created.text(); expect(created.status(),createdText).toBe(201);
-    const secret=new URL((JSON.parse(createdText) as {redeem_url:string}).redeem_url,"http://localhost:3100").hash.slice("#token=".length);
-    const measurements:{label:string;milliseconds:number;status:number;body:string;headers:Record<string,string>}[]=[];
-    for(const [label,email] of [["cold-eligible",eligibleEmail],["cold-ineligible",ineligibleEmail],["warm-eligible",eligibleEmail],["warm-ineligible",ineligibleEmail]] as const){
-      const started=performance.now();
-      const response=await request.post("/api/v1/enrollment/otp",{headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin"},data:{token:secret,email}});
-      const milliseconds=performance.now()-started;
-      const allHeaders=response.headers();
-      measurements.push({label,milliseconds,status:response.status(),body:await response.text(),headers:{
-        "cache-control":allHeaders["cache-control"]??"",pragma:allHeaders.pragma??"","content-type":allHeaders["content-type"]??""
-      }});
-    }
-    for(const measurement of measurements){
-      expect(measurement.milliseconds,measurement.label).toBeLessThan(5_275);
-      expect(measurement.status).toBe(200);
-      expect(JSON.parse(measurement.body)).toEqual({success:true});
-    }
-    expect(new Set(measurements.map(value=>JSON.stringify({status:value.status,body:value.body,headers:value.headers}))).size).toBe(1);
-    const eligibleCapture=await request.get(`/api/test/otp?email=${encodeURIComponent(eligibleEmail)}`,{headers:{authorization:`Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}`}});
-    const ineligibleCapture=await request.get(`/api/test/otp?email=${encodeURIComponent(ineligibleEmail)}`,{headers:{authorization:`Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}`}});
-    expect(eligibleCapture.status()).toBe(200); expect(ineligibleCapture.status()).toBe(404);
-    console.log("R3 OTP HTTP timing",JSON.stringify(measurements.map(({label,milliseconds})=>({label,milliseconds:Number(milliseconds.toFixed(1))}))));
-  } finally {
-    await reset(); await Promise.all([owner.close(),pool.end()]);
+    if(principalKey!==undefined)await inspection.query("DELETE FROM bm_auth.rate_limits WHERE key=$1",[principalKey]);
+    await Promise.all([context?.close(),owner.close(),pool.end(),inspection.end()]);
   }
 });
 

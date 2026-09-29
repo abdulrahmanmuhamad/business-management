@@ -56,9 +56,17 @@ function deadlineRemaining(deadline: DatabaseDeadline, phase: string): number {
   return remaining;
 }
 
-function isClientQueryTimeout(error: unknown): boolean {
-  return error instanceof DatabaseDeadlineExceededError ||
-    (error instanceof Error && /query read timeout|database deadline exceeded/iu.test(error.message));
+function isNodePostgresClientQueryTimeout(error: unknown): boolean {
+  // node-postgres 8.x emits a plain Error with this exact internal marker for
+  // query_timeout. PostgreSQL server errors are classified by SQLSTATE below,
+  // never by their localized/human-readable message.
+  return error instanceof Error && error.constructor === Error && error.message === "Query read timeout" &&
+    databaseErrorCode(error) === "UNKNOWN";
+}
+
+function isUnsafeDeadlineFailure(error: unknown): boolean {
+  return error instanceof DatabaseDeadlineExceededError || databaseErrorCode(error) === "57014" ||
+    isNodePostgresClientQueryTimeout(error);
 }
 
 async function acquireDeadlineClient(pool: DatabasePool, deadline: DatabaseDeadline): Promise<TenantClient> {
@@ -96,14 +104,14 @@ export async function withDatabaseDeadlineClient<T>(
   };
   client.on("error", onError);
   const query: DeadlineQuery = async <Row extends pg.QueryResultRow>(text: string, values?: readonly unknown[]) => {
-    const timeout = deadlineRemaining(deadline, "query");
     try {
+      const timeout = deadlineRemaining(deadline, "query");
       const result = await client.query({
         text, values: values === undefined ? undefined : [...values], query_timeout: timeout
       } as pg.QueryConfig & { readonly query_timeout: number });
       return result as pg.QueryResult<Row>;
     } catch (error) {
-      if (isClientQueryTimeout(error) || deadlineNow(deadline) >= deadline.absoluteMilliseconds) discard = true;
+      if (isUnsafeDeadlineFailure(error) || deadlineNow(deadline) >= deadline.absoluteMilliseconds) discard = true;
       throw error;
     }
   };
@@ -227,15 +235,16 @@ export async function withApplicationTransaction<T>(
   const query = async <Row extends pg.QueryResultRow = pg.QueryResultRow>(
     phase: string, text: string, values?: readonly unknown[]
   ): Promise<pg.QueryResult<Row>> => {
-    if (deadline === undefined) return client.query<Row>(text, values === undefined ? undefined : [...values]);
-    const timeout = deadlineRemaining(deadline, phase);
     try {
+      if (deadline === undefined) return client.query<Row>(text, values === undefined ? undefined : [...values]);
+      const timeout = deadlineRemaining(deadline, phase);
       const result = await client.query({
         text, values: values === undefined ? undefined : [...values], query_timeout: timeout
       } as pg.QueryConfig & { readonly query_timeout: number });
       return result as pg.QueryResult<Row>;
     } catch (error) {
-      if (isClientQueryTimeout(error) || deadlineNow(deadline) >= deadline.absoluteMilliseconds) discard = true;
+      if (phase === "COMMIT" || phase === "ROLLBACK" || isUnsafeDeadlineFailure(error) ||
+          (deadline !== undefined && deadlineNow(deadline) >= deadline.absoluteMilliseconds)) discard = true;
       throw error;
     }
   };
@@ -260,11 +269,13 @@ export async function withApplicationTransaction<T>(
     await query("COMMIT", "COMMIT");
     return result;
   } catch (error) {
+    if (deadline !== undefined && (isUnsafeDeadlineFailure(error) ||
+        deadlineNow(deadline) >= deadline.absoluteMilliseconds)) discard = true;
     if (!discard) await query("ROLLBACK", "ROLLBACK").catch(() => { discard = true; });
     throw error;
   } finally {
-    client.release(discard);
     client.off("error", onError);
+    client.release(discard);
   }
 }
 

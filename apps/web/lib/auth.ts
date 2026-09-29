@@ -12,9 +12,9 @@ import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins";
 import { sendAuthenticationOtp, withAuthenticationOtpDeliveryTimeout } from "./otp-transport";
 import { authenticationIpOptions, resolveAuthEnvironment } from "./auth-environment";
+import { createEnrollmentOtpExecutionHandler } from "./enrollment-otp-handler";
 import {
   createOtpRequestDeadline,
-  executeOtpPublicEnvelope,
   OTP_OPERATIONAL_CLEANUP_MARGIN_MILLISECONDS,
   OTP_PUBLIC_COMPLETION_TARGET_MILLISECONDS,
   remainingOtpWorkMilliseconds,
@@ -231,6 +231,30 @@ export function createBusinessAuthRequestHandler(
   secret = environment.secret,
   timing: OtpResponseTiming = defaultOtpTiming
 ): (request: Request, invitationSecret?: string, inheritedDeadline?: OtpRequestDeadline) => Promise<Response> {
+  const enrollmentOtpHandler = createEnrollmentOtpExecutionHandler({
+    consumePrincipalRateLimit: async ({ email, deadline }) => consumeOtpPrincipalRateLimit(database, {
+      email,
+      secret,
+      operation: "send",
+      windowSeconds: 60,
+      max: 3,
+      absoluteDeadlineMilliseconds: deadline.workDeadline,
+      deadlineNow: deadline.timing.now
+    }),
+    eligible: async ({ email, invitationSecret, deadline }) => enrollmentEmailEligible(database, email, {
+      ...(invitationSecret === undefined ? {} : { invitationSecret }),
+      absoluteDeadlineMilliseconds: deadline.workDeadline,
+      now: deadline.timing.now
+    }),
+    deliver: async ({ request, deadline }) => withDatabaseDeadline({
+      absoluteMilliseconds: deadline.workDeadline,
+      now: deadline.timing.now
+    }, () => withAuthenticationOtpDeliveryTimeout(
+      remainingOtpWorkMilliseconds(deadline),
+      async () => { await businessAuth.handler(request); },
+      deadline.timing.now
+    ))
+  });
   return async (request, invitationSecret, inheritedDeadline) => {
     const deadline = inheritedDeadline ?? createOtpRequestDeadline(timing);
     if (request.method === "POST") {
@@ -241,6 +265,9 @@ export function createBusinessAuthRequestHandler(
         const email = body !== null && typeof body === "object" && "email" in body &&
           typeof body.email === "string" ? body.email : undefined;
         if (email !== undefined) {
+          if (path === "/email-otp/send-verification-otp") {
+            return enrollmentOtpHandler({ request, email, ...(invitationSecret === undefined ? {} : { invitationSecret }), deadline });
+          }
           try {
             const result = await consumeOtpPrincipalRateLimit(database, {
               email, secret, ...rule,
@@ -256,24 +283,7 @@ export function createBusinessAuthRequestHandler(
                 }
               });
             }
-            if (path === "/email-otp/send-verification-otp") {
-              return executeOtpPublicEnvelope({ deadline,
-                eligible: async () => enrollmentEmailEligible(database, email, {
-                  ...(invitationSecret === undefined ? {} : { invitationSecret }),
-                  absoluteDeadlineMilliseconds: deadline.workDeadline,
-                  now: deadline.timing.now
-                }),
-                deliver: async () => withDatabaseDeadline({
-                  absoluteMilliseconds: deadline.workDeadline, now: deadline.timing.now
-                }, () => withAuthenticationOtpDeliveryTimeout(
-                  remainingOtpWorkMilliseconds(deadline), async () => { await businessAuth.handler(request); }, deadline.timing.now
-                ))
-              });
-            }
           } catch {
-            if (path === "/email-otp/send-verification-otp" && invitationSecret !== undefined) {
-              return executeOtpPublicEnvelope({ deadline, eligible: async () => false, deliver: async () => undefined });
-            }
             return Response.json({ message: "Authentication is temporarily unavailable." }, { status: 503 });
           }
         }

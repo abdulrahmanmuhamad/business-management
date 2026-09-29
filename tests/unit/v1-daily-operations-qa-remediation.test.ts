@@ -10,8 +10,8 @@ const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.e
 const digest = (value: string) => `sha256:${value.repeat(64)}`;
 const posixPath = (path: string) => path.replace(/^([A-Za-z]):\\/u, (_match, drive: string) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 
-function releaseRecord(releaseSha: string, migrationHead: string, label: string) {
-  return [
+function releaseRecord(releaseSha: string, migrationHead: string, label: string, legacy052 = false) {
+  const fields = [
     "BM_RELEASE_FORMAT=laila26-staging-release-v2",
     `BM_RELEASE_SHA=${releaseSha}`,
     `BM_MIGRATION_HEAD=${migrationHead}`,
@@ -35,31 +35,41 @@ function releaseRecord(releaseSha: string, migrationHead: string, label: string)
     "BM_EVIDENCE_HOST_PATH=/opt/laila26/data/evidence",
     "BM_BACKUP_HOST_PATH=/opt/laila26/backups",
     "BM_RESTORE_HOST_PATH=/opt/laila26/restore",
-    "BACKUP_AGE_IDENTITY_HOST_PATH=/opt/laila26/secrets/age-identity",
-    "BM_MAIL_EGRESS_NETWORK=laila26-staging-mail-egress"
-  ].join("\n") + "\n";
+    "BACKUP_AGE_IDENTITY_HOST_PATH=/opt/laila26/secrets/age-identity"
+  ];
+  if (!legacy052) fields.push("BM_MAIL_EGRESS_NETWORK=laila26-staging-mail-egress");
+  return fields.join("\n") + "\n";
 }
 
 describe("V1 daily-operations focused QA remediation", () => {
   it("keeps candidate validation strict while bounding historical recovery identities", () => {
     const directory = mkdtempSync(join(tmpdir(), "bm-release-modes-"));
     const candidate = join(directory, "candidate.env");
+    const candidateWithoutMailEgress = join(directory, "candidate-without-mail-egress.env");
     const historical = join(directory, "historical.env");
+    const fabricatedHistorical = join(directory, "fabricated-historical.env");
+    const mismatchedHistorical = join(directory, "mismatched-historical.env");
     const historical053 = join(directory, "historical-053.env");
     const unsupported = join(directory, "unsupported.env");
     try {
       writeFileSync(candidate, releaseRecord("b".repeat(40), "055_v1_daily_operations_qa_remediation.sql", "candidate"));
-      writeFileSync(historical, releaseRecord("a".repeat(40), "052_v1_controlled_user_enrollment.sql", "old"));
+      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), "055_v1_daily_operations_qa_remediation.sql", "candidate", true));
+      writeFileSync(historical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old", true));
+      writeFileSync(fabricatedHistorical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old"));
+      writeFileSync(mismatchedHistorical, releaseRecord("a".repeat(40), "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(historical053, releaseRecord("d".repeat(40), "053_v1_daily_operations_readiness.sql", "old-053"));
       writeFileSync(unsupported, releaseRecord("c".repeat(40), "056_unreviewed.sql", "unsupported"));
       const run = (path: string, ...args: string[]) => spawnSync(process.execPath, [validator, path, ...args], { encoding: "utf8" });
       expect(run(candidate).status).toBe(0);
+      expect(run(candidateWithoutMailEgress).status).not.toBe(0);
       expect(run(historical).status).not.toBe(0);
       expect(run(historical, "--recovery").status).toBe(0);
+      expect(run(fabricatedHistorical, "--recovery").status).not.toBe(0);
+      expect(run(mismatchedHistorical, "--recovery").status).not.toBe(0);
       expect(run(historical053).status).not.toBe(0);
       expect(run(historical053, "--recovery").status).toBe(0);
       expect(run(unsupported, "--recovery").status).not.toBe(0);
-      writeFileSync(historical, releaseRecord("wrong", "052_v1_controlled_user_enrollment.sql", "old"));
+      writeFileSync(historical, releaseRecord("wrong", "052_v1_controlled_user_enrollment.sql", "old", true));
       expect(run(historical, "--recovery").status).not.toBe(0);
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -79,7 +89,7 @@ describe("V1 daily-operations focused QA remediation", () => {
     const deployment = join(directory, "deployment.env");
     const dockerLog = join(directory, "docker.log");
     const validatorLog = join(directory, "validator.log");
-    const candidateSha = "b".repeat(40), oldSha = "a".repeat(40);
+    const candidateSha = "b".repeat(40), oldSha = "6b321e3477aadf89f2b7b7727898f296a5a66fbd";
     try {
       for (const path of [bin, ops, releaseStore]) mkdirSync(path, { recursive: true });
       writeFileSync(join(directory, "package.json"), "{}\n");
@@ -99,9 +109,9 @@ describe("V1 daily-operations focused QA remediation", () => {
       writeFileSync(join(bin, "preflight.sh"), `#!/usr/bin/env bash\nset -Eeuo pipefail\nsource "$(cd -- "$(dirname -- "${"${BASH_SOURCE[0]}"}")" && pwd -P)/common.sh"\nrequire_files\n`);
       chmodSync(join(bin, "preflight.sh"), 0o755);
       writeFileSync(candidate, releaseRecord(candidateSha, "055_v1_daily_operations_qa_remediation.sql", "candidate"));
-      writeFileSync(join(releaseStore, "current.env"), releaseRecord(oldSha, "052_v1_controlled_user_enrollment.sql", "old"));
+      writeFileSync(join(releaseStore, "current.env"), releaseRecord(oldSha, "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(secrets, "POSTGRES_DATABASE=synthetic\n");
-      writeFileSync(deployment, "COMPOSE_PROJECT_NAME=bm_qa_release\n");
+      writeFileSync(deployment, "COMPOSE_PROJECT_NAME=bm_qa_release\nBM_MAIL_EGRESS_NETWORK=laila26-staging-mail-egress\n");
       const wrapper = join(directory, "run-deploy.sh");
       writeFileSync(wrapper, `#!/usr/bin/env bash
 set -Eeuo pipefail
@@ -110,7 +120,10 @@ install() {
 }
 sha256sum() { printf '%s  %s\\n' '${"e".repeat(64)}' "${"$1"}"; }
 node() {
-  if [[ "${"${1:-}"}" == *validate-release-record.mjs ]]; then printf '%s\\n' "$*" >> "$MOCK_VALIDATOR_LOG"; else command node "$@"; fi
+  if [[ "${"${1:-}"}" == *validate-release-record.mjs ]]; then
+    printf '%s\\n' "$*" >> "$MOCK_VALIDATOR_LOG"
+    if [[ "$*" == *"current.env --recovery"* && ! -e "$MOCK_RECOVERY_VALIDATED" ]]; then command node "$@"; : > "$MOCK_RECOVERY_VALIDATED"; fi
+  else command node "$@"; fi
 }
 docker() {
   printf '%s\\n' "$*" >> "$MOCK_DOCKER_LOG"
@@ -140,6 +153,7 @@ source '${posixPath(join(bin, "deploy.sh"))}'
           BM_DEPLOY_FAIL_STAGE: "start",
           MOCK_DOCKER_LOG: posixPath(dockerLog),
           MOCK_VALIDATOR_LOG: posixPath(validatorLog),
+          MOCK_RECOVERY_VALIDATED: posixPath(join(directory, "recovery-validated")),
           CANDIDATE_RELEASE_SHA: candidateSha,
           OLD_RELEASE_SHA: oldSha
         }
@@ -156,6 +170,8 @@ source '${posixPath(join(bin, "deploy.sh"))}'
       const validations=readFileSync(validatorLog,"utf8");
       expect(validations).toContain(`${posixPath(candidate)}`);
       expect(validations).toMatch(/current\.env --recovery/u);
+      expect(readFileSync(join(directory, "recovery-validated"), "utf8")).toBe("");
+      expect(readFileSync(join(releaseStore, "current.env"), "utf8")).not.toContain("BM_MAIL_EGRESS_NETWORK");
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

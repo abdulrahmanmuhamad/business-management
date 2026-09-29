@@ -5,7 +5,9 @@ import { posix } from "node:path";
 const path = process.argv[2];
 if (!path) throw new Error("Release record path is required.");
 const env = parseEnv(readFileSync(path, "utf8"));
-const required = [
+const options = new Set(process.argv.slice(3));
+for (const option of options) if (!["--recovery", "--verify-caddyfile"].includes(option)) throw new Error("Release validation mode is invalid.");
+const currentRequired = [
   "BM_RELEASE_FORMAT", "BM_RELEASE_SHA", "BM_MIGRATION_HEAD", "BM_WEB_IMAGE", "BM_WEB_DIGEST",
   "BM_WORKER_IMAGE", "BM_WORKER_DIGEST", "BM_OPS_IMAGE", "BM_OPS_DIGEST", "BM_CADDY_IMAGE",
   "BM_CADDY_DIGEST", "BM_CADDYFILE", "BM_CADDYFILE_SHA256", "COMPOSE_PROJECT_NAME", "STAGING_HOST",
@@ -13,10 +15,13 @@ const required = [
   "BM_EVIDENCE_HOST_PATH", "BM_BACKUP_HOST_PATH", "BM_RESTORE_HOST_PATH", "BACKUP_AGE_IDENTITY_HOST_PATH",
   "BM_MAIL_EGRESS_NETWORK"
 ];
+const legacy052Required = currentRequired.filter((name) => name !== "BM_MAIL_EGRESS_NETWORK");
+const legacy052Recovery = options.has("--recovery") &&
+  env.BM_RELEASE_SHA === "6b321e3477aadf89f2b7b7727898f296a5a66fbd" &&
+  env.BM_MIGRATION_HEAD === "052_v1_controlled_user_enrollment.sql";
+const required = legacy052Recovery ? legacy052Required : currentRequired;
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-const options = new Set(process.argv.slice(3));
-for (const option of options) if (!["--recovery", "--verify-caddyfile"].includes(option)) throw new Error("Release validation mode is invalid.");
 const candidateHead = "055_v1_daily_operations_qa_remediation.sql";
 const recoveryHeads = new Set([
   "052_v1_controlled_user_enrollment.sql",
@@ -33,7 +38,7 @@ for (const prefix of ["WEB", "WORKER", "OPS", "CADDY"]) {
 }
 if (!/^[0-9a-f]{64}$/u.test(env.BM_CADDYFILE_SHA256)) throw new Error("Caddyfile identity is invalid.");
 if (!/^[a-z0-9][a-z0-9_-]{2,63}$/u.test(env.COMPOSE_PROJECT_NAME)) throw new Error("Compose project is invalid.");
-if (!/^[a-z0-9][a-z0-9_.-]{2,127}$/u.test(env.BM_MAIL_EGRESS_NETWORK)) throw new Error("Mail egress network is invalid.");
+if (!legacy052Recovery && !/^[a-z0-9][a-z0-9_.-]{2,127}$/u.test(env.BM_MAIL_EGRESS_NETWORK)) throw new Error("Mail egress network is invalid.");
 if (env.BETTER_AUTH_URL !== `https://${env.STAGING_HOST}`) throw new Error("Release origin does not match its hostname.");
 if (!/^(?:127\.0\.0\.1|0\.0\.0\.0)$/u.test(env.BM_HTTP_BIND) || env.BM_HTTP_BIND !== env.BM_HTTPS_BIND) throw new Error("Release bind addresses are invalid or contradictory.");
 if (!/^[1-9][0-9]{0,4}$/u.test(env.BM_HTTP_PORT) || !/^[1-9][0-9]{0,4}$/u.test(env.BM_HTTPS_PORT) || Number(env.BM_HTTP_PORT) > 65535 || Number(env.BM_HTTPS_PORT) > 65535) throw new Error("Release ports are invalid.");

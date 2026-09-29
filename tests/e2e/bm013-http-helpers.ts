@@ -151,7 +151,7 @@ export async function grantPermission(
   actor: HttpActor,
   locationId: string | null,
   feature: "operations" | "payroll" | "evidence" | "schedules",
-  actions: readonly ("view" | "create" | "cancel" | "manage_settings")[],
+  actions: readonly ("view" | "create" | "edit" | "cancel" | "manage_settings")[],
   fields: readonly string[]
 ): Promise<string> {
   if (actor.membershipId === undefined) throw new Error("Tenant membership required for delegation.");
@@ -169,7 +169,7 @@ export async function grantOperations(
   target: HttpTenant,
   actor: HttpActor,
   locationId: string,
-  actions: readonly ("view" | "create" | "cancel" | "manage_settings")[] = ["view", "create", "manage_settings"]
+  actions: readonly ("view" | "create" | "edit" | "cancel" | "manage_settings")[] = ["view", "create", "manage_settings"]
 ): Promise<string> {
   return grantPermission(pool, target, actor, locationId, "operations", actions,
     ["operations.*", "operations.vendors"]);
@@ -311,11 +311,15 @@ export async function createExpiredSessionActor(
   return { userId, membershipId, ...session, employeeLocationIds: [] };
 }
 
-export async function actorContext(browser: Browser, actor: HttpActor): Promise<BrowserContext> {
+export async function actorContext(
+  browser: Browser,
+  actor: HttpActor,
+  timezoneId?: string
+): Promise<BrowserContext> {
   const secret = process.env.BETTER_AUTH_SECRET;
   if (secret === undefined) throw new Error("BETTER_AUTH_SECRET is required for HTTP session cookies.");
   const signature = createHmac("sha256", secret).update(actor.sessionToken).digest("base64");
-  const context = await browser.newContext();
+  const context = await browser.newContext(timezoneId === undefined ? {} : { timezoneId });
   await context.addCookies([{
     name: "bm.session_token",
     value: `${actor.sessionToken}.${signature}`,

@@ -124,6 +124,8 @@ const v1FirstBusinessBootstrapMigrations = ["051_v1_first_business_bootstrap.sql
 const v1FirstBusinessBootstrapChecksum = "e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea";
 const v1ControlledEnrollmentMigrations = ["052_v1_controlled_user_enrollment.sql"];
 const v1ControlledEnrollmentChecksum = "32e53d44fc0b4dd36faf4c65b51930d4c783fdc19e00a60eece6bb0daf68f69f";
+const v1DailyOperationsReadinessMigrations = ["053_v1_daily_operations_readiness.sql"];
+const v1DailyOperationsReadinessChecksum = "9bc9e7a8723af186a1b98891e8c1f21c509e8735605b1e150d81d81f18148bb0";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -136,7 +138,8 @@ const allMigrations = [
   ...bm016ApplicationAlignmentMigrations, ...bm017PosReportsSalesMigrations,
   ...emptyPayoutDayMigrations, ...v1DiscoveryMigrations, ...schedulePeopleDiscoveryMigrations,
   ...payoutSnapshotGuardMigrations, ...v1ConfigurationMigrations, ...v1ConfigurationHardeningMigrations,
-  ...v1FirstBusinessBootstrapMigrations, ...v1ControlledEnrollmentMigrations
+  ...v1FirstBusinessBootstrapMigrations, ...v1ControlledEnrollmentMigrations,
+  ...v1DailyOperationsReadinessMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -723,13 +726,15 @@ describe("forward migration discipline", () => {
       expect(residue.rows).toEqual([{ table_name: null, function_name: null, applied_count: 0 }]);
       const migrated = run("migrate.mjs", url);
       expect(migrated.status, migrated.stderr).toBe(0);
-      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-2)).toEqual([
-        `applied ${migration051}`, "applied 052_v1_controlled_user_enrollment.sql"
+      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-3)).toEqual([
+        `applied ${migration051}`, "applied 052_v1_controlled_user_enrollment.sql",
+        "applied 053_v1_daily_operations_readiness.sql"
       ]);
       const replay = run("migrate.mjs", url);
       expect(replay.status, replay.stderr).toBe(0);
-      expect(replay.stdout.trim().split(/\r?\n/u).slice(-2)).toEqual([
-        `unchanged ${migration051}`, "unchanged 052_v1_controlled_user_enrollment.sql"
+      expect(replay.stdout.trim().split(/\r?\n/u).slice(-3)).toEqual([
+        `unchanged ${migration051}`, "unchanged 052_v1_controlled_user_enrollment.sql",
+        "unchanged 053_v1_daily_operations_readiness.sql"
       ]);
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -860,7 +865,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-22)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-23)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -883,6 +888,7 @@ describe("forward migration discipline", () => {
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
           ,"applied 052_v1_controlled_user_enrollment.sql"
+          ,"applied 053_v1_daily_operations_readiness.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1240,7 +1246,7 @@ describe("forward migration discipline", () => {
           `SELECT jsonb_build_object(
              'membership',(SELECT to_jsonb(row) FROM bm.tenant_memberships AS row
                             WHERE row.tenant_id=$1 AND row.id=$2),
-             'permissions',(SELECT jsonb_agg(to_jsonb(row) ORDER BY row.id)
+             'permissions',(SELECT jsonb_agg(to_jsonb(row)-'assignment_default' ORDER BY row.id)
                               FROM bm.permission_grants AS row
                              WHERE row.tenant_id=$1 AND row.membership_id=$2
                                AND row.feature<>'sales_categories'),
@@ -1522,6 +1528,7 @@ describe("forward migration discipline", () => {
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
           ,"applied 052_v1_controlled_user_enrollment.sql"
+          ,"applied 053_v1_daily_operations_readiness.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1787,6 +1794,7 @@ describe("forward migration discipline", () => {
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
           ,"applied 052_v1_controlled_user_enrollment.sql"
+          ,"applied 053_v1_daily_operations_readiness.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1993,6 +2001,7 @@ describe("forward migration discipline", () => {
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
           ,"applied 052_v1_controlled_user_enrollment.sql"
+          ,"applied 053_v1_daily_operations_readiness.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2252,6 +2261,7 @@ describe("forward migration discipline", () => {
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
           ,"applied 052_v1_controlled_user_enrollment.sql"
+          ,"applied 053_v1_daily_operations_readiness.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -3067,6 +3077,59 @@ describe("R2-01 clean checkout migration integrity", () => {
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
   });
+  it("adds only 053 after byte-identical 001-052 history and pins its checksum", () => {
+    expect(allMigrations.at(52)).toBe(v1DailyOperationsReadinessMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^053_.*\.sql$/u.test(name)))
+      .toEqual(v1DailyOperationsReadinessMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,v1DailyOperationsReadinessMigrations[0] ?? ""))).checksum)
+      .toBe(v1DailyOperationsReadinessChecksum);
+    for (const name of allMigrations.slice(0,52)) {
+      const blob=spawnSync("git",["show",`6b321e3477aadf89f2b7b7727898f296a5a66fbd:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("backfills only unconfigured active employee assignments during the 052-to-053 upgrade", () =>
+    disposable(async (url) => {
+      await applyExactMigrations(url, allMigrations.slice(0,52));
+      const runtimeUrl=new URL(process.env.TEST_DATABASE_URL ?? "");
+      runtimeUrl.pathname=new URL(url).pathname;
+      const runtime=createDatabasePool(runtimeUrl.toString()),inspector=createDatabasePool(url);
+      const tenantId=randomUUID(),legalEntityId=randomUUID(),locationId=randomUUID(),ownerId=randomUUID();
+      try {
+        await createTenantFoundation(runtime,{tenantId,legalEntityId,locationId,
+          tenantName:"Synthetic 053 upgrade tenant",legalEntityName:"Synthetic 053 entity",
+          locationName:"Synthetic 053 location",locationType:"gas_station",timezone:"America/New_York",
+          currency:"USD",currencyPrecision:2,pncWindowCutoff:"22:00:00",businessDayCutoff:"00:00:00"});
+        await provisionIdentity(runtime,{id:ownerId,email:`owner-053-${ownerId}@example.invalid`,name:"053 owner",emailVerified:true});
+        const ownerMembershipId=await provisionTenantPrimaryOwner(runtime,tenantId,ownerId);
+        const employeeIds=[randomUUID(),randomUUID()];
+        const memberships:string[]=[];
+        for(const employeeId of employeeIds){
+          await provisionIdentity(runtime,{id:employeeId,email:`employee-053-${employeeId}@example.invalid`,name:"053 employee",emailVerified:true});
+          const membershipId=await addTenantMembership(runtime,{tenantId,actorUserId:ownerId,subjectUserId:employeeId,role:"employee",idempotencyKey:randomUUID()});
+          memberships.push(membershipId);
+          await assignLocation(runtime,{tenantId,actorUserId:ownerId,membershipId,locationId,role:"employee",activeFrom:"2026-01-01",idempotencyKey:randomUUID()});
+        }
+        const intentionallyLimited=memberships[1];
+        if(intentionallyLimited===undefined)throw new Error("Expected second employee membership");
+        await inspector.query(`INSERT INTO bm.permission_grants
+          (tenant_id,id,membership_id,location_id,feature,actions,fields,can_delegate,granted_by_membership_id,grant_source)
+          VALUES($1,$2,$3,$4,'operations',ARRAY['view']::text[],ARRAY['operations.*']::text[],false,$5,'owner_delegation')`,
+          [tenantId,randomUUID(),intentionallyLimited,locationId,ownerMembershipId]);
+        expect((await inspector.query(
+          "SELECT count(*)::int AS count FROM bm.permission_grants WHERE feature='operations' AND membership_id=ANY($1::uuid[])",
+          [memberships]
+        )).rows[0]).toEqual({count:1});
+        const migrated=run("migrate.mjs",url);expect(migrated.status,migrated.stderr).toBe(0);
+        const grants=await inspector.query<{membership_id:string;actions:string[]}>(
+          "SELECT membership_id,actions FROM bm.permission_grants WHERE tenant_id=$1 AND location_id=$2 AND feature='operations' ORDER BY membership_id",
+          [tenantId,locationId]);
+        expect(grants.rows).toHaveLength(2);
+        expect(grants.rows.find(row=>row.membership_id===memberships[0])?.actions.toSorted()).toEqual(["create","edit","view"]);
+        expect(grants.rows.find(row=>row.membership_id===intentionallyLimited)?.actions).toEqual(["view"]);
+      } finally {await Promise.all([runtime.end(),inspector.end()]);}
+    }),60_000);
   it("upgrades a populated 051 database without changing existing business or identity rows", () =>
     disposable(async (url) => {
       await applyExactMigrations(url, allMigrations.slice(0,51));

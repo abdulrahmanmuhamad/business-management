@@ -512,8 +512,10 @@ export async function changeMembership(
       if (version === undefined) throw new Error("Membership mutation did not persist.");
       if (row.role !== input.role || input.status !== "active") {
         await client.query(
-          `UPDATE bm.permission_grants SET revoked_at = transaction_timestamp(), version = version + 1
-           WHERE membership_id = $1 AND revoked_at IS NULL`,
+          `UPDATE bm.permission_grants AS grant_row
+           SET revoked_at = transaction_timestamp(), version = grant_row.version + 1
+           WHERE membership_id = $1 AND revoked_at IS NULL
+             AND NOT COALESCE((to_jsonb(grant_row)->>'assignment_default')::boolean, false)`,
           [input.membershipId]
         );
         await client.query(
@@ -591,8 +593,10 @@ export async function changeLocationAssignment(
       const version = result.rows[0]?.version;
       if (version === undefined) throw new Error("Assignment mutation did not persist.");
       await client.query(
-        `UPDATE bm.permission_grants SET revoked_at = transaction_timestamp(), version = version + 1
-         WHERE membership_id = $1 AND location_id = $2 AND revoked_at IS NULL`,
+        `UPDATE bm.permission_grants AS grant_row
+         SET revoked_at = transaction_timestamp(), version = grant_row.version + 1
+         WHERE membership_id = $1 AND location_id = $2 AND revoked_at IS NULL
+           AND NOT COALESCE((to_jsonb(grant_row)->>'assignment_default')::boolean, false)`,
         [row.employee_membership_id, row.location_id]
       );
       if (input.status === "active") {

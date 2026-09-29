@@ -85,6 +85,12 @@ for (const [width, height] of releaseViewports) {
       await page.getByLabel("One-time code").fill(payload.otp);
       await page.getByRole("button", { name: "Verify and accept invitation" }).click();
       await expect(page.getByText("Enrollment completed.")).toBeVisible();
+      const unassignedCreate=await page.request.post("/api/v1/locations/00000000-0000-4000-8000-000000000803/safe-drops",{
+        headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin","idempotency-key":randomUUID()},
+        data:{occurred_at:"2026-09-25T10:15:00Z",shift_assignment_id:null,category:"Reg Safe",
+          amount:{currency:"USD",minor_units:"100"},pnc_machine_id:null,notes:"Must remain unassigned",evidence_ids:[]}
+      });
+      expect(unassignedCreate.status()).toBe(403);
       const membership = await inspection.query<{active:boolean}>(`SELECT membership.status='active' AS active
         FROM bm.tenant_memberships membership JOIN bm_auth.users users ON users.id=membership.user_id
         WHERE membership.tenant_id=$1 AND users.email=lower($2)`,[tenantId,recipientEmail]);

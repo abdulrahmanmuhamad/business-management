@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 const root = process.cwd();
 const validator = join(root, "infra/staging/ops/validate-release-record.mjs");
-const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\bin\\bash.exe" : "/bin/bash";
 const digest = (value: string) => `sha256:${value.repeat(64)}`;
 const posixPath = (path: string) => path.replace(/^([A-Za-z]):\\/u, (_match, drive: string) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 
@@ -67,8 +67,9 @@ describe("V1 daily-operations focused QA remediation", () => {
   });
 
   it("runs the actual deploy to backup to common validation chain for a populated 052 release", () => {
-    mkdirSync(join(root, ".local"), { recursive: true });
-    const directory = mkdtempSync(join(root, ".local", "qa-deploy-old-release-"));
+    const temporaryRoot = process.platform === "win32" ? join(root, ".local") : tmpdir();
+    mkdirSync(temporaryRoot, { recursive: true });
+    const directory = mkdtempSync(join(temporaryRoot, "qa-deploy-old-release-"));
     const staging = join(directory, "infra", "staging");
     const bin = join(staging, "bin");
     const ops = join(staging, "ops");
@@ -121,9 +122,8 @@ docker() {
   elif [[ "$*" == *"run --rm backup"* ]]; then echo "Encrypted coordinated backup set created: 20260929T120000Z-${oldSha.slice(0,12)}"; fi
 }
 export -f install sha256sum node docker
-exec '${posixPath(join(bin, "deploy.sh"))}'
+source '${posixPath(join(bin, "deploy.sh"))}'
 `);
-      chmodSync(wrapper, 0o755);
       const inheritedEnvironment=Object.fromEntries(Object.entries(process.env)
         .filter(([name])=>name.toLowerCase()!=="path"));
       const commandPath=`${posixPath(dirname(process.execPath))}:/usr/bin:/bin`;
@@ -144,8 +144,9 @@ exec '${posixPath(join(bin, "deploy.sh"))}'
           OLD_RELEASE_SHA: oldSha
         }
       });
+      if (result.error) throw new Error(`Failed to launch Bash at ${bash}: ${result.error.message}`, { cause: result.error });
       const output = `${result.stdout}${result.stderr}`;
-      expect(result.status).not.toBe(0);
+      expect(result.status).toBe(1);
       expect(output).toContain("Coordinated backup and offline authentication verification passed");
       expect(output).toContain("Injected start failure.");
       expect(output).not.toContain("Release migration head is invalid");

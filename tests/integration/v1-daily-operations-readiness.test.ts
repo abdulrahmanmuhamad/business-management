@@ -114,4 +114,76 @@ describe("V1 default employee operations authority",()=>{
       ORDER BY assignment_default DESC`,[tenantId,membershipId,locationId])).rows)
       .toEqual([{assignment_default:true,revoked_at:expect.any(Date)},{assignment_default:false,revoked_at:null}]);
   });
+  it("creates and replaces assignment defaults independently for schedules and operations",async()=>{
+    const schedulesRestrictedId=await provisionIdentity(runtime,{email:`schedule-restricted-${randomUUID()}@example.test`,name:"Schedule restricted",emailVerified:true});
+    const schedulesRestrictedMembership=await addTenantMembership(runtime,{tenantId,actorUserId:ownerId,
+      subjectUserId:schedulesRestrictedId,role:"employee",idempotencyKey:randomUUID()});
+    await inspector.query(`INSERT INTO bm.permission_grants
+      (tenant_id,id,membership_id,location_id,feature,actions,fields,can_delegate,granted_by_membership_id,grant_source)
+      VALUES($1,$2,$3,$4,'schedules',ARRAY['view']::text[],ARRAY['operations.*']::text[],false,
+        (SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$5),'owner_delegation')`,
+      [tenantId,randomUUID(),schedulesRestrictedMembership,locationId,ownerId]);
+    await assignLocation(runtime,{tenantId,actorUserId:ownerId,membershipId:schedulesRestrictedMembership,
+      locationId,role:"employee",activeFrom:"2026-01-01",idempotencyKey:randomUUID()});
+    const restrictedPolicy=await resolvePolicyContext(runtime,schedulesRestrictedId,{selectedTenantId:tenantId});
+    expect(restrictedPolicy.grants.find(item=>item.feature==="operations"&&item.locationId===locationId)?.actions)
+      .toEqual(["view","create","edit"]);
+    expect(restrictedPolicy.grants.find(item=>item.feature==="schedules"&&item.locationId===locationId)?.actions)
+      .toEqual(["view"]);
+
+    const operationsRestrictedId=await provisionIdentity(runtime,{email:`operations-restricted-${randomUUID()}@example.test`,name:"Operations restricted",emailVerified:true});
+    const operationsRestrictedMembership=await addTenantMembership(runtime,{tenantId,actorUserId:ownerId,
+      subjectUserId:operationsRestrictedId,role:"employee",idempotencyKey:randomUUID()});
+    await inspector.query(`INSERT INTO bm.permission_grants
+      (tenant_id,id,membership_id,location_id,feature,actions,fields,can_delegate,granted_by_membership_id,grant_source)
+      VALUES($1,$2,$3,$4,'operations',ARRAY['view']::text[],ARRAY['operations.*']::text[],false,
+        (SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$5),'owner_delegation')`,
+      [tenantId,randomUUID(),operationsRestrictedMembership,locationId,ownerId]);
+    await assignLocation(runtime,{tenantId,actorUserId:ownerId,membershipId:operationsRestrictedMembership,
+      locationId,role:"employee",activeFrom:"2026-01-01",idempotencyKey:randomUUID()});
+    const operationsRestrictedPolicy=await resolvePolicyContext(runtime,operationsRestrictedId,{selectedTenantId:tenantId});
+    expect(operationsRestrictedPolicy.grants.find(item=>item.feature==="operations"&&item.locationId===locationId)?.actions)
+      .toEqual(["view"]);
+    expect(operationsRestrictedPolicy.grants.find(item=>item.feature==="schedules"&&item.locationId===locationId)?.actions)
+      .toEqual(["view","create","edit","cancel"]);
+  });
+  it("preserves revoked schedules on reactivation and replaces only the selected generated default",async()=>{
+    const userId=await provisionIdentity(runtime,{email:`schedule-reactivation-${randomUUID()}@example.test`,name:"Schedule reactivation",emailVerified:true});
+    const membershipId=await addTenantMembership(runtime,{tenantId,actorUserId:ownerId,subjectUserId:userId,
+      role:"employee",idempotencyKey:randomUUID()});
+    const assignmentId=await assignLocation(runtime,{tenantId,actorUserId:ownerId,membershipId,locationId,
+      role:"employee",activeFrom:"2026-01-01",idempotencyKey:randomUUID()});
+    const scheduleDefault=(await inspector.query<{id:string;version:number}>(`SELECT id,version FROM bm.permission_grants
+      WHERE tenant_id=$1 AND membership_id=$2 AND location_id=$3 AND feature='schedules'
+        AND assignment_default AND revoked_at IS NULL`,[tenantId,membershipId,locationId])).rows[0];
+    if(scheduleDefault===undefined)throw new Error("Expected schedules assignment default");
+    await revokePermission(runtime,{tenantId,actorUserId:ownerId,grantId:scheduleDefault.id,
+      expectedVersion:scheduleDefault.version,idempotencyKey:randomUUID()});
+    await changeLocationAssignment(runtime,{tenantId,actorUserId:ownerId,assignmentId,role:"employee",
+      status:"inactive",activeFrom:"2026-01-01",expectedVersion:1,idempotencyKey:randomUUID()});
+    await changeLocationAssignment(runtime,{tenantId,actorUserId:ownerId,assignmentId,role:"employee",
+      status:"active",activeFrom:"2026-01-01",expectedVersion:2,idempotencyKey:randomUUID()});
+    expect((await resolvePolicyContext(runtime,userId,{selectedTenantId:tenantId})).grants
+      .some(item=>item.feature==="schedules"&&item.locationId===locationId)).toBe(false);
+
+    const replacementId=await provisionIdentity(runtime,{email:`schedule-replacement-${randomUUID()}@example.test`,name:"Schedule replacement",emailVerified:true});
+    const replacementMembership=await addTenantMembership(runtime,{tenantId,actorUserId:ownerId,subjectUserId:replacementId,
+      role:"employee",idempotencyKey:randomUUID()});
+    await assignLocation(runtime,{tenantId,actorUserId:ownerId,membershipId:replacementMembership,locationId,
+      role:"employee",activeFrom:"2026-01-01",idempotencyKey:randomUUID()});
+    await delegatePermission(runtime,{tenantId,actorUserId:ownerId,subjectMembershipId:replacementMembership,
+      grant:{locationId,feature:"schedules",actions:["view"],fields:["operations.*"],canDelegate:false},
+      idempotencyKey:randomUUID()});
+    const rows=(await inspector.query<{feature:string;assignment_default:boolean;revoked_at:Date|null;actions:string[]}>(
+      `SELECT feature,assignment_default,revoked_at,actions FROM bm.permission_grants
+        WHERE tenant_id=$1 AND membership_id=$2 AND location_id=$3 ORDER BY feature,assignment_default DESC`,
+      [tenantId,replacementMembership,locationId])).rows;
+    expect(rows.filter(row=>row.feature==="operations"&&row.revoked_at===null)).toEqual([
+      {feature:"operations",assignment_default:true,revoked_at:null,actions:["view","create","edit"]}
+    ]);
+    expect(rows.filter(row=>row.feature==="schedules")).toEqual([
+      {feature:"schedules",assignment_default:true,revoked_at:expect.any(Date),actions:["view","create","edit","cancel"]},
+      {feature:"schedules",assignment_default:false,revoked_at:null,actions:["view"]}
+    ]);
+  });
 });

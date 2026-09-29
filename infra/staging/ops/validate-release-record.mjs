@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { parseEnv } from "node:util";
-import { resolve } from "node:path";
+import { posix } from "node:path";
 
 const path = process.argv[2];
 if (!path) throw new Error("Release record path is required.");
@@ -15,7 +15,18 @@ const required = [
 ];
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-if (env.BM_MIGRATION_HEAD !== "054_v1_transaction_lifecycle.sql") throw new Error("Release migration head is invalid.");
+const options = new Set(process.argv.slice(3));
+for (const option of options) if (!["--recovery", "--verify-caddyfile"].includes(option)) throw new Error("Release validation mode is invalid.");
+const candidateHead = "055_v1_daily_operations_qa_remediation.sql";
+const recoveryHeads = new Set([
+  "052_v1_controlled_user_enrollment.sql",
+  "053_v1_daily_operations_readiness.sql",
+  "054_v1_transaction_lifecycle.sql",
+  candidateHead
+]);
+if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {
+  throw new Error("Release migration head is invalid.");
+}
 for (const prefix of ["WEB", "WORKER", "OPS", "CADDY"]) {
   if (!/^sha256:[0-9a-f]{64}$/u.test(env[`BM_${prefix}_DIGEST`])) throw new Error(`${prefix} digest is invalid.`);
   if (!env[`BM_${prefix}_IMAGE`].endsWith(`@${env[`BM_${prefix}_DIGEST`]}`)) throw new Error(`${prefix} image is not bound to its digest.`);
@@ -27,9 +38,9 @@ if (env.BETTER_AUTH_URL !== `https://${env.STAGING_HOST}`) throw new Error("Rele
 if (!/^(?:127\.0\.0\.1|0\.0\.0\.0)$/u.test(env.BM_HTTP_BIND) || env.BM_HTTP_BIND !== env.BM_HTTPS_BIND) throw new Error("Release bind addresses are invalid or contradictory.");
 if (!/^[1-9][0-9]{0,4}$/u.test(env.BM_HTTP_PORT) || !/^[1-9][0-9]{0,4}$/u.test(env.BM_HTTPS_PORT) || Number(env.BM_HTTP_PORT) > 65535 || Number(env.BM_HTTPS_PORT) > 65535) throw new Error("Release ports are invalid.");
 for (const name of ["BM_EVIDENCE_HOST_PATH", "BM_BACKUP_HOST_PATH", "BM_RESTORE_HOST_PATH", "BACKUP_AGE_IDENTITY_HOST_PATH", "BM_CADDYFILE"]) {
-  if (!env[name].startsWith("/opt/laila26/") || resolve(env[name]) !== env[name]) throw new Error(`${name} must be an absolute bounded path.`);
+  if (!env[name].startsWith("/opt/laila26/") || posix.resolve(env[name]) !== env[name]) throw new Error(`${name} must be an absolute bounded path.`);
 }
-if (process.argv.includes("--verify-caddyfile")) {
+if (options.has("--verify-caddyfile")) {
   const actual = realpathSync(env.BM_CADDYFILE);
   if (actual !== env.BM_CADDYFILE) throw new Error("Caddyfile must not be a symlink.");
 }

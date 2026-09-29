@@ -24,14 +24,30 @@ require_files() {
   test -f "$RELEASE_FILE" || { echo "Missing exact release identity file." >&2; exit 1; }
   node "$STAGING_DIR/ops/validate-release-record.mjs" "$RELEASE_FILE" >/dev/null
 }
+require_recovery_files() {
+  test -f "$SECRETS_FILE" || { echo "Missing root-readable staging secret file." >&2; exit 1; }
+  test -f "$DEPLOYMENT_FILE" || { echo "Missing deployment profile file." >&2; exit 1; }
+  test -f "$RELEASE_FILE" || { echo "Missing exact release identity file." >&2; exit 1; }
+  node "$STAGING_DIR/ops/validate-release-record.mjs" "$RELEASE_FILE" --recovery >/dev/null
+}
 compose_with_release() {
   local release="$1" release_project; shift
   release_project="$(env_value "$release" COMPOSE_PROJECT_NAME)"
   docker compose --project-name "$release_project" --env-file "$SECRETS_FILE" --env-file "$DEPLOYMENT_FILE" --env-file "$release" --file "$COMPOSE_FILE" "$@"
 }
 validate_release_images() {
-  local release="$1" sha image digest actual_source actual_revision
-  node "$STAGING_DIR/ops/validate-release-record.mjs" "$release" >/dev/null
+  validate_release_images_for_mode "$1"
+}
+validate_recovery_release_images() {
+  validate_release_images_for_mode "$1" --recovery
+}
+validate_release_images_for_mode() {
+  local release="$1" validation_mode="${2:-}" sha image digest actual_source actual_revision
+  if test -n "$validation_mode"; then
+    node "$STAGING_DIR/ops/validate-release-record.mjs" "$release" "$validation_mode" >/dev/null
+  else
+    node "$STAGING_DIR/ops/validate-release-record.mjs" "$release" >/dev/null
+  fi
   sha="$(env_value "$release" BM_RELEASE_SHA)"
   test "$(sha256sum "$(env_value "$release" BM_CADDYFILE)" | cut -d' ' -f1)" = "$(env_value "$release" BM_CADDYFILE_SHA256)" || { echo "Caddy configuration identity mismatch." >&2; return 1; }
   for kind in WEB WORKER OPS; do

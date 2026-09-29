@@ -511,9 +511,23 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await searchDiscovery(ownerPage,delegateForm,"Search members","Browser invited member","/api/v1/administration/discovery","membership");
     await selectFormOption(ownerPage,"Delegate Permission","membership_id","Browser invited member");
     await delegateForm.getByLabel("Feature").selectOption("operations");
-    await delegateForm.getByLabel("Action").selectOption("view");
+    await delegateForm.getByLabel("Action").selectOption("cancel");
+    const delegatedRequestPromise=ownerPage.waitForRequest(request=>request.method()==="POST"&&
+      new URL(request.url()).pathname==="/api/v1/permission-grants");
     await delegateForm.getByRole("button",{name:"Delegate"}).click();
+    const delegatedRequest=await delegatedRequestPromise;
+    expect(delegatedRequest.postDataJSON()).toEqual({subjectMembershipId:expect.any(String),grant:{
+      locationId,feature:"operations",actions:["cancel"],fields:["*"],canDelegate:false
+    }});
     await expect(ownerPage.getByText("Permission delegated.",{exact:true})).toBeVisible();
+    const delegatedActions=await inspector.query<{actions:string[]}>(`SELECT grant_row.actions
+      FROM bm.permission_grants grant_row JOIN bm.tenant_memberships membership
+        ON membership.tenant_id=grant_row.tenant_id AND membership.id=grant_row.membership_id
+      WHERE membership.tenant_id=$1 AND membership.user_id=$2 AND grant_row.location_id=$3
+        AND grant_row.feature='operations' AND grant_row.grant_source='owner_delegation'
+        AND grant_row.revoked_at IS NULL ORDER BY grant_row.created_at DESC LIMIT 1`,
+      [target.tenantId,invitedUserId,locationId]);
+    expect(delegatedActions.rows).toEqual([{actions:["cancel"]}]);
     const permissions=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Current Permissions",exact:true})});
     await searchDiscovery(ownerPage,permissions,"Search permissions","Browser invited member","/api/v1/administration/discovery","permission_grant");
     await expect(permissions.getByText("Browser invited member",{exact:true})).toBeVisible();

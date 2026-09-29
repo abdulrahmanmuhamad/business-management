@@ -46,12 +46,16 @@ money, authors, timestamps, business dates, evidence and economic meaning remain
 unchanged; replay does not create duplicate effects.
 
 For populated deployment, quiesce writers and create/verify the encrypted recovery
-backup before migration. A live 052 or 053 backup is validated and restored as its
-own recorded old head, never renamed to 054 merely because 054 is the candidate.
-After applying migrations, verify exact head 054 before starting web/worker.
+backup before migration. Migration `055_v1_daily_operations_qa_remediation.sql`
+is a forward repair: it leaves migrations 001-054 byte-identical, revokes only
+provenance-marked generated defaults that conflict with an intentional historical
+grant, and fills a missing assignment default independently per feature. A live
+052, 053, or 054 backup is validated and restored as its own recorded old head,
+never renamed to 055 merely because 055 is the candidate. After applying
+migrations, verify exact head 055 before starting web/worker.
 
 Application rollback may restore the previous image only when its schema remains
-forward-compatible. Database migration 054 is not reversed in place. If recovery
+forward-compatible. Database migrations 054 and 055 are not reversed in place. If recovery
 requires pre-054 state, keep writers stopped and restore the separately verified
 old-head database and evidence backup as one coordinated set under the existing
 human-approved recovery procedure.

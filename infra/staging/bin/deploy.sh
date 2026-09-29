@@ -11,7 +11,7 @@ completed=false
 restore_former() {
   rm -f -- "$pending"
   if test -n "$former"; then
-    validate_release_images "$former"
+    validate_recovery_release_images "$former"
     compose_with_release "$former" up --no-deps --detach --wait --wait-timeout 180 web worker caddy
   else
     compose down --remove-orphans
@@ -25,8 +25,9 @@ database="$(env_value "$SECRETS_FILE" POSTGRES_DATABASE)"
 populated="$(compose_with_release "$pending" exec -T postgres psql --username postgres --dbname "$database" --tuples-only --no-align --command="SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.relkind='r' AND n.nspname NOT IN ('pg_catalog','information_schema')) THEN 'yes' ELSE 'no' END")"
 if test "$populated" = yes; then
   echo "Persistent database state is populated; a verified coordinated backup is mandatory."
-  backup_release="$pending"; test -n "$former" && backup_release="$former"
-  KEEP_WRITERS_QUIESCED=true BM_RELEASE_FILE="$backup_release" "$SCRIPT_DIR/backup.sh"
+  backup_release="$pending"; backup_mode=()
+  if test -n "$former"; then backup_release="$former"; backup_mode=(--historical-release); fi
+  KEEP_WRITERS_QUIESCED=true BM_RELEASE_FILE="$backup_release" "$SCRIPT_DIR/backup.sh" "${backup_mode[@]}"
 else
   echo "Persistent database state is empty; no nonexistent-data backup is required."
 fi

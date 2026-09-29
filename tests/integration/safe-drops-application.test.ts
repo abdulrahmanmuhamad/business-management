@@ -206,7 +206,7 @@ async function scheduleGrant(target: Fixture, subjectMembershipId: string): Prom
     grant: {
       locationId: target.locationId,
       feature: "schedules",
-      actions: ["view", "create"],
+      actions: ["view", "create", "edit", "cancel"],
       fields: ["operations.*"],
       canDelegate: false
     },

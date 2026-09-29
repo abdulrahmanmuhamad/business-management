@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
-require_files
+case "${1:-}" in
+  "") require_files ;;
+  --historical-release) require_recovery_files ;;
+  *) echo "Unsupported backup release-validation mode." >&2; exit 1 ;;
+esac
 running="$(compose ps --status running --services | grep -E '^(web|worker|caddy|migrate|provision-roles|bootstrap-tool)$' || true)"
 restored=false
 restore_state() {

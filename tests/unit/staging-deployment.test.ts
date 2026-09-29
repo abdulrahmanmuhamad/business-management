@@ -174,8 +174,8 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(54);
-    expect(migrations.at(-1)).toBe("054_v1_transaction_lifecycle.sql");
+    expect(migrations).toHaveLength(55);
+    expect(migrations.at(-1)).toBe("055_v1_daily_operations_qa_remediation.sql");
   });
 
   it("validates an old-release recovery manifest as its recorded head without relabelling it", () => {
@@ -208,7 +208,7 @@ describe("V1 staging deployment package", () => {
         });
       expect(run().status).toBe(0);
       expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
-      expect(run("054_v1_transaction_lifecycle.sql").status).not.toBe(0);
+      expect(run("055_v1_daily_operations_qa_remediation.sql").status).not.toBe(0);
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "055_unreviewed.sql" }));
       expect(run().status).not.toBe(0);
     } finally {

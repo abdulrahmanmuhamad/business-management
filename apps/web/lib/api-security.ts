@@ -8,23 +8,38 @@ export function requireSameOrigin(request: Request): boolean {
 
 export function requireSameOriginRead(request: Request): boolean {
   if (request.method !== "GET" && request.method !== "HEAD") return false;
+
   const configured = process.env.BETTER_AUTH_URL;
   if (configured === undefined) return false;
-  let configuredOrigin: string;
-  let requestOrigin: string;
+
+  let configuredUrl: URL;
+  let requestUrl: URL;
+
   try {
-    configuredOrigin = new URL(configured).origin;
-    requestOrigin = new URL(request.url).origin;
+    configuredUrl = new URL(configured);
+    requestUrl = new URL(request.url);
   } catch {
     return false;
   }
-  if (requestOrigin !== configuredOrigin) return false;
 
-  const origin = request.headers.get("origin");
+  const directOriginMatches = requestUrl.origin === configuredUrl.origin;
+
+  const host = request.headers.get("host");
+  const forwardedProtocol = request.headers.get("x-forwarded-proto");
+
+  const trustedProxyOriginMatches =
+    host === configuredUrl.host &&
+    forwardedProtocol === configuredUrl.protocol.slice(0, -1);
+
+  if (!directOriginMatches && !trustedProxyOriginMatches) return false;
+
   const fetchSite = request.headers.get("sec-fetch-site");
   if (fetchSite !== null && fetchSite !== "same-origin") return false;
-  if (origin !== null) return origin === configuredOrigin;
-  return fetchSite === "same-origin";
+
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== configuredUrl.origin) return false;
+
+  return origin !== null || fetchSite === "same-origin";
 }
 
 export function objectBody(value: unknown): Record<string, unknown> | null {

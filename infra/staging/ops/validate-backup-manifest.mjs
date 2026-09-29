@@ -3,7 +3,12 @@ const manifest = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const exactKeys = (object, keys) => Object.keys(object).sort().join("\n") === keys.toSorted().join("\n");
 if (!exactKeys(manifest, ["format", "backup_set", "release_sha", "migration_head", "boundary", "evidence_tree", "artifacts"]) || manifest.format !== "laila26-staging-backup-v2") throw new Error("Backup manifest schema is invalid.");
 if (manifest.backup_set !== process.env.BACKUP_SET || !/^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/u.test(manifest.backup_set)) throw new Error("Backup set identity does not match its directory.");
-if (!/^[0-9a-f]{40}$/u.test(manifest.release_sha) || manifest.migration_head !== "053_v1_daily_operations_readiness.sql") throw new Error("Backup release identity is invalid.");
+const supportedBackupHeads = new Set([
+  "052_v1_controlled_user_enrollment.sql",
+  "053_v1_daily_operations_readiness.sql",
+  "054_v1_transaction_lifecycle.sql"
+]);
+if (!/^[0-9a-f]{40}$/u.test(manifest.release_sha) || !supportedBackupHeads.has(manifest.migration_head)) throw new Error("Backup release identity is invalid.");
 if (!exactKeys(manifest.boundary, ["started_at", "completed_at", "writers_quiesced"]) || manifest.boundary.writers_quiesced !== true || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u.test(manifest.boundary.started_at) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u.test(manifest.boundary.completed_at) || manifest.boundary.completed_at < manifest.boundary.started_at) throw new Error("Coordinated backup boundary is invalid.");
 if (!exactKeys(manifest.evidence_tree, ["sha256", "file_count"]) || !/^[0-9a-f]{64}$/u.test(manifest.evidence_tree.sha256) || !Number.isSafeInteger(manifest.evidence_tree.file_count) || manifest.evidence_tree.file_count < 0) throw new Error("Evidence tree identity is invalid.");
 if (!Array.isArray(manifest.artifacts) || manifest.artifacts.length !== 2) throw new Error("Backup artifact inventory is incomplete.");

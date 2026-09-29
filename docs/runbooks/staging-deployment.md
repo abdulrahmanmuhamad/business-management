@@ -156,7 +156,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `053_v1_daily_operations_readiness.sql` must be the verified head before
+6. Migration `054_v1_transaction_lifecycle.sql` must be the verified candidate head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -164,8 +164,12 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    `current.env`; failure restores the former application/Caddy release. Run `bash infra/staging/bin/health-check.sh`, `bash
    infra/staging/bin/smoke-test.sh`, and `bash infra/staging/bin/status.sh`.
 
-A populated database upgrade always requires the encrypted backup first. Never
-edit migrations `001`-`051`, delete `bm_migrations.applied`, transfer ownership by
+A populated database upgrade always requires the encrypted backup first. Before a
+052-to-054 or 053-to-054 upgrade, that recovery set is verified against the exact
+old head recorded in its manifest; it is not rejected for differing from the
+candidate and is never relabelled as 054. The restored drill must prove that same
+old head before migration proceeds. Never
+edit migrations `001`-`053`, delete `bm_migrations.applied`, transfer ownership by
 hand, or run a destructive reset. A checksum mismatch is a stop condition.
 
 ## First email login and one-time business bootstrap
@@ -278,7 +282,7 @@ warnings at 30/14/7 days. Run status/health at a reviewed cadence and alert on:
 
 - unhealthy/restarting PostgreSQL, web, worker or Caddy;
 - worker `/ready` failure or queue backlog/failure growth;
-- migration head other than `053_v1_daily_operations_readiness.sql` or checksum mismatch;
+- migration head other than candidate `054_v1_transaction_lifecycle.sql` after migration, or any checksum mismatch;
 - evidence write probe failure or evidence filesystem >80%;
 - backup job failure, missing daily manifest, failed checksum/restore drill, or
   missing off-host receipt;

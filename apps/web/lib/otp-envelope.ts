@@ -2,16 +2,23 @@ export interface OtpResponseTiming {
   readonly now: () => number;
   readonly wait: (milliseconds: number) => Promise<void>;
   readonly durationMilliseconds: number;
+  readonly cleanupMarginMilliseconds: number;
 }
 
 export async function executeOtpPublicEnvelope(input: {
   readonly timing: OtpResponseTiming;
-  readonly eligible: () => Promise<boolean>;
-  readonly deliver: () => Promise<void>;
+  readonly startedAt?: number;
+  readonly eligible: (statementTimeoutMilliseconds: number) => Promise<boolean>;
+  readonly deliver: (timeoutMilliseconds: number) => Promise<void>;
 }): Promise<Response> {
-  const deadline = input.timing.now() + input.timing.durationMilliseconds;
+  const startedAt = input.startedAt ?? input.timing.now();
+  const deadline = startedAt + input.timing.durationMilliseconds;
+  const workDeadline = deadline - input.timing.cleanupMarginMilliseconds;
   try {
-    if (await input.eligible()) await input.deliver();
+    const eligibilityBudget = Math.floor(workDeadline - input.timing.now());
+    const eligible = eligibilityBudget > 0 && await input.eligible(eligibilityBudget);
+    const providerBudget = Math.floor(workDeadline - input.timing.now());
+    if (eligible && providerBudget > 0) await input.deliver(providerBudget);
   } catch {
     // Eligibility and delivery outcomes are private and share one response.
   }

@@ -69,4 +69,22 @@ describe("external authentication mail", () => {
       })).rejects.toThrow("Authentication email could not be sent. Please try again shortly.");
     }
   });
+
+  it("aborts at the supplied remaining budget and awaits bounded transport settlement", async () => {
+    let abortObserved = false;
+    let settled = false;
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        abortObserved = true;
+        setTimeout(() => { settled = true; reject(new DOMException("aborted", "AbortError")); }, 5);
+      }, { once: true });
+    }));
+    await expect(sendResendAuthenticationOtp({
+      email: "bounded@example.invalid", otp: "654321", type: "sign-in",
+      from: "Synthetic Sender <synthetic@example.invalid>", apiKey: "synthetic_api_key",
+      fetchImpl, timeoutMs: 1
+    })).rejects.toThrow("Authentication email could not be sent. Please try again shortly.");
+    expect(abortObserved).toBe(true);
+    expect(settled).toBe(true);
+  });
 });

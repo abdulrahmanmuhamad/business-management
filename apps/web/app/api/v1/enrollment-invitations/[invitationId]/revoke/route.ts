@@ -6,7 +6,7 @@ import { enrollmentHeaders as headers, enrollmentMutationError, enrollmentRateLi
 
 export async function POST(request: Request, context: { params: Promise<{ invitationId: string }> }) {
   if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403, headers });
-  const current = await authenticatedContext();
+  const current = await authenticatedContext().catch(() => null);
   const id = uuidString((await context.params).invitationId);
   const body = strictObjectBody(await request.json().catch(() => null), ["expectedVersion"]);
   if (current === null) { const anonymousLimit = enrollmentRateLimit(request, "enrollment.invitation.revoke"); if (anonymousLimit !== null) return anonymousLimit; return Response.json({ error: "unauthenticated" }, { status: 401, headers }); }

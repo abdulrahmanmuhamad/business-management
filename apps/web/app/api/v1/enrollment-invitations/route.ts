@@ -7,7 +7,7 @@ import { enrollmentHeaders as headers, enrollmentMutationError, enrollmentRateLi
 
 export async function GET(request: Request) {
   if (!requireSameOriginRead(request)) return Response.json({ error: "forbidden" }, { status: 403, headers });
-  const current = await authenticatedContext();
+  const current = await authenticatedContext().catch(() => null);
   if (current === null) { const anonymousLimit = enrollmentRateLimit(request, "enrollment.invitation.list"); if (anonymousLimit !== null) return anonymousLimit; return Response.json({ error: "unauthenticated" }, { status: 401, headers }); }
   const limited = enrollmentRateLimit(request, "enrollment.invitation.list", current);
   if (limited !== null) return limited;
@@ -21,7 +21,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403, headers });
-  const current = await authenticatedContext();
+  const current = await authenticatedContext().catch(() => null);
   if (current === null) { const anonymousLimit = enrollmentRateLimit(request, "enrollment.invitation.create"); if (anonymousLimit !== null) return anonymousLimit; return Response.json({ error: "unauthenticated" }, { status: 401, headers }); }
   const limited = enrollmentRateLimit(request, "enrollment.invitation.create", current);
   if (limited !== null) return limited;

@@ -16,6 +16,7 @@ import {
   revokeEnrollmentInvitation,
   rotateEnrollmentInvitation,
   provisionIdentity,
+  withApplicationTransaction,
   type DatabasePool,
   type FirstBusinessBootstrapInput
 } from "@bm/database";
@@ -41,6 +42,13 @@ afterAll(async () => {
 });
 
 describe("V1 controlled user enrollment", () => {
+  it("cancels eligibility-class database work at its transaction-local statement budget", () =>
+    disposableDatabase(async ({ runtime }) => {
+      await expect(withApplicationTransaction(runtime, async (client) => {
+        await client.query("SELECT pg_sleep(1)");
+      }, 100)).rejects.toMatchObject({ code: "57014" });
+    }));
+
   it("pre-enrolls exactly one normalized unverified first owner with deterministic replay", () =>
     disposableDatabase(async ({ runtime, bootstrap, inspector, urls }) => {
       await Promise.all(Array.from({ length: 4 }, () => enrollFirstOwner(bootstrap, "  FIRST.Owner@Example.Invalid  ")));

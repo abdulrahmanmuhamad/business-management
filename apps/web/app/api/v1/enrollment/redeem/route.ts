@@ -5,7 +5,7 @@ import { enrollmentHeaders as headers, enrollmentMutationError, enrollmentRateLi
 
 export async function POST(request: Request) {
   if (!requireSameOrigin(request)) return Response.json({ state: "unavailable" }, { headers });
-  const current = await authenticatedContext();
+  const current = await authenticatedContext().catch(() => null);
   const body = strictObjectBody(await request.json().catch(() => null), ["token"]);
   if (current === null) { const anonymousLimit = enrollmentRateLimit(request, "enrollment.redeem"); if (anonymousLimit !== null) return anonymousLimit; return Response.json({ error: "unauthenticated" }, { status: 401, headers }); }
   const limited = enrollmentRateLimit(request, "enrollment.redeem", current); if (limited !== null) return limited;

@@ -16,17 +16,42 @@ describe("controlled enrollment remediation", () => {
     ["registered", true, "network"], ["provider malformed 200", true, "malformed"],
     ["provider 429", true, "429"], ["provider 500", true, "500"]
   ])("keeps %s in the same controlled OTP envelope", async (_name, eligible, delivery) => {
-    let now = 100; let waited = -1; let calls = 0;
+    let now = 100; let waited = -1; let calls = 0; let eligibilityBudget = 0; let providerBudget = 0;
     const response = await executeOtpPublicEnvelope({
-      timing: { now: () => now, durationMilliseconds: 5_250, wait: async (milliseconds) => { waited = milliseconds; now += milliseconds; } },
-      eligible: async () => eligible as boolean,
-      deliver: async () => { calls += 1; now += 137; if (delivery !== "success") throw new Error(String(delivery)); }
+      timing: { now: () => now, durationMilliseconds: 5_250, cleanupMarginMilliseconds: 50,
+        wait: async (milliseconds) => { waited = milliseconds; now += milliseconds; } },
+      eligible: async (budget) => { eligibilityBudget = budget; return eligible as boolean; },
+      deliver: async (budget) => { providerBudget = budget; calls += 1; now += 137; if (delivery !== "success") throw new Error(String(delivery)); }
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true });
     expect(now).toBe(5_350);
     expect(waited).toBe(eligible ? 5_113 : 5_250);
+    expect(eligibilityBudget).toBe(5_200);
+    expect(providerBudget).toBe(eligible ? 5_200 : 0);
     expect(calls).toBe(eligible ? 1 : 0);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("pragma")).toBe("no-cache");
+  });
+
+  it.each([
+    ["fast provider", 0, 10, 5_200],
+    ["300ms eligibility", 300, 4_900, 4_900],
+    ["eligibility statement timeout", 5_200, 0, 0],
+    ["complete provider allowance", 0, 5_200, 5_200],
+    ["provider abort settlement", 0, 5_220, 5_200]
+  ])("keeps the %s case inside the absolute deadline", async (_name, eligibilityTime, deliveryTime, expectedProviderBudget) => {
+    let now = 1_000; let calls = 0;
+    const response = await executeOtpPublicEnvelope({
+      timing: { now: () => now, durationMilliseconds: 5_250, cleanupMarginMilliseconds: 50,
+        wait: async (milliseconds) => { now += milliseconds; } },
+      eligible: async (budget) => { now += Math.min(eligibilityTime as number, budget); return eligibilityTime < budget; },
+      deliver: async (budget) => { calls += 1; expect(budget).toBe(expectedProviderBudget); now += deliveryTime as number; }
+    });
+    expect(response.status).toBe(200);
+    expect(now - 1_000).toBe(5_250);
+    expect(now - 1_000).toBeLessThanOrEqual(5_275);
+    expect(calls).toBe(expectedProviderBudget === 0 ? 0 : 1);
   });
 
   it("uses exact fields and scope for both owner and delegated authority", () => {

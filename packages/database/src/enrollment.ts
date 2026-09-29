@@ -97,13 +97,18 @@ export async function enrollmentInvitationStatus(pool: DatabasePool, secret: str
   });
 }
 
-export async function enrollmentEmailEligible(pool: DatabasePool, email: string): Promise<boolean> {
+export async function enrollmentEmailEligible(pool: DatabasePool, email: string, options?: {
+  readonly invitationSecret?: string;
+  readonly statementTimeoutMilliseconds?: number;
+}): Promise<boolean> {
   return withApplicationTransaction(pool, async (client) => {
     const query = await client.query<{ eligible: boolean }>(
-      "SELECT bm.user_enrollment_email_eligible($1::text) AS eligible", [email]
+      `SELECT bm.user_enrollment_email_eligible($1::text)
+        AND ($2::text IS NULL OR bm.user_enrollment_token_allows_email($2::text,$1::text)) AS eligible`,
+      [email, options?.invitationSecret === undefined ? null : hashEnrollmentSecret(options.invitationSecret)]
     );
     return query.rows[0]?.eligible === true;
-  });
+  }, options?.statementTimeoutMilliseconds);
 }
 
 export async function enrollmentTokenAllowsEmail(pool: DatabasePool, secret: string, email: string): Promise<boolean> {

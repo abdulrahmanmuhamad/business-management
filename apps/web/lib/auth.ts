@@ -8,7 +8,7 @@ import {
 } from "@bm/database";
 import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins";
-import { sendAuthenticationOtp } from "./otp-transport";
+import { sendAuthenticationOtp, withAuthenticationOtpDeliveryTimeout } from "./otp-transport";
 import { authenticationIpOptions, resolveAuthEnvironment } from "./auth-environment";
 import { executeOtpPublicEnvelope, type OtpResponseTiming } from "./otp-envelope";
 
@@ -199,12 +199,15 @@ export const auth = createBusinessAuth();
 
 export const OTP_PUBLIC_RESPONSE_DURATION_MILLISECONDS = 5_250;
 export const OTP_PUBLIC_RESPONSE_TOLERANCE_MILLISECONDS = 25;
+export const OTP_PUBLIC_CLEANUP_MARGIN_MILLISECONDS = 50;
 
 const defaultOtpTiming: OtpResponseTiming = {
   now: () => performance.now(),
   wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
   durationMilliseconds: environment.mode === "test" || environment.mode === "ci"
-    ? 1 : OTP_PUBLIC_RESPONSE_DURATION_MILLISECONDS
+    ? 250 : OTP_PUBLIC_RESPONSE_DURATION_MILLISECONDS,
+  cleanupMarginMilliseconds: environment.mode === "test" || environment.mode === "ci"
+    ? 25 : OTP_PUBLIC_CLEANUP_MARGIN_MILLISECONDS
 };
 
 export function createBusinessAuthRequestHandler(
@@ -212,8 +215,9 @@ export function createBusinessAuthRequestHandler(
   database: DatabasePool,
   secret = environment.secret,
   timing: OtpResponseTiming = defaultOtpTiming
-): (request: Request, additionalEligibility?: (email: string) => Promise<boolean>) => Promise<Response> {
-  return async (request, additionalEligibility) => {
+): (request: Request, invitationSecret?: string) => Promise<Response> {
+  return async (request, invitationSecret) => {
+    const requestStartedAt = timing.now();
     if (request.method === "POST") {
       const path = authenticationPath(request.url);
       const rule = path === undefined ? undefined : otpPrincipalRules.get(path);
@@ -234,10 +238,13 @@ export function createBusinessAuthRequestHandler(
               });
             }
             if (path === "/email-otp/send-verification-otp") {
-              return executeOtpPublicEnvelope({ timing,
-                eligible: async () => await enrollmentEmailEligible(database, email) &&
-                  (additionalEligibility === undefined || await additionalEligibility(email)),
-                deliver: async () => { await businessAuth.handler(request); }
+              return executeOtpPublicEnvelope({ timing, startedAt: requestStartedAt,
+                eligible: async (statementTimeoutMilliseconds) => enrollmentEmailEligible(database, email, {
+                  ...(invitationSecret === undefined ? {} : { invitationSecret }), statementTimeoutMilliseconds
+                }),
+                deliver: async (timeoutMilliseconds) => withAuthenticationOtpDeliveryTimeout(
+                  timeoutMilliseconds, async () => { await businessAuth.handler(request); }, timing.now
+                )
               });
             }
           } catch {

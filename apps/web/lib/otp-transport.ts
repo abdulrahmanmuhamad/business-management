@@ -9,6 +9,15 @@ interface CapturedOtp {
 const captured = new Map<string, CapturedOtp>();
 const defaultResendEndpoint = "https://api.resend.com/emails";
 const resendTimeoutMs = 5000;
+const deliveryDeadline = new AsyncLocalStorage<{ readonly deadline: number; readonly now: () => number }>();
+
+export function withAuthenticationOtpDeliveryTimeout<T>(
+  timeoutMilliseconds: number,
+  callback: () => Promise<T>,
+  now: () => number = () => performance.now()
+): Promise<T> {
+  return deliveryDeadline.run({ deadline: now() + Math.max(1, Math.floor(timeoutMilliseconds)), now }, callback);
+}
 
 function captureAllowed(): boolean {
   return ["development", "test", "ci"].includes(process.env.BM_ENV ?? "");
@@ -26,11 +35,15 @@ export async function sendAuthenticationOtp(input: {
   if ((process.env.AUTH_MAIL_MODE ?? "") !== "external") {
     throw new Error("Authentication email delivery is not configured.");
   }
+  const budget = deliveryDeadline.getStore();
+  const remainingTimeout = budget === undefined
+    ? resendTimeoutMs : Math.max(1, Math.floor(budget.deadline - budget.now()));
   await sendResendAuthenticationOtp({
     ...input,
     from: process.env.AUTH_MAIL_FROM ?? "",
     apiKey: process.env.RESEND_API_KEY ?? "",
-    endpoint: defaultResendEndpoint
+    endpoint: defaultResendEndpoint,
+    timeoutMs: Math.min(resendTimeoutMs, remainingTimeout)
   });
 }
 
@@ -96,3 +109,4 @@ export async function sendResendAuthenticationOtp(input: {
     clearTimeout(timer);
   }
 }
+import { AsyncLocalStorage } from "node:async_hooks";

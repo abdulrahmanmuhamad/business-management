@@ -1,33 +1,165 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { enrollmentHeaders, enrollmentMutationError, enrollmentRateLimit } from "../../apps/web/lib/enrollment-http";
 
-const contract = JSON.parse(readFileSync("docs/m0/contracts/openapi.json", "utf8")) as {
-  paths: Record<string, Record<string, Record<string, unknown>>>;
-};
+type JsonObject = Record<string, unknown>;
+interface JsonMedia {
+  readonly schema: unknown;
+  readonly example?: unknown;
+  readonly examples?: Record<string, { readonly value: unknown }>;
+}
+interface JsonResponse {
+  readonly $ref?: string;
+  readonly headers?: Record<string, { readonly schema?: { readonly const?: string } }>;
+  readonly content?: { readonly "application/json"?: JsonMedia };
+}
+interface JsonOperation {
+  readonly requestBody?: { readonly content?: { readonly "application/json"?: JsonMedia } };
+  readonly responses: Record<string, JsonResponse>;
+}
+interface OpenApiDocument {
+  readonly paths: Record<string, Record<string, JsonOperation>>;
+  readonly components: { readonly responses: Record<string, JsonResponse> };
+}
+const rawContract: unknown = JSON.parse(readFileSync("docs/m0/contracts/openapi.json", "utf8"));
+const contract = rawContract as OpenApiDocument;
+const generated = readFileSync("packages/contracts/src/generated/openapi.json");
+const canonical = readFileSync("docs/m0/contracts/openapi.json");
+const operations = [
+  ["/enrollment-invitations", "get", ["200", "401", "403", "429"]],
+  ["/enrollment-invitations", "post", ["201", "400", "401", "403", "409", "429"]],
+  ["/enrollment-invitations/{invitationId}/rotate", "post", ["200", "400", "401", "403", "409", "429"]],
+  ["/enrollment-invitations/{invitationId}/revoke", "post", ["200", "400", "401", "403", "409", "429"]],
+  ["/enrollment/status", "post", ["200", "429"]],
+  ["/enrollment/otp", "post", ["200", "429"]],
+  ["/enrollment/redeem", "post", ["200", "400", "401", "403", "409", "429"]]
+] as const;
+
+function pointer(ref: string): unknown {
+  let current: unknown = rawContract;
+  for (const encodedKey of ref.slice(2).split("/")) {
+    const key = encodedKey.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (current === null || typeof current !== "object" || Array.isArray(current)) throw new TypeError(`Invalid contract pointer ${ref}`);
+    current = (current as JsonObject)[key];
+  }
+  return current;
+}
+
+function dereference(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(dereference);
+  if (value === null || typeof value !== "object") return value;
+  const object = value as JsonObject;
+  if (typeof object.$ref === "string" && object.$ref.startsWith("#/")) return dereference(pointer(object.$ref));
+  return Object.fromEntries(Object.entries(object).map(([key, child]) => [key, dereference(child)]));
+}
+
+function validate(schema: unknown, value: unknown): boolean {
+  const resolved = dereference(schema) as JsonObject;
+  if (Array.isArray(resolved.oneOf)) return resolved.oneOf.filter((branch) => validate(branch, value)).length === 1;
+  if ("const" in resolved && value !== resolved.const) return false;
+  if (Array.isArray(resolved.enum) && !resolved.enum.includes(value)) return false;
+  if (resolved.type === "object") {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    const record = value as JsonObject;
+    if (Array.isArray(resolved.required) && resolved.required.some((key) => typeof key === "string" && !(key in record))) return false;
+    const properties = resolved.properties as JsonObject | undefined;
+    if (resolved.additionalProperties === false && Object.keys(record).some((key) => properties === undefined || !(key in properties))) return false;
+    return Object.entries(record).every(([key, child]) => properties?.[key] === undefined || validate(properties[key], child));
+  }
+  if (resolved.type === "array") return Array.isArray(value) && value.every((item) => validate(resolved.items, item));
+  if (resolved.type === "string") {
+    if (typeof value !== "string") return false;
+    if (typeof resolved.minLength === "number" && value.length < resolved.minLength) return false;
+    if (typeof resolved.maxLength === "number" && value.length > resolved.maxLength) return false;
+    if (typeof resolved.pattern === "string" && !(new RegExp(resolved.pattern, "u")).test(value)) return false;
+    if (resolved.format === "uuid" && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)) return false;
+    if (resolved.format === "email" && !/^[^@\s]+@[^@\s]+$/u.test(value)) return false;
+    if (resolved.format === "date-time" && Number.isNaN(Date.parse(value))) return false;
+  }
+  if (resolved.type === "integer") {
+    if (!Number.isInteger(value)) return false;
+    if (typeof resolved.minimum === "number" && (value as number) < resolved.minimum) return false;
+    if (typeof resolved.maximum === "number" && (value as number) > resolved.maximum) return false;
+  }
+  if (resolved.type === "boolean" && typeof value !== "boolean") return false;
+  return true;
+}
+
+function resolvedResponse(response: JsonResponse): JsonResponse {
+  return typeof response.$ref === "string" ? pointer(response.$ref) as JsonResponse : response;
+}
+
+function expectPrivate(response: Response): void {
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  expect(response.headers.get("pragma")).toBe("no-cache");
+}
 
 describe("controlled enrollment OpenAPI contract", () => {
-  const operations = [
-    ["/enrollment-invitations", "get", false], ["/enrollment-invitations", "post", true],
-    ["/enrollment-invitations/{invitationId}/rotate", "post", true],
-    ["/enrollment-invitations/{invitationId}/revoke", "post", true],
-    ["/enrollment/status", "post", false], ["/enrollment/otp", "post", false],
-    ["/enrollment/redeem", "post", true]
-  ] as const;
-
-  it.each(operations)("fully specifies %s %s", (path, method, idempotent) => {
-    const operation = contract.paths[path]?.[method];
-    expect(operation).toBeDefined();
-    expect(operation?.responses).toBeDefined();
-    if (method === "post") expect(operation?.requestBody).toBeDefined();
-    const parameters = (operation?.parameters ?? []) as { name?: string }[];
-    expect(parameters.some((parameter) => parameter.name === "Idempotency-Key")).toBe(idempotent);
-    expect(Object.keys(operation?.responses as object)).toContain("429");
+  it.each(operations)("documents exactly the runtime statuses and private headers for %s %s", (path, method, statuses) => {
+    const operation = contract.paths[path][method];
+    expect(Object.keys(operation.responses).sort()).toEqual([...statuses].sort());
+    for (const response of Object.values(operation.responses)) {
+      const headers = resolvedResponse(response).headers;
+      expect(headers?.["Cache-Control"]?.schema?.const).toBe("private, no-store");
+      expect(headers?.Pragma?.schema?.const).toBe("no-cache");
+    }
   });
 
-  it("declares public status/OTP and authenticated redeem with explicit 401", () => {
-    expect(contract.paths["/enrollment/status"]?.post?.security).toEqual([]);
-    expect(contract.paths["/enrollment/otp"]?.post?.security).toEqual([]);
-    expect(contract.paths["/enrollment/redeem"]?.post?.security).toBeUndefined();
-    expect(contract.paths["/enrollment/redeem"]?.post?.responses).toHaveProperty("401");
+  it("uses an exact redeem discriminated union", () => {
+    const schema = contract.paths["/enrollment/redeem"].post.responses["200"].content["application/json"].schema;
+    expect(validate(schema, { state: "redeemed", membership_id: "22222222-2222-4222-8222-222222222222" })).toBe(true);
+    expect(validate(schema, { state: "unavailable" })).toBe(true);
+    expect(validate(schema, { state: "redeemed" })).toBe(false);
+    expect(validate(schema, { state: "unavailable", membership_id: "22222222-2222-4222-8222-222222222222" })).toBe(false);
+  });
+
+  it("validates every canonical enrollment request and response example", () => {
+    let exampleCount = 0;
+    for (const [path, method] of operations) {
+      const operation = contract.paths[path][method];
+      const requestMedia = operation.requestBody?.content?.["application/json"];
+      if (requestMedia?.example !== undefined) {
+        expect(validate(requestMedia.schema, requestMedia.example), `${method} ${path} request`).toBe(true);
+        exampleCount += 1;
+      }
+      for (const [status, responseOrRef] of Object.entries(operation.responses)) {
+        const media = resolvedResponse(responseOrRef).content?.["application/json"];
+        if (media?.example !== undefined) {
+          expect(validate(media.schema, media.example), `${method} ${path} ${status}`).toBe(true);
+          exampleCount += 1;
+        }
+        for (const [name, example] of Object.entries(media?.examples ?? {})) {
+          expect(validate(media.schema, example.value), `${method} ${path} ${status} ${name}`).toBe(true);
+          exampleCount += 1;
+        }
+      }
+    }
+    expect(exampleCount).toBeGreaterThanOrEqual(13);
+  });
+
+  it("keeps canonical and generated OpenAPI byte-identical", () => {
+    expect(generated.equals(canonical)).toBe(true);
+  });
+
+  it("actual shared success, rate-limit and bounded-error responses carry private headers", () => {
+    const request = new Request("http://localhost/enrollment/otp");
+    const current = {
+      session: { session: { id: "33333333-3333-4333-8333-333333333333" } },
+      policy: { userId: "44444444-4444-4444-8444-444444444444", tenantId: "55555555-5555-4555-8555-555555555555" }
+    };
+    let rateLimited: Response | null = null;
+    for (let attempt = 0; attempt <= 30; attempt += 1) {
+      rateLimited = enrollmentRateLimit(request, "enrollment.otp", current);
+    }
+    expect(rateLimited?.status).toBe(429);
+    const responses = [
+      Response.json({ success: true }, { headers: enrollmentHeaders }),
+      rateLimited as Response,
+      enrollmentMutationError({ code: "BM422" }),
+      enrollmentMutationError({ code: "BM409", constraint: "user_enrollment_idempotency_conflict" }),
+      enrollmentMutationError({ code: "BM409", constraint: "user_enrollment_state_conflict" }),
+      enrollmentMutationError(new Error("bounded internal failure"))
+    ];
+    for (const response of responses) expectPrivate(response);
   });
 });

@@ -97,8 +97,11 @@ export async function withTenantTransaction<T>(
  */
 export async function withApplicationTransaction<T>(
   pool: DatabasePool,
-  callback: (client: TenantClient) => Promise<T>
+  callback: (client: TenantClient) => Promise<T>,
+  statementTimeoutMilliseconds?: number
 ): Promise<T> {
+  const statementDeadline = statementTimeoutMilliseconds === undefined
+    ? undefined : performance.now() + statementTimeoutMilliseconds;
   const client = await pool.connect();
   let discard = false;
   const onError = (error: Error): void => {
@@ -110,6 +113,11 @@ export async function withApplicationTransaction<T>(
   client.on("error", onError);
   try {
     await client.query("BEGIN");
+    if (statementDeadline !== undefined) {
+      const boundedTimeout = Math.floor(statementDeadline - performance.now());
+      if (boundedTimeout < 1) throw new Error("Database statement budget was exhausted before execution.");
+      await client.query("SELECT set_config('statement_timeout', $1, true)", [`${boundedTimeout}ms`]);
+    }
     await client.query("SET LOCAL ROLE bm_app");
     const result = await callback(client);
     await client.query("COMMIT");

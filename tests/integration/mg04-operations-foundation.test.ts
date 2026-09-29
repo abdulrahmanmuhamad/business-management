@@ -3058,9 +3058,10 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
           AND relname=ANY($1::text[])
         ORDER BY relname`,
       [["business_days", "economic_events", "operation_records",
-        "operation_record_revisions", "operation_revision_evidence", "safe_drop_revisions"]]
+        "operation_record_revisions", "operation_revision_evidence", "safe_drop_revisions",
+        "safe_drop_cancellations"]]
     );
-    expect(tables.rows).toHaveLength(6);
+    expect(tables.rows).toHaveLength(7);
     expect(tables.rows.every((row) => row.relrowsecurity && row.relforcerowsecurity)).toBe(true);
     const directDml = await inspector.query<{ role_name: string; has_dml: boolean }>(
       `SELECT role_scope.role_name,
@@ -3072,7 +3073,8 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
         GROUP BY role_scope.role_name
         ORDER BY role_scope.role_name`,
       [["business_days", "economic_events", "operation_records",
-        "operation_record_revisions", "operation_revision_evidence", "safe_drop_revisions"]]
+        "operation_record_revisions", "operation_revision_evidence", "safe_drop_revisions",
+        "safe_drop_cancellations"]]
     );
     expect(directDml.rows).toEqual([
       { role_name: "bm_app", has_dml: false },
@@ -3107,9 +3109,10 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
         WHERE procedure.pronamespace='bm'::regnamespace
           AND procedure.proname=ANY($1::text[])
         ORDER BY procedure.proname`,
-      [["create_safe_drop", "get_safe_drop", "list_safe_drops"]]
+      [["cancel_safe_drop", "correct_safe_drop", "create_safe_drop", "get_safe_drop",
+        "list_safe_drop_revisions", "list_safe_drops"]]
     );
-    expect(functions.rows).toHaveLength(3);
+    expect(functions.rows).toHaveLength(7);
     expect(functions.rows.every((row) => row.owner === "bm_queue_executor" &&
       row.search_path === "search_path=pg_catalog")).toBe(true);
   });

@@ -3,7 +3,8 @@ import { requireSameOrigin, uuidString } from "../../../../../../lib/api-securit
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
 import { createPayoutApplication, listPayoutsApplication, operationsSession } from "../../../../../../lib/operations";
 import { isOperationsJsonRequest, operationsAuthorityVersion, operationsError, operationsIdempotencyKey,
-  operationsRateLimitError, parseOperationsLimit, payoutDatabaseError, readOperationsJson } from "../../../../../../lib/operations-api";
+  operationsRateLimitError, parseOperationStatus, parseOperationsLimit, payoutDatabaseError,
+  readOperationsJson } from "../../../../../../lib/operations-api";
 import { encodePayoutCursor, parsePayoutCursor, payoutCursorSecret, type PayoutCursorScope } from "../../../../../../lib/payout-cursor";
 import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
 
@@ -42,19 +43,21 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
   if (uuidString(locationId) === null || current.policy.tenantId === undefined) {
     return operationsError("NOT_FOUND", 404, "The requested payout scope was not found.");
   }
-  const url = new URL(request.url), allowed = ["business_date", "cursor", "limit"];
+  const url = new URL(request.url), allowed = ["business_date", "cursor", "limit", "status"];
   if ([...url.searchParams.keys()].some((key) => !allowed.includes(key)) ||
       allowed.some((key) => url.searchParams.getAll(key).length > 1)) {
     return operationsError("INVALID_REQUEST", 400, "Payout query is invalid.");
   }
   const businessDate = url.searchParams.get("business_date");
   if (!isSafeDropBusinessDate(businessDate)) return operationsError("INVALID_REQUEST", 400, "A valid business_date is required.");
+  const status = parseOperationStatus(url.searchParams.get("status"));
+  if (status === null) return operationsError("INVALID_REQUEST", 400, "Payout status is invalid.");
   const requestedLimit = url.searchParams.has("limit") ? parseOperationsLimit(url.searchParams.get("limit")) : null;
   if (url.searchParams.has("limit") && requestedLimit === null) return operationsError("INVALID_REQUEST", 400, "Payout query is invalid.");
   const authority = (domain: string) => operationsAuthorityVersion(current.policy, domain);
   const scope: PayoutCursorScope = { actorUserId: current.session.user.id, sessionId: current.session.session.id,
     tenantId: current.policy.tenantId, locationId, supportGrantId: current.policy.supportGrantId ?? null,
-    businessDate, operationsAuthority: authority("payout:operations:v1"),
+    businessDate, status, operationsAuthority: authority("payout:operations:v1"),
     payrollAuthority: authority("payout:payroll:v1"), employeeAuthority: authority("payout:employee:v1") };
   try {
     const secret = payoutCursorSecret(), cursorValue = url.searchParams.get("cursor");
@@ -66,7 +69,7 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
       return operationsError("INVALID_REQUEST", 400, "Payout cursor limit cannot change.");
     }
     const result = await listPayoutsApplication(policyPool(), { ...operationsSession(current), locationId,
-      businessDate, limit, ...(cursor === null ? {} : { continuation: { snapshotId: cursor.snapshotId,
+      businessDate, status, limit, ...(cursor === null ? {} : { continuation: { snapshotId: cursor.snapshotId,
         asOf: cursor.asOf, after: cursor.after } }) });
     const nextCursor = result.foundation.nextKey === null ? null : encodePayoutCursor(secret, scope, {
       snapshotId: result.foundation.snapshotId, asOf: result.foundation.asOf, limit, after: result.foundation.nextKey });

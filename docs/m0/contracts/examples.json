@@ -17,6 +17,81 @@
       }
     },
     {
+      "name": "safe drop correction with expected immutable head",
+      "schema": "SafeDropCorrection",
+      "valid": true,
+      "value": {
+        "expected_revision_id": "00000000-0000-4000-8000-000000000301",
+        "occurred_at": "2026-09-10T21:15:00Z",
+        "category": "Reg Safe",
+        "amount": { "currency": "USD", "minor_units": "91000" },
+        "pnc_machine_id": null,
+        "notes": "Count corrected against source receipt.",
+        "evidence_ids": ["00000000-0000-4000-8000-000000000302"]
+      }
+    },
+    {
+      "name": "safe drop cancellation requires normalized reason",
+      "schema": "SafeDropCancellation",
+      "valid": true,
+      "value": {
+        "expected_version": 2,
+        "cancellation_reason": "Duplicate Safe Drop entered in error."
+      }
+    },
+    {
+      "name": "safe drop cancellation rejects blank reason",
+      "schema": "SafeDropCancellation",
+      "valid": false,
+      "value": {
+        "expected_version": 2,
+        "cancellation_reason": "   "
+      }
+    },
+    {
+      "name": "safe drop retained cancellation revision",
+      "schema": "SafeDropRevision",
+      "valid": true,
+      "value": {
+        "revision_id": "00000000-0000-4000-8000-000000000303",
+        "revision_number": 3,
+        "version": 3,
+        "committed_at": "2026-09-11T12:00:00Z",
+        "transition": "cancelled",
+        "actor": { "id": "00000000-0000-4000-8000-000000000304", "kind": "user" },
+        "safe_drop": {
+          "id": "00000000-0000-4000-8000-000000000305",
+          "tenant_id": "00000000-0000-4000-8000-000000000306",
+          "location_id": "00000000-0000-4000-8000-000000000307",
+          "version": 3,
+          "original_author_id": "00000000-0000-4000-8000-000000000308",
+          "created_at": "2026-09-10T21:01:00Z",
+          "updated_at": "2026-09-11T12:00:00Z",
+          "occurred_at": "2026-09-10T21:15:00Z",
+          "business_date": "2026-09-10",
+          "shift_assignment_id": null,
+          "editable_until": "2026-09-12T09:01:00Z",
+          "source_kind": "manual",
+          "status": "cancelled",
+          "economic_event_id": "00000000-0000-4000-8000-000000000309",
+          "notes": "Count corrected against source receipt.",
+          "evidence_ids": ["00000000-0000-4000-8000-000000000302"],
+          "category": "Reg Safe",
+          "amount": { "currency": "USD", "minor_units": "91000" },
+          "pnc_machine_id": null,
+          "revision_id": "00000000-0000-4000-8000-000000000303",
+          "revision_number": 3,
+          "correction_deadline_at": "2026-09-12T09:01:00Z",
+          "is_active_for_operational_totals": false,
+          "cancellation": {
+            "cancelled_at": "2026-09-11T12:00:00Z",
+            "cancelled_by": "00000000-0000-4000-8000-000000000304",
+            "reason": "Duplicate Safe Drop entered in error."
+          }
+        }
+      }
+    },
+    {
       "name": "paginated safe drop page carries full-day snapshot totals",
       "schema": "SafeDropPage",
       "valid": true,

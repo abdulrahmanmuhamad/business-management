@@ -39,6 +39,24 @@ export interface SafeDropCreateCommand {
   readonly pncMachineId: string | null;
 }
 
+export interface SafeDropExpectedCurrentCommand {
+  readonly expectedVersion?: number;
+  readonly expectedRevisionId?: string;
+}
+
+export interface SafeDropCorrectionCommand extends SafeDropExpectedCurrentCommand {
+  readonly occurredAt: string;
+  readonly notes?: string;
+  readonly evidenceIds?: readonly string[];
+  readonly category: SafeDropCategoryValue;
+  readonly amount: { readonly currency: string; readonly minorUnits: string };
+  readonly pncMachineId: string | null;
+}
+
+export interface SafeDropCancellationCommand extends SafeDropExpectedCurrentCommand {
+  readonly cancellationReason: string;
+}
+
 export interface SafeDropSourceProjection {
   readonly id: string;
   readonly tenantId: string;
@@ -59,6 +77,12 @@ export interface SafeDropSourceProjection {
   readonly category: SafeDropCategoryValue;
   readonly amount: { readonly currency: string; readonly minorUnits: string };
   readonly pncMachineId: string | null;
+  readonly revisionId?: string;
+  readonly revisionNumber?: number;
+  readonly correctionDeadlineAt?: string;
+  readonly isActiveForOperationalTotals?: boolean;
+  readonly cancellation?: { readonly cancelledAt: string; readonly cancelledBy: string; readonly reason: string };
+  readonly capabilities?: { readonly canCorrect: boolean; readonly canCancel: boolean };
 }
 
 export interface SafeDropTotalsSourceProjection {
@@ -91,6 +115,27 @@ export interface PublicSafeDrop {
   readonly category: SafeDropCategoryValue;
   readonly amount: { readonly currency: string; readonly minor_units: string };
   readonly pnc_machine_id: string | null;
+  readonly revision_id?: string;
+  readonly revision_number?: number;
+  readonly correction_deadline_at?: string;
+  readonly is_active_for_operational_totals?: boolean;
+  readonly cancellation?: { readonly cancelled_at: string; readonly cancelled_by: string; readonly reason: string };
+  readonly capabilities?: { readonly can_correct: boolean; readonly can_cancel: boolean };
+}
+
+export interface SafeDropRevisionSource {
+  readonly revision_id: string;
+  readonly revision_number: number;
+  readonly version: number;
+  readonly committed_at: string;
+  readonly transition: "created" | "corrected" | "cancelled";
+  readonly actor: { readonly id: string; readonly kind: "user" | "support" | "service" };
+  readonly safe_drop: SafeDropSourceProjection;
+}
+
+export interface SafeDropMutationResultSource {
+  readonly safeDrop: SafeDropSourceProjection;
+  readonly revision: SafeDropRevisionSource;
 }
 
 export interface PublicSafeDropTotals {
@@ -193,6 +238,43 @@ export function parseSafeDropCreate(value: unknown): SafeDropCreateCommand | nul
   };
 }
 
+export function parseSafeDropCorrection(value: unknown): SafeDropCorrectionCommand | null {
+  const body = strictObject(value, [
+    "expected_version", "expected_revision_id", "occurred_at", "notes", "evidence_ids",
+    "category", "amount", "pnc_machine_id"
+  ]);
+  if (body === null) return null;
+  const expected = parseExpectedCurrent(body);
+  if (expected === null) return null;
+  const parsed = parseSafeDropCreate({
+    occurred_at: body.occurred_at,
+    shift_assignment_id: null,
+    ...(body.notes === undefined ? {} : { notes: body.notes }),
+    ...(body.evidence_ids === undefined ? {} : { evidence_ids: body.evidence_ids }),
+    category: body.category,
+    amount: body.amount,
+    pnc_machine_id: body.pnc_machine_id
+  });
+  if (parsed === null) return null;
+  return {
+    ...expected,
+    occurredAt: parsed.occurredAt,
+    ...(parsed.notes === undefined ? {} : { notes: parsed.notes }),
+    ...(parsed.evidenceIds === undefined ? {} : { evidenceIds: parsed.evidenceIds }),
+    category: parsed.category,
+    amount: parsed.amount,
+    pncMachineId: parsed.pncMachineId
+  };
+}
+
+export function parseSafeDropCancellation(value: unknown): SafeDropCancellationCommand | null {
+  const body = strictObject(value, ["expected_version", "expected_revision_id", "cancellation_reason"]);
+  if (body === null || Object.keys(body).length !== 2) return null;
+  const expected = parseExpectedCurrent(body);
+  const reason = normalizedText(body.cancellation_reason, 4000);
+  return expected === null || reason === null ? null : { ...expected, cancellationReason: reason };
+}
+
 function projectMoney(value: { readonly currency: string; readonly minorUnits: string }) {
   return { currency: value.currency, minor_units: value.minorUnits };
 }
@@ -217,8 +299,52 @@ export function projectSafeDrop(value: SafeDropSourceProjection): PublicSafeDrop
     evidence_ids: [...value.evidenceIds],
     category: value.category,
     amount: projectMoney(value.amount),
-    pnc_machine_id: value.pncMachineId
+    pnc_machine_id: value.pncMachineId,
+    ...(value.revisionId === undefined ? {} : { revision_id: value.revisionId }),
+    ...(value.revisionNumber === undefined ? {} : { revision_number: value.revisionNumber }),
+    ...(value.correctionDeadlineAt === undefined ? {} : {
+      correction_deadline_at: value.correctionDeadlineAt
+    }),
+    ...(value.isActiveForOperationalTotals === undefined ? {} : {
+      is_active_for_operational_totals: value.isActiveForOperationalTotals
+    }),
+    ...(value.cancellation === undefined ? {} : { cancellation: {
+      cancelled_at: value.cancellation.cancelledAt,
+      cancelled_by: value.cancellation.cancelledBy,
+      reason: value.cancellation.reason
+    } }),
+    ...(value.capabilities === undefined ? {} : { capabilities: {
+      can_correct: value.capabilities.canCorrect,
+      can_cancel: value.capabilities.canCancel
+    } })
   };
+}
+
+export function projectSafeDropRevision(value: SafeDropRevisionSource): Record<string, unknown> {
+  if (!uuid(value.revision_id) || !Number.isSafeInteger(value.revision_number) ||
+      value.revision_number < 1 || !Number.isSafeInteger(value.version) || value.version < 1 ||
+      !isSafeDropInstant(value.committed_at) ||
+      !["created", "corrected", "cancelled"].includes(value.transition) ||
+      !uuid(value.actor.id) || !["user", "support", "service"].includes(value.actor.kind)) {
+    throw new TypeError("Safe Drop revision projection is inconsistent.");
+  }
+  return {
+    revision_id: value.revision_id,
+    revision_number: value.revision_number,
+    version: value.version,
+    committed_at: value.committed_at,
+    transition: value.transition,
+    actor: { id: value.actor.id, kind: value.actor.kind },
+    safe_drop: projectSafeDrop(value.safe_drop)
+  };
+}
+
+export function projectSafeDropMutationResult(value: SafeDropMutationResultSource): Record<string, unknown> {
+  return { safe_drop: projectSafeDrop(value.safeDrop), revision: projectSafeDropRevision(value.revision) };
+}
+
+export function projectSafeDropRevisionPage(items: readonly SafeDropRevisionSource[], nextCursor: string | null) {
+  return { items: items.map(projectSafeDropRevision), next_cursor: nextCursor };
 }
 
 export function projectSafeDropTotals(value: SafeDropTotalsSourceProjection): PublicSafeDropTotals {

@@ -255,6 +255,9 @@
         "expected_version": {
           "$ref": "#/$defs/Version"
         },
+        "expected_revision_id": {
+          "$ref": "#/$defs/Id"
+        },
         "pnc_machine_id": {
           "anyOf": [
             {
@@ -270,10 +273,12 @@
         "occurred_at",
         "category",
         "amount",
-        "expected_version",
         "pnc_machine_id"
       ],
       "allOf": [
+        {
+          "$ref": "#/$defs/PayoutExpectedCurrent"
+        },
         {
           "if": {
             "properties": {
@@ -301,7 +306,7 @@
           }
         }
       ],
-      "description": "PNC Safe requires configured same-location machine attribution valid at occurrence; other categories require null. Liquid Cash classifies/moves existing cash, never revenue/operating expense. P2 destination mapping deferred. Machine/time correction retains original author/deadline and invalidates old/new scopes."
+      "description": "Creates one immutable Safe Drop revision after current authority and the expected authoritative head are checked atomically. PNC Safe requires configured same-location machine attribution valid at occurrence; other categories require null. Liquid Cash classifies/moves existing cash, never revenue/operating expense. Correction retains the original author and initial server-save deadline and invalidates old/new business-date and machine scopes."
     },
     "SafeDrop": {
       "type": "object",
@@ -403,6 +408,24 @@
               "type": "null"
             }
           ]
+        },
+        "revision_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision_number": {
+          "$ref": "#/$defs/Version"
+        },
+        "correction_deadline_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "is_active_for_operational_totals": {
+          "type": "boolean"
+        },
+        "cancellation": {
+          "$ref": "#/$defs/SafeDropCancellationSummary"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/SafeDropCapabilities"
         }
       },
       "required": [
@@ -454,7 +477,75 @@
           }
         }
       ],
-      "description": "PNC Safe requires configured same-location machine attribution valid at occurrence; other categories require null. Liquid Cash classifies/moves existing cash, never revenue/operating expense. P2 destination mapping deferred. Machine/time correction retains original author/deadline and invalidates old/new scopes."
+      "description": "Current or historical immutable Safe Drop projection. PNC Safe requires configured same-location machine attribution valid at occurrence; other categories require null. Liquid Cash classifies/moves existing cash, never revenue/operating expense. The correction deadline is anchored to the original server save and never resets. Generic lists omit cancellation and capability metadata."
+    },
+    "SafeDropCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "can_correct": { "type": "boolean" },
+        "can_cancel": { "type": "boolean" }
+      },
+      "required": ["can_correct", "can_cancel"],
+      "description": "Current server-authoritative action capability for this record. Clients may hide controls but must not treat this projection as mutation authority."
+    },
+    "SafeDropCancellationSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cancelled_at": { "$ref": "#/$defs/Instant" },
+        "cancelled_by": { "$ref": "#/$defs/Id" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 4000, "pattern": ".*\\S.*" }
+      },
+      "required": ["cancelled_at", "cancelled_by", "reason"],
+      "description": "Authorized detail/history cancellation metadata. Generic list projections omit this private reason."
+    },
+    "SafeDropCancellation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_version": { "$ref": "#/$defs/Version" },
+        "expected_revision_id": { "$ref": "#/$defs/Id" },
+        "cancellation_reason": { "type": "string", "minLength": 1, "maxLength": 4000, "pattern": ".*\\S.*" }
+      },
+      "required": ["cancellation_reason"],
+      "allOf": [{ "$ref": "#/$defs/PayoutExpectedCurrent" }],
+      "description": "Explicit immutable Safe Drop cancellation. The normalized reason is required for every caller; cancellation retains all earlier revisions and Evidence links."
+    },
+    "SafeDropRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision_id": { "$ref": "#/$defs/Id" },
+        "revision_number": { "$ref": "#/$defs/Version" },
+        "version": { "$ref": "#/$defs/Version" },
+        "committed_at": { "$ref": "#/$defs/Instant" },
+        "transition": { "type": "string", "enum": ["created", "corrected", "cancelled"] },
+        "actor": { "$ref": "#/$defs/PayoutRevisionActor" },
+        "safe_drop": { "$ref": "#/$defs/SafeDrop" }
+      },
+      "required": ["revision_id", "revision_number", "version", "committed_at", "transition", "actor", "safe_drop"],
+      "description": "Immutable authorized Safe Drop revision ordered by revision number."
+    },
+    "SafeDropMutationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "safe_drop": { "$ref": "#/$defs/SafeDrop" },
+        "revision": { "$ref": "#/$defs/SafeDropRevision" }
+      },
+      "required": ["safe_drop", "revision"],
+      "description": "Canonical committed Safe Drop mutation result. Same-key/same-payload replay returns this result only after current authority is revalidated."
+    },
+    "SafeDropRevisionPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/SafeDropRevision" }, "maxItems": 100 },
+        "next_cursor": { "anyOf": [{ "type": "string", "maxLength": 2000 }, { "type": "null" }] }
+      },
+      "required": ["items", "next_cursor"],
+      "description": "Authorized immutable Safe Drop revision traversal with an authenticated record- and authority-bound cursor."
     },
     "VendorChoice": {
       "type": "object",

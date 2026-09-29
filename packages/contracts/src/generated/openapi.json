@@ -3038,7 +3038,7 @@
       "get": {
         "operationId": "listSafedrops",
         "summary": "listSafedrops",
-        "description": "Employee live interval and current/previous authorized business day; scoped manager/owner. Response includes full authorized active/current business-day Safe Drop totals independent of cursor, limit and paginated rows. business_date uses the configured business-cutoff start-date convention: D begins at D's local cutoff and ends at the next local date's independently resolved cutoff. The list and totals are one snapshot identified by SafeDropTotals.snapshot_id/as_of, and later cursor pages remain bound to it or return the existing 409 state conflict. No complete hidden payroll totals. PNC Safe requires stable configured machine ID valid for occurrence. Liquid Cash is existing-cash movement/classification, not revenue/operating expense; P2 destination deferred.",
+        "description": "Authorized location/business-date Safe Drop discovery. status defaults to active and supports active, cancelled, or all; the authenticated cursor and immutable snapshot bind that filter and reject incompatible reuse. Generic list rows show status but omit cancellation reasons. SafeDropTotals always sum active current heads only, including when status=all or cancelled. Employee live-access and current/previous-day restrictions remain enforced.",
         "parameters": [
           {
             "name": "locationId",
@@ -3055,6 +3055,16 @@
             "schema": {
               "$ref": "#/components/schemas/Date"
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["active", "cancelled", "all"],
+              "default": "active"
+            },
+            "description": "Current-head state filter bound to the cursor and snapshot."
           },
           {
             "name": "cursor",
@@ -3173,7 +3183,7 @@
       "get": {
         "operationId": "getSafedrops",
         "summary": "getSafedrops",
-        "description": "Row/location and field authorization; employee live or use separate My Entries route.",
+        "description": "Authorized current Safe Drop detail with cancellation metadata and current server-authoritative can_correct/can_cancel capability hints. The mutation endpoint always revalidates authority.",
         "parameters": [
           {
             "name": "locationId",
@@ -3290,7 +3300,7 @@
       "post": {
         "operationId": "correctSafedrops",
         "summary": "correctSafedrops",
-        "description": "Employee own original 36h; manager granted same window; owner authority for explicit late correction. Preserve old sensitive revisions; invalidate old/new dates/windows. PNC Safe requires stable configured machine ID valid for occurrence. Liquid Cash is existing-cash movement/classification, not revenue/operating expense; P2 destination deferred. Manager delegated edits use original first-successful-save+36h and preserve author/audit/owner notice; later corrections owner-authority (including approved FULL scope).",
+        "description": "Creates exactly one immutable Safe Drop revision after current authority and expected-head checks. Employees may correct only their own record with current edit and live assignment/access before the initial server-save +36h boundary. Exact-scope managers may correct before that boundary. At and after it, only the protected primary owner may correct; support, partner, and manager roles are not inferred as primary owner. Replays revalidate authority; corrections never reset author or deadline and cancelled records cannot reactivate.",
         "parameters": [
           {
             "name": "locationId",
@@ -3326,7 +3336,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationReceipt"
+                "$ref": "#/components/schemas/SafeDropMutationResult"
                 }
               }
             }
@@ -3428,7 +3438,7 @@
       "post": {
         "operationId": "cancelSafedrops",
         "summary": "cancelSafedrops",
-        "description": "Actor/ownership/deadline and X grant; no evidence deletion.",
+        "description": "Creates exactly one immutable cancelled revision with a required normalized reason. Employee cancellation requires separate current cancel permission, live authorized location access, and own-record origin. Manager/partner authority remains explicit and exact-scope; the protected primary owner may cancel in the selected business. The correction deadline does not restrict cancellation. Earlier revisions and Evidence links remain immutable.",
         "parameters": [
           {
             "name": "locationId",
@@ -3464,7 +3474,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationReceipt"
+                "$ref": "#/components/schemas/SafeDropMutationResult"
                 }
               }
             }
@@ -3555,9 +3565,75 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Cancellation"
+                "$ref": "#/components/schemas/SafeDropCancellation"
               }
             }
+          }
+        }
+      }
+    },
+    "/locations/{locationId}/safe-drops/{recordId}/revisions": {
+      "get": {
+        "operationId": "listSafeDropRevisions",
+        "summary": "List immutable Safe Drop revisions",
+        "description": "Returns authorized immutable Safe Drop revisions in ascending revision order. The opaque cursor binds actor, session, tenant, exact path location, record, support grant, current authority projection, limit, and revision keyset. Revoked or changed authority fails safely. History retains original/current values, actors, Evidence links, and authorized cancellation metadata.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Id" }
+          },
+          {
+            "name": "recordId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Id" }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": { "type": "string", "maxLength": 2000 },
+            "description": "Opaque authenticated record- and authority-bound continuation."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized revision page",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SafeDropRevisionPage" } } }
+          },
+          "400": {
+            "description": "Malformed request or incompatible cursor",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": {
+            "description": "Unauthenticated or revoked session",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "403": {
+            "description": "Current access denied",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "404": {
+            "description": "Unknown or inaccessible Safe Drop",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "409": {
+            "description": "Authority or cursor state changed",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           }
         }
       }
@@ -3694,7 +3770,7 @@
       "get": {
         "operationId": "listPayouts",
         "summary": "listPayouts",
-        "description": "Authorized payout list with field projection applied before serialization. The first request establishes an immutable snapshot. Every opaque authenticated cursor remains bound to tenant, path location, business date, filters, effective limit rules, authorization/projection context and snapshot, excludes later inserts, and yields no duplicate or missing rows. Scope/filter/location/snapshot changes or tampering fail safely. Cursor metadata reveals no hidden Payroll values or derivable private counts. Payroll creation authority does not imply Payroll-view authority: exact-location Payroll viewers receive PayoutFull; an employee original creator without that authority receives PayoutCreatorAmount; another employee receives PayoutRestricted; support requires exact approved Operations and Payroll view scope. READ_ONLY support may read only its explicit current scope. BM-014: default active operational views exclude cancelled payouts from active/current calculations; explicit authorized detail/history reads may still return cancelled records through the same privacy projections.",
+        "description": "Authorized payout discovery with privacy projection applied before serialization. status defaults to active and supports active, cancelled, or all; it is bound to the immutable snapshot and authenticated cursor. Filter changes or cursor tampering fail safely. Cancelled rows remain discoverable without exposing cancellation reasons in the generic list. Payroll full/creator-amount/restricted privacy and current tenant/location authority remain unchanged.",
         "parameters": [
           {
             "name": "locationId",
@@ -3711,6 +3787,16 @@
             "schema": {
               "$ref": "#/components/schemas/Date"
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["active", "cancelled", "all"],
+              "default": "active"
+            },
+            "description": "Current-head state filter bound to the cursor and snapshot."
           },
           {
             "name": "cursor",
@@ -15769,6 +15855,18 @@
       },
       "SafeDrop": {
         "$ref": "schemas.json#/$defs/SafeDrop"
+      },
+      "SafeDropCancellation": {
+        "$ref": "schemas.json#/$defs/SafeDropCancellation"
+      },
+      "SafeDropRevision": {
+        "$ref": "schemas.json#/$defs/SafeDropRevision"
+      },
+      "SafeDropMutationResult": {
+        "$ref": "schemas.json#/$defs/SafeDropMutationResult"
+      },
+      "SafeDropRevisionPage": {
+        "$ref": "schemas.json#/$defs/SafeDropRevisionPage"
       },
       "VendorChoice": {
         "$ref": "schemas.json#/$defs/VendorChoice"

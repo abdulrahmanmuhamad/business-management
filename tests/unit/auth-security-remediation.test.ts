@@ -230,6 +230,60 @@ describe("BM-007 authentication security remediation", () => {
       expect(requireSameOriginRead(request(
         { origin: "https://app.example.invalid" }, "GET", "https://other.example.invalid/api"
       ))).toBe(false);
+      // Caddy terminates public HTTPS and forwards to the internal HTTP service.
+      const trustedCaddyHeaders = {
+        host: "app.example.invalid",
+        "x-forwarded-proto": "https",
+        "sec-fetch-site": "same-origin"
+      };
+
+      expect(requireSameOriginRead(request(
+        trustedCaddyHeaders, "GET", "http://web:3000/api"
+      ))).toBe(true);
+
+      expect(requireSameOriginRead(request(
+        trustedCaddyHeaders, "HEAD", "http://web:3000/api"
+      ))).toBe(true);
+
+      expect(requireSameOriginRead(request({
+        ...trustedCaddyHeaders,
+        origin: "https://app.example.invalid"
+      }, "GET", "http://web:3000/api"))).toBe(true);
+
+      expect(requireSameOriginRead(request({
+        ...trustedCaddyHeaders,
+        host: "evil.example.invalid"
+      }, "GET", "http://web:3000/api"))).toBe(false);
+
+      expect(requireSameOriginRead(request({
+        ...trustedCaddyHeaders,
+        "x-forwarded-proto": "http"
+      }, "GET", "http://web:3000/api"))).toBe(false);
+
+      expect(requireSameOriginRead(request({
+        host: "app.example.invalid",
+        "sec-fetch-site": "same-origin"
+      }, "GET", "http://web:3000/api"))).toBe(false);
+
+      expect(requireSameOriginRead(request({
+        "x-forwarded-host": "app.example.invalid",
+        "x-forwarded-proto": "https",
+        "sec-fetch-site": "same-origin"
+      }, "GET", "http://web:3000/api"))).toBe(false);
+
+      expect(requireSameOriginRead(request({
+        ...trustedCaddyHeaders,
+        origin: "https://evil.example.invalid"
+      }, "GET", "http://web:3000/api"))).toBe(false);
+
+      expect(requireSameOriginRead(request({
+        ...trustedCaddyHeaders,
+        "sec-fetch-site": "cross-site"
+      }, "GET", "http://web:3000/api"))).toBe(false);
+
+      expect(requireSameOriginRead(request(
+        trustedCaddyHeaders, "POST", "http://web:3000/api"
+      ))).toBe(false);
     } finally {
       if (previous === undefined) delete process.env.BETTER_AUTH_URL;
       else process.env.BETTER_AUTH_URL = previous;

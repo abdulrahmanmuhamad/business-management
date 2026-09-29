@@ -19,6 +19,7 @@ bytes; base64url is acceptable).
 | `RESEND_API_KEY` | mail owner | web | Resend restricted API key | create replacement, deploy, verify one login, revoke old key |
 | `BACKUP_AGE_RECIPIENT` | recovery owner | backup job | public recipient from an offline-held age identity | dual-recipient transition, restore proof, then retire old identity |
 | `BM_BOOTSTRAP_DATABASE_URL` | database owner | one-shot bootstrap only | temporary login with only `bm_bootstrap_executor` | revoke membership, terminate sessions, disable/drop login, delete file immediately |
+| `BM_FIRST_OWNER_EMAIL` | deployment operator | one-shot first-owner enrollment only | exact normalized recipient input; never a verification assertion | delete with the one-time bootstrap file immediately after revocation |
 
 `ACME_CONTACT_EMAIL`, public origins, RP ID, proxy CIDRs and the age recipient are
 configuration rather than secret material but remain in the root-readable runtime

@@ -363,3 +363,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+.enrollment-card { width: min(100% - 2rem, 34rem); }
+.invitation-summary { display: grid; gap: .25rem; padding: .85rem; border: 1px solid #d8e2ec; border-radius: .65rem; background: #f8fafc; overflow-wrap: anywhere; }
+.invitation-summary span { color: #607188; font-size: .82rem; text-transform: capitalize; }
+.enrollment-link { display: grid; min-height: 2.75rem; place-items: center; border-radius: .55rem; text-decoration: none; }

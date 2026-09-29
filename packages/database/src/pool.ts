@@ -1,12 +1,138 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 
 export type DatabasePool = pg.Pool;
 export type TenantClient = pg.PoolClient;
 
+export interface DatabaseDeadline {
+  readonly absoluteMilliseconds: number;
+  readonly now?: () => number;
+}
+
+export type DeadlineQuery = <Row extends pg.QueryResultRow = pg.QueryResultRow>(
+  text: string,
+  values?: readonly unknown[]
+) => Promise<pg.QueryResult<Row>>;
+
+export class DatabaseDeadlineExceededError extends Error {
+  public constructor(phase: string) {
+    super(`Database deadline exceeded during ${phase}.`);
+    this.name = "DatabaseDeadlineExceededError";
+  }
+}
+
+const databaseDeadlineContext = new AsyncLocalStorage<DatabaseDeadline>();
+
+export function withDatabaseDeadline<T>(deadline: DatabaseDeadline, callback: () => Promise<T>): Promise<T> {
+  return databaseDeadlineContext.run(deadline, callback);
+}
+
+export function deadlineAwareDatabasePool(pool: DatabasePool): DatabasePool {
+  return new Proxy(pool, {
+    get(target, property, receiver) {
+      if (property !== "query") return Reflect.get(target, property, receiver) as unknown;
+      return <Row extends pg.QueryResultRow = pg.QueryResultRow>(
+        textOrConfig: string | pg.QueryConfig, values?: readonly unknown[]
+      ): Promise<pg.QueryResult<Row>> => {
+        const deadline = databaseDeadlineContext.getStore();
+        if (deadline === undefined) {
+          return target.query<Row>(textOrConfig as string, values === undefined ? undefined : [...values]);
+        }
+        const text = typeof textOrConfig === "string" ? textOrConfig : textOrConfig.text;
+        const parameters = typeof textOrConfig === "string" ? values : textOrConfig.values;
+        return withDatabaseDeadlineClient(target, deadline, (query) => query<Row>(text, parameters));
+      };
+    }
+  }) as DatabasePool;
+}
+
+function deadlineNow(deadline: DatabaseDeadline): number {
+  return (deadline.now ?? (() => performance.now()))();
+}
+
+function deadlineRemaining(deadline: DatabaseDeadline, phase: string): number {
+  const remaining = Math.floor(deadline.absoluteMilliseconds - deadlineNow(deadline));
+  if (remaining < 1) throw new DatabaseDeadlineExceededError(phase);
+  return remaining;
+}
+
+function isNodePostgresClientQueryTimeout(error: unknown): boolean {
+  // node-postgres 8.x emits a plain Error with this exact internal marker for
+  // query_timeout. PostgreSQL server errors are classified by SQLSTATE below,
+  // never by their localized/human-readable message.
+  return error instanceof Error && error.constructor === Error && error.message === "Query read timeout" &&
+    databaseErrorCode(error) === "UNKNOWN";
+}
+
+function isUnsafeDeadlineFailure(error: unknown): boolean {
+  return error instanceof DatabaseDeadlineExceededError || databaseErrorCode(error) === "57014" ||
+    isNodePostgresClientQueryTimeout(error);
+}
+
+async function acquireDeadlineClient(pool: DatabasePool, deadline: DatabaseDeadline): Promise<TenantClient> {
+  const remaining = deadlineRemaining(deadline, "pool acquisition");
+  const configuredAcquisitionTimeout = Number(pool.options.connectionTimeoutMillis) || remaining;
+  const originalAcquisitionTimeout = pool.options.connectionTimeoutMillis;
+  let acquisition: Promise<TenantClient>;
+  try {
+    // Pool reads this option synchronously while creating either a connection
+    // attempt or a pending checkout timer. Restore it before yielding so an
+    // unrelated request never inherits this request's remaining budget.
+    pool.options.connectionTimeoutMillis = Math.max(1, Math.min(configuredAcquisitionTimeout, remaining));
+    acquisition = pool.connect();
+  } finally {
+    pool.options.connectionTimeoutMillis = originalAcquisitionTimeout;
+  }
+  const client = await acquisition;
+  if (deadlineNow(deadline) >= deadline.absoluteMilliseconds) {
+    client.release(true);
+    throw new DatabaseDeadlineExceededError("pool acquisition");
+  }
+  return client;
+}
+
+export async function withDatabaseDeadlineClient<T>(
+  pool: DatabasePool,
+  deadline: DatabaseDeadline,
+  callback: (query: DeadlineQuery) => Promise<T>
+): Promise<T> {
+  const client = await acquireDeadlineClient(pool, deadline);
+  let discard = false;
+  const onError = (error: Error): void => {
+    discard = true;
+    console.error("BM database deadline connection error", { code: databaseErrorCode(error) });
+  };
+  client.on("error", onError);
+  const query: DeadlineQuery = async <Row extends pg.QueryResultRow>(text: string, values?: readonly unknown[]) => {
+    try {
+      const timeout = deadlineRemaining(deadline, "query");
+      const result = await client.query({
+        text, values: values === undefined ? undefined : [...values], query_timeout: timeout
+      } as pg.QueryConfig & { readonly query_timeout: number });
+      return result as pg.QueryResult<Row>;
+    } catch (error) {
+      if (isUnsafeDeadlineFailure(error) || deadlineNow(deadline) >= deadline.absoluteMilliseconds) discard = true;
+      throw error;
+    }
+  };
+  try {
+    return await callback(query);
+  } finally {
+    client.off("error", onError);
+    client.release(discard);
+  }
+}
+
 export function databaseErrorCode(error: unknown): string {
   if (error !== null && typeof error === "object" && "code" in error &&
       typeof error.code === "string" && /^[A-Z0-9_]{2,40}$/u.test(error.code)) return error.code;
   return "UNKNOWN";
+}
+
+export function databaseErrorConstraint(error: unknown): string | undefined {
+  if (error !== null && typeof error === "object" && "constraint" in error &&
+      typeof error.constraint === "string" && /^[a-z0-9_]{1,100}$/u.test(error.constraint)) return error.constraint;
+  return undefined;
 }
 
 export function createDatabasePool(
@@ -91,9 +217,13 @@ export async function withTenantTransaction<T>(
  */
 export async function withApplicationTransaction<T>(
   pool: DatabasePool,
-  callback: (client: TenantClient) => Promise<T>
+  callback: (client: TenantClient) => Promise<T>,
+  statementTimeout?: number | DatabaseDeadline
 ): Promise<T> {
-  const client = await pool.connect();
+  const deadline = statementTimeout === undefined ? undefined : typeof statementTimeout === "number"
+    ? { absoluteMilliseconds: performance.now() + statementTimeout }
+    : statementTimeout;
+  const client = deadline === undefined ? await pool.connect() : await acquireDeadlineClient(pool, deadline);
   let discard = false;
   const onError = (error: Error): void => {
     discard = true;
@@ -102,18 +232,50 @@ export async function withApplicationTransaction<T>(
     });
   };
   client.on("error", onError);
+  const query = async <Row extends pg.QueryResultRow = pg.QueryResultRow>(
+    phase: string, text: string, values?: readonly unknown[]
+  ): Promise<pg.QueryResult<Row>> => {
+    try {
+      if (deadline === undefined) return client.query<Row>(text, values === undefined ? undefined : [...values]);
+      const timeout = deadlineRemaining(deadline, phase);
+      const result = await client.query({
+        text, values: values === undefined ? undefined : [...values], query_timeout: timeout
+      } as pg.QueryConfig & { readonly query_timeout: number });
+      return result as pg.QueryResult<Row>;
+    } catch (error) {
+      if (phase === "COMMIT" || phase === "ROLLBACK" || isUnsafeDeadlineFailure(error) ||
+          (deadline !== undefined && deadlineNow(deadline) >= deadline.absoluteMilliseconds)) discard = true;
+      throw error;
+    }
+  };
+  const callbackClient = deadline === undefined ? client : new Proxy(client, {
+    get(target, property, receiver) {
+      if (property === "query") {
+        return <Row extends pg.QueryResultRow = pg.QueryResultRow>(text: string, values?: readonly unknown[]) =>
+          query<Row>("application query", text, values);
+      }
+      return Reflect.get(target, property, receiver) as unknown;
+    }
+  });
   try {
-    await client.query("BEGIN");
-    await client.query("SET LOCAL ROLE bm_app");
-    const result = await callback(client);
-    await client.query("COMMIT");
+    await query("BEGIN", "BEGIN");
+    if (deadline !== undefined) {
+      const boundedTimeout = deadlineRemaining(deadline, "statement timeout configuration");
+      const serverTimeout = Math.max(1, boundedTimeout - Math.min(25, Math.floor(boundedTimeout / 2)));
+      await query("statement timeout configuration", "SELECT set_config('statement_timeout', $1, true)", [`${serverTimeout}ms`]);
+    }
+    await query("application role configuration", "SET LOCAL ROLE bm_app");
+    const result = await callback(callbackClient);
+    await query("COMMIT", "COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => { discard = true; });
+    if (deadline !== undefined && (isUnsafeDeadlineFailure(error) ||
+        deadlineNow(deadline) >= deadline.absoluteMilliseconds)) discard = true;
+    if (!discard) await query("ROLLBACK", "ROLLBACK").catch(() => { discard = true; });
     throw error;
   } finally {
-    client.release(discard);
     client.off("error", onError);
+    client.release(discard);
   }
 }
 

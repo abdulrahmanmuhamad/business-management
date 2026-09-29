@@ -90,6 +90,15 @@ export function authenticationIpOptions(environment: AuthRuntimeEnvironment): {
   };
 }
 
+export function enrollmentNetworkKey(
+  request: Request,
+  environment: AuthRuntimeEnvironment = resolveAuthEnvironment(process.env)
+): string {
+  if (environment.trustedProxyCidrs.length === 0) return "shared-untrusted-network";
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
+  return isIP(forwarded) === 0 ? "shared-trusted-proxy" : forwarded;
+}
+
 export function resolveAuthEnvironment(env: NodeJS.ProcessEnv): AuthRuntimeEnvironment {
   const mode = env.BM_ENV;
   if (mode === undefined || (!localModes.has(mode) && !deployedModes.has(mode))) {

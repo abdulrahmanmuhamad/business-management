@@ -6,6 +6,8 @@ import {
   BUSINESS_MUTATION_WINDOW_MILLISECONDS,
   consumeBusinessReadRateLimit,
   consumeBusinessMutationRateLimit,
+  consumeEnrollmentRateLimit,
+  ENROLLMENT_OPERATION_LIMIT,
   createBusinessRateLimitStore,
   type BusinessMutationOperation
 } from "../../apps/web/lib/business-rate-limit.js";
@@ -62,6 +64,20 @@ describe("BM-009 service-instance business mutation rate limit", () => {
       if (result.allowed) mutations += 1;
     }
     expect(mutations).toBe(BUSINESS_MUTATION_LIMIT);
+  });
+});
+
+describe("controlled enrollment operation rate limits", () => {
+  it("exhausts each operation independently and isolates actors, tenants and networks", () => {
+    const store = createBusinessRateLimitStore();
+    for (let attempt = 0; attempt < ENROLLMENT_OPERATION_LIMIT; attempt += 1) {
+      expect(consumeEnrollmentRateLimit({ operation: "enrollment.otp", networkKey: "network-a", now: 420_001, store }).allowed).toBe(true);
+    }
+    expect(consumeEnrollmentRateLimit({ operation: "enrollment.otp", networkKey: "network-a", now: 420_001, store }).allowed).toBe(false);
+    expect(consumeEnrollmentRateLimit({ operation: "enrollment.status", networkKey: "network-a", now: 420_001, store }).allowed).toBe(true);
+    expect(consumeEnrollmentRateLimit({ operation: "enrollment.otp", networkKey: "network-b", now: 420_001, store }).allowed).toBe(true);
+    expect(consumeEnrollmentRateLimit({ operation: "enrollment.invitation.create", actorUserId: actor, tenantId: tenant, sessionId: "session-a", now: 420_001, store }).allowed).toBe(true);
+    expect(consumeEnrollmentRateLimit({ operation: "enrollment.invitation.create", actorUserId: actor, tenantId: `${tenant}-b`, sessionId: "session-a", now: 420_001, store }).allowed).toBe(true);
   });
 });
 

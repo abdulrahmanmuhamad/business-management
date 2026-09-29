@@ -158,8 +158,8 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(51);
-    expect(migrations.at(-1)).toBe("051_v1_first_business_bootstrap.sql");
+    expect(migrations).toHaveLength(52);
+    expect(migrations.at(-1)).toBe("052_v1_controlled_user_enrollment.sql");
   });
 
   it("plans retention against complete sets without deleting task-owned files", () => {

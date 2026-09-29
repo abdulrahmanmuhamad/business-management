@@ -2,6 +2,8 @@ export const BUSINESS_MUTATION_LIMIT = 30;
 export const BUSINESS_MUTATION_WINDOW_MILLISECONDS = 60_000;
 export const BUSINESS_READ_LIMIT = BUSINESS_MUTATION_LIMIT;
 export const BUSINESS_READ_WINDOW_MILLISECONDS = BUSINESS_MUTATION_WINDOW_MILLISECONDS;
+export const ENROLLMENT_OPERATION_LIMIT = 30;
+export const ENROLLMENT_OPERATION_WINDOW_MILLISECONDS = 60_000;
 
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
@@ -49,6 +51,15 @@ export type BusinessReadOperation =
   | "payroll.advance.read"
   | "payroll.repayment.read"
   | "ingestion.pos_report.read";
+
+export type EnrollmentOperation =
+  | "enrollment.invitation.list"
+  | "enrollment.invitation.create"
+  | "enrollment.invitation.rotate"
+  | "enrollment.invitation.revoke"
+  | "enrollment.status"
+  | "enrollment.otp"
+  | "enrollment.redeem";
 
 interface FixedWindowEntry {
   count: number;
@@ -125,6 +136,27 @@ export function consumeBusinessReadRateLimit(input: {
     ],
     limit: BUSINESS_READ_LIMIT,
     windowMilliseconds: BUSINESS_READ_WINDOW_MILLISECONDS,
+    ...(input.now === undefined ? {} : { now: input.now }),
+    ...(input.store === undefined ? {} : { store: input.store })
+  });
+}
+
+export function consumeEnrollmentRateLimit(input: {
+  readonly operation: EnrollmentOperation;
+  readonly actorUserId?: string;
+  readonly tenantId?: string;
+  readonly sessionId?: string;
+  readonly networkKey?: string;
+  readonly now?: number;
+  readonly store?: BusinessRateLimitStore;
+}): BusinessRateLimitResult {
+  const principal = input.actorUserId === undefined
+    ? ["network", input.networkKey ?? "shared"]
+    : ["actor", input.actorUserId, input.tenantId ?? "none", input.sessionId ?? "none"];
+  return consumeFixedWindow({
+    keyParts: [...principal, input.operation],
+    limit: ENROLLMENT_OPERATION_LIMIT,
+    windowMilliseconds: ENROLLMENT_OPERATION_WINDOW_MILLISECONDS,
     ...(input.now === undefined ? {} : { now: input.now }),
     ...(input.store === undefined ? {} : { store: input.store })
   });

@@ -2,13 +2,25 @@ import { passkey } from "@better-auth/passkey";
 import {
   consumeOtpPrincipalRateLimit,
   createAuthDatabasePool,
+  deadlineAwareDatabasePool,
+  enrollmentEmailEligible,
+  withDatabaseDeadline,
   type DatabasePool,
   type OtpPrincipalOperation
 } from "@bm/database";
 import { betterAuth } from "better-auth";
 import { emailOTP } from "better-auth/plugins";
-import { sendAuthenticationOtp } from "./otp-transport";
+import { sendAuthenticationOtp, withAuthenticationOtpDeliveryTimeout } from "./otp-transport";
 import { authenticationIpOptions, resolveAuthEnvironment } from "./auth-environment";
+import { createEnrollmentOtpExecutionHandler } from "./enrollment-otp-handler";
+import {
+  createOtpRequestDeadline,
+  OTP_OPERATIONAL_CLEANUP_MARGIN_MILLISECONDS,
+  OTP_PUBLIC_COMPLETION_TARGET_MILLISECONDS,
+  remainingOtpWorkMilliseconds,
+  type OtpRequestDeadline,
+  type OtpResponseTiming
+} from "./otp-envelope";
 
 const globalAuth = globalThis as typeof globalThis & {
   bmAuthPool?: ReturnType<typeof createAuthDatabasePool>;
@@ -45,12 +57,13 @@ function authenticationPath(url: string): string | undefined {
 }
 
 export function createBusinessAuth(database: DatabasePool = authPool()) {
+  const boundedDatabase = deadlineAwareDatabasePool(database);
   return betterAuth({
   appName: "Business Management",
   baseURL: environment.baseURL,
   secret: environment.secret,
   trustedOrigins: [environment.rpOrigin],
-  database,
+  database: boundedDatabase,
   emailAndPassword: { enabled: false },
   user: {
     modelName: "users",
@@ -107,7 +120,7 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
     session: {
       create: {
         before: async (session, context) => {
-          const result = await database.query<{ status: string }>(
+          const result = await boundedDatabase.query<{ status: string }>(
             "SELECT status FROM bm_auth.users WHERE id = $1", [session.userId]
           );
           if (result.rows[0]?.status !== "active") return false;
@@ -117,7 +130,7 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
       },
       delete: {
         after: async (session) => {
-          await database.query(
+          await boundedDatabase.query(
             `INSERT INTO bm_auth.security_events (id, actor_user_id, subject_user_id, action)
              VALUES (gen_random_uuid(), $1, $1, 'session.revoked')`,
             [session.userId]
@@ -168,7 +181,7 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
       registration: {
         requireSession: true,
         afterVerification: async ({ user }) => {
-          await database.query(
+          await boundedDatabase.query(
             `INSERT INTO bm_auth.security_events (id, actor_user_id, subject_user_id, action)
              VALUES (gen_random_uuid(), $1, $1, 'passkey.registered')`,
             [user.id]
@@ -195,12 +208,55 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
 
 export const auth = createBusinessAuth();
 
+export const OTP_PUBLIC_RESPONSE_DURATION_MILLISECONDS = OTP_PUBLIC_COMPLETION_TARGET_MILLISECONDS;
+export const OTP_PUBLIC_RESPONSE_TOLERANCE_MILLISECONDS = 275;
+export const OTP_PUBLIC_CLEANUP_MARGIN_MILLISECONDS = OTP_OPERATIONAL_CLEANUP_MARGIN_MILLISECONDS;
+
+export const defaultOtpTiming: OtpResponseTiming = {
+  now: () => performance.now(),
+  wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  durationMilliseconds: environment.mode === "test" || environment.mode === "ci"
+    ? 1_000 : OTP_PUBLIC_RESPONSE_DURATION_MILLISECONDS,
+  cleanupMarginMilliseconds: environment.mode === "test" || environment.mode === "ci"
+    ? 200 : OTP_PUBLIC_CLEANUP_MARGIN_MILLISECONDS
+};
+
+export function createDefaultOtpRequestDeadline(): OtpRequestDeadline {
+  return createOtpRequestDeadline(defaultOtpTiming);
+}
+
 export function createBusinessAuthRequestHandler(
   businessAuth: ReturnType<typeof createBusinessAuth>,
   database: DatabasePool,
-  secret = environment.secret
-): (request: Request) => Promise<Response> {
-  return async (request) => {
+  secret = environment.secret,
+  timing: OtpResponseTiming = defaultOtpTiming
+): (request: Request, invitationSecret?: string, inheritedDeadline?: OtpRequestDeadline) => Promise<Response> {
+  const enrollmentOtpHandler = createEnrollmentOtpExecutionHandler({
+    consumePrincipalRateLimit: async ({ email, deadline }) => consumeOtpPrincipalRateLimit(database, {
+      email,
+      secret,
+      operation: "send",
+      windowSeconds: 60,
+      max: 3,
+      absoluteDeadlineMilliseconds: deadline.workDeadline,
+      deadlineNow: deadline.timing.now
+    }),
+    eligible: async ({ email, invitationSecret, deadline }) => enrollmentEmailEligible(database, email, {
+      ...(invitationSecret === undefined ? {} : { invitationSecret }),
+      absoluteDeadlineMilliseconds: deadline.workDeadline,
+      now: deadline.timing.now
+    }),
+    deliver: async ({ request, deadline }) => withDatabaseDeadline({
+      absoluteMilliseconds: deadline.workDeadline,
+      now: deadline.timing.now
+    }, () => withAuthenticationOtpDeliveryTimeout(
+      remainingOtpWorkMilliseconds(deadline),
+      async () => { await businessAuth.handler(request); },
+      deadline.timing.now
+    ))
+  });
+  return async (request, invitationSecret, inheritedDeadline) => {
+    const deadline = inheritedDeadline ?? createOtpRequestDeadline(timing);
     if (request.method === "POST") {
       const path = authenticationPath(request.url);
       const rule = path === undefined ? undefined : otpPrincipalRules.get(path);
@@ -209,8 +265,15 @@ export function createBusinessAuthRequestHandler(
         const email = body !== null && typeof body === "object" && "email" in body &&
           typeof body.email === "string" ? body.email : undefined;
         if (email !== undefined) {
+          if (path === "/email-otp/send-verification-otp") {
+            return enrollmentOtpHandler({ request, email, ...(invitationSecret === undefined ? {} : { invitationSecret }), deadline });
+          }
           try {
-            const result = await consumeOtpPrincipalRateLimit(database, { email, secret, ...rule });
+            const result = await consumeOtpPrincipalRateLimit(database, {
+              email, secret, ...rule,
+              absoluteDeadlineMilliseconds: deadline.workDeadline,
+              deadlineNow: deadline.timing.now
+            });
             if (!result.allowed) {
               return Response.json({ message: "Too many requests. Please try again later." }, {
                 status: 429,

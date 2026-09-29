@@ -35,6 +35,7 @@ COPY packages/database/package.json ./packages/database/package.json
 COPY packages/database/migrations ./packages/database/migrations
 COPY packages/database/scripts ./packages/database/scripts
 COPY scripts/bootstrap-first-business.mjs ./scripts/bootstrap-first-business.mjs
+COPY scripts/enroll-first-owner.mjs ./scripts/enroll-first-owner.mjs
 COPY scripts/environment.mjs scripts/pnpm-command.mjs ./scripts/
 COPY apps/worker/src/config.ts ./apps/worker/src/config.ts
 COPY apps/web/lib/auth-environment.ts ./apps/web/lib/auth-environment.ts

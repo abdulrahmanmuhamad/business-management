@@ -1,5 +1,7 @@
 import { BusinessShell, RequireLocation } from "../business-shell";
 import { AdministrationClient } from "./administration-client";
+import { EnrollmentInvitationsClient } from "./enrollment-invitations-client";
+import { canManageEnrollment } from "../../lib/enrollment-authority";
 
 interface AdministrationPageProps {
   readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
@@ -10,14 +12,16 @@ export default async function AdministrationPage({ searchParams }: Administratio
     <BusinessShell active="administration" searchParams={searchParams}>
       {({ selection,role,current,locations }) => selection.kind === "location" && (
         role === "primary_owner" || role === "partner" || current.policy.grants.some(grant=>
-          grant.feature==="sales_categories" && (grant.locationId===null||grant.locationId===selection.location.locationId))
-      ) ? (
+          (grant.feature==="sales_categories" && (grant.locationId===null||grant.locationId===selection.location.locationId)) ||
+          (grant.feature==="memberships" && grant.locationId===null && grant.actions.includes("manage_assignments")))
+      ) ? (<>
+        {canManageEnrollment(current.policy)?<EnrollmentInvitationsClient/>:null}
         <AdministrationClient key={selection.location.locationId} locationId={selection.location.locationId}
           locationName={selection.location.name} role={role} locations={locations}
           fullAdministration={role === "primary_owner" || role === "partner"}
           canManageCategories={role==="primary_owner"||current.policy.grants.some(grant=>grant.feature==="sales_categories"&&(grant.locationId===null||grant.locationId===selection.location.locationId)&&grant.actions.includes("edit"))}
           canManageDefinitions={role==="primary_owner"||current.policy.grants.some(grant=>grant.feature==="sales_categories"&&grant.locationId===null&&(grant.actions.includes("create")||grant.actions.includes("edit")))} />
-      ) : selection.kind !== "location" ? <RequireLocation selection={selection} /> : (
+      </>) : selection.kind !== "location" ? <RequireLocation selection={selection} /> : (
         <section className="module-hero module-hero--warning">
           <p className="module-eyebrow">Administration unavailable</p>
           <h1>Owner authority required</h1>

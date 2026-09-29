@@ -6,8 +6,17 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   bootstrapFirstBusiness,
+  createEnrollmentInvitation,
   createDatabasePool,
+  enrollFirstOwner,
+  enrollmentEmailEligible,
+  enrollmentInvitationStatus,
+  newEnrollmentSecret,
+  redeemEnrollmentInvitation,
+  revokeEnrollmentInvitation,
+  rotateEnrollmentInvitation,
   provisionIdentity,
+  withApplicationTransaction,
   type DatabasePool,
   type FirstBusinessBootstrapInput
 } from "@bm/database";
@@ -30,6 +39,280 @@ const adminPool = createDatabasePool(migrationUrl);
 
 afterAll(async () => {
   await adminPool.end();
+});
+
+describe("V1 controlled user enrollment", () => {
+  it("cancels eligibility-class database work at its transaction-local statement budget", () =>
+    disposableDatabase(async ({ runtime }) => {
+      await expect(withApplicationTransaction(runtime, async (client) => {
+        await client.query("SELECT pg_sleep(1)");
+      }, 100)).rejects.toMatchObject({ code: "57014" });
+    }));
+
+  it("pre-enrolls exactly one normalized unverified first owner with deterministic replay", () =>
+    disposableDatabase(async ({ runtime, bootstrap, inspector, urls }) => {
+      await Promise.all(Array.from({ length: 4 }, () => enrollFirstOwner(bootstrap, "  FIRST.Owner@Example.Invalid  ")));
+      const identity = await inspector.query<{ email: string; email_verified: boolean; name: string }>(
+        `SELECT identity.email,identity.email_verified,identity.name FROM bm_auth.users identity
+         JOIN bm.first_owner_enrollment_records enrollment ON enrollment.user_id=identity.id`
+      );
+      expect(identity.rows).toEqual([{ email: "first.owner@example.invalid", email_verified: false, name: "Pending first owner" }]);
+      expect(await enrollmentEmailEligible(runtime, "first.owner@example.invalid")).toBe(true);
+      await expect(enrollFirstOwner(bootstrap, "different@example.invalid")).rejects.toMatchObject({ code: "BM409" });
+      await expect(enrollFirstOwner(bootstrap, "bad\n@example.invalid")).rejects.toMatchObject({ code: "BM422" });
+      await expect(enrollFirstOwner(bootstrap, " ")).rejects.toMatchObject({ code: "BM422" });
+      await expect(enrollFirstOwner(bootstrap, `${"a".repeat(250)}@example.invalid`)).rejects.toMatchObject({ code: "BM422" });
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenants")).rows[0]).toEqual({ count: 0 });
+
+      const completed = spawnSync(process.execPath, [resolve("scripts/enroll-first-owner.mjs")], {
+        cwd: process.cwd(), encoding: "utf8", timeout: 10_000,
+        env: { ...process.env, BM_BOOTSTRAP_DATABASE_URL: urls.bootstrap,
+          BM_FIRST_OWNER_EMAIL: "FIRST.Owner@Example.Invalid" }
+      });
+      expect(completed.status, completed.stderr).toBe(0);
+      expect(completed.stdout).toBe("First-owner enrollment completed.\n");
+      expect(completed.stderr).toBe("");
+      const failed = spawnSync(process.execPath, [resolve("scripts/enroll-first-owner.mjs")], {
+        cwd: process.cwd(), encoding: "utf8", timeout: 10_000,
+        env: { ...process.env, BM_BOOTSTRAP_DATABASE_URL: urls.bootstrap,
+          BM_FIRST_OWNER_EMAIL: "must-not-leak@example.invalid" }
+      });
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toBe("");
+      expect(failed.stderr).toMatch(/^\{"status":"failed","code":"BM409","message":"First-owner enrollment failed\."\}\r?\n$/u);
+      expect(failed.stderr).not.toMatch(/must-not-leak|postgresql:|bm_test_bootstrap_runtime|[0-9a-f]{8}-[0-9a-f-]{27,}/ui);
+    }));
+
+  it("keeps first-owner execution and storage behind the temporary executor boundary", () =>
+    disposableDatabase(async ({ runtime, bootstrap, inspector }) => {
+      const acl = await inspector.query<{
+        public_execute: boolean; app_execute: boolean; worker_execute: boolean; queue_execute: boolean;
+        observer_execute: boolean; executor_execute: boolean; executor_table_insert: boolean;
+      }>(`SELECT
+        has_function_privilege('public','bm.enroll_first_owner(text)','EXECUTE') AS public_execute,
+        has_function_privilege('bm_app','bm.enroll_first_owner(text)','EXECUTE') AS app_execute,
+        has_function_privilege('bm_worker','bm.enroll_first_owner(text)','EXECUTE') AS worker_execute,
+        has_function_privilege('bm_queue_executor','bm.enroll_first_owner(text)','EXECUTE') AS queue_execute,
+        COALESCE((SELECT has_function_privilege(role.oid,'bm.enroll_first_owner(text)','EXECUTE')
+          FROM pg_roles role WHERE role.rolname='bm_observer'),false) AS observer_execute,
+        has_function_privilege('bm_bootstrap_executor','bm.enroll_first_owner(text)','EXECUTE') AS executor_execute,
+        has_table_privilege('bm_bootstrap_executor','bm.first_owner_enrollment_records','INSERT') AS executor_table_insert`);
+      expect(acl.rows[0]).toEqual({ public_execute: false, app_execute: false, worker_execute: false,
+        queue_execute: false, observer_execute: false, executor_execute: true, executor_table_insert: false });
+      await expect(runtime.query("SELECT bm.enroll_first_owner('denied@example.invalid')")).rejects.toMatchObject({ code: "42501" });
+      await expect(bootstrap.query(
+        "INSERT INTO bm.first_owner_enrollment_records(id,user_id,normalized_email) VALUES('v1',gen_random_uuid(),'denied@example.invalid')"
+      )).rejects.toMatchObject({ code: "42501" });
+      await enrollFirstOwner(bootstrap, "allowed@example.invalid");
+    }));
+
+  it("serializes different first-owner emails and rejects incompatible or post-tenant state", () =>
+    disposableDatabase(async ({ bootstrap, inspector }) => {
+      const competing = await Promise.allSettled([
+        enrollFirstOwner(bootstrap, "owner-a@example.invalid"),
+        enrollFirstOwner(bootstrap, "owner-b@example.invalid")
+      ]);
+      expect(competing.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(competing.filter(result => result.status === "rejected")).toHaveLength(1);
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.first_owner_enrollment_records")).rows[0]).toEqual({ count: 1 });
+    }));
+
+  it("rejects an existing identity and any database that already has a tenant", () =>
+    disposableDatabase(async ({ bootstrap, inspector }) => {
+      await inspector.query(`INSERT INTO bm_auth.users(id,name,email,email_verified,status,created_at,updated_at)
+        VALUES(gen_random_uuid(),'Existing','existing@example.invalid',false,'active',transaction_timestamp(),transaction_timestamp())`);
+      await expect(enrollFirstOwner(bootstrap, "existing@example.invalid")).rejects.toMatchObject({ code: "BM409" });
+      await inspector.query("INSERT INTO bm.tenants(id,name) VALUES(gen_random_uuid(),'Existing tenant')");
+      await expect(enrollFirstOwner(bootstrap, "owner@example.invalid")).rejects.toMatchObject({ code: "BM409" });
+    }));
+
+  it("serializes first-owner enrollment against first-business bootstrap", () =>
+    disposableDatabase(async ({bootstrap,inspector}) => {
+      const raced=await Promise.allSettled([
+        enrollFirstOwner(bootstrap,approvedInput.ownerEmail),
+        bootstrapFirstBusiness(bootstrap,approvedInput)
+      ]);
+      expect(raced.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.first_owner_enrollment_records")).rows[0])
+        .toEqual({count:1});
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenants")).rows[0]).toEqual({count:0});
+    }));
+
+  it("creates no authority before verification and atomically redeems one recipient-bound membership", () =>
+    disposableDatabase(async ({ runtime, bootstrap, inspector }) => {
+      await enrollFirstOwner(bootstrap, approvedInput.ownerEmail);
+      await inspector.query("UPDATE bm_auth.users SET email_verified=true WHERE email=$1", [approvedInput.ownerEmail]);
+      const business = await bootstrapFirstBusiness(bootstrap, approvedInput);
+      const owner = await inspector.query<{ id: string }>("SELECT id FROM bm_auth.users WHERE email=$1", [approvedInput.ownerEmail]);
+      const ownerSession = randomUUID();
+      await runtime.query(
+        `INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+         VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp(),$4)`,
+        [ownerSession, owner.rows[0]?.id, `owner-${randomUUID()}-synthetic-session-token`, business.tenant_id]
+      );
+      process.env.BETTER_AUTH_SECRET = "bm-local-synthetic-secret-change-me-0000000000000000";
+      const invitation = await createEnrollmentInvitation(runtime, { sessionId: ownerSession,
+        email: "NEW.User@Example.Invalid", role: "manager", expiresInHours: 1,
+        idempotencyKey: "controlled-invitation-001" });
+      const replay = await createEnrollmentInvitation(runtime, { sessionId: ownerSession,
+        email: "NEW.User@Example.Invalid", role: "manager", expiresInHours: 1,
+        idempotencyKey: "controlled-invitation-001" });
+      expect(replay).toEqual(invitation);
+      await expect(createEnrollmentInvitation(runtime, { sessionId: ownerSession,
+        email: "NEW.User@Example.Invalid", role: "employee", expiresInHours: 1,
+        idempotencyKey: "controlled-invitation-001" })).rejects.toMatchObject({ code: "BM409" });
+      expect(JSON.stringify(invitation)).not.toContain("new.user@example.invalid");
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenant_memberships")).rows[0]).toEqual({ count: 1 });
+      expect(await enrollmentInvitationStatus(runtime, invitation.secret)).toMatchObject({ available: true, state: "pending", intended_role: "manager" });
+      expect(await enrollmentInvitationStatus(runtime, "malformed")).toEqual({ available: false, state: "unavailable" });
+      const persisted = await inspector.query<{ recipient_email: string; token_hash: string }>(
+        "SELECT recipient_email,token_hash FROM bm.user_enrollment_invitations WHERE id=$1", [invitation.id]
+      );
+      expect(persisted.rows[0]?.recipient_email).toBe("new.user@example.invalid");
+      expect(persisted.rows[0]?.token_hash).not.toContain(invitation.secret);
+      expect(JSON.stringify((await inspector.query(
+        "SELECT details FROM bm.audit_events WHERE record_type='enrollment_invitation'"
+      )).rows)).not.toMatch(/new\.user|example\.invalid|token|secret|hash/ui);
+      expect(await redeemEnrollmentInvitation(runtime, ownerSession, invitation.secret, "redeem-wrong-owner-001")).toEqual({ state: "unavailable" });
+      const invited = await inspector.query<{ id: string }>("SELECT id FROM bm_auth.users WHERE email='new.user@example.invalid'");
+      const recipientSession = randomUUID();
+      await runtime.query(
+        `INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at)
+         VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp())`,
+        [recipientSession, invited.rows[0]?.id, `recipient-${randomUUID()}-synthetic-session-token`]
+      );
+      expect(await redeemEnrollmentInvitation(runtime, recipientSession, invitation.secret, "redeem-unverified-001")).toEqual({ state: "unavailable" });
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenant_memberships")).rows[0]).toEqual({ count: 1 });
+      await inspector.query("UPDATE bm_auth.users SET email_verified=true WHERE id=$1", [invited.rows[0]?.id]);
+      const results = await Promise.all(Array.from({ length: 4 }, () => redeemEnrollmentInvitation(runtime, recipientSession, invitation.secret, "redeem-same-key-001")));
+      expect(results.every(result => result.state === "redeemed")).toBe(true);
+      const membership = await inspector.query<{ role: string; protected_primary: boolean }>(
+        "SELECT role,protected_primary FROM bm.tenant_memberships WHERE user_id=$1", [invited.rows[0]?.id]
+      );
+      expect(membership.rows).toEqual([{ role: "manager", protected_primary: false }]);
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.employee_location_assignments")).rows[0]).toEqual({ count: 0 });
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.permission_grants WHERE membership_id=(SELECT id FROM bm.tenant_memberships WHERE user_id=$1)", [invited.rows[0]?.id])).rows[0]).toEqual({ count: 0 });
+    }));
+
+  it("requires the exact delegated membership-management grant rather than a role label", () =>
+    disposableDatabase(async ({ runtime, bootstrap, inspector }) => {
+      await enrollFirstOwner(bootstrap, approvedInput.ownerEmail);
+      await inspector.query("UPDATE bm_auth.users SET email_verified=true WHERE email=$1",[approvedInput.ownerEmail]);
+      const business=await bootstrapFirstBusiness(bootstrap,approvedInput);
+      const ownerMembership=(await inspector.query<{id:string}>(
+        "SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND protected_primary",[business.tenant_id]
+      )).rows[0]?.id;
+      expect(ownerMembership).toBeDefined();
+      process.env.BETTER_AUTH_SECRET="bm-local-synthetic-secret-change-me-0000000000000000";
+
+      for (const role of ["employee","manager","partner"] as const) {
+        const userId=randomUUID(),membershipId=randomUUID(),sessionId=randomUUID();
+        await inspector.query(`INSERT INTO bm_auth.users(id,name,email,email_verified,status,created_at,updated_at)
+          VALUES($1,$2,$3,true,'active',transaction_timestamp(),transaction_timestamp())`,
+        [userId,`Role only ${role}`,`role-only-${role}@example.invalid`]);
+        await inspector.query(`INSERT INTO bm.tenant_memberships
+          (tenant_id,id,user_id,role,status,protected_primary,activated_at)
+          VALUES($1,$2,$3,$4,'active',false,transaction_timestamp())`,[business.tenant_id,membershipId,userId,role]);
+        await runtime.query(`INSERT INTO bm_auth.sessions
+          (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+          VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp(),$4)`,
+        [sessionId,userId,`role-only-${role}-${randomUUID()}`,business.tenant_id]);
+        await expect(createEnrollmentInvitation(runtime,{sessionId,email:`denied-${role}@example.invalid`,role:"employee",
+          expiresInHours:1,idempotencyKey:`role-only-${role}-denied`})).rejects.toMatchObject({code:"BM403"});
+        if(role==="partner"||role==="manager") {
+          await inspector.query(`INSERT INTO bm.permission_grants
+            (tenant_id,id,membership_id,location_id,feature,actions,fields,can_delegate,
+             granted_by_membership_id,grant_source)
+            VALUES($1,$2,$3,NULL,'memberships',ARRAY['manage_assignments'],ARRAY['enrollment_invitation'],false,$4,'owner_delegation')`,
+          [business.tenant_id,randomUUID(),membershipId,ownerMembership]);
+          await expect(createEnrollmentInvitation(runtime,{sessionId,email:`delegated-${role}@example.invalid`,role:"employee",
+            expiresInHours:1,idempotencyKey:`delegated-${role}-allowed`})).resolves.toMatchObject({version:1});
+        }
+      }
+    }));
+
+  it("serializes revoke and rotate races against redemption without partial authority", () =>
+    disposableDatabase(async ({runtime,bootstrap,inspector}) => {
+      await enrollFirstOwner(bootstrap,approvedInput.ownerEmail);
+      await inspector.query("UPDATE bm_auth.users SET email_verified=true WHERE email=$1",[approvedInput.ownerEmail]);
+      const business=await bootstrapFirstBusiness(bootstrap,approvedInput);
+      const owner=(await inspector.query<{id:string}>("SELECT id FROM bm_auth.users WHERE email=$1",[approvedInput.ownerEmail])).rows[0]?.id;
+      const ownerSession=randomUUID();
+      await runtime.query(`INSERT INTO bm_auth.sessions
+        (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+        VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp(),$4)`,
+      [ownerSession,owner,`race-owner-${randomUUID()}`,business.tenant_id]);
+      process.env.BETTER_AUTH_SECRET="bm-local-synthetic-secret-change-me-0000000000000000";
+
+      const prepare=async(label:string) => {
+        const invitation=await createEnrollmentInvitation(runtime,{sessionId:ownerSession,
+          email:`race-${label}@example.invalid`,role:"employee",expiresInHours:1,idempotencyKey:`race-${label}-invitation`});
+        const user=(await inspector.query<{id:string}>(
+          "UPDATE bm_auth.users SET email_verified=true WHERE email=$1 RETURNING id",[`race-${label}@example.invalid`]
+        )).rows[0]?.id;
+        const session=randomUUID();
+        await runtime.query(`INSERT INTO bm_auth.sessions
+          (id,user_id,token,expires_at,auth_method,authenticated_at)
+          VALUES($1,$2,$3,transaction_timestamp()+interval '1 hour','email_otp',transaction_timestamp())`,
+        [session,user,`race-${label}-${randomUUID()}`]);
+        return {invitation,session,user};
+      };
+
+      const revokeRace=await prepare("revoke");
+      await Promise.allSettled([
+        revokeEnrollmentInvitation(runtime,ownerSession,revokeRace.invitation.id,revokeRace.invitation.version,"revoke-race-key-001"),
+        redeemEnrollmentInvitation(runtime,revokeRace.session,revokeRace.invitation.secret,"redeem-revoke-race-001")
+      ]);
+      const revokeState=(await inspector.query<{revoked:boolean;redeemed:boolean}>(`SELECT
+        revoked_at IS NOT NULL AS revoked,redeemed_at IS NOT NULL AS redeemed
+        FROM bm.user_enrollment_invitations WHERE id=$1`,[revokeRace.invitation.id])).rows[0];
+      expect(Number(revokeState?.revoked)+Number(revokeState?.redeemed)).toBe(1);
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenant_memberships WHERE user_id=$1",[revokeRace.user])).rows[0])
+        .toEqual({count:revokeState?.redeemed?1:0});
+
+      const rotateRace=await prepare("rotate");
+      await Promise.allSettled([
+        rotateEnrollmentInvitation(runtime,{sessionId:ownerSession,id:rotateRace.invitation.id,
+          version:rotateRace.invitation.version,expiresInHours:1,replacementSecret:newEnrollmentSecret(),idempotencyKey:"rotate-race-key-001"}),
+        redeemEnrollmentInvitation(runtime,rotateRace.session,rotateRace.invitation.secret,"redeem-rotate-race-001")
+      ]);
+      const rotateState=(await inspector.query<{version:number;redeemed:boolean}>(`SELECT version,
+        redeemed_at IS NOT NULL AS redeemed FROM bm.user_enrollment_invitations WHERE id=$1`,[rotateRace.invitation.id])).rows[0];
+      expect(rotateState?.version).toBe(2);
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenant_memberships WHERE user_id=$1",[rotateRace.user])).rows[0])
+        .toEqual({count:rotateState?.redeemed?1:0});
+
+      const revokeSame=await prepare("revoke-same");
+      const revokeResults=await Promise.all(Array.from({length:4},()=>revokeEnrollmentInvitation(runtime,ownerSession,
+        revokeSame.invitation.id,revokeSame.invitation.version,"revoke-parallel-same-key")));
+      expect(new Set(revokeResults.map(result=>JSON.stringify(result))).size).toBe(1);
+      expect((await inspector.query("SELECT count(*)::int AS count FROM bm.audit_events WHERE action='enrollment.invitation.revoked' AND record_id=$1",[revokeSame.invitation.id])).rows[0]).toEqual({count:1});
+
+      const rotateSame=await prepare("rotate-same"),replacementSecret=newEnrollmentSecret();
+      const rotateInput={sessionId:ownerSession,id:rotateSame.invitation.id,version:rotateSame.invitation.version,
+        expiresInHours:1,replacementSecret,idempotencyKey:"rotate-parallel-same-key"};
+      const rotateResults=await Promise.all(Array.from({length:4},()=>rotateEnrollmentInvitation(runtime,rotateInput)));
+      expect(new Set(rotateResults.map(result=>JSON.stringify(result))).size).toBe(1);
+      expect((await enrollmentInvitationStatus(runtime,rotateSame.invitation.secret)).available).toBe(false);
+      expect((await enrollmentInvitationStatus(runtime,replacementSecret)).available).toBe(true);
+      await expect(rotateEnrollmentInvitation(runtime,{...rotateInput,expiresInHours:2})).rejects.toMatchObject({code:"BM409",constraint:"user_enrollment_idempotency_conflict"});
+
+      const rotateCompeting=await prepare("rotate-competing");
+      const rotateCompetition=await Promise.allSettled(["a","b"].map(label=>rotateEnrollmentInvitation(runtime,{
+        sessionId:ownerSession,id:rotateCompeting.invitation.id,version:1,expiresInHours:1,
+        replacementSecret:newEnrollmentSecret(),idempotencyKey:`rotate-competing-${label}`})));
+      expect(rotateCompetition.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+
+      const revokeCompeting=await prepare("revoke-competing");
+      const revokeCompetition=await Promise.allSettled(["a","b"].map(label=>revokeEnrollmentInvitation(runtime,
+        ownerSession,revokeCompeting.invitation.id,1,`revoke-competing-${label}`)));
+      expect(revokeCompetition.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+
+      const redeemCompeting=await prepare("redeem-competing");
+      const redeemCompetition=await Promise.all(["a","b"].map(label=>redeemEnrollmentInvitation(runtime,
+        redeemCompeting.session,redeemCompeting.invitation.secret,`redeem-competing-${label}`)));
+      expect(redeemCompetition[0]).toEqual(redeemCompetition[1]);
+    }));
 });
 
 const approvedInput: FirstBusinessBootstrapInput = {

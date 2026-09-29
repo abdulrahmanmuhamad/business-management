@@ -17,6 +17,7 @@
     "db:migrate:test": "node scripts/run-test-migrations.mjs",
     "db:reset:test": "node scripts/reset-test.mjs",
     "bootstrap:first-business": "node scripts/bootstrap-first-business.mjs",
+    "enroll:first-owner": "node scripts/enroll-first-owner.mjs",
     "dev": "node scripts/dev.mjs",
     "env:check": "node scripts/validate-env.mjs",
     "lint": "node scripts/verify-lint-config.mjs && eslint . --max-warnings=0",

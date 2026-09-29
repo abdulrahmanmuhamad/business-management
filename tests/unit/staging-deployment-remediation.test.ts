@@ -96,7 +96,7 @@ describe("V1 staging deployment R1 remediation", () => {
   it("rejects renamed, duplicate, omitted and unexpected manifest identities", () => {
     const directory = mkdtempSync(join(tmpdir(), "bm-manifest-"));
     const path = join(directory, "manifest.json");
-    const valid = { format: "laila26-staging-backup-v2", backup_set: "20260927T120000Z-123456789abc", release_sha: "a".repeat(40), migration_head: "051_v1_first_business_bootstrap.sql", boundary: { started_at: "2026-09-27T12:00:00Z", completed_at: "2026-09-27T12:00:01Z", writers_quiesced: true }, evidence_tree: { sha256: "b".repeat(64), file_count: 0 }, artifacts: [{ name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 }, { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }] };
+    const valid = { format: "laila26-staging-backup-v2", backup_set: "20260927T120000Z-123456789abc", release_sha: "a".repeat(40), migration_head: "052_v1_controlled_user_enrollment.sql", boundary: { started_at: "2026-09-27T12:00:00Z", completed_at: "2026-09-27T12:00:01Z", writers_quiesced: true }, evidence_tree: { sha256: "b".repeat(64), file_count: 0 }, artifacts: [{ name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 }, { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }] };
     try {
       for (const mutation of [
         { ...valid, backup_set: "20260927T120000Z-deadbeefdead" },
@@ -111,12 +111,45 @@ describe("V1 staging deployment R1 remediation", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
+  it("accepts the exact migration-052 backup manifest", () => {
+    const directory = mkdtempSync(join(tmpdir(), "bm-manifest-positive-"));
+    const path = join(directory, "manifest.json");
+    const backupSet = "20260927T120000Z-123456789abc";
+    try {
+      writeFileSync(path, JSON.stringify({ format: "laila26-staging-backup-v2", backup_set: backupSet,
+        release_sha: "a".repeat(40), migration_head: "052_v1_controlled_user_enrollment.sql",
+        boundary: { started_at: "2026-09-27T12:00:00Z", completed_at: "2026-09-27T12:00:01Z", writers_quiesced: true },
+        evidence_tree: { sha256: "b".repeat(64), file_count: 0 }, artifacts: [
+          { name: "database.dump.age", sha256: "c".repeat(64), size_bytes: 1 },
+          { name: "private-evidence.tar.gz.age", sha256: "d".repeat(64), size_bytes: 1 }
+        ] }));
+      expect(spawnSync(process.execPath, ["infra/staging/ops/validate-backup-manifest.mjs", path],
+        { encoding: "utf8", env: { ...process.env, BACKUP_SET: backupSet, EXPECTED_MIGRATION_HEAD: "052_v1_controlled_user_enrollment.sql" } }).status).toBe(0);
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("enforces the same bounded bootstrap-file checks in every wrapper", () => {
     for (const action of ["provision", "run", "revoke"]) expect(read(`infra/staging/bin/bootstrap-${action}.sh`)).toContain('validate_bootstrap_file "$bootstrap_file"');
     const common = read("infra/staging/bin/common.sh");
     expect(common).toContain("test ! -L");
     expect(common).toContain("stat -c '%a'");
+    expect(common).toContain("stat -c '%u'");
+    expect(common).toContain("stat -c '%g'");
+    expect(common).toContain("BM_BOOTSTRAP_EXPECTED_GID");
     expect(common).toContain("realpath");
+  });
+
+  it("executes the bootstrap metadata guard and rejects a wrong numeric group before file parsing", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    const script = [
+      "source infra/staging/bin/common.sh", "candidate=$(mktemp)", "chmod 600 \"$candidate\"",
+      "export BM_BOOTSTRAP_EXPECTED_UID=$(stat -c '%u' \"$candidate\")",
+      "actual_gid=$(stat -c '%g' \"$candidate\")", "export BM_BOOTSTRAP_EXPECTED_GID=$((actual_gid + 1))",
+      "bootstrap_metadata_valid \"$candidate\"", "status=$?", "rm -f -- \"$candidate\"", "exit $status"
+    ].join("; ");
+    const result = spawnSync(bash, ["-lc", script], { cwd: process.cwd(), encoding: "utf8" });
+    expect(result.status).not.toBe(0);
+    expect(`${result.stdout}${result.stderr}`).not.toContain("BM_BOOTSTRAP_OWNER_EMAIL");
   });
 
   it("provides executable scheduled backup, retention, status and local alert paths", () => {

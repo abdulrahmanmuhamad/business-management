@@ -122,6 +122,8 @@ const v1ConfigurationMigrations = ["049_v1_configuration_support_bootstrap.sql"]
 const v1ConfigurationHardeningMigrations = ["050_v1_configuration_helper_execute_hardening.sql"];
 const v1FirstBusinessBootstrapMigrations = ["051_v1_first_business_bootstrap.sql"];
 const v1FirstBusinessBootstrapChecksum = "e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea";
+const v1ControlledEnrollmentMigrations = ["052_v1_controlled_user_enrollment.sql"];
+const v1ControlledEnrollmentChecksum = "32e53d44fc0b4dd36faf4c65b51930d4c783fdc19e00a60eece6bb0daf68f69f";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -134,7 +136,7 @@ const allMigrations = [
   ...bm016ApplicationAlignmentMigrations, ...bm017PosReportsSalesMigrations,
   ...emptyPayoutDayMigrations, ...v1DiscoveryMigrations, ...schedulePeopleDiscoveryMigrations,
   ...payoutSnapshotGuardMigrations, ...v1ConfigurationMigrations, ...v1ConfigurationHardeningMigrations,
-  ...v1FirstBusinessBootstrapMigrations
+  ...v1FirstBusinessBootstrapMigrations, ...v1ControlledEnrollmentMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -721,10 +723,14 @@ describe("forward migration discipline", () => {
       expect(residue.rows).toEqual([{ table_name: null, function_name: null, applied_count: 0 }]);
       const migrated = run("migrate.mjs", url);
       expect(migrated.status, migrated.stderr).toBe(0);
-      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-1)).toEqual([`applied ${migration051}`]);
+      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-2)).toEqual([
+        `applied ${migration051}`, "applied 052_v1_controlled_user_enrollment.sql"
+      ]);
       const replay = run("migrate.mjs", url);
       expect(replay.status, replay.stderr).toBe(0);
-      expect(replay.stdout.trim().split(/\r?\n/u).slice(-1)).toEqual([`unchanged ${migration051}`]);
+      expect(replay.stdout.trim().split(/\r?\n/u).slice(-2)).toEqual([
+        `unchanged ${migration051}`, "unchanged 052_v1_controlled_user_enrollment.sql"
+      ]);
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
       client.release();
@@ -854,7 +860,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-21)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-22)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -876,6 +882,7 @@ describe("forward migration discipline", () => {
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
+          ,"applied 052_v1_controlled_user_enrollment.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1514,6 +1521,7 @@ describe("forward migration discipline", () => {
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
+          ,"applied 052_v1_controlled_user_enrollment.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1778,6 +1786,7 @@ describe("forward migration discipline", () => {
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
+          ,"applied 052_v1_controlled_user_enrollment.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -1983,6 +1992,7 @@ describe("forward migration discipline", () => {
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
+          ,"applied 052_v1_controlled_user_enrollment.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2241,6 +2251,7 @@ describe("forward migration discipline", () => {
           ,"applied 049_v1_configuration_support_bootstrap.sql"
           ,"applied 050_v1_configuration_helper_execute_hardening.sql"
           ,"applied 051_v1_first_business_bootstrap.sql"
+          ,"applied 052_v1_controlled_user_enrollment.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -3044,6 +3055,47 @@ describe("R2-01 clean checkout migration integrity", () => {
     expect(migrationChecksums(readFileSync(resolve(directory,v1FirstBusinessBootstrapMigrations[0] ?? ""))).checksum)
       .toBe(v1FirstBusinessBootstrapChecksum);
   });
+  it("adds only 052 after byte-identical 001-051 history and pins its checksum", () => {
+    expect(allMigrations.at(51)).toBe(v1ControlledEnrollmentMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^052_.*\.sql$/u.test(name)))
+      .toEqual(v1ControlledEnrollmentMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,v1ControlledEnrollmentMigrations[0] ?? ""))).checksum)
+      .toBe(v1ControlledEnrollmentChecksum);
+    for (const name of allMigrations.slice(0,51)) {
+      const blob=spawnSync("git",["show",`45aba004951bae433d568399244e2359ed94d972:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("upgrades a populated 051 database without changing existing business or identity rows", () =>
+    disposable(async (url) => {
+      await applyExactMigrations(url, allMigrations.slice(0,51));
+      const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
+      runtimeUrl.pathname = new URL(url).pathname;
+      const runtime = createDatabasePool(runtimeUrl.toString());
+      const inspector = createDatabasePool(url);
+      const tenantId=randomUUID(),userId=randomUUID(),legalEntityId=randomUUID(),locationId=randomUUID();
+      try {
+        await createTenantFoundation(runtime,{tenantId,legalEntityId,locationId,
+          tenantName:"Synthetic 052 upgrade tenant",legalEntityName:"Synthetic 052 upgrade entity",
+          locationName:"Synthetic 052 upgrade location",locationType:"gas_station",timezone:"America/New_York",
+          currency:"USD",currencyPrecision:2,pncWindowCutoff:"22:00:00",businessDayCutoff:"00:00:00"});
+        await provisionIdentity(runtime,{id:userId,email:`upgrade-052-${userId}@example.invalid`,
+          name:"Synthetic 052 owner",emailVerified:true});
+        await provisionTenantPrimaryOwner(runtime,tenantId,userId);
+        const migrated=run("migrate.mjs",url);
+        expect(migrated.status,migrated.stderr).toBe(0);
+        expect(migrated.stdout).toContain("applied 052_v1_controlled_user_enrollment.sql");
+        expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenants WHERE id=$1",[tenantId])).rows[0])
+          .toEqual({count:1});
+        expect((await inspector.query("SELECT count(*)::int AS count FROM bm_auth.users WHERE id=$1",[userId])).rows[0])
+          .toEqual({count:1});
+        expect((await inspector.query("SELECT count(*)::int AS count FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$2",[tenantId,userId])).rows[0])
+          .toEqual({count:1});
+        expect((await inspector.query("SELECT count(*)::int AS count FROM bm.user_enrollment_invitations")).rows[0])
+          .toEqual({count:0});
+      } finally { await Promise.all([runtime.end(),inspector.end()]); }
+    }),60_000);
   it("upgrades populated 044 payout history and replays 045 unchanged", () => disposable(async (url) => {
     await applyExactMigrations(url, allMigrations.slice(0,44));
     const runtimeUrl=new URL(process.env.TEST_DATABASE_URL ?? "");

@@ -21,5 +21,5 @@ export BACKUP_BOUNDARY_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" BACKUP_WRITER
 output="$(compose --profile operations run --rm backup)"; printf '%s\n' "$output"
 backup_set="$(printf '%s\n' "$output" | sed -n 's/^Encrypted coordinated backup set created: //p')"
 [[ "$backup_set" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$ ]] || { echo "Backup did not return a safe set identity." >&2; exit 1; }
-BACKUP_SET="$backup_set" compose --profile operations run --rm backup-verify
+BACKUP_SET="$backup_set" compose --profile operations run --rm -T --entrypoint /bin/bash backup-verify -s -- < "$STAGING_DIR/ops/verify-backup.sh"
 echo "Coordinated backup and offline authentication verification passed: $backup_set"

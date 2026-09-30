@@ -151,19 +151,91 @@ export function OperationsClient({ locationId, locationName,canCreate,canEdit,ca
     }
   }
   async function load() {
-    const current = ++generation.current; setStatus({ tone: "idle", message: "Loading operations records..." });
-    for (const kind of ["safe-drops", "payouts", "vendors"] as const) {
+    const current = ++generation.current;
+    const kinds = ["safe-drops", "payouts", "vendors"] as const;
+
+    setStatus({ tone: "idle", message: "Loading operations records..." });
+
+    for (const kind of kinds) {
       listGeneration.current[kind] += 1;
     }
-    setSafeDropPage(initialPageState); setPayoutPage(initialPageState); setVendorPage(initialPageState);
-    try {
-      const [safePageResult, payoutPageResult, vendorPageResult] = await Promise.all([apiGet<PageResult>(listPath("safe-drops")), apiGet<PageResult>(listPath("payouts")), apiGet<PageResult>(listPath("vendors"))]);
-      if (current !== generation.current) return;
-      setSafeDrops(safePageResult.items ?? []); setSafeTotals((safePageResult.safe_drop_totals as ApiRecord | undefined) ?? null); setSafeDropPage({ nextCursor: typeof safePageResult.next_cursor === "string" && safePageResult.next_cursor ? safePageResult.next_cursor : null, loading: false, error: "" });
-      setPayouts(payoutPageResult.items ?? []); setPayoutPage({ nextCursor: typeof payoutPageResult.next_cursor === "string" && payoutPageResult.next_cursor ? payoutPageResult.next_cursor : null, loading: false, error: "" });
-      setVendors(vendorPageResult.items ?? []); setVendorPage({ nextCursor: typeof vendorPageResult.next_cursor === "string" && vendorPageResult.next_cursor ? vendorPageResult.next_cursor : null, loading: false, error: "" });
-      setSelection(null); setRevisions([]); setStatus(idleState);
-    } catch (error) { if (current === generation.current) setStatus({ tone: "error", message: error instanceof Error ? error.message : "Operations records could not be loaded." }); }
+
+    setSafeDropPage({ ...initialPageState, loading: true });
+    setPayoutPage({ ...initialPageState, loading: true });
+    setVendorPage({ ...initialPageState, loading: true });
+
+    const results = await Promise.allSettled(
+      kinds.map((kind) => apiGet<PageResult>(listPath(kind)))
+    );
+
+    if (current !== generation.current) return;
+
+    let successCount = 0;
+
+    results.forEach((result, index) => {
+      const kind = kinds[index];
+      if (kind === undefined) return;
+
+      const setPage = pageSetter(kind);
+      const setItems = itemSetter(kind);
+
+      if (result.status === "fulfilled") {
+        successCount += 1;
+
+        const page = result.value;
+        const nextCursor =
+          typeof page.next_cursor === "string" && page.next_cursor
+            ? page.next_cursor
+            : null;
+
+        setItems(page.items ?? []);
+
+        if (kind === "safe-drops") {
+          setSafeTotals(
+            (page.safe_drop_totals as ApiRecord | undefined) ?? null
+          );
+        }
+
+
+
+        setPage({
+          nextCursor,
+          loading: false,
+          error: ""
+        });
+
+        return;
+      }
+
+            const message =
+        result.reason instanceof Error
+          ? result.reason.message
+          : `${pageLabel(kind)} records could not be loaded.`;
+
+      setItems([]);
+
+      if (kind === "safe-drops") {
+        setSafeTotals(null);
+      }
+
+      setPage({
+        nextCursor: null,
+        loading: false,
+        error: message
+      });
+    });
+
+    setSelection(null);
+    setRevisions([]);
+
+    setStatus(
+      successCount === 0
+        ? {
+            tone: "error",
+            message: "Operations records could not be loaded."
+          }
+        : idleState
+    );
   }
   useEffect(() => {
     generation.current += 1;

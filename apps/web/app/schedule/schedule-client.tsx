@@ -7,7 +7,14 @@ import { DiscoveryControls, useDiscovery } from "../discovery-client";
 interface ScheduleClientProps {
   readonly locationId: string;
   readonly locationName: string;
+  readonly timezone: string;
+  readonly canViewLocation: boolean;
+  readonly canManage: boolean;
 }
+
+type TemplateOption={readonly id:string;readonly name:string;readonly localStart:string;readonly localEnd:string;readonly endDayOffset:number;readonly graceBefore:number;readonly graceAfter:number};
+type DraftSummary={readonly employeeLabel:string;readonly template:TemplateOption;readonly weekdays:readonly number[];readonly fromDate:string;readonly throughDate:string};
+const weekdayLabels=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"] as const;
 
 function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
   return <label className="form-field"><span>{label}</span>{children}</label>;
@@ -18,11 +25,14 @@ function Notice({ state }: { readonly state: ApiState }) {
   return <p className={`module-message module-message--${state.tone}`} role={state.tone === "error" ? "alert" : "status"}>{state.message}</p>;
 }
 
-export function ScheduleClient({ locationId, locationName }: ScheduleClientProps) {
+export function ScheduleClient({ locationId, locationName,timezone,canViewLocation,canManage }: ScheduleClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [personal, setPersonal] = useState<readonly ApiRecord[]>([]);
   const [templateId, setTemplateId] = useState("");
+  const [templates,setTemplates]=useState<readonly TemplateOption[]>([]);
+  const [weekdays,setWeekdays]=useState<readonly number[]>([1,2,3,4,5,6,7]);
   const [draft, setDraft] = useState<ApiRecord | null>(null);
+  const [draftSummary,setDraftSummary]=useState<DraftSummary|null>(null);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
@@ -31,13 +41,14 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
 
   async function load() {
     try {
-      const [assignmentPage, personalPage] = await Promise.all([
-        apiGet<PageResult>(`${endpoint}/assignments?limit=100`),
+      const [assignmentResult,personalResult]=await Promise.allSettled([
+        canViewLocation?apiGet<PageResult>(`${endpoint}/assignments?limit=100`):Promise.resolve({items:[]}),
         apiGet<PageResult>("/api/v1/me/schedule?limit=100")
       ]);
-      setAssignments(assignmentPage.items ?? []);
-      setPersonal(personalPage.items ?? []);
-      setStatus(idleState);
+      if(assignmentResult.status==="fulfilled")setAssignments(assignmentResult.value.items??[]);
+      if(personalResult.status==="fulfilled")setPersonal(personalResult.value.items??[]);
+      const failures=[assignmentResult,personalResult].filter(result=>result.status==="rejected");
+      setStatus(failures.length===2?{tone:"error",message:"Schedule data could not be loaded."}:idleState);
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Schedule data could not be loaded." });
     }
@@ -62,7 +73,11 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
         grace_before_minutes: Number(form.get("grace_before_minutes") ?? 30),
         grace_after_minutes: Number(form.get("grace_after_minutes") ?? 60)
       }, idempotencyKey("shift-template"));
-      setTemplateId(String(result.id ?? ""));
+      const option:TemplateOption={id:String(result.id??""),name:String(form.get("name")??"").trim(),
+        localStart:String(form.get("local_start")??""),localEnd:String(form.get("local_end")??""),
+        endDayOffset:Number(form.get("end_day_offset")??0),graceBefore:Number(form.get("grace_before_minutes")??30),
+        graceAfter:Number(form.get("grace_after_minutes")??60)};
+      setTemplates(current=>[...current,option]);setTemplateId(option.id);
       setStatus({ tone: "success", message: `Shift template accepted. Template ${shortId(result.id)} is ready for a draft.` });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Template was not saved." });
@@ -76,6 +91,8 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
     const form = new FormData(event.currentTarget);
     const subject = employees.find((item) => String(item.id) === String(form.get("employee_location_id")));
     const subjectMembershipId = typeof subject?.membership_id === "string" ? subject.membership_id : "";
+    const selectedTemplate=templates.find(item=>item.id===String(form.get("shift_template_id")??templateId));
+    if(!subjectMembershipId||!selectedTemplate||weekdays.length===0)return setStatus({tone:"error",message:"Choose an employee, a shift template, and at least one weekday."});
     setBusy(true);
     try {
       const result = await apiSend<ApiRecord>(`${endpoint}/schedules`, "POST", {
@@ -84,11 +101,13 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
         timezone: String(form.get("timezone") ?? "America/New_York"),
         assignments: [{
           subject_membership_id: subjectMembershipId,
-          shift_template_id: String(form.get("shift_template_id") ?? templateId),
-          weekdays: [Number(form.get("weekday") ?? 1)]
+          shift_template_id: selectedTemplate.id,
+          weekdays
         }]
       }, idempotencyKey("schedule-draft"));
       setDraft(result);
+      setDraftSummary({employeeLabel:String(subject?.label??"Employee"),template:selectedTemplate,weekdays,
+        fromDate:String(form.get("from_date")??""),throughDate:String(form.get("through_date")??"")});
       setStatus({ tone: "success", message: `Schedule draft ${shortId(result.id)} created.` });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Draft was not created." });
@@ -98,7 +117,7 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
   }
 
   async function publishDraft() {
-    if (draft === null) return;
+    if (draft === null || draft.state==="published") return;
     setBusy(true);
     try {
       const result = await apiSend<ApiRecord>(`${endpoint}/schedules/${String(draft.id)}/publish`, "POST", {
@@ -142,6 +161,8 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
   }
 
   const draftAssignments = Array.isArray(draft?.assignments) ? draft.assignments.filter((item): item is ApiRecord => item !== null && typeof item === "object") : [];
+  const everyDay=weekdays.length===7;
+  function toggleWeekday(day:number,checked:boolean){setWeekdays(current=>checked?[...new Set([...current,day])].sort():current.filter(item=>item!==day));}
 
   return (
     <div className="module-stack">
@@ -151,8 +172,9 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
         <p>Published shifts drive live access windows. These screens show assignments and schedule setup without claiming physical attendance.</p>
       </section>
       <Notice state={status} />
+      {!canManage?<p className="module-message module-message--idle">Schedule setup permission missing. Your published personal schedule remains available below.</p>:null}
 
-      <div className="module-grid module-grid--two">
+      {canManage?<div className="module-grid module-grid--two">
         <form className="module-card module-form" onSubmit={(event) => void createTemplate(event)}>
           <h2>Shift Template</h2>
           <Field label="Name"><input name="name" placeholder="Opening" /></Field>
@@ -166,19 +188,21 @@ export function ScheduleClient({ locationId, locationName }: ScheduleClientProps
 
         <form className="module-card module-form" onSubmit={(event) => void createDraft(event)}>
           <h2>Schedule Draft</h2>
-          <Field label="Shift template"><input name="shift_template_id" value={templateId === "" ? "Create a template first" : `Template ${shortId(templateId)}`} readOnly disabled /></Field>
+          <Field label="Shift template"><select name="shift_template_id" value={templateId} onChange={event=>setTemplateId(event.target.value)} required><option value="">Create or choose a template</option>{templates.map(item=><option key={item.id} value={item.id}>{item.name} · {item.localStart}–{item.localEnd}{item.endDayOffset===1?" next day":""}</option>)}</select></Field>
           <DiscoveryControls controller={employeeDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id"><option value="">Choose an employee</option>{employees.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.label)}</option>)}</select></Field>
           <Field label="From date"><input name="from_date" type="date" defaultValue={today()} /></Field>
           <Field label="Through date"><input name="through_date" type="date" defaultValue={today()} /></Field>
-          <Field label="Weekday"><select name="weekday"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="7">Sunday</option></select></Field>
-          <Field label="Timezone"><input name="timezone" defaultValue="America/New_York" /></Field>
+          <fieldset className="module-form"><legend>Recurring weekdays</legend><label className="toggle-field"><input type="checkbox" checked={everyDay} onChange={event=>setWeekdays(event.target.checked?[1,2,3,4,5,6,7]:[])}/><span>Every day</span></label>{weekdayLabels.map((label,index)=><label className="toggle-field" key={label}><input type="checkbox" checked={weekdays.includes(index+1)} onChange={event=>toggleWeekday(index+1,event.target.checked)}/><span>{label}</span></label>)}</fieldset>
+          <Field label="Timezone"><input name="timezone" value={timezone} readOnly /></Field>
           <button className="module-button" disabled={busy} type="submit">Create Draft</button>
-          <button className="module-button module-button--secondary" disabled={busy || draft === null} type="button" onClick={() => void publishDraft()}>Publish Current Draft</button>
+          <button className="module-button module-button--secondary" disabled={busy || draft === null||draft.state==="published"} type="button" onClick={() => void publishDraft()}>{draft?.state==="published"?"Published":"Publish Current Draft"}</button>
         </form>
-      </div>
+      </div>:null}
 
-      {draft === null ? null : (
+      {draft&&draftSummary?<section className="module-card"><div className="section-heading-row"><div><p className="module-eyebrow">Draft review</p><h2>{draft.state==="published"?"Published Schedule":"Schedule Remains Draft"}</h2></div><span className={`status-pill ${draft.state==="published"?"status-pill--ok":""}`}>{String(draft.state)}</span></div><dl className="detail-grid"><div><dt>Employee</dt><dd>{draftSummary.employeeLabel}</dd></div><div><dt>Location</dt><dd>{locationName}</dd></div><div><dt>Local dates</dt><dd>{draftSummary.fromDate} through {draftSummary.throughDate}</dd></div><div><dt>Timezone</dt><dd>{timezone}</dd></div><div><dt>Shift</dt><dd>{draftSummary.template.localStart} to {draftSummary.template.localEnd}{draftSummary.template.endDayOffset===1?" next day":""}</dd></div><div><dt>Grace</dt><dd>{draftSummary.template.graceBefore} min before · {draftSummary.template.graceAfter} min after</dd></div><div className="detail-grid__wide"><dt>Weekdays</dt><dd>{draftSummary.weekdays.map(day=>weekdayLabels[day-1]).join(", ")}</dd></div></dl>{draft.state!=="published"?<p className="module-message module-message--idle">This draft is not active authorization. Review it, then publish explicitly.</p>:<div className="record-list">{draftAssignments.map(item=><div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date??"Resolved shift")}</strong><small>{displayDateTime(item.starts_at)} to {displayDateTime(item.ends_at)} · {String(item.timezone??timezone)}</small></span><span>Published</span></div>)}</div>}</section>:null}
+
+      {!canManage||draft === null||draft.state==="published" ? null : (
         <form className="module-card module-form" onSubmit={(event) => void applyOverride(event)}>
           <h2>Schedule Override</h2>
           <p className="field-note">Change a draft assignment while preserving the published schedule history. This changes planned access, not attendance.</p>

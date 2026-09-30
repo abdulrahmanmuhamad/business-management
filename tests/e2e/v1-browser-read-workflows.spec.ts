@@ -474,7 +474,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
 
     await ownerPage.goto(`/administration?location=${locationId}`);
     await expect(ownerPage.getByRole("heading", { name: "Update Membership", exact: true })).toBeVisible();
-    await expect(ownerPage.getByRole("heading", { name: "Delegate Permission", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: "Advanced Individual Delegation", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Support Grants", exact: true })).toBeVisible();
     const categoryPanel=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Sales Categories",exact:true})});
     const categoryForm=categoryPanel.locator("form").first();
@@ -507,9 +507,9 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await updateMembership.getByLabel("Role").selectOption("manager");
     await updateMembership.getByRole("button",{name:"Save Membership"}).click();
     await expect(ownerPage.getByText("Membership updated.",{exact:true})).toBeVisible();
-    const delegateForm=formWithHeading(ownerPage,"Delegate Permission");
+    const delegateForm=formWithHeading(ownerPage,"Advanced Individual Delegation");
     await searchDiscovery(ownerPage,delegateForm,"Search members","Browser invited member","/api/v1/administration/discovery","membership");
-    await selectFormOption(ownerPage,"Delegate Permission","membership_id","Browser invited member");
+    await selectFormOption(ownerPage,"Advanced Individual Delegation","membership_id","Browser invited member");
     await delegateForm.getByLabel("Feature").selectOption("operations");
     await delegateForm.getByLabel("Action").selectOption("cancel");
     const delegatedRequestPromise=ownerPage.waitForRequest(request=>request.method()==="POST"&&

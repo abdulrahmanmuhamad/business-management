@@ -33,7 +33,27 @@ read -r expected_migration_head expected_migration_count < <(node -e 'const m=JS
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/database.dump.age" >"$dump_file"
 createdb -- "$restore_db"; created=true
 pg_restore --exit-on-error --no-owner --no-privileges --dbname="$restore_db" "$dump_file"
-PGDATABASE="$restore_db" psql --no-password --tuples-only --no-align --set=expected_head="$expected_migration_head" --set=expected_count="$expected_migration_count" --command="SELECT CASE WHEN count(*) = :'expected_count'::integer AND max(name) = :'expected_head' THEN 'ok' ELSE 'invalid' END FROM bm_migrations.applied" | grep -Fx ok >/dev/null
+restored_migration_identity="$(
+  PGDATABASE="$restore_db" psql \
+    --no-password \
+    --tuples-only \
+    --no-align \
+    --set=ON_ERROR_STOP=1 \
+    --set=expected_head="$expected_migration_head" \
+    --set=expected_count="$expected_migration_count" <<'SQL'
+SELECT CASE
+  WHEN count(*) = :'expected_count'::integer
+   AND max(name) = :'expected_head'
+  THEN 'ok'
+  ELSE 'invalid'
+END
+FROM bm_migrations.applied;
+SQL
+)"
+test "$restored_migration_identity" = "ok" || {
+  echo "Restored migration identity mismatch." >&2
+  exit 1
+}
 mkdir -m 0700 /restore/evidence
 age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/private-evidence.tar.gz.age" | tar --extract --gzip --no-same-owner --no-same-permissions --directory=/restore/evidence
 read -r expected_sha expected_count < <(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1])); console.log(m.evidence_tree.sha256,m.evidence_tree.file_count)' "$manifest")

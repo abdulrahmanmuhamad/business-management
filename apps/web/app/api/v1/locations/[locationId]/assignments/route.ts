@@ -6,13 +6,13 @@ import {
   schedulingSession
 } from "../../../../../../lib/scheduling-api";
 import {
-  assignmentCursorSecret,
-  AssignmentSnapshotConflictError,
-  paginateAssignmentProjection,
-  parseAssignmentCursor,
-  type AssignmentCursorScope
-} from "../../../../../../lib/assignment-cursor";
-import { listLocationScheduleAssignments } from "../../../../../../lib/scheduling";
+  boundedCursorSecret,
+  encodeBoundedCursor,
+  parseBoundedCursor,
+  type BoundedCursorScope
+} from "../../../../../../lib/bounded-cursor";
+import { pageCurrentPublishedScheduleAssignments } from "@bm/database";
+import { publicCurrentScheduleAssignment } from "../../../../../../lib/scheduling";
 import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
 
 export async function GET(request: Request, context: { params: Promise<{ locationId: string }> }) {
@@ -29,43 +29,54 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
   const limit = parseAssignmentLimit(url.searchParams.get("limit"));
   if (limit === null) return scheduleError("INVALID_REQUEST", 400, "Assignment query is invalid.");
   try {
-    const secret = assignmentCursorSecret();
-    const scope: AssignmentCursorScope = {
+    const secret = boundedCursorSecret();
+    const scope: BoundedCursorScope = {
       actorUserId: current.session.user.id,
       tenantId: current.policy.tenantId,
       locationId,
-      supportGrantId: current.policy.supportGrantId ?? null
+      supportGrantId: current.policy.supportGrantId ?? null,
+      collection: "current-published-assignments",
+      filter: ""
     };
     const cursorValue = url.searchParams.get("cursor");
-    const cursor = cursorValue === null ? null : parseAssignmentCursor(cursorValue, secret, scope);
+    const cursor = cursorValue === null ? null : parseBoundedCursor(cursorValue, secret, scope);
     if (cursorValue !== null && cursor === null) {
       return scheduleError("INVALID_REQUEST", 400, "Assignment query is invalid.");
     }
-    const projection = await listLocationScheduleAssignments(policyPool(), {
-      ...schedulingSession(current), locationId
+    const snapshotParts = cursor?.snapshot?.split(":") ?? [];
+    const expectedScheduleId = snapshotParts[0];
+    const expectedScheduleVersion = snapshotParts[1] === undefined ? undefined : Number(snapshotParts[1]);
+    if (cursor !== null && (expectedScheduleId === undefined || uuidString(expectedScheduleId) === null ||
+        !Number.isSafeInteger(expectedScheduleVersion) || Number(expectedScheduleVersion) < 1)) {
+      return scheduleError("INVALID_REQUEST", 400, "Assignment query is invalid.");
+    }
+    const projection = await pageCurrentPublishedScheduleAssignments(policyPool(), {
+      ...schedulingSession(current), locationId, limit,
+      ...(cursor === null ? {} : {
+        afterId: cursor.lastId,
+        expectedScheduleId,
+        expectedScheduleVersion: Number(expectedScheduleVersion)
+      })
     });
-    const page = paginateAssignmentProjection({
-      items: projection.assignments,
-      snapshotIdentity: {
-        locationId: projection.locationId,
-        locationLabel: projection.locationLabel,
-        timezone: projection.timezone,
-        currentScheduleVersionId: projection.currentScheduleVersionId,
-        currentScheduleVersion: projection.currentScheduleVersion,
-        scheduleStatus: projection.scheduleStatus,
-        fromDate: projection.fromDate,
-        throughDate: projection.throughDate
-      },
-      limit, cursor, secret, scope
-    });
+    if (projection === null) return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
+    const items = projection.items.map((item) => publicCurrentScheduleAssignment(item, projection.locationLabel));
+    const last = items.at(-1);
+    const snapshot = projection.currentScheduleVersionId === null || projection.currentScheduleVersion === null
+      ? null : `${projection.currentScheduleVersionId}:${projection.currentScheduleVersion}`;
     return Response.json({
-      items: page.items,
-      next_cursor: page.nextCursor
+      items,
+      next_cursor: projection.hasMore && last !== undefined && snapshot !== null
+        ? encodeBoundedCursor(secret, scope, { lastId: last.id, snapshot }) : null,
+      snapshot: {
+        schedule_id: projection.currentScheduleVersionId,
+        version: projection.currentScheduleVersion,
+        state: projection.scheduleStatus,
+        from_date: projection.fromDate,
+        through_date: projection.throughDate,
+        timezone: projection.timezone
+      }
     }, { headers: { "cache-control": "no-store, private", pragma: "no-cache" } });
   } catch (error) {
-    if (error instanceof AssignmentSnapshotConflictError) {
-      return scheduleError("STATE_CONFLICT", 409, "The assignment list changed. Restart pagination.");
-    }
     return scheduleDatabaseError(error);
   }
 }

@@ -44,6 +44,10 @@ afterAll(async () => {
 describe("V1 controlled user enrollment", () => {
   it("cancels eligibility-class database work at its transaction-local statement budget", () =>
     disposableDatabase(async ({ runtime }) => {
+      // Establish the disposable pool connection before measuring the database-work
+      // budget so this assertion exercises PostgreSQL statement_timeout, not a cold
+      // connection handshake competing for the same 100 ms absolute deadline.
+      await runtime.query("SELECT 1");
       await expect(withApplicationTransaction(runtime, async (client) => {
         await client.query("SELECT pg_sleep(1)");
       }, 100)).rejects.toMatchObject({ code: "57014" });

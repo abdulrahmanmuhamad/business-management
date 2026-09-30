@@ -1368,7 +1368,101 @@
         }
       }
     },
+    "/locations/{locationId}/access-setup": {
+      "get": {
+        "operationId": "pageLocationAccessSetup",
+        "summary": "Page exact-location access setup collections",
+        "description": "Returns one independently paginated collection. Owner visibility follows authorized tenant administration; manager visibility is limited to current exact-location membership and never exposes another location or tenant. Cursors are opaque, integrity protected, and bound to actor, tenant, location, collection, and filters.",
+        "parameters": [
+          { "name": "locationId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Id" } },
+          { "name": "collection", "in": "query", "schema": { "type": "string", "enum": ["members", "assignments", "grants"], "default": "members" } },
+          { "name": "cursor", "in": "query", "description": "Opaque continuation for exactly one collection; cross-scope reuse and tampering are rejected.", "schema": { "type": "string", "maxLength": 2000 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } }
+        ],
+        "responses": {
+          "200": { "description": "Bounded authorized collection page", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccessSetupPage" } } } },
+          "400": { "description": "Invalid request or rejected cursor", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Unauthenticated or revoked session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Same-origin read requirement failed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Nondisclosing denial for an unavailable tenant/location scope", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "Unavailable", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/locations/{locationId}/access-setup/operations-preset": {
+      "post": {
+        "operationId": "applyLocationOperationsPreset",
+        "summary": "Atomically apply the exact-location Operations preset",
+        "description": "One authenticated database transaction applies or replaces only the bounded Operations preset. Cancellation is explicit; unrelated grants and other locations are preserved. Same-key replay requires the same canonical request, and the target assignment version is an optimistic precondition.",
+        "parameters": [
+          { "name": "locationId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Id" } },
+          { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 }, "description": "Required canonical command identity; changed-payload reuse is rejected." }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OperationsPresetRequest" } } } },
+        "responses": {
+          "200": { "description": "The complete preset committed or replayed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OperationsPresetResult" } } } },
+          "400": { "description": "Invalid request or target state", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Unauthenticated or revoked session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Same-origin requirement failed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Nondisclosing authority, tenant, location, or target denial", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Optimistic state conflict or idempotency conflict", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "description": "Rate limited", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "Unavailable; no partial preset is committed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
     "/locations/{locationId}/shift-templates": {
+      "get": {
+        "operationId": "listLocationShiftTemplates",
+        "summary": "List authorized location shift templates",
+        "description": "Authenticated owner/manager scheduling scope; returns tenant- and location-scoped immutable templates.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Id" }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque actor-, tenant-, location-, and collection-bound keyset continuation.",
+            "schema": { "type": "string", "maxLength": 2000 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized location templates",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ShiftTemplatePage" },
+                "example": {
+                  "items": [{
+                    "id": "11111111-1111-4111-8111-111111111111",
+                    "version": 1,
+                    "location_id": "22222222-2222-4222-8222-222222222222",
+                    "name": "Opening",
+                    "local_start": "08:00",
+                    "local_end": "16:00",
+                    "end_day_offset": 0,
+                    "grace_before_seconds": 1800,
+                    "grace_after_seconds": 3600
+                  }]
+                }
+              }
+            }
+          },
+          "401": { "description": "Unauthenticated/revoked", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Action denied", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Unknown or inaccessible object", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "Unavailable", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      },
       "post": {
         "operationId": "createShiftTemplate",
         "summary": "createShiftTemplate",
@@ -12398,7 +12492,26 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Schedule"
+                  "$ref": "#/components/schemas/ScheduleVersionDetail"
+                },
+                "example": {
+                  "id": "33333333-3333-4333-8333-333333333333",
+                  "version": 1,
+                  "state": "published",
+                  "from_date": "2026-10-01",
+                  "through_date": "2026-10-07",
+                  "timezone": "America/New_York",
+                  "patterns": [{
+                    "id": "44444444-4444-4444-8444-444444444444",
+                    "subject_membership_id": "55555555-5555-4555-8555-555555555555",
+                    "shift_template_id": "11111111-1111-4111-8111-111111111111",
+                    "weekdays": [1, 2, 3, 4, 5],
+                    "template": {
+                      "name": "Opening", "local_start": "08:00", "local_end": "16:00",
+                      "end_day_offset": 0, "grace_before_seconds": 1800,
+                      "grace_after_seconds": 3600, "version": 1
+                    }
+                  }]
                 }
               }
             }
@@ -15927,6 +16040,21 @@
       },
       "ShiftTemplateInput": {
         "$ref": "schemas.json#/$defs/ShiftTemplateInput"
+      },
+      "ShiftTemplatePage": {
+        "$ref": "schemas.json#/$defs/ShiftTemplatePage"
+      },
+      "AccessSetupPage": {
+        "$ref": "schemas.json#/$defs/AccessSetupPage"
+      },
+      "OperationsPresetRequest": {
+        "$ref": "schemas.json#/$defs/OperationsPresetRequest"
+      },
+      "OperationsPresetResult": {
+        "$ref": "schemas.json#/$defs/OperationsPresetResult"
+      },
+      "ScheduleVersionDetail": {
+        "$ref": "schemas.json#/$defs/ScheduleVersionDetail"
       },
       "ScheduleDraft": {
         "$ref": "schemas.json#/$defs/ScheduleDraft"

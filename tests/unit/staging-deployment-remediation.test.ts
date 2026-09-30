@@ -80,7 +80,58 @@ describe("V1 staging deployment R1 remediation", () => {
     expect(restore).not.toMatch(/dropdb[^\n]+\|\| true/u);
     expect(restore).toContain("reconcile-restored-evidence.mjs");
   });
+    it("executes restored migration identity validation through psql standard input", () => {
+    const restore = read("infra/staging/ops/restore-verify.sh");
+    const start = restore.indexOf('restored_migration_identity="$(');
+    const end = restore.indexOf("mkdir -m 0700 /restore/evidence");
 
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+
+    const validationBlock = restore.slice(start, end);
+    expect(validationBlock).not.toContain("--command=");
+
+    const bash = process.platform === "win32"
+      ? "C:\\Program Files\\Git\\bin\\bash.exe"
+      : "/bin/bash";
+
+    const script = `set -Eeuo pipefail
+psql() {
+  [[ " $* " != *" --command"* ]]
+  [[ " $* " == *" --set=ON_ERROR_STOP=1 "* ]]
+  [[ " $* " == *" --set=expected_head=057_v1_operations_admin_ux_qa_remediation.sql "* ]]
+  [[ " $* " == *" --set=expected_count=57 "* ]]
+
+  sql="$(cat)"
+  [[ "$sql" == *":'expected_count'::integer"* ]]
+  [[ "$sql" == *":'expected_head'"* ]]
+  [[ "$sql" == *"FROM bm_migrations.applied;"* ]]
+
+  printf 'ok\\n'
+}
+
+restore_db=laila26_restore_verify_test
+expected_migration_head=057_v1_operations_admin_ux_qa_remediation.sql
+expected_migration_count=57
+
+${validationBlock}
+`;
+
+    const result = spawnSync(bash, ["-lc", script], {
+      cwd: process.cwd(),
+      encoding: "utf8"
+    });
+
+    if (result.error) {
+      throw new Error(
+        `Failed to execute restore validation regression: ${result.error.message}`,
+        { cause: result.error }
+      );
+    }
+
+    expect(`${result.stdout}${result.stderr}`).toBe("");
+    expect(result.status).toBe(0);
+  });
   it("makes the private recovery identity readable only by the operations principal", () => {
     const preflight = read("infra/staging/bin/preflight.sh");
     expect(preflight).toContain(`stat -c '%a' "$identity")" = 640`);

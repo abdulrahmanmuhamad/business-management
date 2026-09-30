@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { apiGet, apiSend, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, sha256Hex, today, toInstant, uploadEvidenceContent, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
+import { apiGet, apiSend, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, sha256Hex, today, uploadEvidenceContent, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery, type DiscoveryController } from "../discovery-client";
+import { selectAuthoritativeBusinessDate } from "../../lib/business-date";
+import { businessDateForLocationLocal, formatInstantForLocationInput, locationLocalDateTimeToInstant } from "../../lib/location-local-time";
 
-interface Props { readonly locationId: string; readonly locationName: string; readonly canCreate:boolean; readonly canEdit:boolean; readonly canCancel:boolean; readonly canViewEvidence:boolean;readonly canUsePayroll:boolean }
+interface Props { readonly locationId: string; readonly locationName: string; readonly timezone:string;readonly businessDayCutoff:string;readonly defaultBusinessDate:string;readonly evaluatedAt:string;readonly canView:boolean;readonly canCreate:boolean; readonly canEdit:boolean; readonly canCancel:boolean; readonly canViewEvidence:boolean;readonly canUsePayroll:boolean;readonly isEmployee:boolean;readonly membershipId:string;readonly accessMessage:string }
 type Selection = { readonly kind: "safe-drop" | "payout"; readonly record: ApiRecord };
 type ListKind = "safe-drops" | "payouts" | "vendors";
 type RecordStatus = "active" | "cancelled" | "all";
@@ -21,8 +23,9 @@ const attachments = (record: ApiRecord) => Array.isArray(record.evidence_ids) ? 
 const recordId = (record: ApiRecord) => typeof record.id === "string" ? record.id : "";
 const capability = (record: ApiRecord, name: "can_correct" | "can_cancel") => {
   const capabilities = record.capabilities;
+  const camelName = name === "can_correct" ? "canCorrect" : "canCancel";
   return capabilities !== null && typeof capabilities === "object" && !Array.isArray(capabilities) &&
-    (capabilities as ApiRecord)[name] === true;
+    ((capabilities as ApiRecord)[name] === true || (capabilities as ApiRecord)[camelName] === true);
 };
 function mergeRecords(current: readonly ApiRecord[], incoming: readonly ApiRecord[]): readonly ApiRecord[] {
   const seen = new Set(current.map(recordId).filter(Boolean));
@@ -57,13 +60,13 @@ function Detail({ selection,authorLabel,canViewEvidence }: { readonly selection:
     <div className="detail-grid__wide"><dt>Evidence</dt><dd>{attachments(record).length ? canViewEvidence?attachments(record).map((id,index)=><span key={id}><a className="text-link" href={`/api/v1/evidence/${id}/download`}>Download attachment {index+1}</a>{index<attachments(record).length-1?" · ":null}</span>):`${attachments(record).length} attachment(s) — download not permitted` : "None attached"}</dd></div>
   </dl>;
 }
-function PayoutInputs({ record, vendors, vendorPage, onLoadMoreVendors, onRefreshVendors, people, peopleDiscovery,canUsePayroll }: { readonly record?: ApiRecord; readonly vendors: readonly ApiRecord[]; readonly vendorPage: PageState; readonly onLoadMoreVendors: () => void; readonly onRefreshVendors: () => void; readonly people: readonly ApiRecord[]; readonly peopleDiscovery: DiscoveryController;readonly canUsePayroll:boolean }) {
+function PayoutInputs({ record, occurrenceValue, vendors, vendorPage, onLoadMoreVendors, onRefreshVendors, people, peopleDiscovery,canUsePayroll }: { readonly record?: ApiRecord; readonly occurrenceValue:string;readonly vendors: readonly ApiRecord[]; readonly vendorPage: PageState; readonly onLoadMoreVendors: () => void; readonly onRefreshVendors: () => void; readonly people: readonly ApiRecord[]; readonly peopleDiscovery: DiscoveryController;readonly canUsePayroll:boolean }) {
   return <>
     <div className="segmented-fields"><Field label="Purpose"><select name="purpose" defaultValue={asText(record ?? {}, "purpose", "Vendor")}><option>Vendor</option>{canUsePayroll?<option disabled={people.length===0}>Payroll</option>:null}<option>Owner Expense</option></select></Field><Field label="Method"><select name="method" defaultValue={asText(record ?? {}, "method", "Cash")}><option>Cash</option><option>Check</option></select></Field></div>
     {canUsePayroll?<><DiscoveryControls controller={peopleDiscovery} label="Search payroll employees" />
     <Field label="Payroll employee"><select name="pay_subject_id" defaultValue={asText(record ?? {}, "pay_subject_id", "")}><option value="">Choose for Payroll</option>{people.map((person)=><option key={String(person.id)} value={String(person.employee_location_id)}>{asText(person,"label")}</option>)}</select></Field></>:null}
     <Field label="Amount"><input name="amount" inputMode="decimal" required defaultValue={record ? displayMoney(record.amount).replace(/[^0-9.]/gu, "") : ""} /></Field>
-    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" required defaultValue={record ? asText(record, "occurred_at", "").slice(0, 16) : ""} /></Field>
+    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" required defaultValue={occurrenceValue} /></Field>
     <Field label="Permanent vendor"><select name="vendor_id" defaultValue={asText(record ?? {}, "vendor_id", "")}><option value="">Choose a vendor or enter Other</option>{vendors.map((vendor) => <option key={String(vendor.id)} value={String(vendor.id)}>{asText(vendor, "name")}</option>)}</select></Field>
     <PaginationControls label="vendors" state={vendorPage} onLoadMore={onLoadMoreVendors} onRefresh={onRefreshVendors} />
     <Field label="Other vendor name"><input name="other_name" defaultValue={asText(record ?? {}, "other_name", "")} /></Field>
@@ -73,8 +76,9 @@ function PayoutInputs({ record, vendors, vendorPage, onLoadMoreVendors, onRefres
   </>;
 }
 
-function SafeDropInputs({ record, machines, machineDiscovery }: {
+function SafeDropInputs({ record, occurrenceValue, machines, machineDiscovery }: {
   readonly record?: ApiRecord; readonly machines: readonly ApiRecord[];
+  readonly occurrenceValue: string;
   readonly machineDiscovery: DiscoveryController;
 }) {
   return <>
@@ -82,7 +86,7 @@ function SafeDropInputs({ record, machines, machineDiscovery }: {
     <DiscoveryControls controller={machineDiscovery} label="Search PNC machines" />
     <Field label="PNC machine"><select name="pnc_machine_id" defaultValue={asText(record ?? {}, "pnc_machine_id", "")}><option value="">Choose for PNC Safe</option>{machines.map((machine)=><option key={String(machine.id)} value={String(machine.id)}>{asText(machine,"label")}</option>)}</select></Field>
     <Field label="Amount"><input name="amount" inputMode="decimal" required defaultValue={record ? displayMoney(record.amount).replace(/[^0-9.]/gu, "") : ""} /></Field>
-    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" required defaultValue={record ? asText(record,"occurred_at","").slice(0,16) : ""} /></Field>
+    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" required defaultValue={occurrenceValue} /></Field>
     <Field label="Notes"><textarea name="notes" rows={3} defaultValue={asText(record ?? {},"notes","")} /></Field>
   </>;
 }
@@ -100,8 +104,8 @@ function PaginationControls({ label, state, onLoadMore, onRefresh }: {
   </div>;
 }
 
-export function OperationsClient({ locationId, locationName,canCreate,canEdit,canCancel,canViewEvidence,canUsePayroll }: Props) {
-  const [businessDate, setBusinessDate] = useState(today());
+export function OperationsClient({ locationId, locationName,timezone,businessDayCutoff,defaultBusinessDate,evaluatedAt,canView,canCreate,canEdit,canCancel,canViewEvidence,canUsePayroll,isEmployee,membershipId,accessMessage }: Props) {
+  const [businessDate, setBusinessDate] = useState(selectAuthoritativeBusinessDate(defaultBusinessDate,today()));
   const [safeDropStatus,setSafeDropStatus]=useState<RecordStatus>("active"),[payoutStatus,setPayoutStatus]=useState<RecordStatus>("active");
   const [safeDrops, setSafeDrops] = useState<readonly ApiRecord[]>([]), [payouts, setPayouts] = useState<readonly ApiRecord[]>([]), [vendors, setVendors] = useState<readonly ApiRecord[]>([]);
   const [safeDropPage, setSafeDropPage] = useState<PageState>(initialPageState), [payoutPage, setPayoutPage] = useState<PageState>(initialPageState), [vendorPage, setVendorPage] = useState<PageState>(initialPageState);
@@ -113,7 +117,20 @@ export function OperationsClient({ locationId, locationName,canCreate,canEdit,ca
   const machineDiscovery=useDiscovery(`${endpoint}/discovery`,"pnc_machine");
   const peopleDiscovery=useDiscovery(`${endpoint}/discovery`,"person",25,canUsePayroll);
   const machines=machineDiscovery.items,people=peopleDiscovery.items;
+  const defaultOccurrence=formatInstantForLocationInput(evaluatedAt,timezone);
   const authorLabel=(record:ApiRecord)=>people.find(person=>String(person.membership_id)===String(record.original_author_id))?.label?.toString()??(record.original_author_id?`Authorized member ${String(record.original_author_id).slice(0,8)}`:"Not available");
+
+  function occurrenceInstant(value:string):string {
+    const resolved=locationLocalDateTimeToInstant(value,timezone);
+    if(resolved.ok){
+      if(!businessDateForLocationLocal(value,businessDayCutoff))throw new Error("Enter an occurrence time within the supported date and time bounds.");
+      return resolved.instant;
+    }
+    if(resolved.reason==="nonexistent")throw new Error(`That local time does not exist in ${timezone} because of the daylight-saving transition.`);
+    if(resolved.reason==="ambiguous")throw new Error(`That local time occurs twice in ${timezone}. Choose an unambiguous occurrence time.`);
+    if(resolved.reason==="timezone")throw new Error("The selected location timezone is invalid. Refresh before recording operations.");
+    throw new Error("Enter a valid occurrence date and time.");
+  }
 
   const pageSetter = (kind: ListKind) => kind === "safe-drops" ? setSafeDropPage : kind === "payouts" ? setPayoutPage : setVendorPage;
   const itemSetter = (kind: ListKind) => kind === "safe-drops" ? setSafeDrops : kind === "payouts" ? setPayouts : setVendors;
@@ -151,6 +168,11 @@ export function OperationsClient({ locationId, locationName,canCreate,canEdit,ca
     }
   }
   async function load() {
+    if (!canView) {
+      setSafeDrops([]); setPayouts([]); setVendors([]); setSafeTotals(null);
+      setStatus({ tone: "idle", message: accessMessage });
+      return;
+    }
     const current = ++generation.current;
     const kinds = ["safe-drops", "payouts", "vendors"] as const;
 
@@ -242,7 +264,7 @@ export function OperationsClient({ locationId, locationName,canCreate,canEdit,ca
     const handle = window.setTimeout(() => { setSelection(null); setAttachment(null); void load(); }, 0);
     return () => { generation.current += 1; window.clearTimeout(handle); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [businessDate, endpoint, safeDropStatus, payoutStatus]);
+  }, [businessDate, endpoint, safeDropStatus, payoutStatus, canView]);
 
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const file = new FormData(event.currentTarget).get("file"); if (!(file instanceof File) || !file.size) return setStatus({ tone: "error", message: "Choose a supporting file." }); setBusy(true);
@@ -250,7 +272,10 @@ export function OperationsClient({ locationId, locationName,canCreate,canEdit,ca
     catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Attachment upload failed." }); } finally { setBusy(false); }
   }
   async function createSafeDrop(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const formElement = event.currentTarget, form = new FormData(formElement), amount = moneyMinorUnits(String(form.get("amount") ?? "")), occurred = toInstant(String(form.get("occurred_at") ?? "")); if (!amount || !occurred) return setStatus({ tone: "error", message: "Enter a valid amount and occurrence time." });
+    event.preventDefault(); const formElement = event.currentTarget, form = new FormData(formElement), amount = moneyMinorUnits(String(form.get("amount") ?? ""));
+    let occurred:string;
+    try{occurred=occurrenceInstant(String(form.get("occurred_at")??""));}catch(error){return setStatus({tone:"error",message:error instanceof Error?error.message:"Enter a valid occurrence date and time."});}
+    if (!amount) return setStatus({ tone: "error", message: "Enter a valid amount." });
     const category=String(form.get("category")),machine=String(form.get("pnc_machine_id")??"");
     if(category==="PNC Safe"&&!machine)return setStatus({tone:"error",message:"Choose an active PNC machine."});
     setBusy(true);
@@ -258,7 +283,7 @@ export function OperationsClient({ locationId, locationName,canCreate,canEdit,ca
     catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Safe Drop was not saved. Your entries remain in the form." }); } finally { setBusy(false); }
   }
   function safeDropBody(form: FormData, record?: ApiRecord) {
-    const amount=moneyMinorUnits(String(form.get("amount")??"")),occurred=toInstant(String(form.get("occurred_at")??""));
+    const amount=moneyMinorUnits(String(form.get("amount")??"")),occurred=occurrenceInstant(String(form.get("occurred_at")??""));
     if(!amount||!occurred)throw new Error("Enter a valid amount and occurrence time.");
     const category=String(form.get("category")),machine=String(form.get("pnc_machine_id")??"");
     if(category==="PNC Safe"&&!machine)throw new Error("Choose an active PNC machine.");
@@ -267,7 +292,7 @@ export function OperationsClient({ locationId, locationName,canCreate,canEdit,ca
       evidence_ids:attachment?[String(attachment.id)]:attachments(record??{}) };
   }
   function payoutBody(form: FormData, record?: ApiRecord) {
-    const purpose = String(form.get("purpose")), method = String(form.get("method")), amount = moneyMinorUnits(String(form.get("amount") ?? "")), occurred = toInstant(String(form.get("occurred_at") ?? "")); if (!amount || !occurred) throw new Error("Enter a valid amount and occurrence time.");
+    const purpose = String(form.get("purpose")), method = String(form.get("method")), amount = moneyMinorUnits(String(form.get("amount") ?? "")), occurred = occurrenceInstant(String(form.get("occurred_at") ?? "")); if (!amount) throw new Error("Enter a valid amount.");
     const body: ApiRecord = { occurred_at: occurred, method, purpose, amount: { currency: "USD", minor_units: amount }, notes: String(form.get("notes") ?? ""), evidence_ids: attachment ? [String(attachment.id)] : attachments(record ?? {}) }; if (!record) body.shift_assignment_id = null;
     if (method === "Check") body.check_number = String(form.get("check_number") ?? "").trim() || undefined;
     if (purpose === "Vendor") { body.invoice_number = String(form.get("invoice_number") ?? "").trim(); const vendor = String(form.get("vendor_id") ?? ""), other = String(form.get("other_name") ?? "").trim(); if (vendor) body.vendor_id = vendor; else body.other_name = other; }
@@ -284,22 +309,26 @@ export function OperationsClient({ locationId, locationName,canCreate,canEdit,ca
     if (selected.kind === "payout" && selected.record.projection === "restricted") {
       return <p className="module-message module-message--idle">Payroll details are restricted for this account.</p>;
     }
-    const mayCorrect=selected.kind==="safe-drop"?capability(selected.record,"can_correct"):canEdit;
-    const mayCancel=selected.kind==="safe-drop"?capability(selected.record,"can_cancel"):canCancel;
+    const ownRecord=String(selected.record.original_author_id??"")===membershipId;
+    const stillEditable=typeof selected.record.editable_until!=="string"||Date.parse(selected.record.editable_until)>Date.parse(evaluatedAt);
+    const mayCorrect=selected.kind==="safe-drop"?capability(selected.record,"can_correct"):
+      canEdit&&(!isEmployee||ownRecord&&stillEditable)&&selected.record.status!=="cancelled";
+    const mayCancel=selected.kind==="safe-drop"?capability(selected.record,"can_cancel"):
+      canCancel&&(!isEmployee||ownRecord)&&selected.record.status!=="cancelled";
     const label=selected.kind==="safe-drop"?"Safe Drop":"Payout";
     return <div className="module-grid module-grid--two detail-actions"><div>
-      {mayCorrect?<form className="module-form" onSubmit={(event)=>void correct(event)}><h3>Correct {label}</h3>{selected.kind==="safe-drop"?<SafeDropInputs record={selected.record} machines={machines} machineDiscovery={machineDiscovery}/>:<PayoutInputs record={selected.record} vendors={vendors} vendorPage={vendorPage} onLoadMoreVendors={()=>void loadList("vendors","append")} onRefreshVendors={()=>void loadList("vendors","replace")} people={people} peopleDiscovery={peopleDiscovery} canUsePayroll={canUsePayroll}/>}<button className="module-button" disabled={busy||selected.record.status==="cancelled"}>Save Correction</button><p className="field-note">The original author and server save time remain unchanged. The 36-hour deadline never resets.</p></form>:<p className="module-message module-message--idle">Correction is not available under your current authority or for this record state.</p>}
+      {mayCorrect?<form className="module-form" onSubmit={(event)=>void correct(event)}><h3>Correct {label}</h3>{selected.kind==="safe-drop"?<SafeDropInputs record={selected.record} occurrenceValue={formatInstantForLocationInput(asText(selected.record,"occurred_at",""),timezone)} machines={machines} machineDiscovery={machineDiscovery}/>:<PayoutInputs record={selected.record} occurrenceValue={formatInstantForLocationInput(asText(selected.record,"occurred_at",""),timezone)} vendors={vendors} vendorPage={vendorPage} onLoadMoreVendors={()=>void loadList("vendors","append")} onRefreshVendors={()=>void loadList("vendors","replace")} people={people} peopleDiscovery={peopleDiscovery} canUsePayroll={canUsePayroll}/>}<button className="module-button" disabled={busy||selected.record.status==="cancelled"}>Save Correction</button><p className="field-note">The original author and server save time remain unchanged. The 36-hour deadline never resets.</p></form>:<p className="module-message module-message--idle">Correction is not available under your current authority or for this record state.</p>}
     </div><div>{mayCancel?<form className="module-form" onSubmit={(event)=>void cancel(event)}><h3>Cancel {label}</h3><Field label="Reason"><textarea name="reason" required rows={4}/></Field><button className="module-button module-button--danger" disabled={busy||selected.record.status==="cancelled"}>Cancel {label}</button></form>:<p className="module-message module-message--idle">Cancellation requires separate current permission and an active record.</p>}<div className="revision-list"><h3>Revision History</h3>{revisions.map((item)=><div className="revision-item" key={String(item.revision_id)}><strong>Revision {String(item.revision_number)} · {asText(item,"transition")}</strong><span>{displayDateTime(item.committed_at)}</span></div>)}</div></div></div>;
   };
 
   const records = (title: string, kind: Selection["kind"], items: readonly ApiRecord[], page: PageState, listKind: ListKind,filter:RecordStatus,setFilter:(value:RecordStatus)=>void) => <section className="record-panel"><div className="section-heading-row"><h3>{title}</h3><Field label={`${title} status`}><select value={filter} onChange={(event)=>setFilter(event.target.value as RecordStatus)}><option value="active">Active</option><option value="cancelled">Cancelled</option><option value="all">All</option></select></Field></div>{items.length ? <div className="record-list">{items.map((item) => <button className="record-row" type="button" key={String(item.id)} onClick={() => void open(kind, item)}><span><strong>{asText(item, kind === "safe-drop" ? "category" : "purpose")}</strong><small><span className={`status-pill status-pill--${item.status === "cancelled" ? "danger" : "ok"}`}>{asText(item,"status","active")}</span> · {displayDateTime(item.occurred_at)}</small></span><span>{displayMoney(item.amount)}</span></button>)}</div> : <p className="empty-inline">No {filter} records for this date.</p>}<PaginationControls label={title.toLowerCase()} state={page} onLoadMore={() => void loadList(listKind, "append")} onRefresh={() => void loadList(listKind, "replace")} /></section>;
   return <div className="module-stack">
     <section className="module-hero"><p className="module-eyebrow">{locationName}</p><h1>Operations</h1><p>Record Safe Drops and payouts, attach source evidence, and review retained payout history. Approval and receipt do not mean reconciliation or payment.</p></section>
-    <div className="module-toolbar"><Field label="Business date"><input type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} /></Field><button className="module-button module-button--secondary" type="button" onClick={() => void load()}>Refresh</button></div><Notice state={status} />{!canCreate?<p className="module-message module-message--idle">Your current assignment or owner restriction permits review only. Transaction creation controls are disabled.</p>:<p className="field-note">Employees may create only during an approved published shift or temporary coverage window. Assignment and permission revocation take effect on the next request.</p>}
+    <div className="module-toolbar"><Field label="Business date"><input type="date" value={businessDate} onChange={(event) => setBusinessDate(event.target.value)} /></Field><button className="module-button module-button--secondary" type="button" onClick={() => void load()}>Refresh</button></div><Notice state={status} />{accessMessage?<p className="module-message module-message--idle">{accessMessage}</p>:null}{canCreate?<p className="field-note">Employees may create only during an approved published shift or temporary coverage window. Assignment and permission revocation take effect on the next request.</p>:null}
     {canViewEvidence&&canCreate?<form className="module-card module-form module-form--inline" onSubmit={(event) => void upload(event)}><h2>Supporting Evidence</h2><Field label="Receipt, invoice, or supporting file"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field><button className="module-button module-button--secondary" disabled={busy}>Upload</button>{attachment ? <p className="field-note">Attachment ready for the next saved record.</p> : null}</form>:null}
-    <div className="module-grid module-grid--two"><form className="module-card module-form" onSubmit={(event) => void createSafeDrop(event)}><h2>New Safe Drop</h2><Field label="Category"><select name="category" disabled={!canCreate}><option>Reg Safe</option><option>Liquid Cash</option><option disabled={machines.length===0}>PNC Safe</option></select></Field><DiscoveryControls controller={machineDiscovery} label="Search PNC machines" /><Field label="PNC machine"><select name="pnc_machine_id" disabled={!canCreate}><option value="">Choose for PNC Safe</option>{machines.map((machine)=><option key={String(machine.id)} value={String(machine.id)}>{asText(machine,"label")}</option>)}</select></Field><Field label="Amount"><input name="amount" inputMode="decimal" required disabled={!canCreate}/></Field><Field label="Occurred at"><input name="occurred_at" type="datetime-local" required disabled={!canCreate}/></Field><Field label="Notes"><textarea name="notes" rows={3} disabled={!canCreate}/></Field><button className="module-button" disabled={busy||!canCreate}>Save Safe Drop</button></form><form className="module-card module-form" onSubmit={(event) => void createPayout(event)}><h2>New Payout</h2><PayoutInputs vendors={vendors} vendorPage={vendorPage} onLoadMoreVendors={() => void loadList("vendors", "append")} onRefreshVendors={() => void loadList("vendors", "replace")} people={people} peopleDiscovery={peopleDiscovery} canUsePayroll={canUsePayroll}/><button className="module-button" disabled={busy||!canCreate}>Save Payout</button></form></div>
-    <div className="module-grid module-grid--two"><form className="module-card module-form" onSubmit={(event) => void createVendor(event)}><h2>New Vendor</h2><Field label="Vendor name"><input name="name" required disabled={!canCreate}/></Field><button className="module-button module-button--secondary" disabled={busy||!canCreate}>Add Vendor</button></form><section className="module-card"><h2>Safe Drop Totals</h2>{safeTotals ? <dl className="metric-list"><div><dt>PNC Safe</dt><dd>{displayMoney(safeTotals.pnc_safe)}</dd></div><div><dt>Reg Safe</dt><dd>{displayMoney(safeTotals.reg_safe)}</dd></div><div><dt>Liquid Cash</dt><dd>{displayMoney(safeTotals.liquid_cash)}</dd></div><div><dt>Total</dt><dd>{displayMoney(safeTotals.total)}</dd></div></dl> : <p className="empty-inline">No totals loaded.</p>}</section></div>
-    <div className="module-grid module-grid--two">{records("Safe Drops", "safe-drop", safeDrops, safeDropPage, "safe-drops",safeDropStatus,setSafeDropStatus)}{records("Payouts", "payout", payouts, payoutPage, "payouts",payoutStatus,setPayoutStatus)}</div>
+    {canCreate?<div className="module-grid module-grid--two"><form className="module-card module-form" onSubmit={(event) => void createSafeDrop(event)}><h2>New Safe Drop</h2><Field label="Category"><select name="category"><option>Reg Safe</option><option>Liquid Cash</option><option disabled={machines.length===0}>PNC Safe</option></select></Field><DiscoveryControls controller={machineDiscovery} label="Search PNC machines" /><Field label="PNC machine"><select name="pnc_machine_id"><option value="">Choose for PNC Safe</option>{machines.map((machine)=><option key={String(machine.id)} value={String(machine.id)}>{asText(machine,"label")}</option>)}</select></Field><Field label="Amount"><input name="amount" inputMode="decimal" required/></Field><Field label="Occurred at"><input name="occurred_at" type="datetime-local" required defaultValue={defaultOccurrence}/></Field><Field label="Notes"><textarea name="notes" rows={3}/></Field><button className="module-button" disabled={busy}>Save Safe Drop</button></form><form className="module-card module-form" onSubmit={(event) => void createPayout(event)}><h2>New Payout</h2><PayoutInputs occurrenceValue={defaultOccurrence} vendors={vendors} vendorPage={vendorPage} onLoadMoreVendors={() => void loadList("vendors", "append")} onRefreshVendors={() => void loadList("vendors", "replace")} people={people} peopleDiscovery={peopleDiscovery} canUsePayroll={canUsePayroll}/><button className="module-button" disabled={busy}>Save Payout</button></form></div>:null}
+    <div className="module-grid module-grid--two">{canCreate?<form className="module-card module-form" onSubmit={(event) => void createVendor(event)}><h2>New Vendor</h2><Field label="Vendor name"><input name="name" required/></Field><button className="module-button module-button--secondary" disabled={busy}>Add Vendor</button></form>:null}{canView?<section className="module-card"><h2>Safe Drop Totals</h2>{safeTotals ? <dl className="metric-list"><div><dt>PNC Safe</dt><dd>{displayMoney(safeTotals.pnc_safe)}</dd></div><div><dt>Reg Safe</dt><dd>{displayMoney(safeTotals.reg_safe)}</dd></div><div><dt>Liquid Cash</dt><dd>{displayMoney(safeTotals.liquid_cash)}</dd></div><div><dt>Total</dt><dd>{displayMoney(safeTotals.total)}</dd></div></dl> : <p className="empty-inline">No active Safe Drop totals for this date.</p>}</section>:null}</div>
+    {canView?<div className="module-grid module-grid--two">{records("Safe Drops", "safe-drop", safeDrops, safeDropPage, "safe-drops",safeDropStatus,setSafeDropStatus)}{records("Payouts", "payout", payouts, payoutPage, "payouts",payoutStatus,setPayoutStatus)}</div>:null}
     {selection ? <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Record detail</p><h2>{selection.kind === "payout" ? "Payout" : "Safe Drop"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => setSelection(null)}>Close</button></div><Detail selection={selection} authorLabel={authorLabel(selection.record)} canViewEvidence={canViewEvidence}/>{detailActions(selection)}</section> : null}
   </div>;
 }

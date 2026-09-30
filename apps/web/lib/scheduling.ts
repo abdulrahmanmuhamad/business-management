@@ -245,7 +245,7 @@ export async function applyPersistedScheduleOverride(
   return { context, result };
 }
 
-function publicAssignment(
+export function publicCurrentScheduleAssignment(
   context: ScheduleAssignmentContext | CurrentPublishedScheduleProjectionAssignment,
   locationLabel: string
 ): PublicScheduleAssignment {
@@ -288,7 +288,7 @@ export async function projectScheduleAssignments(
   ));
   if (contexts.some((context) => context === null)) throw new SchedulingNotFoundError();
   return (contexts as ScheduleAssignmentContext[])
-    .map((context) => publicAssignment(context, input.locationLabel))
+    .map((context) => publicCurrentScheduleAssignment(context, input.locationLabel))
     .sort((left, right) => left.starts_at.localeCompare(right.starts_at) || left.id.localeCompare(right.id));
 }
 
@@ -317,7 +317,7 @@ export async function listLocationScheduleAssignmentsForRange(
   })));
   if (contexts.some((context) => context === null)) throw new SchedulingNotFoundError();
   return (contexts as ScheduleAssignmentContext[]).map((context) =>
-    publicAssignment(context, input.locationLabel)
+    publicCurrentScheduleAssignment(context, input.locationLabel)
   );
 }
 
@@ -354,7 +354,7 @@ export async function listLocationScheduleAssignments(
     fromDate: projection.fromDate,
     throughDate: projection.throughDate,
     assignments: projection.assignments
-      .map((assignment) => publicAssignment(assignment, assignment.locationLabel))
+      .map((assignment) => publicCurrentScheduleAssignment(assignment, assignment.locationLabel))
       .sort((left, right) => left.id.localeCompare(right.id))
   };
 }

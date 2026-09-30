@@ -1,6 +1,7 @@
 import { assignLocation } from "@bm/database";
 import { commandErrorResponse, idempotencyKey, requireSameOrigin, strictObjectBody, uuidString } from "../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../lib/server-context";
+import { hasBoundedManagerSetupAuthority } from "../../../../lib/operations-admin";
 
 export async function POST(request: Request) {
   if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403 });
@@ -16,6 +17,10 @@ export async function POST(request: Request) {
       typeof body.activeFrom !== "string" || !["manager", "employee"].includes(String(role)) ||
       (body.activeUntil !== undefined && typeof body.activeUntil !== "string")) {
     return Response.json({ error: "invalid_request" }, { status: 400 });
+  }
+  if (current.policy.membership?.role === "manager" &&
+      !hasBoundedManagerSetupAuthority(current.policy, locationId)) {
+    return Response.json({ error: "forbidden", message: "Location setup authority is not active." }, { status: 403 });
   }
   try {
     const assignmentId = await assignLocation(policyPool(), {

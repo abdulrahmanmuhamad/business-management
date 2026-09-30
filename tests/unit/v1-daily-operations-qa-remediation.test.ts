@@ -52,8 +52,8 @@ describe("V1 daily-operations focused QA remediation", () => {
     const historical053 = join(directory, "historical-053.env");
     const unsupported = join(directory, "unsupported.env");
     try {
-      writeFileSync(candidate, releaseRecord("b".repeat(40), "055_v1_daily_operations_qa_remediation.sql", "candidate"));
-      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), "055_v1_daily_operations_qa_remediation.sql", "candidate", true));
+      writeFileSync(candidate, releaseRecord("b".repeat(40), "057_v1_operations_admin_ux_qa_remediation.sql", "candidate"));
+      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), "057_v1_operations_admin_ux_qa_remediation.sql", "candidate", true));
       writeFileSync(historical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(fabricatedHistorical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old"));
       writeFileSync(mismatchedHistorical, releaseRecord("a".repeat(40), "052_v1_controlled_user_enrollment.sql", "old", true));
@@ -108,7 +108,7 @@ describe("V1 daily-operations focused QA remediation", () => {
       }
       writeFileSync(join(bin, "preflight.sh"), `#!/usr/bin/env bash\nset -Eeuo pipefail\nsource "$(cd -- "$(dirname -- "${"${BASH_SOURCE[0]}"}")" && pwd -P)/common.sh"\nrequire_files\n`);
       chmodSync(join(bin, "preflight.sh"), 0o755);
-      writeFileSync(candidate, releaseRecord(candidateSha, "055_v1_daily_operations_qa_remediation.sql", "candidate"));
+      writeFileSync(candidate, releaseRecord(candidateSha, "057_v1_operations_admin_ux_qa_remediation.sql", "candidate"));
       writeFileSync(join(releaseStore, "current.env"), releaseRecord(oldSha, "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(secrets, "POSTGRES_DATABASE=synthetic\n");
       writeFileSync(deployment, "COMPOSE_PROJECT_NAME=bm_qa_release\nBM_MAIL_EGRESS_NETWORK=laila26-staging-mail-egress\n");

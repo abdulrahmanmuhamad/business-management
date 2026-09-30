@@ -8,6 +8,7 @@ export const ENROLLMENT_OPERATION_WINDOW_MILLISECONDS = 60_000;
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
 export type BusinessMutationOperation =
+  | "access.location_operations_preset.apply"
   | "operations.payout.cancel"
   | "operations.payout.create"
   | "operations.payout.correct"

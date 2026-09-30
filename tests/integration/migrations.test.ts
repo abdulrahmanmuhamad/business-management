@@ -130,6 +130,10 @@ const v1TransactionLifecycleMigrations = ["054_v1_transaction_lifecycle.sql"];
 const v1TransactionLifecycleChecksum = "c634f85d1d2eab1f34339370a44d6a9ddd24cdc1073cecd1cee6a1536c6e4b8d";
 const v1DailyOperationsQaRemediationMigrations = ["055_v1_daily_operations_qa_remediation.sql"];
 const v1DailyOperationsQaRemediationChecksum = "a6ffb4d5e77ffaf5ff39a7e5936ebc85431e04eac6dd5a40d4c2a9f2d38fded7";
+const v1OperationsAdminUxMigrations = ["056_v1_operations_admin_ux.sql"];
+const v1OperationsAdminUxChecksum = "4bffcee3760b81671e9bf20b925f24d9544ad48909b7ee1ac9ba60f8368bd72e";
+const v1OperationsAdminUxQaRemediationMigrations = ["057_v1_operations_admin_ux_qa_remediation.sql"];
+const v1OperationsAdminUxQaRemediationChecksum = "849b0eb01cdc9783c81929d46055d145547db51995b72ad6dcb551ec6b82df45";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -144,7 +148,8 @@ const allMigrations = [
   ...payoutSnapshotGuardMigrations, ...v1ConfigurationMigrations, ...v1ConfigurationHardeningMigrations,
   ...v1FirstBusinessBootstrapMigrations, ...v1ControlledEnrollmentMigrations,
   ...v1DailyOperationsReadinessMigrations, ...v1TransactionLifecycleMigrations,
-  ...v1DailyOperationsQaRemediationMigrations
+  ...v1DailyOperationsQaRemediationMigrations, ...v1OperationsAdminUxMigrations,
+  ...v1OperationsAdminUxQaRemediationMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -731,17 +736,19 @@ describe("forward migration discipline", () => {
       expect(residue.rows).toEqual([{ table_name: null, function_name: null, applied_count: 0 }]);
       const migrated = run("migrate.mjs", url);
       expect(migrated.status, migrated.stderr).toBe(0);
-      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-5)).toEqual([
+      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-7)).toEqual([
         `applied ${migration051}`, "applied 052_v1_controlled_user_enrollment.sql",
         "applied 053_v1_daily_operations_readiness.sql", "applied 054_v1_transaction_lifecycle.sql",
-        "applied 055_v1_daily_operations_qa_remediation.sql"
+        "applied 055_v1_daily_operations_qa_remediation.sql", "applied 056_v1_operations_admin_ux.sql",
+        "applied 057_v1_operations_admin_ux_qa_remediation.sql"
       ]);
       const replay = run("migrate.mjs", url);
       expect(replay.status, replay.stderr).toBe(0);
-      expect(replay.stdout.trim().split(/\r?\n/u).slice(-5)).toEqual([
+      expect(replay.stdout.trim().split(/\r?\n/u).slice(-7)).toEqual([
         `unchanged ${migration051}`, "unchanged 052_v1_controlled_user_enrollment.sql",
         "unchanged 053_v1_daily_operations_readiness.sql", "unchanged 054_v1_transaction_lifecycle.sql",
-        "unchanged 055_v1_daily_operations_qa_remediation.sql"
+        "unchanged 055_v1_daily_operations_qa_remediation.sql", "unchanged 056_v1_operations_admin_ux.sql",
+        "unchanged 057_v1_operations_admin_ux_qa_remediation.sql"
       ]);
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -872,7 +879,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-25)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-27)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -897,7 +904,9 @@ describe("forward migration discipline", () => {
           "applied 052_v1_controlled_user_enrollment.sql",
           "applied 053_v1_daily_operations_readiness.sql",
           "applied 054_v1_transaction_lifecycle.sql",
-          "applied 055_v1_daily_operations_qa_remediation.sql"
+          "applied 055_v1_daily_operations_qa_remediation.sql",
+          "applied 056_v1_operations_admin_ux.sql",
+          "applied 057_v1_operations_admin_ux_qa_remediation.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1255,7 +1264,7 @@ describe("forward migration discipline", () => {
           `SELECT jsonb_build_object(
              'membership',(SELECT to_jsonb(row) FROM bm.tenant_memberships AS row
                             WHERE row.tenant_id=$1 AND row.id=$2),
-             'permissions',(SELECT jsonb_agg(to_jsonb(row)-'assignment_default' ORDER BY row.id)
+              'permissions',(SELECT jsonb_agg(to_jsonb(row)-'assignment_default'-'operations_preset' ORDER BY row.id)
                               FROM bm.permission_grants AS row
                              WHERE row.tenant_id=$1 AND row.membership_id=$2
                                AND row.feature<>'sales_categories'),
@@ -1317,6 +1326,9 @@ describe("forward migration discipline", () => {
           }
         ]);
         expect(await dataSnapshot()).toEqual(dataBefore);
+        expect((await database.query<{ all_legacy: boolean }>(`SELECT bool_and(NOT operations_preset) AS all_legacy
+          FROM bm.permission_grants WHERE tenant_id=$1 AND membership_id=$2`,
+          [tenantId, ownerMembershipId])).rows[0]?.all_legacy).toBe(true);
         expect((await database.query<{count:string}>(`SELECT count(*) FROM bm.permission_grants
           WHERE tenant_id=$1 AND membership_id=$2 AND feature='sales_categories' AND grant_source='role_template'`,
           [tenantId,ownerMembershipId])).rows[0]?.count).toBe("1");
@@ -1539,7 +1551,9 @@ describe("forward migration discipline", () => {
           "applied 052_v1_controlled_user_enrollment.sql",
           "applied 053_v1_daily_operations_readiness.sql",
           "applied 054_v1_transaction_lifecycle.sql",
-          "applied 055_v1_daily_operations_qa_remediation.sql"
+          "applied 055_v1_daily_operations_qa_remediation.sql",
+          "applied 056_v1_operations_admin_ux.sql",
+          "applied 057_v1_operations_admin_ux_qa_remediation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1807,7 +1821,9 @@ describe("forward migration discipline", () => {
           "applied 052_v1_controlled_user_enrollment.sql",
           "applied 053_v1_daily_operations_readiness.sql",
           "applied 054_v1_transaction_lifecycle.sql",
-          "applied 055_v1_daily_operations_qa_remediation.sql"
+          "applied 055_v1_daily_operations_qa_remediation.sql",
+          "applied 056_v1_operations_admin_ux.sql",
+          "applied 057_v1_operations_admin_ux_qa_remediation.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -2016,7 +2032,9 @@ describe("forward migration discipline", () => {
           "applied 052_v1_controlled_user_enrollment.sql",
           "applied 053_v1_daily_operations_readiness.sql",
           "applied 054_v1_transaction_lifecycle.sql",
-          "applied 055_v1_daily_operations_qa_remediation.sql"
+          "applied 055_v1_daily_operations_qa_remediation.sql",
+          "applied 056_v1_operations_admin_ux.sql",
+          "applied 057_v1_operations_admin_ux_qa_remediation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2278,7 +2296,9 @@ describe("forward migration discipline", () => {
           "applied 052_v1_controlled_user_enrollment.sql",
           "applied 053_v1_daily_operations_readiness.sql",
           "applied 054_v1_transaction_lifecycle.sql",
-          "applied 055_v1_daily_operations_qa_remediation.sql"
+          "applied 055_v1_daily_operations_qa_remediation.sql",
+          "applied 056_v1_operations_admin_ux.sql",
+          "applied 057_v1_operations_admin_ux_qa_remediation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -3130,6 +3150,89 @@ describe("R2-01 clean checkout migration integrity", () => {
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
   });
+  it("adds only 056 after byte-identical 001-055 history and pins its checksum", () => {
+    expect(allMigrations.slice(0,56)).toHaveLength(56);
+    expect(allMigrations.at(55)).toBe(v1OperationsAdminUxMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^056_.*\.sql$/u.test(name)))
+      .toEqual(v1OperationsAdminUxMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,v1OperationsAdminUxMigrations[0] ?? ""))).checksum)
+      .toBe(v1OperationsAdminUxChecksum);
+    for (const name of allMigrations.slice(0,55)) {
+      const blob=spawnSync("git",["show",`d037c71d97e959bf47c278d582495aaac2f94b06:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("adds only 057 after byte-identical 001-056 history and pins its checksum", () => {
+    expect(allMigrations).toHaveLength(57);
+    expect(allMigrations.at(56)).toBe(v1OperationsAdminUxQaRemediationMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^057_.*\.sql$/u.test(name)))
+      .toEqual(v1OperationsAdminUxQaRemediationMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,v1OperationsAdminUxQaRemediationMigrations[0] ?? ""))).checksum)
+      .toBe(v1OperationsAdminUxQaRemediationChecksum);
+    for (const name of allMigrations.slice(0,56)) {
+      const blob=spawnSync("git",["show",`eea9c6709b72f68063242d5b467a426437699fb1:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("upgrades populated exact 055 state through 056-057 without rewriting protected records", () =>
+    disposable(async(url)=>{
+      await applyExactMigrations(url,allMigrations.slice(0,55));
+      const runtimeUrl=new URL(process.env.TEST_DATABASE_URL??"");runtimeUrl.pathname=new URL(url).pathname;
+      const runtime=createDatabasePool(runtimeUrl.toString()),database=createDatabasePool(url);
+      const tenantId=randomUUID(),legalEntityId=randomUUID(),locationId=randomUUID(),userId=randomUUID();
+      try{
+        await createTenantFoundation(runtime,{tenantId,legalEntityId,locationId,
+          tenantName:"Synthetic 055 to 057 tenant",legalEntityName:"Synthetic 055 to 057 entity",
+          locationName:"Synthetic 055 to 057 location",locationType:"gas_station",timezone:"UTC",
+          currency:"USD",currencyPrecision:2,pncWindowCutoff:"22:00:00",businessDayCutoff:"00:00:00"});
+        await provisionIdentity(runtime,{id:userId,email:`owner-057-${userId}@example.invalid`,name:"057 owner",emailVerified:true});
+        await provisionTenantPrimaryOwner(runtime,tenantId,userId);
+        const before=(await database.query(
+          `SELECT jsonb_build_object(
+            'tenant',(SELECT to_jsonb(row_data) FROM (SELECT id,name,version FROM bm.tenants WHERE id=$1) row_data),
+            'location',(SELECT to_jsonb(row_data) FROM (SELECT id,name,version,timezone,business_day_cutoff FROM bm.locations WHERE tenant_id=$1 AND id=$2) row_data),
+            'permissions',(SELECT jsonb_agg(to_jsonb(row_data) ORDER BY id) FROM (
+              SELECT id,membership_id,location_id,feature,actions,fields,can_delegate,grant_source,
+                     starts_at,ends_at,revoked_at,version FROM bm.permission_grants WHERE tenant_id=$1
+            ) row_data)) AS snapshot`,[tenantId,locationId])).rows[0]?.snapshot;
+        const migrated=run("migrate.mjs",url);
+        expect(migrated.status,migrated.stderr).toBe(0);
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-2)).toEqual([
+          "applied 056_v1_operations_admin_ux.sql","applied 057_v1_operations_admin_ux_qa_remediation.sql"
+        ]);
+        const after=(await database.query(
+          `SELECT jsonb_build_object(
+            'tenant',(SELECT to_jsonb(row_data) FROM (SELECT id,name,version FROM bm.tenants WHERE id=$1) row_data),
+            'location',(SELECT to_jsonb(row_data) FROM (SELECT id,name,version,timezone,business_day_cutoff FROM bm.locations WHERE tenant_id=$1 AND id=$2) row_data),
+            'permissions',(SELECT jsonb_agg(to_jsonb(row_data) ORDER BY id) FROM (
+              SELECT id,membership_id,location_id,feature,actions,fields,can_delegate,grant_source,
+                     starts_at,ends_at,revoked_at,version FROM bm.permission_grants WHERE tenant_id=$1
+            ) row_data)) AS snapshot`,[tenantId,locationId])).rows[0]?.snapshot;
+        expect(after).toEqual(before);
+        const replay=run("migrate.mjs",url);
+        expect(replay.status,replay.stderr).toBe(0);
+        expect(replay.stdout.trim().split(/\r?\n/u)).toEqual(allMigrations.map((name)=>`unchanged ${name}`));
+      }finally{await runtime.end();await database.end();}
+    }));
+  it("rejects a missing reviewed-056 precondition atomically before installing 057 artifacts", () =>
+    disposable(async(url)=>{
+      await applyExactMigrations(url,allMigrations.slice(0,56));
+      const database=createDatabasePool(url);
+      try{
+        await database.query("DROP FUNCTION bm.project_location_access_setup(uuid,uuid)");
+        const migrated=run("migrate.mjs",url);
+        expect(migrated.status).not.toBe(0);
+        const residue=await database.query<{applied:number;column_name:string|null}>(
+          `SELECT (SELECT count(*)::int FROM bm_migrations.applied WHERE name=$1) AS applied,
+                  (SELECT column_name FROM information_schema.columns
+                    WHERE table_schema='bm' AND table_name='permission_grants' AND column_name='operations_preset') AS column_name`,
+          [v1OperationsAdminUxQaRemediationMigrations[0]]
+        );
+        expect(residue.rows[0]).toEqual({applied:0,column_name:null});
+      }finally{await database.end();}
+    }));
   it("upgrades populated 053 Safe Drops without changing baseline identity or economic facts", () =>
     disposable(async(url)=>{
       await applyExactMigrations(url,allMigrations.slice(0,53));

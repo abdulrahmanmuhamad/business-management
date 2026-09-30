@@ -15,7 +15,7 @@ import {
 } from "@bm/domain";
 import { executeIdempotentCommand } from "./command.js";
 import type { DatabasePool, TenantClient } from "./pool.js";
-import { withPolicyTransaction } from "./pool.js";
+import { withApplicationTransaction, withPolicyTransaction } from "./pool.js";
 
 export type TenantRole = "primary_owner" | "partner" | "manager" | "employee";
 export type LocationRole = TenantRole;
@@ -354,6 +354,16 @@ function roleTemplate(role: TenantRole, locationId: string | null): readonly Eff
   }];
 }
 
+function hasManagerSetupAuthority(grants: readonly EffectiveGrant[], locationId: string): boolean {
+  const operations = grants.find((grant) => grant.feature === "operations" && grant.locationId === locationId
+    && grant.canDelegate && ["view", "create", "edit"].every((action) => grant.actions.includes(action as PermissionAction))
+    && (grant.fields.includes("*") || grant.fields.includes("operations.*")));
+  const schedules = grants.find((grant) => grant.feature === "schedules" && grant.locationId === locationId
+    && grant.canDelegate && ["view", "create", "edit", "cancel", "approve"].every((action) => grant.actions.includes(action as PermissionAction))
+    && (grant.fields.includes("*") || (grant.fields.includes("schedule") && grant.fields.includes("operations.*"))));
+  return operations !== undefined && schedules !== undefined;
+}
+
 export async function provisionTenantPrimaryOwner(
   pool: DatabasePool,
   tenantId: string,
@@ -428,6 +438,9 @@ export async function assignLocation(pool: DatabasePool, input: AssignLocationIn
     if (actor.membership.membershipId === input.membershipId) throw new Error("Managers cannot assign themselves.");
     if (actor.membership.role === "manager" && input.role !== "employee") {
       throw new Error("Manager delegation cannot create another manager.");
+    }
+    if (actor.membership.role === "manager" && !hasManagerSetupAuthority(actor.grants, input.locationId)) {
+      throw new Error("Manager location setup authority is not active.");
     }
     return executeIdempotentCommand(client, {
       tenantId: input.tenantId, actorId: input.actorUserId, operation: "location_assignment.create",
@@ -570,6 +583,9 @@ export async function changeLocationAssignment(
       feature: "location_assignments", action: "manage_assignments", locationId: row.location_id,
       mutation: true, protectedOwnerMutation: row.protected_primary
     });
+    if (actor.membership.role === "manager" && !hasManagerSetupAuthority(actor.grants, row.location_id)) {
+      throw new Error("Manager location setup authority is not active.");
+    }
     if (actor.membership.membershipId === row.employee_membership_id) {
       throw new Error("Managers cannot change their own assignment.");
     }
@@ -709,6 +725,52 @@ export interface LocationAboutRecord {
   readonly location_type: string;
   readonly timezone: string;
   readonly currency: string;
+  readonly current_business_date: string;
+  readonly business_day_cutoff: string;
+}
+
+export interface ApplyLocationOperationsPresetInput {
+  readonly sessionId: string;
+  readonly locationId: string;
+  readonly membershipId: string;
+  readonly kind: "employee" | "manager";
+  readonly includeCancel: boolean;
+  readonly expectedAssignmentVersion: number;
+  readonly idempotencyKey: string;
+}
+
+export interface LocationOperationsPresetResult {
+  readonly locationId: string;
+  readonly membershipId: string;
+  readonly assignmentId: string;
+  readonly assignmentVersion: number;
+  readonly kind: "employee" | "manager";
+  readonly includeCancel: boolean;
+  readonly operationsGrantId: string;
+  readonly schedulesGrantId: string;
+  readonly createdGrantIds: readonly string[];
+}
+
+export function applyLocationOperationsPreset(
+  pool: DatabasePool,
+  input: ApplyLocationOperationsPresetInput
+): Promise<LocationOperationsPresetResult> {
+  if (!Number.isSafeInteger(input.expectedAssignmentVersion) || input.expectedAssignmentVersion < 1) {
+    throw new TypeError("Expected assignment version must be a positive integer.");
+  }
+  if (input.idempotencyKey.trim().length < 1 || input.idempotencyKey.length > 200) {
+    throw new TypeError("Idempotency key must contain 1 to 200 characters.");
+  }
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: LocationOperationsPresetResult }>(
+      "SELECT bm.apply_location_operations_preset($1,$2,$3,$4,$5,$6,$7) AS result",
+      [input.sessionId, input.locationId, input.membershipId, input.kind,
+        input.includeCancel, input.expectedAssignmentVersion, input.idempotencyKey]
+    );
+    const value = result.rows[0]?.result;
+    if (value === undefined) throw new Error("Operations preset returned no result.");
+    return value;
+  });
 }
 
 export async function readAuthorizedLocationAbout(
@@ -739,7 +801,16 @@ export async function readAuthorizedLocationAbout(
       requireGrants([], request, support);
     }
     const result = await client.query<LocationAboutRecord>(
-      "SELECT id, name, location_type, timezone, currency FROM bm.locations WHERE id = $1",
+      `SELECT id, name, location_type, timezone, currency,
+         to_char(business_day_cutoff, 'HH24:MI:SS') AS business_day_cutoff,
+         to_char(
+           CASE WHEN (statement_timestamp() AT TIME ZONE timezone)::time < business_day_cutoff
+             THEN (statement_timestamp() AT TIME ZONE timezone)::date - 1
+             ELSE (statement_timestamp() AT TIME ZONE timezone)::date
+           END,
+           'YYYY-MM-DD'
+         ) AS current_business_date
+       FROM bm.locations WHERE id = $1`,
       [input.locationId]
     );
     return result.rows[0];

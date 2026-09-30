@@ -164,9 +164,28 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   const beforeOverridePage = await firstPageBeforeOverride.json() as {
     items: { id: string }[];
     next_cursor: string | null;
+    snapshot: { schedule_id: string; version: number; from_date: string; through_date: string };
   };
   expect(beforeOverridePage.items).toHaveLength(1);
   expect(beforeOverridePage.next_cursor).not.toBeNull();
+  expect(beforeOverridePage.snapshot).toMatchObject({
+    schedule_id: draft.id, version: 2, from_date: date, through_date: nextDate
+  });
+  const scheduleRead = await page.request.get(`/api/v1/locations/${locationId}/schedules/${draft.id}`, {
+    headers: { origin: "http://localhost:3100" }
+  });
+  expect(scheduleRead.status()).toBe(200);
+  expect(await scheduleRead.json()).toMatchObject({
+    id: draft.id, state: "published", patterns: [{
+      subject_membership_id: subjectMembershipId,
+      shift_template_id: template.id,
+      weekdays: [isoWeekday(date), isoWeekday(nextDate)]
+    }]
+  });
+  expect((await page.request.get(
+    `/api/v1/locations/${foreignLocationId}/schedules/${draft.id}`,
+    { headers: { origin: "http://localhost:3100" } }
+  )).status()).toBe(404);
   const cursor = beforeOverridePage.next_cursor ?? "";
   const tamperedCursor = `${cursor.slice(0, -1)}${cursor.endsWith("A") ? "B" : "A"}`;
   const tampered = await page.request.get(

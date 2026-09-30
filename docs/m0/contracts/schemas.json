@@ -2239,9 +2239,111 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "items": { "type": "array", "items": { "$ref": "#/$defs/ShiftTemplate" }, "maxItems": 1000 }
+        "items": { "type": "array", "items": { "$ref": "#/$defs/ShiftTemplate" }, "maxItems": 100 },
+        "next_cursor": {
+          "description": "Opaque integrity-protected continuation bound to actor, tenant, location and the shift-template collection.",
+          "anyOf": [{ "type": "string", "maxLength": 2000 }, { "type": "null" }]
+        }
       },
-      "required": ["items"]
+      "required": ["items", "next_cursor"]
+    },
+    "AccessSetupMember": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "label": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "enum": ["manager", "employee"] },
+        "status": { "type": "string", "enum": ["active"] },
+        "version": { "$ref": "#/$defs/Version" }
+      },
+      "required": ["id", "label", "role", "status", "version"]
+    },
+    "AccessSetupAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "version": { "$ref": "#/$defs/Version" },
+        "membership_id": { "$ref": "#/$defs/Id" },
+        "member_label": { "type": "string", "minLength": 1 },
+        "location_id": { "$ref": "#/$defs/Id" },
+        "location_label": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "enum": ["manager", "employee"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "active_from": { "$ref": "#/$defs/Date" },
+        "active_until": { "anyOf": [{ "$ref": "#/$defs/Date" }, { "type": "null" }] }
+      },
+      "required": ["id", "version", "membership_id", "member_label", "location_id", "location_label", "role", "status", "active_from", "active_until"]
+    },
+    "AccessSetupGrant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "version": { "$ref": "#/$defs/Version" },
+        "membership_id": { "$ref": "#/$defs/Id" },
+        "member_label": { "type": "string", "minLength": 1 },
+        "location_id": { "$ref": "#/$defs/Id" },
+        "feature": { "type": "string", "enum": ["operations", "schedules"] },
+        "actions": { "type": "array", "items": { "type": "string" }, "minItems": 1, "uniqueItems": true },
+        "fields": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "can_delegate": { "type": "boolean" },
+        "starts_at": { "$ref": "#/$defs/Instant" },
+        "ends_at": { "anyOf": [{ "$ref": "#/$defs/Instant" }, { "type": "null" }] },
+        "revoked_at": { "anyOf": [{ "$ref": "#/$defs/Instant" }, { "type": "null" }] },
+        "effective": { "type": "boolean" },
+        "assignment_default": { "type": "boolean" },
+        "grant_source": { "type": "string", "enum": ["role_template", "owner_delegation"] }
+      },
+      "required": ["id", "version", "membership_id", "member_label", "location_id", "feature", "actions", "fields", "can_delegate", "starts_at", "ends_at", "revoked_at", "effective", "assignment_default", "grant_source"]
+    },
+    "AccessSetupPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "location_id": { "$ref": "#/$defs/Id" },
+        "can_manage_assignments": { "type": "boolean" },
+        "collection": { "type": "string", "enum": ["members", "assignments", "grants"] },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "oneOf": [{ "$ref": "#/$defs/AccessSetupMember" }, { "$ref": "#/$defs/AccessSetupAssignment" }, { "$ref": "#/$defs/AccessSetupGrant" }] }
+        },
+        "next_cursor": {
+          "description": "Opaque integrity-protected continuation bound to actor, tenant, location, collection and filters.",
+          "anyOf": [{ "type": "string", "maxLength": 2000 }, { "type": "null" }]
+        }
+      },
+      "required": ["location_id", "can_manage_assignments", "collection", "items", "next_cursor"]
+    },
+    "OperationsPresetRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "membership_id": { "$ref": "#/$defs/Id" },
+        "kind": { "type": "string", "enum": ["employee", "manager"] },
+        "include_cancel": { "type": "boolean", "description": "Explicit cancellation opt-in; false never adds cancellation to the Operations grant." },
+        "expected_assignment_version": { "$ref": "#/$defs/Version" }
+      },
+      "required": ["membership_id", "kind", "include_cancel", "expected_assignment_version"]
+    },
+    "OperationsPresetResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": { "const": "accepted" },
+        "location_id": { "$ref": "#/$defs/Id" },
+        "membership_id": { "$ref": "#/$defs/Id" },
+        "assignment_id": { "$ref": "#/$defs/Id" },
+        "assignment_version": { "$ref": "#/$defs/Version" },
+        "kind": { "type": "string", "enum": ["employee", "manager"] },
+        "include_cancel": { "type": "boolean" },
+        "operations_grant_id": { "$ref": "#/$defs/Id" },
+        "schedules_grant_id": { "$ref": "#/$defs/Id" },
+        "created_grant_ids": { "type": "array", "items": { "$ref": "#/$defs/Id" }, "maxItems": 2, "uniqueItems": true }
+      },
+      "required": ["status", "location_id", "membership_id", "assignment_id", "assignment_version", "kind", "include_cancel", "operations_grant_id", "schedules_grant_id", "created_grant_ids"]
     },
     "SchedulePattern": {
       "type": "object",

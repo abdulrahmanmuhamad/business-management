@@ -43,6 +43,11 @@ export interface LocationShiftTemplateResult {
 
 export type LocationShiftTemplateProjection = LocationShiftTemplateResult;
 
+export interface LocationShiftTemplatePage {
+  readonly items: readonly LocationShiftTemplateProjection[];
+  readonly hasMore: boolean;
+}
+
 export interface ScheduleDraftAssignmentIntentInput {
   readonly subjectMembershipId: string;
   readonly locationShiftTemplateId: string;
@@ -509,6 +514,19 @@ export function createLocationShiftTemplate(
   ));
 }
 
+export interface CurrentPublishedSchedulePage {
+  readonly locationId: string;
+  readonly locationLabel: string;
+  readonly timezone: string;
+  readonly currentScheduleVersionId: string | null;
+  readonly currentScheduleVersion: number | null;
+  readonly scheduleStatus: "published" | null;
+  readonly fromDate: string | null;
+  readonly throughDate: string | null;
+  readonly items: readonly CurrentPublishedScheduleProjectionAssignment[];
+  readonly hasMore: boolean;
+}
+
 export function listLocationShiftTemplates(
   pool: DatabasePool,
   input: ScheduleSessionContext & { readonly locationId: string }
@@ -517,6 +535,25 @@ export function listLocationShiftTemplates(
     client,
     "SELECT bm.list_location_shift_templates($1,$2) AS result",
     [input.sessionId, input.locationId]
+  ));
+}
+
+export function pageLocationShiftTemplates(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly afterId?: string;
+    readonly limit?: number;
+  }
+): Promise<LocationShiftTemplatePage | null> {
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError("Template page limit must be 1 through 100.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.page_location_shift_templates($1,$2,$3,$4) AS result",
+    [input.sessionId, input.locationId, input.afterId ?? null, limit]
   ));
 }
 
@@ -616,6 +653,32 @@ export function getCurrentPublishedScheduleProjection(
   return withApplicationTransaction(pool, (client) => selectJson(
     client, "SELECT bm.get_current_published_schedule_projection($1,$2,$3) AS result",
     [input.sessionId, supportId(input), input.locationId]
+  ));
+}
+
+export function pageCurrentPublishedScheduleAssignments(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly expectedScheduleId?: string;
+    readonly expectedScheduleVersion?: number;
+    readonly afterId?: string;
+    readonly limit?: number;
+  }
+): Promise<CurrentPublishedSchedulePage | null> {
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError("Assignment page limit must be 1 through 100.");
+  }
+  if ((input.expectedScheduleId === undefined) !== (input.expectedScheduleVersion === undefined)) {
+    throw new TypeError("Assignment page snapshot identity must be complete.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.page_current_published_schedule_assignments($1,$2,$3,$4,$5,$6,$7) AS result",
+    [input.sessionId, supportId(input), input.locationId,
+      input.expectedScheduleId ?? null, input.expectedScheduleVersion ?? null,
+      input.afterId ?? null, limit]
   ));
 }
 

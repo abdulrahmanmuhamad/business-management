@@ -191,7 +191,13 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
       const [baselineResult, personalResult, templateResult] = await Promise.allSettled([
         readPublishedBaseline(),
         apiGet<PageResult>("/api/v1/me/schedule?limit=100"),
-        canManage ? apiGet<PageResult>(`${endpoint}/shift-templates`) : Promise.resolve({ items: [] })
+        canManage ? loadAllCursorPages<ApiRecord>({
+          fetchPage: (cursor) => {
+            const parameters = new URLSearchParams({ limit: "100" });
+            if (cursor !== null) parameters.set("cursor", cursor);
+            return apiGet<PageResult>(`${endpoint}/shift-templates?${parameters.toString()}`);
+          }
+        }) : Promise.resolve({ items: [], pages: 0 })
       ]);
       if (baselineResult.status === "fulfilled") {
         setAssignments(baselineResult.value.assignments);

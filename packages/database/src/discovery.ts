@@ -27,6 +27,16 @@ export interface LocationAccessSetupProjection {
   readonly grants: readonly Readonly<Record<string, unknown>>[];
 }
 
+export type LocationAccessSetupCollection = "members" | "assignments" | "grants";
+
+export interface LocationAccessSetupPage {
+  readonly locationId: string;
+  readonly collection: LocationAccessSetupCollection;
+  readonly canManageAssignments: boolean;
+  readonly items: readonly Readonly<Record<string, unknown>>[];
+  readonly hasMore: boolean;
+}
+
 function id(value: string, label: string) {
   if (!UUID.test(value)) throw new TypeError(`${label} must be a UUID.`);
 }
@@ -95,5 +105,33 @@ export function projectLocationAccessSetup(pool: DatabasePool, input: {
       [input.sessionId, input.locationId]
     );
     return result.rows[0]?.result ?? null;
+  });
+}
+
+export function pageLocationAccessSetup(pool: DatabasePool, input: {
+  readonly sessionId: string;
+  readonly locationId: string;
+  readonly collection: LocationAccessSetupCollection;
+  readonly afterId?: string;
+  readonly limit?: number;
+}): Promise<LocationAccessSetupPage> {
+  id(input.sessionId, "sessionId");
+  id(input.locationId, "locationId");
+  if (input.afterId !== undefined) id(input.afterId, "afterId");
+  if (!["members", "assignments", "grants"].includes(input.collection)) {
+    throw new TypeError("collection is invalid.");
+  }
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError("limit must be 1 through 100.");
+  }
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: LocationAccessSetupPage }>(
+      "SELECT bm.page_location_access_setup($1,$2,$3,$4,$5) AS result",
+      [input.sessionId, input.locationId, input.collection, input.afterId ?? null, limit]
+    );
+    const page = result.rows[0]?.result;
+    if (page === undefined) throw new Error("Location access setup page returned no result.");
+    return page;
   });
 }

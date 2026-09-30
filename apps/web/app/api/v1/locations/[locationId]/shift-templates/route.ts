@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createLocationShiftTemplate, listLocationShiftTemplates } from "@bm/database";
+import { createLocationShiftTemplate, pageLocationShiftTemplates } from "@bm/database";
 import { requireSameOrigin, requireSameOriginRead, uuidString } from "../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
 import {
@@ -13,6 +13,12 @@ import {
   schedulingSession
 } from "../../../../../../lib/scheduling-api";
 import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
+import {
+  boundedCursorSecret,
+  encodeBoundedCursor,
+  parseBoundedCursor,
+  type BoundedCursorScope
+} from "../../../../../../lib/bounded-cursor";
 
 const privateHeaders = { "cache-control": "no-store, private", pragma: "no-cache" };
 
@@ -24,13 +30,38 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
   if (uuidString(locationId) === null) {
     return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
   }
+  if (current.policy.tenantId === undefined) {
+    return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
+  }
+  const url = new URL(request.url);
+  if ([...url.searchParams.keys()].some((key) => key !== "cursor" && key !== "limit")) {
+    return scheduleError("INVALID_REQUEST", 400, "Shift template query is invalid.");
+  }
+  const limitText = url.searchParams.get("limit") ?? "50";
+  if (!/^[1-9][0-9]{0,2}$/u.test(limitText) || Number(limitText) > 100) {
+    return scheduleError("INVALID_REQUEST", 400, "Shift template query is invalid.");
+  }
   try {
-    const result = await listLocationShiftTemplates(policyPool(), {
-      ...schedulingSession(current), locationId
+    const secret = boundedCursorSecret();
+    const scope: BoundedCursorScope = {
+      actorUserId: current.session.user.id, tenantId: current.policy.tenantId, locationId,
+      supportGrantId: current.policy.supportGrantId ?? null,
+      collection: "shift-templates", filter: ""
+    };
+    const cursorValue = url.searchParams.get("cursor");
+    const cursor = cursorValue === null ? null : parseBoundedCursor(cursorValue, secret, scope);
+    if (cursorValue !== null && cursor === null) {
+      return scheduleError("INVALID_REQUEST", 400, "Shift template cursor is invalid.");
+    }
+    const result = await pageLocationShiftTemplates(policyPool(), {
+      ...schedulingSession(current), locationId,
+      ...(cursor === null ? {} : { afterId: cursor.lastId }), limit: Number(limitText)
     });
     if (result === null) return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
+    const last = result.items.at(-1);
+    const lastId = last?.locationShiftTemplateId ?? null;
     return Response.json({
-      items: result.map((template) => ({
+      items: result.items.map((template) => ({
         id: template.locationShiftTemplateId,
         version: template.version,
         location_id: template.locationId,
@@ -40,7 +71,9 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
         end_day_offset: template.endDayOffset,
         grace_before_seconds: template.graceBeforeSeconds,
         grace_after_seconds: template.graceAfterSeconds
-      }))
+      })),
+      next_cursor: result.hasMore && lastId !== null
+        ? encodeBoundedCursor(secret, scope, { lastId, snapshot: null }) : null
     }, { headers: privateHeaders });
   } catch (error) {
     return scheduleDatabaseError(error);

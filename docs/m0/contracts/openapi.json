@@ -1368,6 +1368,49 @@
         }
       }
     },
+    "/locations/{locationId}/access-setup": {
+      "get": {
+        "operationId": "pageLocationAccessSetup",
+        "summary": "Page exact-location access setup collections",
+        "description": "Returns one independently paginated collection. Owner visibility follows authorized tenant administration; manager visibility is limited to current exact-location membership and never exposes another location or tenant. Cursors are opaque, integrity protected, and bound to actor, tenant, location, collection, and filters.",
+        "parameters": [
+          { "name": "locationId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Id" } },
+          { "name": "collection", "in": "query", "schema": { "type": "string", "enum": ["members", "assignments", "grants"], "default": "members" } },
+          { "name": "cursor", "in": "query", "description": "Opaque continuation for exactly one collection; cross-scope reuse and tampering are rejected.", "schema": { "type": "string", "maxLength": 2000 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } }
+        ],
+        "responses": {
+          "200": { "description": "Bounded authorized collection page", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AccessSetupPage" } } } },
+          "400": { "description": "Invalid request or rejected cursor", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Unauthenticated or revoked session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Same-origin read requirement failed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Nondisclosing denial for an unavailable tenant/location scope", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "Unavailable", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/locations/{locationId}/access-setup/operations-preset": {
+      "post": {
+        "operationId": "applyLocationOperationsPreset",
+        "summary": "Atomically apply the exact-location Operations preset",
+        "description": "One authenticated database transaction applies or replaces only the bounded Operations preset. Cancellation is explicit; unrelated grants and other locations are preserved. Same-key replay requires the same canonical request, and the target assignment version is an optimistic precondition.",
+        "parameters": [
+          { "name": "locationId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Id" } },
+          { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 200 }, "description": "Required canonical command identity; changed-payload reuse is rejected." }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OperationsPresetRequest" } } } },
+        "responses": {
+          "200": { "description": "The complete preset committed or replayed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OperationsPresetResult" } } } },
+          "400": { "description": "Invalid request or target state", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Unauthenticated or revoked session", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Same-origin requirement failed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Nondisclosing authority, tenant, location, or target denial", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Optimistic state conflict or idempotency conflict", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "description": "Rate limited", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "Unavailable; no partial preset is committed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
     "/locations/{locationId}/shift-templates": {
       "get": {
         "operationId": "listLocationShiftTemplates",
@@ -1379,6 +1422,17 @@
             "in": "path",
             "required": true,
             "schema": { "$ref": "#/components/schemas/Id" }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque actor-, tenant-, location-, and collection-bound keyset continuation.",
+            "schema": { "type": "string", "maxLength": 2000 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
           }
         ],
         "responses": {
@@ -15989,6 +16043,15 @@
       },
       "ShiftTemplatePage": {
         "$ref": "schemas.json#/$defs/ShiftTemplatePage"
+      },
+      "AccessSetupPage": {
+        "$ref": "schemas.json#/$defs/AccessSetupPage"
+      },
+      "OperationsPresetRequest": {
+        "$ref": "schemas.json#/$defs/OperationsPresetRequest"
+      },
+      "OperationsPresetResult": {
+        "$ref": "schemas.json#/$defs/OperationsPresetResult"
       },
       "ScheduleVersionDetail": {
         "$ref": "schemas.json#/$defs/ScheduleVersionDetail"

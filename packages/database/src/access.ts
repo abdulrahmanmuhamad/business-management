@@ -15,7 +15,7 @@ import {
 } from "@bm/domain";
 import { executeIdempotentCommand } from "./command.js";
 import type { DatabasePool, TenantClient } from "./pool.js";
-import { withPolicyTransaction } from "./pool.js";
+import { withApplicationTransaction, withPolicyTransaction } from "./pool.js";
 
 export type TenantRole = "primary_owner" | "partner" | "manager" | "employee";
 export type LocationRole = TenantRole;
@@ -726,6 +726,51 @@ export interface LocationAboutRecord {
   readonly timezone: string;
   readonly currency: string;
   readonly current_business_date: string;
+  readonly business_day_cutoff: string;
+}
+
+export interface ApplyLocationOperationsPresetInput {
+  readonly sessionId: string;
+  readonly locationId: string;
+  readonly membershipId: string;
+  readonly kind: "employee" | "manager";
+  readonly includeCancel: boolean;
+  readonly expectedAssignmentVersion: number;
+  readonly idempotencyKey: string;
+}
+
+export interface LocationOperationsPresetResult {
+  readonly locationId: string;
+  readonly membershipId: string;
+  readonly assignmentId: string;
+  readonly assignmentVersion: number;
+  readonly kind: "employee" | "manager";
+  readonly includeCancel: boolean;
+  readonly operationsGrantId: string;
+  readonly schedulesGrantId: string;
+  readonly createdGrantIds: readonly string[];
+}
+
+export function applyLocationOperationsPreset(
+  pool: DatabasePool,
+  input: ApplyLocationOperationsPresetInput
+): Promise<LocationOperationsPresetResult> {
+  if (!Number.isSafeInteger(input.expectedAssignmentVersion) || input.expectedAssignmentVersion < 1) {
+    throw new TypeError("Expected assignment version must be a positive integer.");
+  }
+  if (input.idempotencyKey.trim().length < 1 || input.idempotencyKey.length > 200) {
+    throw new TypeError("Idempotency key must contain 1 to 200 characters.");
+  }
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: LocationOperationsPresetResult }>(
+      "SELECT bm.apply_location_operations_preset($1,$2,$3,$4,$5,$6,$7) AS result",
+      [input.sessionId, input.locationId, input.membershipId, input.kind,
+        input.includeCancel, input.expectedAssignmentVersion, input.idempotencyKey]
+    );
+    const value = result.rows[0]?.result;
+    if (value === undefined) throw new Error("Operations preset returned no result.");
+    return value;
+  });
 }
 
 export async function readAuthorizedLocationAbout(
@@ -757,6 +802,7 @@ export async function readAuthorizedLocationAbout(
     }
     const result = await client.query<LocationAboutRecord>(
       `SELECT id, name, location_type, timezone, currency,
+         to_char(business_day_cutoff, 'HH24:MI:SS') AS business_day_cutoff,
          to_char(
            CASE WHEN (statement_timestamp() AT TIME ZONE timezone)::time < business_day_cutoff
              THEN (statement_timestamp() AT TIME ZONE timezone)::date - 1

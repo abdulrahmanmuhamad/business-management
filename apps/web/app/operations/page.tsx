@@ -83,6 +83,7 @@ async function OperationsForLocation({ current, locationId, locationName }: {
     : !canCreate ? "Operations creation permission missing." : "";
   return <OperationsClient key={locationId} locationId={locationId} locationName={locationName}
     defaultBusinessDate={about?.current_business_date ?? ""} canView={canView}
+    timezone={about?.timezone ?? "UTC"} businessDayCutoff={about?.business_day_cutoff ?? "00:00:00"}
     evaluatedAt={new Date().toISOString()}
     canCreate={canCreate} canEdit={canEdit} canCancel={canCancel}
     canViewEvidence={canViewEvidence} canUsePayroll={canUsePayroll}

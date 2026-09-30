@@ -47,6 +47,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
   const otherLocationId = target.locations[1];
   const ownerEmployee = await createTenantActor(runtime, target, "employee", [locationId], "ux-owner-employee");
   const managerEmployee = await createTenantActor(runtime, target, "employee", [locationId], "ux-manager-employee");
+  await createTenantActor(runtime, target, "employee", [otherLocationId], "ux-location-b-only");
   const manager = await createTenantActor(runtime, target, "manager", [locationId], "ux-bounded-manager");
   const ownerEmployeeAssignment = ownerEmployee.employeeLocationIds[0];
   const managerEmployeeAssignment = managerEmployee.employeeLocationIds[0];
@@ -101,6 +102,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
 
     await ownerPage.setViewportSize({ width: 1366, height: 820 });
     await ownerPage.goto(`/administration?location=${locationId}`);
+    await expect(ownerPage.getByLabel("Employee or manager").locator("option").filter({ hasText: "ux-location-b-only" })).toHaveCount(1);
     const assignmentForm = ownerPage.locator("section.module-card").filter({
       has: ownerPage.getByRole("heading", { name: "Location Assignment", exact: true })
     });
@@ -122,7 +124,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await employeePreset.getByText("Add explicit cancellation authority", { exact: true }).click();
     await employeePreset.getByRole("button", { name: "Apply Employee Preset" }).click();
     await expect(ownerPage.getByText(
-      "Employee Operations Access applied with explicit cancellation.", { exact: true }
+      "Employee Operations Access applied atomically with explicit cancellation.", { exact: true }
     )).toBeVisible();
 
     const managerPreset = formWithHeading(ownerPage, "Authorized Manager Setup");
@@ -131,8 +133,11 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     });
     await managerPreset.getByRole("button", { name: "Authorize Manager" }).click();
     await expect(ownerPage.getByText(
-      "Authorized Manager Setup applied without cancellation.", { exact: true }
+      "Authorized Manager Setup applied atomically without cancellation.", { exact: true }
     )).toBeVisible();
+    await ownerPage.setViewportSize({ width: 320, height: 568 });
+    expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await ownerPage.setViewportSize({ width: 1366, height: 820 });
     await ownerPage.screenshot({ path: testInfo.outputPath("operations-admin-owner-desktop.png"), fullPage: true });
 
     await managerPage.goto(`/administration?location=${locationId}`);
@@ -140,6 +145,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
       has: managerPage.getByRole("heading", { name: "Location Assignment", exact: true })
     });
     await expect(managerAssignment).toBeVisible();
+    await expect(managerPage.getByText("ux-location-b-only", { exact: false })).toHaveCount(0);
     await selectRemountingOption(
       managerPage.getByLabel("Employee or manager"),
       "ux-manager-employee employee · employee"
@@ -155,9 +161,10 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     });
     await managerEmployeePreset.getByRole("button", { name: "Apply Employee Preset" }).click();
     await expect(managerPage.getByText(
-      "Employee Operations Access applied without cancellation.", { exact: true }
+      "Employee Operations Access applied atomically without cancellation.", { exact: true }
     )).toBeVisible();
-    expect((await managerPage.request.get(`/api/v1/locations/${otherLocationId}/access-setup`)).status()).toBe(403);
+    expect(await managerPage.evaluate(async (url) => (await fetch(url)).status,
+      `/api/v1/locations/${otherLocationId}/access-setup`)).toBe(404);
 
     await managerPage.goto(`/schedule?location=${locationId}`);
     const templateForm = formWithHeading(managerPage, "Shift Template");
@@ -302,7 +309,8 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await expect(ownerPage.getByText("Permission revoked.", { exact: true })).toBeVisible();
     await managerPage.goto(`/administration?location=${locationId}`);
     await expect(managerPage.getByRole("heading", { name: "Owner authority required", exact: true })).toBeVisible();
-    expect((await managerPage.request.get(`/api/v1/locations/${locationId}/access-setup`)).status()).toBe(403);
+    expect(await managerPage.evaluate(async (url) => (await fetch(url)).status,
+      `/api/v1/locations/${locationId}/access-setup`)).toBe(404);
     await managerPage.goto(`/schedule?location=${locationId}`);
     await expect(managerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toHaveCount(0);
   } finally {

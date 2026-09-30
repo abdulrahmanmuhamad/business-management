@@ -354,6 +354,16 @@ function roleTemplate(role: TenantRole, locationId: string | null): readonly Eff
   }];
 }
 
+function hasManagerSetupAuthority(grants: readonly EffectiveGrant[], locationId: string): boolean {
+  const operations = grants.find((grant) => grant.feature === "operations" && grant.locationId === locationId
+    && grant.canDelegate && ["view", "create", "edit"].every((action) => grant.actions.includes(action as PermissionAction))
+    && (grant.fields.includes("*") || grant.fields.includes("operations.*")));
+  const schedules = grants.find((grant) => grant.feature === "schedules" && grant.locationId === locationId
+    && grant.canDelegate && ["view", "create", "edit", "cancel", "approve"].every((action) => grant.actions.includes(action as PermissionAction))
+    && (grant.fields.includes("*") || (grant.fields.includes("schedule") && grant.fields.includes("operations.*"))));
+  return operations !== undefined && schedules !== undefined;
+}
+
 export async function provisionTenantPrimaryOwner(
   pool: DatabasePool,
   tenantId: string,
@@ -428,6 +438,9 @@ export async function assignLocation(pool: DatabasePool, input: AssignLocationIn
     if (actor.membership.membershipId === input.membershipId) throw new Error("Managers cannot assign themselves.");
     if (actor.membership.role === "manager" && input.role !== "employee") {
       throw new Error("Manager delegation cannot create another manager.");
+    }
+    if (actor.membership.role === "manager" && !hasManagerSetupAuthority(actor.grants, input.locationId)) {
+      throw new Error("Manager location setup authority is not active.");
     }
     return executeIdempotentCommand(client, {
       tenantId: input.tenantId, actorId: input.actorUserId, operation: "location_assignment.create",
@@ -570,6 +583,9 @@ export async function changeLocationAssignment(
       feature: "location_assignments", action: "manage_assignments", locationId: row.location_id,
       mutation: true, protectedOwnerMutation: row.protected_primary
     });
+    if (actor.membership.role === "manager" && !hasManagerSetupAuthority(actor.grants, row.location_id)) {
+      throw new Error("Manager location setup authority is not active.");
+    }
     if (actor.membership.membershipId === row.employee_membership_id) {
       throw new Error("Managers cannot change their own assignment.");
     }
@@ -709,6 +725,7 @@ export interface LocationAboutRecord {
   readonly location_type: string;
   readonly timezone: string;
   readonly currency: string;
+  readonly current_business_date: string;
 }
 
 export async function readAuthorizedLocationAbout(
@@ -739,7 +756,15 @@ export async function readAuthorizedLocationAbout(
       requireGrants([], request, support);
     }
     const result = await client.query<LocationAboutRecord>(
-      "SELECT id, name, location_type, timezone, currency FROM bm.locations WHERE id = $1",
+      `SELECT id, name, location_type, timezone, currency,
+         to_char(
+           CASE WHEN (statement_timestamp() AT TIME ZONE timezone)::time < business_day_cutoff
+             THEN (statement_timestamp() AT TIME ZONE timezone)::date - 1
+             ELSE (statement_timestamp() AT TIME ZONE timezone)::date
+           END,
+           'YYYY-MM-DD'
+         ) AS current_business_date
+       FROM bm.locations WHERE id = $1`,
       [input.locationId]
     );
     return result.rows[0];

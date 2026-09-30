@@ -19,6 +19,14 @@ export interface DiscoveryPage {
   readonly nextKey: string | null;
 }
 
+export interface LocationAccessSetupProjection {
+  readonly location_id: string;
+  readonly can_manage_assignments: boolean;
+  readonly members: readonly Readonly<Record<string, unknown>>[];
+  readonly assignments: readonly Readonly<Record<string, unknown>>[];
+  readonly grants: readonly Readonly<Record<string, unknown>>[];
+}
+
 function id(value: string, label: string) {
   if (!UUID.test(value)) throw new TypeError(`${label} must be a UUID.`);
 }
@@ -73,4 +81,19 @@ export function discoverAdministrationOptions(pool: DatabasePool, input: {
     "SELECT bm.discover_administration_options($1,$2,$3,$4,$5) AS result",
     [input.sessionId,input.kind,page.query,page.afterId,page.limit]
   ));
+}
+
+export function projectLocationAccessSetup(pool: DatabasePool, input: {
+  readonly sessionId: string;
+  readonly locationId: string;
+}): Promise<LocationAccessSetupProjection | null> {
+  id(input.sessionId, "sessionId");
+  id(input.locationId, "locationId");
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: LocationAccessSetupProjection | null }>(
+      "SELECT bm.project_location_access_setup($1,$2) AS result",
+      [input.sessionId, input.locationId]
+    );
+    return result.rows[0]?.result ?? null;
+  });
 }

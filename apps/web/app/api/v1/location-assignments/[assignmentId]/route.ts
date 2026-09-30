@@ -3,6 +3,7 @@ import {
   commandErrorResponse, idempotencyKey, requireSameOrigin, strictObjectBody, uuidString
 } from "../../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
+import { hasBoundedManagerSetupAuthority } from "../../../../../lib/operations-admin";
 
 export async function PATCH(request: Request, context: { params: Promise<{ assignmentId: string }> }) {
   if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403 });
@@ -19,6 +20,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ assig
       (body.activeUntil !== undefined && typeof body.activeUntil !== "string") ||
       !Number.isInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) {
     return Response.json({ error: "invalid_request" }, { status: 400 });
+  }
+  if (current.policy.membership?.role === "manager") {
+    const assignmentLocation = current.policy.locations.find((item) =>
+      hasBoundedManagerSetupAuthority(current.policy, item.locationId));
+    if (assignmentLocation === undefined) {
+      return Response.json({ error: "forbidden", message: "Location setup authority is not active." }, { status: 403 });
+    }
   }
   try {
     const result = await changeLocationAssignment(policyPool(), {

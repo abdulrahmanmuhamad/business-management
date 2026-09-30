@@ -6,9 +6,11 @@ import {
   assignLocation,
   changeLocationAssignment,
   createDatabasePool,
+  createLocationShiftTemplate,
   createLocation,
   createTenantFoundation,
   delegatePermission,
+  listLocationShiftTemplates,
   projectLocationAccessSetup,
   provisionIdentity,
   provisionTenantPrimaryOwner,
@@ -144,6 +146,21 @@ describe("V1 Operations administration authority", () => {
     expect(projection?.grants.every((item) => item.location_id === locationId)).toBe(true);
     await expect(projectLocationAccessSetup(runtime, { sessionId: managerSession, locationId: secondLocationId }))
       .rejects.toThrow(/not authorized/u);
+
+    const template = await createLocationShiftTemplate(runtime, {
+      sessionId: managerSession, locationId, name: "Persistent overnight",
+      localStartTime: "18:00", localEndTime: "06:00", endDayOffset: 1,
+      graceBeforeMinutes: 15, graceAfterMinutes: 30, idempotencyKey: randomUUID()
+    });
+    const templates = await listLocationShiftTemplates(runtime, { sessionId: managerSession, locationId });
+    expect(templates).toContainEqual(expect.objectContaining({
+      locationShiftTemplateId: template.locationShiftTemplateId,
+      name: "Persistent overnight",
+      graceBeforeSeconds: 900,
+      graceAfterSeconds: 1800
+    }));
+    await expect(listLocationShiftTemplates(runtime, { sessionId: managerSession, locationId: secondLocationId }))
+      .resolves.toBeNull();
 
     const changed = await changeLocationAssignment(runtime, {
       tenantId, actorUserId: managerId, assignmentId: employeeAssignmentId,

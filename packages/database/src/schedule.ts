@@ -41,6 +41,8 @@ export interface LocationShiftTemplateResult {
   readonly graceAfterSeconds: number;
 }
 
+export type LocationShiftTemplateProjection = LocationShiftTemplateResult;
+
 export interface ScheduleDraftAssignmentIntentInput {
   readonly subjectMembershipId: string;
   readonly locationShiftTemplateId: string;
@@ -504,6 +506,17 @@ export function createLocationShiftTemplate(
     [input.sessionId, supportId(input), input.locationId, input.name,
       input.localStartTime, input.localEndTime, input.endDayOffset,
       input.graceBeforeMinutes, input.graceAfterMinutes, input.idempotencyKey]
+  ));
+}
+
+export function listLocationShiftTemplates(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & { readonly locationId: string }
+): Promise<readonly LocationShiftTemplateProjection[] | null> {
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.list_location_shift_templates($1,$2) AS result",
+    [input.sessionId, input.locationId]
   ));
 }
 

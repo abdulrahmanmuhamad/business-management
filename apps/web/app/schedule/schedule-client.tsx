@@ -41,14 +41,25 @@ export function ScheduleClient({ locationId, locationName,timezone,canViewLocati
 
   async function load() {
     try {
-      const [assignmentResult,personalResult]=await Promise.allSettled([
+      const [assignmentResult,personalResult,templateResult]=await Promise.allSettled([
         canViewLocation?apiGet<PageResult>(`${endpoint}/assignments?limit=100`):Promise.resolve({items:[]}),
-        apiGet<PageResult>("/api/v1/me/schedule?limit=100")
+        apiGet<PageResult>("/api/v1/me/schedule?limit=100"),
+        canManage?apiGet<PageResult>(`${endpoint}/shift-templates`):Promise.resolve({items:[]})
       ]);
       if(assignmentResult.status==="fulfilled")setAssignments(assignmentResult.value.items??[]);
       if(personalResult.status==="fulfilled")setPersonal(personalResult.value.items??[]);
-      const failures=[assignmentResult,personalResult].filter(result=>result.status==="rejected");
-      setStatus(failures.length===2?{tone:"error",message:"Schedule data could not be loaded."}:idleState);
+      if(templateResult.status==="fulfilled"){
+        const loaded=(templateResult.value.items??[]).map((item):TemplateOption=>({
+          id:String(item.id??""),name:String(item.name??""),localStart:String(item.local_start??""),
+          localEnd:String(item.local_end??""),endDayOffset:Number(item.end_day_offset??0),
+          graceBefore:Number(item.grace_before_seconds??0)/60,graceAfter:Number(item.grace_after_seconds??0)/60
+        })).filter(item=>item.id!=="");
+        setTemplates(loaded);setTemplateId(current=>current||loaded[0]?.id||"");
+      }
+      const results=[assignmentResult,personalResult,...(canManage?[templateResult]:[])];
+      const failures=results.filter(result=>result.status==="rejected");
+      setStatus(failures.length===results.length?{tone:"error",message:"Schedule data could not be loaded."}:
+        failures.length>0?{tone:"error",message:"Some schedule data could not be loaded. Refresh to retry."}:idleState);
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Schedule data could not be loaded." });
     }
@@ -77,7 +88,7 @@ export function ScheduleClient({ locationId, locationName,timezone,canViewLocati
         localStart:String(form.get("local_start")??""),localEnd:String(form.get("local_end")??""),
         endDayOffset:Number(form.get("end_day_offset")??0),graceBefore:Number(form.get("grace_before_minutes")??30),
         graceAfter:Number(form.get("grace_after_minutes")??60)};
-      setTemplates(current=>[...current,option]);setTemplateId(option.id);
+      setTemplates(current=>[...current.filter(item=>item.id!==option.id),option]);setTemplateId(option.id);
       setStatus({ tone: "success", message: `Shift template accepted. Template ${shortId(result.id)} is ready for a draft.` });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Template was not saved." });

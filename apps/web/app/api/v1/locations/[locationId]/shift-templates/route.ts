@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { createLocationShiftTemplate } from "@bm/database";
-import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
+import { createLocationShiftTemplate, listLocationShiftTemplates } from "@bm/database";
+import { requireSameOrigin, requireSameOriginRead, uuidString } from "../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
 import {
   isScheduleJsonRequest,
@@ -13,6 +13,39 @@ import {
   schedulingSession
 } from "../../../../../../lib/scheduling-api";
 import { authenticatedContext, policyPool } from "../../../../../../lib/server-context";
+
+const privateHeaders = { "cache-control": "no-store, private", pragma: "no-cache" };
+
+export async function GET(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  if (!requireSameOriginRead(request)) return scheduleError("FORBIDDEN", 403, "Request origin is not authorized.");
+  const current = await authenticatedContext();
+  if (current === null) return scheduleError("UNAUTHENTICATED", 401, "Authentication is required.");
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) {
+    return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
+  }
+  try {
+    const result = await listLocationShiftTemplates(policyPool(), {
+      ...schedulingSession(current), locationId
+    });
+    if (result === null) return scheduleError("NOT_FOUND", 404, "The requested schedule scope was not found.");
+    return Response.json({
+      items: result.map((template) => ({
+        id: template.locationShiftTemplateId,
+        version: template.version,
+        location_id: template.locationId,
+        name: template.name,
+        local_start: template.localStartTime,
+        local_end: template.localEndTime,
+        end_day_offset: template.endDayOffset,
+        grace_before_seconds: template.graceBeforeSeconds,
+        grace_after_seconds: template.graceAfterSeconds
+      }))
+    }, { headers: privateHeaders });
+  } catch (error) {
+    return scheduleDatabaseError(error);
+  }
+}
 
 export async function POST(request: Request, context: { params: Promise<{ locationId: string }> }) {
   if (!requireSameOrigin(request)) return scheduleError("FORBIDDEN", 403, "Request origin is not authorized.");
@@ -51,7 +84,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
       version: result.version,
       status: "accepted",
       request_id: randomUUID()
-    }, { headers: { "cache-control": "no-store, private", pragma: "no-cache" } });
+    }, { headers: privateHeaders });
   } catch (error) {
     return scheduleDatabaseError(error);
   }

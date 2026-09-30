@@ -309,4 +309,48 @@ $$;
 ALTER FUNCTION bm.project_location_access_setup(uuid, uuid) OWNER TO bm_queue_executor;
 REVOKE ALL ON FUNCTION bm.project_location_access_setup(uuid, uuid) FROM PUBLIC, bm_worker;
 GRANT EXECUTE ON FUNCTION bm.project_location_access_setup(uuid, uuid) TO bm_app;
+
+CREATE FUNCTION bm.list_location_shift_templates(
+  requested_session_id uuid,
+  requested_location_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  context record;
+BEGIN
+  SELECT * INTO context FROM bm.resolve_schedule_session(requested_session_id, NULL);
+  IF NOT FOUND OR NOT bm.schedule_action_authorized(
+    context.tenant_id, context.actor_id, context.membership_id,
+    context.support_grant_id, requested_location_id, 'view', false
+  ) THEN
+    RETURN NULL;
+  END IF;
+
+  RETURN COALESCE((
+    SELECT jsonb_agg(jsonb_build_object(
+      'locationShiftTemplateId', template.id,
+      'version', template.version,
+      'locationId', template.location_id,
+      'name', template.name,
+      'localStartTime', to_char(template.local_start_time, 'HH24:MI'),
+      'localEndTime', to_char(template.local_end_time, 'HH24:MI'),
+      'endDayOffset', template.end_day_offset,
+      'graceBeforeSeconds', template.grace_before_seconds,
+      'graceAfterSeconds', template.grace_after_seconds
+    ) ORDER BY lower(template.name), template.created_at, template.id)
+      FROM bm.location_shift_templates AS template
+     WHERE template.tenant_id = context.tenant_id
+       AND template.location_id = requested_location_id
+  ), '[]'::jsonb);
+END
+$$;
+
+ALTER FUNCTION bm.list_location_shift_templates(uuid, uuid) OWNER TO bm_queue_executor;
+REVOKE ALL ON FUNCTION bm.list_location_shift_templates(uuid, uuid) FROM PUBLIC, bm_worker;
+GRANT EXECUTE ON FUNCTION bm.list_location_shift_templates(uuid, uuid) TO bm_app;
 REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor;

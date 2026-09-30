@@ -155,7 +155,16 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await templateForm.getByRole("button", { name: "Save Template" }).click();
     await expect(managerPage.getByText(/Shift template accepted/u)).toBeVisible();
 
-    const draftForm = formWithHeading(managerPage, "Schedule Draft");
+    await managerPage.reload();
+    const reloadedDraftForm = formWithHeading(managerPage, "Schedule Draft");
+    await expect(reloadedDraftForm.getByLabel("Shift template").getByRole("option", {
+      name: /Overnight every day/u
+    })).toBeAttached();
+    await reloadedDraftForm.getByLabel("Shift template").selectOption({
+      label: "Overnight every day · 18:00–06:00 next day"
+    });
+
+    const draftForm = reloadedDraftForm;
     await draftForm.getByLabel("Search employees").fill("ux-manager-employee");
     await draftForm.getByRole("button", { name: "Search" }).click();
     await draftForm.locator('select[name="employee_location_id"]').selectOption({

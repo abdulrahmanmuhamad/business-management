@@ -2,9 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  loadAllCursorPages,
+  scheduleBaselineKey,
   scheduleDraftAssignments,
+  scheduleReplacementCounts,
   scheduleWeekdays,
   validateSchedulePatterns,
+  type ScheduleBaseline,
   type SchedulePatternRow
 } from "../../lib/schedule-builder";
 import {
@@ -43,6 +47,25 @@ type DraftSummary = {
   readonly throughDate: string;
 };
 
+type AssignmentPage = PageResult & {
+  readonly snapshot?: {
+    readonly schedule_id?: unknown;
+    readonly version?: unknown;
+    readonly from_date?: unknown;
+    readonly through_date?: unknown;
+  };
+};
+
+type LoadedBaseline = {
+  readonly assignments: readonly ApiRecord[];
+  readonly baseline: ScheduleBaseline;
+  readonly rows: readonly SchedulePatternRow[];
+  readonly scheduleTemplates: readonly TemplateOption[];
+  readonly fromDate: string;
+  readonly throughDate: string;
+  readonly employees: readonly ApiRecord[];
+};
+
 const weekdayLabels = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 
 function blankPattern(id: number): SchedulePatternRow {
@@ -72,21 +95,116 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
   const [patterns, setPatterns] = useState<readonly SchedulePatternRow[]>(() => [blankPattern(1)]);
   const [draft, setDraft] = useState<ApiRecord | null>(null);
   const [draftSummary, setDraftSummary] = useState<DraftSummary | null>(null);
+  const [baseline, setBaseline] = useState<ScheduleBaseline>({ scheduleId: null, version: null, fromDate: null, throughDate: null });
+  const [baselinePatterns, setBaselinePatterns] = useState<readonly SchedulePatternRow[]>([]);
+  const [fromDate, setFromDate] = useState(today());
+  const [throughDate, setThroughDate] = useState(today());
+  const [replacementReview, setReplacementReview] = useState<ReturnType<typeof scheduleReplacementCounts> | null>(null);
+  const [removalsConfirmed, setRemovalsConfirmed] = useState(false);
+  const [assignmentProgress, setAssignmentProgress] = useState("");
+  const [draftBaselineKey, setDraftBaselineKey] = useState<string | null>(null);
+  const [employeeCatalog, setEmployeeCatalog] = useState<readonly ApiRecord[]>([]);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const nextPatternId = useRef(2);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
   const employeeDiscovery = useDiscovery(`${endpoint}/discovery`, "schedule_person");
-  const employees = employeeDiscovery.items;
+  const employees = useMemo(() => [...new Map([...employeeCatalog, ...employeeDiscovery.items]
+    .map((item) => [String(item.id), item])).values()], [employeeCatalog, employeeDiscovery.items]);
+
+  async function readPublishedBaseline(): Promise<LoadedBaseline> {
+    let snapshot: AssignmentPage["snapshot"];
+    setAssignmentProgress("Loading published assignments…");
+    const loaded = canViewLocation ? await loadAllCursorPages<ApiRecord>({
+      fetchPage: async (cursor) => {
+        const parameters = new URLSearchParams({ limit: "100" });
+        if (cursor !== null) parameters.set("cursor", cursor);
+        const page = await apiGet<AssignmentPage>(`${endpoint}/assignments?${parameters.toString()}`);
+        if (snapshot === undefined) snapshot = page.snapshot;
+        else if (JSON.stringify(snapshot) !== JSON.stringify(page.snapshot)) {
+          throw new Error("The published schedule changed while it was loading. Refresh and try again.");
+        }
+        return page;
+      },
+      onProgress: (count, pages) => setAssignmentProgress(`Loaded ${count} published assignments across ${pages} page${pages === 1 ? "" : "s"}.`)
+    }) : { items: [], pages: 0 };
+    const scheduleId = typeof snapshot?.schedule_id === "string" ? snapshot.schedule_id : null;
+    const scheduleVersion = typeof snapshot?.version === "number" ? snapshot.version : null;
+    const snapshotFrom = typeof snapshot?.from_date === "string" ? snapshot.from_date : null;
+    const snapshotThrough = typeof snapshot?.through_date === "string" ? snapshot.through_date : null;
+    const nextBaseline: ScheduleBaseline = {
+      scheduleId, version: scheduleVersion, fromDate: snapshotFrom, throughDate: snapshotThrough
+    };
+    const loadedEmployees = canManage ? await loadAllCursorPages<ApiRecord>({
+      fetchPage: (cursor) => {
+        const parameters = new URLSearchParams({ kind: "schedule_person", limit: "25" });
+        if (cursor !== null) parameters.set("cursor", cursor);
+        return apiGet<PageResult>(`${endpoint}/discovery?${parameters.toString()}`);
+      }
+    }) : { items: [], pages: 0 };
+    if (!canManage || scheduleId === null) {
+      return {
+        assignments: loaded.items, baseline: nextBaseline, rows: [], scheduleTemplates: [],
+        fromDate: snapshotFrom ?? today(), throughDate: snapshotThrough ?? today(),
+        employees: loadedEmployees.items
+      };
+    }
+    const schedule = await apiGet<ApiRecord>(`${endpoint}/schedules/${scheduleId}`);
+    const rawPatterns = Array.isArray(schedule.patterns)
+      ? schedule.patterns.filter((item): item is ApiRecord => item !== null && typeof item === "object") : [];
+    const scheduleTemplates: TemplateOption[] = [];
+    const rows = rawPatterns.map((item, index): SchedulePatternRow => {
+      const template = item.template !== null && typeof item.template === "object"
+        ? item.template as ApiRecord : {};
+      const templateId = String(item.shift_template_id ?? "");
+      scheduleTemplates.push({
+        id: templateId,
+        name: String(template.name ?? "Existing template"),
+        localStart: String(template.local_start ?? ""),
+        localEnd: String(template.local_end ?? ""),
+        endDayOffset: Number(template.end_day_offset ?? 0),
+        graceBefore: Number(template.grace_before_seconds ?? 0) / 60,
+        graceAfter: Number(template.grace_after_seconds ?? 0) / 60
+      });
+      const membershipId = String(item.subject_membership_id ?? "");
+      const employee = loadedEmployees.items.find((candidate) => String(candidate.membership_id ?? "") === membershipId);
+      return {
+        id: index + 1,
+        employeeLocationId: String(employee?.id ?? `membership:${membershipId}`),
+        subjectMembershipId: membershipId,
+        employeeLabel: String(employee?.label ?? `Existing employee ${shortId(membershipId)}`),
+        templateId,
+        weekdays: Array.isArray(item.weekdays) ? item.weekdays.filter((day): day is number => typeof day === "number") : []
+      };
+    });
+    return {
+      assignments: loaded.items, baseline: nextBaseline, rows,
+      scheduleTemplates: [...new Map(scheduleTemplates.map((item) => [item.id, item])).values()],
+      fromDate: String(schedule.from_date ?? snapshotFrom ?? today()),
+      throughDate: String(schedule.through_date ?? snapshotThrough ?? today()),
+      employees: loadedEmployees.items
+    };
+  }
 
   async function load() {
     try {
-      const [assignmentResult, personalResult, templateResult] = await Promise.allSettled([
-        canViewLocation ? apiGet<PageResult>(`${endpoint}/assignments?limit=100`) : Promise.resolve({ items: [] }),
+      const [baselineResult, personalResult, templateResult] = await Promise.allSettled([
+        readPublishedBaseline(),
         apiGet<PageResult>("/api/v1/me/schedule?limit=100"),
         canManage ? apiGet<PageResult>(`${endpoint}/shift-templates`) : Promise.resolve({ items: [] })
       ]);
-      if (assignmentResult.status === "fulfilled") setAssignments(assignmentResult.value.items ?? []);
+      if (baselineResult.status === "fulfilled") {
+        setAssignments(baselineResult.value.assignments);
+        setBaseline(baselineResult.value.baseline);
+        setBaselinePatterns(baselineResult.value.rows);
+        setEmployeeCatalog(baselineResult.value.employees);
+        setFromDate(baselineResult.value.fromDate);
+        setThroughDate(baselineResult.value.throughDate);
+        if (baselineResult.value.rows.length > 0) {
+          setPatterns(baselineResult.value.rows);
+          nextPatternId.current = baselineResult.value.rows.length + 1;
+        }
+      }
       if (personalResult.status === "fulfilled") setPersonal(personalResult.value.items ?? []);
       if (templateResult.status === "fulfilled") {
         const loaded = (templateResult.value.items ?? []).map((item): TemplateOption => ({
@@ -98,11 +216,13 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
           graceBefore: Number(item.grace_before_seconds ?? 0) / 60,
           graceAfter: Number(item.grace_after_seconds ?? 0) / 60
         })).filter((item) => item.id !== "");
-        setTemplates(loaded);
+        const inherited = baselineResult.status === "fulfilled" ? baselineResult.value.scheduleTemplates : [];
+        const merged = [...new Map([...loaded, ...inherited].map((item) => [item.id, item])).values()];
+        setTemplates(merged);
         setPatterns((current) => current.map((row) => row.templateId === "" && loaded[0] !== undefined
           ? { ...row, templateId: loaded[0].id } : row));
       }
-      const results = [assignmentResult, personalResult, ...(canManage ? [templateResult] : [])];
+      const results = [baselineResult, personalResult, ...(canManage ? [templateResult] : [])];
       const failures = results.filter((result) => result.status === "rejected");
       setStatus(failures.length === results.length
         ? { tone: "error", message: "Schedule data could not be loaded." }
@@ -120,7 +240,14 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint]);
 
+  function employeeLabelFor(row: SchedulePatternRow): string {
+    const employee = employees.find((item) => String(item.membership_id ?? "") === row.subjectMembershipId);
+    return employee === undefined ? row.employeeLabel : String(employee.label ?? row.employeeLabel);
+  }
+
   function updatePattern(id: number, update: Partial<SchedulePatternRow>) {
+    setReplacementReview(null);
+    setRemovalsConfirmed(false);
     setPatterns((current) => current.map((row) => row.id === id ? { ...row, ...update } : row));
   }
 
@@ -137,10 +264,13 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     const row = blankPattern(nextPatternId.current);
     nextPatternId.current += 1;
     setPatterns((current) => [...current, { ...row, templateId: templates[0]?.id ?? "" }]);
+    setReplacementReview(null);
   }
 
   function removePattern(id: number) {
     setPatterns((current) => current.length === 1 ? current : current.filter((row) => row.id !== id));
+    setReplacementReview(null);
+    setRemovalsConfirmed(false);
   }
 
   function toggleEveryDay(row: SchedulePatternRow, checked: boolean) {
@@ -188,30 +318,62 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     }
   }
 
-  async function createDraft(event: FormEvent<HTMLFormElement>) {
+  function reviewReplacement(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const issue = validateSchedulePatterns(patterns, templates);
     if (issue !== null) return setStatus({ tone: "error", message: issue });
-    const form = new FormData(event.currentTarget);
+    setReplacementReview(scheduleReplacementCounts({
+      baselineRows: baselinePatterns.map((row) => ({ ...row, employeeLabel: employeeLabelFor(row) })),
+      currentRows: patterns.map((row) => ({ ...row, employeeLabel: employeeLabelFor(row) })),
+      baselineFromDate: baseline.fromDate, baselineThroughDate: baseline.throughDate,
+      fromDate, throughDate
+    }));
+    setRemovalsConfirmed(false);
+    setStatus({ tone: "idle", message: "Review the complete replacement summary, then confirm creation." });
+  }
+
+  async function createDraft() {
+    const issue = validateSchedulePatterns(patterns, templates);
+    if (issue !== null) return setStatus({ tone: "error", message: issue });
+    if (replacementReview === null || (replacementReview.removed > 0 && !removalsConfirmed)) {
+      return setStatus({ tone: "error", message: "Review and explicitly confirm removed employees before creating the draft." });
+    }
     setBusy(true);
     try {
+      const refreshed = await readPublishedBaseline();
+      if (scheduleBaselineKey(refreshed.baseline) !== scheduleBaselineKey(baseline)) {
+        setBaseline(refreshed.baseline);
+        setAssignments(refreshed.assignments);
+        setStatus({ tone: "error", message: "The published schedule changed before submission. The draft was not created; refresh and review the replacement again." });
+        setReplacementReview(null);
+        return;
+      }
       const result = await apiSend<ApiRecord>(`${endpoint}/schedules`, "POST", {
-        from_date: String(form.get("from_date") ?? ""),
-        through_date: String(form.get("through_date") ?? ""),
-        timezone: String(form.get("timezone") ?? timezone),
+        from_date: fromDate,
+        through_date: throughDate,
+        timezone,
         assignments: scheduleDraftAssignments(patterns)
       }, idempotencyKey("schedule-draft"));
+      const afterSubmission = await readPublishedBaseline();
+      if (scheduleBaselineKey(afterSubmission.baseline) !== scheduleBaselineKey(baseline)) {
+        setBaseline(afterSubmission.baseline);
+        setAssignments(afterSubmission.assignments);
+        setReplacementReview(null);
+        setStatus({ tone: "error", message: "The published schedule changed during submission. The new draft is blocked from publication; refresh and review a replacement against the latest schedule." });
+        return;
+      }
       const summaryPatterns = patterns.map((row): DraftPatternSummary => ({
-        employeeLabel: row.employeeLabel,
+        employeeLabel: employeeLabelFor(row),
         template: templates.find((item) => item.id === row.templateId) as TemplateOption,
         weekdays: [...row.weekdays]
       }));
       setDraft(result);
       setDraftSummary({
         patterns: summaryPatterns,
-        fromDate: String(form.get("from_date") ?? ""),
-        throughDate: String(form.get("through_date") ?? "")
+        fromDate,
+        throughDate
       });
+      setDraftBaselineKey(scheduleBaselineKey(baseline));
       setStatus({ tone: "success", message: `Schedule draft ${shortId(result.id)} created with ${patterns.length} employee patterns.` });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Draft was not created. Your employee patterns were retained." });
@@ -224,6 +386,11 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     if (draft === null || draft.state === "published") return;
     setBusy(true);
     try {
+      const refreshed = await readPublishedBaseline();
+      if (draftBaselineKey === null || scheduleBaselineKey(refreshed.baseline) !== draftBaselineKey) {
+        setStatus({ tone: "error", message: "The published schedule changed after this draft was created. Publication was stopped; refresh and build a new replacement." });
+        return;
+      }
       const result = await apiSend<ApiRecord>(`${endpoint}/schedules/${String(draft.id)}/publish`, "POST", {
         expected_version: Number(draft.version)
       }, idempotencyKey("schedule-publish"));
@@ -263,8 +430,9 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
           <p className="field-note">Templates are immutable in the current scheduling backend. Rename, archive, and delete are not available.</p>
         </form>
 
-        <form className="module-card module-form" onSubmit={(event) => void createDraft(event)}>
+        <form className="module-card module-form" onSubmit={reviewReplacement}>
           <h2>Schedule Draft</h2>
+          {assignmentProgress !== "" ? <p className="field-note" role="status">{assignmentProgress}</p> : null}
           <DiscoveryControls controller={employeeDiscovery} label="Search employees" />
           <div className="record-list">
             {patterns.map((row, index) => {
@@ -276,7 +444,7 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
                   <select value={row.employeeLocationId} onChange={(event) => chooseEmployee(row, event.target.value)}>
                     <option value="">Choose an employee</option>
                     {row.employeeLocationId !== "" && !employeeStillListed
-                      ? <option value={row.employeeLocationId}>{row.employeeLabel}</option> : null}
+                      ? <option value={row.employeeLocationId}>{employeeLabelFor(row)}</option> : null}
                     {employees.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.label)}</option>)}
                   </select>
                 </Field>
@@ -295,11 +463,26 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
             })}
           </div>
           <button className="module-button module-button--secondary" disabled={busy} type="button" onClick={addPattern}>Add Employee/Pattern</button>
-          <Field label="From date"><input name="from_date" type="date" defaultValue={today()} required /></Field>
-          <Field label="Through date"><input name="through_date" type="date" defaultValue={today()} required /></Field>
+          <Field label="From date"><input name="from_date" type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setReplacementReview(null); }} required /></Field>
+          <Field label="Through date"><input name="through_date" type="date" value={throughDate} onChange={(event) => { setThroughDate(event.target.value); setReplacementReview(null); }} required /></Field>
           <Field label="Timezone"><input name="timezone" value={timezone} readOnly /></Field>
           <p className="module-message module-message--idle">Publishing replaces the current published schedule for this location. Include every employee pattern that should remain active.</p>
-          <button className="module-button" disabled={busy} type="submit">Create Draft</button>
+          <button className="module-button" disabled={busy} type="submit">Review Replacement</button>
+          {replacementReview !== null ? <section className="module-card" aria-label="Replacement confirmation">
+            <h3>Final Replacement Confirmation</h3>
+            <p><strong>{fromDate} through {throughDate}</strong></p>
+            <dl className="detail-grid">
+              <div><dt>Retained employees</dt><dd>{replacementReview.retained}</dd></div>
+              <div><dt>New employees</dt><dd>{replacementReview.added}</dd></div>
+              <div><dt>Changed employees</dt><dd>{replacementReview.changed}</dd></div>
+              <div><dt>Removed employees</dt><dd>{replacementReview.removed}</dd></div>
+            </dl>
+            {replacementReview.removed > 0 ? <label className="toggle-field">
+              <input type="checkbox" checked={removalsConfirmed} onChange={(event) => setRemovalsConfirmed(event.target.checked)} />
+              <span>I deliberately remove: {replacementReview.removedLabels.join(", ")}</span>
+            </label> : null}
+            <button className="module-button" disabled={busy || (replacementReview.removed > 0 && !removalsConfirmed)} type="button" onClick={() => void createDraft()}>Confirm And Create Draft</button>
+          </section> : null}
           <button className="module-button module-button--secondary" disabled={busy || draft === null || draft.state === "published"} type="button" onClick={() => void publishDraft()}>{draft?.state === "published" ? "Published" : "Publish Current Draft"}</button>
         </form>
       </div> : null}

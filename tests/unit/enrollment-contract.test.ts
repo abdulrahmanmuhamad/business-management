@@ -142,7 +142,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("5a00ee16483ad5057dfcd38e7e06802a228ac4c98a156083873d1fefb2f988a9");
+      .toBe("2bad7e86a6af138575d680c9d2503ca3db0c119db5e1df9e346182475cdeb437");
   });
 
   it("actual shared success, rate-limit and bounded-error responses carry private headers", () => {

@@ -207,7 +207,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await expect(draftForm.getByRole("group", { name: /Employee Pattern/u })).toHaveCount(2);
     await draftForm.getByLabel("From date").fill(dateAtOffset(1));
     await draftForm.getByLabel("Through date").fill(dateAtOffset(7));
-    await draftForm.getByRole("button", { name: "Create Draft" }).click();
+    await draftForm.getByRole("button", { name: "Review Replacement" }).click();
     await expect(managerPage.locator(".module-message--error")).toContainText("exact duplicates");
     await expect(secondPattern).toBeVisible();
 
@@ -230,12 +230,14 @@ test("owner delegates bounded setup and manager completes an overnight recurring
         await route.continue();
       }
     });
-    await draftForm.getByRole("button", { name: "Create Draft" }).click();
+    await draftForm.getByRole("button", { name: "Review Replacement" }).click();
+    await expect(draftForm.getByRole("heading", { name: "Final Replacement Confirmation" })).toBeVisible();
+    await draftForm.getByRole("button", { name: "Confirm And Create Draft" }).click();
     await expect(managerPage.locator(".module-message--error")).toBeVisible();
     await expect(secondPattern.getByLabel("Employee").locator("option:checked")).toHaveText("ux-owner-employee employee");
     await managerPage.unroute(`**/api/v1/locations/${locationId}/schedules`);
 
-    await draftForm.getByRole("button", { name: "Create Draft" }).click();
+    await draftForm.getByRole("button", { name: "Confirm And Create Draft" }).click();
     await expect(managerPage.getByRole("heading", { name: "Schedule Remains Draft", exact: true })).toBeVisible();
     await expect(managerPage.getByText("This draft is not active authorization.", { exact: false })).toBeVisible();
     await expect(managerPage.getByText("Pattern 1 · ux-manager-employee employee", { exact: true })).toBeVisible();
@@ -277,6 +279,15 @@ test("owner delegates bounded setup and manager completes an overnight recurring
       has: managerPage.getByRole("heading", { name: "Location Assignments", exact: true })
     });
     await expect(locationAssignments.locator(".record-row--static")).toHaveCount(10);
+    const replacementForm = formWithHeading(managerPage, "Schedule Draft");
+    await expect(replacementForm.getByRole("group", { name: /Employee Pattern/u })).toHaveCount(2);
+    await replacementForm.getByRole("group", { name: "Employee Pattern 2" }).getByRole("button", { name: "Remove Pattern" }).click();
+    await replacementForm.getByRole("button", { name: "Review Replacement" }).click();
+    const confirmation = replacementForm.getByRole("region", { name: "Replacement confirmation" });
+    await expect(confirmation.getByText("Removed employees")).toBeVisible();
+    await expect(confirmation.getByRole("button", { name: "Confirm And Create Draft" })).toBeDisabled();
+    await confirmation.getByText(/I deliberately remove:/u).click();
+    await expect(confirmation.getByRole("button", { name: "Confirm And Create Draft" })).toBeEnabled();
 
     await ownerPage.goto(`/administration?location=${locationId}`);
     const managerOperationsRow = ownerPage.locator(".record-row--static").filter({

@@ -60,7 +60,15 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
     });
     return Response.json({
       items: page.items,
-      next_cursor: page.nextCursor
+      next_cursor: page.nextCursor,
+      snapshot: {
+        schedule_id: projection.currentScheduleVersionId,
+        version: projection.currentScheduleVersion,
+        state: projection.scheduleStatus,
+        from_date: projection.fromDate,
+        through_date: projection.throughDate,
+        timezone: projection.timezone
+      }
     }, { headers: { "cache-control": "no-store, private", pragma: "no-cache" } });
   } catch (error) {
     if (error instanceof AssignmentSnapshotConflictError) {

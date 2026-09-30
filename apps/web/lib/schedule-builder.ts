@@ -16,6 +16,99 @@ export interface SchedulePatternRow {
   readonly weekdays: readonly number[];
 }
 
+export interface ScheduleBaseline {
+  readonly scheduleId: string | null;
+  readonly version: number | null;
+  readonly fromDate: string | null;
+  readonly throughDate: string | null;
+}
+
+export interface ScheduleReplacementCounts {
+  readonly retained: number;
+  readonly added: number;
+  readonly changed: number;
+  readonly removed: number;
+  readonly removedLabels: readonly string[];
+}
+
+export interface CursorPage<T> {
+  readonly items?: readonly T[];
+  readonly next_cursor?: string | null;
+}
+
+export async function loadAllCursorPages<T extends { readonly id?: unknown }>(input: {
+  readonly fetchPage: (cursor: string | null) => Promise<CursorPage<T>>;
+  readonly onProgress?: (loaded: number, pages: number) => void;
+  readonly maximumPages?: number;
+}): Promise<{ readonly items: readonly T[]; readonly pages: number }> {
+  const maximumPages = input.maximumPages ?? 1000;
+  const cursors = new Set<string>();
+  const ids = new Set<string>();
+  const items: T[] = [];
+  let cursor: string | null = null;
+  let pages = 0;
+  do {
+    if (pages >= maximumPages) throw new Error("Assignment pagination exceeded its safe page limit.");
+    if (cursor !== null) {
+      if (cursors.has(cursor)) throw new Error("Assignment pagination returned a repeated cursor.");
+      cursors.add(cursor);
+    }
+    const page = await input.fetchPage(cursor);
+    pages += 1;
+    for (const item of page.items ?? []) {
+      const id = typeof item.id === "string" ? item.id : "";
+      if (id === "" || ids.has(id)) continue;
+      ids.add(id);
+      items.push(item);
+    }
+    input.onProgress?.(items.length, pages);
+    cursor = typeof page.next_cursor === "string" && page.next_cursor !== "" ? page.next_cursor : null;
+  } while (cursor !== null);
+  return { items, pages };
+}
+
+function rowsByEmployee(rows: readonly SchedulePatternRow[]): Map<string, readonly string[]> {
+  const grouped = new Map<string, string[]>();
+  for (const row of rows) {
+    const signature = `${row.templateId}:${normalizedScheduleWeekdays(row.weekdays).join(",")}`;
+    grouped.set(row.subjectMembershipId, [...(grouped.get(row.subjectMembershipId) ?? []), signature]);
+  }
+  return new Map([...grouped].map(([employee, signatures]) => [employee, signatures.sort()]));
+}
+
+export function scheduleReplacementCounts(input: {
+  readonly baselineRows: readonly SchedulePatternRow[];
+  readonly currentRows: readonly SchedulePatternRow[];
+  readonly baselineFromDate: string | null;
+  readonly baselineThroughDate: string | null;
+  readonly fromDate: string;
+  readonly throughDate: string;
+}): ScheduleReplacementCounts {
+  const baseline = rowsByEmployee(input.baselineRows);
+  const current = rowsByEmployee(input.currentRows);
+  const datesChanged = input.baselineFromDate !== null &&
+    (input.baselineFromDate !== input.fromDate || input.baselineThroughDate !== input.throughDate);
+  let retained = 0, added = 0, changed = 0, removed = 0;
+  const removedLabels: string[] = [];
+  for (const [employee, signatures] of current) {
+    const before = baseline.get(employee);
+    if (before === undefined) added += 1;
+    else if (datesChanged || JSON.stringify(before) !== JSON.stringify(signatures)) changed += 1;
+    else retained += 1;
+  }
+  for (const employee of baseline.keys()) {
+    if (current.has(employee)) continue;
+    removed += 1;
+    removedLabels.push(input.baselineRows.find((row) => row.subjectMembershipId === employee)?.employeeLabel ?? employee);
+  }
+  return { retained, added, changed, removed, removedLabels: removedLabels.sort() };
+}
+
+export function scheduleBaselineKey(baseline: ScheduleBaseline): string {
+  return [baseline.scheduleId ?? "none", baseline.version ?? "none", baseline.fromDate ?? "none",
+    baseline.throughDate ?? "none"].join(":");
+}
+
 export interface ScheduleDraftAssignmentPayload {
   readonly subject_membership_id: string;
   readonly shift_template_id: string;

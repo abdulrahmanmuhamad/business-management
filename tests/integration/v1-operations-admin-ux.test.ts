@@ -8,8 +8,10 @@ import {
   createDatabasePool,
   createLocationShiftTemplate,
   createLocation,
+  createScheduleDraftIntent,
   createTenantFoundation,
   delegatePermission,
+  getScheduleDraftIntent,
   listLocationShiftTemplates,
   projectLocationAccessSetup,
   provisionIdentity,
@@ -35,6 +37,8 @@ let managerMembershipId: string;
 let managerSession: string;
 let employeeMembershipId: string;
 let employeeAssignmentId: string;
+let employeeSession: string;
+let secondEmployeeMembershipId: string;
 
 async function session(userId: string, selectedTenantId: string) {
   const id = randomUUID();
@@ -106,6 +110,20 @@ beforeAll(async () => {
     tenantId, actorUserId: ownerId, membershipId: employeeMembershipId, locationId,
     role: "employee", activeFrom: "2026-01-01", idempotencyKey: randomUUID()
   });
+  employeeSession = await session(employeeId, tenantId);
+
+  const secondEmployeeId = await provisionIdentity(runtime, {
+    email: `operations-second-employee-${randomUUID()}@example.test`, name: "Second operations employee",
+    emailVerified: true
+  });
+  secondEmployeeMembershipId = await addTenantMembership(runtime, {
+    tenantId, actorUserId: ownerId, subjectUserId: secondEmployeeId,
+    role: "employee", idempotencyKey: randomUUID()
+  });
+  await assignLocation(runtime, {
+    tenantId, actorUserId: ownerId, membershipId: secondEmployeeMembershipId, locationId,
+    role: "employee", activeFrom: "2026-01-01", idempotencyKey: randomUUID()
+  });
 });
 
 afterAll(async () => {
@@ -130,7 +148,7 @@ describe("V1 Operations administration authority", () => {
       },
       idempotencyKey: randomUUID()
     });
-    await delegatePermission(runtime, {
+    const scheduleGrantId = await delegatePermission(runtime, {
       tenantId, actorUserId: ownerId, subjectMembershipId: managerMembershipId,
       grant: {
         locationId, feature: "schedules", actions: ["view", "create", "edit", "cancel", "approve"],
@@ -162,6 +180,48 @@ describe("V1 Operations administration authority", () => {
     await expect(listLocationShiftTemplates(runtime, { sessionId: managerSession, locationId: secondLocationId }))
       .resolves.toBeNull();
 
+    const secondTemplate = await createLocationShiftTemplate(runtime, {
+      sessionId: managerSession, locationId, name: "Persistent day shift",
+      localStartTime: "08:00", localEndTime: "16:00", endDayOffset: 0,
+      graceBeforeMinutes: 10, graceAfterMinutes: 20, idempotencyKey: randomUUID()
+    });
+    const batchDraft = await createScheduleDraftIntent(runtime, {
+      sessionId: managerSession, locationId, fromDate: "2026-10-05", throughDate: "2026-10-11",
+      timezone: "America/New_York", assignments: [{
+        subjectMembershipId: employeeMembershipId,
+        locationShiftTemplateId: template.locationShiftTemplateId,
+        weekdays: [1, 2, 3, 4, 5, 6, 7]
+      }, {
+        subjectMembershipId: secondEmployeeMembershipId,
+        locationShiftTemplateId: secondTemplate.locationShiftTemplateId,
+        weekdays: [1, 3, 5]
+      }], idempotencyKey: randomUUID()
+    });
+    const persistedDraft = await getScheduleDraftIntent(runtime, {
+      sessionId: managerSession, scheduleVersionId: batchDraft.scheduleVersionId
+    });
+    expect(persistedDraft?.assignmentIntents).toEqual(expect.arrayContaining([
+      expect.objectContaining({ subjectMembershipId: employeeMembershipId, weekdays: [1, 2, 3, 4, 5, 6, 7] }),
+      expect.objectContaining({ subjectMembershipId: secondEmployeeMembershipId, weekdays: [1, 3, 5] })
+    ]));
+    await expect(createScheduleDraftIntent(runtime, {
+      sessionId: employeeSession, locationId, fromDate: "2026-10-05", throughDate: "2026-10-11",
+      timezone: "America/New_York", assignments: [{
+        subjectMembershipId: employeeMembershipId,
+        locationShiftTemplateId: template.locationShiftTemplateId,
+        weekdays: [1]
+      }], idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+    await expect(createScheduleDraftIntent(runtime, {
+      sessionId: managerSession, locationId: secondLocationId,
+      fromDate: "2026-10-05", throughDate: "2026-10-11", timezone: "America/New_York",
+      assignments: [{
+        subjectMembershipId: employeeMembershipId,
+        locationShiftTemplateId: template.locationShiftTemplateId,
+        weekdays: [1]
+      }], idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
+
     const changed = await changeLocationAssignment(runtime, {
       tenantId, actorUserId: managerId, assignmentId: employeeAssignmentId,
       role: "employee", status: "active", activeFrom: "2026-01-01", activeUntil: "2027-12-31",
@@ -184,6 +244,20 @@ describe("V1 Operations administration authority", () => {
       role: "employee", status: "active", activeFrom: "2026-01-01",
       expectedVersion: 2, idempotencyKey: randomUUID()
     })).rejects.toThrow(/setup authority is not active/u);
+
+    const scheduleVersion = await inspector.query<{ version: number }>(
+      "SELECT version FROM bm.permission_grants WHERE tenant_id=$1 AND id=$2",
+      [tenantId, scheduleGrantId]
+    );
+    await revokePermission(runtime, {
+      tenantId, actorUserId: ownerId, grantId: scheduleGrantId,
+      expectedVersion: scheduleVersion.rows[0]?.version ?? 1, idempotencyKey: randomUUID()
+    });
+    await expect(createLocationShiftTemplate(runtime, {
+      sessionId: managerSession, locationId, name: "Denied after revocation",
+      localStartTime: "09:00", localEndTime: "17:00", endDayOffset: 0,
+      graceBeforeMinutes: 0, graceAfterMinutes: 0, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "42501" });
   });
 
   it("projects the current location business date from timezone and cutoff policy", async () => {

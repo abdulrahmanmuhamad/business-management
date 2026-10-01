@@ -422,7 +422,7 @@ describe("BM-012 Safe Drop application create", () => {
     expect(residue.rows[0]).toEqual({ records: 1, audits: 1, outbox: 1 });
   });
 
-  it("allows actual shift work but denies pre/post live grace as write authority", async () => {
+  it("allows writes with or without current published-shift coverage", async () => {
     const target = await fixture("shift-authority", "UTC");
     const inside = await assignedActor(target, "bm012-inside", "employee");
     const before = await assignedActor(target, "bm012-before", "employee");
@@ -446,15 +446,15 @@ describe("BM-012 Safe Drop application create", () => {
       pncMachineId: null
     }, inside)).resolves.toMatchObject({ original_author_id: inside.membershipId });
     for (const actor of [before, after]) {
-      await expectMappedStatus(create(target, {
+      await expect(create(target, {
         occurredAt: new Date(now).toISOString(),
         category: "Reg Safe",
         pncMachineId: null
-      }, actor), 403);
+      }, actor)).resolves.toMatchObject({ original_author_id: actor.membershipId });
     }
   });
 
-  it("accepts current temporary coverage and denies revoke and expiry", async () => {
+  it("keeps Operations writes independent from temporary-coverage revoke and expiry", async () => {
     const target = await fixture("temporary-coverage");
     const covered = await assignedActor(target, "bm012-covered", "employee");
     await grant(target, covered.membershipId, ["view", "create"]);
@@ -481,9 +481,9 @@ describe("BM-012 Safe Drop application create", () => {
       reason: "Synthetic revoke",
       idempotencyKey: randomUUID()
     });
-    await expectMappedStatus(create(target, {
+    await expect(create(target, {
       occurredAt: new Date().toISOString(), category: "Reg Safe", pncMachineId: null
-    }, covered), 403);
+    }, covered)).resolves.toMatchObject({ original_author_id: covered.membershipId });
 
     const expiring = await createTemporaryCoverageGrantForSubject(pool, {
       sessionId: target.owner.sessionId,
@@ -498,9 +498,9 @@ describe("BM-012 Safe Drop application create", () => {
     });
     expect(expiring.temporaryCoverageGrantId).toBeTruthy();
     await delay(200);
-    await expectMappedStatus(create(target, {
+    await expect(create(target, {
       occurredAt: new Date().toISOString(), category: "Reg Safe", pncMachineId: null
-    }, covered), 403);
+    }, covered)).resolves.toMatchObject({ original_author_id: covered.membershipId });
   });
 
   it("allows owner and delegated manager but denies an ungranted manager", async () => {
@@ -808,7 +808,7 @@ describe("BM-012 Safe Drop application get and list", () => {
     expect(validateSafeDrop(created), JSON.stringify(validateSafeDrop.errors)).toBe(true);
   });
 
-  it("rechecks live employee GET authority and current permission revocation", async () => {
+  it("rechecks exact-location employee GET authority and current permission revocation", async () => {
     const target = await fixture("get-live", "UTC");
     const live = await assignedActor(target, "bm012-get-live", "employee");
     const outside = await assignedActor(target, "bm012-get-outside", "employee");
@@ -838,7 +838,7 @@ describe("BM-012 Safe Drop application get and list", () => {
     })).resolves.toMatchObject({ ...created, capabilities: { can_cancel: false } });
     await expect(getSafeDropApplication(pool, {
       sessionId: outside.sessionId, locationId: target.locationId, recordId: created.id
-    })).resolves.toBeNull();
+    })).resolves.toMatchObject({ ...created, capabilities: { can_correct: false, can_cancel: false } });
     await revokePermission(pool, {
       tenantId: target.tenantId,
       actorUserId: target.owner.userId,

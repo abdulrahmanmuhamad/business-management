@@ -53,7 +53,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
       locationId,
       membershipId,
       kind: body.kind as "employee" | "manager",
-      includeCancel: body.include_cancel,
+      includeCancel: body.kind === "employee" ? true : body.include_cancel,
       expectedAssignmentVersion: Number(body.expected_assignment_version),
       idempotencyKey: key
     });

@@ -110,7 +110,8 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
   const employeeDiscovery = useDiscovery(`${endpoint}/discovery`, "schedule_person");
   const employees = useMemo(() => [...new Map([...employeeCatalog, ...employeeDiscovery.items]
-    .map((item) => [String(item.id), item])).values()], [employeeCatalog, employeeDiscovery.items]);
+    .map((item) => [String(item.membership_id ?? item.id ?? ""), item])).values()],
+  [employeeCatalog, employeeDiscovery.items]);
 
   async function readPublishedBaseline(): Promise<LoadedBaseline> {
     let snapshot: AssignmentPage["snapshot"];
@@ -135,13 +136,18 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     const nextBaseline: ScheduleBaseline = {
       scheduleId, version: scheduleVersion, fromDate: snapshotFrom, throughDate: snapshotThrough
     };
-    const loadedEmployees = canManage ? await loadAllCursorPages<ApiRecord>({
+    const loadedEmployeePage = canManage ? await loadAllCursorPages<ApiRecord>({
       fetchPage: (cursor) => {
         const parameters = new URLSearchParams({ kind: "schedule_person", limit: "25" });
         if (cursor !== null) parameters.set("cursor", cursor);
         return apiGet<PageResult>(`${endpoint}/discovery?${parameters.toString()}`);
       }
     }) : { items: [], pages: 0 };
+    const loadedEmployees = {
+      ...loadedEmployeePage,
+      items: [...new Map(loadedEmployeePage.items.map((item) =>
+        [String(item.membership_id ?? item.id ?? ""), item])).values()]
+    };
     if (!canManage || scheduleId === null) {
       return {
         assignments: loaded.items, baseline: nextBaseline, rows: [], scheduleTemplates: [],
@@ -170,7 +176,7 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
       const employee = loadedEmployees.items.find((candidate) => String(candidate.membership_id ?? "") === membershipId);
       return {
         id: index + 1,
-        employeeLocationId: String(employee?.id ?? `membership:${membershipId}`),
+        employeeLocationId: String(employee?.membership_id ?? `membership:${membershipId}`),
         subjectMembershipId: membershipId,
         employeeLabel: String(employee?.label ?? `Existing employee ${shortId(membershipId)}`),
         templateId,
@@ -246,9 +252,15 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint]);
 
+  function employeeDisplayLabel(item: ApiRecord): string {
+    const label = String(item.label ?? "Employee");
+    const duplicate = employees.filter((candidate) => String(candidate.label ?? "Employee") === label).length > 1;
+    return duplicate ? `${label} · ${String(item.membership_id ?? "").slice(0, 8)}` : label;
+  }
+
   function employeeLabelFor(row: SchedulePatternRow): string {
     const employee = employees.find((item) => String(item.membership_id ?? "") === row.subjectMembershipId);
-    return employee === undefined ? row.employeeLabel : String(employee.label ?? row.employeeLabel);
+    return employee === undefined ? row.employeeLabel : employeeDisplayLabel(employee);
   }
 
   function updatePattern(id: number, update: Partial<SchedulePatternRow>) {
@@ -257,10 +269,10 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     setPatterns((current) => current.map((row) => row.id === id ? { ...row, ...update } : row));
   }
 
-  function chooseEmployee(row: SchedulePatternRow, employeeLocationId: string) {
-    const employee = employees.find((item) => String(item.id) === employeeLocationId);
+  function chooseEmployee(row: SchedulePatternRow, membershipId: string) {
+    const employee = employees.find((item) => String(item.membership_id) === membershipId);
     updatePattern(row.id, {
-      employeeLocationId,
+      employeeLocationId: membershipId,
       subjectMembershipId: typeof employee?.membership_id === "string" ? employee.membership_id : "",
       employeeLabel: typeof employee?.label === "string" ? employee.label : ""
     });
@@ -442,7 +454,8 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
           <DiscoveryControls controller={employeeDiscovery} label="Search employees" />
           <div className="record-list">
             {patterns.map((row, index) => {
-              const employeeStillListed = employees.some((item) => String(item.id) === row.employeeLocationId);
+              const employeeStillListed = employees.some((item) =>
+                String(item.membership_id) === row.employeeLocationId);
               const everyDay = row.weekdays.length === scheduleWeekdays.length;
               return <fieldset className="module-card module-form" key={row.id}>
                 <legend>Employee Pattern {index + 1}</legend>
@@ -451,7 +464,7 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
                     <option value="">Choose an employee</option>
                     {row.employeeLocationId !== "" && !employeeStillListed
                       ? <option value={row.employeeLocationId}>{employeeLabelFor(row)}</option> : null}
-                    {employees.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.label)}</option>)}
+                    {employees.map((item) => <option key={String(item.membership_id)} value={String(item.membership_id)}>{employeeDisplayLabel(item)}</option>)}
                   </select>
                 </Field>
                 <Field label="Shift template">

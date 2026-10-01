@@ -1020,10 +1020,10 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     });
   });
 
-  it("requires actual employee work coverage and freezes the authority used", async () => {
+  it("uses exact-location Operations authority and keeps shifts as optional attribution", async () => {
     const target = await fixture("work-authority", "UTC");
     const scheduled = await actorAt(target, "employee", [target.locationA]);
-    await grant(target, scheduled, target.locationA, "operations", ["create"], ["operations.*"]);
+    const scheduledPermissionId = await grant(target, scheduled, target.locationA, "operations", ["create"], ["operations.*"]);
     await grant(target, scheduled, target.locationA, "schedules", ["create"], ["operations.*"]);
     const now = Math.floor(Date.now() / 1000) * 1000;
     const startsAt = new Date(now - 10 * 60_000);
@@ -1076,8 +1076,8 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       [target.tenantId, created.id]
     );
     expect(frozen.rows[0]).toEqual({
-      work_authority_kind: "published_assignment",
-      work_authority_id: assignmentId,
+      work_authority_kind: "operations_permission",
+      work_authority_id: scheduledPermissionId,
       asserted_shift_assignment_id: assignmentId,
       employee_location_assignment_id: scheduledEmployeeLocationId
     });
@@ -1088,7 +1088,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     }))).rejects.toMatchObject({ code: "BM422" });
 
     const covered = await actorAt(target, "employee", [target.locationA]);
-    await grant(target, covered, target.locationA, "operations", ["view", "create"], ["operations.*"]);
+    const coveredPermissionId = await grant(target, covered, target.locationA, "operations", ["view", "create"], ["operations.*"]);
     await grant(target, covered, target.locationA, "schedules", ["create"], ["operations.*"]);
     const coverage = await createTemporaryCoverageGrantForSubject(pool, {
       sessionId: target.owner.sessionId,
@@ -1115,8 +1115,8 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       [target.tenantId, temporary.id]
     );
     expect(temporaryAuthority.rows[0]).toEqual({
-      work_authority_kind: "temporary_coverage",
-      work_authority_id: coverage.temporaryCoverageGrantId,
+      work_authority_kind: "operations_permission",
+      work_authority_id: coveredPermissionId,
       asserted_shift_assignment_id: null
     });
     const coveredEmployeeLocationId = covered.employeeLocationIds[0];
@@ -1157,10 +1157,10 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     await expect(createPayout(pool, payoutInput(target, {
       sessionId: covered.sessionId,
       occurredAt: new Date().toISOString()
-    }))).rejects.toMatchObject({ code: "42501" });
+    }))).resolves.toMatchObject({ originalAuthorId: covered.membershipId });
   });
 
-  it("does not treat live grace as payout write authority", async () => {
+  it("allows payout writes before and after a published shift when assignment permission remains active", async () => {
     const target = await fixture("grace-negative", "UTC");
     const before = await actorAt(target, "employee", [target.locationA]);
     const after = await actorAt(target, "employee", [target.locationA]);
@@ -1208,7 +1208,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       await expect(createPayout(pool, payoutInput(target, {
         sessionId: actor.sessionId,
         occurredAt: new Date(now).toISOString()
-      }))).rejects.toMatchObject({ code: "42501" });
+      }))).resolves.toMatchObject({ originalAuthorId: actor.membershipId });
     }
   });
 
@@ -1467,7 +1467,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     ]);
   });
 
-  it("bounds employee direct GET by the current head day and current live authority", async () => {
+  it("bounds employee direct GET by the current head day and current exact-location authority", async () => {
     const target = await fixture("employee-get-day", "UTC");
     const foreign = await fixture("employee-get-foreign", "UTC");
     const currentDate = await currentBusinessDate(target);
@@ -1536,11 +1536,11 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
 
     const uncovered = await actorAt(target, "employee", [target.locationA]);
     await grant(target, uncovered, target.locationA, "operations", ["view"], ["operations.*"]);
-    expect(await getPayout(pool, {
+    await expect(getPayout(pool, {
       sessionId: uncovered.sessionId,
       locationId: target.locationA,
       recordId: current.id
-    })).toBeNull();
+    })).resolves.toMatchObject({ id: current.id, businessDate: currentDate });
 
     const manager = await actorAt(target, "manager", [target.locationA]);
     await grant(target, manager, target.locationA, "operations", ["view"], ["operations.*"]);

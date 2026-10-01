@@ -2193,7 +2193,7 @@ describe("MG-04 Operations Foundation authority", () => {
     expect(authorities.rows).toEqual(expect.arrayContaining([
       {
         operation_record_id: employeeRecord.id,
-        work_authority_kind: "published_assignment",
+        work_authority_kind: "operations_permission",
         asserted_shift_assignment_id: assignmentId
       },
       {
@@ -2204,7 +2204,7 @@ describe("MG-04 Operations Foundation authority", () => {
     ]));
   });
 
-  it("denies pre- and post-shift live grace as Safe Drop work authority", async () => {
+  it("treats published shifts as optional Safe Drop attribution", async () => {
     const target = await fixture("live-grace-negative", "UTC");
     const preShift = await employee(target, "mg04-pre-grace-employee");
     const postShift = await employee(target, "mg04-post-grace-employee");
@@ -2270,12 +2270,12 @@ describe("MG-04 Operations Foundation authority", () => {
     );
     expect(live.rows[0]).toEqual({ pre_allowed: true, post_allowed: true });
     for (const actor of [preShift, postShift]) {
-      await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+      await expect(createSafeDrop(pool, createInput(target, {
         sessionId: actor.sessionId,
         occurredAt: new Date(now).toISOString(),
         category: "Reg Safe",
         pncMachineId: null
-      })), "42501");
+      }))).resolves.toMatchObject({ originalAuthorId: actor.membershipId });
     }
     const preAssignmentId = published.assignmentIds[0];
     const postAssignmentId = published.assignmentIds[1];
@@ -2291,12 +2291,12 @@ describe("MG-04 Operations Foundation authority", () => {
     })), "BM422");
   });
 
-  it("requires current employee work coverage and records temporary coverage instead of inventing a shift", async () => {
+  it("uses exact-location permission without requiring temporary or published coverage", async () => {
     const target = await fixture("employee-coverage");
     const covered = await employee(target, "mg04-covered-employee");
     const uncovered = await employee(target, "mg04-uncovered-employee");
     const historical = await employee(target, "mg04-historical-employee");
-    await grant(target, covered.membershipId, "operations", ["view", "create"]);
+    const coveredPermissionId = await grant(target, covered.membershipId, "operations", ["view", "create"]);
     await grant(target, covered.membershipId, "schedules", ["view", "create"]);
     await grant(target, uncovered.membershipId, "operations", ["create"]);
     await grant(target, uncovered.membershipId, "schedules", ["create"]);
@@ -2340,8 +2340,8 @@ describe("MG-04 Operations Foundation authority", () => {
       [target.tenantId, created.id]
     );
     expect(authority.rows[0]).toEqual({
-      work_authority_kind: "temporary_coverage",
-      work_authority_id: coverage.temporaryCoverageGrantId,
+      work_authority_kind: "operations_permission",
+      work_authority_id: coveredPermissionId,
       employee_location_assignment_id: covered.employeeLocationId,
       asserted_shift_assignment_id: null
     });
@@ -2352,12 +2352,12 @@ describe("MG-04 Operations Foundation authority", () => {
       pncMachineId: null,
       shiftAssignmentId: randomUUID()
     })), "BM422");
-    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+    await expect(createSafeDrop(pool, createInput(target, {
       sessionId: covered.sessionId,
       occurredAt: new Date(Date.now() + 31 * 60_000).toISOString(),
       category: "Reg Safe",
       pncMachineId: null
-    })), "42501");
+    }))).resolves.toMatchObject({ originalAuthorId: covered.membershipId });
     await revokeTemporaryCoverageGrantForSubject(pool, {
       sessionId: target.owner.sessionId,
       locationId: target.locationId,
@@ -2366,17 +2366,17 @@ describe("MG-04 Operations Foundation authority", () => {
       reason: "Synthetic MG-04 work-coverage revocation",
       idempotencyKey: randomUUID()
     });
-    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+    await expect(createSafeDrop(pool, createInput(target, {
       sessionId: covered.sessionId,
       occurredAt: new Date().toISOString(),
       category: "Reg Safe",
       pncMachineId: null
-    })), "42501");
-    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
+    }))).resolves.toMatchObject({ originalAuthorId: covered.membershipId });
+    await expect(createSafeDrop(pool, createInput(target, {
       sessionId: uncovered.sessionId,
       category: "Reg Safe",
       pncMachineId: null
-    })), "42501");
+    }))).resolves.toMatchObject({ originalAuthorId: uncovered.membershipId });
     await assertRejectedCode(createSafeDrop(pool, createInput(target, {
       sessionId: historical.sessionId,
       occurredAt: "2020-06-01T12:00:00-04:00",

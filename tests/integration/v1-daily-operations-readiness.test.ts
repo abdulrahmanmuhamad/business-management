@@ -71,11 +71,10 @@ describe("V1 owner business and location setup",()=>{
 });
 
 describe("V1 default employee operations authority",()=>{
-  it("grants view/create/edit without cancel for the assigned location",async()=>{
+  it("grants coherent view/create/edit/cancel defaults for the assigned location",async()=>{
     const policy=await resolvePolicyContext(runtime,employeeId,{selectedTenantId:tenantId});
     const grant=policy.grants.find(item=>item.feature==="operations"&&item.locationId===locationId);
-    expect(grant).toMatchObject({actions:["view","create","edit"],fields:["operations.*"],canDelegate:false});
-    expect(grant?.actions).not.toContain("cancel");
+    expect(grant).toMatchObject({actions:["view","create","edit","cancel"],fields:["operations.*"],canDelegate:false});
     expect(policy.grants.find(item=>item.feature==="schedules"&&item.locationId===locationId))
       .toMatchObject({actions:["view","create","edit","cancel"],fields:["operations.*"],canDelegate:false});
   });
@@ -127,7 +126,7 @@ describe("V1 default employee operations authority",()=>{
       locationId,role:"employee",activeFrom:"2026-01-01",idempotencyKey:randomUUID()});
     const restrictedPolicy=await resolvePolicyContext(runtime,schedulesRestrictedId,{selectedTenantId:tenantId});
     expect(restrictedPolicy.grants.find(item=>item.feature==="operations"&&item.locationId===locationId)?.actions)
-      .toEqual(["view","create","edit"]);
+      .toEqual(["view","create","edit","cancel"]);
     expect(restrictedPolicy.grants.find(item=>item.feature==="schedules"&&item.locationId===locationId)?.actions)
       .toEqual(["view"]);
 
@@ -179,7 +178,7 @@ describe("V1 default employee operations authority",()=>{
         WHERE tenant_id=$1 AND membership_id=$2 AND location_id=$3 ORDER BY feature,assignment_default DESC`,
       [tenantId,replacementMembership,locationId])).rows;
     expect(rows.filter(row=>row.feature==="operations"&&row.revoked_at===null)).toEqual([
-      {feature:"operations",assignment_default:true,revoked_at:null,actions:["view","create","edit"]}
+      {feature:"operations",assignment_default:true,revoked_at:null,actions:["view","create","edit","cancel"]}
     ]);
     expect(rows.filter(row=>row.feature==="schedules")).toEqual([
       {feature:"schedules",assignment_default:true,revoked_at:expect.any(Date),actions:["view","create","edit","cancel"]},

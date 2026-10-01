@@ -228,10 +228,11 @@ describe("R1 atomic Operations preset", () => {
       kind: "employee", includeCancel: false, expectedAssignmentVersion: 1, idempotencyKey: key
     });
     expect(replay).toEqual(first);
-    await expect(applyLocationOperationsPreset(runtime, {
+    const equivalentReplay = await applyLocationOperationsPreset(runtime, {
       sessionId: ownerSession, locationId: locationA, membershipId: employeeAMembershipId,
       kind: "employee", includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: key
-    })).rejects.toMatchObject({ code: "BM409" });
+    });
+    expect(equivalentReplay).toEqual(first);
 
     await applyLocationOperationsPreset(runtime, {
       sessionId: ownerSession, locationId: locationA, membershipId: employeeAMembershipId,
@@ -251,14 +252,14 @@ describe("R1 atomic Operations preset", () => {
       sessionId: ownerSession, locationId: locationA, membershipId: employeeAMembershipId,
       kind: "employee", includeCancel: false, expectedAssignmentVersion: 1, idempotencyKey: randomUUID()
     });
-    const withoutCancel = await inspector.query<{ feature: string; actions: string[] }>(
+    const stillCoherent = await inspector.query<{ feature: string; actions: string[] }>(
       `SELECT feature,actions FROM bm.permission_grants
         WHERE tenant_id=$1 AND membership_id=$2 AND location_id=$3
           AND operations_preset AND revoked_at IS NULL ORDER BY feature`,
       [tenantId, employeeAMembershipId, locationA]
     );
-    expect(withoutCancel.rows).toEqual([
-      { feature: "operations", actions: ["view", "create", "edit"] },
+    expect(stillCoherent.rows).toEqual([
+      { feature: "operations", actions: ["view", "create", "edit", "cancel"] },
       { feature: "schedules", actions: ["view", "create", "edit", "cancel"] }
     ]);
     const preserved = await inspector.query<{ id: string; revoked_at: Date | null }>(

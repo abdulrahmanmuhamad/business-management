@@ -129,8 +129,9 @@ export async function resolvePolicyContext(
          FROM bm.employee_location_assignments assignment
          JOIN bm.locations location ON location.tenant_id = assignment.tenant_id AND location.id = assignment.location_id
          WHERE assignment.employee_membership_id = $1 AND assignment.status = 'active'
-           AND assignment.active_from <= CURRENT_DATE
-           AND (assignment.active_until IS NULL OR assignment.active_until >= CURRENT_DATE)
+           AND assignment.active_from <= (statement_timestamp() AT TIME ZONE location.timezone)::date
+           AND (assignment.active_until IS NULL OR
+                assignment.active_until >= (statement_timestamp() AT TIME ZONE location.timezone)::date)
          ORDER BY location.name, location.id`,
         [membership.membershipId]
       );
@@ -222,11 +223,16 @@ export async function loadEffectiveGrants(
          (grant_row.membership_role = 'partner' AND grant_row.location_id IS NULL) OR
          EXISTS (
            SELECT 1 FROM bm.employee_location_assignments assignment
+           JOIN bm.locations assignment_location
+             ON assignment_location.tenant_id = assignment.tenant_id
+            AND assignment_location.id = assignment.location_id
            WHERE assignment.tenant_id = grant_row.tenant_id
              AND assignment.employee_membership_id = grant_row.membership_id
              AND assignment.location_id = grant_row.location_id
-             AND assignment.status = 'active' AND assignment.active_from <= CURRENT_DATE
-             AND (assignment.active_until IS NULL OR assignment.active_until >= CURRENT_DATE)
+             AND assignment.status = 'active'
+             AND assignment.active_from <= (statement_timestamp() AT TIME ZONE assignment_location.timezone)::date
+             AND (assignment.active_until IS NULL OR
+                  assignment.active_until >= (statement_timestamp() AT TIME ZONE assignment_location.timezone)::date)
              AND (
                (assignment.location_role = 'manager' AND grant_row.membership_role = 'manager' AND (
                  (grant_row.feature = 'about' AND grant_row.actions <@ ARRAY['view']::text[] AND NOT grant_row.can_delegate) OR
@@ -257,18 +263,29 @@ export async function loadEffectiveGrants(
            (child.membership_role = 'manager' AND child.feature = 'memberships' AND child.location_id IS NULL) OR
            (child.feature = 'sales_categories' AND child.location_id IS NULL AND child.membership_role = 'manager' AND EXISTS (
              SELECT 1 FROM bm.employee_location_assignments tenant_assignment
+             JOIN bm.locations tenant_assignment_location
+               ON tenant_assignment_location.tenant_id = tenant_assignment.tenant_id
+              AND tenant_assignment_location.id = tenant_assignment.location_id
              WHERE tenant_assignment.tenant_id = child.tenant_id
                AND tenant_assignment.employee_membership_id = child.membership_id
-               AND tenant_assignment.status = 'active' AND tenant_assignment.active_from <= CURRENT_DATE
-               AND (tenant_assignment.active_until IS NULL OR tenant_assignment.active_until >= CURRENT_DATE)
+               AND tenant_assignment.status = 'active'
+               AND tenant_assignment.active_from <=
+                 (statement_timestamp() AT TIME ZONE tenant_assignment_location.timezone)::date
+               AND (tenant_assignment.active_until IS NULL OR tenant_assignment.active_until >=
+                 (statement_timestamp() AT TIME ZONE tenant_assignment_location.timezone)::date)
            )) OR
            EXISTS (
              SELECT 1 FROM bm.employee_location_assignments assignment
+             JOIN bm.locations assignment_location
+               ON assignment_location.tenant_id = assignment.tenant_id
+              AND assignment_location.id = assignment.location_id
              WHERE assignment.tenant_id = child.tenant_id
                AND assignment.employee_membership_id = child.membership_id
                AND assignment.location_id = child.location_id
-               AND assignment.status = 'active' AND assignment.active_from <= CURRENT_DATE
-               AND (assignment.active_until IS NULL OR assignment.active_until >= CURRENT_DATE)
+               AND assignment.status = 'active'
+               AND assignment.active_from <= (statement_timestamp() AT TIME ZONE assignment_location.timezone)::date
+               AND (assignment.active_until IS NULL OR
+                    assignment.active_until >= (statement_timestamp() AT TIME ZONE assignment_location.timezone)::date)
            )
          )
      )
@@ -608,13 +625,10 @@ export async function changeLocationAssignment(
       );
       const version = result.rows[0]?.version;
       if (version === undefined) throw new Error("Assignment mutation did not persist.");
-      await client.query(
-        `UPDATE bm.permission_grants AS grant_row
-         SET revoked_at = transaction_timestamp(), version = grant_row.version + 1
-         WHERE membership_id = $1 AND location_id = $2 AND revoked_at IS NULL
-           AND NOT COALESCE((to_jsonb(grant_row)->>'assignment_default')::boolean, false)`,
-        [row.employee_membership_id, row.location_id]
-      );
+      // Assignment state and effective dates already fence every location grant.
+      // Keep explicit grants and their history intact; the database trigger applies
+      // the narrow employee Operations default when the resulting assignment is
+      // eligible, without erasing an owner's separate restrictions or grants.
       if (input.status === "active") {
         await insertGrantRows(client, input.tenantId, row.employee_membership_id,
           actor.membership.membershipId, roleTemplate(input.role, row.location_id), "role_template");
@@ -761,11 +775,12 @@ export function applyLocationOperationsPreset(
   if (input.idempotencyKey.trim().length < 1 || input.idempotencyKey.length > 200) {
     throw new TypeError("Idempotency key must contain 1 to 200 characters.");
   }
+  const includeCancel = input.kind === "employee" ? true : input.includeCancel;
   return withApplicationTransaction(pool, async (client) => {
     const result = await client.query<{ result: LocationOperationsPresetResult }>(
       "SELECT bm.apply_location_operations_preset($1,$2,$3,$4,$5,$6,$7) AS result",
       [input.sessionId, input.locationId, input.membershipId, input.kind,
-        input.includeCancel, input.expectedAssignmentVersion, input.idempotencyKey]
+        includeCancel, input.expectedAssignmentVersion, input.idempotencyKey]
     );
     const value = result.rows[0]?.result;
     if (value === undefined) throw new Error("Operations preset returned no result.");

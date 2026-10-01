@@ -1,11 +1,4 @@
-import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import {
-  applyLocationOperationsPreset,
-  createLocationShiftTemplate,
-  createScheduleDraftIntent,
-  publishScheduleDraftIntent
-} from "../../packages/database/dist/index.js";
 import {
   businessDateForLocationLocal,
   locationLocalDateTimeToInstant
@@ -40,12 +33,9 @@ test("Operations datetime-local uses the selected location timezone, not the bro
     [target.tenantId, locationId, [locationId, otherLocationId]]
   );
   const employee = await createTenantActor(runtime, target, "employee", [locationId], "timezone-worker");
-  const assignmentId = employee.employeeLocationIds[0];
-  if (!employee.membershipId || !assignmentId) throw new Error("Timezone browser fixture is incomplete.");
-  await applyLocationOperationsPreset(runtime, {
-    sessionId: target.owner.sessionId, locationId, membershipId: employee.membershipId,
-    kind: "employee", includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID()
-  });
+  if (!employee.membershipId || !employee.employeeLocationIds[0]) {
+    throw new Error("Timezone browser fixture is incomplete.");
+  }
 
   const now = new Date();
   const localParts = new Intl.DateTimeFormat("en-CA", {
@@ -55,41 +45,11 @@ test("Operations datetime-local uses the selected location timezone, not the bro
   const part = (name: string) => localParts.find((item) => item.type === name)?.value ?? "";
   const localDate = `${part("year")}-${part("month")}-${part("day")}`;
   const localTime = `${localDate}T${part("hour")}:${part("minute")}`;
-  const nextDate = addDays(localDate, 1);
-  const start = locationLocalDateTimeToInstant(`${localDate}T00:00`, "America/New_York");
-  const end = locationLocalDateTimeToInstant(`${nextDate}T00:00`, "America/New_York");
   const expected = locationLocalDateTimeToInstant(localTime, "America/New_York");
   const expectedBusinessDate = businessDateForLocationLocal(localTime, "04:00:00");
-  if (!start.ok || !end.ok || !expected.ok || expectedBusinessDate === null) {
+  if (!expected.ok || expectedBusinessDate === null) {
     throw new Error("Timezone browser fixture resolved an unsupported local time.");
   }
-  const offsetSeconds = Math.round((Date.parse(`${localDate}T00:00:00Z`) - Date.parse(start.instant)) / 1000);
-  const nextOffsetSeconds = Math.round((Date.parse(`${nextDate}T00:00:00Z`) - Date.parse(end.instant)) / 1000);
-  const weekday = new Date(`${localDate}T12:00:00Z`).getUTCDay() || 7;
-  const template = await createLocationShiftTemplate(runtime, {
-    sessionId: target.owner.sessionId, locationId, name: "Timezone all-day shift",
-    localStartTime: "00:00", localEndTime: "00:00", endDayOffset: 1,
-    graceBeforeMinutes: 0, graceAfterMinutes: 0, idempotencyKey: randomUUID()
-  });
-  const draft = await createScheduleDraftIntent(runtime, {
-    sessionId: target.owner.sessionId, locationId, fromDate: localDate, throughDate: localDate,
-    timezone: "America/New_York", assignments: [{
-      subjectMembershipId: employee.membershipId,
-      locationShiftTemplateId: template.locationShiftTemplateId,
-      weekdays: [weekday]
-    }], idempotencyKey: randomUUID()
-  });
-  await publishScheduleDraftIntent(runtime, {
-    sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId,
-    expectedScheduleVersion: draft.version, assignments: [{
-      subjectMembershipId: employee.membershipId, employeeLocationId: assignmentId,
-      locationShiftTemplateId: template.locationShiftTemplateId, localDate,
-      localStartAt: `${localDate}T00:00:00`, localEndAt: `${nextDate}T00:00:00`,
-      resolvedStartAt: start.instant, resolvedEndAt: end.instant,
-      startUtcOffsetSeconds: offsetSeconds, endUtcOffsetSeconds: nextOffsetSeconds,
-      overlapApproved: false
-    }], idempotencyKey: randomUUID()
-  });
 
   const employeeContext = await actorContext(browser, employee, "UTC");
   const ownerContext = await actorContext(browser, target.owner, "America/Los_Angeles");
@@ -97,6 +57,10 @@ test("Operations datetime-local uses the selected location timezone, not the bro
   try {
     await employeePage.goto(`/operations?location=${locationId}`);
     await expect(employeePage.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
+    await expect(employeePage.getByText(
+      "Published schedules describe working hours and are optional for Operations access.",
+      { exact: false }
+    )).toBeVisible();
     expect(await employeePage.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe("UTC");
     const safeForm = formWithHeading(employeePage, "New Safe Drop");
     await safeForm.getByLabel("Category").selectOption({ label: "Reg Safe" });

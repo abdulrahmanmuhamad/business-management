@@ -117,14 +117,13 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await assignmentForm.getByRole("button", { name: "Save Assignment Changes" }).click();
     await expect(ownerPage.getByText("Location assignment updated.", { exact: true })).toBeVisible();
 
-    const employeePreset = formWithHeading(ownerPage, "Employee Operations Access");
+    const employeePreset = formWithHeading(ownerPage, "Restore Employee Defaults");
     await employeePreset.getByLabel("Active employee assignment").selectOption({
       label: "ux-owner-employee employee"
     });
-    await employeePreset.getByText("Add explicit cancellation authority", { exact: true }).click();
-    await employeePreset.getByRole("button", { name: "Apply Employee Preset" }).click();
+    await employeePreset.getByRole("button", { name: "Restore Employee Defaults" }).click();
     await expect(ownerPage.getByText(
-      "Employee Operations Access applied atomically with explicit cancellation.", { exact: true }
+      "Employee Operations defaults restored atomically.", { exact: true }
     )).toBeVisible();
 
     const managerPreset = formWithHeading(ownerPage, "Authorized Manager Setup");
@@ -155,17 +154,21 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await managerAssignment.getByRole("button", { name: "Save Assignment Changes" }).click();
     await expect(managerPage.getByText("Location assignment updated.", { exact: true })).toBeVisible();
 
-    const managerEmployeePreset = formWithHeading(managerPage, "Employee Operations Access");
+    const managerEmployeePreset = formWithHeading(managerPage, "Restore Employee Defaults");
     await managerEmployeePreset.getByLabel("Active employee assignment").selectOption({
       label: "ux-manager-employee employee"
     });
-    await managerEmployeePreset.getByRole("button", { name: "Apply Employee Preset" }).click();
+    await managerEmployeePreset.getByRole("button", { name: "Restore Employee Defaults" }).click();
     await expect(managerPage.getByText(
-      "Employee Operations Access applied atomically without cancellation.", { exact: true }
+      "Employee Operations defaults restored atomically.", { exact: true }
     )).toBeVisible();
     expect(await managerPage.evaluate(async (url) => (await fetch(url)).status,
       `/api/v1/locations/${otherLocationId}/access-setup`)).toBe(404);
 
+    const sameNameEmployee = await createTenantActor(
+      runtime, target, "employee", [locationId], "ux-owner-employee"
+    );
+    if (!sameNameEmployee.membershipId) throw new Error("Same-name schedule fixture is incomplete.");
     await managerPage.goto(`/schedule?location=${locationId}`);
     const templateForm = formWithHeading(managerPage, "Shift Template");
     await templateForm.getByLabel("Name").fill("Overnight every day");
@@ -210,15 +213,24 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     });
     await draftForm.getByRole("button", { name: "Add Employee/Pattern" }).click();
     const thirdPattern = draftForm.getByRole("group", { name: "Employee Pattern 3" });
-    await thirdPattern.getByRole("button", { name: "Remove Pattern" }).click();
-    await expect(draftForm.getByRole("group", { name: /Employee Pattern/u })).toHaveCount(2);
+    const sameNameOptions = thirdPattern.getByLabel("Employee").locator("option").filter({
+      hasText: "ux-owner-employee employee"
+    });
+    await expect(sameNameOptions).toHaveCount(2);
+    const sameNameLabels = await sameNameOptions.allTextContents();
+    expect(new Set(sameNameLabels).size).toBe(2);
+    expect(sameNameLabels.every((label) => / · [0-9a-f]{8}$/u.test(label))).toBe(true);
+    await thirdPattern.getByLabel("Employee").selectOption(ownerEmployee.membershipId);
+    await thirdPattern.getByLabel("Shift template").selectOption({ label: "Day opening · 08:00–16:00" });
+    await thirdPattern.getByText("Every day", { exact: true }).click();
+    await thirdPattern.getByText("Tuesday", { exact: true }).click();
+    await expect(draftForm.getByRole("group", { name: /Employee Pattern/u })).toHaveCount(3);
     await draftForm.getByLabel("From date").fill(dateAtOffset(1));
     await draftForm.getByLabel("Through date").fill(dateAtOffset(7));
     await draftForm.getByRole("button", { name: "Review Replacement" }).click();
     await expect(managerPage.locator(".module-message--error")).toContainText("exact duplicates");
     await expect(secondPattern).toBeVisible();
 
-    await secondPattern.getByLabel("Employee").selectOption({ label: "ux-owner-employee employee" });
     await secondPattern.getByLabel("Shift template").selectOption({ label: "Day opening · 08:00–16:00" });
     await secondPattern.getByText("Every day", { exact: true }).click();
     for (const day of ["Monday", "Wednesday", "Friday"]) {
@@ -241,14 +253,18 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await expect(draftForm.getByRole("heading", { name: "Final Replacement Confirmation" })).toBeVisible();
     await draftForm.getByRole("button", { name: "Confirm And Create Draft" }).click();
     await expect(managerPage.locator(".module-message--error")).toBeVisible();
-    await expect(secondPattern.getByLabel("Employee").locator("option:checked")).toHaveText("ux-owner-employee employee");
+    await expect(secondPattern.getByLabel("Employee").locator("option:checked"))
+      .toHaveText("ux-manager-employee employee");
     await managerPage.unroute(`**/api/v1/locations/${locationId}/schedules`);
 
     await draftForm.getByRole("button", { name: "Confirm And Create Draft" }).click();
     await expect(managerPage.getByRole("heading", { name: "Schedule Remains Draft", exact: true })).toBeVisible();
     await expect(managerPage.getByText("This draft is not active authorization.", { exact: false })).toBeVisible();
     await expect(managerPage.getByText("Pattern 1 · ux-manager-employee employee", { exact: true })).toBeVisible();
-    await expect(managerPage.getByText("Pattern 2 · ux-owner-employee employee", { exact: true })).toBeVisible();
+    await expect(managerPage.getByText("Pattern 2 · ux-manager-employee employee", { exact: true })).toBeVisible();
+    await expect(managerPage.getByText(
+      /^Pattern 3 · ux-owner-employee employee · [0-9a-f]{8}$/u
+    )).toBeVisible();
     await expect(managerPage.getByText(/Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday/u)).toBeVisible();
     await expect(managerPage.getByText(/Monday, Wednesday, Friday/u)).toBeVisible();
     await expect(managerPage.getByText(/Existing draft patterns cannot be edited/u)).toBeVisible();
@@ -285,10 +301,14 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     const locationAssignments = managerPage.locator("section.record-panel").filter({
       has: managerPage.getByRole("heading", { name: "Location Assignments", exact: true })
     });
-    await expect(locationAssignments.locator(".record-row--static")).toHaveCount(10);
+    await expect(locationAssignments.locator(".record-row--static")).toHaveCount(11);
     const replacementForm = formWithHeading(managerPage, "Schedule Draft");
-    await expect(replacementForm.getByRole("group", { name: /Employee Pattern/u })).toHaveCount(2);
-    await replacementForm.getByRole("group", { name: "Employee Pattern 2" }).getByRole("button", { name: "Remove Pattern" }).click();
+    await expect(replacementForm.getByRole("group", { name: /Employee Pattern/u })).toHaveCount(3);
+    const ownerEmployeePattern = replacementForm.getByRole("group", { name: /Employee Pattern/u }).filter({
+      has: managerPage.locator(`option:checked[value="${ownerEmployee.membershipId}"]`)
+    });
+    await expect(ownerEmployeePattern).toHaveCount(1);
+    await ownerEmployeePattern.getByRole("button", { name: "Remove Pattern" }).click();
     await replacementForm.getByRole("button", { name: "Review Replacement" }).click();
     const confirmation = replacementForm.getByRole("region", { name: "Replacement confirmation" });
     await expect(confirmation.getByText("Removed employees")).toBeVisible();

@@ -1,4 +1,4 @@
-import { evaluateLiveLocationAccess, readAuthorizedLocationAbout } from "@bm/database";
+import { readAuthorizedLocationAbout } from "@bm/database";
 import type { EffectiveGrant, PermissionAction } from "@bm/domain";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
 import { OperationsClient } from "./operations-client";
@@ -48,26 +48,16 @@ async function OperationsForLocation({ current, locationId, locationName }: {
   const baseAllows = (action: string) => current.policy.support === undefined
     ? permissionAllows(action) : supportAllows(action);
   const employee = current.policy.membership?.role === "employee";
-  const live = async (action: "view" | "create" | "edit" | "cancel") => !employee ||
-    (await evaluateLiveLocationAccess(policyPool(), {
-      sessionId: current.session.session.id,
-      locationId,
-      action,
-      fields
-    })).allowed;
-  const [about, liveView, liveCreate, liveEdit, liveCancel] = await Promise.all([
-    readAuthorizedLocationAbout(policyPool(), {
-      tenantId: current.policy.tenantId as string,
-      actorUserId: current.session.user.id,
-      locationId,
-      ...(current.policy.supportGrantId === undefined ? {} : { supportGrantId: current.policy.supportGrantId })
-    }),
-    live("view"), live("create"), live("edit"), live("cancel")
-  ]);
-  const canView = baseAllows("view") && liveView;
-  const canCreate = baseAllows("create") && liveCreate;
-  const canEdit = baseAllows("edit") && liveEdit;
-  const canCancel = baseAllows("cancel") && liveCancel;
+  const about = await readAuthorizedLocationAbout(policyPool(), {
+    tenantId: current.policy.tenantId as string,
+    actorUserId: current.session.user.id,
+    locationId,
+    ...(current.policy.supportGrantId === undefined ? {} : { supportGrantId: current.policy.supportGrantId })
+  });
+  const canView = baseAllows("view");
+  const canCreate = baseAllows("create");
+  const canEdit = baseAllows("edit");
+  const canCancel = baseAllows("cancel");
   const canUsePayroll = current.policy.support === undefined
     ? current.policy.grants.some((grant) => grantAllows(grant, locationId, "view", ["operations.*", "payroll"]))
     : supportOperations && (current.policy.support?.publicFields.includes("*")
@@ -79,7 +69,6 @@ async function OperationsForLocation({ current, locationId, locationName }: {
       && (grant.locationId === null || grant.locationId === locationId)
       && grant.actions.includes("view"));
   const accessMessage = !baseAllows("view") ? "Operations permission missing."
-    : employee && !liveView ? "Outside published shift or coverage window."
     : !canCreate ? "Operations creation permission missing." : "";
   return <OperationsClient key={locationId} locationId={locationId} locationName={locationName}
     defaultBusinessDate={about?.current_business_date ?? ""} canView={canView}

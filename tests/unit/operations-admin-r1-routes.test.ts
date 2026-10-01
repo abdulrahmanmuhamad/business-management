@@ -27,8 +27,11 @@ describe("R1 production route wiring", () => {
     const operations = read("apps/web/app/operations/operations-client.tsx");
     expect(administration).toContain("/access-setup/operations-preset");
     expect(administration).toContain("applied atomically");
+    expect(administration).toContain("Restore Employee Defaults");
+    expect(administration).toContain('includeCancel=kind==="employee"');
     expect(administration).not.toContain("Some bounded grants were saved");
     expect(presetRoute).toContain("applyLocationOperationsPreset");
+    expect(presetRoute).toContain('body.kind === "employee" ? true : body.include_cancel');
     expect(operations).toContain("locationLocalDateTimeToInstant");
     expect(operations).toContain("formatInstantForLocationInput");
     expect(operations).not.toContain("toInstant(");

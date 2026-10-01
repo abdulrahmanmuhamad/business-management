@@ -76,7 +76,7 @@ describe("V1 daily-operations focused QA remediation", () => {
     }
   });
 
-  it("runs the actual deploy to backup to common validation chain for a populated 052 release", () => {
+  it.each([0, 9])("runs the actual historical deploy/backup chain with verifier exit %i", (verificationExit) => {
     const temporaryRoot = process.platform === "win32" ? join(root, ".local") : tmpdir();
     mkdirSync(temporaryRoot, { recursive: true });
     const directory = mkdtempSync(join(temporaryRoot, "qa-deploy-old-release-"));
@@ -103,7 +103,7 @@ describe("V1 daily-operations focused QA remediation", () => {
         'env_value() { node "$STAGING_DIR/ops/read-env-value.mjs" "$1" "$2"; }',
         'env_value() { sed -n "s/^$2=//p" "$1"; }'
       ));
-      for (const name of ["read-env-value.mjs", "validate-release-record.mjs"]) {
+      for (const name of ["read-env-value.mjs", "validate-release-record.mjs", "verify-backup.sh"]) {
         copyFileSync(join(root, "infra", "staging", "ops", name), join(ops, name));
       }
       writeFileSync(join(bin, "preflight.sh"), `#!/usr/bin/env bash\nset -Eeuo pipefail\nsource "$(cd -- "$(dirname -- "${"${BASH_SOURCE[0]}"}")" && pwd -P)/common.sh"\nrequire_files\n`);
@@ -132,6 +132,9 @@ docker() {
     elif [[ "${"${@: -1}"}" == *old-* ]]; then echo "$OLD_RELEASE_SHA"
     else echo "$CANDIDATE_RELEASE_SHA"; fi
   elif [[ "$*" == *"exec -T postgres psql"* ]]; then echo yes
+  elif [[ "$*" == *"run --rm -T --entrypoint /bin/bash backup-verify -s --"* ]]; then
+    cmp -s - "$MOCK_VERIFIER_SCRIPT" || return 1
+    return "$MOCK_VERIFY_EXIT"
   elif [[ "$*" == *"run --rm backup"* ]]; then echo "Encrypted coordinated backup set created: 20260929T120000Z-${oldSha.slice(0,12)}"; fi
 }
 export -f install sha256sum node docker
@@ -152,6 +155,8 @@ source '${posixPath(join(bin, "deploy.sh"))}'
           BM_STAGING_DEPLOYMENT_FILE: posixPath(deployment),
           BM_DEPLOY_FAIL_STAGE: "start",
           MOCK_DOCKER_LOG: posixPath(dockerLog),
+          MOCK_VERIFIER_SCRIPT: posixPath(join(ops, "verify-backup.sh")),
+          MOCK_VERIFY_EXIT: String(verificationExit),
           MOCK_VALIDATOR_LOG: posixPath(validatorLog),
           MOCK_RECOVERY_VALIDATED: posixPath(join(directory, "recovery-validated")),
           CANDIDATE_RELEASE_SHA: candidateSha,
@@ -160,13 +165,19 @@ source '${posixPath(join(bin, "deploy.sh"))}'
       });
       if (result.error) throw new Error(`Failed to launch Bash at ${bash}: ${result.error.message}`, { cause: result.error });
       const output = `${result.stdout}${result.stderr}`;
-      expect(result.status).toBe(1);
-      expect(output).toContain("Coordinated backup and offline authentication verification passed");
-      expect(output).toContain("Injected start failure.");
+      expect(result.status).toBe(verificationExit === 0 ? 1 : verificationExit);
+      if (verificationExit === 0) {
+        expect(output).toContain("Coordinated backup and offline authentication verification passed");
+        expect(output).toContain("Injected start failure.");
+      } else {
+        expect(output).not.toContain("Coordinated backup and offline authentication verification passed");
+        expect(output).not.toContain("Injected start failure.");
+      }
       expect(output).not.toContain("Release migration head is invalid");
       const calls = readFileSync(dockerLog, "utf8");
       expect(calls).toContain("run --rm backup");
-      expect(calls).toContain("run --rm backup-verify");
+      expect(calls).toContain("run --rm -T --entrypoint /bin/bash backup-verify -s --");
+      expect(calls).not.toContain("postgres provision-roles migrate web worker caddy");
       const validations=readFileSync(validatorLog,"utf8");
       expect(validations).toContain(`${posixPath(candidate)}`);
       expect(validations).toMatch(/current\.env --recovery/u);

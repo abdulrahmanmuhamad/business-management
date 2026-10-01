@@ -15,7 +15,15 @@ while read -r sha size name; do
   test "$(stat --format=%s "$set_dir/$name")" = "$size" || { echo "Encrypted artifact size mismatch." >&2; exit 1; }
   test "$(sha256sum "$set_dir/$name" | cut -d' ' -f1)" = "$sha" || { echo "Encrypted artifact checksum mismatch." >&2; exit 1; }
 done <"$checks"
-age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/database.dump.age" | pg_restore --list >/dev/null
-age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/private-evidence.tar.gz.age" | tar --list --gzip >/dev/null
+# Parsers may finish before age reaches its authenticated end of stream.
+# Drain the remaining bytes without writing plaintext to disk, and retain failures.
+consume_verified_stream() {
+  local parser_status=0 drain_status=0
+  "$@" || parser_status=$?
+  cat >/dev/null || drain_status=$?
+  test "$parser_status" -eq 0 && test "$drain_status" -eq 0
+}
+age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/database.dump.age" | consume_verified_stream pg_restore --list >/dev/null
+age --decrypt --identity /run/secrets/backup-age-identity "$set_dir/private-evidence.tar.gz.age" | consume_verified_stream tar --list --gzip >/dev/null
 test -z "$(find "$set_dir" -maxdepth 1 -type f ! -name '*.age' -print -quit)"
 echo "Authenticated encrypted backup set verified: $BACKUP_SET"

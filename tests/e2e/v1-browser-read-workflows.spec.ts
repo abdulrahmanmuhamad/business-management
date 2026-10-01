@@ -15,9 +15,11 @@ import {
   actorContext,
   createHttpTenant,
   createTenantActor,
+  expectErrorEnvelope,
   grantOperations,
   grantPermission,
   inspectionPool,
+  mutationHeaders,
   runtimePool
 } from "./bm013-http-helpers.js";
 
@@ -89,11 +91,15 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   const target = await createHttpTenant(pool, "v1-browser-read-workflows");
   const locationId = target.locations[0];
   const employee = await createTenantActor(pool, target, "employee", [locationId], "v1-browser-worker");
+  const restrictedEmployee = await createTenantActor(
+    pool, target, "employee", [locationId], "v1-browser-restricted-worker"
+  );
   const manager = await createTenantActor(pool, target, "manager", [locationId], "v1-browser-manager");
   const employeeLocationId = employee.employeeLocationIds[0];
   if (employeeLocationId === undefined) throw new Error("V1 browser employee-location fixture is missing.");
   const managerEmployeeLocationId = manager.employeeLocationIds[0];
-  if (employee.membershipId === undefined || manager.membershipId === undefined || managerEmployeeLocationId === undefined) {
+  if (employee.membershipId === undefined || restrictedEmployee.membershipId === undefined ||
+      manager.membershipId === undefined || managerEmployeeLocationId === undefined) {
     throw new Error("V1 browser manager schedule fixture is incomplete.");
   }
   const employeeBusinessDate=new Date().toISOString().slice(0,10);
@@ -110,6 +116,17 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   );
   await grantPermission(pool, target, manager, locationId, "schedules", ["view"], ["schedule"]);
   await grantOperations(pool, target, manager, locationId, ["view"]);
+  await grantOperations(pool, target, restrictedEmployee, locationId, ["view", "create", "edit"]);
+  const restrictedOperations = await inspector.query<{
+    actions: string[]; assignment_default: boolean; revoked: boolean;
+  }>(`SELECT actions,assignment_default,revoked_at IS NOT NULL AS revoked
+        FROM bm.permission_grants
+       WHERE tenant_id=$1 AND membership_id=$2 AND location_id=$3 AND feature='operations'
+       ORDER BY assignment_default DESC`, [target.tenantId, restrictedEmployee.membershipId, locationId]);
+  expect(restrictedOperations.rows).toEqual([
+    { actions: ["view", "create", "edit", "cancel"], assignment_default: true, revoked: true },
+    { actions: ["view", "create", "edit"], assignment_default: false, revoked: false }
+  ]);
   const calculationPolicyId=randomUUID(),workweekPolicyId=randomUUID();
   const machineIds=Array.from({length:27},()=>randomUUID()).sort();
   const laterPageMachineId=machineIds.at(-1);
@@ -216,13 +233,16 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   // aligned with the location rather than the host machine's timezone.
   const owner = await actorContext(browser, target.owner, "UTC");
   const worker = await actorContext(browser, employee, "UTC");
+  const restrictedWorker = await actorContext(browser, restrictedEmployee, "UTC");
   const managerContext = await actorContext(browser, manager, "UTC");
   const browserIssues: string[] = [];
   const ownerPage = await owner.newPage();
   const workerPage = await worker.newPage();
+  const restrictedWorkerPage = await restrictedWorker.newPage();
   const managerPage = await managerContext.newPage();
   watchBrowser(ownerPage, browserIssues);
   watchBrowser(workerPage, browserIssues);
+  watchBrowser(restrictedWorkerPage, browserIssues);
   watchBrowser(managerPage, browserIssues);
 
   try {
@@ -320,7 +340,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     const employeeSafeDrop=formWithHeading(workerPage,"New Safe Drop");
     await employeeSafeDrop.getByLabel("Category").selectOption({label:"Reg Safe"});await employeeSafeDrop.getByLabel("Amount").fill("3.21");await employeeSafeDrop.getByLabel("Occurred at").fill(employeeOccurredAt);await employeeSafeDrop.getByLabel("Notes").fill("Employee default-authority safe drop");const employeeSafeDropResponsePromise=workerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops`);await employeeSafeDrop.getByRole("button",{name:"Save Safe Drop"}).click();
     const employeeSafeDropResponse=await employeeSafeDropResponsePromise,employeeSafeDropBody=await employeeSafeDropResponse.json() as {id:string};expect(employeeSafeDropResponse.status(),JSON.stringify(employeeSafeDropBody)).toBe(201);const employeeSafeDropId=employeeSafeDropBody.id;await expect(workerPage.getByText("Safe Drop saved.",{exact:true})).toBeVisible();const employeeSafeDropPanel=workerPage.locator("section.record-panel").filter({has:workerPage.getByRole("heading",{name:"Safe Drops",exact:true})});await employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.21"}).click();
-    const safeDropCorrection=formWithHeading(workerPage,"Correct Safe Drop");await safeDropCorrection.getByLabel("Category").selectOption({label:"Reg Safe"});await safeDropCorrection.getByLabel("Amount").fill("3.22");await safeDropCorrection.getByLabel("Occurred at").fill(employeeOccurredAt);await safeDropCorrection.getByLabel("Notes").fill("Employee corrected own Safe Drop");await safeDropCorrection.getByRole("button",{name:"Save Correction"}).click();await expect(workerPage.getByText("Safe Drop correction saved and prior revisions retained.",{exact:true})).toBeVisible();await expect(workerPage.locator(".revision-item")).toHaveCount(2);await expect(formWithHeading(workerPage,"Cancel Safe Drop")).toHaveCount(0);await expect(workerPage.getByText("Cancellation requires separate current permission and an active record.",{exact:true})).toBeVisible();await workerPage.getByRole("button",{name:"Close"}).click();await expect(employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"})).toBeVisible();
+    const safeDropCorrection=formWithHeading(workerPage,"Correct Safe Drop");await safeDropCorrection.getByLabel("Category").selectOption({label:"Reg Safe"});await safeDropCorrection.getByLabel("Amount").fill("3.22");await safeDropCorrection.getByLabel("Occurred at").fill(employeeOccurredAt);await safeDropCorrection.getByLabel("Notes").fill("Employee corrected own Safe Drop");await safeDropCorrection.getByRole("button",{name:"Save Correction"}).click();await expect(workerPage.getByText("Safe Drop correction saved and prior revisions retained.",{exact:true})).toBeVisible();await expect(workerPage.locator(".revision-item")).toHaveCount(2);await workerPage.getByRole("button",{name:"Close"}).click();await expect(employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"})).toBeVisible();await employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"}).click();await expect(formWithHeading(workerPage,"Cancel Safe Drop")).toBeVisible();await workerPage.getByRole("button",{name:"Close"}).click();
     const employeePayout=formWithHeading(workerPage,"New Payout");
     await employeePayout.getByLabel("Purpose").selectOption({label:"Owner Expense"});await employeePayout.getByLabel("Method").selectOption({label:"Cash"});await employeePayout.getByLabel("Amount").fill("6.54");await employeePayout.getByLabel("Occurred at").fill(employeeOccurredAt);await employeePayout.getByLabel("Notes").fill("Employee default-authority payout");const employeePayoutResponsePromise=workerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/payouts`);await employeePayout.getByRole("button",{name:"Save Payout"}).click();
     const employeePayoutResponse=await employeePayoutResponsePromise,employeePayoutBody=await employeePayoutResponse.json() as {id:string};expect(employeePayoutResponse.status(),JSON.stringify(employeePayoutBody)).toBe(201);const employeePayoutId=employeePayoutBody.id;expect(employeePayoutId).toMatch(/^[0-9a-f-]{36}$/u);await expect(workerPage.getByText("Payout saved.",{exact:true})).toBeVisible();
@@ -328,13 +348,59 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     const employeePayoutPanel=workerPage.locator("section.record-panel").filter({has:workerPage.getByRole("heading",{name:"Payouts",exact:true})});
     await employeePayoutPanel.getByRole("button").filter({hasText:"USD 6.54"}).click();
     const correction=formWithHeading(workerPage,"Correct Payout");await correction.getByLabel("Purpose").selectOption({label:"Owner Expense"});await correction.getByLabel("Method").selectOption({label:"Cash"});await correction.getByLabel("Amount").fill("6.55");await correction.getByLabel("Occurred at").fill(employeeOccurredAt);await correction.getByLabel("Notes").fill("Employee corrected own payout");await correction.getByRole("button",{name:"Save Correction"}).click();
-    await expect(workerPage.getByText("Payout correction saved and prior revisions retained.",{exact:true})).toBeVisible();
-    await employeePayoutPanel.getByRole("button").filter({hasText:"USD 6.55"}).click();
-    await expect(formWithHeading(workerPage,"Cancel Payout")).toHaveCount(0);await expect(workerPage.getByText("Cancellation requires separate current permission and an active record.",{exact:true})).toBeVisible();
+    await expect(workerPage.getByText("Payout correction saved and prior revisions retained.",{exact:true})).toBeVisible();await expect(workerPage.locator(".revision-item")).toHaveCount(2);await workerPage.getByRole("button",{name:"Close"}).click();await employeePayoutPanel.getByRole("button").filter({hasText:"USD 6.55"}).click();await expect(formWithHeading(workerPage,"Cancel Payout")).toBeVisible();await workerPage.getByRole("button",{name:"Close"}).click();
     await ownerPage.goto(`/operations?location=${locationId}`);await ownerPage.getByLabel("Business date").fill(employeeBusinessDate);await ownerPage.getByRole("button",{name:"Refresh"}).click();const ownerSafeDrops=ownerPage.locator("section.record-panel").filter({has:ownerPage.getByRole("heading",{name:"Safe Drops",exact:true})});await ownerSafeDrops.getByRole("button").filter({hasText:"USD 3.22"}).click();await expect(ownerPage.getByRole("definition").filter({hasText:"v1-browser-worker employee"})).toBeVisible();await expect(ownerPage.locator(".revision-item")).toHaveCount(2);await ownerPage.getByRole("button",{name:"Close"}).click();const ownerPayouts=ownerPage.locator("section.record-panel").filter({has:ownerPage.getByRole("heading",{name:"Payouts",exact:true})});await ownerPayouts.getByRole("button").filter({hasText:"USD 6.55"}).click();await expect(ownerPage.getByRole("definition").filter({hasText:"v1-browser-worker employee"})).toBeVisible();await expect(ownerPage.getByRole("definition").filter({hasText:"active"})).toBeVisible();await expect(ownerPage.locator(".revision-item")).toHaveCount(2);await ownerPage.getByRole("button",{name:"Close"}).click();
-    await grantOperations(pool,target,employee,locationId,["view","create","edit","cancel"]);await workerPage.reload();await workerPage.getByLabel("Business date").fill(employeeBusinessDate);await workerPage.getByRole("button",{name:"Refresh"}).click();await employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"}).click();
+    await workerPage.reload();await workerPage.getByLabel("Business date").fill(employeeBusinessDate);await workerPage.getByRole("button",{name:"Refresh"}).click();await employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"}).click();
     const enabledSafeDropCancellation=formWithHeading(workerPage,"Cancel Safe Drop");await enabledSafeDropCancellation.getByLabel("Reason").fill("Duplicate Safe Drop retained for audit");const safeDropCancellationResponsePromise=workerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops/${employeeSafeDropId}/cancellation`);workerPage.once("dialog",dialog=>void dialog.accept());await enabledSafeDropCancellation.getByRole("button",{name:"Cancel Safe Drop"}).click();const safeDropCancellationResponse=await safeDropCancellationResponsePromise;expect(safeDropCancellationResponse.status(),JSON.stringify(await safeDropCancellationResponse.json())).toBe(200);await expect(workerPage.getByText("Safe Drop cancelled and retained in history. Use the Cancelled or All filter to reopen it later.",{exact:true})).toBeVisible();await expect(workerPage.locator(".revision-item")).toHaveCount(3);await workerPage.getByRole("button",{name:"Close"}).click();await employeeSafeDropPanel.getByLabel("Safe Drops status").selectOption("cancelled");await expect(employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"})).toBeVisible();await employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"}).click();await expect(workerPage.locator(".revision-item")).toHaveCount(3);await workerPage.getByRole("button",{name:"Close"}).click();await employeeSafeDropPanel.getByLabel("Safe Drops status").selectOption("all");await expect(employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"})).toBeVisible();await employeePayoutPanel.getByRole("button").filter({hasText:"USD 6.55"}).click();
     const enabledCancellation=formWithHeading(workerPage,"Cancel Payout");await enabledCancellation.getByLabel("Reason").fill("Duplicate employee entry retained for audit");const cancellationResponsePromise=workerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/payouts/${employeePayoutId}/cancellation`);workerPage.once("dialog",dialog=>void dialog.accept());await enabledCancellation.getByRole("button",{name:"Cancel Payout"}).click();const cancellationResponse=await cancellationResponsePromise;expect(cancellationResponse.status(),JSON.stringify(await cancellationResponse.json())).toBe(200);await expect(workerPage.getByText("Payout cancelled and retained in history. Use the Cancelled or All filter to reopen it later.",{exact:true})).toBeVisible();await expect(workerPage.getByRole("definition").filter({hasText:"cancelled"})).toBeVisible();await expect(workerPage.locator(".revision-item")).toHaveCount(3);await workerPage.getByRole("button",{name:"Close"}).click();await employeePayoutPanel.getByLabel("Payouts status").selectOption("cancelled");await expect(employeePayoutPanel.getByRole("button").filter({hasText:"USD 6.55"})).toBeVisible();await employeePayoutPanel.getByRole("button").filter({hasText:"USD 6.55"}).click();await expect(workerPage.locator(".revision-item")).toHaveCount(3);await workerPage.getByRole("button",{name:"Close"}).click();await employeePayoutPanel.getByLabel("Payouts status").selectOption("all");await expect(employeePayoutPanel.getByRole("button").filter({hasText:"USD 6.55"})).toBeVisible();
+
+    await restrictedWorkerPage.goto(`/operations?location=${locationId}`);
+    await restrictedWorkerPage.getByLabel("Business date").fill(employeeBusinessDate);
+    await restrictedWorkerPage.getByRole("button",{name:"Refresh"}).click();
+    const restrictedSafeDropForm=formWithHeading(restrictedWorkerPage,"New Safe Drop");
+    await restrictedSafeDropForm.getByLabel("Category").selectOption({label:"Reg Safe"});
+    await restrictedSafeDropForm.getByLabel("Amount").fill("4.31");
+    await restrictedSafeDropForm.getByLabel("Occurred at").fill(employeeOccurredAt);
+    await restrictedSafeDropForm.getByLabel("Notes").fill("Restricted employee safe drop");
+    const restrictedSafeDropResponsePromise=restrictedWorkerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops`);
+    await restrictedSafeDropForm.getByRole("button",{name:"Save Safe Drop"}).click();
+    const restrictedSafeDropResponse=await restrictedSafeDropResponsePromise;
+    const restrictedSafeDrop=await restrictedSafeDropResponse.json() as {id:string;version:number};
+    expect(restrictedSafeDropResponse.status(),JSON.stringify(restrictedSafeDrop)).toBe(201);
+    const restrictedSafeDrops=restrictedWorkerPage.locator("section.record-panel").filter({has:restrictedWorkerPage.getByRole("heading",{name:"Safe Drops",exact:true})});
+    await restrictedSafeDrops.getByRole("button").filter({hasText:"USD 4.31"}).click();
+    await expect(formWithHeading(restrictedWorkerPage,"Cancel Safe Drop")).toHaveCount(0);
+    await expect(restrictedWorkerPage.getByText("Cancellation requires separate current permission and an active record.",{exact:true})).toBeVisible();
+    await restrictedWorkerPage.getByRole("button",{name:"Close"}).click();
+
+    const restrictedPayoutForm=formWithHeading(restrictedWorkerPage,"New Payout");
+    await restrictedPayoutForm.getByLabel("Purpose").selectOption({label:"Owner Expense"});
+    await restrictedPayoutForm.getByLabel("Method").selectOption({label:"Cash"});
+    await restrictedPayoutForm.getByLabel("Amount").fill("7.65");
+    await restrictedPayoutForm.getByLabel("Occurred at").fill(employeeOccurredAt);
+    await restrictedPayoutForm.getByLabel("Notes").fill("Restricted employee payout");
+    const restrictedPayoutResponsePromise=restrictedWorkerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/payouts`);
+    await restrictedPayoutForm.getByRole("button",{name:"Save Payout"}).click();
+    const restrictedPayoutResponse=await restrictedPayoutResponsePromise;
+    const restrictedPayout=await restrictedPayoutResponse.json() as {id:string;version:number};
+    expect(restrictedPayoutResponse.status(),JSON.stringify(restrictedPayout)).toBe(201);
+    const restrictedPayouts=restrictedWorkerPage.locator("section.record-panel").filter({has:restrictedWorkerPage.getByRole("heading",{name:"Payouts",exact:true})});
+    await restrictedPayouts.getByRole("button").filter({hasText:"USD 7.65"}).click();
+    await expect(formWithHeading(restrictedWorkerPage,"Cancel Payout")).toHaveCount(0);
+    await expect(restrictedWorkerPage.getByText("Cancellation requires separate current permission and an active record.",{exact:true})).toBeVisible();
+    await restrictedWorkerPage.getByRole("button",{name:"Close"}).click();
+
+    const restrictedSafeDropCancellation=await restrictedWorker.request.post(
+      `/api/v1/locations/${locationId}/safe-drops/${restrictedSafeDrop.id}/cancellation`,{
+        headers:mutationHeaders(),data:{expected_version:restrictedSafeDrop.version,cancellation_reason:"Restriction must reject Safe Drop cancellation"}
+      });
+    await expectErrorEnvelope(restrictedSafeDropCancellation,403,"FORBIDDEN");
+    const restrictedPayoutCancellation=await restrictedWorker.request.post(
+      `/api/v1/locations/${locationId}/payouts/${restrictedPayout.id}/cancellation`,{
+        headers:mutationHeaders(),data:{expected_version:restrictedPayout.version,cancellation_reason:"Restriction must reject payout cancellation"}
+      });
+    await expectErrorEnvelope(restrictedPayoutCancellation,403,"FORBIDDEN");
+
     expect(await workerPage.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
     const ownerCancelled=await ownerPage.evaluate(async({location,record})=>{const [detailResponse,historyResponse]=await Promise.all([fetch(`/api/v1/locations/${location}/payouts/${record}`),fetch(`/api/v1/locations/${location}/payouts/${record}/revisions?limit=50`)]);return{detailStatus:detailResponse.status,historyStatus:historyResponse.status,detail:await detailResponse.json() as {status:string},history:await historyResponse.json() as {items:unknown[]}};},{location:locationId,record:employeePayoutId});expect(ownerCancelled).toMatchObject({detailStatus:200,historyStatus:200,detail:{status:"cancelled"},history:{items:[{},{},{}]}});
     await managerPage.goto(`/schedule?location=${locationId}`);
@@ -557,6 +623,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   } finally {
     await owner.close();
     await worker.close();
+    await restrictedWorker.close();
     await managerContext.close();
     await pool.end();
     await inspector.end();

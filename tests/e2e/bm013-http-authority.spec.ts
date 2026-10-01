@@ -27,8 +27,11 @@ test.describe("BM-013 HTTP actor and authority composition", () => {
       const manager = await createTenantActor(runtime, target, "manager", [target.locations[0]], "authority-manager");
       const employee = await createTenantActor(runtime, target, "employee", [target.locations[0]], "authority-employee");
       const graceOnly = await createTenantActor(runtime, target, "employee", [target.locations[0]], "authority-grace");
+      const assignmentDefaultsOnly = await createTenantActor(
+        runtime, target, "employee", [target.locations[0]], "authority-assignment-defaults"
+      );
       const wrongLocation = await createTenantActor(runtime, target, "manager", [target.locations[1]], "authority-wrong-location");
-      for (const actor of [partner, manager, employee, graceOnly]) {
+      for (const actor of [partner, manager, employee]) {
         await grantOperations(runtime, target, actor, target.locations[0]);
       }
       await grantOperations(runtime, target, wrongLocation, target.locations[1]);
@@ -82,7 +85,8 @@ test.describe("BM-013 HTTP actor and authority composition", () => {
         ["revoked support", revoked, 401, 401, 401],
         ["wrong-tenant owner", foreign.owner, 403, 403, 404],
         ["wrong-location manager", wrongLocation, 403, 403, 404],
-        ["grace-only employee (read window only)", graceOnly, 403, 200, 200],
+        ["grace-only employee using assignment defaults", graceOnly, 201, 200, 200],
+        ["assignment-default employee without schedule or coverage", assignmentDefaultsOnly, 201, 200, 200],
         ["absolute-expired session", absoluteExpired, 401, 401, 401]
       ] as const;
 

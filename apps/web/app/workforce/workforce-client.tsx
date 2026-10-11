@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { ShellRole } from "../../lib/ui-shell";
 import {
   apiGet,
   apiSend,
@@ -20,7 +19,21 @@ import { DiscoveryControls, useDiscovery } from "../discovery-client";
 interface WorkforceClientProps {
   readonly locationId: string;
   readonly locationName: string;
-  readonly role: ShellRole;
+  readonly capabilities: WorkforceCapabilities;
+}
+
+export interface WorkforceCapabilities {
+  readonly canViewAssignments: boolean;
+  readonly canViewLocationRecords: boolean;
+  readonly canCreateManagerTime: boolean;
+  readonly canCreateManagerUnscheduled: boolean;
+  readonly canCorrectLocationRecords: boolean;
+  readonly canReviewUnscheduled: boolean;
+  readonly canManageEmployeeLocations: boolean;
+  readonly canManageRates: boolean;
+  readonly canManagePaydays: boolean;
+  readonly canDiscoverPeople: boolean;
+  readonly canDiscoverMemberships: boolean;
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
@@ -51,7 +64,7 @@ function WorkList({ title, items, kind, onSelect }: { readonly title: string; re
   );
 }
 
-export function WorkforceClient({ locationId, locationName, role }: WorkforceClientProps) {
+export function WorkforceClient({ locationId, locationName, capabilities }: WorkforceClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [ownLocations, setOwnLocations] = useState<readonly ApiRecord[]>([]);
   const [ownTimeLogs, setOwnTimeLogs] = useState<readonly ApiRecord[]>([]);
@@ -70,20 +83,21 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
     rates: `/api/v1/locations/${locationId}/rates`,
     paydays: `/api/v1/locations/${locationId}/paydays`
   }), [locationId]);
-  const peopleDiscovery=useDiscovery(`/api/v1/locations/${locationId}/discovery`,"person");
-  const membershipDiscovery=useDiscovery("/api/v1/administration/discovery","membership",25,role==="primary_owner"||role==="partner");
+  const peopleDiscovery=useDiscovery(`/api/v1/locations/${locationId}/discovery`,"person",25,capabilities.canDiscoverPeople);
+  const membershipDiscovery=useDiscovery("/api/v1/administration/discovery","membership",25,capabilities.canDiscoverMemberships);
   const employeeLocations=peopleDiscovery.items,memberships=membershipDiscovery.items;
 
   async function load() {
     setStatus({ tone: "idle", message: "Loading workforce records..." });
     try {
+      const empty: PageResult = { items: [], next_cursor: null };
       const [assignmentPage, ownEmployeePage, ownLogPage, locationLogPage, ownExceptionPage, reviewPage] = await Promise.all([
-        apiGet<PageResult>(`${endpoints.assignments}?limit=100`),
+        capabilities.canViewAssignments ? apiGet<PageResult>(`${endpoints.assignments}?limit=100`) : Promise.resolve(empty),
         apiGet<PageResult>("/api/v1/me/employee-locations?limit=100"),
         apiGet<PageResult>("/api/v1/me/time-logs?limit=25"),
-        apiGet<PageResult>(`${endpoints.timeLogs}?limit=25`),
+        capabilities.canViewLocationRecords ? apiGet<PageResult>(`${endpoints.timeLogs}?limit=25`) : Promise.resolve(empty),
         apiGet<PageResult>("/api/v1/me/unscheduled-work?limit=25"),
-        apiGet<PageResult>("/api/v1/unscheduled-work?limit=25")
+        capabilities.canReviewUnscheduled ? apiGet<PageResult>("/api/v1/unscheduled-work?limit=25") : Promise.resolve(empty)
       ]);
       setAssignments(assignmentPage.items ?? []);
       setOwnLocations(ownEmployeePage.items ?? []);
@@ -102,7 +116,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
     const handle = window.setTimeout(() => { void load(); }, 0);
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoints.assignments, endpoints.employeeLocations, endpoints.timeLogs]);
+  }, [endpoints.assignments, endpoints.employeeLocations, endpoints.timeLogs, capabilities]);
 
   async function submitTimeLog(event: FormEvent<HTMLFormElement>, scope: "own" | "location") {
     event.preventDefault();
@@ -239,6 +253,11 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
         <button className="module-button module-button--secondary" type="button" onClick={() => void load()}>Refresh</button>
       </div>
       <Notice state={status} />
+      {!capabilities.canCreateManagerTime && !capabilities.canCreateManagerUnscheduled &&
+       !capabilities.canManageEmployeeLocations && !capabilities.canManageRates &&
+       !capabilities.canManagePaydays && !capabilities.canReviewUnscheduled ? (
+        <section className="module-card"><h2>Personal workforce access</h2><p className="field-note">Management controls are hidden because the current server policy does not authorize them. Your own time logs and unscheduled-work records remain available below.</p></section>
+      ) : null}
 
       <div className="module-grid module-grid--two">
         <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
@@ -252,7 +271,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
           <button className="module-button" disabled={busy} type="submit">Submit Own Time</button>
         </form>
 
-        <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
+        {capabilities.canCreateManagerTime ? <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
           <h2>Manager Time Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
@@ -262,7 +281,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
           <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit Selected Employee Time</button>
-        </form>
+        </form> : null}
       </div>
 
       <div className="module-grid module-grid--two">
@@ -276,7 +295,7 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
           <button className="module-button" disabled={busy} type="submit">Submit For Review</button>
         </form>
 
-        <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "location")}>
+        {capabilities.canCreateManagerUnscheduled ? <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "location")}>
           <h2>Manager Unscheduled Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeOptions.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")||`Own work location ${index+1}`}</option>)}</select></Field>
@@ -285,23 +304,23 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
           <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Reason"><textarea name="reason" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit Manager Entry</button>
-        </form>
+        </form> : null}
       </div>
 
       <div className="module-grid module-grid--two">
-        {role==="primary_owner"||role==="partner"?<form className="module-card module-form" onSubmit={(event)=>void createEmployeeLocation(event)}><h2>Add Employee To Location</h2><DiscoveryControls controller={membershipDiscovery} label="Search tenant members" /><Field label="Tenant member"><select name="membership_id" required><option value="">Choose a member</option>{memberships.filter((item)=>item.status==="active"&&!item.protected_primary).map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item,"role")}</option>)}</select></Field><Field label="Effective from"><input name="effective_from" type="date" defaultValue={today()}/></Field><button className="module-button" disabled={busy||memberships.length===0}>Create Relationship</button></form>:null}
-        <form className="module-card module-form" onSubmit={(event) => void updateEmployeeLocation(event)}>
+        {capabilities.canManageEmployeeLocations?<form className="module-card module-form" onSubmit={(event)=>void createEmployeeLocation(event)}><h2>Add Employee To Location</h2><DiscoveryControls controller={membershipDiscovery} label="Search tenant members" /><Field label="Tenant member"><select name="membership_id" required><option value="">Choose a member</option>{memberships.filter((item)=>item.status==="active"&&!item.protected_primary).map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item,"role")}</option>)}</select></Field><Field label="Effective from"><input name="effective_from" type="date" defaultValue={today()}/></Field><button className="module-button" disabled={busy||memberships.length===0}>Create Relationship</button></form>:null}
+        {capabilities.canManageEmployeeLocations ? <form className="module-card module-form" onSubmit={(event) => void updateEmployeeLocation(event)}>
           <h2>Employee Work-Location</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
           <Field label="Assignment status"><select name="status"><option value="active">Active</option><option value="inactive">Inactive</option></select></Field>
           <Field label="Payroll setup"><select name="payroll_state"><option value="configuration_required">Configuration required</option><option value="configured">Configured</option><option value="inactive">Inactive</option></select></Field>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Update Assignment</button>
-        </form>
+        </form> : null}
 
-        <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><DiscoveryControls controller={peopleDiscovery} label="Search employees" /><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><div className="field-note"><strong>V1 hourly earnings</strong><br/>Approved work seconds are multiplied by the effective hourly rate. Final money uses half-away-from-zero rounding.</div><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy}>Save Rate</button></form>
+        {capabilities.canManageRates ? <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><DiscoveryControls controller={peopleDiscovery} label="Search employees" /><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><div className="field-note"><strong>V1 hourly earnings</strong><br/>Approved work seconds are multiplied by the effective hourly rate. Final money uses half-away-from-zero rounding.</div><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy}>Save Rate</button></form> : null}
 
-        <form className="module-card module-form" onSubmit={(event) => void configurePayday(event)}>
+        {capabilities.canManagePaydays ? <form className="module-card module-form" onSubmit={(event) => void configurePayday(event)}>
           <h2>Payday Configuration</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
@@ -311,16 +330,16 @@ export function WorkforceClient({ locationId, locationName, role }: WorkforceCli
           <Field label="Schedule label"><input name="schedule_label" placeholder="Weekly payroll" /></Field>
           <p className="field-note">V1 payday records remain separate for each employee-location. Cross-location workweek grouping, overtime, and deductions are not applied.</p>
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Save Payday</button>
-        </form>
+        </form> : null}
       </div>
 
       <div className="module-grid module-grid--two">
         <WorkList title="Own Time Logs" items={ownTimeLogs} kind="own-log" onSelect={setSelected} />
-        <WorkList title="Location Time Logs" items={locationTimeLogs} kind="manager-log" onSelect={setSelected} />
+        {capabilities.canViewLocationRecords ? <WorkList title="Location Time Logs" items={locationTimeLogs} kind="manager-log" onSelect={setSelected} /> : null}
         <WorkList title="Own Unscheduled Work" items={ownExceptions} kind="own-exception" onSelect={setSelected} />
-        <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={setSelected} />
+        {capabilities.canReviewUnscheduled ? <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={setSelected} /> : null}
       </div>
-      {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => setSelected(null)}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions"><form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><Field label="Start"><input name="starts_at" type="datetime-local" required defaultValue={String(selected.record.starts_at ?? "").slice(0, 16)} /></Field><Field label="End"><input name="ends_at" type="datetime-local" required defaultValue={String(selected.record.ends_at ?? "").slice(0, 16)} /></Field><div className="segmented-fields"><Field label="Break start"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end"><input name="break_ends_at" type="datetime-local" /></Field></div>{selected.kind.includes("exception") ? <Field label="Reason"><textarea name="reason" required defaultValue={valueOf(selected.record, "reason")} /></Field> : <Field label="Notes"><textarea name="notes" defaultValue={valueOf(selected.record, "notes")} /></Field>}<button className="module-button" disabled={busy}>Save Correction</button></form><div>{selected.kind === "review-exception" ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}
+      {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => setSelected(null)}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || capabilities.canCorrectLocationRecords) ? <form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><Field label="Start"><input name="starts_at" type="datetime-local" required defaultValue={String(selected.record.starts_at ?? "").slice(0, 16)} /></Field><Field label="End"><input name="ends_at" type="datetime-local" required defaultValue={String(selected.record.ends_at ?? "").slice(0, 16)} /></Field><div className="segmented-fields"><Field label="Break start"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end"><input name="break_ends_at" type="datetime-local" /></Field></div>{selected.kind.includes("exception") ? <Field label="Reason"><textarea name="reason" required defaultValue={valueOf(selected.record, "reason")} /></Field> : <Field label="Notes"><textarea name="notes" defaultValue={valueOf(selected.record, "notes")} /></Field>}<button className="module-button" disabled={busy}>Save Correction</button></form> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}
     </div>
   );
 }

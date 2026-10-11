@@ -3,11 +3,15 @@ import { existsSync } from "node:fs";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createDatabasePool, createTenantFoundation, executeFoundationCounterCommand,
-  processOneFoundationDelivery, withTenantTransaction, withWorkerTransaction
+  processOneEvidenceJobEnqueue, processOneEvidenceNoopJob,
+  processOneEvidenceVerificationJobEnqueue, processOneFoundationDelivery,
+  withTenantTransaction, withWorkerTransaction
 } from "@bm/database";
 import type { TenantFoundationInput, FoundationDeliveryHandler } from "@bm/database";
 import { OptimisticConflictError } from "@bm/domain";
+import { createLocalPrivateObjectStorage } from "@bm/integrations";
 import { parseWorkerConfig } from "../../apps/worker/src/config.js";
+import { processOneEvidenceVerificationWork } from "../../apps/worker/src/evidence-verification.js";
 import { createWorkerRuntime } from "../../apps/worker/src/runtime.js";
 import { databaseProxy } from "../support/database-proxy.js";
 
@@ -22,6 +26,7 @@ const pool = createDatabasePool(databaseUrl);
 const workerPool = createDatabasePool(workerDatabaseUrl);
 const inspectorPool = createDatabasePool(migrationDatabaseUrl);
 const privateObjectStorageRoot = process.cwd() + "/.local/bm008-remediation-worker";
+const privateObjectStorage = createLocalPrivateObjectStorage(privateObjectStorageRoot);
 beforeEach(async () => {
   for (let index = 0; index < 500; index += 1) {
     if ((await processOneFoundationDelivery(workerPool)).status === "idle") break;
@@ -338,6 +343,23 @@ describe("QA-05 delivery lifecycle", () => {
 });
 
 describe("QA-06 actual worker HTTP readiness", () => {
+  beforeEach(async () => {
+    // Other serial integration files intentionally leave synthetic queue cases.
+    // Settle all currently available work through the real handlers so this
+    // readiness fixture cannot inherit an unrelated sticky delivery failure.
+    for (let index = 0; index < 500; index += 1) {
+      const results = [
+        await processOneFoundationDelivery(workerPool),
+        await processOneEvidenceJobEnqueue(workerPool),
+        await processOneEvidenceVerificationJobEnqueue(workerPool),
+        await processOneEvidenceVerificationWork(workerPool, privateObjectStorage),
+        await processOneEvidenceNoopJob(workerPool)
+      ];
+      if (results.every((result) => result.status === "idle")) return;
+    }
+    throw new Error("Synthetic worker queues did not settle within the bounded QA-06 cleanup.");
+  });
+
   async function listen(runtime: ReturnType<typeof createWorkerRuntime>) {
     await new Promise<void>((resolve) => runtime.server.listen(0, "127.0.0.1", resolve));
     const address = runtime.server.address();

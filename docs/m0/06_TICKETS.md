@@ -47,6 +47,13 @@ Common gates for code tickets: `pnpm lint`, `pnpm typecheck`, scoped unit/integr
 | BM-029 Release | BM-006,028; accepted maximum RPO 15m/RTO 4h targets | infra/** and docs/runbooks/**, test-only restore harness by Foundation DB coordination. Separate-environment DB+object restore, health alerts, 3-year active-to-archive/longer record-type retention verification, operational backup/deploy/rollback/training runbooks; no production cutover. | AT-30; D-11. `pnpm test:restore`; `pnpm check` on restored candidate where applicable. Record measured RPO/RTO and checksums. |
 | BM-030 Lead + Owner | BM-028,029, B-01–07 acceptance inputs and actual candidate SHA | docs/acceptance/seven-location-go-no-go.md and owner training/acceptance record only. All seven configurations and owner walkthroughs; explicit unresolved gate list. | AT-17,31,32; MX-01. Review actual evidence for each site; separate explicit human production-release approval. No deployment command authorized here. |
 
+P1-GAP-01 is a completed remediation slice linked to BM-010, BM-014 and
+BM-024A, with capability-aware corrections to the affected BM-015 and BM-017 UI
+workflows. It adds the bounded personal Safe Drop/payout path and does not mark
+those broader tickets, Part One, independent QA or release complete. See
+[the focused acceptance report](../acceptance/P1-GAP-01.md). Independent focused
+QA is the next gate; completion or merge is not deployment authorization.
+
 ## Exact next task recommendation
 
 **BM-005 — runnable foundation, owned by Foundation, only after a separate user instruction to begin M1.** The amendment is the current stop boundary; BM-005 has not started. Direction/default approval is already recorded, not a repeated open business decision. Start a single `codex/m1-foundation` isolated worktree from the actual approved M0 commit (hash pending; do not invent or use a stale base). Lead explicitly delegates ROOT bootstrap and approved contract generation for this ticket. Allowed paths and gates are the BM-005 row only. Freeze direct pins from dependency-pins.json, resolve/review a real transitive lockfile, then prove a clean frozen install, reviewed scoped local PostgreSQL migrations and minimal web/worker health. Create no customer connections or paid infrastructure. Do not start BM-006/007/008 until their prerequisite baseline is approved; only prerequisite-ready independent scopes may subsequently overlap.

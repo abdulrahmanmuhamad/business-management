@@ -21,8 +21,8 @@ case "${2:-}" in
     historical_sha="$(env_value "$historical_release" BM_RELEASE_SHA)"
     historical_head="$(env_value "$historical_release" BM_MIGRATION_HEAD)"
     case "$historical_head" in
-      052_v1_controlled_user_enrollment.sql|053_v1_daily_operations_readiness.sql|054_v1_transaction_lifecycle.sql|055_v1_daily_operations_qa_remediation.sql|057_v1_operations_admin_ux_qa_remediation.sql) ;;
-      *) echo "Historical restore requires a reviewed migration-052 through migration-057 record." >&2; exit 1 ;;
+      052_v1_controlled_user_enrollment.sql|053_v1_daily_operations_readiness.sql|054_v1_transaction_lifecycle.sql|055_v1_daily_operations_qa_remediation.sql|057_v1_operations_admin_ux_qa_remediation.sql|058_employee_operations_defaults_and_schedule_picker.sql) ;;
+      *) echo "Historical restore requires a reviewed migration-052 through migration-058 record." >&2; exit 1 ;;
     esac
     test "${backup_set##*-}" = "${historical_sha:0:12}" || { echo "Backup set does not match the historical release." >&2; exit 1; }
     test "$PROJECT" = "$(env_value "$RELEASE_FILE" COMPOSE_PROJECT_NAME)" || { echo "Restore project contradicts the candidate record." >&2; exit 1; }

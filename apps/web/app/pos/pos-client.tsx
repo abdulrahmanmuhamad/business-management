@@ -21,6 +21,17 @@ import { DiscoveryControls, useDiscovery } from "../discovery-client";
 interface PosClientProps {
   readonly locationId: string;
   readonly locationName: string;
+  readonly capabilities: PosCapabilities;
+}
+
+export interface PosCapabilities {
+  readonly canUploadEvidence: boolean;
+  readonly canSubmitResponsible: boolean;
+  readonly canOverrideReport: boolean;
+  readonly canReplaceReport: boolean;
+  readonly canDiscoverReports: boolean;
+  readonly canRecordSales: boolean;
+  readonly canDiscoverCategories: boolean;
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
@@ -32,20 +43,22 @@ function Notice({ state }: { readonly state: ApiState }) {
   return <p className={`module-message module-message--${state.tone}`} role={state.tone === "error" ? "alert" : "status"}>{state.message}</p>;
 }
 
-export function PosClient({ locationId, locationName }: PosClientProps) {
+export function PosClient({ locationId, locationName, capabilities }: PosClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [evidence, setEvidence] = useState<ApiRecord | null>(null);
   const [report, setReport] = useState<ApiRecord | null>(null);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
-  const reportDiscovery=useDiscovery(`${endpoint}/discovery`,"pos_report");
-  const categoryDiscovery=useDiscovery(`${endpoint}/discovery`,"sales_category");
+  const reportDiscovery=useDiscovery(`${endpoint}/discovery`,"pos_report",25,capabilities.canDiscoverReports);
+  const categoryDiscovery=useDiscovery(`${endpoint}/discovery`,"sales_category",25,capabilities.canDiscoverCategories);
   const reports=reportDiscovery.items,categories=categoryDiscovery.items;
 
   async function loadAssignments() {
     try {
-      const [page]=await Promise.all([apiGet<PageResult>(`${endpoint}/assignments?limit=100`)]);
+      const page = capabilities.canSubmitResponsible
+        ? await apiGet<PageResult>(`${endpoint}/assignments?limit=100`)
+        : { items: [] };
       setAssignments(page.items ?? []);setReport(null);setEvidence(null);
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Assignments could not be loaded." });
@@ -58,7 +71,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
     const handle = window.setTimeout(() => { void loadAssignments(); }, 0);
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint]);
+  }, [endpoint, capabilities.canSubmitResponsible]);
 
   async function uploadEvidence(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -98,16 +111,23 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const assignmentId = String(form.get("shift_assignment_id") || "") || null;
+    if (assignmentId === null && !capabilities.canOverrideReport) {
+      return setStatus({ tone: "error", message: "Choose a responsible assignment. The current policy does not authorize a POS override." });
+    }
+    if (assignmentId !== null && !capabilities.canSubmitResponsible) {
+      return setStatus({ tone: "error", message: "Responsible-employee submission is not authorized." });
+    }
     setBusy(true);
     try {
       const result = await apiSend<ApiRecord>(`${endpoint}/pos-reports`, "POST", {
         business_date: String(form.get("business_date") ?? today()),
-        shift_assignment_id: String(form.get("shift_assignment_id") || "") || null,
+        shift_assignment_id: assignmentId,
         evidence_id: String(evidence?.id || ""),
         evidence_version: Number(evidence?.object_version || 0),
-        replaces_report_id: form.get("replace_current") === "on" ? String(report?.id ?? "") : null,
+        replaces_report_id: capabilities.canReplaceReport && form.get("replace_current") === "on" ? String(report?.id ?? "") : null,
         override_note: String(form.get("override_note") || "") || undefined,
-        ...(form.get("replace_current") === "on" ? { expected_replaced_version: Number(report?.version ?? 0) } : {})
+        ...(capabilities.canReplaceReport && form.get("replace_current") === "on" ? { expected_replaced_version: Number(report?.version ?? 0) } : {})
       }, idempotencyKey("pos-report"));
       setReport(result);
       reportDiscovery.refresh();
@@ -154,31 +174,35 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
         <p>Upload POS evidence, submit a receipt record and enter exact gross and void sales. Report receipt is separate from reconciliation.</p>
       </section>
       <Notice state={status} />
+      {!capabilities.canUploadEvidence && !capabilities.canSubmitResponsible &&
+       !capabilities.canOverrideReport && !capabilities.canRecordSales ? (
+        <section className="module-card"><h2>Read-only POS access</h2><p className="field-note">The current server policy and responsibility context do not authorize POS evidence, report submission, override, or sales-entry controls.</p></section>
+      ) : null}
 
       <div className="module-grid module-grid--two">
-        <form className="module-card module-form" onSubmit={(event) => void uploadEvidence(event)}>
+        {capabilities.canUploadEvidence ? <form className="module-card module-form" onSubmit={(event) => void uploadEvidence(event)}>
           <h2>Evidence Upload</h2>
           <Field label="POS report file"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field>
           <button className="module-button" disabled={busy} type="submit">Upload Evidence</button>
           <button className="module-button module-button--secondary" disabled={busy || evidence === null} type="button" onClick={() => void refreshEvidence()}>Refresh Evidence Status</button>
           {evidence === null ? null : <p className="field-note">Evidence {shortId(evidence.id)} · version {String(evidence.version ?? "")} · {String(evidence.status ?? evidence.state ?? "queued")}</p>}
-        </form>
+        </form> : null}
 
-        <form className="module-card module-form" onSubmit={(event) => void submitReport(event)}>
+        {capabilities.canUploadEvidence && (capabilities.canSubmitResponsible || capabilities.canOverrideReport) ? <form className="module-card module-form" onSubmit={(event) => void submitReport(event)}>
           <h2>Submit POS Report</h2>
           <Field label="Business date"><input name="business_date" type="date" defaultValue={today()} /></Field>
-          <Field label="Responsible assignment"><select name="shift_assignment_id"><option value="">Authorized override or no assignment</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field>
+          {capabilities.canSubmitResponsible ? <Field label="Responsible assignment"><select name="shift_assignment_id"><option value="">{capabilities.canOverrideReport ? "Authorized override" : "Choose your responsible assignment"}</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field> : <input name="shift_assignment_id" type="hidden" value="" />}
           <p className="field-note">{evidence === null ? "Upload and verify POS evidence first." : `Uploaded evidence version ${String(evidence.version ?? 1)} is selected.`}</p>
-          {report === null ? null : <label className="toggle-field"><input name="replace_current" type="checkbox" /> <span>Replace the currently open report</span></label>}
-          <Field label="Override note"><textarea name="override_note" rows={3} /></Field>
+          {report === null || !capabilities.canReplaceReport ? null : <label className="toggle-field"><input name="replace_current" type="checkbox" /> <span>Replace the currently open report</span></label>}
+          {capabilities.canOverrideReport ? <Field label="Override note"><textarea name="override_note" rows={3} /></Field> : null}
           <button className="module-button" disabled={busy} type="submit">Submit Receipt</button>
-        </form>
+        </form> : null}
       </div>
 
       <div className="module-grid module-grid--two">
-        <section className="module-card"><h2>Report Recovery</h2><DiscoveryControls controller={reportDiscovery} label="Search report dates" />{reports.length===0?<p className="empty-inline">No reports are available for this location.</p>:<div className="record-list">{reports.map((item)=><button className="record-row" type="button" key={String(item.id)} onClick={()=>void openReport(item)}><span><strong>{String(item.business_date)}</strong><small>Version {String(item.version)} · {item.is_current?"Current":"Replaced"}</small></span><span>Open</span></button>)}</div>}</section>
+        {capabilities.canDiscoverReports ? <section className="module-card"><h2>Report Recovery</h2><DiscoveryControls controller={reportDiscovery} label="Search report dates" />{reports.length===0?<p className="empty-inline">No reports are available for this location.</p>:<div className="record-list">{reports.map((item)=><button className="record-row" type="button" key={String(item.id)} onClick={()=>void openReport(item)}><span><strong>{String(item.business_date)}</strong><small>Version {String(item.version)} · {item.is_current?"Current":"Replaced"}</small></span><span>Open</span></button>)}</div>}</section> : null}
 
-        <form className="module-card module-form" onSubmit={(event) => void recordSales(event)}>
+        {capabilities.canRecordSales ? <form className="module-card module-form" onSubmit={(event) => void recordSales(event)}>
           <h2>Evidenced Sales</h2>
           <DiscoveryControls controller={categoryDiscovery} label="Search sales categories" />
           <Field label="Business date"><input name="business_date" type="date" defaultValue={today()} /></Field>
@@ -188,7 +212,7 @@ export function PosClient({ locationId, locationName }: PosClientProps) {
           {categories.map((category)=><Field key={String(category.id)} label={String(category.label)}><input name={`category_${String(category.id)}`} inputMode="decimal" placeholder="Optional"/></Field>)}
           {categories.length===0?<p className="field-note">No supported sales categories are configured. Gross and void totals remain available.</p>:null}
           <button className="module-button" disabled={busy} type="submit">Record Sales</button>
-        </form>
+        </form> : null}
       </div>
 
       {report === null ? null : (

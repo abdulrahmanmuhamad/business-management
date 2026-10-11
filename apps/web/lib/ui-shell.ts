@@ -7,7 +7,7 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration";
+  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
@@ -78,7 +78,7 @@ export function moduleHref(path: string, selection: string): string {
 
 export function shellNavigation(role: ShellRole, selection = ""): readonly ShellNavigationItem[] {
   const home: ShellNavigationItem = { id: "home", label: "Home", href: locationHref(selection) };
-  const operations: ShellNavigationItem = { id: "operations", label: role === "employee" ? "My work" : "Operations", href: moduleHref("/operations", selection) };
+  const operations: ShellNavigationItem = { id: "operations", label: role === "employee" ? "Live operations" : "Operations", href: moduleHref("/operations", selection) };
   const schedule: ShellNavigationItem = { id: "schedule", label: role === "employee" ? "My schedule" : "Schedule", href: moduleHref("/schedule", selection) };
   const pay: ShellNavigationItem = { id: "pay", label: role === "employee" ? "My pay" : "Pay", href: moduleHref("/pay", selection) };
   const pos: ShellNavigationItem = { id: "pos", label: "POS reports", href: moduleHref("/pos", selection) };
@@ -86,6 +86,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     return [
       home,
       operations,
+      { id: "my_entries", label: "My entries", href: "/my-entries" },
       schedule,
       pay,
       pos,

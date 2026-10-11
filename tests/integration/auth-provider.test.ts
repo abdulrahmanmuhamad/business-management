@@ -232,7 +232,10 @@ describe("BM-007 Better Auth email OTP and session security", () => {
     )).rejects.toThrow("immutable");
     await pool.query("UPDATE bm_auth.sessions SET expires_at = transaction_timestamp() + interval '30 seconds' WHERE id = $1", [row.id]);
     expect(await (await request("/get-session", undefined, cookie)).json()).not.toBeNull();
-    await pool.query("UPDATE bm_auth.sessions SET expires_at = transaction_timestamp() WHERE id = $1", [row.id]);
+    // PostgreSQL retains microseconds while the auth adapter projects JavaScript
+    // milliseconds. Put the synthetic session unambiguously beyond the boundary
+    // instead of racing two clocks inside the same projected millisecond.
+    await pool.query("UPDATE bm_auth.sessions SET expires_at = transaction_timestamp() - interval '1 millisecond' WHERE id = $1", [row.id]);
     expect(await (await request("/get-session", undefined, cookie)).json()).toBeNull();
     const recovered = await signIn(account.email, await send(account.email));
     expect(recovered.status, await recovered.clone().text()).toBe(200);

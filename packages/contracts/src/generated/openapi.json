@@ -2516,8 +2516,18 @@
       "get": {
         "operationId": "listOwnEntries",
         "summary": "listOwnEntries",
-        "description": "Original author=self and permitted history fields; no live feed, coworkers or unrestricted attachments.",
+        "description": "Active authenticated membership plus current retained Operations view authority. SQL-level keyset pagination is limited to immutable original-author=self Safe Drops and payouts across current or former locations; no live feed, coworkers, totals, hidden payroll fields or unrestricted attachments. Signed cursors bind actor, session, tenant, filters, limit, authority fence and snapshot instant.",
         "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["active", "cancelled", "all"], "default": "all" }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": { "type": "string", "enum": ["safe_drop", "payout", "all"], "default": "all" }
+          },
           {
             "name": "cursor",
             "in": "query",
@@ -2533,7 +2543,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 100,
-              "default": 50
+              "default": 25
             }
           }
         ],
@@ -2635,7 +2645,7 @@
       "get": {
         "operationId": "getOwnEntry",
         "summary": "getOwnEntry",
-        "description": "Original author=self; membership active; private projection checked.",
+        "description": "Original author=self, active membership and current retained exact-location Operations view authority are rechecked. The result carries only minimal location context and the authorized Safe Drop, full payout, or creator-amount payroll projection.",
         "parameters": [
           {
             "name": "entryId",
@@ -2740,11 +2750,32 @@
         }
       }
     },
+    "/me/entries/{entryId}/revisions": {
+      "get": {
+        "operationId": "listOwnEntryRevisions",
+        "summary": "listOwnEntryRevisions",
+        "description": "Authorized immutable revision history for the current actor's own implemented entry. Current membership and retained view authority are rechecked on every page. Revision actor identity, permission internals and hidden payroll/evidence fields are not projected.",
+        "parameters": [
+          { "name": "entryId", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Id" } },
+          { "name": "cursor", "in": "query", "schema": { "type": "string", "maxLength": 2000 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 25 } }
+        ],
+        "responses": {
+          "200": { "description": "Authorized result", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OwnEntryRevisionPage" } } } },
+          "400": { "description": "Malformed request or invalid/tampered cursor", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Unauthenticated/revoked", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "Action denied", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Unknown or inaccessible object", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "Authority or state changed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "503": { "description": "Unavailable", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
     "/me/entries/{entryId}/corrections": {
       "post": {
         "operationId": "correctOwnEntry",
         "summary": "correctOwnEntry",
-        "description": "Own manual source, original created_at+36h exclusive, immutable location/author/assignment; expected_version mandatory inside typed command.",
+        "description": "Own manual source, original created_at+36h exclusive, immutable location/author/source/deadline; expected current head is mandatory. Existing record-bound evidence links are retained. A clean upload created through this record's personal evidence intake may be added; general former-location evidence discovery and upload remain unavailable.",
         "parameters": [
           {
             "name": "entryId",
@@ -2772,7 +2803,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationReceipt"
+                  "$ref": "#/components/schemas/OwnEntryMutationReceipt"
                 }
               }
             }
@@ -2902,7 +2933,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationReceipt"
+                  "$ref": "#/components/schemas/OwnEntryMutationReceipt"
                 }
               }
             }
@@ -16271,6 +16302,15 @@
       },
       "OwnCorrection": {
         "$ref": "schemas.json#/$defs/OwnCorrection"
+      },
+      "OwnEntryMutationReceipt": {
+        "$ref": "schemas.json#/$defs/OwnEntryMutationReceipt"
+      },
+      "OwnEntryRevision": {
+        "$ref": "schemas.json#/$defs/OwnEntryRevision"
+      },
+      "OwnEntryRevisionPage": {
+        "$ref": "schemas.json#/$defs/OwnEntryRevisionPage"
       },
       "AffectedPeriod": {
         "$ref": "schemas.json#/$defs/AffectedPeriod"

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   databaseErrorCode,
   getAuthorizedEvidenceRecord,
+  getPersonalEntryEvidenceRecord,
   resolvePolicyContext,
   type AuthorizedEvidenceRecord,
   type AuthenticatedPolicyContext
@@ -28,7 +29,7 @@ export {
 export type EvidenceRecord = AuthorizedEvidenceRecord;
 
 type CurrentContext = {
-  readonly session: { readonly user: { readonly id: string } };
+  readonly session: { readonly user: { readonly id: string }; readonly session: { readonly id: string } };
   readonly policy: AuthenticatedPolicyContext;
 };
 
@@ -78,15 +79,21 @@ export async function loadAuthorizedEvidenceRecord(
 ): Promise<EvidenceRecord | undefined> {
   const tenantId = current.policy.tenantId;
   if (tenantId === undefined) return undefined;
+  if (current.policy.supportGrantId === undefined) {
+    const personal = await getPersonalEntryEvidenceRecord(policyPool(), {
+      sessionId: current.session.session.id, evidenceId
+    });
+    if (personal !== null) return personal;
+  }
   const record = await getAuthorizedEvidenceRecord(policyPool(), {
     tenantId, actorId: current.session.user.id, evidenceId,
     ...(current.policy.supportGrantId === undefined ? {} : {
       supportGrantId: current.policy.supportGrantId
     })
   });
-  if (record === null || !evidenceLocationActionAllowed(current.policy, record.locationId, "view") ||
-      !evidenceSensitivityAllowed(current.policy, record.locationId, record.sensitivity)) return undefined;
-  return record;
+  if (record !== null && evidenceLocationActionAllowed(current.policy, record.locationId, "view") &&
+      evidenceSensitivityAllowed(current.policy, record.locationId, record.sensitivity)) return record;
+  return undefined;
 }
 
 export async function refreshEvidencePolicyContext(current: CurrentContext): Promise<CurrentContext> {

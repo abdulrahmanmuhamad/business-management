@@ -6072,26 +6072,46 @@
       ]
     },
     "OwnEntry": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/SafeDrop"
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "entry_type": { "type": "string", "enum": ["safe_drop", "payout"] },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/$defs/Id" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 200 }
+          },
+          "required": ["id", "name"]
         },
-        {
-          "$ref": "#/$defs/PayoutFull"
+        "status": { "type": "string", "enum": ["active", "cancelled"] },
+        "original_saved_at": { "$ref": "#/$defs/Instant" },
+        "correction_deadline_at": { "$ref": "#/$defs/Instant" },
+        "business_date": { "$ref": "#/$defs/Date" },
+        "amount": { "$ref": "#/$defs/PositiveMoney" },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "can_view_history": { "const": true },
+            "can_correct": { "type": "boolean" },
+            "can_cancel": { "type": "boolean" }
+          },
+          "required": ["can_view_history", "can_correct", "can_cancel"]
         },
-        {
-          "$ref": "#/$defs/FuelContribution"
-        },
-        {
-          "$ref": "#/$defs/EbtContribution"
-        },
-        {
-          "$ref": "#/$defs/LotteryContribution"
-        },
-        {
-          "$ref": "#/$defs/PayoutCreatorAmount"
+        "record": {
+          "oneOf": [
+            { "$ref": "#/$defs/SafeDrop" },
+            { "$ref": "#/$defs/PayoutFull" },
+            { "$ref": "#/$defs/PayoutCreatorAmount" }
+          ]
         }
-      ]
+      },
+      "required": ["id", "entry_type", "location", "status", "original_saved_at",
+        "correction_deadline_at", "business_date", "amount", "capabilities", "record"],
+      "description": "Actor-scoped personal history projection. It never represents a live location feed and currently supports only Safe Drops and payouts."
     },
     "OwnEntryPage": {
       "type": "object",
@@ -6114,112 +6134,48 @@
               "type": "null"
             }
           ]
-        }
+        },
+        "as_of": { "$ref": "#/$defs/Instant" }
       },
       "required": [
         "items",
-        "next_cursor"
+        "next_cursor",
+        "as_of"
       ]
     },
     "OwnCorrection": {
       "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "safe_drop"
-            },
-            "command": {
-              "$ref": "#/$defs/SafeDropCorrection"
-            }
-          },
-          "required": [
-            "kind",
-            "command"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "payout"
-            },
-            "command": {
-              "$ref": "#/$defs/PayoutCorrection"
-            }
-          },
-          "required": [
-            "kind",
-            "command"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "fuel"
-            },
-            "command": {
-              "$ref": "#/$defs/FuelContributionCorrection"
-            }
-          },
-          "required": [
-            "kind",
-            "command"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "ebt"
-            },
-            "command": {
-              "$ref": "#/$defs/EbtCorrection"
-            }
-          },
-          "required": [
-            "kind",
-            "command"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "lottery"
-            },
-            "command": {
-              "$ref": "#/$defs/LotteryCorrection"
-            }
-          },
-          "required": [
-            "kind",
-            "command"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "kind": {
-              "const": "own_payroll_amount"
-            },
-            "command": {
-              "$ref": "#/$defs/OwnPayrollCorrection"
-            }
-          },
-          "required": [
-            "kind",
-            "command"
-          ]
-        }
-      ]
+        { "$ref": "#/$defs/SafeDropCorrection" },
+        { "$ref": "#/$defs/PayoutCorrection" }
+      ],
+      "description": "The entry ID selects the implemented type. Existing evidence links are retained. New evidence IDs are accepted only from clean intake bound to this record; this does not open former-location evidence discovery."
+    },
+    "OwnEntryMutationReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "entry": { "$ref": "#/$defs/OwnEntry" } },
+      "required": ["entry"]
+    },
+    "OwnEntryRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision_number": { "$ref": "#/$defs/Version" },
+        "version": { "$ref": "#/$defs/Version" },
+        "committed_at": { "$ref": "#/$defs/Instant" },
+        "transition": { "type": "string", "enum": ["created", "corrected", "cancelled"] },
+        "entry": { "$ref": "#/$defs/OwnEntry" }
+      },
+      "required": ["revision_number", "version", "committed_at", "transition", "entry"]
+    },
+    "OwnEntryRevisionPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/OwnEntryRevision" } },
+        "next_cursor": { "anyOf": [{ "type": "string", "maxLength": 2000 }, { "type": "null" }] }
+      },
+      "required": ["items", "next_cursor"]
     },
     "AffectedPeriod": {
       "type": "object",

@@ -9,6 +9,9 @@ import { describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   assignLocation,
+  cancelPayout,
+  cancelSafeDrop,
+  changeLocationAssignment,
   claimNextEvidenceVerificationJob,
   claimNextDurableJob,
   commitEvidenceContent,
@@ -18,10 +21,14 @@ import {
   createTenantFoundation,
   createScheduleVersion,
   createTimeLog,
+  correctPayout,
+  correctSafeDrop,
   correctTimeLog,
   delegatePermission,
   executeClaimedDurableJob,
   getEvidenceUploadContext,
+  getOwnEntry,
+  listOwnEntries,
   listPayouts,
   processOneEvidenceVerificationJobEnqueue,
   provisionIdentity,
@@ -3408,6 +3415,200 @@ describe("R2-01 clean checkout migration integrity", () => {
           [tenantId,locationId,memberships])).rows).toEqual(beforeReplay);
       } finally {await Promise.all([runtime.end(),inspector.end()]);}
     }),60_000);
+  it("preserves exact populated 058 Operations history when only 059 is applied and replayed", () =>
+    disposable(async (url) => {
+      await applyExactMigrations(url, allMigrations.slice(0, 58));
+      const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
+      runtimeUrl.pathname = new URL(url).pathname;
+      const runtime = createDatabasePool(runtimeUrl.toString());
+      const inspector = createDatabasePool(url);
+      const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID();
+      const secondLocationId = randomUUID(), ownerId = randomUUID(), employeeId = randomUUID();
+      const coworkerId = randomUUID(), foreignTenantId = randomUUID(), foreignOwnerId = randomUUID();
+      const foreignLocationId = randomUUID(), foreignEntityId = randomUUID();
+      const sessions = async (userId: string, selectedTenantId: string) => {
+        const id = randomUUID();
+        await inspector.query(`INSERT INTO bm_auth.sessions
+          (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+          VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,
+        [id,userId,randomUUID().replaceAll("-",""),selectedTenantId]);
+        return id;
+      };
+      try {
+        await createTenantFoundation(runtime,{tenantId,legalEntityId,locationId,
+          tenantName:"Synthetic 059 preservation tenant",legalEntityName:"Synthetic 059 entity",
+          locationName:"Synthetic former location",locationType:"gas_station",timezone:"America/New_York",
+          currency:"USD",currencyPrecision:2,pncWindowCutoff:"22:00:00",businessDayCutoff:"04:00:00"});
+        await inspector.query(`INSERT INTO bm.locations
+          (tenant_id,id,legal_entity_id,name,location_type,timezone,currency,currency_precision,
+           pnc_window_cutoff,business_day_cutoff)
+          VALUES($1,$2,$3,'Synthetic current location','restaurant','America/New_York','USD',2,'22:00','04:00')`,
+        [tenantId,secondLocationId,legalEntityId]);
+        await createTenantFoundation(runtime,{tenantId:foreignTenantId,legalEntityId:foreignEntityId,
+          locationId:foreignLocationId,tenantName:"Synthetic foreign 059 tenant",
+          legalEntityName:"Synthetic foreign 059 entity",locationName:"Synthetic foreign location",
+          locationType:"restaurant",timezone:"UTC",currency:"USD",currencyPrecision:2,
+          pncWindowCutoff:"22:00:00",businessDayCutoff:"00:00:00"});
+        for (const [id,label] of [[ownerId,"owner"],[employeeId,"employee"],
+          [coworkerId,"coworker"],[foreignOwnerId,"foreign-owner"]] as const) {
+          await provisionIdentity(runtime,{id,email:`preserve-059-${label}-${id}@example.invalid`,
+            name:`Synthetic ${label}`,emailVerified:true});
+        }
+        await provisionTenantPrimaryOwner(runtime,tenantId,ownerId);
+        await provisionTenantPrimaryOwner(runtime,foreignTenantId,foreignOwnerId);
+        const employeeMembershipId=await addTenantMembership(runtime,{tenantId,actorUserId:ownerId,
+          subjectUserId:employeeId,role:"employee",idempotencyKey:randomUUID()});
+        const coworkerMembershipId=await addTenantMembership(runtime,{tenantId,actorUserId:ownerId,
+          subjectUserId:coworkerId,role:"employee",idempotencyKey:randomUUID()});
+        const formerAssignmentId=await assignLocation(runtime,{tenantId,actorUserId:ownerId,
+          membershipId:employeeMembershipId,locationId,role:"employee",activeFrom:"2020-01-01",
+          idempotencyKey:randomUUID()});
+        const currentAssignmentId=await assignLocation(runtime,{tenantId,actorUserId:ownerId,
+          membershipId:employeeMembershipId,locationId:secondLocationId,role:"employee",
+          activeFrom:"2020-01-01",idempotencyKey:randomUUID()});
+        await assignLocation(runtime,{tenantId,actorUserId:ownerId,membershipId:coworkerMembershipId,
+          locationId,role:"employee",activeFrom:"2020-01-01",idempotencyKey:randomUUID()});
+        const ownerSession=await sessions(ownerId,tenantId),employeeSession=await sessions(employeeId,tenantId);
+        const coworkerSession=await sessions(coworkerId,tenantId);
+        const foreignSession=await sessions(foreignOwnerId,foreignTenantId);
+        const occurredAt=new Date().toISOString(),digest="9".repeat(64),evidenceId=randomUUID();
+        const evidenceFixture=await inspector.connect();
+        try {await evidenceFixture.query("BEGIN");await evidenceFixture.query("SET LOCAL ROLE bm_queue_executor");
+          await evidenceFixture.query("SET CONSTRAINTS ALL DEFERRED");
+          await evidenceFixture.query(`INSERT INTO bm.evidence_objects
+            (tenant_id,id,location_id,purpose,source_kind,sensitivity,status,current_object_version,created_by_actor_id)
+            VALUES($1,$2,$3,'entry_attachment','manual_upload','operational','clean',1,$4)`,
+          [tenantId,evidenceId,locationId,ownerId]);
+          await evidenceFixture.query(`INSERT INTO bm.evidence_object_versions
+            (tenant_id,evidence_id,object_version,original_filename,media_type,byte_size,checksum_sha256,
+             storage_provider,storage_key,created_by_actor_id)
+            VALUES($1,$2,1,'authoritative-058.pdf','application/pdf',11,$3,'local-test',$4,$5)`,
+          [tenantId,evidenceId,digest,`tenants/${tenantId}/evidence/${evidenceId}/versions/1/original`,ownerId]);
+          await evidenceFixture.query("COMMIT");
+        }catch(error){await evidenceFixture.query("ROLLBACK");throw error;}finally{evidenceFixture.release();}
+        const ownerEvidenceRecord=await createSafeDrop(runtime,{sessionId:ownerSession,locationId,occurredAt,
+          shiftAssignmentId:null,category:"Reg Safe",amount:{currency:"USD",minorUnits:"555"},
+          pncMachineId:null,evidenceIds:[evidenceId],notes:"Authoritative evidence link",idempotencyKey:randomUUID()});
+        const safeCorrect=await createSafeDrop(runtime,{sessionId:employeeSession,locationId,occurredAt,
+          shiftAssignmentId:null,category:"Reg Safe",amount:{currency:"USD",minorUnits:"9007199254740993"},
+          pncMachineId:null,evidenceIds:[],notes:"058 exact money",idempotencyKey:randomUUID()});
+        await correctSafeDrop(runtime,{sessionId:employeeSession,locationId,recordId:safeCorrect.id,
+          expectedVersion:1,occurredAt,category:"Reg Safe",amount:{currency:"USD",minorUnits:"9007199254740995"},
+          pncMachineId:null,evidenceIds:[],notes:"058 corrected",idempotencyKey:randomUUID()});
+        const safeCancel=await createSafeDrop(runtime,{sessionId:employeeSession,locationId,occurredAt,
+          shiftAssignmentId:null,category:"Liquid Cash",amount:{currency:"USD",minorUnits:"111"},
+          pncMachineId:null,evidenceIds:[],notes:"058 cancelled safe drop",idempotencyKey:randomUUID()});
+        await cancelSafeDrop(runtime,{sessionId:employeeSession,locationId,recordId:safeCancel.id,
+          expectedVersion:1,cancellationReason:"Synthetic 058 cancellation",idempotencyKey:randomUUID()});
+        const payoutCorrect=await createPayout(runtime,{sessionId:employeeSession,locationId,occurredAt,
+          shiftAssignmentId:null,method:"Cash",purpose:"Owner Expense",amount:{currency:"USD",minorUnits:"4250"},
+          evidenceIds:[],notes:"058 payout",idempotencyKey:randomUUID()});
+        await correctPayout(runtime,{sessionId:employeeSession,locationId,recordId:payoutCorrect.id,
+          expectedVersion:1,occurredAt,method:"Cash",purpose:"Owner Expense",
+          amount:{currency:"USD",minorUnits:"4251"},evidenceIds:[],notes:"058 corrected payout",
+          idempotencyKey:randomUUID()});
+        const payoutCancel=await createPayout(runtime,{sessionId:employeeSession,locationId,occurredAt,
+          shiftAssignmentId:null,method:"Cash",purpose:"Owner Expense",amount:{currency:"USD",minorUnits:"1300"},
+          evidenceIds:[],notes:"058 cancelled payout",idempotencyKey:randomUUID()});
+        await cancelPayout(runtime,{sessionId:employeeSession,locationId,recordId:payoutCancel.id,
+          expectedVersion:1,cancellationReason:"Synthetic payout cancellation",idempotencyKey:randomUUID()});
+        const payroll=await createPayout(runtime,{sessionId:employeeSession,locationId,occurredAt,
+          shiftAssignmentId:null,method:"Cash",purpose:"Payroll",amount:{currency:"USD",minorUnits:"7777"},
+          paySubjectId:formerAssignmentId,evidenceIds:[],notes:"Creator-private payroll",
+          idempotencyKey:randomUUID()});
+        const currentLocationRecord=await createSafeDrop(runtime,{sessionId:employeeSession,
+          locationId:secondLocationId,occurredAt,shiftAssignmentId:null,category:"Reg Safe",
+          amount:{currency:"USD",minorUnits:"222"},pncMachineId:null,evidenceIds:[],notes:"Current location",
+          idempotencyKey:randomUUID()});
+        await createSafeDrop(runtime,{sessionId:coworkerSession,locationId,occurredAt,shiftAssignmentId:null,
+          category:"Reg Safe",amount:{currency:"USD",minorUnits:"333"},pncMachineId:null,evidenceIds:[],
+          notes:"Coworker row",idempotencyKey:randomUUID()});
+        await createSafeDrop(runtime,{sessionId:foreignSession,locationId:foreignLocationId,occurredAt,
+          shiftAssignmentId:null,category:"Reg Safe",amount:{currency:"USD",minorUnits:"444"},
+          pncMachineId:null,evidenceIds:[],notes:"Foreign tenant row",idempotencyKey:randomUUID()});
+        await changeLocationAssignment(runtime,{tenantId,actorUserId:ownerId,assignmentId:formerAssignmentId,
+          role:"employee",status:"inactive",activeFrom:"2020-01-01",expectedVersion:1,
+          idempotencyKey:randomUUID()});
+        const protectedRecordIds=[ownerEvidenceRecord.id,safeCorrect.id,safeCancel.id,payoutCorrect.id,
+          payoutCancel.id,payroll.id,currentLocationRecord.id];
+        const snapshot=async()=> (await inspector.query<{value:unknown}>(`SELECT jsonb_build_object(
+          'records',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM bm.operation_records x WHERE x.tenant_id=ANY($1::uuid[])),
+          'revisions',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.operation_record_id,x.version) FROM bm.operation_record_revisions x WHERE x.tenant_id=ANY($1::uuid[])),
+          'safe',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.operation_record_id,x.operation_revision_id) FROM bm.safe_drop_revisions x WHERE x.tenant_id=ANY($1::uuid[])),
+          'payout',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.operation_record_id,x.operation_revision_id) FROM bm.payout_revisions x WHERE x.tenant_id=ANY($1::uuid[])),
+          'links',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.operation_revision_id,x.evidence_id) FROM bm.operation_revision_evidence x WHERE x.tenant_id=ANY($1::uuid[])),
+          'evidence',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM bm.evidence_objects x WHERE x.tenant_id=ANY($1::uuid[])),
+          'evidence_versions',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.evidence_id,x.object_version) FROM bm.evidence_object_versions x WHERE x.tenant_id=ANY($1::uuid[])),
+          'audit',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM bm.audit_events x WHERE x.tenant_id=ANY($1::uuid[])),
+          'outbox',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.id) FROM bm.outbox_events x WHERE x.tenant_id=ANY($1::uuid[])),
+          'commands',(SELECT jsonb_agg(to_jsonb(x) ORDER BY x.actor_id,x.operation,x.idempotency_key) FROM bm.idempotency_records x WHERE x.tenant_id=ANY($1::uuid[])),
+          'deadlines',(SELECT jsonb_agg(jsonb_build_object('id',x.id,'first_saved_at',x.first_saved_at,
+            'deadline',x.first_saved_at+interval '36 hours') ORDER BY x.id) FROM bm.operation_records x WHERE x.id=ANY($2::uuid[]))
+        ) AS value`,[[tenantId,foreignTenantId],protectedRecordIds])).rows[0]?.value;
+        const before=await snapshot();
+        const upgrade=run("migrate.mjs",url);
+        expect(upgrade.status,upgrade.stderr).toBe(0);
+        expect(upgrade.stdout.trim().split(/\r?\n/u).at(-1)).toBe("applied 059_personal_entries_capability_ux.sql");
+        expect(await snapshot()).toEqual(before);
+        const own=await listOwnEntries(runtime,{sessionId:employeeSession,status:"all",type:"all",limit:100});
+        expect(own.items.map(item=>item.id)).toEqual(expect.arrayContaining(protectedRecordIds.slice(1)));
+        expect(own.items.map(item=>item.id)).not.toContain(ownerEvidenceRecord.id);
+        expect(own.items.map(item=>item.id)).not.toContain(currentAssignmentId);
+        expect((await getOwnEntry(runtime,{sessionId:employeeSession,recordId:payroll.id}))?.record)
+          .toMatchObject({projection:"creator_amount",amount:{currency:"USD",minorUnits:"7777"}});
+        expect((await resolvePolicyContext(runtime,employeeId,{selectedTenantId:tenantId})).locations)
+          .toEqual([expect.objectContaining({locationId:secondLocationId})]);
+        const replay=run("migrate.mjs",url);
+        expect(replay.status,replay.stderr).toBe(0);
+        expect(replay.stdout).toContain("unchanged 059_personal_entries_capability_ux.sql");
+        expect((await inspector.query("SELECT count(*)::int AS count FROM bm_migrations.applied")).rows[0])
+          .toEqual({count:59});
+        expect(await snapshot()).toEqual(before);
+      } finally {await Promise.all([runtime.end(),inspector.end()]);}
+    }),60_000);
+  it("rolls back a faulted 059 through the real migration runner without ledger or data residue", () =>
+    disposable(async(url)=>{
+      await applyExactMigrations(url,allMigrations.slice(0,58));
+      const pool=createDatabasePool(url);
+      mkdirSync(resolve(root,".local"),{recursive:true});
+      const temporary=mkdtempSync(resolve(root,".local/p1-gap-01-fault-runner-"));
+      const checkout=resolve(temporary,"checkout");
+      try{
+        const tenantId=randomUUID(),entityId=randomUUID(),locationId=randomUUID();
+        await pool.query("INSERT INTO bm.tenants(id,name) VALUES($1,'Fault preservation tenant')",[tenantId]);
+        await pool.query("INSERT INTO bm.legal_entities(tenant_id,id,name) VALUES($1,$2,'Fault preservation entity')",
+          [tenantId,entityId]);
+        await pool.query(`INSERT INTO bm.locations(tenant_id,id,legal_entity_id,name,location_type,timezone,currency,
+          currency_precision,pnc_window_cutoff,business_day_cutoff)
+          VALUES($1,$2,$3,'Fault preservation location','restaurant','UTC','USD',2,'22:00','00:00')`,
+        [tenantId,locationId,entityId]);
+        const before=(await pool.query("SELECT to_jsonb(x) AS value FROM bm.locations x WHERE tenant_id=$1 AND id=$2",
+          [tenantId,locationId])).rows;
+        for(const file of ["packages/database/scripts/migrate.mjs","packages/database/scripts/migration-checksum.mjs",
+          ...allMigrations.map(name=>`packages/database/migrations/${name}`)]){
+          const target=resolve(checkout,file);mkdirSync(resolve(target,".."),{recursive:true});
+          writeFileSync(target,readFileSync(resolve(root,file)));
+        }
+        symlinkSync(resolve(root,"packages/database/node_modules"),
+          resolve(checkout,"packages/database/node_modules"),"junction");
+        const faulted=resolve(checkout,"packages/database/migrations/059_personal_entries_capability_ux.sql");
+        writeFileSync(faulted,Buffer.concat([readFileSync(faulted),Buffer.from("\nSELECT 1/0;\n")]));
+        const failed=run("migrate.mjs",url,checkout);
+        expect(failed.status).not.toBe(0);
+        expect(failed.stderr).toContain("division by zero");
+        expect((await pool.query("SELECT count(*)::int AS count FROM bm_migrations.applied")).rows[0])
+          .toEqual({count:58});
+        expect((await pool.query(`SELECT to_regclass('bm.personal_entry_evidence_bindings')::text AS table_name,
+          to_regprocedure('bm.list_own_entries(uuid,text,text,timestamptz,text,timestamptz,text,uuid,integer)')::text AS function_name`)).rows[0])
+          .toEqual({table_name:null,function_name:null});
+        expect((await pool.query("SELECT to_jsonb(x) AS value FROM bm.locations x WHERE tenant_id=$1 AND id=$2",
+          [tenantId,locationId])).rows).toEqual(before);
+      }finally{
+        await pool.end();
+        if(!temporary.startsWith(resolve(root,".local/p1-gap-01-fault-runner-")))throw new Error("Unsafe fault-fixture cleanup target");
+        rmSync(temporary,{recursive:true,force:true});
+      }
+    }),60_000);
   it("upgrades a populated 051 database without changing existing business or identity rows", () =>
     disposable(async (url) => {
       await applyExactMigrations(url, allMigrations.slice(0,51));
@@ -3904,6 +4105,13 @@ describe("R2-01 clean checkout migration integrity", () => {
   it("preserves migrations 001-027 byte-for-byte from the BM-009 bridge starting SHA", () => {
     for (const name of [...existingMigrations, ...foundationEvidenceMigrations, ...scheduleFoundationMigrations]) {
       const blob = spawnSync("git", ["show", `191fea20fd83814b56d9e6d312d66653c3aafe2f:packages/database/migrations/${name}`], { cwd: root });
+      expect(blob.status, blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
+    }
+  });
+  it("preserves migrations 001-059 byte-for-byte from the P1-GAP-01 R1 starting SHA", () => {
+    for (const name of allMigrations) {
+      const blob = spawnSync("git", ["show", `d392300201a4d684bcc2d5169df5834fb52b2cbf:packages/database/migrations/${name}`], { cwd: root });
       expect(blob.status, blob.stderr.toString()).toBe(0);
       expect(readFileSync(resolve(directory, name))).toEqual(blob.stdout);
     }

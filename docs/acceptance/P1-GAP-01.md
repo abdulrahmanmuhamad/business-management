@@ -8,7 +8,7 @@ Requirement links: BM-010, BM-014, BM-024A, and the affected BM-015/BM-017 UI
 workflows; P1-03, P1-05, P1-08–10, P1-21; AT-03–05, AT-08–13, AT-27 and AT-31;
 AM-01 and AM-02.
 
-Branch: `codex/personal-entries-capability-ux`
+Branch: `codex/personal-entries-capability-ux-r1`
 
 Approved and verified starting SHA:
 `90166d26b77a97f690fb127a16ed783bc26eff5c`
@@ -110,15 +110,15 @@ future entry types receive no fabricated records or handlers.
 
 ## Exact local startup and synthetic review accounts
 
-The verified isolated runtime is Node 24.21.0, pnpm 12.3.4 and native PostgreSQL
-18.6 on `127.0.0.1:55461`, with web port 3061 and worker port 3161. The ignored
+The R1 verified isolated runtime is Node 24.21.0, pnpm 12.3.4 and native PostgreSQL
+18.6 on `127.0.0.1:55462`, with web port 3062 and worker port 3162. The ignored
 root `.env` in this worktree uses `BM_INFRA_MODE=native`,
 `BM_POSTGRES_BIN=D:/business-management/.local/postgresql-18.6/pgsql/bin`, all six
-development/test database URLs on port 55461, and the absolute private object root
-`D:/bm-personal-entries-ux/.local/private-evidence`. Copy `.env.example` only when
+development/test database URLs on port 55462, and the absolute private object root
+`D:/bm-personal-entries-ux-r1/.local/private-evidence`. Copy `.env.example` only when
 the ignored `.env` is absent, then apply those exact substitutions.
 
-From PowerShell in `D:\bm-personal-entries-ux`:
+From PowerShell in `D:\bm-personal-entries-ux-r1`:
 
 ```powershell
 $env:Path = 'D:\business-management\.local\node-v24.21.0-win-x64;' + $env:Path
@@ -134,11 +134,11 @@ $env:BM_ENV = 'test'
 corepack pnpm dev
 ```
 
-Open `http://localhost:3061/sign-in`. Enter one synthetic email and choose the
+Open `http://localhost:3062/sign-in`. Enter one synthetic email and choose the
 email-code flow. In a second PowerShell, read its local-only captured OTP:
 
 ```powershell
-Invoke-RestMethod -Headers @{ Authorization = 'Bearer bm-personal-entries-test-capture-token-00000000' } 'http://localhost:3061/api/test/otp?email=review-employee%40example.invalid'
+Invoke-RestMethod -Headers @{ Authorization = 'Bearer bm-personal-entries-test-capture-token-00000000' } 'http://localhost:3062/api/test/otp?email=review-employee%40example.invalid'
 ```
 
 Replace the encoded email for the other accounts. The accounts are:
@@ -182,7 +182,143 @@ reset for review.
    submission/override, replacement and sales-management controls are absent. A
    direct unauthorized sales request remains 403 in the browser acceptance test.
 
-## Validation evidence
+## R1 focused QA gap closure
+
+R1 started from clean SHA `d392300201a4d684bcc2d5169df5834fb52b2cbf`,
+whose sole parent is the approved base above. It made no production-code,
+contract, schema, migration, dependency or configuration change. The protected
+059 SHA-256 remains
+`29a52d1d73963a920996df36ea5633031156753762a5d7748a774163670f659c`,
+and an integration assertion compares every migration 001–059 byte-for-byte with
+the starting commit.
+
+The two focused QA findings are closed as follows:
+
+- **R1-01, populated 058→059 preservation and atomic failure:** a representative
+  PostgreSQL 18.6 database at exact head 058 now includes multiple tenants,
+  actors and locations; corrected and cancelled Safe Drops/payouts; Payroll
+  privacy; authoritative clean evidence/link data; exact values beyond the
+  JavaScript safe-integer range; and assignment loss. Full operation, revision,
+  subtype, evidence, audit, outbox, idempotency and deadline snapshots are equal
+  after the real migration runner applies 059. Personal access/projection and
+  former/current-location policy are then exercised. Replay remains unchanged.
+  A temporary byte-for-byte migration set with a failing final statement proves
+  the runner leaves the ledger at 058, creates no 059 objects and preserves the
+  protected row. The production migration is not edited for fault injection.
+- **R1-02, representative pagination:** 172 representative records span both
+  supported kinds, own/coworker/foreign authors, cancelled rows, multiple dates,
+  and identical ordering timestamps. Eight pages at limit 17 return every one of
+  the 120 eligible own records exactly once with stable kind/ID ordering and
+  correct filters. First- and later-page `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`
+  plans use bounded `Limit`/top-N `Sort`/`Nested Loop`/bitmap and ordinary index
+  scan paths, the author index and revision version-key index, no materialization,
+  and at most 18 rows from the candidate/function page (`limit + 1`).
+  Cursor tampering, filter/actor reuse, authority loss between pages and random,
+  cross-tenant or former-location live-route access are denied.
+
+The R1-03 coverage matrix is complete:
+
+| Required proof | Direct evidence |
+|---|---|
+| Cross-tenant/forged personal and live-route reads | Browser direct-request checks: 404 personal nondisclosure and 403 live-route denial |
+| Platform support/admin without membership; bounded, expired and revoked support | PostgreSQL personal-entry, support-session and confidentiality suites |
+| Immediately-before and exact correction deadline | PostgreSQL database-time boundary checks |
+| Correction versus cancellation concurrency | Genuine parallel database commands with exactly one winner |
+| Changed-payload idempotency and replay after authority loss | PostgreSQL command/replay checks |
+| No extra revisions, financial rows, links, audit, outbox or idempotency effects on denial | Before/after database side-effect snapshot |
+| Payroll list/detail/history projection | Creator-only projection and hidden-field assertions at every endpoint |
+| Evidence authority loss during intake, verification, link and content stages | PostgreSQL staged revocation/restriction/membership checks |
+| Workforce/POS capability mapping and direct-request denial | Browser capability journey plus direct 403 |
+| Stale-version handling without form loss | Browser conflict path and preserved-value alert |
+| Cursor tamper, filter/actor reuse and authority loss between pages | Browser 400 checks and PostgreSQL authority-fence check |
+
+### R1 commands and observed results
+
+All R1 commands used the pinned runtime above. The final production tree was
+unchanged after the production build; subsequent edits were test/documentation
+only.
+
+| Command/gate | Observed result |
+|---|---|
+| Git/base/hash preflight | PASS: exact R1 branch and starting SHA, clean tree, approved base ancestry and sole parent; migration 059 protected hash exact |
+| `corepack pnpm install --frozen-lockfile` | PASS after approved network execution: 456 packages reused; lockfile unchanged |
+| `corepack pnpm env:check` | PASS |
+| Native PostgreSQL 18.6 clean migrate and `corepack pnpm db:migrate:test` | PASS: 001–059 applied and replay unchanged |
+| `corepack pnpm exec vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/migrations.test.ts -t "preserves exact populated 058\|faulted 059\|001-059 byte-for-byte"` | PASS post-commit: 3 passed / 83 intentionally unselected |
+| `corepack pnpm exec vitest run --config vitest.integration.config.ts --no-file-parallelism --disableConsoleIntercept --reporter=verbose tests/integration/personal-entries-pagination.test.ts tests/integration/personal-entries.test.ts` | PASS: 2 files / 2 tests |
+| `corepack pnpm exec vitest run --config vitest.unit.config.ts tests/unit/personal-entry-cursor.test.ts` | PASS: 1 file / 3 tests |
+| `corepack pnpm exec vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/bm011-support-grants.test.ts tests/integration/capability-confidentiality.test.ts` | PASS: 2 files / 19 tests |
+| `corepack pnpm test:e2e -- tests/e2e/personal-entries-capabilities.spec.ts` | PASS: Chromium 1/1; 12.0 s test, 19.3 s command; no accepted unexpected error |
+| `corepack pnpm contracts:check` | PASS: OpenAPI 3.1, JSON Schema 2020-12, 19 bindings, 132 schema examples and 59 semantic examples |
+| `corepack pnpm lint` | PASS: zero warnings |
+| `corepack pnpm typecheck` | PASS: all 9 workspaces |
+| `corepack pnpm build` | PASS: all workspaces and route tree; nonfatal Better Auth development-database schema diagnostics did not fail the build |
+| `git diff --check` | PASS; only informational line-ending notices |
+
+The final measured first-page plan reported author and revision version-key index
+scans, a 29 KiB top-N heapsort returning 18 candidate rows, zero materialization,
+maximum internal node rows 134, zero rows removed by filter, and 13,308 shared
+hits. The later-page plan reported the same node/index shape and 29 KiB/18-row
+top-N heapsort, zero materialization, maximum internal node rows 118, one row
+removed by filter, and 8,589 shared hits. Both real function-call plan roots
+returned one composite result row. These are local synthetic measurements, not a
+production load claim.
+
+### R1 historical recovery proof
+
+The retained WSL2 distribution `BM-QA-R2-ExactRuntime` ran Docker 29.8.1,
+Compose 5.5.1 and PostgreSQL 18.6. No staging, production, mail, web or worker
+service was contacted or started. Authenticated source archives were produced for
+historical SHA `90166d26b77a97f690fb127a16ed783bc26eff5c` (SHA-256
+`c570dfda8c44c0a7ec7b4df6aa9cae607949f9c90d2de7f2ae01deed4e29d600`)
+and candidate SHA `d392300201a4d684bcc2d5169df5834fb52b2cbf` (SHA-256
+`8f19c0827b3a58dc479e4d36ae398beb8d530ee73c1132c33839ee6e739329a8`).
+
+An exact historical release at migration head 058 was built and seeded with two
+operations, four revisions, one authoritative evidence row and its 43-byte
+object. The task-only age recipient was
+`age1yx6y7x5vven2x3a6hpyw08je764lxpxjmmay4c2fr7sxx43423gqtgnhn2`.
+Encrypted backup set `20261011T195415Z-90166d26b77a` under sanitized location
+`/opt/laila26/p1-gap-01-r1/backups/` authenticated and
+restored through the candidate historical wrapper. It reproduced migration head
+058 and the database/object inventory; the evidence SHA-256 was
+`4f0a0c3167653807b3e0f349167deb2bac89a3d4feae3e381f8e9859dcbed7fc`.
+The wrapper then removed its disposable database and decrypted evidence. A
+wrong release SHA, wrong migration head 057 and wrong restore scope each failed
+closed before a false success. A separately authenticated backup with an
+intentionally missing authoritative object failed reconciliation after restore;
+its disposable database and plaintext restore directory were removed and it did
+not print the success marker.
+
+The task retained only useful encrypted backup evidence, the task-owned age
+identity needed to inspect it, sanitized release records and immutable local
+image records. Task containers, volumes, networks, listeners, synthetic database
+and decrypted evidence were removed. No unrelated Docker or WSL resource was
+changed.
+
+### R1 cleanup inventory
+
+- The Windows PostgreSQL 18.6 cluster contained only `bm_dev`, `bm_test` and the
+  maintenance database `postgres`. Its exact worktree data directory
+  `.local/postgres-data` is retained for local review, but its task process is
+  stopped. The private-evidence directory contains zero files.
+- Loopback ports 3062, 3162 and 55462 are closed. WSL QA ports 18080 and 18443
+  are also closed.
+- Docker project `bm_p1_gap_01_r1` has zero remaining containers, volumes or
+  networks. Its PostgreSQL volume, synthetic historical database, source
+  evidence object and decrypted restore directory were removed.
+- The two retained encrypted sets are `20261011T195415Z-90166d26b77a` (successful
+  reconciliation) and `20261011T195904Z-90166d26b77a` (intentional missing-object
+  failure). Each contains only `database.dump.age`, `manifest.json.age` and
+  `private-evidence.tar.gz.age`. The retained private age identity and release
+  records are under `/opt/laila26/p1-gap-01-r1/config/`; plaintext synthetic
+  staging credential files were removed.
+- Retained immutable image records identify historical web/worker/ops digests
+  `bf9bf9bf…54cb`, `53c52bfe…d0f8`, `a3cc1f41…a9c1` and candidate digests
+  `ba05da89…649b`, `e9094c05…bd8d`, `75d4921c…c3ab`. No web, worker, mail or
+  recovery container remains running.
+
+## Original implementation validation evidence
 
 All commands used the pinned runtime above and the isolated PostgreSQL 18.6
 cluster. Candidate defects and environment setup failures were kept distinct.
@@ -249,8 +385,10 @@ passing tests; no new unexpected browser-console or page error was accepted.
 - Contracts: source/generated `openapi.json`, `schemas.json` and `examples.json`.
 - Local review: `scripts/seed-personal-entries-review.mjs` and the root package
   script.
-- Tests: personal cursor unit, personal PostgreSQL integration, personal
-  capability browser test, and the affected shell/migration/release-validator
+- Tests: personal cursor unit; personal PostgreSQL integration;
+  `tests/integration/personal-entries-pagination.test.ts`; populated/faulted
+  migration-runner proof in `tests/integration/migrations.test.ts`; personal
+  capability browser test; and the affected shell/migration/release-validator
   expectations.
 - Migration/release compatibility: the five relevant staging build/backup/
   release/migration validator files.
@@ -275,6 +413,8 @@ Payroll/mixed evidence or a replacement for the verification worker. No
 independent QA, measured load, production restore, real-site data or staging
 evidence is claimed. The synthetic fixture is local review evidence only.
 
-Independent focused QA of P1-GAP-01 is the next dependency-ready task. It should
-run the final committed SHA and may report findings, but it must not silently fix
-application files or deploy the batch.
+Independent focused QA re-review of the committed R1 proof is the next
+dependency-ready task. It should verify R1-01 through R1-04 at the final committed
+SHA. Lead/QA approval is still required before merge, and human approval is
+required before any release. It must not silently fix application files or deploy
+the batch.

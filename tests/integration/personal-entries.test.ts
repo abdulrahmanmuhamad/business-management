@@ -5,6 +5,7 @@ import {
   addTenantMembership,
   assignLocation,
   cancelPayout,
+  cancelSafeDrop,
   changeLocationAssignment,
   changeMembership,
   commitPersonalEntryEvidenceContent,
@@ -88,6 +89,7 @@ describe("P1-GAP-01 personal entries on PostgreSQL 18.6", () => {
     const ownerId = randomUUID();
     const employeeId = randomUUID();
     const coworkerId = randomUUID();
+    const administratorId = randomUUID();
     await createTenantFoundation(runtime, {
       tenantId, legalEntityId, locationId,
       tenantName: "Synthetic personal-entry tenant",
@@ -97,7 +99,8 @@ describe("P1-GAP-01 personal entries on PostgreSQL 18.6", () => {
       currency: "USD", currencyPrecision: 2,
       pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
     });
-    for (const [id, label] of [[ownerId, "owner"], [employeeId, "employee"], [coworkerId, "coworker"]]) {
+    for (const [id, label] of [[ownerId, "owner"], [employeeId, "employee"], [coworkerId, "coworker"],
+      [administratorId,"administrator"]]) {
       await provisionIdentity(runtime, {
         id, email: `${label}-${id}@example.invalid`, name: `Synthetic ${label}`, emailVerified: true
       });
@@ -122,6 +125,10 @@ describe("P1-GAP-01 personal entries on PostgreSQL 18.6", () => {
     const ownerSession = await session(ownerId, tenantId);
     const employeeSession = await session(employeeId, tenantId);
     const coworkerSession = await session(coworkerId, tenantId);
+    const administratorSession = await session(administratorId, tenantId);
+    await inspector.query("INSERT INTO bm_auth.platform_administrators(user_id) VALUES($1)",[administratorId]);
+    await expect(listOwnEntries(runtime,{sessionId:administratorSession,status:"all",type:"all",limit:25}))
+      .rejects.toThrow(/not authorized/iu);
     const occurredAt = new Date().toISOString();
     const safeDrop = await createSafeDrop(runtime, {
       sessionId: employeeSession, locationId, occurredAt, shiftAssignmentId: null,
@@ -149,11 +156,31 @@ describe("P1-GAP-01 personal entries on PostgreSQL 18.6", () => {
       category: "Liquid Cash", amount: { currency: "USD", minorUnits: "300" },
       pncMachineId: null, evidenceIds: [], notes: "Concurrent", idempotencyKey: randomUUID()
     });
+    const transitionRace = await createSafeDrop(runtime, {
+      sessionId: employeeSession, locationId, occurredAt, shiftAssignmentId: null,
+      category: "Liquid Cash", amount: { currency: "USD", minorUnits: "400" },
+      pncMachineId: null, evidenceIds: [], notes: "Correction cancellation race", idempotencyKey: randomUUID()
+    });
+    const idempotent = await createSafeDrop(runtime, {
+      sessionId: employeeSession, locationId, occurredAt, shiftAssignmentId: null,
+      category: "Liquid Cash", amount: { currency: "USD", minorUnits: "500" },
+      pncMachineId: null, evidenceIds: [], notes: "Idempotent personal command", idempotencyKey: randomUUID()
+    });
     const coworkerRecord = await createSafeDrop(runtime, {
       sessionId: coworkerSession, locationId, occurredAt, shiftAssignmentId: null,
       category: "Reg Safe", amount: { currency: "USD", minorUnits: "999" },
       pncMachineId: null, evidenceIds: [], notes: "Coworker private", idempotencyKey: randomUUID()
     });
+    const payroll = await createPayout(runtime, {
+      sessionId: employeeSession, locationId, occurredAt, shiftAssignmentId: null,
+      method: "Cash", purpose: "Payroll", amount: { currency: "USD", minorUnits: "8888" },
+      paySubjectId: assignmentId, evidenceIds: [], notes: "Must remain creator-private",
+      idempotencyKey: randomUUID()
+    });
+    expect(payroll).toMatchObject({projection:"creator_amount",amount:{currency:"USD",minorUnits:"8888"}});
+    expect(payroll).not.toHaveProperty("paySubjectId");
+    expect(payroll).not.toHaveProperty("notes");
+    expect(payroll).not.toHaveProperty("evidenceIds");
     expect((await resolvePolicyContext(runtime, employeeId, { selectedTenantId: tenantId })).locations)
       .toEqual([expect.objectContaining({ locationId })]);
 
@@ -256,12 +283,29 @@ describe("P1-GAP-01 personal entries on PostgreSQL 18.6", () => {
     });
     expect(new Set([...first.items, ...second.items].map((entry) => entry.id)).size)
       .toBe(first.items.length + second.items.length);
-    expect((await listOwnEntries(runtime, {
+    const allOwnEntries=await listOwnEntries(runtime, {
       sessionId: employeeSession, status: "all", type: "all", limit: 100
-    })).items.map((entry) => entry.id)).not.toContain(coworkerRecord.id);
+    });
+    expect(allOwnEntries.items.map((entry) => entry.id)).not.toContain(coworkerRecord.id);
+    const payrollListItem=allOwnEntries.items.find(entry=>entry.id===payroll.id);
+    expect(payrollListItem?.record).toMatchObject({projection:"creator_amount",
+      amount:{currency:"USD",minorUnits:"8888"}});
+    expect(payrollListItem?.record).not.toHaveProperty("paySubjectId");
+    expect(payrollListItem?.record).not.toHaveProperty("notes");
     expect(await getOwnEntry(runtime, { sessionId: employeeSession, recordId: coworkerRecord.id })).toBeNull();
     expect((await getOwnEntry(runtime, { sessionId: employeeSession, recordId: safeDrop.id }))?.amount)
       .toEqual({ currency: "USD", minorUnits: "123456789012345" });
+    const payrollDetail=await getOwnEntry(runtime,{sessionId:employeeSession,recordId:payroll.id});
+    expect(payrollDetail?.record).toMatchObject({projection:"creator_amount",amount:{currency:"USD",minorUnits:"8888"}});
+    expect(payrollDetail?.record).not.toHaveProperty("paySubjectId");
+    expect(payrollDetail?.record).not.toHaveProperty("notes");
+    expect(payrollDetail?.record).not.toHaveProperty("evidenceIds");
+    const payrollHistory=await listOwnEntryRevisions(runtime,{sessionId:employeeSession,recordId:payroll.id,limit:10});
+    expect(payrollHistory?.items).toHaveLength(1);
+    expect(payrollHistory?.items[0]?.entry.record).toMatchObject({projection:"creator_amount",
+      amount:{currency:"USD",minorUnits:"8888"}});
+    expect(payrollHistory?.items[0]?.entry.record).not.toHaveProperty("paySubjectId");
+    expect(payrollHistory?.items[0]?.entry.record).not.toHaveProperty("notes");
 
     const corrected = await correctSafeDrop(runtime, {
       sessionId: employeeSession, locationId, recordId: safeDrop.id, expectedVersion: 1,
@@ -360,6 +404,43 @@ describe("P1-GAP-01 personal entries on PostgreSQL 18.6", () => {
       [tenantId, race.id]
     )).rows[0]).toEqual({ count: 2 });
 
+    const transitionResults=await Promise.allSettled([
+      correctSafeDrop(runtime,{sessionId:employeeSession,locationId,recordId:transitionRace.id,
+        expectedVersion:1,occurredAt,category:"Liquid Cash",amount:{currency:"USD",minorUnits:"401"},
+        pncMachineId:null,evidenceIds:[],notes:"Correction contender",idempotencyKey:randomUUID()}),
+      cancelSafeDrop(runtime,{sessionId:employeeSession,locationId,recordId:transitionRace.id,
+        expectedVersion:1,cancellationReason:"Cancellation contender",idempotencyKey:randomUUID()})
+    ]);
+    expect(transitionResults.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+    expect(transitionResults.filter(result=>result.status==="rejected")).toHaveLength(1);
+    expect((await inspector.query(`SELECT count(*)::int AS count FROM bm.operation_record_revisions
+      WHERE tenant_id=$1 AND operation_record_id=$2`,[tenantId,transitionRace.id])).rows[0]).toEqual({count:2});
+
+    const correctionKey=randomUUID();
+    const correctionInput={sessionId:employeeSession,locationId,recordId:idempotent.id,expectedVersion:1,
+      occurredAt,category:"Liquid Cash" as const,amount:{currency:"USD",minorUnits:"501"},pncMachineId:null,
+      evidenceIds:[] as string[],notes:"Idempotent correction",idempotencyKey:correctionKey};
+    const idempotentCorrection=await correctSafeDrop(runtime,correctionInput);
+    await expect(correctSafeDrop(runtime,correctionInput)).resolves.toEqual(idempotentCorrection);
+    await expect(correctSafeDrop(runtime,{...correctionInput,amount:{currency:"USD",minorUnits:"502"}}))
+      .rejects.toMatchObject({conflictKind:"IDEMPOTENCY_CONFLICT"});
+
+    const immediateBefore=await inspector.connect();
+    try{await immediateBefore.query("BEGIN");await immediateBefore.query("SET LOCAL ROLE bm_queue_executor");
+      expect((await immediateBefore.query<{allowed:boolean}>(`SELECT COALESCE((bm.safe_drop_mutation_authority(
+        $1,$2,$3,'employee',NULL,$4,'tenant_membership',$3,record.first_saved_at,
+        'edit',record.first_saved_at+interval '36 hours'-interval '1 millisecond')->>'allowed')::boolean,false) AS allowed
+        FROM bm.operation_records record WHERE record.tenant_id=$1 AND record.id=$5`,
+      [tenantId,employeeId,employeeMembershipId,locationId,boundary.id])).rows[0]).toEqual({allowed:true});
+      await immediateBefore.query("ROLLBACK");
+    }finally{immediateBefore.release();}
+
+    const orphanEvidence=await startPersonalEntryEvidenceIntake(runtime,{
+      sessionId:employeeSession,recordId:idempotent.id,originalFilename:"authority-loss.pdf",
+      declaredMediaType:"application/pdf",declaredByteSize:6,declaredChecksumSha256:"c".repeat(64),
+      purpose:"entry_attachment",idempotencyKey:randomUUID()
+    });
+
     await delegatePermission(runtime, {
       tenantId, actorUserId: ownerId, subjectMembershipId: employeeMembershipId,
       grant: { locationId, feature: "operations", actions: ["view"], fields: ["operations.*"], canDelegate: false },
@@ -377,6 +458,35 @@ describe("P1-GAP-01 personal entries on PostgreSQL 18.6", () => {
     expect(await getPersonalEntryEvidenceUploadContext(runtime, {
       sessionId: employeeSession, evidenceId: evidence.id
     })).toBeNull();
+    await expect(commitPersonalEntryEvidenceContent(runtime,{
+      sessionId:employeeSession,evidenceId:orphanEvidence.id,expectedEvidenceVersion:1,objectVersion:1,
+      actualMediaType:"application/pdf",actualByteSize:6,actualChecksumSha256:"c".repeat(64),
+      storageProvider:"local-private",storageKey:`tenants/${tenantId}/evidence/${orphanEvidence.id}/versions/1/original`,
+      idempotencyKey:randomUUID()
+    })).rejects.toThrow(/not authorized/iu);
+    await expect(correctSafeDrop(runtime,correctionInput)).rejects.toThrow(/not authorized/iu);
+    const sideEffectsBefore=await inspector.query(`SELECT
+      (SELECT count(*)::int FROM bm.economic_events WHERE tenant_id=$1) AS financial,
+      (SELECT count(*)::int FROM bm.operation_record_revisions WHERE tenant_id=$1) AS revisions,
+      (SELECT count(*)::int FROM bm.operation_revision_evidence WHERE tenant_id=$1) AS links,
+      (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1) AS audits,
+      (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1) AS outbox,
+      (SELECT count(*)::int FROM bm.idempotency_records WHERE tenant_id=$1) AS idempotency`,[tenantId]);
+    await expect(correctSafeDrop(runtime,{...correctionInput,idempotencyKey:randomUUID(),expectedVersion:2,
+      amount:{currency:"USD",minorUnits:"503"}})).rejects.toThrow(/not authorized/iu);
+    await expect(startPersonalEntryEvidenceIntake(runtime,{
+      sessionId:employeeSession,recordId:idempotent.id,originalFilename:"denied.pdf",
+      declaredMediaType:"application/pdf",declaredByteSize:7,declaredChecksumSha256:"d".repeat(64),
+      purpose:"entry_attachment",idempotencyKey:randomUUID()
+    })).rejects.toThrow(/not authorized/iu);
+    expect((await inspector.query(`SELECT
+      (SELECT count(*)::int FROM bm.economic_events WHERE tenant_id=$1) AS financial,
+      (SELECT count(*)::int FROM bm.operation_record_revisions WHERE tenant_id=$1) AS revisions,
+      (SELECT count(*)::int FROM bm.operation_revision_evidence WHERE tenant_id=$1) AS links,
+      (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1) AS audits,
+      (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1) AS outbox,
+      (SELECT count(*)::int FROM bm.idempotency_records WHERE tenant_id=$1) AS idempotency`,[tenantId])).rows)
+      .toEqual(sideEffectsBefore.rows);
     await expect(startPersonalEntryEvidenceIntake(runtime, {
       sessionId: employeeSession, recordId: safeDrop.id,
       originalFilename: "synthetic-personal-entry.pdf", declaredMediaType: "application/pdf",

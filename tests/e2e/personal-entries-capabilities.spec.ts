@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import {
   changeLocationAssignment,
+  correctSafeDrop,
   createPayout,
   createSafeDrop,
   revokePermission
@@ -16,7 +17,7 @@ import {
   runtimePool
 } from "./bm013-http-helpers.js";
 
-function watchBrowser(page: Page, issues: string[]): void {
+function watchBrowser(page: Page, issues: string[], expectedHttpErrors: Set<string>): void {
   page.on("console", (message) => {
     if (message.type() === "error" && !message.text().startsWith("Failed to load resource") &&
         !message.location().url.endsWith("/favicon.ico")) {
@@ -29,6 +30,8 @@ function watchBrowser(page: Page, issues: string[]): void {
   ));
   page.on("response", (response) => {
     if (response.status() >= 400 && !new URL(response.url()).pathname.endsWith("/favicon.ico")) {
+      const key=`${response.status()} ${response.request().method()} ${new URL(response.url()).pathname}`;
+      if(expectedHttpErrors.delete(key))return;
       issues.push(`http: ${response.status()} ${response.request().method()} ${response.url()}`);
     }
   });
@@ -39,6 +42,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
   const runtime = runtimePool();
   const inspector = inspectionPool();
   const target = await createHttpTenant(runtime, "personal-entry-browser");
+  const foreign = await createHttpTenant(runtime, "personal-entry-browser-foreign");
   const locationId = target.locations[0];
   const employee = await createTenantActor(runtime, target, "employee", [locationId], "personal-entry-worker");
   const manager = await createTenantActor(runtime, target, "manager", [locationId], "capability-manager");
@@ -47,11 +51,23 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     throw new Error("Personal-entry browser fixture is incomplete.");
   }
   const occurredAt = new Date().toISOString();
-  await createSafeDrop(runtime, {
+  const safeDrop=await createSafeDrop(runtime, {
     sessionId: employee.sessionId, locationId, occurredAt, shiftAssignmentId: null,
     category: "Reg Safe", amount: { currency: "USD", minorUnits: "123456" },
     pncMachineId: null, evidenceIds: [], notes: "Browser personal correction",
     idempotencyKey: randomUUID()
+  });
+  const staleSafeDrop=await createSafeDrop(runtime, {
+    sessionId: employee.sessionId, locationId, occurredAt, shiftAssignmentId: null,
+    category: "Liquid Cash", amount: { currency: "USD", minorUnits: "8765" },
+    pncMachineId: null, evidenceIds: [], notes: "Preserve this stale form",
+    idempotencyKey: randomUUID()
+  });
+  const foreignSafeDrop=await createSafeDrop(runtime, {
+    sessionId: foreign.owner.sessionId, locationId: foreign.locations[0] as string,
+    occurredAt, shiftAssignmentId: null, category: "Reg Safe",
+    amount: { currency: "USD", minorUnits: "9999" }, pncMachineId: null,
+    evidenceIds: [], notes: "Foreign record", idempotencyKey: randomUUID()
   });
   const payout = await createPayout(runtime, {
     sessionId: employee.sessionId, locationId, occurredAt, shiftAssignmentId: null,
@@ -75,7 +91,8 @@ test("employee My Entries and capability-aware manager controls work on desktop 
   const ownerPage = await ownerContext.newPage();
   const managerPage = await managerContext.newPage();
   const browserIssues: string[] = [];
-  for (const page of [employeePage, ownerPage, managerPage]) watchBrowser(page, browserIssues);
+  const expectedHttpErrors=new Set<string>();
+  for (const page of [employeePage, ownerPage, managerPage]) watchBrowser(page,browserIssues,expectedHttpErrors);
   try {
     await employeePage.setViewportSize({ width: 1366, height: 820 });
     await employeePage.goto("/my-entries");
@@ -83,6 +100,38 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await expect(employeePage.getByRole("link", { name: "Live operations", exact: true })).toBeVisible();
     await expect(employeePage.getByRole("link", { name: "My entries", exact: true })).toBeVisible();
     await expect(employeePage.getByText("personal-entry-browser location A", { exact: false }).first()).toBeVisible();
+    const readHeaders={origin:"http://localhost:3100","sec-fetch-site":"same-origin"};
+    const firstPageResponse=await employeeContext.request.get(
+      "/api/v1/me/entries?status=all&type=all&limit=1",{headers:readHeaders});
+    expect(firstPageResponse.status()).toBe(200);
+    const firstPage=await firstPageResponse.json() as {next_cursor:string};
+    expect((await employeeContext.request.get(`/api/v1/me/entries?status=all&type=all&limit=1&cursor=${encodeURIComponent(`${firstPage.next_cursor}x`)}`,
+      {headers:readHeaders})).status()).toBe(400);
+    expect((await employeeContext.request.get(`/api/v1/me/entries?status=active&type=all&limit=1&cursor=${encodeURIComponent(firstPage.next_cursor)}`,
+      {headers:readHeaders})).status()).toBe(400);
+    expect((await ownerContext.request.get(`/api/v1/me/entries?status=all&type=all&limit=1&cursor=${encodeURIComponent(firstPage.next_cursor)}`,
+      {headers:readHeaders})).status()).toBe(400);
+    expect((await employeeContext.request.get(`/api/v1/me/entries/${foreignSafeDrop.id}`,
+      {headers:readHeaders})).status()).toBe(404);
+    expect((await employeeContext.request.get(`/api/v1/me/entries/${randomUUID()}`,
+      {headers:readHeaders})).status()).toBe(404);
+    expect((await employeeContext.request.get(
+      `/api/v1/locations/${foreign.locations[0]}/safe-drops?business_date=${foreignSafeDrop.businessDate}`,
+      {headers:readHeaders})).status()).toBe(403);
+
+    await employeePage.getByRole("button", { name: /Safe Drop · USD 87\.65/u }).click();
+    await employeePage.getByLabel("Amount").fill("88.88");
+    await employeePage.getByLabel("Notes").fill("These stale values must survive");
+    await correctSafeDrop(runtime,{sessionId:employee.sessionId,locationId,recordId:staleSafeDrop.id,
+      expectedVersion:1,occurredAt,category:"Liquid Cash",amount:{currency:"USD",minorUnits:"8770"},
+      pncMachineId:null,evidenceIds:[],notes:"Competing correction",idempotencyKey:randomUUID()});
+    expectedHttpErrors.add(`409 POST /api/v1/me/entries/${staleSafeDrop.id}/corrections`);
+    await employeePage.getByRole("button",{name:"Save correction",exact:true}).click();
+    await expect(employeePage.getByRole("alert").filter({hasText:"Your form values are preserved"}))
+      .toBeVisible();
+    await expect(employeePage.getByLabel("Amount")).toHaveValue("88.88");
+    await expect(employeePage.getByLabel("Notes")).toHaveValue("These stale values must survive");
+    await employeePage.getByRole("button",{name:"Close",exact:true}).click();
     await employeePage.getByRole("button", { name: /Safe Drop · USD 1234\.56/u }).click();
     await expect(employeePage.getByRole("heading", { name: "Revision history", exact: true })).toBeVisible();
     await expect(employeePage.getByText("Revision 1", { exact: false })).toBeVisible();
@@ -154,6 +203,8 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     });
     await managerPage.goto(`/workforce?location=${locationId}`);
     await expect(managerPage.getByRole("heading", { name: "Location Time Logs", exact: true })).toHaveCount(0);
+    expect(expectedHttpErrors.size).toBe(0);
+    expect(safeDrop.id).toBeTruthy();
     expect(browserIssues).toEqual([]);
   } finally {
     await Promise.all([employeeContext.close(), ownerContext.close(), managerContext.close()]);

@@ -12,6 +12,7 @@ export * from "./identity.js";
 export * from "./jobs.js";
 export * from "./operations.js";
 export * from "./payroll.js";
+export * from "./personal-entries.js";
 export * from "./pos.js";
 export {
   createAuthDatabasePool,

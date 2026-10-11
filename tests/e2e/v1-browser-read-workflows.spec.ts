@@ -107,7 +107,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   nextEmployeeBusinessDate.setUTCDate(nextEmployeeBusinessDate.getUTCDate()+1);
   const employeeNextDate=nextEmployeeBusinessDate.toISOString().slice(0,10);
   const employeeOccurredAt=`${employeeBusinessDate}T12:00`;
-  const employeeWeekday=new Date(`${employeeBusinessDate}T12:00:00Z`).getUTCDay();
+  const employeeWeekday=new Date(`${employeeBusinessDate}T12:00:00Z`).getUTCDay()||7;
   await inspector.query(
     `UPDATE bm.tenant_memberships
         SET activated_at='2020-01-01T00:00:00Z',updated_at=statement_timestamp()

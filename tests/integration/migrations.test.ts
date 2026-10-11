@@ -136,6 +136,8 @@ const v1OperationsAdminUxQaRemediationMigrations = ["057_v1_operations_admin_ux_
 const v1OperationsAdminUxQaRemediationChecksum = "849b0eb01cdc9783c81929d46055d145547db51995b72ad6dcb551ec6b82df45";
 const employeeOperationsDefaultsMigrations = ["058_employee_operations_defaults_and_schedule_picker.sql"];
 const employeeOperationsDefaultsChecksum = "80952f6b95daf7018992c98820c043018bd5c704c8a16608b3e88aae814906a0";
+const personalEntriesCapabilityMigrations = ["059_personal_entries_capability_ux.sql"];
+const personalEntriesCapabilityChecksum = "29a52d1d73963a920996df36ea5633031156753762a5d7748a774163670f659c";
 const existingMigrations = [...mg02BaseMigrations, ...mg02Migrations];
 const allMigrations = [
   ...existingMigrations, ...foundationEvidenceMigrations,
@@ -151,7 +153,8 @@ const allMigrations = [
   ...v1FirstBusinessBootstrapMigrations, ...v1ControlledEnrollmentMigrations,
   ...v1DailyOperationsReadinessMigrations, ...v1TransactionLifecycleMigrations,
   ...v1DailyOperationsQaRemediationMigrations, ...v1OperationsAdminUxMigrations,
-  ...v1OperationsAdminUxQaRemediationMigrations, ...employeeOperationsDefaultsMigrations
+  ...v1OperationsAdminUxQaRemediationMigrations, ...employeeOperationsDefaultsMigrations,
+  ...personalEntriesCapabilityMigrations
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -738,21 +741,23 @@ describe("forward migration discipline", () => {
       expect(residue.rows).toEqual([{ table_name: null, function_name: null, applied_count: 0 }]);
       const migrated = run("migrate.mjs", url);
       expect(migrated.status, migrated.stderr).toBe(0);
-      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-8)).toEqual([
+      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-9)).toEqual([
         `applied ${migration051}`, "applied 052_v1_controlled_user_enrollment.sql",
         "applied 053_v1_daily_operations_readiness.sql", "applied 054_v1_transaction_lifecycle.sql",
         "applied 055_v1_daily_operations_qa_remediation.sql", "applied 056_v1_operations_admin_ux.sql",
         "applied 057_v1_operations_admin_ux_qa_remediation.sql",
-        "applied 058_employee_operations_defaults_and_schedule_picker.sql"
+        "applied 058_employee_operations_defaults_and_schedule_picker.sql",
+        "applied 059_personal_entries_capability_ux.sql"
       ]);
       const replay = run("migrate.mjs", url);
       expect(replay.status, replay.stderr).toBe(0);
-      expect(replay.stdout.trim().split(/\r?\n/u).slice(-8)).toEqual([
+      expect(replay.stdout.trim().split(/\r?\n/u).slice(-9)).toEqual([
         `unchanged ${migration051}`, "unchanged 052_v1_controlled_user_enrollment.sql",
         "unchanged 053_v1_daily_operations_readiness.sql", "unchanged 054_v1_transaction_lifecycle.sql",
         "unchanged 055_v1_daily_operations_qa_remediation.sql", "unchanged 056_v1_operations_admin_ux.sql",
         "unchanged 057_v1_operations_admin_ux_qa_remediation.sql",
-        "unchanged 058_employee_operations_defaults_and_schedule_picker.sql"
+        "unchanged 058_employee_operations_defaults_and_schedule_picker.sql",
+        "unchanged 059_personal_entries_capability_ux.sql"
       ]);
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -883,7 +888,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-28)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-29)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -911,7 +916,8 @@ describe("forward migration discipline", () => {
           "applied 055_v1_daily_operations_qa_remediation.sql",
           "applied 056_v1_operations_admin_ux.sql",
           "applied 057_v1_operations_admin_ux_qa_remediation.sql",
-          "applied 058_employee_operations_defaults_and_schedule_picker.sql"
+          "applied 058_employee_operations_defaults_and_schedule_picker.sql",
+          "applied 059_personal_entries_capability_ux.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1559,7 +1565,8 @@ describe("forward migration discipline", () => {
           "applied 055_v1_daily_operations_qa_remediation.sql",
           "applied 056_v1_operations_admin_ux.sql",
           "applied 057_v1_operations_admin_ux_qa_remediation.sql",
-          "applied 058_employee_operations_defaults_and_schedule_picker.sql"
+          "applied 058_employee_operations_defaults_and_schedule_picker.sql",
+          "applied 059_personal_entries_capability_ux.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1830,7 +1837,8 @@ describe("forward migration discipline", () => {
           "applied 055_v1_daily_operations_qa_remediation.sql",
           "applied 056_v1_operations_admin_ux.sql",
           "applied 057_v1_operations_admin_ux_qa_remediation.sql",
-          "applied 058_employee_operations_defaults_and_schedule_picker.sql"
+          "applied 058_employee_operations_defaults_and_schedule_picker.sql",
+          "applied 059_personal_entries_capability_ux.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -2042,7 +2050,8 @@ describe("forward migration discipline", () => {
           "applied 055_v1_daily_operations_qa_remediation.sql",
           "applied 056_v1_operations_admin_ux.sql",
           "applied 057_v1_operations_admin_ux_qa_remediation.sql",
-          "applied 058_employee_operations_defaults_and_schedule_picker.sql"
+          "applied 058_employee_operations_defaults_and_schedule_picker.sql",
+          "applied 059_personal_entries_capability_ux.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2307,7 +2316,8 @@ describe("forward migration discipline", () => {
           "applied 055_v1_daily_operations_qa_remediation.sql",
           "applied 056_v1_operations_admin_ux.sql",
           "applied 057_v1_operations_admin_ux_qa_remediation.sql",
-          "applied 058_employee_operations_defaults_and_schedule_picker.sql"
+          "applied 058_employee_operations_defaults_and_schedule_picker.sql",
+          "applied 059_personal_entries_capability_ux.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -3186,7 +3196,7 @@ describe("R2-01 clean checkout migration integrity", () => {
     }
   });
   it("adds only 058 after byte-identical 001-057 history and pins its checksum", () => {
-    expect(allMigrations).toHaveLength(58);
+    expect(allMigrations.slice(0,58)).toHaveLength(58);
     expect(allMigrations.at(57)).toBe(employeeOperationsDefaultsMigrations[0]);
     expect(readdirSync(directory).filter((name) => /^058_.*\.sql$/u.test(name)))
       .toEqual(employeeOperationsDefaultsMigrations);
@@ -3198,7 +3208,20 @@ describe("R2-01 clean checkout migration integrity", () => {
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
   });
-  it("upgrades populated exact 055 state through 056-058 without rewriting protected records", () =>
+  it("adds only 059 after byte-identical approved 001-058 history and pins its checksum", () => {
+    expect(allMigrations).toHaveLength(59);
+    expect(allMigrations.at(58)).toBe(personalEntriesCapabilityMigrations[0]);
+    expect(readdirSync(directory).filter((name) => /^059_.*\.sql$/u.test(name)))
+      .toEqual(personalEntriesCapabilityMigrations);
+    expect(migrationChecksums(readFileSync(resolve(directory,personalEntriesCapabilityMigrations[0] ?? ""))).checksum)
+      .toBe(personalEntriesCapabilityChecksum);
+    for (const name of allMigrations.slice(0,58)) {
+      const blob=spawnSync("git",["show",`90166d26b77a97f690fb127a16ed783bc26eff5c:packages/database/migrations/${name}`],{cwd:root});
+      expect(blob.status,blob.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
+    }
+  });
+  it("upgrades populated exact 055 state through 056-059 without rewriting protected records", () =>
     disposable(async(url)=>{
       await applyExactMigrations(url,allMigrations.slice(0,55));
       const runtimeUrl=new URL(process.env.TEST_DATABASE_URL??"");runtimeUrl.pathname=new URL(url).pathname;
@@ -3221,9 +3244,10 @@ describe("R2-01 clean checkout migration integrity", () => {
             ) row_data)) AS snapshot`,[tenantId,locationId])).rows[0]?.snapshot;
         const migrated=run("migrate.mjs",url);
         expect(migrated.status,migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-3)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-4)).toEqual([
           "applied 056_v1_operations_admin_ux.sql","applied 057_v1_operations_admin_ux_qa_remediation.sql",
-          "applied 058_employee_operations_defaults_and_schedule_picker.sql"
+          "applied 058_employee_operations_defaults_and_schedule_picker.sql",
+          "applied 059_personal_entries_capability_ux.sql"
         ]);
         const after=(await database.query(
           `SELECT jsonb_build_object(

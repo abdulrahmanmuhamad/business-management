@@ -394,7 +394,8 @@ test("employee shell is reduced and revoked locations disappear on the next requ
   await signInWithOtp(page, request, employee.email);
   await expect(page.getByText("Employee", { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Location", { exact: true })).toHaveValue(fixture.locationAId);
-  await expect(page.getByText("My work", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Live operations", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("My entries", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("My schedule", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("Administration", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Workforce", { exact: true })).toHaveCount(0);

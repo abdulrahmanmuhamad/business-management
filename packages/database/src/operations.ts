@@ -541,6 +541,8 @@ export interface PayoutCorrectionInput extends OperationsSessionContext, PayoutE
   readonly invoiceNumber?: string;
   readonly checkNumber?: string;
   readonly paySubjectId?: string;
+  /** Server-only record binding for the authenticated personal evidence path. */
+  readonly personalEvidenceRecordId?: string;
   readonly idempotencyKey: string;
 }
 
@@ -744,8 +746,19 @@ export function correctPayout(
   input: PayoutCorrectionInput
 ): Promise<PayoutMutationResult> {
   const validated = validatePayoutCorrectionInput(input);
-  return withApplicationTransaction(pool, (client) => selectJson(client,
-    `SELECT bm.correct_payout(
+  if (input.personalEvidenceRecordId !== undefined) {
+    assertUuid(input.personalEvidenceRecordId, "personalEvidenceRecordId");
+    if (input.personalEvidenceRecordId !== input.recordId) {
+      throw new TypeError("personalEvidenceRecordId must match recordId.");
+    }
+  }
+  return withApplicationTransaction(pool, async (client) => {
+    if (input.personalEvidenceRecordId !== undefined) {
+      await client.query("SELECT set_config('app.personal_entry_record_id',$1,true)", [
+        input.personalEvidenceRecordId
+      ]);
+    }
+    return selectJson(client, `SELECT bm.correct_payout(
        $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::smallint,$9,$10::uuid[],$11,$12,
        $13,$14,$15,$16,$17,$18,$19,$20
      ) AS result`,
@@ -755,7 +768,8 @@ export function correctPayout(
       input.method, input.purpose, input.amount.currency, input.amount.minorUnits,
       validated.vendorId, validated.otherVendorName, validated.invoiceNumber,
       validated.checkNumber, validated.paySubjectId, input.idempotencyKey]
-  ));
+    );
+  });
 }
 
 export function cancelPayout(

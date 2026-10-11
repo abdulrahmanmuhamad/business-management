@@ -9,7 +9,7 @@ const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" 
 const posixPath = (path: string) => path.replace(/^([A-Za-z]):\\/u, (_match, drive: string) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 const candidateSha = "b".repeat(40);
 const historicalSha = "d037c71d97e959bf47c278d582495aaac2f94b06";
-const candidateHead = "058_employee_operations_defaults_and_schedule_picker.sql";
+const candidateHead = "059_personal_entries_capability_ux.sql";
 const historicalHead = "055_v1_daily_operations_qa_remediation.sql";
 const backupSet = `20260930T172652Z-${historicalSha.slice(0, 12)}`;
 
@@ -63,7 +63,11 @@ function fixture() {
   // Exercise the actual wrapper/common/record validators. Image inspection and
   // Compose execution are controlled mocks; genuine restore is a separate QA gate.
   const commonPath = join(bin, "common.sh");
-  writeFileSync(commonPath, `node() { "$MOCK_NODE" "$@"; }\n${readFileSync(commonPath, "utf8")}`);
+  const common = readFileSync(commonPath, "utf8").replace(
+    'env_value() { node "$STAGING_DIR/ops/read-env-value.mjs" "$1" "$2"; }',
+    'env_value() { local line; while IFS= read -r line; do [[ "$line" == "$2="* ]] && { printf "%s\\n" "${line#*=}"; return; }; done < "$1"; return 1; }'
+  );
+  writeFileSync(commonPath, `node() { "$MOCK_NODE" "$@"; }\n${common}`);
   appendFileSync(commonPath, `
 validate_release_images() {
   node "$STAGING_DIR/ops/validate-release-record.mjs" "$1" >/dev/null
@@ -100,7 +104,8 @@ describe("bounded historical restore wrapper", () => {
     { sha: historicalSha, head: "053_v1_daily_operations_readiness.sql", legacy: false },
     { sha: historicalSha, head: "054_v1_transaction_lifecycle.sql", legacy: false },
     { sha: historicalSha, head: historicalHead, legacy: false },
-    { sha: historicalSha, head: "057_v1_operations_admin_ux_qa_remediation.sql", legacy: false }
+    { sha: historicalSha, head: "057_v1_operations_admin_ux_qa_remediation.sql", legacy: false },
+    { sha: historicalSha, head: "058_employee_operations_defaults_and_schedule_picker.sql", legacy: false }
   ])("selects candidate code and preserves historical identity $head", ({ sha, head, legacy }) => {
     const f = fixture();
     try {

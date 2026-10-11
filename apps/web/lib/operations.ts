@@ -218,6 +218,7 @@ export function createPayoutApplication(pool: DatabasePool, input: OperationsSes
 
 export function correctPayoutApplication(pool: DatabasePool, input: OperationsSessionContext & {
   readonly locationId: string; readonly recordId: string; readonly body: PayoutCorrectionCommand;
+  readonly personalEvidenceRecordId?: string;
   readonly idempotencyKey: string;
 }): Promise<Record<string, unknown>> {
   return correctPayout(pool, {
@@ -225,6 +226,9 @@ export function correctPayoutApplication(pool: DatabasePool, input: OperationsSe
     ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
     locationId: input.locationId,
     recordId: input.recordId,
+    ...(input.personalEvidenceRecordId === undefined ? {} : {
+      personalEvidenceRecordId: input.personalEvidenceRecordId
+    }),
     ...input.body,
     idempotencyKey: input.idempotencyKey
   }).then((result) => safeProject(() => projectPayoutMutationResult(result)));

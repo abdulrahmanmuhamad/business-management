@@ -29,6 +29,25 @@ These are contracts under docs, not SQL or running endpoints. Pending exceptions
 
 BM-014 further amends the unpublished payout contract only. Payout correction and cancellation now return a canonical authorized payout projection plus the immutable revision row, require `Idempotency-Key`, and require exactly one current-head precondition: `expected_version` or `expected_revision_id`. `GET /locations/{locationId}/payouts/{recordId}/revisions` exposes authorized immutable history without audit/outbox/storage internals for full and creator-amount viewers; restricted-only Payroll viewers receive nondisclosing behavior because revision metadata would exceed the accepted restricted stub. Full and creator-amount payout projections carry immutable revision identity and `correction_deadline_at`; the exact seven-field `PayoutRestricted` projection remains unchanged and does not expose revision identity, revision number, correction deadline, cancellation metadata or active-total status. The deadline is exactly initial server save +36 hours and the exact boundary instant is denied for employee/manager self-service correction. Cancellation is retained history, not deletion, excludes the payout from active/current calculations, and preserves Evidence relationships. The event contract remains unchanged because existing reference-only `operation.changed.v1` can reference the payout aggregate without exposing amounts, Payroll fields, Evidence detail or cancellation reason.
 
+## Post-M0 implementation policy reconciliation (P1-GAP-01)
+
+The later owner-approved Operations default in migration 058 supersedes the old
+schedule-window prerequisite only for current, date-effective employee location
+assignments and the Operations View/Create/Edit/Cancel defaults they establish.
+Schedules continue to govern scheduled work, timekeeping, POS responsibility and
+every other contract that expressly requires schedule coverage. Retained personal
+Safe Drop and payout history after an assignment becomes inactive is a separate
+record-bound authority: it never restores the former location's live Operations
+feed or permits new records there. Current membership/session revocation and
+applicable explicit restrictions still deny both personal reads and mutations.
+Personal evidence intake is record-bound and action-bound: an eligible employee
+may add a newly verified operational attachment to that one own manual record,
+while every existing link is retained. This does not grant former-location
+evidence discovery, arbitrary linking, attachment removal or hidden Payroll/mixed
+evidence access, and authority is rechecked for intake, content and linking.
+The implemented slice and its limits are recorded in
+[the P1-GAP-01 acceptance report](../acceptance/P1-GAP-01.md).
+
 ## Remaining inputs and explicit design assumptions
 
 The [blocker register](08_SCHEDULE_AND_BLOCKERS.md) preserves genuine missing names/LLCs, real employee/location setup and schedules/rates/paydays, real machine mappings/report originals, source annotations, provider access and authorized integrations, and future measured compatibility/load/restore evidence. They block their relevant site/adapter/release gates, not a synthetic local BM-005 foundation. BM-005 is explicitly unstarted and awaits the user's next instruction; dependency resolution and full standards validation are its own future deliverables.

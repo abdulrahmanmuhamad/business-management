@@ -13,6 +13,7 @@
     "dev:infra:stop": "node scripts/dev-infra.mjs stop",
     "db:init:local": "node scripts/dev-infra.mjs init",
     "db:seed:demo": "node scripts/seed-demo.mjs",
+    "db:seed:personal-entries-review": "corepack pnpm --filter @bm/database build && node scripts/seed-personal-entries-review.mjs",
     "db:migrate": "corepack pnpm --filter @bm/database migrate",
     "db:migrate:test": "node scripts/run-test-migrations.mjs",
     "db:reset:test": "node scripts/reset-test.mjs",

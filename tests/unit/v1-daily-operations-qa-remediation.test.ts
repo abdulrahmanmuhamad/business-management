@@ -52,8 +52,8 @@ describe("V1 daily-operations focused QA remediation", () => {
     const historical053 = join(directory, "historical-053.env");
     const unsupported = join(directory, "unsupported.env");
     try {
-      writeFileSync(candidate, releaseRecord("b".repeat(40), "058_employee_operations_defaults_and_schedule_picker.sql", "candidate"));
-      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), "058_employee_operations_defaults_and_schedule_picker.sql", "candidate", true));
+      writeFileSync(candidate, releaseRecord("b".repeat(40), "059_personal_entries_capability_ux.sql", "candidate"));
+      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), "059_personal_entries_capability_ux.sql", "candidate", true));
       writeFileSync(historical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(fabricatedHistorical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old"));
       writeFileSync(mismatchedHistorical, releaseRecord("a".repeat(40), "052_v1_controlled_user_enrollment.sql", "old", true));
@@ -98,17 +98,25 @@ describe("V1 daily-operations focused QA remediation", () => {
         copyFileSync(join(root, "infra", "staging", "bin", name), join(bin, name));
         chmodSync(join(bin, name), 0o755);
       }
+      const copiedDeploy=join(bin,"deploy.sh");
+      writeFileSync(copiedDeploy,readFileSync(copiedDeploy,"utf8").replace(
+        '"$SCRIPT_DIR/preflight.sh"',
+        // The copied preflight contains only common.sh plus require_files. Call
+        // the same real helper in-process so Windows process startup cannot
+        // consume this test's fixed five-second behavioral budget.
+        'require_files'
+      ));
       const copiedCommon=join(bin,"common.sh");
       writeFileSync(copiedCommon,readFileSync(copiedCommon,"utf8").replace(
         'env_value() { node "$STAGING_DIR/ops/read-env-value.mjs" "$1" "$2"; }',
-        'env_value() { sed -n "s/^$2=//p" "$1"; }'
+        'env_value() { local line; while IFS= read -r line; do [[ "$line" == "$2="* ]] && { printf "%s\\n" "${line#*=}"; return; }; done < "$1"; return 1; }'
       ));
       for (const name of ["read-env-value.mjs", "validate-release-record.mjs", "verify-backup.sh"]) {
         copyFileSync(join(root, "infra", "staging", "ops", name), join(ops, name));
       }
       writeFileSync(join(bin, "preflight.sh"), `#!/usr/bin/env bash\nset -Eeuo pipefail\nsource "$(cd -- "$(dirname -- "${"${BASH_SOURCE[0]}"}")" && pwd -P)/common.sh"\nrequire_files\n`);
       chmodSync(join(bin, "preflight.sh"), 0o755);
-      writeFileSync(candidate, releaseRecord(candidateSha, "058_employee_operations_defaults_and_schedule_picker.sql", "candidate"));
+      writeFileSync(candidate, releaseRecord(candidateSha, "059_personal_entries_capability_ux.sql", "candidate"));
       writeFileSync(join(releaseStore, "current.env"), releaseRecord(oldSha, "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(secrets, "POSTGRES_DATABASE=synthetic\n");
       writeFileSync(deployment, "COMPOSE_PROJECT_NAME=bm_qa_release\nBM_MAIL_EGRESS_NETWORK=laila26-staging-mail-egress\n");
@@ -116,9 +124,19 @@ describe("V1 daily-operations focused QA remediation", () => {
       writeFileSync(wrapper, `#!/usr/bin/env bash
 set -Eeuo pipefail
 install() {
-  if [[ " $* " == *" -d "* ]]; then mkdir -p -- "${"${@: -1}"}"; else cp -- "${"${@: -2:1}"}" "${"${@: -1}"}"; fi
+  if [[ " $* " == *" -d "* ]]; then return; fi
+  local source="${"${@: -2:1}"}" target="${"${@: -1}"}" line
+  : > "$target"
+  while IFS= read -r line || [[ -n "$line" ]]; do printf '%s\\n' "$line" >> "$target"; done < "$source"
 }
 sha256sum() { printf '%s  %s\\n' '${"e".repeat(64)}' "${"$1"}"; }
+cut() { local line; IFS= read -r line; printf '%s\\n' "${"${line%% *}"}"; }
+grep() { return 1; }
+date() { printf '%s\\n' '2026-09-29T12:00:00Z'; }
+sed() {
+  local line prefix='Encrypted coordinated backup set created: '
+  while IFS= read -r line; do [[ "$line" == "$prefix"* ]] && printf '%s\\n' "${"${line#$prefix}"}"; done
+}
 node() {
   if [[ "${"${1:-}"}" == *validate-release-record.mjs ]]; then
     printf '%s\\n' "$*" >> "$MOCK_VALIDATOR_LOG"
@@ -133,11 +151,11 @@ docker() {
     else echo "$CANDIDATE_RELEASE_SHA"; fi
   elif [[ "$*" == *"exec -T postgres psql"* ]]; then echo yes
   elif [[ "$*" == *"run --rm -T --entrypoint /bin/bash backup-verify -s --"* ]]; then
-    cmp -s - "$MOCK_VERIFIER_SCRIPT" || return 1
+    [[ "$(< /dev/stdin)" == "$(< "$MOCK_VERIFIER_SCRIPT")" ]] || return 1
     return "$MOCK_VERIFY_EXIT"
   elif [[ "$*" == *"run --rm backup"* ]]; then echo "Encrypted coordinated backup set created: 20260929T120000Z-${oldSha.slice(0,12)}"; fi
 }
-export -f install sha256sum node docker
+export -f install sha256sum cut grep date sed node docker
 source '${posixPath(join(bin, "deploy.sh"))}'
 `);
       const inheritedEnvironment=Object.fromEntries(Object.entries(process.env)

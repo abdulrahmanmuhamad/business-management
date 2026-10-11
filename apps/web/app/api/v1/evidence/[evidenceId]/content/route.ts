@@ -1,8 +1,12 @@
 import {
   commitEvidenceContent,
+  commitPersonalEntryEvidenceContent,
   getEvidenceContentReplay,
   getEvidenceUploadContext,
-  recordEvidenceReconciliationMarker
+  getPersonalEntryEvidenceContentReplay,
+  getPersonalEntryEvidenceUploadContext,
+  recordEvidenceReconciliationMarker,
+  recordPersonalEntryEvidenceReconciliationMarker
 } from "@bm/database";
 import {
   buildPrivateEvidenceObjectKey,
@@ -38,6 +42,7 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
     return evidenceError("INVALID_REQUEST", 400, "A valid idempotency key and binary content type are required.");
   }
   let uploadContext;
+  let personal = false;
   try {
     uploadContext = await getEvidenceUploadContext(policyPool(), {
       sessionId: current.session.session.id,
@@ -46,6 +51,12 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
       }),
       evidenceId
     });
+    if (uploadContext === null && current.policy.supportGrantId === undefined) {
+      uploadContext = await getPersonalEntryEvidenceUploadContext(policyPool(), {
+        sessionId: current.session.session.id, evidenceId
+      });
+      personal = uploadContext !== null;
+    }
     if (uploadContext === null) {
       return evidenceError("NOT_FOUND", 404, "Evidence was not found.");
     }
@@ -62,7 +73,11 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
   };
   let replay;
   try {
-    replay = await getEvidenceContentReplay(policyPool(), { ...actor, evidenceId, idempotencyKey });
+    replay = personal
+      ? await getPersonalEntryEvidenceContentReplay(policyPool(), {
+        sessionId: current.session.session.id, evidenceId, idempotencyKey
+      })
+      : await getEvidenceContentReplay(policyPool(), { ...actor, evidenceId, idempotencyKey });
   } catch (error) {
     return evidenceDatabaseError(error, "Evidence upload replay status is temporarily unavailable.");
   }
@@ -133,8 +148,8 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
   }
 
   try {
-    const committed = await commitEvidenceContent(policyPool(), {
-      ...actor, evidenceId, expectedEvidenceVersion, objectVersion,
+    const content = {
+      evidenceId, expectedEvidenceVersion, objectVersion,
       actualMediaType: inspection.actualMediaType,
       actualByteSize: Number(inspection.byteSize),
       actualChecksumSha256: inspection.sha256,
@@ -143,7 +158,12 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
         providerObjectVersion: stored.providerObjectVersion
       }),
       idempotencyKey
-    });
+    };
+    const committed = personal
+      ? await commitPersonalEntryEvidenceContent(policyPool(), {
+        sessionId: current.session.session.id, ...content
+      })
+      : await commitEvidenceContent(policyPool(), { ...actor, ...content });
     return Response.json({
       operation_id: committed.operation_id,
       state: "queued",
@@ -156,15 +176,24 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
     // Publication is immutable and private. If the DB outcome is failed or
     // unknown, retain the object and best-effort record Foundation-owned
     // reconciliation identity. A later identical retry can converge safely.
-    await recordEvidenceReconciliationMarker(policyPool(), {
-      ...actor, evidenceId, objectVersion,
+    const marker = {
+      evidenceId, objectVersion,
       storageProvider: stored.provider, storageKey: stored.key,
       observedByteSize: Number(stored.byteSize), observedChecksumSha256: stored.sha256,
       ...(stored.providerObjectVersion === undefined ? {} : {
         providerObjectVersion: stored.providerObjectVersion
       }),
       idempotencyKey: evidenceReconciliationKey(idempotencyKey, objectVersion)
-    }).catch(() => undefined);
+    };
+    if (personal) {
+      await recordPersonalEntryEvidenceReconciliationMarker(policyPool(), {
+        sessionId: current.session.session.id, ...marker
+      }).catch(() => undefined);
+    } else {
+      await recordEvidenceReconciliationMarker(policyPool(), {
+        ...actor, ...marker
+      }).catch(() => undefined);
+    }
     return evidenceDatabaseError(error, "Evidence storage succeeded, but the database outcome is unavailable.");
   }
 }

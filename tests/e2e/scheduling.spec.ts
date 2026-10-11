@@ -98,6 +98,7 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   await signInWithOtp(page, request, ownerEmail);
   const date = new Date().toISOString().slice(0, 10);
   const nextDate = shiftIsoDate(date, 1);
+  const scheduleWeekdays = [isoWeekday(date), isoWeekday(nextDate)].toSorted((left, right) => left - right);
   const templateResponse = await page.request.post(`/api/v1/locations/${locationId}/shift-templates`, {
     headers: mutationHeaders(`e2e-template-${randomUUID()}`),
     data: {
@@ -122,7 +123,7 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
       assignments: [{
         subject_membership_id: subjectMembershipId,
         shift_template_id: template.id,
-        weekdays: [isoWeekday(date), isoWeekday(nextDate)]
+        weekdays: scheduleWeekdays
       }]
     }
   });
@@ -179,7 +180,7 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
     id: draft.id, state: "published", patterns: [{
       subject_membership_id: subjectMembershipId,
       shift_template_id: template.id,
-      weekdays: [isoWeekday(date), isoWeekday(nextDate)]
+      weekdays: scheduleWeekdays
     }]
   });
   expect((await page.request.get(

@@ -105,7 +105,8 @@ describe("bounded historical restore wrapper", () => {
     { sha: historicalSha, head: "054_v1_transaction_lifecycle.sql", legacy: false },
     { sha: historicalSha, head: historicalHead, legacy: false },
     { sha: historicalSha, head: "057_v1_operations_admin_ux_qa_remediation.sql", legacy: false },
-    { sha: historicalSha, head: "058_employee_operations_defaults_and_schedule_picker.sql", legacy: false }
+    { sha: historicalSha, head: "058_employee_operations_defaults_and_schedule_picker.sql", legacy: false },
+    { sha: historicalSha, head: "059_personal_entries_capability_ux.sql", legacy: false }
   ])("selects candidate code and preserves historical identity $head", ({ sha, head, legacy }) => {
     const f = fixture();
     try {

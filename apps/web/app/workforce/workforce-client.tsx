@@ -15,16 +15,19 @@ import {
   type PageResult
 } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
+import { WeeklyWorkforceComparison } from "./weekly-workforce-comparison";
 
 interface WorkforceClientProps {
   readonly locationId: string;
   readonly locationName: string;
+  readonly timezone: string;
   readonly capabilities: WorkforceCapabilities;
 }
 
 export interface WorkforceCapabilities {
   readonly canViewAssignments: boolean;
   readonly canViewLocationRecords: boolean;
+  readonly canViewWeeklyManagement: boolean;
   readonly canCreateManagerTime: boolean;
   readonly canCreateManagerUnscheduled: boolean;
   readonly canCorrectLocationRecords: boolean;
@@ -45,7 +48,7 @@ function Notice({ state }: { readonly state: ApiState }) {
   return <p className={`module-message module-message--${state.tone}`} role={state.tone === "error" ? "alert" : "status"}>{state.message}</p>;
 }
 
-type WorkSelection = { readonly kind: "own-log" | "manager-log" | "own-exception" | "review-exception"; readonly record: ApiRecord };
+export type WorkSelection = { readonly kind: "own-log" | "manager-log" | "own-exception" | "review-exception"; readonly record: ApiRecord };
 function WorkList({ title, items, kind, onSelect }: { readonly title: string; readonly items: readonly ApiRecord[]; readonly kind: WorkSelection["kind"]; readonly onSelect: (selection: WorkSelection) => void }) {
   return (
     <section className="record-panel">
@@ -64,7 +67,7 @@ function WorkList({ title, items, kind, onSelect }: { readonly title: string; re
   );
 }
 
-export function WorkforceClient({ locationId, locationName, capabilities }: WorkforceClientProps) {
+export function WorkforceClient({ locationId, locationName, timezone, capabilities }: WorkforceClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [ownLocations, setOwnLocations] = useState<readonly ApiRecord[]>([]);
   const [ownTimeLogs, setOwnTimeLogs] = useState<readonly ApiRecord[]>([]);
@@ -253,6 +256,9 @@ export function WorkforceClient({ locationId, locationName, capabilities }: Work
         <button className="module-button module-button--secondary" type="button" onClick={() => void load()}>Refresh</button>
       </div>
       <Notice state={status} />
+      <WeeklyWorkforceComparison locationId={locationId} timezone={timezone}
+        managementScope={capabilities.canViewWeeklyManagement}
+        onOpenRecord={setSelected} />
       {!capabilities.canCreateManagerTime && !capabilities.canCreateManagerUnscheduled &&
        !capabilities.canManageEmployeeLocations && !capabilities.canManageRates &&
        !capabilities.canManagePaydays && !capabilities.canReviewUnscheduled ? (

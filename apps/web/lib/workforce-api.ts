@@ -10,6 +10,8 @@ import {
   type OwnEmployeeLocationProjection,
   type TimeLogProjection,
   type UnscheduledWorkProjection,
+  type WeeklyWorkforceComparison,
+  type WeeklyWorkforceStatus,
   type WorkforceContinuation
 } from "@bm/database";
 import { isScheduleJsonRequest, readScheduleJson, scheduleIdempotencyKey } from "./scheduling-api";
@@ -196,6 +198,114 @@ export function projectEmployeeLocation(value: EmployeeLocationProjection) { ret
 export function projectOwnEmployeeLocation(value: OwnEmployeeLocationProjection) { return { id: value.id, location_id: value.location_id,
   location_name: value.location_name, timezone: value.timezone, status: value.status }; }
 export function projectReceipt(value: MutationReceipt) { return { id: value.id, version: value.version, status: value.status, request_id: value.request_id }; }
+
+export interface WeeklyWorkforceCursorScope {
+  readonly mode: "self" | "management";
+  readonly actorUserId: string;
+  readonly sessionId: string;
+  readonly tenantId: string;
+  readonly supportGrantId: string | null;
+  readonly locationId: string;
+  readonly weekStart: string;
+  readonly employeeLocationId: string | null;
+  readonly statuses: readonly WeeklyWorkforceStatus[];
+  readonly limit: number | null;
+}
+
+export interface WeeklyWorkforceCursorState {
+  readonly v: 1;
+  readonly asOf: string;
+  readonly headFence: string;
+  readonly after: {
+    readonly sortAt: string;
+    readonly sortKind: 1 | 2 | 3;
+    readonly rowId: string;
+  };
+}
+
+const WEEKLY_CURSOR_DOMAIN = "bm:weekly-workforce-cursor:v1";
+function weeklyCursorKey(secret: string) {
+  return createHash("sha256").update(WEEKLY_CURSOR_DOMAIN).update("\0").update(secret).digest();
+}
+function exactWeeklyScope(stored: WeeklyWorkforceCursorScope, requested: WeeklyWorkforceCursorScope): boolean {
+  return stored.mode === requested.mode && stored.actorUserId === requested.actorUserId &&
+    stored.sessionId === requested.sessionId && stored.tenantId === requested.tenantId &&
+    stored.supportGrantId === requested.supportGrantId && stored.locationId === requested.locationId &&
+    stored.weekStart === requested.weekStart && stored.employeeLocationId === requested.employeeLocationId &&
+    JSON.stringify(stored.statuses) === JSON.stringify(requested.statuses) &&
+    (requested.limit === null || stored.limit === requested.limit);
+}
+export function encodeWeeklyWorkforceCursor(
+  secret: string,
+  scope: WeeklyWorkforceCursorScope,
+  state: WeeklyWorkforceCursorState
+): string {
+  if (scope.limit === null || scope.limit < 1 || scope.limit > 100 || state.v !== 1 ||
+      !instant(state.asOf) || !/^[0-9a-f]{64}$/u.test(state.headFence) ||
+      !instant(state.after.sortAt) || ![1, 2, 3].includes(state.after.sortKind) ||
+      !uuid(state.after.rowId)) {
+    throw new TypeError("Weekly workforce cursor state is invalid.");
+  }
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", weeklyCursorKey(secret), nonce);
+  cipher.setAAD(Buffer.from(WEEKLY_CURSOR_DOMAIN));
+  const encrypted = Buffer.concat([
+    cipher.update(JSON.stringify({ scope, state }), "utf8"),
+    cipher.final()
+  ]);
+  const token = `v1.${nonce.toString("base64url")}.${encrypted.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}`;
+  if (token.length > 2500) throw new TypeError("Weekly workforce cursor is too long.");
+  return token;
+}
+export function parseWeeklyWorkforceCursor(
+  value: string,
+  secret: string,
+  scope: WeeklyWorkforceCursorScope
+): { readonly scope: WeeklyWorkforceCursorScope; readonly state: WeeklyWorkforceCursorState } | null {
+  if (value.length < 1 || value.length > 2500) return null;
+  const [v, n, e, t, extra] = value.split(".");
+  if (v !== "v1" || !n || !e || !t || extra !== undefined) return null;
+  try {
+    const nonce = Buffer.from(n, "base64url");
+    const encrypted = Buffer.from(e, "base64url");
+    const tag = Buffer.from(t, "base64url");
+    if (nonce.length !== 12 || tag.length !== 16 || n !== nonce.toString("base64url") ||
+        e !== encrypted.toString("base64url") || t !== tag.toString("base64url")) return null;
+    const decipher = createDecipheriv("aes-256-gcm", weeklyCursorKey(secret), nonce);
+    decipher.setAAD(Buffer.from(WEEKLY_CURSOR_DOMAIN));
+    decipher.setAuthTag(tag);
+    const decoded = JSON.parse(Buffer.concat([
+      decipher.update(encrypted), decipher.final()
+    ]).toString("utf8")) as { scope?: unknown; state?: unknown };
+    if (decoded.scope === null || typeof decoded.scope !== "object" ||
+        decoded.state === null || typeof decoded.state !== "object") return null;
+    const storedScope = decoded.scope as WeeklyWorkforceCursorScope;
+    const state = decoded.state as WeeklyWorkforceCursorState;
+    if (!exactWeeklyScope(storedScope, scope) || storedScope.limit === null || state.v !== 1 ||
+        !instant(state.asOf) || !/^[0-9a-f]{64}$/u.test(state.headFence) ||
+        state.after === null || typeof state.after !== "object" || !instant(state.after.sortAt) ||
+        ![1, 2, 3].includes(state.after.sortKind) || !uuid(state.after.rowId)) return null;
+    return { scope: storedScope, state };
+  } catch {
+    return null;
+  }
+}
+
+export function projectWeeklyWorkforce(
+  value: WeeklyWorkforceComparison,
+  nextCursor: string | null
+) {
+  return {
+    location: value.location,
+    week: value.week,
+    as_of: value.as_of,
+    scope: value.scope,
+    employees: value.employees,
+    summary: value.summary,
+    items: value.items,
+    next_cursor: nextCursor
+  } as const;
+}
 
 export interface WorkforceCursorScope { readonly family: WorkforceContinuation["family"]; readonly mode: WorkforceContinuation["mode"];
   readonly actorUserId: string; readonly sessionId: string; readonly tenantId: string; readonly supportGrantId: string | null;

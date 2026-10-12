@@ -51,6 +51,7 @@ export type BusinessReadOperation =
   | "workforce.time_log.read"
   | "workforce.employee_location.read"
   | "workforce.unscheduled.read"
+  | "workforce.weekly_comparison.read"
   | "payroll.pay.read"
   | "payroll.advance.read"
   | "payroll.repayment.read"

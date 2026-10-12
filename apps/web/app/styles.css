@@ -285,6 +285,42 @@ button.record-row { cursor: pointer; }
 .module-form--inline { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .module-form--inline h2, .module-form--inline .field-note { grid-column: 1 / -1; }
 
+.weekly-workforce { display: grid; gap: 1rem; }
+.weekly-workforce__heading { margin-bottom: 0; }
+.weekly-workforce__heading h2 { margin-bottom: .3rem; }
+.weekly-workforce__controls {
+  display: grid; grid-template-columns: minmax(16rem, auto) repeat(3, minmax(10rem, 1fr));
+  align-items: end; gap: .75rem; padding: .85rem; border: 1px solid #dce4ee;
+  border-radius: .65rem; background: #f8fafc;
+}
+.weekly-workforce__week-buttons { display: flex; flex-wrap: wrap; gap: .45rem; }
+.weekly-workforce__week-buttons .module-button { min-height: 2.85rem; }
+.weekly-summary {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .55rem; margin: 0;
+}
+.weekly-summary div { min-width: 0; padding: .8rem; border: 1px solid #dfe7ef; border-radius: .6rem; background: #f9fbfd; }
+.weekly-summary dt { color: #607188; font-size: .7rem; font-weight: 800; text-transform: uppercase; }
+.weekly-summary dd { margin: .28rem 0 0; overflow-wrap: anywhere; color: #17314d; font-size: 1rem; font-weight: 900; }
+.weekly-workforce__snapshot { margin: 0; }
+.weekly-rows { display: grid; gap: .7rem; }
+.weekly-row {
+  display: grid; grid-template-columns: minmax(10rem, .8fr) minmax(24rem, 2fr) auto;
+  align-items: start; gap: .9rem; padding: .9rem; border: 1px solid #d8e2ec;
+  border-radius: .7rem; background: #fff;
+}
+.weekly-row__identity { display: grid; gap: .3rem; min-width: 0; }
+.weekly-row__identity > strong { color: #18314d; }
+.weekly-row__identity > span { color: #607188; font-size: .76rem; line-height: 1.35; }
+.weekly-row__badges { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .25rem; }
+.weekly-row__times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: 0; }
+.weekly-row__times div { min-width: 0; padding: .6rem; border-left: 3px solid #c6d9eb; background: #f8fafc; }
+.weekly-row__times dt { margin-bottom: .25rem; color: #526981; font-size: .7rem; font-weight: 850; text-transform: uppercase; }
+.weekly-row__times dd { margin: 0; overflow-wrap: anywhere; color: #213850; font-size: .76rem; line-height: 1.45; }
+.weekly-row__times dd strong { color: #17314d; }
+.weekly-row__actions { display: grid; gap: .4rem; min-width: 8rem; }
+.weekly-row__actions .module-button { min-height: 2.4rem; padding: .45rem .65rem; font-size: .76rem; }
+.weekly-workforce__more { justify-self: start; }
+
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 3px solid var(--focus-ring, #1769aa); outline-offset: 2px;
 }
@@ -297,6 +333,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 60rem) {
   .top-bar-profile__copy { display: none; }
   .top-bar { grid-template-columns: auto minmax(15rem, 1fr) auto; }
+  .weekly-workforce__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .weekly-workforce__week-buttons { grid-column: 1 / -1; }
+  .weekly-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .weekly-row { grid-template-columns: minmax(9rem, .7fr) minmax(0, 2fr); }
+  .weekly-row__actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; }
 }
 
 @media (max-width: 48rem) {
@@ -335,6 +376,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .detail-grid, .module-form--inline { grid-template-columns: 1fr; }
   .module-form--inline h2, .module-form--inline .field-note { grid-column: auto; }
   .module-toolbar { display: grid; align-items: stretch; }
+  .weekly-workforce__controls, .weekly-summary, .weekly-row, .weekly-row__times { grid-template-columns: 1fr; }
+  .weekly-workforce__week-buttons { grid-column: auto; }
+  .weekly-row__actions { grid-column: auto; }
   .welcome-panel::after { right: -7rem; }
   .support-banner { grid-template-columns: auto 1fr; }
   .support-banner .access-badge { grid-column: 2; }

@@ -3132,6 +3132,93 @@
       }
     },
     {
+      "name": "P1-GAP-03 exact weekly workforce comparison",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": true,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": ["recorded", "late_start", "extra_recorded_time"],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": []
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": { "view_plan": true }
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "P1-GAP-03 rejects attendance as a weekly status claim",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": { "id": "00000000-0000-4000-8000-000000000002", "name": "Synthetic East", "timezone": "America/New_York" },
+        "week": { "start_date": "2026-10-05", "end_date_exclusive": "2026-10-12", "starts_at": "2026-10-05T04:00:00Z", "ends_at": "2026-10-12T04:00:00Z" },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "self",
+        "employees": [],
+        "summary": { "planned_seconds": "0", "recorded_gross_seconds": "0", "break_seconds": "0", "recorded_net_seconds": "0", "gross_variance_seconds": "0", "net_variance_seconds": "0", "row_count": 1, "complete": true, "attendance_claim": false },
+        "items": [
+          { "row_id": "00000000-0000-4000-8000-000000000006", "kind": "planned", "employee_location_id": "00000000-0000-4000-8000-000000000004", "subject_membership_id": "00000000-0000-4000-8000-000000000005", "employee_label": "You", "employee_status": "active", "statuses": ["attended"], "planned": null, "recorded": null, "differences": null, "capabilities": { "view_plan": true } }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
       "name": "business bootstrap completed event",
       "schema": "OutboxEvent",
       "valid": true,

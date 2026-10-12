@@ -88,6 +88,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       operations,
       { id: "my_entries", label: "My entries", href: "/my-entries" },
       schedule,
+      { id: "workforce", label: "My week", href: moduleHref("/workforce", selection) },
       pay,
       pos,
       { id: "documents", label: "Documents", supportingText: "Available in a later milestone" }

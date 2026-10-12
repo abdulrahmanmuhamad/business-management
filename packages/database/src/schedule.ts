@@ -198,12 +198,17 @@ export interface ScheduleReplacementOverrideImpact {
   readonly overrideId: string;
   readonly overrideVersion: number;
   readonly localDate: string;
+  readonly targetAssignmentId: string;
+  readonly targetAssignmentVersion: number;
   readonly effectiveAssignmentId: string;
+  readonly effectiveAssignmentVersion: number;
   readonly effectiveSubjectMembershipId: string;
   readonly effectiveStartsAt: string;
   readonly effectiveEndsAt: string;
   readonly proposedAssignments: readonly {
     readonly subjectMembershipId: string;
+    readonly employeeLocationId: string;
+    readonly locationShiftTemplateId: string;
     readonly startsAt: string;
     readonly endsAt: string;
   }[];
@@ -212,6 +217,8 @@ export interface ScheduleReplacementOverrideImpact {
 }
 
 export interface ScheduleReplacementOverrideReview {
+  readonly reviewReceiptId: string;
+  readonly reviewExpiresAt: string;
   readonly publishedScheduleId: string | null;
   readonly publishedScheduleVersion: number | null;
   readonly draftScheduleId: string;
@@ -670,8 +677,7 @@ export function publishScheduleDraftIntent(
     readonly scheduleVersionId: string;
     readonly expectedScheduleVersion: number;
     readonly assignments: readonly PublishedDraftAssignmentInput[];
-    readonly reviewedPublishedScheduleVersion?: number | null;
-    readonly acknowledgedOverrideIds?: readonly string[];
+    readonly reviewReceiptId?: string | null;
     readonly idempotencyKey: string;
   }
 ): Promise<PublishScheduleResult> {
@@ -684,11 +690,10 @@ export function publishScheduleDraftIntent(
     assertNonNegativeInteger(Math.abs(assignment.endUtcOffsetSeconds), "End UTC offset magnitude");
   }
   return withApplicationTransaction(pool, (client) => selectJson(
-    client, "SELECT bm.publish_schedule_draft_intent_reviewed($1,$2,$3,$4,$5::jsonb,$6,$7::uuid[],$8) AS result",
+    client, "SELECT bm.publish_schedule_draft_intent_reviewed($1,$2,$3,$4,$5::jsonb,$6::uuid,$7) AS result",
     [input.sessionId, supportId(input), input.scheduleVersionId,
       input.expectedScheduleVersion, JSON.stringify(input.assignments),
-      input.reviewedPublishedScheduleVersion ?? null,
-      [...(input.acknowledgedOverrideIds ?? [])], input.idempotencyKey]
+      input.reviewReceiptId ?? null, input.idempotencyKey]
   ));
 }
 

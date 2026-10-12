@@ -120,8 +120,7 @@ export async function commitSchedulePublication(
   input: ScheduleSessionContext & {
     readonly prepared: PreparedSchedulePublication;
     readonly expectedScheduleVersion: number;
-    readonly reviewedPublishedScheduleVersion?: number | null;
-    readonly acknowledgedOverrideIds?: readonly string[];
+    readonly reviewReceiptId?: string | null;
     readonly idempotencyKey: string;
   }
 ) {
@@ -130,10 +129,7 @@ export async function commitSchedulePublication(
     scheduleVersionId: input.prepared.draft.scheduleVersionId,
     expectedScheduleVersion: input.expectedScheduleVersion,
     assignments: input.prepared.assignments,
-    ...(input.reviewedPublishedScheduleVersion === undefined ? {} : {
-      reviewedPublishedScheduleVersion: input.reviewedPublishedScheduleVersion
-    }),
-    acknowledgedOverrideIds: input.acknowledgedOverrideIds ?? [],
+    ...(input.reviewReceiptId === undefined ? {} : { reviewReceiptId: input.reviewReceiptId }),
     idempotencyKey: input.idempotencyKey
   });
 }
@@ -144,8 +140,7 @@ export async function publishPersistedSchedule(
     readonly locationId: string;
     readonly scheduleVersionId: string;
     readonly expectedScheduleVersion: number;
-    readonly reviewedPublishedScheduleVersion?: number | null;
-    readonly acknowledgedOverrideIds?: readonly string[];
+    readonly reviewReceiptId?: string | null;
     readonly idempotencyKey: string;
   }
 ) {
@@ -153,10 +148,7 @@ export async function publishPersistedSchedule(
   const published = await commitSchedulePublication(pool, {
     ...sessionInput(input), prepared,
     expectedScheduleVersion: input.expectedScheduleVersion,
-    ...(input.reviewedPublishedScheduleVersion === undefined ? {} : {
-      reviewedPublishedScheduleVersion: input.reviewedPublishedScheduleVersion
-    }),
-    acknowledgedOverrideIds: input.acknowledgedOverrideIds ?? [],
+    ...(input.reviewReceiptId === undefined ? {} : { reviewReceiptId: input.reviewReceiptId }),
     idempotencyKey: input.idempotencyKey
   });
   return { prepared, published };

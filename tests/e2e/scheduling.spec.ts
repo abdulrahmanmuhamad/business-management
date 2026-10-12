@@ -422,6 +422,66 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   );
   expect(newKeyStale.status()).toBe(409);
 
+  const reviewedDraftResponse = await page.request.post(`/api/v1/locations/${locationId}/schedules`, {
+    headers: mutationHeaders(`e2e-reviewed-draft-a-${randomUUID()}`),
+    data: {
+      from_date: date, through_date: nextDate, timezone: "America/New_York",
+      assignments: [{ subject_membership_id: subjectMembershipId,
+        shift_template_id: template.id, weekdays: scheduleWeekdays }]
+    }
+  });
+  expect(reviewedDraftResponse.status()).toBe(200);
+  const reviewedDraft = await reviewedDraftResponse.json() as { id: string; version: number };
+  const reviewResponse = await page.request.get(
+    `/api/v1/locations/${locationId}/schedules/${reviewedDraft.id}/replacement-impact`
+  );
+  expect(reviewResponse.status()).toBe(200);
+  const reviewEvidence = await reviewResponse.json() as {
+    reviewReceiptId: string; reviewExpiresAt: string; impacts: unknown[];
+  };
+  expect(reviewEvidence.reviewReceiptId).toMatch(/^[0-9a-f-]{36}$/u);
+  expect(reviewEvidence.impacts).not.toHaveLength(0);
+  const malformedReceipt = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${reviewedDraft.id}/publish`, {
+      headers: mutationHeaders(`e2e-publish-malformed-receipt-${randomUUID()}`),
+      data: { expected_version: reviewedDraft.version, review_receipt_id: "not-a-uuid" }
+    }
+  );
+  expect(malformedReceipt.status()).toBe(400);
+  const legacyAcknowledgment = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${reviewedDraft.id}/publish`, {
+      headers: mutationHeaders(`e2e-publish-legacy-ack-${randomUUID()}`),
+      data: {
+        expected_version: reviewedDraft.version,
+        reviewed_published_schedule_version: overridden.version,
+        acknowledged_override_ids: []
+      }
+    }
+  );
+  expect(legacyAcknowledgment.status()).toBe(409);
+  const otherDraftResponse = await page.request.post(`/api/v1/locations/${locationId}/schedules`, {
+    headers: mutationHeaders(`e2e-reviewed-draft-b-${randomUUID()}`),
+    data: {
+      from_date: date, through_date: nextDate, timezone: "America/New_York",
+      assignments: [{ subject_membership_id: subjectMembershipId,
+        shift_template_id: template.id, weekdays: scheduleWeekdays.slice(0, 1) }]
+    }
+  });
+  expect(otherDraftResponse.status()).toBe(200);
+  const otherDraft = await otherDraftResponse.json() as { id: string; version: number };
+  const crossDraftPublish = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${otherDraft.id}/publish`, {
+      headers: mutationHeaders(`e2e-publish-cross-draft-${randomUUID()}`),
+      data: { expected_version: otherDraft.version, review_receipt_id: reviewEvidence.reviewReceiptId }
+    }
+  );
+  expect(crossDraftPublish.status()).toBe(409);
+  const unchangedAfterDenials = await page.request.get(`/api/v1/locations/${locationId}/assignments?limit=100`);
+  expect(unchangedAfterDenials.status()).toBe(200);
+  expect(await unchangedAfterDenials.json()).toMatchObject({
+    snapshot: { schedule_id: draft.id, version: overridden.version }
+  });
+
   const changedSnapshot = await page.request.get(
     `/api/v1/locations/${locationId}/assignments?limit=1&cursor=${encodeURIComponent(cursor)}`
   );
@@ -518,6 +578,56 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   await expect(overrideImpact.getByText("Override history is retained.").first()).toBeVisible();
   const publishReplacement = page.getByRole("button", { name: "Publish Current Draft" });
   await expect(publishReplacement).toBeDisabled();
+  const weekdayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const reviewedWeekday = weekdayNames[(scheduleWeekdays[0] ?? 1) - 1];
+  if (reviewedWeekday === undefined) throw new Error("Reviewed weekday fixture missing.");
+  await page.getByLabel(reviewedWeekday, { exact: true }).first().uncheck();
+  await expect(overrideImpact).toHaveCount(0);
+  await expect(publishReplacement).toBeDisabled();
+  await page.getByRole("button", { name: "Review Replacement" }).click();
+  await expect(page.getByRole("heading", { name: "Final Replacement Confirmation" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm And Create Draft" }).click();
+  await expect(overrideImpact.getByRole("heading", { name: "Dated Override Impact" })).toBeVisible();
+  const reviewedFormFromDate = await page.getByLabel("From date").inputValue();
+  const reviewedFormThroughDate = await page.getByLabel("Through date").inputValue();
+  const afterReviewBaselineResponse = await page.request.get(
+    `/api/v1/locations/${locationId}/assignments?limit=100`
+  );
+  expect(afterReviewBaselineResponse.status()).toBe(200);
+  const afterReviewBaseline = await afterReviewBaselineResponse.json() as {
+    items: { id: string; subject_membership_id: string; starts_at: string; ends_at: string }[];
+    snapshot: { schedule_id: string; version: number };
+  };
+  const afterReviewTarget = afterReviewBaseline.items[0];
+  if (afterReviewTarget === undefined) throw new Error("Post-review override target missing.");
+  const afterReviewOverride = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${afterReviewBaseline.snapshot.schedule_id}/overrides`, {
+      headers: mutationHeaders(`e2e-post-review-override-${randomUUID()}`),
+      data: {
+        expected_version: afterReviewBaseline.snapshot.version,
+        assignment_id: afterReviewTarget.id,
+        starts_at: afterReviewTarget.starts_at,
+        ends_at: afterReviewTarget.ends_at,
+        subject_membership_id: afterReviewTarget.subject_membership_id,
+        notes: "Concurrent change after publication review"
+      }
+    }
+  );
+  expect(afterReviewOverride.status()).toBe(200);
+  await overrideImpact.getByLabel("I acknowledge the dated override results shown above.").check();
+  await expect(publishReplacement).toBeEnabled();
+  await publishReplacement.click();
+  await expect(page.getByText("The published schedule changed after this draft was created.", { exact: false }))
+    .toBeVisible();
+  await expect(overrideImpact).toHaveCount(0);
+  await expect(publishReplacement).toBeDisabled();
+  await expect(page.getByLabel("From date")).toHaveValue(reviewedFormFromDate);
+  await expect(page.getByLabel("Through date")).toHaveValue(reviewedFormThroughDate);
+  await expect(page.getByLabel(reviewedWeekday, { exact: true }).first()).not.toBeChecked();
+  await page.getByRole("button", { name: "Review Replacement" }).click();
+  await expect(page.getByRole("heading", { name: "Final Replacement Confirmation" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm And Create Draft" }).click();
+  await expect(overrideImpact.getByRole("heading", { name: "Dated Override Impact" })).toBeVisible();
   await overrideImpact.getByLabel("I acknowledge the dated override results shown above.").check();
   await expect(publishReplacement).toBeEnabled();
   await publishReplacement.click();

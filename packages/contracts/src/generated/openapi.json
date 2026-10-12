@@ -1726,7 +1726,7 @@
       "get": {
         "operationId": "reviewScheduleReplacementOverrides",
         "summary": "reviewScheduleReplacementOverrides",
-        "description": "Review effective dated overrides affected by a persisted replacement draft before publication.",
+        "description": "Issue short-lived server-owned review evidence bound to the authenticated actor, tenant, location, exact draft/baseline, canonical proposal, and authoritative dated-override impacts.",
         "parameters": [
           {
             "name": "locationId",
@@ -1773,7 +1773,7 @@
       "post": {
         "operationId": "publishSchedule",
         "summary": "publishSchedule",
-        "description": "Owner/manager publish; resolve timezones and conflicts before publishing assignments.",
+        "description": "Owner/manager publish using exact server-owned review evidence; authority and the complete reviewed identity are rechecked under the publication lock before mutation.",
         "parameters": [
           {
             "name": "locationId",

@@ -2447,17 +2447,28 @@
         "expected_version": {
           "$ref": "#/$defs/Version"
         },
+        "review_receipt_id": {
+          "anyOf": [
+            { "$ref": "#/$defs/Id" },
+            { "type": "null" }
+          ],
+          "description": "Opaque server-owned evidence from the exact publication review. Null or omitted input is accepted only for an identical committed pre-062 replay and cannot authorize a new publication."
+        },
         "reviewed_published_schedule_version": {
           "anyOf": [
             { "$ref": "#/$defs/Version" },
             { "type": "null" }
-          ]
+          ],
+          "deprecated": true,
+          "description": "Deprecated compatibility input. It never establishes publication review authority."
         },
         "acknowledged_override_ids": {
           "type": "array",
           "items": { "$ref": "#/$defs/Id" },
           "maxItems": 1000,
-          "uniqueItems": true
+          "uniqueItems": true,
+          "deprecated": true,
+          "description": "Deprecated compatibility input. Caller-supplied override IDs never establish publication review authority."
         }
       },
       "required": [
@@ -2471,7 +2482,10 @@
         "overrideId": { "$ref": "#/$defs/Id" },
         "overrideVersion": { "$ref": "#/$defs/Version" },
         "localDate": { "$ref": "#/$defs/Date" },
+        "targetAssignmentId": { "$ref": "#/$defs/Id" },
+        "targetAssignmentVersion": { "$ref": "#/$defs/Version" },
         "effectiveAssignmentId": { "$ref": "#/$defs/Id" },
+        "effectiveAssignmentVersion": { "$ref": "#/$defs/Version" },
         "effectiveSubjectMembershipId": { "$ref": "#/$defs/Id" },
         "effectiveStartsAt": { "$ref": "#/$defs/Instant" },
         "effectiveEndsAt": { "$ref": "#/$defs/Instant" },
@@ -2482,10 +2496,15 @@
             "additionalProperties": false,
             "properties": {
               "subjectMembershipId": { "$ref": "#/$defs/Id" },
+              "employeeLocationId": { "$ref": "#/$defs/Id" },
+              "locationShiftTemplateId": { "$ref": "#/$defs/Id" },
               "startsAt": { "$ref": "#/$defs/Instant" },
               "endsAt": { "$ref": "#/$defs/Instant" }
             },
-            "required": ["subjectMembershipId", "startsAt", "endsAt"]
+            "required": [
+              "subjectMembershipId", "employeeLocationId", "locationShiftTemplateId",
+              "startsAt", "endsAt"
+            ]
           },
           "maxItems": 1000
         },
@@ -2493,7 +2512,8 @@
         "historyRetained": { "const": true }
       },
       "required": [
-        "overrideId", "overrideVersion", "localDate", "effectiveAssignmentId",
+        "overrideId", "overrideVersion", "localDate", "targetAssignmentId",
+        "targetAssignmentVersion", "effectiveAssignmentId", "effectiveAssignmentVersion",
         "effectiveSubjectMembershipId", "effectiveStartsAt", "effectiveEndsAt",
         "proposedAssignments", "disposition", "historyRetained"
       ]
@@ -2502,6 +2522,8 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "reviewReceiptId": { "$ref": "#/$defs/Id" },
+        "reviewExpiresAt": { "$ref": "#/$defs/Instant" },
         "publishedScheduleId": {
           "anyOf": [{ "$ref": "#/$defs/Id" }, { "type": "null" }]
         },
@@ -2517,7 +2539,8 @@
         }
       },
       "required": [
-        "publishedScheduleId", "publishedScheduleVersion", "draftScheduleId",
+        "reviewReceiptId", "reviewExpiresAt", "publishedScheduleId",
+        "publishedScheduleVersion", "draftScheduleId",
         "draftScheduleVersion", "impacts"
       ]
     },

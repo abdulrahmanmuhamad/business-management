@@ -57,6 +57,8 @@ type DraftSummary = {
 };
 
 type ReplacementImpactReview = {
+  readonly reviewReceiptId: string;
+  readonly reviewExpiresAt: string;
   readonly publishedScheduleId: string | null;
   readonly publishedScheduleVersion: number | null;
   readonly draftScheduleId: string;
@@ -326,6 +328,19 @@ export function ScheduleClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint, coverageFilter]);
 
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      setReplacementReview(null);
+      setRemovalsConfirmed(false);
+      setDraft(null);
+      setDraftSummary(null);
+      setDraftBaselineKey(null);
+      setReplacementImpact(null);
+      setReplacementImpactAcknowledged(false);
+    }, 0);
+    return () => window.clearTimeout(handle);
+  }, [endpoint]);
+
   function employeeDisplayLabel(item: ApiRecord): string {
     const label = String(item.label ?? "Employee");
     const duplicate = employees.filter((candidate) => String(candidate.label ?? "Employee") === label).length > 1;
@@ -340,6 +355,9 @@ export function ScheduleClient({
   function updatePattern(id: number, update: Partial<SchedulePatternRow>) {
     setReplacementReview(null);
     setRemovalsConfirmed(false);
+    setDraft(null);
+    setDraftSummary(null);
+    setDraftBaselineKey(null);
     setReplacementImpact(null);
     setReplacementImpactAcknowledged(false);
     setPatterns((current) => current.map((row) => row.id === id ? { ...row, ...update } : row));
@@ -359,12 +377,23 @@ export function ScheduleClient({
     nextPatternId.current += 1;
     setPatterns((current) => [...current, { ...row, templateId: templates[0]?.id ?? "" }]);
     setReplacementReview(null);
+    setRemovalsConfirmed(false);
+    setDraft(null);
+    setDraftSummary(null);
+    setDraftBaselineKey(null);
+    setReplacementImpact(null);
+    setReplacementImpactAcknowledged(false);
   }
 
   function removePattern(id: number) {
     setPatterns((current) => current.length === 1 ? current : current.filter((row) => row.id !== id));
     setReplacementReview(null);
     setRemovalsConfirmed(false);
+    setDraft(null);
+    setDraftSummary(null);
+    setDraftBaselineKey(null);
+    setReplacementImpact(null);
+    setReplacementImpactAcknowledged(false);
   }
 
   function toggleEveryDay(row: SchedulePatternRow, checked: boolean) {
@@ -492,31 +521,55 @@ export function ScheduleClient({
     try {
       const refreshed = await readPublishedBaseline();
       if (draftBaselineKey === null || scheduleBaselineKey(refreshed.baseline) !== draftBaselineKey) {
-        setStatus({ tone: "error", message: "The published schedule changed after this draft was created. Publication was stopped; refresh and build a new replacement." });
+        setAssignments(refreshed.assignments);
+        setBaseline(refreshed.baseline);
+        setBaselinePatterns(refreshed.rows);
+        setEmployeeCatalog(refreshed.employees);
+        setReplacementImpact(null);
+        setReplacementImpactAcknowledged(false);
+        setStatus({ tone: "error", message: "The published schedule changed after this draft was created. Publication was stopped; review and build a new replacement." });
         return;
       }
-      const currentImpact = await apiGet<ReplacementImpactReview>(
-        `${endpoint}/schedules/${String(draft.id)}/replacement-impact`
-      );
-      const reviewedIds = replacementImpact?.impacts.map((item) => String(item.overrideId ?? "")).sort() ?? [];
-      const currentIds = currentImpact.impacts.map((item) => String(item.overrideId ?? "")).sort();
-      if (JSON.stringify(currentIds) !== JSON.stringify(reviewedIds) ||
-          (currentIds.length > 0 && !replacementImpactAcknowledged)) {
-        setReplacementImpact(currentImpact);
-        setReplacementImpactAcknowledged(false);
-        setStatus({ tone: "error", message: "Dated override impact changed or has not been acknowledged. Review the current impact before publication." });
+      if (replacementImpact === null ||
+          (replacementImpact.impacts.length > 0 && !replacementImpactAcknowledged)) {
+        setStatus({ tone: "error", message: "Review the current dated override impact before publication." });
         return;
       }
       const result = await apiSend<ApiRecord>(`${endpoint}/schedules/${String(draft.id)}/publish`, "POST", {
         expected_version: Number(draft.version),
-        reviewed_published_schedule_version: currentImpact.publishedScheduleVersion,
-        acknowledged_override_ids: currentIds
+        review_receipt_id: replacementImpact.reviewReceiptId
       }, idempotencyKey("schedule-publish"));
       setDraft(result);
       await load();
       setStatus({ tone: "success", message: "Schedule published. Assignment list refreshed." });
     } catch (error) {
+      setReplacementImpact(null);
+      setReplacementImpactAcknowledged(false);
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Schedule was not published." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refreshPublicationReview() {
+    if (draft === null || draft.state === "published") return;
+    setBusy(true);
+    try {
+      const impact = await apiGet<ReplacementImpactReview>(
+        `${endpoint}/schedules/${String(draft.id)}/replacement-impact`
+      );
+      setReplacementImpact(impact);
+      setReplacementImpactAcknowledged(false);
+      setStatus({
+        tone: "idle",
+        message: impact.impacts.length === 0
+          ? "Publication review refreshed. No effective dated override is in the replacement range."
+          : "Publication review refreshed. Acknowledge the current before/after results before publishing."
+      });
+    } catch (error) {
+      setReplacementImpact(null);
+      setReplacementImpactAcknowledged(false);
+      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Publication review could not be refreshed." });
     } finally {
       setBusy(false);
     }
@@ -727,8 +780,8 @@ export function ScheduleClient({
             })}
           </div>
           <button className="module-button module-button--secondary" disabled={busy} type="button" onClick={addPattern}>Add Employee/Pattern</button>
-          <Field label="From date"><input name="from_date" type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setReplacementReview(null); }} required /></Field>
-          <Field label="Through date"><input name="through_date" type="date" value={throughDate} onChange={(event) => { setThroughDate(event.target.value); setReplacementReview(null); }} required /></Field>
+          <Field label="From date"><input name="from_date" type="date" value={fromDate} onChange={(event) => { setFromDate(event.target.value); setReplacementReview(null); setRemovalsConfirmed(false); setDraft(null); setDraftSummary(null); setDraftBaselineKey(null); setReplacementImpact(null); setReplacementImpactAcknowledged(false); }} required /></Field>
+          <Field label="Through date"><input name="through_date" type="date" value={throughDate} onChange={(event) => { setThroughDate(event.target.value); setReplacementReview(null); setRemovalsConfirmed(false); setDraft(null); setDraftSummary(null); setDraftBaselineKey(null); setReplacementImpact(null); setReplacementImpactAcknowledged(false); }} required /></Field>
           <Field label="Timezone"><input name="timezone" value={timezone} readOnly /></Field>
           <p className="module-message module-message--idle">Publishing replaces the current published schedule for this location. Include every employee pattern that should remain active.</p>
           <button className="module-button" disabled={busy} type="submit">Review Replacement</button>
@@ -769,6 +822,7 @@ export function ScheduleClient({
                 </label>
               </>}
           </section> : null}
+          {canPublishSchedule && draft !== null && draft.state !== "published" ? <button className="module-button module-button--secondary" disabled={busy} type="button" onClick={() => void refreshPublicationReview()}>Refresh Publication Review</button> : null}
           {canPublishSchedule ? <button className="module-button module-button--secondary" disabled={busy || draft === null || draft.state === "published" || replacementImpact === null || (replacementImpact.impacts.length > 0 && !replacementImpactAcknowledged)} type="button" onClick={() => void publishDraft()}>{draft?.state === "published" ? "Published" : "Publish Current Draft"}</button> : null}
         </form>
       </div> : null}

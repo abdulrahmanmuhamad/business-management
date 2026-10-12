@@ -28,8 +28,7 @@ export interface ScheduleDraftBody {
 
 export interface PublishScheduleBody {
   readonly expected_version: number;
-  readonly reviewed_published_schedule_version: number | null;
-  readonly acknowledged_override_ids: readonly string[];
+  readonly review_receipt_id: string | null;
 }
 
 export interface ScheduleOverrideBody {
@@ -120,17 +119,22 @@ export function parseScheduleDraftBody(value: unknown): ScheduleDraftBody | null
 
 export function parsePublishScheduleBody(value: unknown): PublishScheduleBody | null {
   const body = strictObject(value, [
-    "expected_version", "reviewed_published_schedule_version", "acknowledged_override_ids"
+    "expected_version", "review_receipt_id",
+    "reviewed_published_schedule_version", "acknowledged_override_ids"
   ]);
+  const receiptId = body?.review_receipt_id ?? null;
+  // The two deprecated fields are parsed only so an exact pre-062 committed
+  // replay can reach the database's safe replay path. They never authorize a
+  // new publication and are not forwarded as review evidence.
   const acknowledgments = body?.acknowledged_override_ids ?? [];
   const reviewedVersion = body?.reviewed_published_schedule_version ?? null;
   return body !== null && positiveVersion(body.expected_version) &&
+    (receiptId === null || uuid(receiptId)) &&
     (reviewedVersion === null || positiveVersion(reviewedVersion)) &&
     Array.isArray(acknowledgments) && acknowledgments.length <= 1000 &&
     new Set(acknowledgments).size === acknowledgments.length && acknowledgments.every(uuid)
     ? { expected_version: body.expected_version as number,
-        reviewed_published_schedule_version: reviewedVersion as number | null,
-        acknowledged_override_ids: acknowledgments as string[] } : null;
+        review_receipt_id: receiptId as string | null } : null;
 }
 
 export function parseScheduleOverrideBody(value: unknown): ScheduleOverrideBody | null {

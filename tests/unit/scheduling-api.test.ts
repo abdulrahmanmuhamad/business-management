@@ -24,8 +24,16 @@ describe("BM-009 frozen request validation", () => {
       assignments: [{ subject_membership_id: membershipId, shift_template_id: templateId, weekdays: [1, 7] }]
     })).not.toBeNull();
     expect(parsePublishScheduleBody({ expected_version: 1 })).toEqual({
-      expected_version: 1, reviewed_published_schedule_version: null, acknowledged_override_ids: []
+      expected_version: 1, review_receipt_id: null
     });
+    expect(parsePublishScheduleBody({
+      expected_version: 1, review_receipt_id: assignmentId
+    })).toEqual({ expected_version: 1, review_receipt_id: assignmentId });
+    expect(parsePublishScheduleBody({
+      expected_version: 1,
+      reviewed_published_schedule_version: 7,
+      acknowledged_override_ids: [assignmentId]
+    })).toEqual({ expected_version: 1, review_receipt_id: null });
     expect(parseScheduleOverrideBody({
       expected_version: 2, assignment_id: assignmentId,
       starts_at: "2026-09-14T11:00:00Z", ends_at: "2026-09-14T19:00:00Z",
@@ -50,6 +58,11 @@ describe("BM-009 frozen request validation", () => {
       }]
     })).toBeNull();
     expect(parsePublishScheduleBody({ expected_version: 1, assignments: [] })).toBeNull();
+    expect(parsePublishScheduleBody({ expected_version: 1, review_receipt_id: "not-a-uuid" })).toBeNull();
+    expect(parsePublishScheduleBody({
+      expected_version: 1,
+      acknowledged_override_ids: [assignmentId, assignmentId]
+    })).toBeNull();
   });
 
   it("enforces contract bounds and canonical ISO weekday input", () => {

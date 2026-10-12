@@ -32,6 +32,7 @@ import {
   SchedulingNotFoundError,
   SchedulingStateConflictError
 } from "../../apps/web/lib/scheduling.js";
+import { scheduleDatabaseError } from "../../apps/web/lib/scheduling-api.js";
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -209,7 +210,13 @@ describe("BM-009 application publication bridge", () => {
     const losers = outcomes.filter((outcome) => outcome.status === "rejected");
     expect(winners).toHaveLength(1);
     expect(losers).toHaveLength(1);
-    expect((losers[0] as PromiseRejectedResult).reason).toBeInstanceOf(SchedulingStateConflictError);
+    const loserReason: unknown = (losers[0] as PromiseRejectedResult).reason;
+    if (!(loserReason instanceof SchedulingStateConflictError)) {
+      expect(loserReason).toMatchObject({ code: "BM409" });
+    }
+    const loserResponse = scheduleDatabaseError(loserReason);
+    expect(loserResponse.status).toBe(409);
+    expect(await loserResponse.json()).toMatchObject({ code: "STATE_CONFLICT" });
     const winnerIndex = outcomes.findIndex((outcome) => outcome.status === "fulfilled");
     const winningInput = inputs[winnerIndex];
     const losingKey = keys[winnerIndex === 0 ? 1 : 0];

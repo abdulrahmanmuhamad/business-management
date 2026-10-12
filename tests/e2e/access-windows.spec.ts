@@ -220,6 +220,38 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     expect(Object.keys(created).sort()).toEqual(["id", "request_id", "status", "version"]);
     expect(created).toMatchObject({ version: 1, status: "active" });
 
+    const managementList = await ownerPage.request.get(
+      `/api/v1/locations/${locationId}/coverage-grants?status=active&limit=1`
+    );
+    expect(managementList.status()).toBe(200);
+    expect(managementList.headers()["cache-control"]).toContain("no-store");
+    expect(await managementList.json()).toMatchObject({
+      items: [{
+        id: created.id,
+        subject_membership_id: employeeMembershipId,
+        location_id: locationId,
+        status: "active",
+        can_revoke: true,
+        scope_semantics: "separate_record_no_implicit_union",
+        responsibility_semantics: "descriptive_labels_only"
+      }],
+      next_cursor: null
+    });
+    expect((await employeePage.request.get(
+      `/api/v1/locations/${locationId}/coverage-grants?status=active`
+    )).status()).toBe(404);
+    const ownCoverage = await employeePage.request.get("/api/v1/me/coverage-grants?limit=1");
+    expect(ownCoverage.status()).toBe(200);
+    expect(await ownCoverage.json()).toMatchObject({
+      items: [{
+        id: created.id,
+        subject_membership_id: employeeMembershipId,
+        location_id: locationId,
+        status: "active"
+      }],
+      next_cursor: null
+    });
+
     const replay = await ownerPage.request.post(
       `/api/v1/locations/${locationId}/coverage-grants`,
       { headers: mutationHeaders(createKey), data: coverageBody }
@@ -319,6 +351,11 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     const revoked = await revokeResponse.json() as Record<string, unknown>;
     expect(Object.keys(revoked).sort()).toEqual(["id", "request_id", "status", "version"]);
     expect(revoked).toMatchObject({ id: created.id, version: 2, status: "cancelled" });
+    const ownRevokedCoverage = await employeePage.request.get("/api/v1/me/coverage-grants");
+    expect(ownRevokedCoverage.status()).toBe(200);
+    expect(await ownRevokedCoverage.json()).toMatchObject({
+      items: [{ id: created.id, version: 2, status: "revoked" }]
+    });
     const revokeReplay = await ownerPage.request.post(
       `/api/v1/locations/${locationId}/coverage-grants/${created.id}/revoke`,
       {

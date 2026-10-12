@@ -22,7 +22,7 @@ const legacy052Recovery = options.has("--recovery") &&
 const required = legacy052Recovery ? legacy052Required : currentRequired;
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-const candidateHead = "059_personal_entries_capability_ux.sql";
+const candidateHead = "060_schedule_override_coverage_ux.sql";
 const recoveryHeads = new Set([
   "052_v1_controlled_user_enrollment.sql",
   "053_v1_daily_operations_readiness.sql",
@@ -30,6 +30,7 @@ const recoveryHeads = new Set([
   "055_v1_daily_operations_qa_remediation.sql",
   "057_v1_operations_admin_ux_qa_remediation.sql",
   "058_employee_operations_defaults_and_schedule_picker.sql",
+  "059_personal_entries_capability_ux.sql",
   candidateHead
 ]);
 if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {

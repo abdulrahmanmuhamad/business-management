@@ -10,6 +10,7 @@ import {
   createTemporaryCoverageGrantForSubject,
   createTenantFoundation,
   delegatePermission,
+  listTemporaryCoverageGrants,
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
@@ -20,6 +21,8 @@ import {
   evaluateWorkforceLiveAccess,
   evaluateWorkforceWorkCoverage,
   listWorkforcePersonalSchedulePage,
+  listWorkforcePersonalCoveragePage,
+  projectTemporaryCoverage,
   projectPersonalScheduleAssignment
 } from "../../apps/web/lib/workforce-access.js";
 
@@ -281,6 +284,7 @@ describe("BM-010 Workforce application adapters on real PostgreSQL", () => {
   it("applies temporary coverage scope and revocation on the next live decision", async () => {
     const target = await fixture("adapter-coverage");
     const worker = await employee(target, "adapter-coverage-worker");
+    const coworker = await employee(target, "adapter-coverage-coworker");
     const now = new Date();
     const grant = await createTemporaryCoverageGrantForSubject(pool, {
       sessionId: target.owner.sessionId,
@@ -292,6 +296,65 @@ describe("BM-010 Workforce application adapters on real PostgreSQL", () => {
       fields: ["notes"],
       idempotencyKey: randomUUID()
     });
+    const management = await listTemporaryCoverageGrants(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      status: "active",
+      limit: 10
+    });
+    expect(management?.items).toHaveLength(1);
+    expect(management?.items[0]).toMatchObject({
+      temporaryCoverageGrantId: grant.temporaryCoverageGrantId,
+      subjectMembershipId: worker.membershipId,
+      employeeLabel: "Synthetic adapter-coverage-worker",
+      locationId: target.locationId,
+      status: "active",
+      canRevoke: true,
+      responsibilityAuthority: "descriptive_labels_only"
+    });
+    expect(await listTemporaryCoverageGrants(pool, {
+      sessionId: worker.sessionId,
+      locationId: target.locationId,
+      status: "all",
+      limit: 10
+    })).toBeNull();
+    const planClient = await inspector.connect();
+    try {
+      await planClient.query("SET enable_seqscan=off");
+      const firstPlan = await planClient.query(
+        `EXPLAIN (FORMAT JSON) SELECT coverage.id
+           FROM bm.temporary_coverage_grants AS coverage
+          WHERE coverage.tenant_id=$1 AND coverage.location_id=$2
+          ORDER BY coverage.id LIMIT 10`,
+        [target.tenantId, target.locationId]
+      );
+      const laterPlan = await planClient.query(
+        `EXPLAIN (FORMAT JSON) SELECT coverage.id
+           FROM bm.temporary_coverage_grants AS coverage
+          WHERE coverage.tenant_id=$1 AND coverage.location_id=$2 AND coverage.id>$3
+          ORDER BY coverage.id LIMIT 10`,
+        [target.tenantId, target.locationId, grant.temporaryCoverageGrantId]
+      );
+      expect(JSON.stringify(firstPlan.rows)).toContain("temporary_coverage_location_list_idx");
+      expect(JSON.stringify(laterPlan.rows)).toContain("temporary_coverage_location_list_idx");
+    } finally {
+      planClient.release();
+    }
+    const personal = await listWorkforcePersonalCoveragePage(pool, {
+      sessionId: worker.sessionId, limit: 10
+    });
+    expect(personal?.items.map(projectTemporaryCoverage)).toEqual([
+      expect.objectContaining({
+        id: grant.temporaryCoverageGrantId,
+        subject_membership_id: worker.membershipId,
+        location_id: target.locationId,
+        status: "active",
+        scope_semantics: "separate_record_no_implicit_union"
+      })
+    ]);
+    expect(await listWorkforcePersonalCoveragePage(pool, {
+      sessionId: coworker.sessionId, limit: 10
+    })).toMatchObject({ items: [] });
     await expect(evaluateWorkforceLiveAccess(pool, {
       sessionId: worker.sessionId,
       locationId: target.locationId,
@@ -319,6 +382,27 @@ describe("BM-010 Workforce application adapters on real PostgreSQL", () => {
       expectedVersion: grant.version,
       reason: "Integration revocation",
       idempotencyKey: randomUUID()
+    });
+    expect(await listTemporaryCoverageGrants(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      status: "revoked",
+      limit: 10
+    })).toMatchObject({
+      items: [expect.objectContaining({
+        temporaryCoverageGrantId: grant.temporaryCoverageGrantId,
+        version: 2,
+        status: "revoked",
+        canRevoke: false
+      })]
+    });
+    expect(await listWorkforcePersonalCoveragePage(pool, {
+      sessionId: worker.sessionId, limit: 10
+    })).toMatchObject({
+      items: [expect.objectContaining({
+        temporaryCoverageGrantId: grant.temporaryCoverageGrantId,
+        status: "revoked"
+      })]
     });
     await expect(evaluateWorkforceLiveAccess(pool, {
       sessionId: worker.sessionId,

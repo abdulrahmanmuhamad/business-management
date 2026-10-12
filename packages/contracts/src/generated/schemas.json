@@ -1909,6 +1909,9 @@
           },
           "minItems": 1,
           "uniqueItems": true
+        },
+        "notes": {
+          "$ref": "#/$defs/Note"
         }
       },
       "required": [
@@ -2641,6 +2644,59 @@
         "actions",
         "fields"
       ]
+    },
+    "TemporaryCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "version": { "$ref": "#/$defs/Version" },
+        "subject_membership_id": { "$ref": "#/$defs/Id" },
+        "employee_label": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "location_id": { "$ref": "#/$defs/Id" },
+        "location_label": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "timezone": { "$ref": "#/$defs/Timezone" },
+        "starts_at": { "$ref": "#/$defs/Instant" },
+        "ends_at": { "$ref": "#/$defs/Instant" },
+        "actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Action" },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "fields": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 100 },
+          "uniqueItems": true
+        },
+        "status": { "type": "string", "enum": ["scheduled", "active", "expired", "revoked"] },
+        "can_revoke": { "type": "boolean" },
+        "scope_semantics": { "const": "separate_record_no_implicit_union" },
+        "responsibility_semantics": { "const": "descriptive_labels_only" }
+      },
+      "required": [
+        "id", "version", "subject_membership_id", "location_id", "location_label", "timezone",
+        "starts_at", "ends_at", "actions", "fields", "status", "scope_semantics",
+        "responsibility_semantics"
+      ]
+    },
+    "TemporaryCoveragePage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TemporaryCoverage" },
+          "maxItems": 100
+        },
+        "next_cursor": {
+          "anyOf": [
+            { "type": "string", "maxLength": 2000 },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": ["items", "next_cursor"]
     },
     "Break": {
       "type": "object",

@@ -12,17 +12,26 @@ import {
   type SchedulePatternRow
 } from "../../lib/schedule-builder";
 import {
-  apiGet, apiSend, displayDateTime, idleState, idempotencyKey, shortId, today,
+  apiGet, apiSend, ApiRequestError, idleState, idempotencyKey, shortId, today,
   type ApiRecord, type ApiState, type PageResult
 } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
+import {
+  formatInstantForLocationInput,
+  locationLocalDateTimeToInstant
+} from "../../lib/location-local-time";
 
 interface ScheduleClientProps {
   readonly locationId: string;
   readonly locationName: string;
   readonly timezone: string;
   readonly canViewLocation: boolean;
-  readonly canManage: boolean;
+  readonly canBuildSchedule: boolean;
+  readonly canPublishSchedule: boolean;
+  readonly canOverrideAssignment: boolean;
+  readonly canGrantCoverage: boolean;
+  readonly canViewCoverage: boolean;
+  readonly canRevokeCoverage: boolean;
 }
 
 type TemplateOption = {
@@ -67,6 +76,22 @@ type LoadedBaseline = {
 };
 
 const weekdayLabels = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
+const coveragePresets = {
+  "operations-view": { label: "View Operations", actions: ["view"], fields: ["operations.*"] },
+  "operations-entry": { label: "View And Create Operations", actions: ["view", "create"], fields: ["operations.*"] },
+  "operations-correction": {
+    label: "View, Create, Correct And Cancel Operations",
+    actions: ["view", "create", "edit", "cancel"], fields: ["operations.*"]
+  }
+} as const;
+
+function displayInTimezone(value: unknown, timezone: string): string {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone, year: "numeric", month: "short", day: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short"
+  }).format(new Date(value));
+}
 
 function blankPattern(id: number): SchedulePatternRow {
   return {
@@ -88,9 +113,14 @@ function Notice({ state }: { readonly state: ApiState }) {
   return <p className={`module-message module-message--${state.tone}`} role={state.tone === "error" ? "alert" : "status"}>{state.message}</p>;
 }
 
-export function ScheduleClient({ locationId, locationName, timezone, canViewLocation, canManage }: ScheduleClientProps) {
+export function ScheduleClient({
+  locationId, locationName, timezone, canViewLocation, canBuildSchedule, canPublishSchedule,
+  canOverrideAssignment, canGrantCoverage, canViewCoverage, canRevokeCoverage
+}: ScheduleClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [personal, setPersonal] = useState<readonly ApiRecord[]>([]);
+  const [coverage, setCoverage] = useState<readonly ApiRecord[]>([]);
+  const [personalCoverage, setPersonalCoverage] = useState<readonly ApiRecord[]>([]);
   const [templates, setTemplates] = useState<readonly TemplateOption[]>([]);
   const [patterns, setPatterns] = useState<readonly SchedulePatternRow[]>(() => [blankPattern(1)]);
   const [draft, setDraft] = useState<ApiRecord | null>(null);
@@ -106,12 +136,28 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
   const [employeeCatalog, setEmployeeCatalog] = useState<readonly ApiRecord[]>([]);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
+  const [overrideTarget, setOverrideTarget] = useState<ApiRecord | null>(null);
+  const [overrideEmployee, setOverrideEmployee] = useState("");
+  const [overrideStart, setOverrideStart] = useState("");
+  const [overrideEnd, setOverrideEnd] = useState("");
+  const [overrideNote, setOverrideNote] = useState("");
+  const [overrideReviewed, setOverrideReviewed] = useState(false);
+  const [coverageEmployee, setCoverageEmployee] = useState("");
+  const [coverageStart, setCoverageStart] = useState("");
+  const [coverageEnd, setCoverageEnd] = useState("");
+  const [coveragePreset, setCoveragePreset] = useState("operations-entry");
+  const [coveragePurpose, setCoveragePurpose] = useState("");
+  const [coverageReviewed, setCoverageReviewed] = useState(false);
+  const [coverageFilter, setCoverageFilter] = useState("all");
+  const [revokeTarget, setRevokeTarget] = useState<ApiRecord | null>(null);
+  const [revokeReason, setRevokeReason] = useState("");
   const nextPatternId = useRef(2);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
   const employeeDiscovery = useDiscovery(`${endpoint}/discovery`, "schedule_person");
   const employees = useMemo(() => [...new Map([...employeeCatalog, ...employeeDiscovery.items]
     .map((item) => [String(item.membership_id ?? item.id ?? ""), item])).values()],
   [employeeCatalog, employeeDiscovery.items]);
+  const needsEmployees = canBuildSchedule || canOverrideAssignment || canGrantCoverage;
 
   async function readPublishedBaseline(): Promise<LoadedBaseline> {
     let snapshot: AssignmentPage["snapshot"];
@@ -136,7 +182,7 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     const nextBaseline: ScheduleBaseline = {
       scheduleId, version: scheduleVersion, fromDate: snapshotFrom, throughDate: snapshotThrough
     };
-    const loadedEmployeePage = canManage ? await loadAllCursorPages<ApiRecord>({
+    const loadedEmployeePage = needsEmployees ? await loadAllCursorPages<ApiRecord>({
       fetchPage: (cursor) => {
         const parameters = new URLSearchParams({ kind: "schedule_person", limit: "25" });
         if (cursor !== null) parameters.set("cursor", cursor);
@@ -148,7 +194,7 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
       items: [...new Map(loadedEmployeePage.items.map((item) =>
         [String(item.membership_id ?? item.id ?? ""), item])).values()]
     };
-    if (!canManage || scheduleId === null) {
+    if (!canBuildSchedule || scheduleId === null) {
       return {
         assignments: loaded.items, baseline: nextBaseline, rows: [], scheduleTemplates: [],
         fromDate: snapshotFrom ?? today(), throughDate: snapshotThrough ?? today(),
@@ -194,16 +240,30 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
 
   async function load() {
     try {
-      const [baselineResult, personalResult, templateResult] = await Promise.allSettled([
+      const [baselineResult, personalResult, templateResult, coverageResult, personalCoverageResult] = await Promise.allSettled([
         readPublishedBaseline(),
         apiGet<PageResult>("/api/v1/me/schedule?limit=100"),
-        canManage ? loadAllCursorPages<ApiRecord>({
+        canBuildSchedule ? loadAllCursorPages<ApiRecord>({
           fetchPage: (cursor) => {
             const parameters = new URLSearchParams({ limit: "100" });
             if (cursor !== null) parameters.set("cursor", cursor);
             return apiGet<PageResult>(`${endpoint}/shift-templates?${parameters.toString()}`);
           }
-        }) : Promise.resolve({ items: [], pages: 0 })
+        }) : Promise.resolve({ items: [], pages: 0 }),
+        canViewCoverage ? loadAllCursorPages<ApiRecord>({
+          fetchPage: (cursor) => {
+            const parameters = new URLSearchParams({ limit: "100", status: coverageFilter });
+            if (cursor !== null) parameters.set("cursor", cursor);
+            return apiGet<PageResult>(`${endpoint}/coverage-grants?${parameters.toString()}`);
+          }
+        }) : Promise.resolve({ items: [], pages: 0 }),
+        loadAllCursorPages<ApiRecord>({
+          fetchPage: (cursor) => {
+            const parameters = new URLSearchParams({ limit: "100" });
+            if (cursor !== null) parameters.set("cursor", cursor);
+            return apiGet<PageResult>(`/api/v1/me/coverage-grants?${parameters.toString()}`);
+          }
+        })
       ]);
       if (baselineResult.status === "fulfilled") {
         setAssignments(baselineResult.value.assignments);
@@ -234,7 +294,10 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
         setPatterns((current) => current.map((row) => row.templateId === "" && loaded[0] !== undefined
           ? { ...row, templateId: loaded[0].id } : row));
       }
-      const results = [baselineResult, personalResult, ...(canManage ? [templateResult] : [])];
+      if (coverageResult.status === "fulfilled") setCoverage(coverageResult.value.items ?? []);
+      if (personalCoverageResult.status === "fulfilled") setPersonalCoverage(personalCoverageResult.value.items ?? []);
+      const results = [baselineResult, personalResult, personalCoverageResult,
+        ...(canBuildSchedule ? [templateResult] : []), ...(canViewCoverage ? [coverageResult] : [])];
       const failures = results.filter((result) => result.status === "rejected");
       setStatus(failures.length === results.length
         ? { tone: "error", message: "Schedule data could not be loaded." }
@@ -250,7 +313,7 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     const handle = window.setTimeout(() => { void load(); }, 0);
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint]);
+  }, [endpoint, coverageFilter]);
 
   function employeeDisplayLabel(item: ApiRecord): string {
     const label = String(item.label ?? "Employee");
@@ -422,6 +485,133 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
     }
   }
 
+  function beginOverride(item: ApiRecord) {
+    setOverrideTarget(item);
+    setOverrideEmployee(String(item.subject_membership_id ?? ""));
+    setOverrideStart(formatInstantForLocationInput(String(item.starts_at ?? ""), timezone));
+    setOverrideEnd(formatInstantForLocationInput(String(item.ends_at ?? ""), timezone));
+    setOverrideNote("");
+    setOverrideReviewed(false);
+  }
+
+  function localInterval(startValue: string, endValue: string) {
+    const start = locationLocalDateTimeToInstant(startValue, timezone);
+    const end = locationLocalDateTimeToInstant(endValue, timezone);
+    if (!start.ok || !end.ok) {
+      const reason = !start.ok ? start.reason : !end.ok ? end.reason : "malformed";
+      throw new Error(reason === "ambiguous"
+        ? "That local time occurs twice because of daylight saving time. Choose an unambiguous time."
+        : reason === "nonexistent"
+          ? "That local time does not exist because of daylight saving time. Choose another time."
+          : "Enter valid local date and time values for this location.");
+    }
+    if (Date.parse(end.instant) <= Date.parse(start.instant)) {
+      throw new Error("End must be after start; overnight intervals must use the next local date.");
+    }
+    return { start: start.instant, end: end.instant };
+  }
+
+  async function saveOverride() {
+    if (overrideTarget === null || baseline.scheduleId === null || baseline.version === null) return;
+    if (!overrideReviewed) {
+      setStatus({ tone: "error", message: "Review the before and after shift details before confirming." });
+      return;
+    }
+    setBusy(true);
+    try {
+      if (overrideEmployee === "" || overrideNote.trim() === "") throw new Error("Choose an employee and enter an explanatory note.");
+      const interval = localInterval(overrideStart, overrideEnd);
+      await apiSend(`${endpoint}/schedules/${baseline.scheduleId}/overrides`, "POST", {
+        expected_version: baseline.version,
+        assignment_id: String(overrideTarget.id ?? ""),
+        starts_at: interval.start,
+        ends_at: interval.end,
+        subject_membership_id: overrideEmployee,
+        notes: overrideNote.trim()
+      }, idempotencyKey("schedule-override"));
+      await load();
+      setOverrideTarget(null);
+      setOverrideReviewed(false);
+      setStatus({ tone: "success", message: "This shift changed and the authoritative schedule was reloaded." });
+    } catch (error) {
+      const stale = error instanceof ApiRequestError && error.status === 409;
+      setStatus({
+        tone: "error",
+        message: stale
+          ? "The schedule changed concurrently. Your proposed employee, times, and note are retained; refresh the assignment list and review again."
+          : error instanceof Error ? error.message : "The shift was not changed."
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refreshOverrideBaseline() {
+    setBusy(true);
+    try {
+      const refreshed = await readPublishedBaseline();
+      setAssignments(refreshed.assignments);
+      setBaseline(refreshed.baseline);
+      setEmployeeCatalog(refreshed.employees);
+      setOverrideReviewed(false);
+      setStatus({ tone: "idle", message: "The authoritative schedule was refreshed. Your proposed employee, interval, and note were retained; review them again." });
+    } catch (error) {
+      setStatus({ tone: "error", message: error instanceof Error ? error.message : "The schedule could not be refreshed." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveCoverage() {
+    if (!coverageReviewed) {
+      setStatus({ tone: "error", message: "Review the employee, location, interval, and granted scope before confirming." });
+      return;
+    }
+    setBusy(true);
+    try {
+      const interval = localInterval(coverageStart, coverageEnd);
+      const preset = coveragePresets[coveragePreset as keyof typeof coveragePresets];
+      if (preset === undefined || coveragePurpose.trim() === "") throw new Error("Choose a supported scope and enter a purpose.");
+      await apiSend(`${endpoint}/coverage-grants`, "POST", {
+        subject_membership_id: coverageEmployee,
+        starts_at: interval.start,
+        ends_at: interval.end,
+        actions: preset.actions,
+        fields: preset.fields,
+        notes: coveragePurpose.trim()
+      }, idempotencyKey("temporary-coverage"));
+      setCoverageReviewed(false);
+      setCoveragePurpose("");
+      await load();
+      setStatus({ tone: "success", message: "Temporary coverage was granted and persisted." });
+    } catch (error) {
+      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Temporary coverage was not granted." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revokeCoverage() {
+    if (revokeTarget === null || revokeReason.trim() === "") {
+      setStatus({ tone: "error", message: "Enter a human-readable revocation reason." });
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiSend(`${endpoint}/coverage-grants/${String(revokeTarget.id)}/revoke`, "POST", {
+        expected_version: Number(revokeTarget.version), notes: revokeReason.trim()
+      }, idempotencyKey("temporary-coverage-revoke"));
+      setRevokeTarget(null);
+      setRevokeReason("");
+      await load();
+      setStatus({ tone: "success", message: "The selected coverage grant was revoked. Other valid authority may still apply." });
+    } catch (error) {
+      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Coverage was not revoked." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const draftAssignments = Array.isArray(draft?.assignments)
     ? draft.assignments.filter((item): item is ApiRecord => item !== null && typeof item === "object") : [];
 
@@ -433,9 +623,11 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
         <p>Published shifts drive live access windows. These screens show assignments and schedule setup without claiming physical attendance.</p>
       </section>
       <Notice state={status} />
-      {!canManage ? <p className="module-message module-message--idle">Schedule setup permission missing. Your published personal schedule remains available below.</p> : null}
+      {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
+        ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
+        : null}
 
-      {canManage ? <div className="module-grid module-grid--two">
+      {canBuildSchedule ? <div className="module-grid module-grid--two">
         <form className="module-card module-form" onSubmit={(event) => void createTemplate(event)}>
           <h2>Shift Template</h2>
           <Field label="Name"><input name="name" placeholder="Opening" required /></Field>
@@ -502,9 +694,71 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
             </label> : null}
             <button className="module-button" disabled={busy || (replacementReview.removed > 0 && !removalsConfirmed)} type="button" onClick={() => void createDraft()}>Confirm And Create Draft</button>
           </section> : null}
-          <button className="module-button module-button--secondary" disabled={busy || draft === null || draft.state === "published"} type="button" onClick={() => void publishDraft()}>{draft?.state === "published" ? "Published" : "Publish Current Draft"}</button>
+          {canPublishSchedule ? <button className="module-button module-button--secondary" disabled={busy || draft === null || draft.state === "published"} type="button" onClick={() => void publishDraft()}>{draft?.state === "published" ? "Published" : "Publish Current Draft"}</button> : null}
         </form>
       </div> : null}
+
+      {overrideTarget !== null && canOverrideAssignment ? <section className="module-card module-form" aria-label="Change one published shift">
+        <h2>Change This Shift</h2>
+        <dl className="detail-grid">
+          <div><dt>Location</dt><dd>{locationName}</dd></div>
+          <div><dt>Local date</dt><dd>{String(overrideTarget.local_date ?? "")}</dd></div>
+          <div><dt>Timezone</dt><dd>{timezone}</dd></div>
+          <div><dt>Current employee</dt><dd>{employeeDisplayLabel(employees.find((item) => String(item.membership_id) === String(overrideTarget.subject_membership_id)) ?? overrideTarget)}</dd></div>
+          <div><dt>Current interval</dt><dd>{displayInTimezone(overrideTarget.starts_at, timezone)} to {displayInTimezone(overrideTarget.ends_at, timezone)}</dd></div>
+        </dl>
+        <Field label="Replacement employee"><select value={overrideEmployee} onChange={(event) => { setOverrideEmployee(event.target.value); setOverrideReviewed(false); }}>
+          <option value="">Choose an employee</option>
+          {employees.map((item) => <option key={String(item.membership_id)} value={String(item.membership_id)}>{employeeDisplayLabel(item)}</option>)}
+        </select></Field>
+        <Field label={`Local start · ${timezone}`}><input type="datetime-local" value={overrideStart} onChange={(event) => { setOverrideStart(event.target.value); setOverrideReviewed(false); }} required /></Field>
+        <Field label={`Local end · ${timezone}`}><input type="datetime-local" value={overrideEnd} onChange={(event) => { setOverrideEnd(event.target.value); setOverrideReviewed(false); }} required /></Field>
+        <Field label="Explanatory note"><textarea value={overrideNote} maxLength={4000} onChange={(event) => { setOverrideNote(event.target.value); setOverrideReviewed(false); }} required /></Field>
+        <button className="module-button module-button--secondary" type="button" disabled={busy || overrideEmployee === "" || overrideNote.trim() === ""} onClick={() => setOverrideReviewed(true)}>Review Shift Change</button>
+        <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => void refreshOverrideBaseline()}>Refresh Current Schedule</button>
+        {overrideReviewed ? <section className="module-card" aria-label="Shift change confirmation">
+          <h3>Confirm One-Shift Change</h3>
+          <p><strong>Before:</strong> {displayInTimezone(overrideTarget.starts_at, timezone)} to {displayInTimezone(overrideTarget.ends_at, timezone)}</p>
+          <p><strong>After:</strong> {overrideStart.replace("T", " ")} to {overrideEnd.replace("T", " ")} · {timezone}</p>
+          <p><strong>Employee:</strong> {employeeDisplayLabel(employees.find((item) => String(item.membership_id) === overrideEmployee) ?? {})}</p>
+          <p><strong>Note:</strong> {overrideNote}</p>
+          <button className="module-button" type="button" disabled={busy} onClick={() => void saveOverride()}>Confirm Shift Change</button>
+        </section> : null}
+        <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setOverrideTarget(null)}>Cancel</button>
+      </section> : null}
+
+      {canGrantCoverage ? <section className="module-card module-form" aria-label="Grant temporary coverage">
+        <h2>Temporary Coverage</h2>
+        <p className="field-note">Coverage is one separate, time-bounded authority record. Overlapping grants do not combine into broader permission, and responsibilities remain descriptive.</p>
+        <DiscoveryControls controller={employeeDiscovery} label="Search authorized employees" />
+        <Field label="Employee"><select value={coverageEmployee} onChange={(event) => { setCoverageEmployee(event.target.value); setCoverageReviewed(false); }}>
+          <option value="">Choose an employee</option>
+          {employees.map((item) => <option key={String(item.membership_id)} value={String(item.membership_id)}>{employeeDisplayLabel(item)}</option>)}
+        </select></Field>
+        <Field label="Location"><input value={locationName} readOnly /></Field>
+        <Field label={`Local start · ${timezone}`}><input type="datetime-local" value={coverageStart} onChange={(event) => { setCoverageStart(event.target.value); setCoverageReviewed(false); }} required /></Field>
+        <Field label={`Local end · ${timezone}`}><input type="datetime-local" value={coverageEnd} onChange={(event) => { setCoverageEnd(event.target.value); setCoverageReviewed(false); }} required /></Field>
+        <Field label="Supported scope"><select value={coveragePreset} onChange={(event) => { setCoveragePreset(event.target.value); setCoverageReviewed(false); }}>
+          {Object.entries(coveragePresets).map(([value, preset]) => <option key={value} value={value}>{preset.label}</option>)}
+        </select></Field>
+        <Field label="Purpose"><textarea value={coveragePurpose} maxLength={4000} onChange={(event) => { setCoveragePurpose(event.target.value); setCoverageReviewed(false); }} required /></Field>
+        <button className="module-button module-button--secondary" type="button" disabled={busy || coverageEmployee === "" || coverageStart === "" || coverageEnd === "" || coveragePurpose.trim() === ""} onClick={() => {
+          try { localInterval(coverageStart, coverageEnd); setCoverageReviewed(true); setStatus(idleState); }
+          catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Coverage interval is invalid." }); }
+        }}>Review Coverage</button>
+        {coverageReviewed ? <section className="module-card" aria-label="Temporary coverage confirmation">
+          <h3>Confirm Temporary Coverage</h3>
+          <dl className="detail-grid">
+            <div><dt>Employee</dt><dd>{employeeDisplayLabel(employees.find((item) => String(item.membership_id) === coverageEmployee) ?? {})}</dd></div>
+            <div><dt>Location</dt><dd>{locationName}</dd></div>
+            <div><dt>Interval</dt><dd>{coverageStart.replace("T", " ")} to {coverageEnd.replace("T", " ")} · {timezone}</dd></div>
+            <div><dt>Granted actions</dt><dd>{coveragePresets[coveragePreset as keyof typeof coveragePresets]?.actions.join(", ")}</dd></div>
+            <div><dt>Granted fields</dt><dd>{coveragePresets[coveragePreset as keyof typeof coveragePresets]?.fields.join(", ")}</dd></div>
+            <div><dt>Purpose</dt><dd>{coveragePurpose}</dd></div>
+          </dl>
+          <button className="module-button" type="button" disabled={busy} onClick={() => void saveCoverage()}>Confirm Coverage Grant</button>
+        </section> : null}
+      </section> : null}
 
       {draft !== null && draftSummary !== null ? <section className="module-card">
         <div className="section-heading-row"><div><p className="module-eyebrow">Draft review</p><h2>{draft.state === "published" ? "Published Schedule" : "Schedule Remains Draft"}</h2></div><span className={`status-pill ${draft.state === "published" ? "status-pill--ok" : ""}`}>{String(draft.state)}</span></div>
@@ -513,19 +767,39 @@ export function ScheduleClient({ locationId, locationName, timezone, canViewLoca
         {draft.state !== "published" ? <>
           <p className="module-message module-message--idle">This draft is not active authorization. Review it, then publish explicitly.</p>
           <p className="field-note">Existing draft patterns cannot be edited by the current backend. If this draft is incorrect, update the builder rows and create a replacement before publication.</p>
-        </> : <div className="record-list">{draftAssignments.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Resolved shift")}</strong><small>{displayDateTime(item.starts_at)} to {displayDateTime(item.ends_at)} · {String(item.timezone ?? timezone)}</small></span><span>Published</span></div>)}</div>}
+        </> : <div className="record-list">{draftAssignments.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Resolved shift")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))}</small></span><span>Published</span></div>)}</div>}
       </section> : null}
 
       <div className="module-grid module-grid--two">
         <section className="record-panel">
           <h3>Own Schedule</h3>
-          {personal.length === 0 ? <p className="empty-inline">No personal assignments.</p> : personal.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Assignment")}</strong><small>{displayDateTime(item.starts_at)} to {displayDateTime(item.ends_at)}</small></span><span>{String(item.state ?? "")}</span></div>)}
+          {personal.filter((item) => item.state === "published").length === 0 ? <p className="empty-inline">No effective published assignments.</p> : personal.filter((item) => item.state === "published").map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))}</small></span><span>published</span></div>)}
+          {personal.some((item) => item.state !== "published") ? <p className="field-note">Superseded and revoked shifts remain in the authorized history API but are not shown as upcoming effective work.</p> : null}
         </section>
         <section className="record-panel">
           <h3>Location Assignments</h3>
-          {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayDateTime(item.starts_at)} to {displayDateTime(item.ends_at)}</small></span><span>{String(item.state ?? "")}</span></div>)}
+          {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment ? <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => beginOverride(item)}>Change This Shift</button> : <span>{String(item.state ?? "")}</span>}</div>)}
         </section>
       </div>
+
+      <div className="module-grid module-grid--two">
+        <section className="record-panel">
+          <h3>My Temporary Coverage</h3>
+          {personalCoverage.length === 0 ? <p className="empty-inline">No temporary coverage records.</p> : personalCoverage.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Coverage")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))} · {Array.isArray(item.actions) ? item.actions.join(", ") : ""}</small></span><span>{String(item.status ?? "")}</span></div>)}
+        </section>
+        {canViewCoverage ? <section className="record-panel">
+          <div className="section-heading-row"><div><h3>Coverage Management</h3></div><label className="form-field"><span>Status</span><select value={coverageFilter} onChange={(event) => setCoverageFilter(event.target.value)}><option value="all">All</option><option value="scheduled">Scheduled</option><option value="active">Active</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label></div>
+          {coverage.length === 0 ? <p className="empty-inline">No coverage grants match this filter.</p> : coverage.map((item) => <div className="record-row" key={String(item.id)}><span><strong>{String(item.employee_label ?? "Employee")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))} · {Array.isArray(item.actions) ? item.actions.join(", ") : ""} · {Array.isArray(item.fields) ? item.fields.join(", ") : ""}</small></span>{canRevokeCoverage && item.can_revoke === true ? <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setRevokeTarget(item); setRevokeReason(""); }}>Revoke</button> : <span>{String(item.status ?? "")}</span>}</div>)}
+        </section> : null}
+      </div>
+
+      {revokeTarget !== null ? <section className="module-card module-form" aria-label="Confirm coverage revocation">
+        <h2>Revoke Temporary Coverage</h2>
+        <p>This revokes only this grant. Another assignment or grant may still provide authority.</p>
+        <Field label="Reason"><textarea value={revokeReason} maxLength={4000} onChange={(event) => setRevokeReason(event.target.value)} required /></Field>
+        <button className="module-button" type="button" disabled={busy || revokeReason.trim() === ""} onClick={() => void revokeCoverage()}>Confirm Revocation</button>
+        <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setRevokeTarget(null)}>Cancel</button>
+      </section> : null}
     </div>
   );
 }

@@ -319,6 +319,20 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   const foreignBody = JSON.stringify(await foreign.json());
   expect(foreignBody).not.toContain(foreignLocationId);
   expect(foreignBody).not.toContain(targetTenantId);
+
+  await page.goto(`/schedule?location=${locationId}`);
+  await expect(page.getByRole("heading", { name: "Schedules And Access Windows" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change This Shift" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Change This Shift" }).first().click();
+  await expect(page.getByRole("heading", { name: "Change This Shift" })).toBeVisible();
+  const shiftChange = page.getByRole("region", { name: "Change one published shift" });
+  await expect(shiftChange.getByLabel(/Local start/u)).toHaveValue(/T/u);
+  await shiftChange.getByLabel("Explanatory note").fill("Synthetic UI review without submission");
+  await page.getByRole("button", { name: "Review Shift Change" }).click();
+  await expect(page.getByRole("heading", { name: "Confirm One-Shift Change" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Shift change confirmation" })
+    .getByText("Synthetic UI review without submission", { exact: false })).toBeVisible();
 });
 
 test("scheduling mutations enforce the 30-per-minute service-instance ceiling before parsing", async ({

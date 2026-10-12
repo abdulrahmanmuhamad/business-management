@@ -174,8 +174,8 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(59);
-    expect(migrations.at(-1)).toBe("059_personal_entries_capability_ux.sql");
+    expect(migrations).toHaveLength(60);
+    expect(migrations.at(-1)).toBe("060_schedule_override_coverage_ux.sql");
   });
 
   it("validates an old-release recovery manifest as its recorded head without relabelling it", () => {

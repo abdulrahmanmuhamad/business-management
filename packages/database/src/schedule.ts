@@ -243,6 +243,38 @@ export interface SubjectTemporaryCoverageResult extends TemporaryCoverageResult 
   readonly fields: readonly string[];
 }
 
+export type TemporaryCoverageEffectiveStatus = "scheduled" | "active" | "expired" | "revoked";
+
+export interface TemporaryCoverageProjection {
+  readonly temporaryCoverageGrantId: string;
+  readonly version: number;
+  readonly subjectMembershipId: string;
+  readonly employeeLabel?: string;
+  readonly locationId: string;
+  readonly locationLabel: string;
+  readonly timezone: string;
+  readonly startsAt: string;
+  readonly endsAt: string;
+  readonly actions: readonly TemporaryCoverageAction[];
+  readonly fields: readonly string[];
+  readonly status: TemporaryCoverageEffectiveStatus;
+  readonly canRevoke?: boolean;
+  readonly responsibilityAuthority: "descriptive_labels_only";
+}
+
+export interface TemporaryCoveragePage {
+  readonly items: readonly TemporaryCoverageProjection[];
+  readonly hasMore: boolean;
+}
+
+export interface PersonalTemporaryCoveragePage extends TemporaryCoveragePage {
+  readonly snapshot: {
+    readonly membershipId: string;
+    readonly membershipVersion: number;
+    readonly projectionVersion: number;
+  };
+}
+
 export interface LiveLocationAccessDecision {
   readonly allowed: boolean;
   readonly authority: "published_assignment" | "temporary_coverage" | null;
@@ -843,6 +875,37 @@ export function revokeTemporaryCoverageGrantForSubject(
     [input.sessionId, supportId(input), input.locationId,
       input.temporaryCoverageGrantId, input.expectedVersion,
       input.reason, input.idempotencyKey]
+  ));
+}
+
+export function listTemporaryCoverageGrants(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly status: "all" | TemporaryCoverageEffectiveStatus;
+    readonly afterId?: string;
+    readonly limit: number;
+  }
+): Promise<TemporaryCoveragePage | null> {
+  assertPositiveInteger(input.limit, "Coverage page limit");
+  if (input.limit > 100) throw new TypeError("Coverage page limit must be at most 100.");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.list_temporary_coverage_grants($1,$2,$3,$4,$5,$6) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.status, input.afterId ?? null, input.limit]
+  ));
+}
+
+export function listOwnTemporaryCoverageGrants(
+  pool: DatabasePool,
+  input: { readonly sessionId: string; readonly afterId?: string; readonly limit: number }
+): Promise<PersonalTemporaryCoveragePage | null> {
+  assertPositiveInteger(input.limit, "Personal coverage page limit");
+  if (input.limit > 100) throw new TypeError("Personal coverage page limit must be at most 100.");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.list_own_temporary_coverage_grants($1,$2,$3) AS result",
+    [input.sessionId, input.afterId ?? null, input.limit]
   ));
 }
 

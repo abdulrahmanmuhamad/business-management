@@ -99,8 +99,8 @@ describe("V1 staging deployment R1 remediation", () => {
 psql() {
   [[ " $* " != *" --command"* ]]
   [[ " $* " == *" --set=ON_ERROR_STOP=1 "* ]]
-  [[ " $* " == *" --set=expected_head=059_personal_entries_capability_ux.sql "* ]]
-  [[ " $* " == *" --set=expected_count=59 "* ]]
+  [[ " $* " == *" --set=expected_head=060_schedule_override_coverage_ux.sql "* ]]
+  [[ " $* " == *" --set=expected_count=60 "* ]]
 
   sql="$(cat)"
   [[ "$sql" == *":'expected_count'::integer"* ]]
@@ -111,8 +111,8 @@ psql() {
 }
 
 restore_db=laila26_restore_verify_test
-expected_migration_head=059_personal_entries_capability_ux.sql
-expected_migration_count=59
+expected_migration_head=060_schedule_override_coverage_ux.sql
+expected_migration_count=60
 
 ${validationBlock}
 `;

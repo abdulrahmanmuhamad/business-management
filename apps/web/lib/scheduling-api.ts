@@ -49,6 +49,7 @@ export interface CoverageGrantBody {
   readonly ends_at: string;
   readonly actions: readonly CoverageAction[];
   readonly fields: readonly string[];
+  readonly notes?: string;
 }
 
 export interface CoverageRevokeBody {
@@ -132,7 +133,7 @@ export function parseScheduleOverrideBody(value: unknown): ScheduleOverrideBody 
 
 export function parseCoverageGrantBody(value: unknown): CoverageGrantBody | null {
   const body = strictObject(value, [
-    "subject_membership_id", "starts_at", "ends_at", "actions", "fields"
+    "subject_membership_id", "starts_at", "ends_at", "actions", "fields", "notes"
   ]);
   if (body === null || !uuid(body.subject_membership_id) || !isRfc3339Instant(body.starts_at) ||
       !isRfc3339Instant(body.ends_at) || !Array.isArray(body.actions) || body.actions.length < 1 ||
@@ -140,7 +141,9 @@ export function parseCoverageGrantBody(value: unknown): CoverageGrantBody | null
       body.actions.some((action) => typeof action !== "string" ||
         !COVERAGE_ACTIONS.includes(action as CoverageAction)) ||
       !Array.isArray(body.fields) || new Set(body.fields).size !== body.fields.length ||
-      body.fields.some((field) => typeof field !== "string" || field.length < 1 || field.length > 100)) {
+      body.fields.some((field) => typeof field !== "string" || field.length < 1 || field.length > 100) ||
+      (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.trim().length < 1 ||
+        body.notes.length > 4000))) {
     return null;
   }
   return body as unknown as CoverageGrantBody;

@@ -26,7 +26,10 @@ export interface ScheduleDraftBody {
   }[];
 }
 
-export interface PublishScheduleBody { readonly expected_version: number }
+export interface PublishScheduleBody {
+  readonly expected_version: number;
+  readonly review_receipt_id: string | null;
+}
 
 export interface ScheduleOverrideBody {
   readonly expected_version: number;
@@ -49,6 +52,7 @@ export interface CoverageGrantBody {
   readonly ends_at: string;
   readonly actions: readonly CoverageAction[];
   readonly fields: readonly string[];
+  readonly notes?: string;
 }
 
 export interface CoverageRevokeBody {
@@ -114,9 +118,23 @@ export function parseScheduleDraftBody(value: unknown): ScheduleDraftBody | null
 }
 
 export function parsePublishScheduleBody(value: unknown): PublishScheduleBody | null {
-  const body = strictObject(value, ["expected_version"]);
-  return body !== null && positiveVersion(body.expected_version)
-    ? body as unknown as PublishScheduleBody : null;
+  const body = strictObject(value, [
+    "expected_version", "review_receipt_id",
+    "reviewed_published_schedule_version", "acknowledged_override_ids"
+  ]);
+  const receiptId = body?.review_receipt_id ?? null;
+  // The two deprecated fields are parsed only so an exact pre-062 committed
+  // replay can reach the database's safe replay path. They never authorize a
+  // new publication and are not forwarded as review evidence.
+  const acknowledgments = body?.acknowledged_override_ids ?? [];
+  const reviewedVersion = body?.reviewed_published_schedule_version ?? null;
+  return body !== null && positiveVersion(body.expected_version) &&
+    (receiptId === null || uuid(receiptId)) &&
+    (reviewedVersion === null || positiveVersion(reviewedVersion)) &&
+    Array.isArray(acknowledgments) && acknowledgments.length <= 1000 &&
+    new Set(acknowledgments).size === acknowledgments.length && acknowledgments.every(uuid)
+    ? { expected_version: body.expected_version as number,
+        review_receipt_id: receiptId as string | null } : null;
 }
 
 export function parseScheduleOverrideBody(value: unknown): ScheduleOverrideBody | null {
@@ -132,7 +150,7 @@ export function parseScheduleOverrideBody(value: unknown): ScheduleOverrideBody 
 
 export function parseCoverageGrantBody(value: unknown): CoverageGrantBody | null {
   const body = strictObject(value, [
-    "subject_membership_id", "starts_at", "ends_at", "actions", "fields"
+    "subject_membership_id", "starts_at", "ends_at", "actions", "fields", "notes"
   ]);
   if (body === null || !uuid(body.subject_membership_id) || !isRfc3339Instant(body.starts_at) ||
       !isRfc3339Instant(body.ends_at) || !Array.isArray(body.actions) || body.actions.length < 1 ||
@@ -140,7 +158,9 @@ export function parseCoverageGrantBody(value: unknown): CoverageGrantBody | null
       body.actions.some((action) => typeof action !== "string" ||
         !COVERAGE_ACTIONS.includes(action as CoverageAction)) ||
       !Array.isArray(body.fields) || new Set(body.fields).size !== body.fields.length ||
-      body.fields.some((field) => typeof field !== "string" || field.length < 1 || field.length > 100)) {
+      body.fields.some((field) => typeof field !== "string" || field.length < 1 || field.length > 100) ||
+      (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.trim().length < 1 ||
+        body.notes.length > 4000))) {
     return null;
   }
   return body as unknown as CoverageGrantBody;

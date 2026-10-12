@@ -10,6 +10,7 @@ import {
   createTemporaryCoverageGrantForSubject,
   createTenantFoundation,
   delegatePermission,
+  listTemporaryCoverageGrants,
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
@@ -20,6 +21,8 @@ import {
   evaluateWorkforceLiveAccess,
   evaluateWorkforceWorkCoverage,
   listWorkforcePersonalSchedulePage,
+  listWorkforcePersonalCoveragePage,
+  projectTemporaryCoverage,
   projectPersonalScheduleAssignment
 } from "../../apps/web/lib/workforce-access.js";
 
@@ -281,6 +284,7 @@ describe("BM-010 Workforce application adapters on real PostgreSQL", () => {
   it("applies temporary coverage scope and revocation on the next live decision", async () => {
     const target = await fixture("adapter-coverage");
     const worker = await employee(target, "adapter-coverage-worker");
+    const coworker = await employee(target, "adapter-coverage-coworker");
     const now = new Date();
     const grant = await createTemporaryCoverageGrantForSubject(pool, {
       sessionId: target.owner.sessionId,
@@ -292,6 +296,158 @@ describe("BM-010 Workforce application adapters on real PostgreSQL", () => {
       fields: ["notes"],
       idempotencyKey: randomUUID()
     });
+    const management = await listTemporaryCoverageGrants(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      status: "active",
+      limit: 10
+    });
+    expect(management?.items).toHaveLength(1);
+    expect(management?.items[0]).toMatchObject({
+      temporaryCoverageGrantId: grant.temporaryCoverageGrantId,
+      subjectMembershipId: worker.membershipId,
+      employeeLabel: "Synthetic adapter-coverage-worker",
+      locationId: target.locationId,
+      status: "active",
+      canRevoke: true,
+      responsibilityAuthority: "descriptive_labels_only"
+    });
+    expect(await listTemporaryCoverageGrants(pool, {
+      sessionId: worker.sessionId,
+      locationId: target.locationId,
+      status: "all",
+      limit: 10
+    })).toBeNull();
+    if (worker.employeeLocationId === undefined || coworker.employeeLocationId === undefined) {
+      throw new Error("Coverage planner assignments missing.");
+    }
+    type CoveragePlanNode = Record<string, unknown> & { Plans?: CoveragePlanNode[] };
+    const flattenPlan = (node: CoveragePlanNode): CoveragePlanNode[] =>
+      [node, ...(node.Plans ?? []).flatMap(flattenPlan)];
+    const explainCoverage = async (cursor: string | null) => {
+      const result = await inspector.query<{ "QUERY PLAN": [{ Plan: CoveragePlanNode }] }>(
+        `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+         SELECT coverage.id
+           FROM bm.temporary_coverage_grants AS coverage
+          WHERE coverage.tenant_id=$1 AND coverage.subject_membership_id=$2
+            AND ($3::uuid IS NULL OR coverage.id>$3)
+          ORDER BY coverage.id LIMIT 38`,
+        [target.tenantId, worker.membershipId, cursor]
+      );
+      const plan = result.rows[0]?.["QUERY PLAN"]?.[0]?.Plan;
+      if (plan === undefined) throw new Error("Coverage query plan missing.");
+      return plan;
+    };
+    const summarizeCoveragePlan = (plan: CoveragePlanNode) => {
+      const nodes = flattenPlan(plan);
+      return {
+        nodes: [...new Set(nodes.map((node) => String(node["Node Type"])))],
+        indexes: [...new Set(nodes.map((node) => String(node["Index Name"] ?? "")).filter(Boolean))],
+        root_rows: Number(plan["Actual Rows"] ?? 0),
+        maximum_node_rows: Math.max(...nodes.map((node) => Number(node["Actual Rows"] ?? 0))),
+        loops: nodes.reduce((sum, node) => sum + Number(node["Actual Loops"] ?? 0), 0),
+        rows_removed: nodes.reduce((sum, node) => sum + Number(node["Rows Removed by Filter"] ?? 0), 0),
+        shared_buffers: Number(plan["Shared Hit Blocks"] ?? 0) + Number(plan["Shared Read Blocks"] ?? 0),
+        sort_input_rows: nodes.filter((node) => node["Node Type"] === "Sort")
+          .reduce((sum, node) => sum + Number(node["Actual Rows"] ?? 0), 0)
+      };
+    };
+    const beforeGrowthPlan = await explainCoverage(null);
+    const historicalAssignments = [randomUUID(), randomUUID()];
+    await inspector.query(
+      `INSERT INTO bm.employee_location_assignments
+         (tenant_id,id,employee_membership_id,location_id,status,location_role,active_from,active_until)
+       VALUES($1,$2,$3,$4,'inactive','employee','2016-01-01','2016-12-31'),
+             ($1,$5,$3,$4,'inactive','employee','2017-01-01','2017-12-31')`,
+      [target.tenantId, historicalAssignments[0], worker.membershipId, target.locationId,
+        historicalAssignments[1]]
+    );
+    await inspector.query(
+      `INSERT INTO bm.temporary_coverage_grants
+         (tenant_id,id,location_id,employee_location_assignment_id,starts_at,ends_at,
+          allowed_actions,allowed_responsibilities,reason,approved_by_actor_id)
+       SELECT $1,gen_random_uuid(),$2,$3,
+              '2025-01-01T00:00:00Z'::timestamptz + make_interval(mins=>series),
+              '2025-01-01T00:30:00Z'::timestamptz + make_interval(mins=>series),
+              ARRAY['view']::text[],ARRAY['operations.*']::text[],
+              'unrelated planner population',$4
+         FROM generate_series(1,5005) AS series`,
+      [target.tenantId, target.locationId, coworker.employeeLocationId, target.owner.userId]
+    );
+    for (const [index, assignmentId] of [worker.employeeLocationId, ...historicalAssignments].entries()) {
+      await inspector.query(
+        `INSERT INTO bm.temporary_coverage_grants
+           (tenant_id,id,location_id,employee_location_assignment_id,starts_at,ends_at,
+            allowed_actions,allowed_responsibilities,reason,approved_by_actor_id)
+         SELECT $1,gen_random_uuid(),$2,$3,
+                '2027-01-01T00:00:00Z'::timestamptz + make_interval(mins=>series+$4),
+                '2027-01-01T00:30:00Z'::timestamptz + make_interval(mins=>series+$4),
+                ARRAY['view']::text[],ARRAY['operations.*']::text[],
+                'selected-subject planner history',$5
+           FROM generate_series(1,100) AS series`,
+        [target.tenantId, target.locationId, assignmentId, index * 100, target.owner.userId]
+      );
+    }
+    await inspector.query("ANALYZE bm.temporary_coverage_grants");
+    const selectedIds = (await inspector.query<{ id: string }>(
+      `SELECT id FROM bm.temporary_coverage_grants
+        WHERE tenant_id=$1 AND subject_membership_id=$2 ORDER BY id`,
+      [target.tenantId, worker.membershipId]
+    )).rows.map((row) => row.id);
+    expect(selectedIds).toHaveLength(301);
+    const traversed: string[] = [];
+    let afterId: string | undefined;
+    do {
+      const page = await listWorkforcePersonalCoveragePage(pool, {
+        sessionId: worker.sessionId, limit: 37, ...(afterId === undefined ? {} : { afterId })
+      });
+      if (page === null) throw new Error("Personal coverage page missing.");
+      traversed.push(...page.items.map((item) => item.temporaryCoverageGrantId));
+      afterId = page.hasMore ? page.items.at(-1)?.temporaryCoverageGrantId : undefined;
+    } while (afterId !== undefined);
+    expect(traversed).toEqual(selectedIds);
+    expect(new Set(traversed).size).toBe(traversed.length);
+
+    {
+      const firstPlan = await explainCoverage(null);
+      const laterPlan = await explainCoverage(selectedIds[149] ?? null);
+      for (const plan of [firstPlan, laterPlan]) {
+        const serialized = JSON.stringify(plan);
+        expect(serialized).toContain("temporary_coverage_subject_list_idx");
+        expect(serialized).not.toContain('"Node Type":"Seq Scan"');
+        expect(serialized).not.toContain('"Node Type":"Sort"');
+        expect(Number(plan["Actual Rows"])).toBe(38);
+        expect(Number(plan["Shared Read Blocks"] ?? 0) +
+          Number(plan["Shared Hit Blocks"] ?? 0)).toBeLessThan(100);
+      }
+      console.info("P1-GAP-02 temporary coverage query plans", JSON.stringify({
+        before_growth: summarizeCoveragePlan(beforeGrowthPlan),
+        after_5005_unrelated_first_page: summarizeCoveragePlan(firstPlan),
+        after_5005_unrelated_later_page: summarizeCoveragePlan(laterPlan)
+      }));
+    }
+    const grantIndex = selectedIds.indexOf(grant.temporaryCoverageGrantId);
+    expect(grantIndex).toBeGreaterThanOrEqual(0);
+    const grantAfterId = grantIndex > 0 ? selectedIds[grantIndex - 1] : undefined;
+    const personal = await listWorkforcePersonalCoveragePage(pool, {
+      sessionId: worker.sessionId, limit: 1,
+      ...(grantAfterId === undefined ? {} : { afterId: grantAfterId })
+    });
+    expect(personal?.items.map(projectTemporaryCoverage)).toEqual([
+      expect.objectContaining({
+        id: grant.temporaryCoverageGrantId,
+        subject_membership_id: worker.membershipId,
+        location_id: target.locationId,
+        status: "active",
+        scope_semantics: "separate_record_no_implicit_union"
+      })
+    ]);
+    const coworkerPage = await listWorkforcePersonalCoveragePage(pool, {
+      sessionId: coworker.sessionId, limit: 10
+    });
+    expect(coworkerPage?.items).toHaveLength(10);
+    expect(coworkerPage?.items.every((item) => item.subjectMembershipId === coworker.membershipId)).toBe(true);
+    expect(coworkerPage?.items.some((item) => item.temporaryCoverageGrantId === grant.temporaryCoverageGrantId)).toBe(false);
     await expect(evaluateWorkforceLiveAccess(pool, {
       sessionId: worker.sessionId,
       locationId: target.locationId,
@@ -319,6 +475,28 @@ describe("BM-010 Workforce application adapters on real PostgreSQL", () => {
       expectedVersion: grant.version,
       reason: "Integration revocation",
       idempotencyKey: randomUUID()
+    });
+    expect(await listTemporaryCoverageGrants(pool, {
+      sessionId: target.owner.sessionId,
+      locationId: target.locationId,
+      status: "revoked",
+      limit: 10
+    })).toMatchObject({
+      items: [expect.objectContaining({
+        temporaryCoverageGrantId: grant.temporaryCoverageGrantId,
+        version: 2,
+        status: "revoked",
+        canRevoke: false
+      })]
+    });
+    expect(await listWorkforcePersonalCoveragePage(pool, {
+      sessionId: worker.sessionId, limit: 1,
+      ...(grantAfterId === undefined ? {} : { afterId: grantAfterId })
+    })).toMatchObject({
+      items: [expect.objectContaining({
+        temporaryCoverageGrantId: grant.temporaryCoverageGrantId,
+        status: "revoked"
+      })]
     });
     await expect(evaluateWorkforceLiveAccess(pool, {
       sessionId: worker.sessionId,

@@ -5,6 +5,7 @@ import {
   getScheduleDraftIntent,
   listDatedShiftAssignments,
   publishScheduleDraftIntent,
+  reviewScheduleReplacementOverrides,
   resolveSchedulingEmployeeLocations,
   type DatabasePool,
   type CurrentPublishedScheduleProjectionAssignment,
@@ -119,6 +120,7 @@ export async function commitSchedulePublication(
   input: ScheduleSessionContext & {
     readonly prepared: PreparedSchedulePublication;
     readonly expectedScheduleVersion: number;
+    readonly reviewReceiptId?: string | null;
     readonly idempotencyKey: string;
   }
 ) {
@@ -127,6 +129,7 @@ export async function commitSchedulePublication(
     scheduleVersionId: input.prepared.draft.scheduleVersionId,
     expectedScheduleVersion: input.expectedScheduleVersion,
     assignments: input.prepared.assignments,
+    ...(input.reviewReceiptId === undefined ? {} : { reviewReceiptId: input.reviewReceiptId }),
     idempotencyKey: input.idempotencyKey
   });
 }
@@ -137,6 +140,7 @@ export async function publishPersistedSchedule(
     readonly locationId: string;
     readonly scheduleVersionId: string;
     readonly expectedScheduleVersion: number;
+    readonly reviewReceiptId?: string | null;
     readonly idempotencyKey: string;
   }
 ) {
@@ -144,9 +148,29 @@ export async function publishPersistedSchedule(
   const published = await commitSchedulePublication(pool, {
     ...sessionInput(input), prepared,
     expectedScheduleVersion: input.expectedScheduleVersion,
+    ...(input.reviewReceiptId === undefined ? {} : { reviewReceiptId: input.reviewReceiptId }),
     idempotencyKey: input.idempotencyKey
   });
   return { prepared, published };
+}
+
+export async function reviewPersistedScheduleReplacement(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly scheduleVersionId: string;
+  }
+) {
+  const prepared = await prepareSchedulePublication(pool, input);
+  const review = await reviewScheduleReplacementOverrides(pool, {
+    ...sessionInput(input),
+    scheduleVersionId: input.scheduleVersionId,
+    assignments: prepared.assignments
+  });
+  if (review === null || review.draftScheduleId !== input.scheduleVersionId) {
+    throw new SchedulingNotFoundError();
+  }
+  return review;
 }
 
 export async function applyPersistedScheduleOverride(

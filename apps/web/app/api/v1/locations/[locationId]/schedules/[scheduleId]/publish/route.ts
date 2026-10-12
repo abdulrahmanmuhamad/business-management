@@ -48,7 +48,9 @@ export async function POST(
     const session = schedulingSession(current);
     const { prepared, published } = await publishPersistedSchedule(policyPool(), {
       ...session, locationId, scheduleVersionId: scheduleId,
-      expectedScheduleVersion: body.expected_version, idempotencyKey: key
+      expectedScheduleVersion: body.expected_version,
+      reviewReceiptId: body.review_receipt_id,
+      idempotencyKey: key
     });
     const assignments = await projectScheduleAssignments(policyPool(), {
       ...session, locationId, locationLabel: scheduleLocationLabel(current.policy, locationId),

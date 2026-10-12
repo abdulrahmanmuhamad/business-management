@@ -194,6 +194,38 @@ export interface PublishScheduleResult {
   readonly outboxEventId: string;
 }
 
+export interface ScheduleReplacementOverrideImpact {
+  readonly overrideId: string;
+  readonly overrideVersion: number;
+  readonly localDate: string;
+  readonly targetAssignmentId: string;
+  readonly targetAssignmentVersion: number;
+  readonly effectiveAssignmentId: string;
+  readonly effectiveAssignmentVersion: number;
+  readonly effectiveSubjectMembershipId: string;
+  readonly effectiveStartsAt: string;
+  readonly effectiveEndsAt: string;
+  readonly proposedAssignments: readonly {
+    readonly subjectMembershipId: string;
+    readonly employeeLocationId: string;
+    readonly locationShiftTemplateId: string;
+    readonly startsAt: string;
+    readonly endsAt: string;
+  }[];
+  readonly disposition: "effect_preserved" | "superseded";
+  readonly historyRetained: true;
+}
+
+export interface ScheduleReplacementOverrideReview {
+  readonly reviewReceiptId: string;
+  readonly reviewExpiresAt: string;
+  readonly publishedScheduleId: string | null;
+  readonly publishedScheduleVersion: number | null;
+  readonly draftScheduleId: string;
+  readonly draftScheduleVersion: number;
+  readonly impacts: readonly ScheduleReplacementOverrideImpact[];
+}
+
 export interface ScheduleAssignmentReplacement {
   readonly employeeLocationId: string;
   readonly localStartAt: string;
@@ -241,6 +273,38 @@ export interface SubjectTemporaryCoverageResult extends TemporaryCoverageResult 
   readonly subjectMembershipId: string;
   readonly actions: readonly TemporaryCoverageAction[];
   readonly fields: readonly string[];
+}
+
+export type TemporaryCoverageEffectiveStatus = "scheduled" | "active" | "expired" | "revoked";
+
+export interface TemporaryCoverageProjection {
+  readonly temporaryCoverageGrantId: string;
+  readonly version: number;
+  readonly subjectMembershipId: string;
+  readonly employeeLabel?: string;
+  readonly locationId: string;
+  readonly locationLabel: string;
+  readonly timezone: string;
+  readonly startsAt: string;
+  readonly endsAt: string;
+  readonly actions: readonly TemporaryCoverageAction[];
+  readonly fields: readonly string[];
+  readonly status: TemporaryCoverageEffectiveStatus;
+  readonly canRevoke?: boolean;
+  readonly responsibilityAuthority: "descriptive_labels_only";
+}
+
+export interface TemporaryCoveragePage {
+  readonly items: readonly TemporaryCoverageProjection[];
+  readonly hasMore: boolean;
+}
+
+export interface PersonalTemporaryCoveragePage extends TemporaryCoveragePage {
+  readonly snapshot: {
+    readonly membershipId: string;
+    readonly membershipVersion: number;
+    readonly projectionVersion: number;
+  };
 }
 
 export interface LiveLocationAccessDecision {
@@ -613,6 +677,7 @@ export function publishScheduleDraftIntent(
     readonly scheduleVersionId: string;
     readonly expectedScheduleVersion: number;
     readonly assignments: readonly PublishedDraftAssignmentInput[];
+    readonly reviewReceiptId?: string | null;
     readonly idempotencyKey: string;
   }
 ): Promise<PublishScheduleResult> {
@@ -625,9 +690,26 @@ export function publishScheduleDraftIntent(
     assertNonNegativeInteger(Math.abs(assignment.endUtcOffsetSeconds), "End UTC offset magnitude");
   }
   return withApplicationTransaction(pool, (client) => selectJson(
-    client, "SELECT bm.publish_schedule_draft_intent($1,$2,$3,$4,$5::jsonb,$6) AS result",
+    client, "SELECT bm.publish_schedule_draft_intent_reviewed($1,$2,$3,$4,$5::jsonb,$6::uuid,$7) AS result",
     [input.sessionId, supportId(input), input.scheduleVersionId,
-      input.expectedScheduleVersion, JSON.stringify(input.assignments), input.idempotencyKey]
+      input.expectedScheduleVersion, JSON.stringify(input.assignments),
+      input.reviewReceiptId ?? null, input.idempotencyKey]
+  ));
+}
+
+export function reviewScheduleReplacementOverrides(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly scheduleVersionId: string;
+    readonly assignments: readonly PublishedDraftAssignmentInput[];
+  }
+): Promise<ScheduleReplacementOverrideReview | null> {
+  if (input.assignments.length === 0 || input.assignments.length > 1000) {
+    throw new TypeError("Replacement review requires one to 1000 dated assignments.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.review_schedule_replacement_overrides($1,$2,$3,$4::jsonb) AS result",
+    [input.sessionId, supportId(input), input.scheduleVersionId, JSON.stringify(input.assignments)]
   ));
 }
 
@@ -843,6 +925,37 @@ export function revokeTemporaryCoverageGrantForSubject(
     [input.sessionId, supportId(input), input.locationId,
       input.temporaryCoverageGrantId, input.expectedVersion,
       input.reason, input.idempotencyKey]
+  ));
+}
+
+export function listTemporaryCoverageGrants(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly locationId: string;
+    readonly status: "all" | TemporaryCoverageEffectiveStatus;
+    readonly afterId?: string;
+    readonly limit: number;
+  }
+): Promise<TemporaryCoveragePage | null> {
+  assertPositiveInteger(input.limit, "Coverage page limit");
+  if (input.limit > 100) throw new TypeError("Coverage page limit must be at most 100.");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.list_temporary_coverage_grants($1,$2,$3,$4,$5,$6) AS result",
+    [input.sessionId, supportId(input), input.locationId, input.status, input.afterId ?? null, input.limit]
+  ));
+}
+
+export function listOwnTemporaryCoverageGrants(
+  pool: DatabasePool,
+  input: { readonly sessionId: string; readonly afterId?: string; readonly limit: number }
+): Promise<PersonalTemporaryCoveragePage | null> {
+  assertPositiveInteger(input.limit, "Personal coverage page limit");
+  if (input.limit > 100) throw new TypeError("Personal coverage page limit must be at most 100.");
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client,
+    "SELECT bm.list_own_temporary_coverage_grants($1,$2,$3) AS result",
+    [input.sessionId, input.afterId ?? null, input.limit]
   ));
 }
 

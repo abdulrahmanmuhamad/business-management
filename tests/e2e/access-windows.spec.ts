@@ -220,6 +220,38 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     expect(Object.keys(created).sort()).toEqual(["id", "request_id", "status", "version"]);
     expect(created).toMatchObject({ version: 1, status: "active" });
 
+    const managementList = await ownerPage.request.get(
+      `/api/v1/locations/${locationId}/coverage-grants?status=active&limit=1`
+    );
+    expect(managementList.status()).toBe(200);
+    expect(managementList.headers()["cache-control"]).toContain("no-store");
+    expect(await managementList.json()).toMatchObject({
+      items: [{
+        id: created.id,
+        subject_membership_id: employeeMembershipId,
+        location_id: locationId,
+        status: "active",
+        can_revoke: true,
+        scope_semantics: "separate_record_no_implicit_union",
+        responsibility_semantics: "descriptive_labels_only"
+      }],
+      next_cursor: null
+    });
+    expect((await employeePage.request.get(
+      `/api/v1/locations/${locationId}/coverage-grants?status=active`
+    )).status()).toBe(404);
+    const ownCoverage = await employeePage.request.get("/api/v1/me/coverage-grants?limit=1");
+    expect(ownCoverage.status()).toBe(200);
+    expect(await ownCoverage.json()).toMatchObject({
+      items: [{
+        id: created.id,
+        subject_membership_id: employeeMembershipId,
+        location_id: locationId,
+        status: "active"
+      }],
+      next_cursor: null
+    });
+
     const replay = await ownerPage.request.post(
       `/api/v1/locations/${locationId}/coverage-grants`,
       { headers: mutationHeaders(createKey), data: coverageBody }
@@ -319,6 +351,11 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     const revoked = await revokeResponse.json() as Record<string, unknown>;
     expect(Object.keys(revoked).sort()).toEqual(["id", "request_id", "status", "version"]);
     expect(revoked).toMatchObject({ id: created.id, version: 2, status: "cancelled" });
+    const ownRevokedCoverage = await employeePage.request.get("/api/v1/me/coverage-grants");
+    expect(ownRevokedCoverage.status()).toBe(200);
+    expect(await ownRevokedCoverage.json()).toMatchObject({
+      items: [{ id: created.id, version: 2, status: "revoked" }]
+    });
     const revokeReplay = await ownerPage.request.post(
       `/api/v1/locations/${locationId}/coverage-grants/${created.id}/revoke`,
       {
@@ -328,6 +365,40 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     );
     expect(revokeReplay.status()).toBe(200);
     expect(await revokeReplay.json()).toMatchObject({ id: created.id, version: 2, status: "cancelled" });
+
+    await ownerPage.goto(`/schedule?location=${locationId}`);
+    const coverageForm = ownerPage.getByRole("region", { name: "Grant temporary coverage" });
+    await expect(coverageForm.getByRole("heading", { name: "Temporary Coverage" })).toBeVisible();
+    await coverageForm.getByRole("combobox", { name: "Employee", exact: true })
+      .selectOption({ label: "Synthetic BM-010 browser employee" });
+    const uiCoverageStart = new Date(Date.now() - 2 * 60_000).toISOString().slice(0, 16);
+    const uiCoverageEnd = new Date(Date.now() + 45 * 60_000).toISOString().slice(0, 16);
+    await coverageForm.getByLabel(/Local start/u).fill(uiCoverageStart);
+    await coverageForm.getByLabel(/Local end/u).fill(uiCoverageEnd);
+    await coverageForm.getByLabel("Purpose").fill("Rendered desktop-to-mobile coverage journey");
+    await coverageForm.getByRole("button", { name: "Review Coverage" }).click();
+    await expect(ownerPage.getByRole("heading", { name: "Confirm Temporary Coverage" })).toBeVisible();
+    await ownerPage.getByRole("button", { name: "Confirm Coverage Grant" }).click();
+    await expect(ownerPage.getByText("Temporary coverage was granted and persisted.")).toBeVisible();
+    const activeCoverageRow = ownerPage.getByRole("button", { name: "Revoke" }).locator("..");
+    await expect(activeCoverageRow.getByText("Synthetic BM-010 browser employee")).toBeVisible();
+
+    await employeePage.setViewportSize({ width: 390, height: 844 });
+    await employeePage.goto(`/schedule?location=${locationId}`);
+    const ownCoveragePanel = employeePage.getByRole("heading", { name: "My Temporary Coverage" }).locator("..");
+    await expect(ownCoveragePanel.getByText("Synthetic BM-010 browser location")).toHaveCount(2);
+    await expect(ownCoveragePanel.getByText("active", { exact: true })).toBeVisible();
+
+    await activeCoverageRow.getByRole("button", { name: "Revoke" }).click();
+    const revokePanel = ownerPage.getByRole("region", { name: "Confirm coverage revocation" });
+    await revokePanel.getByLabel("Reason").fill("Rendered coverage revocation proof");
+    await revokePanel.getByRole("button", { name: "Confirm Revocation" }).click();
+    await expect(ownerPage.getByText(
+      "The selected coverage grant was revoked. Other valid authority may still apply."
+    )).toBeVisible();
+    await employeePage.reload();
+    await expect(employeePage.getByRole("heading", { name: "My Temporary Coverage" })
+      .locator("..").getByText("revoked", { exact: true }).last()).toBeVisible();
 
     const inspector = createDatabasePool(migrationDatabaseUrl);
     try {

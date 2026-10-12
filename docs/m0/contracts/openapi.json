@@ -1722,11 +1722,58 @@
         }
       }
     },
+    "/locations/{locationId}/schedules/{scheduleId}/replacement-impact": {
+      "get": {
+        "operationId": "reviewScheduleReplacementOverrides",
+        "summary": "reviewScheduleReplacementOverrides",
+        "description": "Issue short-lived server-owned review evidence bound to the authenticated actor, tenant, location, exact draft/baseline, canonical proposal, and authoritative dated-override impacts.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Id" }
+          },
+          {
+            "name": "scheduleId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Id" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authoritative replacement impact review",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ScheduleReplacementOverrideReview" }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "409": {
+            "description": "Replacement baseline changed",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      }
+    },
     "/locations/{locationId}/schedules/{scheduleId}/publish": {
       "post": {
         "operationId": "publishSchedule",
         "summary": "publishSchedule",
-        "description": "Owner/manager publish; resolve timezones and conflicts before publishing assignments.",
+        "description": "Owner/manager publish using exact server-owned review evidence; authority and the complete reviewed identity are rechecked under the publication lock before mutation.",
         "parameters": [
           {
             "name": "locationId",
@@ -2126,6 +2173,60 @@
       }
     },
     "/locations/{locationId}/coverage-grants": {
+      "get": {
+        "operationId": "listTemporaryCoverage",
+        "summary": "listTemporaryCoverage",
+        "description": "Bounded location-scoped coverage management projection. Current view authority is rechecked on every page; cursor scope is bound to actor, tenant, location, support grant and status filter.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "#/components/schemas/Id" }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["all", "scheduled", "active", "expired", "revoked"],
+              "default": "all"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": { "type": "string", "maxLength": 2000 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized coverage page",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemporaryCoveragePage" } } }
+          },
+          "400": {
+            "description": "Malformed request or cursor",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "404": {
+            "description": "Unknown, inaccessible, or no longer authorized scope",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          }
+        }
+      },
       "post": {
         "operationId": "grantTemporaryCoverage",
         "summary": "grantTemporaryCoverage",
@@ -2389,6 +2490,47 @@
                 "$ref": "#/components/schemas/Cancellation"
               }
             }
+          }
+        }
+      }
+    },
+    "/me/coverage-grants": {
+      "get": {
+        "operationId": "getOwnTemporaryCoverage",
+        "summary": "getOwnTemporaryCoverage",
+        "description": "Active membership subject=self; returns only the authenticated employee's persisted coverage with minimal location context and no management identities.",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": { "type": "string", "maxLength": 2000 }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Own coverage page",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TemporaryCoveragePage" } } }
+          },
+          "400": {
+            "description": "Malformed request, cursor, or stale projection",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked membership",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "409": {
+            "description": "Personal projection changed during pagination",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
           }
         }
       }
@@ -16093,6 +16235,12 @@
       "PublishSchedule": {
         "$ref": "schemas.json#/$defs/PublishSchedule"
       },
+      "ScheduleReplacementOverrideImpact": {
+        "$ref": "schemas.json#/$defs/ScheduleReplacementOverrideImpact"
+      },
+      "ScheduleReplacementOverrideReview": {
+        "$ref": "schemas.json#/$defs/ScheduleReplacementOverrideReview"
+      },
       "ScheduleOverride": {
         "$ref": "schemas.json#/$defs/ScheduleOverride"
       },
@@ -16104,6 +16252,12 @@
       },
       "CoverageGrant": {
         "$ref": "schemas.json#/$defs/CoverageGrant"
+      },
+      "TemporaryCoverage": {
+        "$ref": "schemas.json#/$defs/TemporaryCoverage"
+      },
+      "TemporaryCoveragePage": {
+        "$ref": "schemas.json#/$defs/TemporaryCoveragePage"
       },
       "Break": {
         "$ref": "schemas.json#/$defs/Break"

@@ -9,7 +9,7 @@ const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" 
 const posixPath = (path: string) => path.replace(/^([A-Za-z]):\\/u, (_match, drive: string) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 const candidateSha = "b".repeat(40);
 const historicalSha = "d037c71d97e959bf47c278d582495aaac2f94b06";
-const candidateHead = "059_personal_entries_capability_ux.sql";
+const candidateHead = "062_schedule_publication_review_receipts.sql";
 const historicalHead = "055_v1_daily_operations_qa_remediation.sql";
 const backupSet = `20260930T172652Z-${historicalSha.slice(0, 12)}`;
 
@@ -105,7 +105,8 @@ describe("bounded historical restore wrapper", () => {
     { sha: historicalSha, head: "054_v1_transaction_lifecycle.sql", legacy: false },
     { sha: historicalSha, head: historicalHead, legacy: false },
     { sha: historicalSha, head: "057_v1_operations_admin_ux_qa_remediation.sql", legacy: false },
-    { sha: historicalSha, head: "058_employee_operations_defaults_and_schedule_picker.sql", legacy: false }
+    { sha: historicalSha, head: "058_employee_operations_defaults_and_schedule_picker.sql", legacy: false },
+    { sha: historicalSha, head: "059_personal_entries_capability_ux.sql", legacy: false }
   ])("selects candidate code and preserves historical identity $head", ({ sha, head, legacy }) => {
     const f = fixture();
     try {

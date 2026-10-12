@@ -45,6 +45,146 @@ function mutationHeaders(key: string) {
   };
 }
 
+test("READ_ONLY support renders no schedule mutations while scoped FULL support can mutate until revocation", async ({
+  browser,
+  request
+}) => {
+  const databaseUrl = process.env.TEST_DATABASE_URL;
+  const migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+  if (databaseUrl === undefined || migrationUrl === undefined) throw new Error("Test database URLs are required.");
+  const runtime = createDatabasePool(databaseUrl);
+  const inspector = createDatabasePool(migrationUrl);
+  const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID();
+  const ownerId = randomUUID();
+  const emails = {
+    readOnly: `e2e-schedule-read-only-${randomUUID()}@example.invalid`,
+    full: `e2e-schedule-full-${randomUUID()}@example.invalid`
+  };
+  const grants = { readOnly: randomUUID(), full: randomUUID() };
+  let subjectMembershipId: string;
+  try {
+    await createTenantFoundation(runtime, {
+      tenantId, tenantName: "Synthetic support schedule tenant", legalEntityId,
+      legalEntityName: "Synthetic support schedule entity", locationId,
+      locationName: "Synthetic support schedule location", locationType: "gas_station",
+      timezone: "America/New_York", currency: "USD", currencyPrecision: 2,
+      pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
+    });
+    await provisionIdentity(runtime, {
+      id: ownerId, email: `support-schedule-owner-${randomUUID()}@example.invalid`,
+      name: "Support schedule owner", emailVerified: true
+    });
+    const ownerMembershipId = await provisionTenantPrimaryOwner(runtime, tenantId, ownerId);
+    const subjectUserId = await provisionIdentity(runtime, {
+      email: `support-schedule-subject-${randomUUID()}@example.invalid`,
+      name: "Support schedule subject", emailVerified: true
+    });
+    subjectMembershipId = await addTenantMembership(runtime, {
+      tenantId, actorUserId: ownerId, subjectUserId, role: "employee", idempotencyKey: randomUUID()
+    });
+    await assignLocation(runtime, {
+      tenantId, actorUserId: ownerId, membershipId: subjectMembershipId,
+      locationId, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID()
+    });
+    for (const [kind, email] of Object.entries(emails) as ["readOnly" | "full", string][]) {
+      const publicActions = kind === "readOnly" ? ["view"] : ["view", "create", "edit", "cancel", "approve"];
+      const publicFields = kind === "readOnly"
+        ? ["schedule", "name", "location_type", "timezone", "currency"]
+        : ["schedule", "operations.*", "name", "location_type", "timezone", "currency"];
+      const recordTypes = ["scheduling", "locations"];
+      const administratorId = await provisionIdentity(runtime, {
+        email, name: `Synthetic ${kind} schedule support`, emailVerified: true
+      });
+      await inspector.query("INSERT INTO bm_auth.platform_administrators(user_id) VALUES($1)", [administratorId]);
+      await inspector.query(
+        `INSERT INTO bm.support_grants
+           (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
+            starts_at,ends_at,status,requested_by_user_id,approved_by_membership_id,approved_at,
+            record_types,public_actions,public_fields,scope_contract_version)
+         VALUES($1,$2,$3,$4,ARRAY[$5]::uuid[],bm.support_internal_features($9::text[]),
+           bm.support_internal_actions($7::text[]),bm.support_internal_fields($8::text[]),
+           statement_timestamp()-interval '1 minute',statement_timestamp()+interval '1 hour',
+           'approved',$3,$6,statement_timestamp(),$9::text[],
+           $7::text[],$8::text[],1)`,
+        [tenantId, grants[kind], administratorId, kind === "readOnly" ? "READ_ONLY" : "FULL",
+          locationId, ownerMembershipId, publicActions, publicFields, recordTypes]
+      );
+    }
+  } finally {
+    await runtime.end();
+  }
+
+  const readOnlyContext = await browser.newContext();
+  const fullContext = await browser.newContext();
+  try {
+    const readOnlyPage = await readOnlyContext.newPage();
+    await signInWithOtp(readOnlyPage, request, emails.readOnly);
+    expect((await readOnlyPage.request.post("/api/v1/session/support-grant", {
+      headers: { origin: "http://localhost:3100", "content-type": "application/json" },
+      data: { grantId: grants.readOnly }
+    })).status()).toBe(200);
+    await readOnlyPage.goto(`/schedule?location=${locationId}`);
+    await expect(readOnlyPage.getByRole("heading", { name: "Schedules And Access Windows" })).toBeVisible();
+    await expect(readOnlyPage.getByRole("heading", { name: "Shift Template" })).toHaveCount(0);
+    await expect(readOnlyPage.getByRole("heading", { name: "Schedule Draft" })).toHaveCount(0);
+    await expect(readOnlyPage.getByRole("heading", { name: "Temporary Coverage", exact: true })).toHaveCount(0);
+    const date = new Date().toISOString().slice(0, 10);
+    const deniedDraft = await readOnlyPage.request.post(`/api/v1/locations/${locationId}/schedules`, {
+      headers: mutationHeaders(`read-only-draft-${randomUUID()}`),
+      data: {
+        from_date: date, through_date: date, timezone: "America/New_York",
+        assignments: [{ subject_membership_id: subjectMembershipId,
+          shift_template_id: randomUUID(), weekdays: [isoWeekday(date)] }]
+      }
+    });
+    expect(deniedDraft.status()).toBe(404);
+    const deniedCoverage = await readOnlyPage.request.post(`/api/v1/locations/${locationId}/coverage-grants`, {
+      headers: mutationHeaders(`read-only-coverage-${randomUUID()}`),
+      data: {
+        subject_membership_id: subjectMembershipId,
+        starts_at: `${date}T12:00:00Z`, ends_at: `${date}T13:00:00Z`,
+        actions: ["view"], fields: ["operations.*"], notes: "Must be denied"
+      }
+    });
+    expect(deniedCoverage.status()).toBe(403);
+
+    const fullPage = await fullContext.newPage();
+    await signInWithOtp(fullPage, request, emails.full);
+    expect((await fullPage.request.post("/api/v1/session/support-grant", {
+      headers: { origin: "http://localhost:3100", "content-type": "application/json" },
+      data: { grantId: grants.full }
+    })).status()).toBe(200);
+    await fullPage.goto(`/schedule?location=${locationId}`);
+    await expect(fullPage.getByRole("heading", { name: "Shift Template" })).toBeVisible();
+    await expect(fullPage.getByRole("heading", { name: "Schedule Draft" })).toBeVisible();
+    await expect(fullPage.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
+    const createdTemplate = await fullPage.request.post(`/api/v1/locations/${locationId}/shift-templates`, {
+      headers: mutationHeaders(`full-template-${randomUUID()}`),
+      data: { name: "FULL support shift", local_start: "06:00", local_end: "14:00",
+        end_day_offset: 0, grace_before_minutes: 30, grace_after_minutes: 60 }
+    });
+    expect(createdTemplate.status()).toBe(200);
+
+    await inspector.query(
+      `UPDATE bm.support_grants SET status='revoked',revoked_at=statement_timestamp(),
+         revoked_by_user_id=$1,revoked_actor_kind='owner',version=version+1
+       WHERE tenant_id=$2 AND id=$3`,
+      [ownerId, tenantId, grants.full]
+    );
+    const deniedAfterRevocation = await fullPage.request.post(`/api/v1/locations/${locationId}/shift-templates`, {
+      headers: mutationHeaders(`revoked-template-${randomUUID()}`),
+      data: { name: "Revoked support shift", local_start: "06:00", local_end: "14:00",
+        end_day_offset: 0, grace_before_minutes: 30, grace_after_minutes: 60 }
+    });
+    expect(deniedAfterRevocation.status()).toBe(401);
+    await fullPage.reload();
+    await expect(fullPage).toHaveURL(/\/sign-in$/u);
+  } finally {
+    await Promise.all([readOnlyContext.close(), fullContext.close()]);
+    await inspector.end();
+  }
+});
+
 test("owner completes the five-route BM-009 schedule API journey with non-disclosing isolation", async ({
   page,
   request
@@ -282,6 +422,66 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   );
   expect(newKeyStale.status()).toBe(409);
 
+  const reviewedDraftResponse = await page.request.post(`/api/v1/locations/${locationId}/schedules`, {
+    headers: mutationHeaders(`e2e-reviewed-draft-a-${randomUUID()}`),
+    data: {
+      from_date: date, through_date: nextDate, timezone: "America/New_York",
+      assignments: [{ subject_membership_id: subjectMembershipId,
+        shift_template_id: template.id, weekdays: scheduleWeekdays }]
+    }
+  });
+  expect(reviewedDraftResponse.status()).toBe(200);
+  const reviewedDraft = await reviewedDraftResponse.json() as { id: string; version: number };
+  const reviewResponse = await page.request.get(
+    `/api/v1/locations/${locationId}/schedules/${reviewedDraft.id}/replacement-impact`
+  );
+  expect(reviewResponse.status()).toBe(200);
+  const reviewEvidence = await reviewResponse.json() as {
+    reviewReceiptId: string; reviewExpiresAt: string; impacts: unknown[];
+  };
+  expect(reviewEvidence.reviewReceiptId).toMatch(/^[0-9a-f-]{36}$/u);
+  expect(reviewEvidence.impacts).not.toHaveLength(0);
+  const malformedReceipt = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${reviewedDraft.id}/publish`, {
+      headers: mutationHeaders(`e2e-publish-malformed-receipt-${randomUUID()}`),
+      data: { expected_version: reviewedDraft.version, review_receipt_id: "not-a-uuid" }
+    }
+  );
+  expect(malformedReceipt.status()).toBe(400);
+  const legacyAcknowledgment = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${reviewedDraft.id}/publish`, {
+      headers: mutationHeaders(`e2e-publish-legacy-ack-${randomUUID()}`),
+      data: {
+        expected_version: reviewedDraft.version,
+        reviewed_published_schedule_version: overridden.version,
+        acknowledged_override_ids: []
+      }
+    }
+  );
+  expect(legacyAcknowledgment.status()).toBe(409);
+  const otherDraftResponse = await page.request.post(`/api/v1/locations/${locationId}/schedules`, {
+    headers: mutationHeaders(`e2e-reviewed-draft-b-${randomUUID()}`),
+    data: {
+      from_date: date, through_date: nextDate, timezone: "America/New_York",
+      assignments: [{ subject_membership_id: subjectMembershipId,
+        shift_template_id: template.id, weekdays: scheduleWeekdays.slice(0, 1) }]
+    }
+  });
+  expect(otherDraftResponse.status()).toBe(200);
+  const otherDraft = await otherDraftResponse.json() as { id: string; version: number };
+  const crossDraftPublish = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${otherDraft.id}/publish`, {
+      headers: mutationHeaders(`e2e-publish-cross-draft-${randomUUID()}`),
+      data: { expected_version: otherDraft.version, review_receipt_id: reviewEvidence.reviewReceiptId }
+    }
+  );
+  expect(crossDraftPublish.status()).toBe(409);
+  const unchangedAfterDenials = await page.request.get(`/api/v1/locations/${locationId}/assignments?limit=100`);
+  expect(unchangedAfterDenials.status()).toBe(200);
+  expect(await unchangedAfterDenials.json()).toMatchObject({
+    snapshot: { schedule_id: draft.id, version: overridden.version }
+  });
+
   const changedSnapshot = await page.request.get(
     `/api/v1/locations/${locationId}/assignments?limit=1&cursor=${encodeURIComponent(cursor)}`
   );
@@ -319,6 +519,119 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   const foreignBody = JSON.stringify(await foreign.json());
   expect(foreignBody).not.toContain(foreignLocationId);
   expect(foreignBody).not.toContain(targetTenantId);
+
+  await page.goto(`/schedule?location=${locationId}`);
+  await expect(page.getByRole("heading", { name: "Schedules And Access Windows" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change This Shift" }).first()).toBeVisible();
+  const conflictBaselineResponse = await page.request.get(`/api/v1/locations/${locationId}/assignments?limit=100`);
+  expect(conflictBaselineResponse.status()).toBe(200);
+  const conflictBaseline = await conflictBaselineResponse.json() as {
+    items: { id: string; subject_membership_id: string; starts_at: string; ends_at: string; local_date: string }[];
+    snapshot: { schedule_id: string; version: number };
+  };
+  const conflictTarget = conflictBaseline.items[0];
+  if (conflictTarget === undefined) throw new Error("Conflict target missing.");
+  await page.getByRole("button", { name: "Change This Shift" }).first().click();
+  await expect(page.getByRole("heading", { name: "Change This Shift" })).toBeVisible();
+  const shiftChange = page.getByRole("region", { name: "Change one published shift" });
+  await expect(shiftChange.getByLabel(/Local start/u)).toHaveValue(/T/u);
+  await shiftChange.getByLabel("Explanatory note").fill("Synthetic UI conflict proposal retained");
+  await page.getByRole("button", { name: "Review Shift Change" }).click();
+  await expect(page.getByRole("heading", { name: "Confirm One-Shift Change" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Shift change confirmation" })
+    .getByText("Synthetic UI conflict proposal retained", { exact: false })).toBeVisible();
+  const concurrent = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${conflictBaseline.snapshot.schedule_id}/overrides`,
+    {
+      headers: mutationHeaders(`e2e-ui-conflict-${randomUUID()}`),
+      data: {
+        expected_version: conflictBaseline.snapshot.version,
+        assignment_id: conflictTarget.id,
+        starts_at: conflictTarget.starts_at,
+        ends_at: conflictTarget.ends_at,
+        subject_membership_id: conflictTarget.subject_membership_id,
+        notes: "Concurrent authenticated replacement"
+      }
+    }
+  );
+  expect(concurrent.status()).toBe(200);
+  await page.getByRole("button", { name: "Confirm Shift Change" }).click();
+  await expect(page.getByText("The schedule changed concurrently.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Refresh Current Schedule" }).click();
+  await expect(page.getByRole("heading", { name: "Reselect Current Assignment" })).toBeVisible();
+  await page.getByRole("button", { name: "Reselect This Assignment" }).click();
+  const recovered = page.getByRole("region", { name: "Change one published shift" });
+  await expect(recovered.getByLabel("Explanatory note")).toHaveValue("Synthetic UI conflict proposal retained");
+  await recovered.getByRole("button", { name: "Review Shift Change" }).click();
+  await expect(page.getByRole("heading", { name: "Confirm One-Shift Change" })).toBeVisible();
+  await recovered.getByRole("button", { name: "Confirm Shift Change" }).click();
+  await expect(page.getByText("This shift changed and the authoritative schedule was reloaded.")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Review Replacement" }).click();
+  await expect(page.getByRole("heading", { name: "Final Replacement Confirmation" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm And Create Draft" }).click();
+  const overrideImpact = page.getByRole("region", { name: "Dated override impact review" });
+  await expect(overrideImpact.getByRole("heading", { name: "Dated Override Impact" })).toBeVisible();
+  await expect(overrideImpact.getByText("override superseded", { exact: false })).toBeVisible();
+  await expect(overrideImpact.getByText("Override history is retained.").first()).toBeVisible();
+  const publishReplacement = page.getByRole("button", { name: "Publish Current Draft" });
+  await expect(publishReplacement).toBeDisabled();
+  const weekdayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const reviewedWeekday = weekdayNames[(scheduleWeekdays[0] ?? 1) - 1];
+  if (reviewedWeekday === undefined) throw new Error("Reviewed weekday fixture missing.");
+  await page.getByLabel(reviewedWeekday, { exact: true }).first().uncheck();
+  await expect(overrideImpact).toHaveCount(0);
+  await expect(publishReplacement).toBeDisabled();
+  await page.getByRole("button", { name: "Review Replacement" }).click();
+  await expect(page.getByRole("heading", { name: "Final Replacement Confirmation" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm And Create Draft" }).click();
+  await expect(overrideImpact.getByRole("heading", { name: "Dated Override Impact" })).toBeVisible();
+  const reviewedFormFromDate = await page.getByLabel("From date").inputValue();
+  const reviewedFormThroughDate = await page.getByLabel("Through date").inputValue();
+  const afterReviewBaselineResponse = await page.request.get(
+    `/api/v1/locations/${locationId}/assignments?limit=100`
+  );
+  expect(afterReviewBaselineResponse.status()).toBe(200);
+  const afterReviewBaseline = await afterReviewBaselineResponse.json() as {
+    items: { id: string; subject_membership_id: string; starts_at: string; ends_at: string }[];
+    snapshot: { schedule_id: string; version: number };
+  };
+  const afterReviewTarget = afterReviewBaseline.items[0];
+  if (afterReviewTarget === undefined) throw new Error("Post-review override target missing.");
+  const afterReviewOverride = await page.request.post(
+    `/api/v1/locations/${locationId}/schedules/${afterReviewBaseline.snapshot.schedule_id}/overrides`, {
+      headers: mutationHeaders(`e2e-post-review-override-${randomUUID()}`),
+      data: {
+        expected_version: afterReviewBaseline.snapshot.version,
+        assignment_id: afterReviewTarget.id,
+        starts_at: afterReviewTarget.starts_at,
+        ends_at: afterReviewTarget.ends_at,
+        subject_membership_id: afterReviewTarget.subject_membership_id,
+        notes: "Concurrent change after publication review"
+      }
+    }
+  );
+  expect(afterReviewOverride.status()).toBe(200);
+  await overrideImpact.getByLabel("I acknowledge the dated override results shown above.").check();
+  await expect(publishReplacement).toBeEnabled();
+  await publishReplacement.click();
+  await expect(page.getByText("The published schedule changed after this draft was created.", { exact: false }))
+    .toBeVisible();
+  await expect(overrideImpact).toHaveCount(0);
+  await expect(publishReplacement).toBeDisabled();
+  await expect(page.getByLabel("From date")).toHaveValue(reviewedFormFromDate);
+  await expect(page.getByLabel("Through date")).toHaveValue(reviewedFormThroughDate);
+  await expect(page.getByLabel(reviewedWeekday, { exact: true }).first()).not.toBeChecked();
+  await page.getByRole("button", { name: "Review Replacement" }).click();
+  await expect(page.getByRole("heading", { name: "Final Replacement Confirmation" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm And Create Draft" }).click();
+  await expect(overrideImpact.getByRole("heading", { name: "Dated Override Impact" })).toBeVisible();
+  await overrideImpact.getByLabel("I acknowledge the dated override results shown above.").check();
+  await expect(publishReplacement).toBeEnabled();
+  await publishReplacement.click();
+  await expect(page.getByText("Schedule published. Assignment list refreshed.")).toBeVisible();
 });
 
 test("scheduling mutations enforce the 30-per-minute service-instance ceiling before parsing", async ({

@@ -3,6 +3,7 @@ import type {
   DatabasePool,
   PersonalScheduleAssignment,
   PersonalSchedulePage,
+  TemporaryCoverageProjection,
   TemporaryCoverageResult
 } from "@bm/database";
 import {
@@ -29,6 +30,7 @@ import {
   evaluateWorkforceWorkCoverage,
   listWorkforcePersonalSchedulePage,
   projectCoverageMutationReceipt,
+  projectTemporaryCoverage,
   projectPersonalScheduleAssignment
 } from "../../apps/web/lib/workforce-access.js";
 import {
@@ -72,6 +74,9 @@ describe("BM-010 coverage transport parsing and privacy projection", () => {
     expect(parsed).toEqual(coverageBody);
     expect(parsed === null ? false : coverageGrantIntervalIsValid(parsed)).toBe(true);
     expect(parseCoverageGrantBody({ ...coverageBody, actor_id: actorId })).toBeNull();
+    expect(parseCoverageGrantBody({ ...coverageBody, notes: "Lunch coverage" }))
+      .toEqual({ ...coverageBody, notes: "Lunch coverage" });
+    expect(parseCoverageGrantBody({ ...coverageBody, notes: "  " })).toBeNull();
     expect(parseCoverageGrantBody({ ...coverageBody, actions: ["manage_assignments"] })).toBeNull();
     expect(parseCoverageGrantBody({ ...coverageBody, fields: ["amount", "amount"] })).toBeNull();
     expect(parseCoverageGrantBody({ ...coverageBody, starts_at: "not-an-instant" })).toBeNull();
@@ -107,6 +112,42 @@ describe("BM-010 coverage transport parsing and privacy projection", () => {
       version: 2,
       status: "cancelled",
       request_id: "request-1"
+    });
+  });
+
+  it("projects persisted coverage without database authority internals", () => {
+    const result: TemporaryCoverageProjection = {
+      temporaryCoverageGrantId: assignmentId,
+      version: 3,
+      subjectMembershipId: membershipId,
+      employeeLabel: "Synthetic Employee",
+      locationId,
+      locationLabel: "Synthetic Location",
+      timezone: "America/New_York",
+      startsAt: "2026-09-17T10:00:00Z",
+      endsAt: "2026-09-17T18:00:00Z",
+      actions: ["view", "create"],
+      fields: ["operations.*"],
+      status: "active",
+      canRevoke: true,
+      responsibilityAuthority: "descriptive_labels_only"
+    };
+    expect(projectTemporaryCoverage(result)).toEqual({
+      id: assignmentId,
+      version: 3,
+      subject_membership_id: membershipId,
+      employee_label: "Synthetic Employee",
+      location_id: locationId,
+      location_label: "Synthetic Location",
+      timezone: "America/New_York",
+      starts_at: "2026-09-17T10:00:00Z",
+      ends_at: "2026-09-17T18:00:00Z",
+      actions: ["view", "create"],
+      fields: ["operations.*"],
+      status: "active",
+      can_revoke: true,
+      scope_semantics: "separate_record_no_implicit_union",
+      responsibility_semantics: "descriptive_labels_only"
     });
   });
 

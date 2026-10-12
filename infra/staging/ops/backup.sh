@@ -5,7 +5,7 @@ test -n "${BACKUP_AGE_RECIPIENT:-}" || { echo "BACKUP_AGE_RECIPIENT is required.
 test "${BACKUP_WRITERS_QUIESCED:-}" = "true" || { echo "Writers must be quiesced before backup." >&2; exit 1; }
 [[ "${BM_RELEASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "Exact release SHA is required." >&2; exit 1; }
 case "${BM_MIGRATION_HEAD:-}" in
-  052_v1_controlled_user_enrollment.sql|053_v1_daily_operations_readiness.sql|054_v1_transaction_lifecycle.sql|055_v1_daily_operations_qa_remediation.sql|057_v1_operations_admin_ux_qa_remediation.sql|058_employee_operations_defaults_and_schedule_picker.sql|059_personal_entries_capability_ux.sql) ;;
+  052_v1_controlled_user_enrollment.sql|053_v1_daily_operations_readiness.sql|054_v1_transaction_lifecycle.sql|055_v1_daily_operations_qa_remediation.sql|057_v1_operations_admin_ux_qa_remediation.sql|058_employee_operations_defaults_and_schedule_picker.sql|059_personal_entries_capability_ux.sql|060_schedule_override_coverage_ux.sql|061_schedule_coverage_qa_remediation.sql|062_schedule_publication_review_receipts.sql) ;;
   *) echo "A supported exact migration head is required." >&2; exit 1 ;;
 esac
 [[ "${BACKUP_BOUNDARY_STARTED_AT:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "Backup boundary is required." >&2; exit 1; }

@@ -515,7 +515,7 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   const overrideImpact = page.getByRole("region", { name: "Dated override impact review" });
   await expect(overrideImpact.getByRole("heading", { name: "Dated Override Impact" })).toBeVisible();
   await expect(overrideImpact.getByText("override superseded", { exact: false })).toBeVisible();
-  await expect(overrideImpact.getByText("Override history is retained.")).toBeVisible();
+  await expect(overrideImpact.getByText("Override history is retained.").first()).toBeVisible();
   const publishReplacement = page.getByRole("button", { name: "Publish Current Draft" });
   await expect(publishReplacement).toBeDisabled();
   await overrideImpact.getByLabel("I acknowledge the dated override results shown above.").check();

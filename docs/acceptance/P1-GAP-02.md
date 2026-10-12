@@ -1,288 +1,348 @@
-# P1-GAP-02 schedule overrides and temporary coverage UX
+# P1-GAP-02 R1 — independent QA closure
 
-Date: 2026-10-11
+Date: 2026-10-12
 
-Ticket: `P1-GAP-02 — Schedule Overrides and Temporary Coverage UX`
+Ticket: `P1-GAP-02 R1 — remediate the four independent QA findings and close the remaining focused proof gaps`
 
-Branch: `codex/schedule-overrides-coverage-ux`
+Branch: `codex/schedule-overrides-coverage-ux-r1`
 
-Approved and verified starting SHA:
-`124b4afc778e971295e8b6e8675bf3dc94641dd6`
+Approved base: `124b4afc778e971295e8b6e8675bf3dc94641dd6`
 
-Included personal-entries candidate:
-`15b0b600c17ec854befb0b536d8463d71d2c9883` (verified ancestor)
+R1 starting candidate: `d9b7c934dbda4f5542c336f459dd65d879a06776`
 
-The final local commit SHA is supplied in the handoff because a commit cannot
-contain its own SHA. The starting source tree was clean and migration 060 was
-free. Nothing was pushed, merged or deployed.
+R1 implementation candidate used for the immutable recovery build:
+`ed4962080d7bd2d0eca715750bcfba072b62cf79`
 
-## Requirement and acceptance mapping
+The final documentation commit is reported in the handoff because a commit
+cannot contain its own SHA. The approved base is an ancestor of the R1 starting
+candidate. The worktree was clean at preflight. Nothing was pushed, merged,
+deployed or sent to an external system.
 
-This gap closes the implemented UX/read-projection portions of BM-009 and BM-010.
-It maps to P1-03 (server action/field/window and delegation policy), P1-04
-(one-date overrides and temporary coverage), P1-05 (live-window and personal
-schedule access), P1-06 (independent location scope), P1-15 (planned and actual
-time remain separate), and P1-21 (concurrency, retry and environment safety).
-The preserved invariants are INV-01, INV-02, INV-04, INV-06 and INV-07.
+## Closure matrix
 
-The directly exercised canonical acceptance IDs are AT-03, AT-05, AT-06, AT-07,
-AT-22, AT-23 and AT-27. AM-01 and AM-03 remain applicable to schedule/temporary
-work coverage. The later owner-approved Operations default in
-`docs/m0/11_AMENDMENT.md` remains authoritative: an active, date-effective
-employee assignment provides Operations View/Create/Edit/Cancel defaults without
-a schedule or coverage grant. This ticket does not restore schedule gating for
-Safe Drops or payouts.
+| QA finding | Remediation | Focused proof | Result |
+| --- | --- | --- | --- |
+| QA-01: employee self-list depended on a grant-to-membership join and lacked natural planner proof | Migration 061 stores the authoritative `subject_membership_id` on each temporary coverage grant, backfills it, constrains it, and maintains it with a security-definer trigger. The self-list query now uses `(tenant_id, subject_membership_id, id)` directly. | `tests/integration/access-windows-application.test.ts`, test `applies temporary coverage scope and revocation on the next live decision`, with a 5,306-row skewed fixture and natural planner settings | Closed |
+| QA-02: replacement publish could orphan or silently change dated overrides | A review RPC computes the effective disposition of every dated override against the proposed replacement. Publish locks the current schedule/version, recomputes impact, and requires the exact reviewed version and exact affected override ID set whenever impact is nonempty. Stale version, stale acknowledgement and changed override set fail closed. | Database replacement regression, scheduling integration tests, and owner browser journey | Closed |
+| QA-03: employee conflicted edit recovery could retain an obsolete target/confirmation | On 409, the client reloads authoritative schedule state, explicitly reselects the current assignment on the original business date, preserves only the user's proposal fields, and clears the obsolete confirmation/version. A missing or no-longer-authorized target returns to selection safely. | `tests/e2e/scheduling.spec.ts` mobile conflict journey | Closed |
+| QA-04: support UI exposed mutations under a READ_ONLY grant | Schedule mutations require effective `FULL` support mode. READ_ONLY support sees projections but not build, publish, override, grant or revoke controls; the server/database checks remain authoritative. | `tests/e2e/access-windows.spec.ts` rendered desktop/mobile support journey | Closed |
+| Missing proof: exact historical recovery and evidence reconciliation | Recovery tooling now recognizes approved historical head 059 and preserves fail-closed head/scope/SHA checks. An exact historical 059 artifact was backed up, restored with the final candidate image, migrated through 061 and reconciled against authoritative evidence references. | Local disposable Docker/WSL recovery rehearsal detailed below | Closed |
 
-## Existing backend inventory and changed behavior
+## Requirements and invariants
 
-Before this ticket, the database and HTTP layer already supplied authoritative,
-transactional commands for creating a single-date schedule override, creating a
-temporary coverage grant and revoking one. Those commands already enforced
-session-derived identity, exact tenant/location scope, delegation ceilings,
-self-grant denial, overlap handling, expected versions, payload-bound
-idempotency, immutable assignment history, audit and reference-only outbox
-events. The implementation reuses them.
+The ticket maps to BM-009 and BM-010; P1-03, P1-04, P1-05, P1-06,
+P1-15 and P1-21; and acceptance IDs AT-03, AT-05, AT-06, AT-07,
+AT-22, AT-23 and AT-27. AM-01 and AM-03 remain applicable. The preserved
+invariants are INV-01, INV-02, INV-04, INV-06 and INV-07.
 
-The completed behavior is:
+The owner-approved Operations default in `docs/m0/11_AMENDMENT.md` remains
+authoritative: active, date-effective employment can provide Operations
+View/Create/Edit/Cancel defaults independently of schedules or coverage.
+Coverage is bounded authority, schedules are planned work, and neither is a
+physical-attendance assertion, automatic approval of unscheduled work, actual
+time, earned pay or a payroll record.
 
-- An authorized published assignment now has **Change This Shift**. The form is
-  bound to the current published schedule and exact assignment identity/version,
-  accepts an authorized replacement employee and/or local interval, requires an
-  explanatory note, and provides a before/after confirmation. A 409 retains the
-  proposal and offers an explicit current-schedule refresh. Success reloads the
-  authoritative schedule; it never edits actual time logs or earned-pay facts.
-- The Schedule workflow has a temporary-coverage form with authorized employee
-  selection, the exact selected location, strict location-local start/end values,
-  supported Operations presets, a required purpose and an explicit review step.
-  It does not expose Payroll, settings, export or approve scope. Responsibility
-  labels remain descriptive and separate grants do not implicitly union.
-- Authorized management can reload, filter and page persisted grants and revoke
-  a currently revocable grant with its current version, confirmation, reason and
-  idempotency key. Status is derived as scheduled, active, expired or revoked.
-  Revocation is retained history and the UI does not claim that it removes other
-  independent authority.
-- Employees have a separate self-only coverage projection next to their effective
-  published shifts. It returns minimal location/time/scope/status data and never
-  permits coworker or location-management browsing. Superseded/revoked assignment
-  history remains in the existing authorized historical projections rather than
-  being presented as upcoming work.
-- Schedule UI controls are projected per action: location view, schedule build,
-  publish, assignment override, coverage grant, coverage management and coverage
-  revoke. Hiding a control is supplementary; database and direct HTTP checks are
-  authoritative for owner, delegated manager, ordinary manager, employee,
-  read-only viewer, revoked/wrong-location actor and platform administrator
-  without an active support grant.
+## Implemented behavior
 
-Schedules describe planned work. Coverage describes bounded authority. Neither
-is a physical-attendance assertion, automatic unscheduled-work approval, or
-payment record.
+### Subject identity and employee self-list
 
-## Schema, API, contract and event impact
+Migration 061 adds `subject_membership_id` to
+`bm_temporary_coverage_grant`, derives it from the authoritative tenant-scoped
+employment relationship during the backfill, makes it non-null, and protects it
+with a foreign key and a database trigger. Callers cannot forge or drift this
+identity: inserts derive it, and inconsistent updates are rejected.
 
-Migration `060_schedule_override_coverage_ux.sql` is additive and forward-only.
-Its SHA-256 is
-`c1a9fc3d740c4321f43529c456232a27646d9fa6a899356cf092420f24024bf0`.
-Migrations 001–059 are byte-identical to approved SHA
-`124b4afc778e971295e8b6e8675bf3dc94641dd6`.
+`bm_list_my_temporary_coverage_grants` resolves the session actor once and then
+uses the direct tenant/subject index. It remains a minimal self-only projection;
+it does not expose coworker coverage or grant management fields.
 
-Migration 060 adds deterministic tenant/location/id and
-tenant/employee-assignment/id list indexes, a personal-projection invalidation
-trigger, a bounded management list function and a self-only personal list
-function. The list functions are `SECURITY DEFINER`, owned by
-`bm_queue_executor`, fixed to `search_path=pg_catalog`, executable only by
-`bm_app`, and leave the schema CREATE privilege revoked. The existing temporary
-coverage table keeps enabled and forced RLS; runtime roles cannot assume the
-executor role.
+Natural-plan measurements (no `enable_seqscan` override):
 
-HTTP and contract changes:
+| Measurement | Before unrelated growth | First page after growth | Later page after growth |
+| --- | ---: | ---: | ---: |
+| Planner nodes | Limit / Index Only Scan | Limit / Index Only Scan | Limit / Index Only Scan |
+| Index | `temporary_coverage_subject_list_idx` | same | same |
+| Root/max actual rows | 1 | 38 | 38 |
+| Max loops | 2 | 2 | 2 |
+| Rows removed by filter | 0 | 0 | 0 |
+| Shared buffers | 3 | 39 | 35 |
+| Sort input rows | 0 | 0 | 0 |
 
-- `GET /api/v1/locations/{locationId}/coverage-grants` adds authorized management
-  discovery with `all|scheduled|active|expired|revoked` filter and 1–100 keyset
-  pages.
-- `GET /api/v1/me/coverage-grants` adds self-only personal discovery with 1–100
-  keyset pages and a personal membership/projection snapshot.
-- Existing `POST /api/v1/locations/{locationId}/coverage-grants` remains backward
-  compatible and now accepts optional nonblank `notes` up to 4,000 characters as
-  its persisted reason.
-- Both reads are private/no-store. HMAC cursors bind actor, tenant, collection,
-  effective limit and keyset; management additionally binds location, support
-  context and filter, while personal continuation validates its authority
-  snapshot.
-- Canonical and generated OpenAPI/JSON Schema artifacts contain the new reads and
-  projections. The generated files are byte-synchronized. No event name, event
-  version or payload was added or broadened; existing `access.changed.v1` and
-  schedule event behavior remains unchanged.
-- Staging build, release-record, backup-manifest, restore-verification and
-  read-only migration-verification head guards now recognize 060 as the current
-  candidate while retaining their explicitly supported historical recovery heads.
+The fixture inserts 5,005 unrelated grants plus 301 selected-subject grants.
+Cursor traversal uses page size 37 and proves exact ordering, no duplicate or
+missing IDs, and retained selected-subject history across three employments.
 
-Dependencies, lockfile and required environment variables are unchanged.
+### Replacement review and publish
 
-## Authorization matrix
+`bm_review_schedule_replacement_impact` returns the dated overrides whose
+effective behavior is affected by the proposed published replacement, including
+their current effective state, proposed effective state, disposition and
+immutable history references. The API exposes this as:
 
-| Actor | Own schedule/coverage | Location schedule | Override | Grant coverage | Manage/revoke coverage |
-|---|---:|---:|---:|---:|---:|
-| Primary owner | Yes | All owned locations | Yes | Yes, bounded to current authority | Yes |
-| Delegated manager | Yes | Exact current `schedules/view` grant | Exact `edit` | Exact `approve` plus delegable action/field ceiling | View requires current delegable schedule scope; revoke also requires `cancel` |
-| Ordinary manager by role alone | Yes | No | No | No | No |
-| Employee | Own only | No management projection | No | Cannot self-grant | No |
-| Read-only viewer | Own only | View only when expressly granted | No | No | No |
-| Revoked/expired/wrong-location delegation | Own active membership only | Denied | Denied | Denied | Denied |
-| Platform administrator without support grant | No business projection | Denied | Denied | Denied | Denied |
-| Scoped support | Only through normal personal membership, not impersonation | Exact active approved scope | FULL exact scope only | FULL exact scope and delegation ceiling; never own access | Exact active approved scope |
+`GET /api/v1/locations/{locationId}/schedules/{scheduleId}/replacement-impact`
 
-## Timezone, concurrency, pagination and migration evidence
+The publish request accepts:
 
-All form inputs and displays use the selected location's authoritative IANA
-timezone. The strict converter rejects invalid dates, reversed or zero-length
-intervals, spring-forward gaps and fall-back ambiguities instead of guessing.
-Overnight intervals use an explicit next local date. Stored values are RFC3339
-instants and do not depend on the browser timezone. Existing database commands
-retain assignment effective-date, duration, overlap, cross-location and
-eligibility validation.
+- `reviewed_published_schedule_version`
+- `acknowledged_override_ids`
 
-Override tests retain only one effective assignment, preserve the original and
-unrelated rows, reject a stale/superseded/concurrent target, prove same-payload
-replay, deny replay after authority loss, and keep the replacement-builder
-baseline fence. Coverage tests prove creation, active/outside-window workforce
-evaluation, ceilings, self-grant denial, noncomposable partial grants, persisted
-listing/status, self-only visibility and effective revocation.
+When affected override IDs are nonempty, both an exact current version and the
+exact affected ID set are mandatory. The reviewed version and the authoritative
+schedule/version are rechecked under lock during publish. A supplied stale
+version is rejected even when the current impact is empty. A publish with no
+affected overrides remains compatible without review fields.
 
-SQL pagination is keyset-based and limited to 100. Representative first-page and
-later-page `EXPLAIN (FORMAT JSON)` plans, with sequential scans disabled for a
-deterministic small-fixture assertion, use
-`temporary_coverage_location_list_idx`.
+The owner UI presents before/after effective behavior and disposition, requires
+explicit acknowledgement, and performs a fresh impact review immediately before
+publish. The regression covers replacement with existing one-date overrides and
+proves no silent deletion, mutation or orphaning of override/history rows.
 
-Migration tests prove a clean 001–060 install, unchanged replay, exact protected
-001–059 bytes, populated exact-059 upgrade with coverage/assignment/permission
-rows unchanged, real-runner rollback after an injected 060 failure with no
-ledger/schema/data residue, and the ownership/ACL/RLS/search-path facts described
-above.
+### Conflict recovery and support projection
 
-## Local startup and idempotent synthetic review fixture
+On an assignment override 409, the UI reloads the authoritative schedule,
+reselects by the original business date and assignment identity, updates the
+expected version, preserves replacement employee/time/note proposal fields, and
+clears the prior confirmation. If the target disappeared or is no longer
+authorized, it is not silently retargeted.
 
-The verified isolated runtime is Node 24.21.0, pnpm 12.3.4 and native PostgreSQL
-18.6 on `127.0.0.1:55452`, with web port 3120 and worker port 3121. The ignored
-`.env` uses `BM_ENV=development`, `BM_INFRA_MODE=native`,
-`BM_POSTGRES_BIN=D:/business-management/.local/postgresql-18.6/pgsql/bin`, local
-development/test database URLs, capture mail, and the worktree-private object
-root `D:/bm-schedule-coverage-ux/.local/private-evidence`.
+Support visibility is derived from effective grant mode. READ_ONLY may render
+authorized read projections. FULL is required for Schedule build, publish,
+single-date override, temporary coverage grant and revoke controls. Expired,
+revoked, wrong-tenant, wrong-location and absent grants do not expose those
+controls. Database and HTTP authorization is still the enforcement boundary.
 
-From PowerShell in `D:\bm-schedule-coverage-ux`:
+The database concurrency regression sends parallel authenticated overrides
+against the same authoritative assignment/version. It proves one winner and one
+bounded state/version conflict, with no loser assignment, override, audit,
+outbox or idempotency residue. It separately proves identical-payload replay,
+changed-payload rejection and current-authority recheck after access loss.
+Coverage revocation does not remove the independent active-assignment Operations
+defaults for Safe Drop or payout entry.
 
-```powershell
-$env:Path = 'D:\business-management\.local\node-v24.21.0-win-x64;' + $env:Path
-node --version
-corepack pnpm --version
-corepack pnpm install --frozen-lockfile
-corepack pnpm env:check
-corepack pnpm dev:infra
-corepack pnpm db:init:local
-corepack pnpm db:migrate
-corepack pnpm db:seed:schedule-coverage-review
-$env:BM_ENV = 'test'
-corepack pnpm dev
-```
+## Schema, API, contract and events
 
-The seed is development-only and idempotent. It creates two locations, two
-employees, an owner, a precisely delegated manager, a published overnight shift
-at GAP02 Harbor Station from 2026-10-12 22:00 through 2026-10-13 06:00
-America/New_York, and active/scheduled/expired/revoked coverage examples.
-Running the seed twice completes without duplicate business records.
+Schema migration: `packages/database/migrations/061_schedule_coverage_qa_remediation.sql`.
 
-Synthetic accounts:
+Database API additions/changes:
 
-| Perspective | Email | Review state |
-|---|---|---|
-| Owner | `gap02-owner@example.invalid` | All synthetic tenant/location schedule actions |
-| Delegated manager | `gap02-manager@example.invalid` | Harbor Station schedule view/create/edit/cancel/approve, Operations scope, delegation enabled |
-| Employee A | `gap02-employee-a@example.invalid` | Original overnight-shift employee at Harbor Station |
-| Employee B | `gap02-employee-b@example.invalid` | Eligible at both locations; seeded coverage at Harbor Station |
+- authoritative coverage `subject_membership_id`, maintenance trigger and
+  `temporary_coverage_subject_list_idx`;
+- `bm_review_schedule_replacement_impact`;
+- `bm_publish_schedule_reviewed`, with direct application execution of the old
+  unreviewed publish function revoked;
+- typed database adapters for replacement impact and reviewed publish input.
 
-Open `http://localhost:3120/sign-in`, enter a synthetic email and request an email
-code. In a second PowerShell, read only that local captured OTP:
+HTTP/API additions are the replacement-impact GET route and the two optional
+review fields on publish. Canonical and generated OpenAPI/JSON Schema artifacts
+are synchronized. No event name, version, payload contract or event binding was
+added or changed. Existing reference-only audit/outbox semantics remain intact.
 
-```powershell
-Invoke-RestMethod -Headers @{ Authorization = 'Bearer bm-gap02-capture-token-00000000000000' } 'http://localhost:3120/api/test/otp?email=gap02-owner%40example.invalid'
-```
+Dependencies and lockfile are unchanged. No new configuration value or secret
+is required.
 
-Replace only the encoded synthetic email for another account. The capture route
-is enabled by the local `BM_ENV=test` shell override, uses no real mail, and must
-never be deployed. To stop, press Ctrl+C in the dev terminal, then run:
+## Migration integrity and preservation
 
-```powershell
-corepack pnpm dev:infra:stop
-```
+| Artifact | SHA-256 |
+| --- | --- |
+| Protected migration 060 at R1 start and final | `c1a9fc3d740c4321f43529c456232a27646d9fa6a899356cf092420f24024bf0` |
+| New migration 061 | `25fa61b494d644d0f5b904cb6f7c9ae543338ad9ff0337380c25861b45ce50eb` |
 
-Routine stop retains the isolated review database; do not reset it during owner
-review.
+The migration suite verifies historical migrations 001–059 byte-for-byte
+against the approved base and verifies migration 060 against the R1 starting
+candidate. It exercises clean install, ordered replay, upgrades from the prior
+head, and intentional failure on absent or ambiguous authoritative identity.
+The preservation fixtures collectively retain tenant, location, employment,
+schedule, published assignment, one-date override and history, temporary
+coverage, time-log, daily-operation, evidence, audit, outbox and idempotency
+facts while applying the new backfill and constraints.
 
-## UX walkthrough without console scripts
+The staging migration-head allowlists, backup manifest validator, release-record
+validator, build wrapper and restore wrapper advance to 061 while retaining
+approved historical identities. The restore dispatcher explicitly accepts the
+approved 059 wrapper rather than pretending it is a current-head artifact.
 
-1. Sign in as the owner and choose **GAP02 Harbor Station**. Open **Schedule**.
-   Confirm the overnight published assignment and its New York timezone.
-2. Choose **Change This Shift**, select Employee B and/or adjust its explicit
-   local interval, add a note, review the before/after values and confirm. Reload
-   Schedule: Employee B sees the replacement as effective; Employee A no longer
-   sees that assignment as upcoming. Existing history remains retained.
-3. In **Temporary Coverage**, choose Employee B, enter location-local dates,
-   select a supported Operations preset, add a purpose, review the actual
-   actions/fields and confirm. Reload and filter Scheduled/Active/Expired/Revoked.
-4. Revoke a still-current synthetic grant with a reason. Reload and confirm its
-   revoked status. Sign in as Employee B and confirm the own coverage projection
-   shows the same location/interval/status without coworker or management data.
-5. Sign in as the delegated manager and confirm the same Harbor-only actions.
-   Switch location and confirm the grant does not broaden across locations.
-   Employee and role-only manager controls remain absent; direct-request denials
-   are covered by browser/integration tests.
+## Exact historical recovery rehearsal
+
+This was a local, synthetic, disposable rehearsal only. No staging, production,
+third-party service, production credential or real business datum was used.
+
+Runtime:
+
+- WSL2 distribution: `BM-QA-R2-ExactRuntime`
+- Docker Engine 29.8.1; Docker Compose v5.5.1
+- PostgreSQL image 18.6
+- task root: `/opt/laila26/p1-gap-02-r1`
+
+Immutable inputs:
+
+| Input | Identity |
+| --- | --- |
+| Approved historical source archive | commit `124b4afc778e971295e8b6e8675bf3dc94641dd6`, head 059, 59 migrations, archive SHA-256 `e009824385f01620abe97430f3bf26254d2b70062c1db06bcf153be44d6754db` |
+| Final-candidate source archive | commit `ed4962080d7bd2d0eca715750bcfba072b62cf79`, head 061, archive SHA-256 `cbf6eb6cebdd6b55c9bc217ca645a9c3f351fb38d64aa54861d64ca161da817d` |
+| Historical web / worker / ops images | `sha256:8d1fd4793c28f8fd105c5d3746592530eec12c0c88ccecc0aa33c2cab1e98638`; `sha256:b07f76d4a6e000da7da26205a160cfbfa084a7fde0a391c55f52b271f75a7d2c`; `sha256:e32abe1b9871ae31e0cef2d5e46850835ce21854e45a72d18bad7464976881bc` |
+| Candidate web / worker / ops images | `sha256:18c69ee4b798fb350435fd5eeae608305360c4b155991bc8444e9aef752e31f4`; `sha256:39aedbb1e5a5f443d7951f975929cf374169dafb98d3acba5f3e3920c8e79d45`; `sha256:04e73cd5d6c7476ffd4291874cab84d0c594f7eb827aa98ef809a7c452300da5` |
+
+The historical image created a database at exactly head 059. One synthetic
+authoritative evidence row and its canonical object were added. The 47-byte
+plaintext object SHA-256 was
+`3d649e8c419c4e1cc7d7a602339d9a44cba9e2bbc723b0467eaab3add3823d43`.
+
+Good encrypted backup set: `20261012T100613Z-124b4afc778e`.
+Its authenticated plaintext evidence tree had SHA-256
+`b4aa10c6acb6ef65a4826973fdf823b698208640f3bfa6854ab2a63099c0d31d`
+and file count 1. The final candidate wrapper authenticated the set, verified
+the exact historical release/head/count, restored it to a disposable database,
+migrated through 061, and reconciled the recovered object with the authoritative
+database reference. It emitted the success marker only after reconciliation and
+removed the disposable database and plaintext.
+
+Fail-closed cases were separately exercised:
+
+- wrong source SHA: rejected with `Backup set does not match the historical release`;
+- wrong declared environment/evidence scope: rejected with
+  `Historical restore scope mismatch: BM_EVIDENCE_HOST_PATH`;
+- wrong historical migration head 058: rejected before recovery;
+- authenticated backup `20261012T100740Z-124b4afc778e` with the evidence object
+  deliberately absent: rejected with
+  `Restored evidence inventory does not match authoritative database references`.
+
+The missing-object case emitted no success marker. After failure there was no
+`laila26_restore_verify_*` database and the plaintext restore directory was
+empty. The successful case had the same cleanup property.
+
+Retained recovery evidence is task-local under
+`/opt/laila26/p1-gap-02-r1`: immutable source archives/release records, image
+digests, the task-local recovery identity and encrypted backup sets. The good
+encrypted artifacts have SHA-256 values
+`1ea902da307dd8c5b2bed9231724cbac84b8ecbad264e0e889562b87acf3a92c`
+(database),
+`ab90b10ccd1af63505f4ce35b604ff3b1f9a3cef4e170d2cc1b6a7bd20ed5f3a`
+(manifest), and
+`0ba937e43e52c2352932a5ea9cca70b9728b3081af27c9b505c72666b20e6549`
+(evidence). Plaintext evidence, extracted sources, runtime credentials,
+containers, task volumes, task networks and bound ports 18080/18443 were
+removed. The recovery identity remains mode 0640, owned by root and group
+10001. It is a task-local retained identity copied from the prior authorized QA
+environment, not a newly generated production key.
 
 ## Validation evidence
 
-Focused checks performed while implementing the final candidate:
+Toolchain: Node 24.21.0, pnpm 12.3.4, native PostgreSQL 18.6. The local test
+database used port 55453. The manual isolated configuration uses web port 3130;
+the final browser wrapper used its own loopback server on port 3100.
 
-| Command | Result |
-|---|---|
-| `corepack pnpm contracts:check` | Pass: OpenAPI 3.1, JSON Schema 2020-12, 19 event bindings, 132 schema examples and 59 semantic examples |
-| `corepack pnpm vitest run --config vitest.unit.config.ts tests/unit/access-windows.test.ts tests/unit/enrollment-contract.test.ts tests/unit/contracts.test.ts tests/unit/scheduling.test.ts` | Pass: 35 tests in 3 discovered files |
-| `corepack pnpm vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/access-windows-application.test.ts tests/integration/scheduling-application.test.ts` | Pass: 15 tests |
-| Focused migration 060 populated-upgrade/fault-rollback cases | Pass: 2 tests (87 skipped by name filter) |
-| Focused migration-head regression cases after adding 060 | Pass: 8 tests (81 skipped by name filter) |
-| Focused schedule/access browser files | Initial strict locators failed; corrected locators then passed: coverage journey plus both scheduling tests |
-| `corepack pnpm build` on the final source | Pass; all package builds and the 45-route Next.js production build completed |
-| `corepack pnpm test:e2e` on the rebuilt final source | Pass: 76/76; disposable outage database removed and absence verified |
-| `corepack pnpm db:seed:schedule-coverage-review` twice | Pass; idempotent synthetic fixture |
+| Command / proof | Result |
+| --- | --- |
+| `corepack pnpm env:check` | PASS |
+| `corepack pnpm lint` | PASS, zero warnings |
+| `corepack pnpm typecheck` | PASS, 9 workspaces |
+| `corepack pnpm contracts:check` | PASS: OpenAPI 3.1, JSON Schema 2020-12, 19 event bindings, 132 schema examples and 59 semantic examples |
+| `corepack pnpm test:unit` | PASS, 48 files and 587 tests on the final candidate |
+| Natural planner focused integration | PASS, 1/1 with the measurements above |
+| Scheduling integration | PASS, 14/14 |
+| BM-009 compatibility regression | PASS, 1/1 focused |
+| Historical wrapper unit slice | PASS, 28/28 |
+| Final affected integration aggregate | PASS, 3 files and 108/108 tests in 376.77 seconds |
+| `corepack pnpm build` | PASS, all workspaces; Next.js produced 45 static pages including the replacement-impact route |
+| Final affected browser aggregate | PASS, scheduling 3/3 plus access/coverage 1/1 in 36.2 seconds; outage database removal verified |
 
-Integrated `corepack pnpm check` history is retained rather than relabeled green:
+Exact final and focused commands:
 
-1. The first run passed environment/lint/type/contracts, then unit was 585/586;
-   the only failure was the staging migration inventory still expecting head 059.
-   The current/recovery head guards and tests were updated for 060; the affected
-   four unit files then passed 57/57.
-2. The next run passed environment/lint/type/contracts and unit 586/586. Its
-   integration stage was 645/653 because eight historical upgrade assertions
-   expected their output to end at 059. After appending 060 to those explicit
-   expectations, all eight focused cases passed.
-3. The final integrated run passed environment, lint, all typechecks, contracts,
-   unit 586/586, integration 653/653, migration replay through 060 and production
-   build. Its browser stage passed 73/76: one existing outage timing assertion was
-   transient, while two schedule tests exposed a real compatibility class removed
-   from assignment rows. The class was restored without removing the new action.
-   Final focused lint and web typecheck passed, a fresh full production build
-   passed, and the complete rebuilt browser suite then passed 76/76 including the
-   outage test and both assignment workflows. No timeout, retry setting, skipped
-   case or weakened assertion was introduced.
+```text
+corepack pnpm env:check
+corepack pnpm lint
+corepack pnpm typecheck
+corepack pnpm contracts:check
+corepack pnpm test:unit
+corepack pnpm exec vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/migrations.test.ts tests/integration/access-windows-application.test.ts tests/integration/scheduling-application.test.ts
+corepack pnpm exec vitest run --config vitest.integration.config.ts --no-file-parallelism tests/integration/access-windows-application.test.ts -t "applies temporary coverage scope and revocation on the next live decision" --disableConsoleIntercept
+corepack pnpm build
+corepack pnpm test:e2e -- tests/e2e/scheduling.spec.ts tests/e2e/access-windows.spec.ts
+corepack pnpm dev:infra:stop
+git diff --check
+```
 
-## Rollback, recovery and remaining work
+Independent evidence lives in
+`tests/integration/access-windows-application.test.ts` (natural planner,
+coverage behavior, parallel conflict and no-residue assertions),
+`tests/integration/scheduling-application.test.ts` (replacement review,
+publish and retained override/history), `tests/integration/migrations.test.ts`
+(clean/replay/populated upgrade/failure/ACL/RLS preservation),
+`tests/e2e/scheduling.spec.ts` (FULL/READ_ONLY support, owner replacement and
+conflict journeys), `tests/e2e/access-windows.spec.ts` (coverage and personal
+projection desktop/mobile journey), and
+`tests/unit/historical-restore-wrapper.test.ts` (strict historical dispatcher
+and rejection contract). The genuine recovery artifacts are retained only in
+the task-local WSL path documented above.
 
-Migration 060 is expand-only and intentionally has no destructive down migration.
-An application rollback may leave its indexes/functions/trigger unused; do not
-drop them during an incident without a separately reviewed forward migration.
-Coverage records are retained and should be revoked, not deleted. Schedule
-override and grant/revoke commands remain transactionally recoverable through
-idempotent replay and current-authority rechecks. The ticket adds no production
-configuration and performs no deployment.
+The initial combined affected integration run passed 107 of 108 tests; its only
+failure was the expected current migration count still reading 60 after adding
+061. That assertion was corrected and the final aggregate passed 108/108. Early
+browser runs found strict-locator ambiguities in repeated rendered content;
+selectors were narrowed and the full affected aggregate then passed 4/4 without
+increasing timeouts or retries.
 
-Independent focused QA, owner local review, PR creation/checks and batch release
-approval remain outstanding. Weekly planned-versus-recorded dashboards,
-notifications/exports, template lifecycle redesign, new payroll rules and
-staging/production work are out of scope.
+Setup-only rehearsal failures are distinct from product results: the host lacked
+an `age-keygen` executable, a Windows-linked WSL worktree could not be archived
+inside WSL, the first backup directory ownership was too restrictive, and the
+first synthetic evidence key violated the canonical-key constraint. Each was
+corrected within the task-local environment; failed transactions/incomplete
+sets were verified absent before the successful runs.
+
+## Local synthetic startup and walkthrough
+
+The repository fixture remains the reproducible manual path. It uses synthetic
+data and the local OTP capture adapter only:
+
+1. Run `corepack pnpm env:check`, `corepack pnpm dev:infra`,
+   `corepack pnpm db:migrate`, and
+   `corepack pnpm db:seed:schedule-coverage-review`.
+2. Start the isolated app with `corepack pnpm dev`; use the configured local web
+   port (3130 in this rehearsal). Read the capture token from the ignored local
+   `.env`; do not commit or paste it into evidence.
+3. Request and inspect OTPs through the local capture endpoint only. The fixture
+   provides owner, delegated manager and employee identities documented by the
+   seed command. Browser automation provisions separate READ_ONLY/FULL support
+   identities and wrong-location/revoked controls.
+4. As owner, review a replacement's dated-override impact, acknowledge the exact
+   set, publish, then inspect retained override/history. Exercise Change This
+   Shift and the 409 refresh/reselection path.
+5. As manager, verify only delegated location/actions appear and create/revoke a
+   bounded temporary coverage grant within the delegation ceiling.
+6. As employee, verify only own effective shifts and minimal self coverage are
+   visible; confirm coworker/management browsing and mutation controls are absent.
+7. As READ_ONLY support, verify projections render but all schedule/coverage
+   mutations are absent. As FULL support, verify only granted tenant/location
+   controls appear. Expired/revoked/wrong-location grants fail closed.
+
+The rendered desktop and 390-pixel mobile journeys are automated in
+`tests/e2e/access-windows.spec.ts` and `tests/e2e/scheduling.spec.ts`; the
+database-side authorization and concurrency proof is in the corresponding
+integration suites.
+
+## Rollback, cleanup and outstanding risks
+
+Migration 061 is additive but deliberately forward-only in normal operations.
+Rolling application code back while retaining 061 is safe for reads, but the
+old direct publish function remains revoked for the application role. A schema
+rollback would require an explicit reviewed migration and must preserve the
+denormalized identity/history before dropping constraints or functions.
+
+Recovery rehearsal resources were removed as described above. The local native
+PostgreSQL server is stopped and port 55453 is closed; its isolated `bm_test`
+database is retained on disk for repeatable local validation. The E2E outage
+database was deleted and its absence verified. No task recovery container,
+volume or network remains, and ports 18080/18443 and local app/worker ports
+3100–3102 and 3130–3131 are closed. The two authenticated encrypted recovery
+sets and task-local age identity are retained in the WSL evidence root;
+plaintext restore/evidence directories, extracted source trees and runtime
+credential files are absent. Repository-generated private evidence is excluded
+from version control and absent.
+
+Outstanding risk is limited to the normal pre-merge independent QA requirement:
+the local synthetic proof does not constitute staging or production evidence.
+Lead/QA approval is required before merge, and human approval is required before
+any production release. The next dependency-ready task is independent QA review
+of this R1 closure and, only after approval, controlled merge/release planning.
+Weekly workforce comparison remains the next separate product ticket and is not
+part of this remediation.

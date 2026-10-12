@@ -2446,10 +2446,79 @@
       "properties": {
         "expected_version": {
           "$ref": "#/$defs/Version"
+        },
+        "reviewed_published_schedule_version": {
+          "anyOf": [
+            { "$ref": "#/$defs/Version" },
+            { "type": "null" }
+          ]
+        },
+        "acknowledged_override_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Id" },
+          "maxItems": 1000,
+          "uniqueItems": true
         }
       },
       "required": [
         "expected_version"
+      ]
+    },
+    "ScheduleReplacementOverrideImpact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "overrideId": { "$ref": "#/$defs/Id" },
+        "overrideVersion": { "$ref": "#/$defs/Version" },
+        "localDate": { "$ref": "#/$defs/Date" },
+        "effectiveAssignmentId": { "$ref": "#/$defs/Id" },
+        "effectiveSubjectMembershipId": { "$ref": "#/$defs/Id" },
+        "effectiveStartsAt": { "$ref": "#/$defs/Instant" },
+        "effectiveEndsAt": { "$ref": "#/$defs/Instant" },
+        "proposedAssignments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "subjectMembershipId": { "$ref": "#/$defs/Id" },
+              "startsAt": { "$ref": "#/$defs/Instant" },
+              "endsAt": { "$ref": "#/$defs/Instant" }
+            },
+            "required": ["subjectMembershipId", "startsAt", "endsAt"]
+          },
+          "maxItems": 1000
+        },
+        "disposition": { "type": "string", "enum": ["effect_preserved", "superseded"] },
+        "historyRetained": { "const": true }
+      },
+      "required": [
+        "overrideId", "overrideVersion", "localDate", "effectiveAssignmentId",
+        "effectiveSubjectMembershipId", "effectiveStartsAt", "effectiveEndsAt",
+        "proposedAssignments", "disposition", "historyRetained"
+      ]
+    },
+    "ScheduleReplacementOverrideReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "publishedScheduleId": {
+          "anyOf": [{ "$ref": "#/$defs/Id" }, { "type": "null" }]
+        },
+        "publishedScheduleVersion": {
+          "anyOf": [{ "$ref": "#/$defs/Version" }, { "type": "null" }]
+        },
+        "draftScheduleId": { "$ref": "#/$defs/Id" },
+        "draftScheduleVersion": { "$ref": "#/$defs/Version" },
+        "impacts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ScheduleReplacementOverrideImpact" },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "publishedScheduleId", "publishedScheduleVersion", "draftScheduleId",
+        "draftScheduleVersion", "impacts"
       ]
     },
     "ScheduleOverride": {

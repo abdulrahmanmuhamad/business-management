@@ -26,7 +26,11 @@ export interface ScheduleDraftBody {
   }[];
 }
 
-export interface PublishScheduleBody { readonly expected_version: number }
+export interface PublishScheduleBody {
+  readonly expected_version: number;
+  readonly reviewed_published_schedule_version: number | null;
+  readonly acknowledged_override_ids: readonly string[];
+}
 
 export interface ScheduleOverrideBody {
   readonly expected_version: number;
@@ -115,9 +119,18 @@ export function parseScheduleDraftBody(value: unknown): ScheduleDraftBody | null
 }
 
 export function parsePublishScheduleBody(value: unknown): PublishScheduleBody | null {
-  const body = strictObject(value, ["expected_version"]);
-  return body !== null && positiveVersion(body.expected_version)
-    ? body as unknown as PublishScheduleBody : null;
+  const body = strictObject(value, [
+    "expected_version", "reviewed_published_schedule_version", "acknowledged_override_ids"
+  ]);
+  const acknowledgments = body?.acknowledged_override_ids ?? [];
+  const reviewedVersion = body?.reviewed_published_schedule_version ?? null;
+  return body !== null && positiveVersion(body.expected_version) &&
+    (reviewedVersion === null || positiveVersion(reviewedVersion)) &&
+    Array.isArray(acknowledgments) && acknowledgments.length <= 1000 &&
+    new Set(acknowledgments).size === acknowledgments.length && acknowledgments.every(uuid)
+    ? { expected_version: body.expected_version as number,
+        reviewed_published_schedule_version: reviewedVersion as number | null,
+        acknowledged_override_ids: acknowledgments as string[] } : null;
 }
 
 export function parseScheduleOverrideBody(value: unknown): ScheduleOverrideBody | null {

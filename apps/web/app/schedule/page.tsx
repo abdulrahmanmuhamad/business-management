@@ -25,7 +25,8 @@ async function ScheduleForLocation({current,locationId,locationName}:{readonly c
     ? current.policy.grants.some(grant=>grant.feature==="schedules"&&(grant.locationId===null||grant.locationId===locationId)
       && grant.actions.includes(action)&&(grant.fields.includes("*")||fields.every(field=>grant.fields.includes(field)))
       && (!delegation||grant.canDelegate))
-    : current.policy.support.locations.includes(locationId)&&current.policy.support.recordTypes.includes("scheduling")
+    : (action === "view" || current.policy.support.mode === "FULL")
+      && current.policy.support.locations.includes(locationId)&&current.policy.support.recordTypes.includes("scheduling")
       && current.policy.support.publicActions.includes(action)
       && (current.policy.support.publicFields.includes("*")||fields.every(field=>current.policy.support?.publicFields.includes(field)));
   const canViewLocation=allowed("view");

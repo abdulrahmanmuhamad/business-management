@@ -23,7 +23,9 @@ describe("BM-009 frozen request validation", () => {
       from_date: "2026-09-14", through_date: "2026-09-20", timezone: "America/New_York",
       assignments: [{ subject_membership_id: membershipId, shift_template_id: templateId, weekdays: [1, 7] }]
     })).not.toBeNull();
-    expect(parsePublishScheduleBody({ expected_version: 1 })).toEqual({ expected_version: 1 });
+    expect(parsePublishScheduleBody({ expected_version: 1 })).toEqual({
+      expected_version: 1, reviewed_published_schedule_version: null, acknowledged_override_ids: []
+    });
     expect(parseScheduleOverrideBody({
       expected_version: 2, assignment_id: assignmentId,
       starts_at: "2026-09-14T11:00:00Z", ends_at: "2026-09-14T19:00:00Z",

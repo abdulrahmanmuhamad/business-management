@@ -28,6 +28,7 @@ import {
   listLocationScheduleAssignmentsForRange,
   prepareSchedulePublication,
   projectScheduleAssignments,
+  reviewPersistedScheduleReplacement,
   SchedulingNotFoundError,
   SchedulingStateConflictError
 } from "../../apps/web/lib/scheduling.js";
@@ -173,6 +174,210 @@ async function draft(target: Fixture, subject: Actor) {
 afterAll(async () => Promise.all([pool.end(), inspector.end()]));
 
 describe("BM-009 application publication bridge", () => {
+  it("serializes genuine parallel overrides with one winner and no loser effects", async () => {
+    const target = await fixture("app-parallel-override");
+    const original = await employee(target, "app-parallel-original");
+    const replacementA = await employee(target, "app-parallel-a");
+    const replacementB = await employee(target, "app-parallel-b");
+    const setup = await draft(target, original);
+    const prepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId
+    });
+    const published = await commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared,
+      expectedScheduleVersion: setup.created.version, idempotencyKey: randomUUID()
+    });
+    const assignmentId = published.assignmentIds[0] ?? "";
+    const keys = [randomUUID(), randomUUID()];
+    const inputs = [replacementA, replacementB].map((replacement, index) => ({
+      sessionId: target.owner.sessionId,
+      locationId: target.locationA,
+      scheduleVersionId: setup.created.scheduleVersionId,
+      assignmentId,
+      expectedScheduleVersion: published.version,
+      startsAt: index === 0 ? "2026-09-14T11:00:00Z" : "2026-09-14T12:00:00Z",
+      endsAt: index === 0 ? "2026-09-14T19:00:00Z" : "2026-09-14T20:00:00Z",
+      subjectMembershipId: replacement.membershipId,
+      notes: `Parallel proposal ${index + 1}`,
+      idempotencyKey: keys[index] ?? ""
+    }));
+    const outcomes = await Promise.allSettled(inputs.map((input) =>
+      applyPersistedScheduleOverride(pool, input)
+    ));
+    const winners = outcomes.filter((outcome) => outcome.status === "fulfilled");
+    const losers = outcomes.filter((outcome) => outcome.status === "rejected");
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+    expect((losers[0] as PromiseRejectedResult).reason).toBeInstanceOf(SchedulingStateConflictError);
+    const winnerIndex = outcomes.findIndex((outcome) => outcome.status === "fulfilled");
+    const winningInput = inputs[winnerIndex];
+    const losingKey = keys[winnerIndex === 0 ? 1 : 0];
+    if (winningInput === undefined || losingKey === undefined) throw new Error("Parallel outcome missing.");
+    const winner = (winners[0] as PromiseFulfilledResult<Awaited<ReturnType<typeof applyPersistedScheduleOverride>>>).value;
+    const replay = await applyPersistedScheduleOverride(pool, winningInput);
+    expect(replay.result).toEqual(winner.result);
+    await expect(applyPersistedScheduleOverride(pool, {
+      ...winningInput, notes: "Changed replay payload"
+    })).rejects.toMatchObject({ code: "BM409" });
+    const residue = await inspector.query<{
+      assignments: number; overrides: number; audits: number; outbox: number;
+      winner_commands: number; loser_commands: number;
+    }>(
+      `SELECT
+         (SELECT count(*)::int FROM bm.shift_assignments WHERE tenant_id=$1 AND
+           (id=$2 OR supersedes_assignment_id=$2)) AS assignments,
+         (SELECT count(*)::int FROM bm.schedule_overrides WHERE tenant_id=$1 AND target_assignment_id=$2) AS overrides,
+         (SELECT count(*)::int FROM bm.audit_events WHERE tenant_id=$1 AND action='schedule.override.applied'
+           AND details->>'target_assignment_id'=$2::text) AS audits,
+         (SELECT count(*)::int FROM bm.outbox_events WHERE tenant_id=$1 AND event_type='schedule.published.v1'
+           AND payload->>'change'='corrected' AND aggregate_id=$3) AS outbox,
+         (SELECT count(*)::int FROM bm.idempotency_records WHERE tenant_id=$1 AND operation='schedule.override.apply'
+           AND idempotency_key=$4) AS winner_commands,
+         (SELECT count(*)::int FROM bm.idempotency_records WHERE tenant_id=$1 AND operation='schedule.override.apply'
+           AND idempotency_key=$5) AS loser_commands`,
+      [target.tenantId, assignmentId, setup.created.scheduleVersionId,
+        winningInput.idempotencyKey, losingKey]
+    );
+    expect(residue.rows[0]).toEqual({
+      assignments: 2, overrides: 1, audits: 1, outbox: 1,
+      winner_commands: 1, loser_commands: 0
+    });
+  });
+
+  it("requires explicit, current review before a replacement supersedes an effective dated override", async () => {
+    const target = await fixture("app-override-replacement-review");
+    const employeeA = await employee(target, "app-override-review-a");
+    const employeeB = await employee(target, "app-override-review-b");
+    const initial = await draft(target, employeeA);
+    const initialPrepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: initial.created.scheduleVersionId
+    });
+    const initialPublished = await commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared: initialPrepared,
+      expectedScheduleVersion: initial.created.version, idempotencyKey: randomUUID()
+    });
+    const mondayId = initialPublished.assignmentIds[0] ?? "";
+    const overridden = await applyPersistedScheduleOverride(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: initial.created.scheduleVersionId, assignmentId: mondayId,
+      expectedScheduleVersion: initialPublished.version,
+      startsAt: "2026-09-14T12:00:00Z", endsAt: "2026-09-14T20:00:00Z",
+      subjectMembershipId: employeeB.membershipId,
+      notes: "Employee B covers the dated shift", idempotencyKey: randomUUID()
+    });
+
+    const replacement = await createScheduleDraftIntent(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      fromDate: "2026-09-14", throughDate: "2026-09-20", timezone: "America/New_York",
+      assignments: [{
+        subjectMembershipId: employeeA.membershipId,
+        locationShiftTemplateId: initial.template.locationShiftTemplateId,
+        weekdays: [1, 3]
+      }], idempotencyKey: randomUUID()
+    });
+    const replacementPrepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: replacement.scheduleVersionId
+    });
+    const review = await reviewPersistedScheduleReplacement(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: replacement.scheduleVersionId
+    });
+    expect(review).toMatchObject({
+      publishedScheduleId: initial.created.scheduleVersionId,
+      publishedScheduleVersion: overridden.result.scheduleVersion,
+      impacts: [{
+        overrideId: overridden.result.overrideId,
+        localDate: "2026-09-14",
+        effectiveSubjectMembershipId: employeeB.membershipId,
+        disposition: "superseded",
+        historyRetained: true,
+        proposedAssignments: [expect.objectContaining({ subjectMembershipId: employeeA.membershipId })]
+      }]
+    });
+    await expect(commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared: replacementPrepared,
+      expectedScheduleVersion: replacement.version, idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "BM409" });
+    await expect(commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared: replacementPrepared,
+      expectedScheduleVersion: replacement.version,
+      reviewedPublishedScheduleVersion: review.publishedScheduleVersion,
+      idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "BM409" });
+    const replacementPublished = await commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared: replacementPrepared,
+      expectedScheduleVersion: replacement.version,
+      reviewedPublishedScheduleVersion: review.publishedScheduleVersion,
+      acknowledgedOverrideIds: review.impacts.map((impact) => impact.overrideId),
+      idempotencyKey: randomUUID()
+    });
+    const effective = await listLocationScheduleAssignments(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA
+    });
+    expect(effective.assignments).toHaveLength(2);
+    expect(effective.assignments.every((item) => item.subject_membership_id === employeeA.membershipId)).toBe(true);
+    const retainedHistory = await inspector.query<{ assignments: number; overrides: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM bm.shift_assignments WHERE tenant_id=$1 AND
+           (id=$2 OR id=$3 OR supersedes_assignment_id=$2)) AS assignments,
+         (SELECT count(*)::int FROM bm.schedule_overrides WHERE tenant_id=$1 AND id=$4) AS overrides`,
+      [target.tenantId, mondayId, overridden.result.resultingAssignmentId, overridden.result.overrideId]
+    );
+    expect(retainedHistory.rows[0]).toEqual({ assignments: 2, overrides: 1 });
+
+    const staleDraft = await createScheduleDraftIntent(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      fromDate: "2026-09-14", throughDate: "2026-09-20", timezone: "America/New_York",
+      assignments: [{
+        subjectMembershipId: employeeA.membershipId,
+        locationShiftTemplateId: initial.template.locationShiftTemplateId,
+        weekdays: [1, 3]
+      }], idempotencyKey: randomUUID()
+    });
+    const stalePrepared = await prepareSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: staleDraft.scheduleVersionId
+    });
+    const staleReview = await reviewPersistedScheduleReplacement(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: staleDraft.scheduleVersionId
+    });
+    expect(staleReview.impacts).toHaveLength(0);
+    await applyPersistedScheduleOverride(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: replacement.scheduleVersionId,
+      assignmentId: replacementPublished.assignmentIds[0] ?? "",
+      expectedScheduleVersion: replacementPublished.version,
+      startsAt: "2026-09-14T11:30:00Z", endsAt: "2026-09-14T19:30:00Z",
+      subjectMembershipId: employeeB.membershipId,
+      notes: "Concurrent override invalidates review", idempotencyKey: randomUUID()
+    });
+    await expect(commitSchedulePublication(pool, {
+      sessionId: target.owner.sessionId, prepared: stalePrepared,
+      expectedScheduleVersion: staleDraft.version,
+      reviewedPublishedScheduleVersion: staleReview.publishedScheduleVersion,
+      acknowledgedOverrideIds: [], idempotencyKey: randomUUID()
+    })).rejects.toMatchObject({ code: "BM409" });
+
+    const outside = await createScheduleDraftIntent(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      fromDate: "2026-10-05", throughDate: "2026-10-11", timezone: "America/New_York",
+      assignments: [{
+        subjectMembershipId: employeeA.membershipId,
+        locationShiftTemplateId: initial.template.locationShiftTemplateId,
+        weekdays: [1]
+      }], idempotencyKey: randomUUID()
+    });
+    const outsideReview = await reviewPersistedScheduleReplacement(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationA,
+      scheduleVersionId: outside.scheduleVersionId
+    });
+    expect(outsideReview.impacts).toHaveLength(0);
+  });
+
   it("materializes persisted intent, resolves the exact employee-location, and preserves grace", async () => {
     const target = await fixture("app-publish");
     const subject = await employee(target, "app-publish-employee");

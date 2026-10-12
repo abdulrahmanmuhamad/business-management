@@ -194,6 +194,31 @@ export interface PublishScheduleResult {
   readonly outboxEventId: string;
 }
 
+export interface ScheduleReplacementOverrideImpact {
+  readonly overrideId: string;
+  readonly overrideVersion: number;
+  readonly localDate: string;
+  readonly effectiveAssignmentId: string;
+  readonly effectiveSubjectMembershipId: string;
+  readonly effectiveStartsAt: string;
+  readonly effectiveEndsAt: string;
+  readonly proposedAssignments: readonly {
+    readonly subjectMembershipId: string;
+    readonly startsAt: string;
+    readonly endsAt: string;
+  }[];
+  readonly disposition: "effect_preserved" | "superseded";
+  readonly historyRetained: true;
+}
+
+export interface ScheduleReplacementOverrideReview {
+  readonly publishedScheduleId: string | null;
+  readonly publishedScheduleVersion: number | null;
+  readonly draftScheduleId: string;
+  readonly draftScheduleVersion: number;
+  readonly impacts: readonly ScheduleReplacementOverrideImpact[];
+}
+
 export interface ScheduleAssignmentReplacement {
   readonly employeeLocationId: string;
   readonly localStartAt: string;
@@ -645,6 +670,8 @@ export function publishScheduleDraftIntent(
     readonly scheduleVersionId: string;
     readonly expectedScheduleVersion: number;
     readonly assignments: readonly PublishedDraftAssignmentInput[];
+    readonly reviewedPublishedScheduleVersion?: number | null;
+    readonly acknowledgedOverrideIds?: readonly string[];
     readonly idempotencyKey: string;
   }
 ): Promise<PublishScheduleResult> {
@@ -657,9 +684,27 @@ export function publishScheduleDraftIntent(
     assertNonNegativeInteger(Math.abs(assignment.endUtcOffsetSeconds), "End UTC offset magnitude");
   }
   return withApplicationTransaction(pool, (client) => selectJson(
-    client, "SELECT bm.publish_schedule_draft_intent($1,$2,$3,$4,$5::jsonb,$6) AS result",
+    client, "SELECT bm.publish_schedule_draft_intent_reviewed($1,$2,$3,$4,$5::jsonb,$6,$7::uuid[],$8) AS result",
     [input.sessionId, supportId(input), input.scheduleVersionId,
-      input.expectedScheduleVersion, JSON.stringify(input.assignments), input.idempotencyKey]
+      input.expectedScheduleVersion, JSON.stringify(input.assignments),
+      input.reviewedPublishedScheduleVersion ?? null,
+      [...(input.acknowledgedOverrideIds ?? [])], input.idempotencyKey]
+  ));
+}
+
+export function reviewScheduleReplacementOverrides(
+  pool: DatabasePool,
+  input: ScheduleSessionContext & {
+    readonly scheduleVersionId: string;
+    readonly assignments: readonly PublishedDraftAssignmentInput[];
+  }
+): Promise<ScheduleReplacementOverrideReview | null> {
+  if (input.assignments.length === 0 || input.assignments.length > 1000) {
+    throw new TypeError("Replacement review requires one to 1000 dated assignments.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(
+    client, "SELECT bm.review_schedule_replacement_overrides($1,$2,$3,$4::jsonb) AS result",
+    [input.sessionId, supportId(input), input.scheduleVersionId, JSON.stringify(input.assignments)]
   ));
 }
 

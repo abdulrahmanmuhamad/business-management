@@ -99,7 +99,7 @@ describe("V1 staging deployment R1 remediation", () => {
 psql() {
   [[ " $* " != *" --command"* ]]
   [[ " $* " == *" --set=ON_ERROR_STOP=1 "* ]]
-  [[ " $* " == *" --set=expected_head=060_schedule_override_coverage_ux.sql "* ]]
+  [[ " $* " == *" --set=expected_head=061_schedule_coverage_qa_remediation.sql "* ]]
   [[ " $* " == *" --set=expected_count=60 "* ]]
 
   sql="$(cat)"
@@ -111,7 +111,7 @@ psql() {
 }
 
 restore_db=laila26_restore_verify_test
-expected_migration_head=060_schedule_override_coverage_ux.sql
+expected_migration_head=061_schedule_coverage_qa_remediation.sql
 expected_migration_count=60
 
 ${validationBlock}

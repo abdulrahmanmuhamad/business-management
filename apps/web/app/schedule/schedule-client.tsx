@@ -56,6 +56,14 @@ type DraftSummary = {
   readonly throughDate: string;
 };
 
+type ReplacementImpactReview = {
+  readonly publishedScheduleId: string | null;
+  readonly publishedScheduleVersion: number | null;
+  readonly draftScheduleId: string;
+  readonly draftScheduleVersion: number;
+  readonly impacts: readonly ApiRecord[];
+};
+
 type AssignmentPage = PageResult & {
   readonly snapshot?: {
     readonly schedule_id?: unknown;
@@ -133,6 +141,8 @@ export function ScheduleClient({
   const [removalsConfirmed, setRemovalsConfirmed] = useState(false);
   const [assignmentProgress, setAssignmentProgress] = useState("");
   const [draftBaselineKey, setDraftBaselineKey] = useState<string | null>(null);
+  const [replacementImpact, setReplacementImpact] = useState<ReplacementImpactReview | null>(null);
+  const [replacementImpactAcknowledged, setReplacementImpactAcknowledged] = useState(false);
   const [employeeCatalog, setEmployeeCatalog] = useState<readonly ApiRecord[]>([]);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
@@ -142,6 +152,7 @@ export function ScheduleClient({
   const [overrideEnd, setOverrideEnd] = useState("");
   const [overrideNote, setOverrideNote] = useState("");
   const [overrideReviewed, setOverrideReviewed] = useState(false);
+  const [overrideRecoveryDate, setOverrideRecoveryDate] = useState<string | null>(null);
   const [coverageEmployee, setCoverageEmployee] = useState("");
   const [coverageStart, setCoverageStart] = useState("");
   const [coverageEnd, setCoverageEnd] = useState("");
@@ -329,6 +340,8 @@ export function ScheduleClient({
   function updatePattern(id: number, update: Partial<SchedulePatternRow>) {
     setReplacementReview(null);
     setRemovalsConfirmed(false);
+    setReplacementImpact(null);
+    setReplacementImpactAcknowledged(false);
     setPatterns((current) => current.map((row) => row.id === id ? { ...row, ...update } : row));
   }
 
@@ -455,7 +468,17 @@ export function ScheduleClient({
         throughDate
       });
       setDraftBaselineKey(scheduleBaselineKey(baseline));
-      setStatus({ tone: "success", message: `Schedule draft ${shortId(result.id)} created with ${patterns.length} employee patterns.` });
+      const impact = await apiGet<ReplacementImpactReview>(
+        `${endpoint}/schedules/${String(result.id)}/replacement-impact`
+      );
+      setReplacementImpact(impact);
+      setReplacementImpactAcknowledged(false);
+      setStatus({
+        tone: "success",
+        message: impact.impacts.length === 0
+          ? `Schedule draft ${shortId(result.id)} created with ${patterns.length} employee patterns. No effective dated override is in the replacement range.`
+          : `Schedule draft ${shortId(result.id)} created. Review ${impact.impacts.length} affected dated override${impact.impacts.length === 1 ? "" : "s"} before publication.`
+      });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Draft was not created. Your employee patterns were retained." });
     } finally {
@@ -472,8 +495,22 @@ export function ScheduleClient({
         setStatus({ tone: "error", message: "The published schedule changed after this draft was created. Publication was stopped; refresh and build a new replacement." });
         return;
       }
+      const currentImpact = await apiGet<ReplacementImpactReview>(
+        `${endpoint}/schedules/${String(draft.id)}/replacement-impact`
+      );
+      const reviewedIds = replacementImpact?.impacts.map((item) => String(item.overrideId ?? "")).sort() ?? [];
+      const currentIds = currentImpact.impacts.map((item) => String(item.overrideId ?? "")).sort();
+      if (JSON.stringify(currentIds) !== JSON.stringify(reviewedIds) ||
+          (currentIds.length > 0 && !replacementImpactAcknowledged)) {
+        setReplacementImpact(currentImpact);
+        setReplacementImpactAcknowledged(false);
+        setStatus({ tone: "error", message: "Dated override impact changed or has not been acknowledged. Review the current impact before publication." });
+        return;
+      }
       const result = await apiSend<ApiRecord>(`${endpoint}/schedules/${String(draft.id)}/publish`, "POST", {
-        expected_version: Number(draft.version)
+        expected_version: Number(draft.version),
+        reviewed_published_schedule_version: currentImpact.publishedScheduleVersion,
+        acknowledged_override_ids: currentIds
       }, idempotencyKey("schedule-publish"));
       setDraft(result);
       await load();
@@ -487,6 +524,12 @@ export function ScheduleClient({
 
   function beginOverride(item: ApiRecord) {
     setOverrideTarget(item);
+    if (overrideRecoveryDate !== null) {
+      setOverrideRecoveryDate(null);
+      setOverrideReviewed(false);
+      setStatus({ tone: "idle", message: "Current assignment selected. Your proposed employee, interval, and note were retained; review the new before/after state." });
+      return;
+    }
     setOverrideEmployee(String(item.subject_membership_id ?? ""));
     setOverrideStart(formatInstantForLocationInput(String(item.starts_at ?? ""), timezone));
     setOverrideEnd(formatInstantForLocationInput(String(item.ends_at ?? ""), timezone));
@@ -535,6 +578,7 @@ export function ScheduleClient({
       setStatus({ tone: "success", message: "This shift changed and the authoritative schedule was reloaded." });
     } catch (error) {
       const stale = error instanceof ApiRequestError && error.status === 409;
+      if (stale) setOverrideRecoveryDate(String(overrideTarget.local_date ?? ""));
       setStatus({
         tone: "error",
         message: stale
@@ -554,7 +598,16 @@ export function ScheduleClient({
       setBaseline(refreshed.baseline);
       setEmployeeCatalog(refreshed.employees);
       setOverrideReviewed(false);
-      setStatus({ tone: "idle", message: "The authoritative schedule was refreshed. Your proposed employee, interval, and note were retained; review them again." });
+      const recoveryDate = overrideRecoveryDate ?? String(overrideTarget?.local_date ?? "");
+      setOverrideTarget(null);
+      setOverrideRecoveryDate(recoveryDate);
+      const eligible = refreshed.assignments.filter((item) => String(item.local_date ?? "") === recoveryDate);
+      setStatus({
+        tone: eligible.length === 0 ? "error" : "idle",
+        message: eligible.length === 0
+          ? "The original date no longer has an eligible current assignment. The proposal was not applied; choose another date by starting a new change."
+          : "The authoritative schedule was refreshed. Reselect the current assignment on the original date; your proposed employee, interval, and note are retained."
+      });
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "The schedule could not be refreshed." });
     } finally {
@@ -694,7 +747,29 @@ export function ScheduleClient({
             </label> : null}
             <button className="module-button" disabled={busy || (replacementReview.removed > 0 && !removalsConfirmed)} type="button" onClick={() => void createDraft()}>Confirm And Create Draft</button>
           </section> : null}
-          {canPublishSchedule ? <button className="module-button module-button--secondary" disabled={busy || draft === null || draft.state === "published"} type="button" onClick={() => void publishDraft()}>{draft?.state === "published" ? "Published" : "Publish Current Draft"}</button> : null}
+          {replacementImpact !== null ? <section className="module-card" aria-label="Dated override impact review">
+            <h3>Dated Override Impact</h3>
+            {replacementImpact.impacts.length === 0
+              ? <p>No effective dated overrides fall inside this replacement range.</p>
+              : <>
+                <p>Publication retains override history, but replaces the current schedule. Review what each affected local date will produce.</p>
+                <div className="record-list">{replacementImpact.impacts.map((impact) => {
+                  const proposed = Array.isArray(impact.proposedAssignments)
+                    ? impact.proposedAssignments.filter((item): item is ApiRecord => item !== null && typeof item === "object") : [];
+                  return <div className="record-row record-row--static" key={String(impact.overrideId)}><span>
+                    <strong>{String(impact.localDate)} · {String(impact.disposition) === "effect_preserved" ? "effective result preserved" : "override superseded"}</strong>
+                    <small>Effective: {employeeDisplayLabel(employees.find((item) => String(item.membership_id) === String(impact.effectiveSubjectMembershipId)) ?? { label: `Employee ${shortId(impact.effectiveSubjectMembershipId)}` })} · {displayInTimezone(impact.effectiveStartsAt, timezone)} to {displayInTimezone(impact.effectiveEndsAt, timezone)}</small>
+                    <small>Replacement: {proposed.length === 0 ? "no assignment" : proposed.map((item) => `${employeeDisplayLabel(employees.find((employee) => String(employee.membership_id) === String(item.subjectMembershipId)) ?? { label: `Employee ${shortId(item.subjectMembershipId)}` })} · ${displayInTimezone(item.startsAt, timezone)} to ${displayInTimezone(item.endsAt, timezone)}`).join("; ")}</small>
+                    <small>Override history is retained.</small>
+                  </span></div>;
+                })}</div>
+                <label className="toggle-field">
+                  <input type="checkbox" checked={replacementImpactAcknowledged} onChange={(event) => setReplacementImpactAcknowledged(event.target.checked)} />
+                  <span>I acknowledge the dated override results shown above.</span>
+                </label>
+              </>}
+          </section> : null}
+          {canPublishSchedule ? <button className="module-button module-button--secondary" disabled={busy || draft === null || draft.state === "published" || replacementImpact === null || (replacementImpact.impacts.length > 0 && !replacementImpactAcknowledged)} type="button" onClick={() => void publishDraft()}>{draft?.state === "published" ? "Published" : "Publish Current Draft"}</button> : null}
         </form>
       </div> : null}
 
@@ -724,7 +799,13 @@ export function ScheduleClient({
           <p><strong>Note:</strong> {overrideNote}</p>
           <button className="module-button" type="button" disabled={busy} onClick={() => void saveOverride()}>Confirm Shift Change</button>
         </section> : null}
-        <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setOverrideTarget(null)}>Cancel</button>
+        <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setOverrideTarget(null); setOverrideRecoveryDate(null); }}>Cancel</button>
+      </section> : null}
+
+      {overrideRecoveryDate !== null && overrideTarget === null ? <section className="module-card" aria-label="Reselect current assignment">
+        <h2>Reselect Current Assignment</h2>
+        <p>The previous assignment was superseded. Select a current assignment dated <strong>{overrideRecoveryDate}</strong>. Your proposed employee, interval, and note remain unchanged until you cancel or select the replacement target.</p>
+        <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setOverrideRecoveryDate(null)}>Cancel Recovery</button>
       </section> : null}
 
       {canGrantCoverage ? <section className="module-card module-form" aria-label="Grant temporary coverage">
@@ -778,7 +859,10 @@ export function ScheduleClient({
         </section>
         <section className="record-panel">
           <h3>Location Assignments</h3>
-          {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment ? <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => beginOverride(item)}>Change This Shift</button> : <span>{String(item.state ?? "")}</span>}</div>)}
+          {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => {
+            const eligibleRecoveryTarget = overrideRecoveryDate === null || String(item.local_date ?? "") === overrideRecoveryDate;
+            return <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment ? <button className="module-button module-button--secondary" type="button" disabled={busy || !eligibleRecoveryTarget} onClick={() => beginOverride(item)}>{overrideRecoveryDate === null ? "Change This Shift" : eligibleRecoveryTarget ? "Reselect This Assignment" : "Different Date"}</button> : <span>{String(item.state ?? "")}</span>}</div>;
+          })}
         </section>
       </div>
 

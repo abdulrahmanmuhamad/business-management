@@ -17,6 +17,52 @@
     }
   ],
   "paths": {
+    "/me/workforce-week": {
+      "get": {
+        "operationId": "getOwnWeeklyWorkforceComparison",
+        "summary": "Get the authenticated employee's Monday-Sunday planned-versus-recorded comparison",
+        "description": "Self-scoped projection for one explicitly selected location. Submitted records are not physical-attendance claims. Durations are exact seconds and intervals are clipped to the location-timezone week.",
+        "parameters": [
+          { "name": "location_id", "in": "query", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "week", "in": "query", "required": true, "description": "Monday local date in YYYY-MM-DD form.", "schema": { "type": "string", "format": "date" } },
+          { "name": "employee_location_id", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          { "name": "status", "in": "query", "style": "form", "explode": true, "schema": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/components/schemas/WeeklyWorkforceStatus" } } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+          { "name": "cursor", "in": "query", "description": "AES-256-GCM continuation expiring 15 minutes after the initial database as_of. Actor, session, tenant, support grant, location, subject, week, filters, limit, collection and actual data/authority versions are bound. Rejected continuations return only an error envelope.", "schema": { "type": "string", "minLength": 1, "maxLength": 2500 } }
+        ],
+        "responses": {
+          "200": { "description": "Complete filtered summary and one stable page of self rows.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WeeklyWorkforceComparison" } } } },
+          "400": { "description": "Malformed week, filter, limit, or cursor.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Authentication required.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Location or employee relationship is outside the authenticated self scope.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "A source, authority, or location-timezone head changed during pagination; restart from page one.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "description": "Read rate limit exceeded.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/locations/{locationId}/workforce-week": {
+      "get": {
+        "operationId": "getLocationWeeklyWorkforceComparison",
+        "summary": "Get a location's Monday-Sunday planned-versus-recorded comparison",
+        "description": "Returns explicit weekly-safe fields only; private notes, reasons and payroll are excluded. Detail requires its existing independent endpoint authority. Continuations expire 15 minutes after the initial database as_of and reject changed data or authority. Requires current operations view and schedule view for the exact location. Support-grant scope, mode, actions, fields, record types, location and schedule-window rules are revalidated server-side.",
+        "parameters": [
+          { "name": "locationId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "week", "in": "query", "required": true, "description": "Monday local date in YYYY-MM-DD form.", "schema": { "type": "string", "format": "date" } },
+          { "name": "employee_location_id", "in": "query", "schema": { "type": "string", "format": "uuid" } },
+          { "name": "status", "in": "query", "style": "form", "explode": true, "schema": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/components/schemas/WeeklyWorkforceStatus" } } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+          { "name": "cursor", "in": "query", "description": "AES-256-GCM continuation expiring 15 minutes after the initial database as_of. Actor, session, tenant, support grant, location, subject, week, filters, limit, collection and actual data/authority versions are bound. Rejected continuations return only an error envelope.", "schema": { "type": "string", "minLength": 1, "maxLength": 2500 } }
+        ],
+        "responses": {
+          "200": { "description": "Complete filtered summary and one stable page of authorized location rows.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WeeklyWorkforceComparison" } } } },
+          "400": { "description": "Malformed week, filter, limit, or cursor.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "description": "Authentication required.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "404": { "description": "Location, employee filter, or combined authority is outside the caller's scope.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "409": { "description": "A source, authority, or location-timezone head changed during pagination; restart from page one.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "429": { "description": "Read rate limit exceeded.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
     "/legal-entities": {
       "post": {
         "operationId": "createLegalEntity",
@@ -16941,6 +16987,15 @@
       },
       "SupportInvitation": {
         "$ref": "schemas.json#/$defs/SupportInvitation"
+      },
+      "WeeklyWorkforceStatus": {
+        "$ref": "schemas.json#/$defs/WeeklyWorkforceStatus"
+      },
+      "WeeklyWorkforceRow": {
+        "$ref": "schemas.json#/$defs/WeeklyWorkforceRow"
+      },
+      "WeeklyWorkforceComparison": {
+        "$ref": "schemas.json#/$defs/WeeklyWorkforceComparison"
       },
       "BootstrapCompletedPayload": {
         "$ref": "schemas.json#/$defs/BootstrapCompletedPayload"

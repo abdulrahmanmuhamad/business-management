@@ -15,6 +15,7 @@
     "db:seed:demo": "node scripts/seed-demo.mjs",
     "db:seed:personal-entries-review": "corepack pnpm --filter @bm/database build && node scripts/seed-personal-entries-review.mjs",
     "db:seed:schedule-coverage-review": "corepack pnpm --filter @bm/database... build && node scripts/seed-schedule-coverage-review.mjs",
+    "db:seed:weekly-workforce-review": "corepack pnpm --filter @bm/database... build && node scripts/seed-weekly-workforce-review.mjs",
     "db:migrate": "corepack pnpm --filter @bm/database migrate",
     "db:migrate:test": "node scripts/run-test-migrations.mjs",
     "db:reset:test": "node scripts/reset-test.mjs",

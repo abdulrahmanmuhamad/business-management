@@ -99,7 +99,7 @@ describe("V1 staging deployment R1 remediation", () => {
 psql() {
   [[ " $* " != *" --command"* ]]
   [[ " $* " == *" --set=ON_ERROR_STOP=1 "* ]]
-  [[ " $* " == *" --set=expected_head=062_schedule_publication_review_receipts.sql "* ]]
+  [[ " $* " == *" --set=expected_head=064_weekly_workforce_privacy_remediation.sql "* ]]
   [[ " $* " == *" --set=expected_count=62 "* ]]
 
   sql="$(cat)"
@@ -111,7 +111,7 @@ psql() {
 }
 
 restore_db=laila26_restore_verify_test
-expected_migration_head=062_schedule_publication_review_receipts.sql
+expected_migration_head=064_weekly_workforce_privacy_remediation.sql
 expected_migration_count=62
 
 ${validationBlock}

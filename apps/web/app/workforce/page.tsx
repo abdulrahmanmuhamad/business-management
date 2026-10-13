@@ -1,5 +1,7 @@
+import { readAuthorizedLocationAbout } from "@bm/database";
 import { authorize, type PermissionAction, type PermissionFeature } from "@bm/domain";
-import { BusinessShell, RequireLocation } from "../business-shell";
+import { policyPool } from "../../lib/server-context";
+import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
 import { WorkforceClient, type WorkforceCapabilities } from "./workforce-client";
 
 interface WorkforcePageProps {
@@ -10,11 +12,27 @@ export default async function WorkforcePage({ searchParams }: WorkforcePageProps
   return (
     <BusinessShell active="workforce" searchParams={searchParams}>
       {({ selection,current }) => selection.kind === "location" ? (
-        <WorkforceClient key={selection.location.locationId} locationId={selection.location.locationId} locationName={selection.location.name}
-          capabilities={workforceCapabilities(current.policy, selection.location.locationId)} />
+        <WorkforceForLocation current={current} locationId={selection.location.locationId}
+          locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>
   );
+}
+
+async function WorkforceForLocation({ current, locationId, locationName }: {
+  readonly current: BusinessShellState["current"];
+  readonly locationId: string;
+  readonly locationName: string;
+}) {
+  const about = await readAuthorizedLocationAbout(policyPool(), {
+    tenantId: current.policy.tenantId as string,
+    actorUserId: current.session.user.id,
+    locationId,
+    ...(current.policy.supportGrantId === undefined ? {} : { supportGrantId: current.policy.supportGrantId })
+  });
+  return <WorkforceClient key={locationId} locationId={locationId} locationName={locationName}
+    timezone={about?.timezone ?? "UTC"}
+    capabilities={workforceCapabilities(current.policy, locationId)} />;
 }
 
 function workforceCapabilities(
@@ -25,9 +43,11 @@ function workforceCapabilities(
     authorize({ grants: policy.grants, ...(policy.support === undefined ? {} : { support: policy.support }) },
       { locationId, feature, action, fields, mutation: !["view", "export"].includes(action) }).allowed;
   const viewOperations = allowed("operations", "view");
+  const viewSchedules = allowed("schedules", "view", ["schedule"]);
   return {
-    canViewAssignments: allowed("schedules", "view", ["schedule"]),
+    canViewAssignments: viewSchedules,
     canViewLocationRecords: viewOperations,
+    canViewWeeklyManagement: viewOperations && viewSchedules,
     canCreateManagerTime: allowed("operations", "create"),
     canCreateManagerUnscheduled: allowed("operations", "create") && allowed("payroll", "create", ["payroll.*"]),
     canCorrectLocationRecords: allowed("operations", "edit"),

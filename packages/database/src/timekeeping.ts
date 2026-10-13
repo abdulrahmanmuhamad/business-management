@@ -235,6 +235,84 @@ export interface OwnPayPage {
   readonly items: readonly unknown[];
 }
 
+export const weeklyWorkforceStatuses = [
+  "upcoming",
+  "in_progress",
+  "no_submitted_log",
+  "recorded",
+  "late_start",
+  "extra_recorded_time",
+  "temporary_coverage",
+  "approved_exception",
+  "plan_context_changed",
+  "pending",
+  "approved",
+  "rejected",
+  "cancelled"
+] as const;
+
+export type WeeklyWorkforceStatus = typeof weeklyWorkforceStatuses[number];
+
+export interface WeeklyWorkforceKeyset {
+  readonly sortAt: string;
+  readonly sortKind: 1 | 2 | 3;
+  readonly rowId: string;
+}
+
+export interface WeeklyWorkforceComparison {
+  readonly location: {
+    readonly id: string;
+    readonly name: string;
+    readonly timezone: string;
+  };
+  readonly week: {
+    readonly start_date: string;
+    readonly end_date_exclusive: string;
+    readonly starts_at: string;
+    readonly ends_at: string;
+  };
+  readonly as_of: string;
+  readonly scope: "self" | "management";
+  readonly employees: readonly {
+    readonly employee_location_id: string;
+    readonly label: string;
+    readonly status: "active" | "inactive";
+  }[];
+  readonly summary: {
+    readonly planned_seconds: string;
+    readonly recorded_gross_seconds: string;
+    readonly break_seconds: string;
+    readonly recorded_net_seconds: string;
+    readonly gross_variance_seconds: string;
+    readonly net_variance_seconds: string;
+    readonly row_count: number;
+    readonly complete: true;
+    readonly attendance_claim: false;
+  };
+  readonly items: readonly Record<string, unknown>[];
+  /** Internal snapshot binding; the route encrypts it into next_cursor. */
+  readonly head_fence: string;
+  readonly next_key: {
+    readonly sort_at: string;
+    readonly sort_kind: 1 | 2 | 3;
+    readonly row_id: string;
+  } | null;
+}
+
+export interface WeeklyWorkforceComparisonInput extends TimekeepingSessionContext {
+  readonly locationId: string;
+  readonly weekStart: string;
+  readonly subjectSelf: boolean;
+  readonly employeeLocationId?: string;
+  readonly statuses?: readonly WeeklyWorkforceStatus[];
+  readonly snapshot?: {
+    readonly asOf: string;
+    readonly headFence: string;
+  };
+  readonly after?: WeeklyWorkforceKeyset;
+  readonly limit?: number;
+}
+
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const instantPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(Z|([+-])(\d{2}):(\d{2}))$/u;
 const datePattern = /^\d{4}-\d{2}-\d{2}$/u;
@@ -345,7 +423,8 @@ function classifyTimekeepingConflict(error: unknown): OperationsConflictError | 
       error.code === "BM409" && (
         error.constraint === "timekeeping_current_head_state_conflict" ||
         error.constraint === "timekeeping_rate_overlap" ||
-        error.constraint === "timekeeping_continuation_conflict"
+        error.constraint === "timekeeping_continuation_conflict" ||
+        error.constraint === "weekly_workforce_snapshot_conflict"
       )) {
     return new OperationsConflictError("STATE_CONFLICT");
   }
@@ -623,5 +702,55 @@ export function getOwnPay(
   return withApplicationTransaction(pool, (client) => selectJson(client,
     "SELECT bm.get_own_pay($1,$2,$3) AS result",
     [input.sessionId, input.afterEmployeeLocationId ?? null, limit]
+  ));
+}
+
+export function getWeeklyWorkforceComparison(
+  pool: DatabasePool,
+  input: WeeklyWorkforceComparisonInput
+): Promise<WeeklyWorkforceComparison | null> {
+  assertContext(input);
+  assertUuid(input.locationId, "locationId");
+  assertDate(input.weekStart, "weekStart");
+  const parsedWeek = new Date(`${input.weekStart}T00:00:00.000Z`);
+  if (parsedWeek.getUTCDay() !== 1) throw new TypeError("weekStart must be a Monday.");
+  if (input.employeeLocationId !== undefined) {
+    assertUuid(input.employeeLocationId, "employeeLocationId");
+  }
+  const statuses = input.statuses ?? [];
+  if (new Set(statuses).size !== statuses.length ||
+      statuses.some((status) => !weeklyWorkforceStatuses.includes(status))) {
+    throw new TypeError("statuses contains an unsupported or duplicate value.");
+  }
+  if (input.snapshot !== undefined) {
+    assertInstant(input.snapshot.asOf, "snapshot.asOf");
+    if (!/^[0-9a-f]{64}$/u.test(input.snapshot.headFence)) {
+      throw new TypeError("snapshot.headFence is invalid.");
+    }
+  }
+  if (input.after !== undefined) {
+    assertInstant(input.after.sortAt, "after.sortAt");
+    assertUuid(input.after.rowId, "after.rowId");
+    if (![1, 2, 3].includes(input.after.sortKind)) {
+      throw new TypeError("after.sortKind is invalid.");
+    }
+  }
+  if ((input.snapshot === undefined) !== (input.after === undefined)) {
+    throw new TypeError("snapshot and after must be supplied together.");
+  }
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError("limit must be 1 through 100.");
+  }
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    `SELECT bm.get_weekly_workforce_comparison(
+       $1,$2,$3,$4::date,$5,$6,$7::text[],$8::timestamptz,$9,
+       $10::timestamptz,$11::smallint,$12,$13
+     ) AS result`,
+    [input.sessionId, input.supportGrantId ?? null, input.locationId, input.weekStart,
+      input.subjectSelf, input.employeeLocationId ?? null, [...statuses],
+      input.snapshot?.asOf ?? null, input.snapshot?.headFence ?? null,
+      input.after?.sortAt ?? null, input.after?.sortKind ?? null,
+      input.after?.rowId ?? null, limit]
   ));
 }

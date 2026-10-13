@@ -3132,6 +3132,162 @@
       }
     },
     {
+      "name": "P1-GAP-03 exact weekly workforce comparison",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": true,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "P1-GAP-03 rejects attendance as a weekly status claim",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "self",
+        "employees": [],
+        "summary": {
+          "planned_seconds": "0",
+          "recorded_gross_seconds": "0",
+          "break_seconds": "0",
+          "recorded_net_seconds": "0",
+          "gross_variance_seconds": "0",
+          "net_variance_seconds": "0",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "You",
+            "employee_status": "active",
+            "statuses": [
+              "attended"
+            ],
+            "planned": null,
+            "recorded": null,
+            "differences": null,
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
       "name": "business bootstrap completed event",
       "schema": "OutboxEvent",
       "valid": true,
@@ -3186,6 +3342,5231 @@
           "owner_membership_id": "00000000-0000-4000-8000-000000000005",
           "owner_email": "elghanaminc@gmail.com"
         }
+      }
+    },
+    {
+      "name": "R1 strict location rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York",
+          "notes": "private-excluded-value"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict location rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York",
+          "reason": "private-excluded-value"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict location rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York",
+          "hourly_rate": "private-excluded-value"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict location rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York",
+          "arbitrary": "private-excluded-value"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict week rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z",
+          "notes": "private-excluded-value"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict week rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z",
+          "reason": "private-excluded-value"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict week rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z",
+          "hourly_rate": "private-excluded-value"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict week rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z",
+          "arbitrary": "private-excluded-value"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict summary rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false,
+          "notes": "private-excluded-value"
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict summary rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false,
+          "reason": "private-excluded-value"
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict summary rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false,
+          "hourly_rate": "private-excluded-value"
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict summary rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false,
+          "arbitrary": "private-excluded-value"
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict employee rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active",
+            "notes": "private-excluded-value"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict employee rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active",
+            "reason": "private-excluded-value"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict employee rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active",
+            "hourly_rate": "private-excluded-value"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict employee rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active",
+            "arbitrary": "private-excluded-value"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict row rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null,
+            "notes": "private-excluded-value"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict row rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null,
+            "reason": "private-excluded-value"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict row rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null,
+            "hourly_rate": "private-excluded-value"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict row rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null,
+            "arbitrary": "private-excluded-value"
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict plan rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan",
+              "notes": "private-excluded-value"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict plan rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan",
+              "reason": "private-excluded-value"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict plan rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan",
+              "hourly_rate": "private-excluded-value"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict plan rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan",
+              "arbitrary": "private-excluded-value"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict recorded rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ],
+              "notes": "private-excluded-value"
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict recorded rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ],
+              "reason": "private-excluded-value"
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict recorded rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ],
+              "hourly_rate": "private-excluded-value"
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict recorded rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ],
+              "arbitrary": "private-excluded-value"
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict log rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  },
+                  "notes": "private-excluded-value"
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict log rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  },
+                  "reason": "private-excluded-value"
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict log rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  },
+                  "hourly_rate": "private-excluded-value"
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict log rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  },
+                  "arbitrary": "private-excluded-value"
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict differences rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000",
+              "notes": "private-excluded-value"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict differences rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000",
+              "reason": "private-excluded-value"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict differences rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000",
+              "hourly_rate": "private-excluded-value"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict differences rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000",
+              "arbitrary": "private-excluded-value"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict capabilities rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true,
+              "notes": "private-excluded-value"
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict capabilities rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true,
+              "reason": "private-excluded-value"
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict capabilities rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true,
+              "hourly_rate": "private-excluded-value"
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict capabilities rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true,
+              "arbitrary": "private-excluded-value"
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict log capabilities rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false,
+                    "notes": "private-excluded-value"
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict log capabilities rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false,
+                    "reason": "private-excluded-value"
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict log capabilities rejects hourly_rate",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false,
+                    "hourly_rate": "private-excluded-value"
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 strict log capabilities rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": "44100.000000",
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false,
+                    "arbitrary": "private-excluded-value"
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 safe request shape",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": true,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "unscheduled_request",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "pending"
+            ],
+            "planned": null,
+            "recorded": null,
+            "differences": null,
+            "capabilities": {
+              "view_request": true
+            },
+            "request": {
+              "id": "00000000-0000-4000-8000-000000000006",
+              "version": 1,
+              "starts_at": "2026-10-08T14:00:00Z",
+              "ends_at": "2026-10-08T15:00:00Z",
+              "state": "pending",
+              "approved_time_log_id": null,
+              "counts_toward_recorded_totals": false,
+              "capabilities": {
+                "view": true,
+                "correct": false,
+                "cancel": false,
+                "review": false
+              }
+            }
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 request rejects reason",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "unscheduled_request",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "pending"
+            ],
+            "planned": null,
+            "recorded": null,
+            "differences": null,
+            "capabilities": {
+              "view_request": true
+            },
+            "request": {
+              "id": "00000000-0000-4000-8000-000000000006",
+              "version": 1,
+              "starts_at": "2026-10-08T14:00:00Z",
+              "ends_at": "2026-10-08T15:00:00Z",
+              "state": "pending",
+              "approved_time_log_id": null,
+              "counts_toward_recorded_totals": false,
+              "capabilities": {
+                "view": true,
+                "correct": false,
+                "cancel": false,
+                "review": false
+              },
+              "reason": "private-excluded-value"
+            }
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 request rejects notes",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "unscheduled_request",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "pending"
+            ],
+            "planned": null,
+            "recorded": null,
+            "differences": null,
+            "capabilities": {
+              "view_request": true
+            },
+            "request": {
+              "id": "00000000-0000-4000-8000-000000000006",
+              "version": 1,
+              "starts_at": "2026-10-08T14:00:00Z",
+              "ends_at": "2026-10-08T15:00:00Z",
+              "state": "pending",
+              "approved_time_log_id": null,
+              "counts_toward_recorded_totals": false,
+              "capabilities": {
+                "view": true,
+                "correct": false,
+                "cancel": false,
+                "review": false
+              },
+              "notes": "private-excluded-value"
+            }
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 request rejects pay_subject_id",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "unscheduled_request",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "pending"
+            ],
+            "planned": null,
+            "recorded": null,
+            "differences": null,
+            "capabilities": {
+              "view_request": true
+            },
+            "request": {
+              "id": "00000000-0000-4000-8000-000000000006",
+              "version": 1,
+              "starts_at": "2026-10-08T14:00:00Z",
+              "ends_at": "2026-10-08T15:00:00Z",
+              "state": "pending",
+              "approved_time_log_id": null,
+              "counts_toward_recorded_totals": false,
+              "capabilities": {
+                "view": true,
+                "correct": false,
+                "cancel": false,
+                "review": false
+              },
+              "pay_subject_id": "private-excluded-value"
+            }
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 request rejects provider",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "unscheduled_request",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "pending"
+            ],
+            "planned": null,
+            "recorded": null,
+            "differences": null,
+            "capabilities": {
+              "view_request": true
+            },
+            "request": {
+              "id": "00000000-0000-4000-8000-000000000006",
+              "version": 1,
+              "starts_at": "2026-10-08T14:00:00Z",
+              "ends_at": "2026-10-08T15:00:00Z",
+              "state": "pending",
+              "approved_time_log_id": null,
+              "counts_toward_recorded_totals": false,
+              "capabilities": {
+                "view": true,
+                "correct": false,
+                "cancel": false,
+                "review": false
+              },
+              "provider": "private-excluded-value"
+            }
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 request rejects arbitrary",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "unscheduled_request",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "pending"
+            ],
+            "planned": null,
+            "recorded": null,
+            "differences": null,
+            "capabilities": {
+              "view_request": true
+            },
+            "request": {
+              "id": "00000000-0000-4000-8000-000000000006",
+              "version": 1,
+              "starts_at": "2026-10-08T14:00:00Z",
+              "ends_at": "2026-10-08T15:00:00Z",
+              "state": "pending",
+              "approved_time_log_id": null,
+              "counts_toward_recorded_totals": false,
+              "capabilities": {
+                "view": true,
+                "correct": false,
+                "cancel": false,
+                "review": false
+              },
+              "arbitrary": "private-excluded-value"
+            }
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 exact duration rejects 900",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": 900,
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "R1 exact duration rejects null",
+      "schema": "WeeklyWorkforceComparison",
+      "valid": false,
+      "value": {
+        "location": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "name": "Synthetic East",
+          "timezone": "America/New_York"
+        },
+        "week": {
+          "start_date": "2026-10-05",
+          "end_date_exclusive": "2026-10-12",
+          "starts_at": "2026-10-05T04:00:00Z",
+          "ends_at": "2026-10-12T04:00:00Z"
+        },
+        "as_of": "2026-10-12T12:00:00Z",
+        "scope": "management",
+        "employees": [
+          {
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "label": "Synthetic Employee",
+            "status": "active"
+          }
+        ],
+        "summary": {
+          "planned_seconds": "43200.000000",
+          "recorded_gross_seconds": "44100.000000",
+          "break_seconds": "900.000000",
+          "recorded_net_seconds": "43200.000000",
+          "gross_variance_seconds": "900.000000",
+          "net_variance_seconds": "0.000000",
+          "row_count": 1,
+          "complete": true,
+          "attendance_claim": false
+        },
+        "items": [
+          {
+            "row_id": "00000000-0000-4000-8000-000000000006",
+            "kind": "planned",
+            "employee_location_id": "00000000-0000-4000-8000-000000000004",
+            "subject_membership_id": "00000000-0000-4000-8000-000000000005",
+            "employee_label": "Synthetic Employee",
+            "employee_status": "active",
+            "statuses": [
+              "recorded",
+              "late_start",
+              "extra_recorded_time"
+            ],
+            "planned": {
+              "starts_at": "2026-10-06T10:00:00Z",
+              "ends_at": "2026-10-06T22:00:00Z",
+              "duration_seconds": "43200.000000",
+              "assignment_id": "00000000-0000-4000-8000-000000000006",
+              "schedule_version_id": "00000000-0000-4000-8000-000000000006",
+              "local_date": "2026-10-06",
+              "local_start_at": "2026-10-06T06:00:00",
+              "local_end_at": "2026-10-06T18:00:00",
+              "timezone": "America/New_York",
+              "context": "current_effective_plan"
+            },
+            "recorded": {
+              "starts_at": "2026-10-06T10:15:00Z",
+              "ends_at": "2026-10-06T22:30:00Z",
+              "gross_seconds": null,
+              "break_seconds": "900.000000",
+              "net_seconds": "43200.000000",
+              "records": [
+                {
+                  "id": "00000000-0000-4000-8000-000000000006",
+                  "version": 1,
+                  "shift_assignment_id": "00000000-0000-4000-8000-000000000006",
+                  "unscheduled_work_id": null,
+                  "authorization_basis": "published_assignment",
+                  "starts_at": "2026-10-06T10:15:00Z",
+                  "ends_at": "2026-10-06T22:30:00Z",
+                  "worked_seconds": "43200.000000",
+                  "flags": [
+                    "late",
+                    "extra"
+                  ],
+                  "capabilities": {
+                    "view": true,
+                    "correct": false
+                  }
+                }
+              ]
+            },
+            "differences": {
+              "start_seconds": "900.000000",
+              "end_seconds": "1800.000000",
+              "gross_variance_seconds": "900.000000",
+              "net_variance_seconds": "0.000000"
+            },
+            "capabilities": {
+              "view_plan": true
+            },
+            "request": null
+          }
+        ],
+        "next_cursor": null
       }
     }
   ],

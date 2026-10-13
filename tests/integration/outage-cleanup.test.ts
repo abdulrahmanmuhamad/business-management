@@ -1,4 +1,5 @@
 import { afterAll, expect, it } from "vitest";
+import { createDatabasePool } from "@bm/database";
 import { existsSync } from "node:fs";
 import { outageDatabase } from "../support/outage-database.mjs";
 import { createOwnedDatabasePool, endOwnedDatabasePool } from "../support/owned-database-pool";
@@ -22,7 +23,7 @@ it("refuses cleanup of the shared test database even if a caller claims ownershi
 });
 
 it("drops only its owned outage database and verifies absence after an assertion failure", async () => {
-  const fixture = outageDatabase(process.env);
+  const fixture = outageDatabase(process.env, createDatabasePool);
   expect(fixture.name).toMatch(/^bm_outage_[a-f0-9]{32}_test$/u);
   const original = new Error("Synthetic application assertion failure");
   const errors: unknown[] = [];
@@ -39,7 +40,7 @@ it("drops only its owned outage database and verifies absence after an assertion
 });
 
 it("refuses ownership and leaves an existing database intact after setup failure", async () => {
-  const fixture = outageDatabase(process.env);
+  const fixture = outageDatabase(process.env, createDatabasePool);
   await admin.query(`CREATE DATABASE "${fixture.name}"`);
   try {
     await expect(fixture.setup()).rejects.toThrow("Generated outage database already exists; refusing ownership.");
@@ -50,14 +51,14 @@ it("refuses ownership and leaves an existing database intact after setup failure
 });
 
 it("removes its owned database after the migration subprocess fails during setup", async () => {
-  const fixture = outageDatabase({...process.env, NODE_OPTIONS: "--bm-invalid-node-option"});
+  const fixture = outageDatabase({...process.env, NODE_OPTIONS: "--bm-invalid-node-option"}, createDatabasePool);
   await expect(fixture.setup()).rejects.toThrow("Outage database migration failed.");
   await fixture.close();
   expect((await admin.query("SELECT 1 FROM pg_database WHERE datname=$1", [fixture.name])).rowCount).toBe(0);
 });
 
 it("reports residual clients and retained database separately without terminating the client", async () => {
-  const fixture = outageDatabase(process.env);
+  const fixture = outageDatabase(process.env, createDatabasePool);
   let client;
   try {
     await fixture.setup();

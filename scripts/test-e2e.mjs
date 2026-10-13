@@ -122,7 +122,7 @@ async function prepareFixtures() {
 
 const children = [];
 const errors = [];
-const isolated = outageDatabase(process.env);
+const isolated = outageDatabase(process.env, createDatabasePool);
 let privateObjectStorageRoot;
 try {
   privateObjectStorageRoot = await mkdtemp(join(tmpdir(), "bm008-e2e-private-"));

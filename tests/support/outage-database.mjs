@@ -1,13 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { createDatabasePool } from "../../packages/database/dist/index.js";
 import { databaseAddress, isLoopback } from "../../scripts/environment.mjs";
 import { cleanupDisposableDatabase } from "./disposable-database.mjs";
 
 // The runner owns this lifecycle before setup starts, including failed migrations.
 // Credentials/role memberships are reused; only the database name changes.
-export function outageDatabase(environment) {
+export function outageDatabase(environment, createDatabasePool) {
   const keys = ["TEST_MIGRATION_DATABASE_URL", "TEST_DATABASE_URL", "TEST_WORKER_DATABASE_URL"];
   const urls = keys.map((key) => databaseAddress(environment[key], key));
   if (urls.some((url) => !isLoopback(url) || !url.pathname.endsWith("_test") ||

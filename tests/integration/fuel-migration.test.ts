@@ -2,15 +2,17 @@ import { randomUUID,createHash } from "node:crypto";
 import { existsSync,readFileSync,readdirSync } from "node:fs";
 import { afterAll,beforeAll,describe,expect,it } from "vitest";
 import { createOwnedDatabasePool,endOwnedDatabasePool } from "../support/owned-database-pool";
+import { cleanupDisposableDatabase } from "../support/disposable-database.mjs";
 import { createDatabasePool,createTenantFoundation,provisionIdentity,provisionTenantPrimaryOwner,createSafeDrop } from "@bm/database";
 if(existsSync(".env"))process.loadEnvFile(".env");
 const url=process.env.TEST_MIGRATION_DATABASE_URL;if(!url)throw new Error("Test migration URL required");
 const name=`bm020_${randomUUID().replaceAll("-","")}_test`,admin=createDatabasePool(url);
 const target=new URL(url);target.pathname=`/${name}`;
+if(!["127.0.0.1","localhost","[::1]"].includes(target.hostname)||!/^bm020_[a-f0-9]{32}_test$/u.test(name))throw new Error("Unsafe Fuel migration fixture target");
 const pool=createOwnedDatabasePool(target.toString());
 const directory="packages/database/migrations/",files=readdirSync(directory).filter(f=>/^0(?:[0-5][0-9]|6[0-4])_.*\.sql$/u.test(f)).sort();
 const source=readFileSync(directory+"065_bm020_fuel_operations.sql","utf8");
-let before:string;
+let before:string,owned=false;
 async function fingerprint(){
   const tables=await pool.query<{schema:string;name:string}>(`SELECT schemaname AS schema,tablename AS name FROM pg_tables
     WHERE schemaname IN('bm','bm_auth','bm_migrations') ORDER BY schemaname,tablename`);
@@ -25,7 +27,9 @@ async function fingerprint(){
 }
 describe("BM-020 exact populated 064 upgrade and fault rollback",()=>{
   beforeAll(async()=>{
-    expect(files).toHaveLength(64);await admin.query(`CREATE DATABASE "${name}"`);
+    expect(files).toHaveLength(64);
+    if((await admin.query("SELECT 1 FROM pg_database WHERE datname=$1",[name])).rowCount!==0)throw new Error("Generated Fuel migration database already exists; refusing ownership");
+    owned=true;await admin.query(`CREATE DATABASE "${name}"`);
     await pool.query("CREATE SCHEMA bm_migrations; CREATE TABLE bm_migrations.applied(name text PRIMARY KEY,checksum text NOT NULL)");
     for(const file of files){const text=readFileSync(directory+file,"utf8");await pool.query("BEGIN");
       try{await pool.query(text);await pool.query("INSERT INTO bm_migrations.applied VALUES($1,$2)",[file,createHash("sha256").update(text.replaceAll("\r\n","\n")).digest("hex")]);await pool.query("COMMIT");}
@@ -47,12 +51,7 @@ describe("BM-020 exact populated 064 upgrade and fault rollback",()=>{
     before=await fingerprint();
   });
   afterAll(async()=>{
-    try{
-      await endOwnedDatabasePool(pool);
-      expect((await admin.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=$1",[name])).rows[0]?.count).toBe(0);
-      await admin.query(`DROP DATABASE IF EXISTS "${name}"`);
-      expect((await admin.query("SELECT 1 FROM pg_database WHERE datname=$1",[name])).rowCount).toBe(0);
-    }finally{await admin.end();}
+    await cleanupDisposableDatabase({admin,name,owned,closeClients:()=>endOwnedDatabasePool(pool)});
   });
   it("a fault after all 065 DDL rolls back data, ACLs, functions and ledger exactly to 064",async()=>{
     const client=await pool.connect();

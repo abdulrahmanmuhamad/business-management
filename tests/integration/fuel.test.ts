@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { existsSync,mkdirSync,writeFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDatabasePool, createTenantFoundation, provisionIdentity, provisionTenantPrimaryOwner,
+import { createTenantFoundation, provisionIdentity, provisionTenantPrimaryOwner,
   discoverFuel, mutateFuel, getFuelWorksheet, configureFuel,requestSupportGrant,approveOrExtendSupportGrant,revokeSupportGrant,
   addTenantMembership,assignLocation,delegatePermission } from "@bm/database";
 import Ajv2020 from "../../packages/contracts/node_modules/ajv/dist/2020.js";
 import addFormats from "../../packages/contracts/node_modules/ajv-formats/dist/index.js";
+import { createOwnedDatabasePool, endOwnedDatabasePool } from "../support/owned-database-pool";
 if (existsSync(".env")) process.loadEnvFile(".env");
-const pool=createDatabasePool(process.env.TEST_DATABASE_URL??"");
-const inspector=createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??"");
+const pool=createOwnedDatabasePool(process.env.TEST_DATABASE_URL??"");
+const inspector=createOwnedDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??"");
 const tenantId=randomUUID(), locationId=randomUUID(), legalEntityId=randomUUID();
 let sessionId:string, gradeId:string,tankId:string;
 const base=()=>({sessionId,locationId});
@@ -37,7 +38,11 @@ describe("BM-020 PostgreSQL Fuel foundation",()=>{
     const grade=configs.items.find(i=>i.kind==="grade"&&i.label==="Regular");
     gradeId=String(grade?.id); tankId=String(configs.items.find(i=>i.kind==="tank"&&i.grade_id===gradeId)?.id);
   });
-  afterAll(async()=>{await Promise.all([pool.end(),inspector.end()]);});
+  afterAll(async()=>{
+    const results=await Promise.allSettled([endOwnedDatabasePool(pool),endOwnedDatabasePool(inspector)]);
+    const errors=results.filter(result=>result.status==="rejected").map(result=>result.reason);
+    if(errors.length)throw new AggregateError(errors,"Fuel pool cleanup failed");
+  });
   it("provides stable default grades and tanks",async()=>{
     const config=await discoverFuel(pool,{...base(),collection:"configuration"});
     expect(config.items.filter(i=>i.kind==="grade").map(i=>i.label).sort()).toEqual(["Premium","Regular"]);
@@ -213,6 +218,8 @@ describe("BM-020 PostgreSQL Fuel foundation",()=>{
     expect(new Set(history.items.map(i=>i.created_at)).size).toBe(1);expect(new Set(history.items.map(i=>i.editable_until)).size).toBe(1);
   });
   it("traverses representative volume with natural bounded PostgreSQL plans",async()=>{
+    // A selected test must own its setup rather than depend on earlier cases.
+    if(await getFuelWorksheet(pool,scope())===null)await create("opening","0",0);
     const worksheet=String((await getFuelWorksheet(pool,scope()))?.id);
     const author=String((await inspector.query("SELECT actor_id FROM bm_auth.sessions s JOIN LATERAL(SELECT s.user_id AS actor_id) a ON true WHERE s.id=$1",[sessionId])).rows[0]?.actor_id);
     const workloadAuthors=(await inspector.query<{id:string}>(`INSERT INTO bm_auth.users(id,email,name,email_verified)

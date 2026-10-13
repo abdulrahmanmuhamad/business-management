@@ -1,0 +1,88 @@
+$ node scripts/test-e2e.mjs "tests/e2e/bm021-ebt.spec.ts"
+applied 001_foundation_identity.sql
+applied 002_mutation_primitives.sql
+applied 003_location_contract.sql
+applied 004_delivery_lifecycle.sql
+applied 005_identity_sessions.sql
+applied 006_access_policy.sql
+applied 007_support_grants.sql
+applied 008_auth_security_remediation.sql
+applied 009_support_scope_policy.sql
+applied 010_authority_reconciliation.sql
+applied 011_canonical_support_location_scope.sql
+applied 012_evidence_metadata.sql
+applied 013_durable_jobs.sql
+applied 014_evidence_storage_key_constraint.sql
+applied 015_mg02_security_remediation.sql
+applied 016_worker_queue_command_boundary.sql
+applied 017_worker_capability_authority.sql
+applied 018_app_delivery_capability_confidentiality.sql
+applied 019_evidence_intake_authority.sql
+applied 020_evidence_content_commands.sql
+applied 021_evidence_verification_queue.sql
+applied 022_evidence_verification_queue_poisoning_remediation.sql
+applied 023_evidence_verify_canonical_payload.sql
+applied 024_evidence_verify_operation_recovery.sql
+applied 025_evidence_upload_context.sql
+applied 026_evidence_upload_context_authenticated_authority.sql
+applied 027_schedule_foundation.sql
+applied 028_bm009_schedule_contract_bridge.sql
+applied 029_bm009_schedule_read_replay_hardening.sql
+applied 030_bm010_live_access_foundation.sql
+applied 031_bm011_support_grants.sql
+applied 032_mg04_operations_safe_drops.sql
+applied 033_mg04_business_day_concurrency.sql
+applied 034_mg04_operations_payouts.sql
+applied 035_bm013_foundation_followup.sql
+applied 036_bm014_payout_revisions.sql
+applied 037_bm014_cancellation_reason_visibility.sql
+applied 038_bm015_timekeeping_foundation.sql
+applied 039_bm015_application_foundation_bridge.sql
+applied 040_bm015_manager_time_log_creation.sql
+applied 041_bm015_employee_location_creation.sql
+applied 042_bm016_payroll_advances_allocations.sql
+applied 043_bm016_application_contract_alignment.sql
+applied 044_bm017_pos_reports_sales.sql
+applied 045_empty_payout_day_snapshot.sql
+applied 046_v1_discovery.sql
+applied 047_schedule_people_discovery.sql
+applied 048_payout_snapshot_business_day_guard.sql
+applied 049_v1_configuration_support_bootstrap.sql
+applied 050_v1_configuration_helper_execute_hardening.sql
+applied 051_v1_first_business_bootstrap.sql
+applied 052_v1_controlled_user_enrollment.sql
+applied 053_v1_daily_operations_readiness.sql
+applied 054_v1_transaction_lifecycle.sql
+applied 055_v1_daily_operations_qa_remediation.sql
+applied 056_v1_operations_admin_ux.sql
+applied 057_v1_operations_admin_ux_qa_remediation.sql
+applied 058_employee_operations_defaults_and_schedule_picker.sql
+applied 059_personal_entries_capability_ux.sql
+applied 060_schedule_override_coverage_ux.sql
+applied 061_schedule_coverage_qa_remediation.sql
+applied 062_schedule_publication_review_receipts.sql
+applied 063_weekly_workforce_comparison.sql
+applied 064_weekly_workforce_privacy_remediation.sql
+applied 065_bm020_fuel_operations.sql
+applied 066_bm020_employee_fuel_history.sql
+applied 067_bm021_ebt_shift_contributions.sql
+Outage database prepared: bm_outage_c61acda219544c2495255fee781bb355_test
+▲ Next.js 16.3.4
+- Local:         http://localhost:3100
+- Network:       http://192.168.1.158:3100
+✓ Ready in 332ms
+✓ Running next.config.ts took 129ms
+⚠ "next start" does not work with "output: standalone" configuration. Use "node .next/standalone/server.js" instead.
+BM worker enabled on http://127.0.0.1:3101
+BM worker explicitly disabled on http://127.0.0.1:3102
+Shared E2E worker PID 56272; database 127.0.0.1:55490/bm_test; poll 250ms
+
+Running 2 tests using 1 worker
+
+(node:58792) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ok 1 tests\e2e\bm021-ebt.spec.ts:10:5 › BM-021 EBT coverage and private history 1280x900 (8.4s)
+  ok 2 tests\e2e\bm021-ebt.spec.ts:10:5 › BM-021 EBT coverage and private history 390x844 (6.1s)
+
+  2 passed (17.2s)
+Disposable database removed and absence verified: bm_outage_c61acda219544c2495255fee781bb355_test

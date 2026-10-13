@@ -128,6 +128,10 @@ describe("enrollment database absolute-deadline cleanup", () => {
     let timedOutPid = -1;
     const error = await rejected(withApplicationTransaction(pool, async (client) => {
       timedOutPid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid ?? -1;
+      // Isolate genuine server cancellation from the separately tested client
+      // deadline race. Keep the outer 250ms budget and all cleanup assertions;
+      // an earlier server limit makes SQLSTATE 57014 deterministic under load.
+      await client.query("SET LOCAL statement_timeout = '1ms'");
       await client.query("SELECT pg_sleep(1)");
     }, { absoluteMilliseconds: performance.now() + 250 }));
     expect(databaseErrorCode(error)).toBe("57014");

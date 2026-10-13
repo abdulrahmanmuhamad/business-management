@@ -1,11 +1,11 @@
-// Only the three BM-020 fixture namespaces owned by these callers are accepted.
+// Only explicitly owned local migration/outage fixture namespaces are accepted.
 export async function cleanupDisposableDatabase({ admin, name, owned, closeClients }) {
   const errors = [];
   async function attempt(action) { try { await action(); } catch (error) { errors.push(error); } }
   await attempt(closeClients);
   if (owned) {
     const safe = /^bm_outage_[a-f0-9]{32}_test$/u.test(name) ||
-      /^bm020(?:r1)?_[a-f0-9]{32}_test$/u.test(name);
+      /^bm020(?:r1)?_[a-f0-9]{32}_test$/u.test(name) || /^bm021_[a-f0-9]{32}_test$/u.test(name);
     if (!safe) errors.push(new Error("Unsafe disposable database name."));
     if (safe) {
       let clientsDisconnected = false;

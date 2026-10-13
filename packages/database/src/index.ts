@@ -37,3 +37,4 @@ export * from "./support.js";
 export * from "./timekeeping.js";
 export * from "./timekeeping-bridge.js";
 export * from "./worker.js";
+export * from "./ebt.js";

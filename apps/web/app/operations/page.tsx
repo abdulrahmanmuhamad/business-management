@@ -1,4 +1,4 @@
-import { readAuthorizedLocationAbout } from "@bm/database";
+import { configureEbt, readAuthorizedLocationAbout } from "@bm/database";
 import type { EffectiveGrant, PermissionAction } from "@bm/domain";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
 import { OperationsClient } from "./operations-client";
@@ -70,7 +70,9 @@ async function OperationsForLocation({ current, locationId, locationName }: {
       && grant.actions.includes("view"));
   const accessMessage = !baseAllows("view") ? "Operations permission missing."
     : !canCreate ? "Operations creation permission missing." : "";
-  return <OperationsClient key={locationId} locationId={locationId} locationName={locationName}
+  const ebt = await configureEbt(policyPool(), { sessionId:current.session.session.id,locationId,
+    ...(current.policy.supportGrantId===undefined?{}:{supportGrantId:current.policy.supportGrantId}) }).catch(()=>({enabled:false,version:0}));
+  return <OperationsClient ebtEnabled={ebt.enabled} key={locationId} locationId={locationId} locationName={locationName}
     defaultBusinessDate={about?.current_business_date ?? ""} canView={canView}
     timezone={about?.timezone ?? "UTC"} businessDayCutoff={about?.business_day_cutoff ?? "00:00:00"}
     evaluatedAt={new Date().toISOString()}

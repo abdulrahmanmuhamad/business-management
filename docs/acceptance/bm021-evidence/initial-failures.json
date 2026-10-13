@@ -1,0 +1,85 @@
+{
+  "note": "Initial failures are separated from the final gate. The first red-test logs are retained; subsequent classifications are from observed tool outputs and local diagnostics.",
+  "attempts": [
+    {
+      "command": "corepack pnpm install --frozen-lockfile",
+      "classification": "sandbox/network setup",
+      "result": "Restricted socket access (OS 10013); authorized pinned installation passed."
+    },
+    {
+      "command": "corepack pnpm dev:infra",
+      "classification": "sandbox/native PostgreSQL setup",
+      "result": "initdb restricted-token errors 87/3; authorized worktree-local startup passed."
+    },
+    {
+      "command": "corepack pnpm test:unit tests/unit/ebt.test.ts",
+      "classification": "expected red test",
+      "result": "Missing ebt-api implementation; suite failed before test execution."
+    },
+    {
+      "command": "corepack pnpm test:integration tests/integration/ebt.test.ts",
+      "classification": "expected red test",
+      "result": "5 failed: EBT exports/tables absent."
+    },
+    {
+      "command": "focused PostgreSQL implementation runs",
+      "classification": "implementation defects corrected",
+      "result": "Wrong employee relationship column name (4 failed/1 passed), then local PL/pgSQL version qualification (1 failed/4 passed)."
+    },
+    {
+      "command": "focused EBT migration tests",
+      "classification": "test harness/fixture defects corrected",
+      "result": "Disposable namespace missing from cleanup allowlist and initial function inventory off by one; 6 passed/1 failed plus cleanup failure. Final inventory includes 10 functions after deadline helper was added."
+    },
+    {
+      "command": "focused overnight/DST tests",
+      "classification": "test fixture defect corrected",
+      "result": "2 failed: override included prohibited localDate; replacement now uses the exact scheduling contract."
+    },
+    {
+      "command": "corepack pnpm typecheck",
+      "classification": "implementation integration corrected",
+      "result": "EBT operations absent from rate-limit vocabulary; added exact EBT read/mutate entries."
+    },
+    {
+      "command": "corepack pnpm test:e2e tests/e2e/bm021-ebt.spec.ts",
+      "classification": "test harness import corrected",
+      "result": "Shared POS fixture package alias unavailable under Playwright; changed to repository built-module import."
+    },
+    {
+      "command": "focused EBT browser implementation run",
+      "classification": "test fixture defect corrected",
+      "result": "2 failed after main oracle/history passed: READ_ONLY support requested create, rejected by existing PostgreSQL constraint. Correct fixture uses view only."
+    },
+    {
+      "command": "corepack pnpm test:unit",
+      "classification": "validator fixture updates and process contention",
+      "result": "First 611 passed/12 failed: old candidate-head fixtures and shell timeouts. After candidate-head updates 622 passed/1 shell timeout. All 623 passed with two workers and unchanged 5-second timeout."
+    },
+    {
+      "command": "first complete corepack pnpm check",
+      "classification": "lint defects corrected",
+      "result": "Stopped at 62 lint errors: non-null assertions and initial personal-history loading effect. Runtime required-value guards and asynchronous effect loading replaced these; no lint rule disabled."
+    },
+    {
+      "command": "final-source complete corepack pnpm check, first timing run",
+      "classification": "fixture batching and server/client deadline race",
+      "result": "623 unit passed; PostgreSQL 743 passed/2 failed. A 50000-row fixture insert hit the unchanged 5s query limit; server-timeout cleanup observed the client deadline first (UNKNOWN versus required 57014). Fixture inserts now use batches of 5000 with identical total volume; the server-cancellation test explicitly sets an earlier 1ms server limit inside the unchanged 250ms outer budget and retains SQLSTATE/PID/session assertions. No production pooling code changed."
+    },
+    {
+      "command": "complete browser gate after form-key refinement",
+      "classification": "UI reconciliation defect corrected",
+      "result": "91 passed/2 failed. Both EBT conflict journeys found three correction inputs after reload because correction/cancellation sibling forms shared a key. Distinct action+record keys fix the duplication; strict single-input/value assertions are retained."
+    },
+    {
+      "command": "git diff --cached --check",
+      "classification": "captured transcript formatting",
+      "result": "Captured tool warnings contained trailing spaces. Committed TXT transcripts trim trailing whitespace only; ignored raw LOG files retain original bytes. No test result/content changed."
+    }
+  ],
+  "final_audit_closure": [
+    "Explicit platform-mode denial at EBT boundaries, including legacy business membership and personal discovery; approved support origin never stores an employee membership.",
+    "Persisted business-day timezone is returned and used for historical shift formatting.",
+    "Conflicts retain unposted input values and reload separately authorized contribution detail, including terminal/cancelled state."
+  ]
+}

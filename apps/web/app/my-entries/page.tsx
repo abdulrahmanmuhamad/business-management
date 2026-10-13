@@ -1,4 +1,5 @@
 import { BusinessShell } from "../business-shell";
+import { EbtHistory } from "./ebt-history";
 import { MyEntriesClient } from "./my-entries-client";
 
 interface MyEntriesPageProps {
@@ -8,7 +9,7 @@ interface MyEntriesPageProps {
 export default async function MyEntriesPage({ searchParams }: MyEntriesPageProps) {
   return (
     <BusinessShell active="my_entries" searchParams={searchParams}>
-      {({ current }) => <MyEntriesClient key={`${current.session.user.id}:${current.policy.tenantId ?? "none"}`} />}
+      {({ current }) => <><EbtHistory/><MyEntriesClient key={`${current.session.user.id}:${current.policy.tenantId ?? "none"}`} /></>}
     </BusinessShell>
   );
 }

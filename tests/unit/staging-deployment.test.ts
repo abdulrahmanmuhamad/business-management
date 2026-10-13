@@ -174,8 +174,8 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(66);
-    expect(migrations.at(-1)).toBe("066_bm020_employee_fuel_history.sql");
+    expect(migrations).toHaveLength(67);
+    expect(migrations.at(-1)).toBe("067_bm021_ebt_shift_contributions.sql");
     const preservation=spawnSync("git",["diff","--exit-code","c40686664193c439f0894a650ad9f17948819075","--",
       ...migrations.slice(0,64).map(name=>`packages/database/migrations/${name}`)]);
     expect(preservation.status,preservation.stdout.toString("utf8")).toBe(0);

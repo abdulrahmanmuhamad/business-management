@@ -10,6 +10,15 @@ export interface FuelPage {
   readonly as_of: string;
   readonly authority: string;
 }
+export function discoverOwnFuel(pool: DatabasePool, input: {
+  readonly sessionId: string; readonly collection: "contributions" | "detail" | "revisions";
+  readonly contributionId?: string; readonly limit?: number; readonly afterId?: string;
+  readonly afterVersion?: number; readonly asOf?: string; readonly authority?: string; readonly headVersion?: number;
+}): Promise<FuelPage & { readonly head_version: number | null }> {
+  return capability(pool,"SELECT bm.fuel_personal_discover($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9) AS result",
+    [input.sessionId,input.collection,input.contributionId??null,input.limit??25,input.afterId??null,
+      input.afterVersion??null,input.asOf??null,input.authority??null,input.headVersion??null]);
+}
 async function capability<T>(pool: DatabasePool, statement: string, values: readonly unknown[]): Promise<T> {
   return withApplicationTransaction(pool, async (client) => {
     const result = await client.query<{ result: T }>(statement, [...values]);

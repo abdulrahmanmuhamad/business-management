@@ -3,6 +3,157 @@
   "title": "Business Management M0 DTO and event proposals",
   "description": "Amended M0 0.2.0-amended. Accepted authoritative decisions from 11_AMENDMENT.md. Schema-valid input still requires domain authorization/exact arithmetic/source coverage checks. Documentation only.",
   "$defs": {
+    "PersonalFuelContribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "business_date",
+        "location",
+        "grade_id",
+        "tank_id",
+        "gallons",
+        "status",
+        "version",
+        "author_id",
+        "actor_id",
+        "source",
+        "created_at",
+        "occurred_at",
+        "recorded_at",
+        "editable_until",
+        "capabilities"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "opening",
+            "delivery",
+            "sold",
+            "closing"
+          ]
+        },
+        "business_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "grade_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "tank_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "gallons": {
+          "$ref": "#/$defs/FuelQuantity"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "cancelled"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "author_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "actor_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "source": {
+          "const": "manual"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "occurred_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "recorded_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "editable_until": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "can_view_history",
+            "can_correct",
+            "can_cancel"
+          ],
+          "properties": {
+            "can_view_history": {
+              "const": true
+            },
+            "can_correct": {
+              "type": "boolean"
+            },
+            "can_cancel": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "PersonalFuelPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/PersonalFuelContribution"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000
+        }
+      }
+    },
     "Id": {
       "type": "string",
       "format": "uuid"

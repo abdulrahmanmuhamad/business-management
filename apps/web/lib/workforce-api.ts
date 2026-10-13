@@ -224,6 +224,13 @@ export interface WeeklyWorkforceCursorState {
 }
 
 const WEEKLY_CURSOR_DOMAIN = "bm:weekly-workforce-cursor:v1";
+// The first database as_of fixes expiry for the entire traversal. Later pages
+// cannot refresh the window. Injectable server time enables boundary tests.
+export const WEEKLY_CURSOR_LIFETIME_MS = 15 * 60 * 1000;
+function weeklyCursorUnexpired(asOf: string, now: number): boolean {
+  const issued = Date.parse(asOf);
+  return Number.isFinite(now) && issued <= now && now < issued + WEEKLY_CURSOR_LIFETIME_MS;
+}
 function weeklyCursorKey(secret: string) {
   return createHash("sha256").update(WEEKLY_CURSOR_DOMAIN).update("\0").update(secret).digest();
 }
@@ -260,7 +267,8 @@ export function encodeWeeklyWorkforceCursor(
 export function parseWeeklyWorkforceCursor(
   value: string,
   secret: string,
-  scope: WeeklyWorkforceCursorScope
+  scope: WeeklyWorkforceCursorScope,
+  now: number = Date.now()
 ): { readonly scope: WeeklyWorkforceCursorScope; readonly state: WeeklyWorkforceCursorState } | null {
   if (value.length < 1 || value.length > 2500) return null;
   const [v, n, e, t, extra] = value.split(".");
@@ -282,7 +290,7 @@ export function parseWeeklyWorkforceCursor(
     const storedScope = decoded.scope as WeeklyWorkforceCursorScope;
     const state = decoded.state as WeeklyWorkforceCursorState;
     if (!exactWeeklyScope(storedScope, scope) || storedScope.limit === null || state.v !== 1 ||
-        !instant(state.asOf) || !/^[0-9a-f]{64}$/u.test(state.headFence) ||
+        !instant(state.asOf) || !weeklyCursorUnexpired(state.asOf, now) || !/^[0-9a-f]{64}$/u.test(state.headFence) ||
         state.after === null || typeof state.after !== "object" || !instant(state.after.sortAt) ||
         ![1, 2, 3].includes(state.after.sortKind) || !uuid(state.after.rowId)) return null;
     return { scope: storedScope, state };

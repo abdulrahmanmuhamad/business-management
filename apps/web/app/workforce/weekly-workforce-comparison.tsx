@@ -148,6 +148,7 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
   const [message, setMessage] = useState("Loading weekly comparison…");
   const [loading, setLoading] = useState(false);
   const [ready, setReady] = useState(false);
+  const [refreshRevision, setRefreshRevision] = useState(0);
   const requestSequence = useRef(0);
 
   useEffect(() => {
@@ -176,6 +177,7 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
       const sequence = ++requestSequence.current;
       setLoading(true);
       setMessage("Loading weekly comparison…");
+      setData(null);
       void apiGet<WeeklyResponse>(queryFor(locationId, managementScope, week, employee, status))
         .then((result) => {
           if (sequence !== requestSequence.current) return;
@@ -190,24 +192,28 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
         .finally(() => { if (sequence === requestSequence.current) setLoading(false); });
     }, 0);
     return () => window.clearTimeout(handle);
-  }, [employee, locationId, managementScope, ready, status, week]);
+  }, [employee, locationId, managementScope, ready, refreshRevision, status, week]);
 
   async function loadMore() {
     if (data?.next_cursor === null || data === null) return;
+    const sequence = requestSequence.current;
     setLoading(true);
     setMessage("Loading more weekly rows…");
     try {
       const next = await apiGet<WeeklyResponse>(queryFor(
         locationId, managementScope, week, employee, status, data.next_cursor
       ));
-      setData({ ...next, items: [...data.items, ...next.items] });
+      if (sequence !== requestSequence.current) return;
+      setData(current => current === data ? { ...next, items: [...data.items, ...next.items] } : current);
       setMessage("");
     } catch (error) {
+      if (sequence !== requestSequence.current) return;
+      setData(null);
       setMessage(error instanceof Error
         ? `${error.message} Refresh the comparison to restart from a current snapshot.`
         : "The comparison changed. Refresh to restart.");
     } finally {
-      setLoading(false);
+      if (sequence === requestSequence.current) setLoading(false);
     }
   }
 
@@ -237,11 +243,15 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
           <button className="module-button module-button--secondary" type="button" onClick={() => setWeek(shiftDate(week, -7))}>Previous</button>
           <button className="module-button module-button--secondary" type="button" onClick={() => setWeek(currentMonday)}>Current week</button>
           <button className="module-button module-button--secondary" type="button" onClick={() => setWeek(shiftDate(week, 7))}>Next</button>
+          <button className="module-button module-button--secondary" type="button" disabled={loading}
+            onClick={() => setRefreshRevision(value => value + 1)}>Refresh comparison</button>
         </div>
         <label className="form-field"><span>Week starting Monday</span><input type="date" value={week}
           onChange={(event) => { if (validMonday(event.target.value)) setWeek(event.target.value); }} /></label>
         {managementScope ? <label className="form-field"><span>Employee</span><select value={employee} onChange={(event) => setEmployee(event.target.value)}>
           <option value="">All employees</option>
+          {employee !== "" && !(data?.employees ?? []).some(option => option.employee_location_id === employee)
+            ? <option value={employee}>Selected employee</option> : null}
           {(data?.employees ?? []).map((option) => <option key={option.employee_location_id} value={option.employee_location_id}>{option.label}{option.status === "inactive" ? " · inactive" : ""}</option>)}
         </select></label> : null}
         <label className="form-field"><span>Status</span><select value={status} onChange={(event) => setStatus(event.target.value)}>

@@ -44,6 +44,7 @@ import {
   setPayday,
   submitUnscheduledWork,
   getOwnPay,
+  getWeeklyWorkforceComparison,
   withWorkerTransaction,
   type DatabasePool,
   type EvidenceVerificationClaim
@@ -177,7 +178,7 @@ const migrationsThrough059 = [
 ];
 const allMigrations = [
   ...migrationsThrough059, ...scheduleCoverageUxMigrations, ...scheduleCoverageQaRemediationMigrations,
-  ...schedulePublicationReviewMigrations, ...weeklyWorkforceComparisonMigrations
+  ...schedulePublicationReviewMigrations, ...weeklyWorkforceComparisonMigrations, "064_weekly_workforce_privacy_remediation.sql"
 ];
 const approvedThrough014 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 3)];
 const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)];
@@ -731,6 +732,91 @@ async function r4UpgradeSnapshot(url: string, tenantId: string) {
   }
 }
 
+describe("P1-GAP-03 R1 migration 064 preservation", () => {
+  it("R1-09 keeps every frozen 001-063 byte identical to the exact starting candidate", () => {
+    for (const name of allMigrations.slice(0, 63)) {
+      const original = spawnSync("git", ["show", `e90c9ff2ba6c7c79862ec4724c626b8fb354eeb6:packages/database/migrations/${name}`], { cwd: root });
+      expect(original.status, original.stderr.toString()).toBe(0);
+      expect(readFileSync(resolve(directory, name))).toEqual(original.stdout);
+    }
+  });
+
+  it("R1-09 upgrades populated exact 063, preserves every business table and security boundary, and replays unchanged", () => disposable(async url => {
+    await applyExactMigrations(url, allMigrations.slice(0, 63));
+    const database = createDatabasePool(url);
+    const runtimeUrl = new URL(process.env.TEST_DATABASE_URL ?? "");
+    runtimeUrl.pathname = new URL(url).pathname;
+    const runtime = createDatabasePool(runtimeUrl.toString());
+    try {
+      const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID();
+      await createTenantFoundation(runtime, { tenantId, legalEntityId, locationId, tenantName: "R1 063 upgrade", legalEntityName: "R1 entity", locationName: "R1 location", locationType: "gas_station", timezone: "UTC", currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00" });
+      const ownerId = await provisionIdentity(runtime, { email: `r1-upgrade-${randomUUID()}@example.invalid`, name: "R1 owner", emailVerified: true });
+      await provisionTenantPrimaryOwner(runtime, tenantId, ownerId);
+      const employeeId = await provisionIdentity(runtime, { email: `r1-upgrade-employee-${randomUUID()}@example.invalid`, name: "R1 employee", emailVerified: true });
+      const membershipId = await addTenantMembership(runtime, { tenantId, actorUserId: ownerId, subjectUserId: employeeId, role: "employee", idempotencyKey: randomUUID() });
+      const employeeLocationId = await assignLocation(runtime, { tenantId, actorUserId: ownerId, membershipId, locationId, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+      const sessionId = randomUUID();
+      await runtime.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,statement_timestamp()+interval '1 hour','passkey',statement_timestamp(),$4)`, [sessionId, ownerId, randomUUID(), tenantId]);
+      const draft = await createScheduleVersion(runtime, { sessionId, locationId, label: "R1 preserved plan", idempotencyKey: randomUUID() });
+      const published = await publishScheduleVersion(runtime, { sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, assignments: [{ employeeLocationId, localDate: "2026-10-06", localStartAt: "2026-10-06T06:00:00", localEndAt: "2026-10-06T18:00:00", resolvedStartAt: "2026-10-06T06:00:00Z", resolvedEndAt: "2026-10-06T18:00:00Z", startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ["operations"], overlapApproved: false }], idempotencyKey: randomUUID() });
+      await createTimeLog(runtime, { sessionId, locationId, employeeLocationId, shiftAssignmentId: published.assignmentIds[0] ?? "", startsAt: "2026-10-06T06:00:00Z", endsAt: "2026-10-06T18:00:00Z", breaks: [], notes: "private-preserved-note", idempotencyKey: randomUUID() });
+      await submitUnscheduledWork(runtime, { sessionId, locationId, employeeLocationId, startsAt: "2026-10-07T06:00:00Z", endsAt: "2026-10-07T08:00:00Z", breaks: [], reason: "private-preserved-reason", idempotencyKey: randomUUID() });
+      const tables = (await database.query<{ name: string }>("SELECT quote_ident(schemaname)||'.'||quote_ident(tablename) name FROM pg_tables WHERE schemaname IN ('bm','bm_auth') ORDER BY 1")).rows;
+      const snapshot = async () => Promise.all(tables.map(async table => [table.name, (await database.query(`SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) facts FROM ${table.name} r`)).rows[0]?.facts]));
+      const catalogue = async () => (await database.query(`SELECT p.proname,pg_get_userbyid(p.proowner) owner,p.proacl,p.prosecdef,p.proconfig,p.provolatile FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='bm' ORDER BY p.oid`)).rows;
+      const before = await snapshot(), security = await catalogue();
+      const upgrade = run("migrate.mjs", url);
+      expect(upgrade.status, upgrade.stderr).toBe(0);
+      expect(upgrade.stdout.trim().split(/\r?\n/u).at(-1)).toBe("applied 064_weekly_workforce_privacy_remediation.sql");
+      expect(await snapshot()).toEqual(before);
+      expect(await catalogue()).toEqual(security);
+      const page = await getWeeklyWorkforceComparison(runtime, { sessionId, locationId, weekStart: "2026-10-05", subjectSelf: false });
+      expect(page?.summary.row_count).toBe(2);
+      expect(JSON.stringify(page?.items)).not.toMatch(/private-preserved|"notes":|"reason":/u);
+      expect(await snapshot()).toEqual(before);
+      expect((await database.query("SELECT has_schema_privilege('bm_queue_executor','bm','CREATE') allowed")).rows).toEqual([{ allowed: false }]);
+      const replay = run("migrate.mjs", url);
+      expect(replay.status, replay.stderr).toBe(0);
+      expect(replay.stdout.trim().split(/\r?\n/u)).toHaveLength(64);
+      expect(replay.stdout).not.toMatch(/^applied /mu);
+      expect(await snapshot()).toEqual(before);
+    } finally { await runtime.end(); await database.end(); }
+  }));
+
+  it("R1-09 faulted 064 leaves exact head 063 with no partial function, ACL, schema, or ledger changes", () => disposable(async url => {
+    await applyExactMigrations(url, allMigrations.slice(0, 63));
+    const database = createDatabasePool(url);
+    const temporary = mkdtempSync(resolve(root, ".local/r1-064-fault-")), checkout = resolve(temporary, "checkout");
+    const catalogue = async () => (await database.query(`SELECT p.oid,pg_get_functiondef(p.oid) definition,p.proacl,pg_get_userbyid(p.proowner) owner FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='bm' ORDER BY p.oid`)).rows;
+    try {
+      const before = await catalogue();
+      for (const file of ["packages/database/scripts/migrate.mjs", "packages/database/scripts/migration-checksum.mjs", ...allMigrations.map(name => `packages/database/migrations/${name}`)]) {
+        const destination = resolve(checkout, file);
+        mkdirSync(resolve(destination, ".."), { recursive: true });
+        writeFileSync(destination, readFileSync(resolve(root, file)));
+      }
+      symlinkSync(resolve(root, "packages/database/node_modules"), resolve(checkout, "packages/database/node_modules"), "junction");
+      const faulted = resolve(checkout, "packages/database/migrations/064_weekly_workforce_privacy_remediation.sql");
+      writeFileSync(faulted, Buffer.concat([readFileSync(faulted), Buffer.from("\nSELECT 1/0;\n")]));
+      const failed = run("migrate.mjs", url, checkout);
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain("division by zero");
+      expect((await database.query("SELECT count(*)::int count,max(name) head FROM bm_migrations.applied")).rows).toEqual([{ count: 63, head: "063_weekly_workforce_comparison.sql" }]);
+      expect(await catalogue()).toEqual(before);
+      expect((await database.query(`SELECT
+        to_regclass('bm.shift_assignments_weekly_end_idx')::text assignments,
+        to_regclass('bm.time_log_revisions_weekly_end_idx')::text logs,
+        to_regclass('bm.unscheduled_work_revisions_weekly_end_idx')::text requests`)).rows)
+        .toEqual([{ assignments: null, logs: null, requests: null }]);
+      expect((await database.query("SELECT has_schema_privilege('bm_queue_executor','bm','CREATE') allowed")).rows).toEqual([{ allowed: false }]);
+    } finally {
+      if (!temporary.startsWith(resolve(root, ".local/r1-064-fault-"))) throw new Error("Unsafe R1 fault fixture path");
+      rmSync(temporary, { recursive: true, force: true });
+      await database.end();
+    }
+  }));
+});
+
 describe("forward migration discipline", () => {
   it("applies all migrations to a clean database and replays checksums unchanged", () => disposable(async (url) => {
     const first = run("migrate.mjs", url);
@@ -764,7 +850,7 @@ describe("forward migration discipline", () => {
       expect(residue.rows).toEqual([{ table_name: null, function_name: null, applied_count: 0 }]);
       const migrated = run("migrate.mjs", url);
       expect(migrated.status, migrated.stderr).toBe(0);
-      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-13)).toEqual([
+      expect(migrated.stdout.trim().split(/\r?\n/u).slice(-14)).toEqual([
         `applied ${migration051}`, "applied 052_v1_controlled_user_enrollment.sql",
         "applied 053_v1_daily_operations_readiness.sql", "applied 054_v1_transaction_lifecycle.sql",
         "applied 055_v1_daily_operations_qa_remediation.sql", "applied 056_v1_operations_admin_ux.sql",
@@ -774,11 +860,12 @@ describe("forward migration discipline", () => {
         "applied 060_schedule_override_coverage_ux.sql",
         "applied 061_schedule_coverage_qa_remediation.sql",
         "applied 062_schedule_publication_review_receipts.sql",
-        "applied 063_weekly_workforce_comparison.sql"
+        "applied 063_weekly_workforce_comparison.sql",
+          "applied 064_weekly_workforce_privacy_remediation.sql"
       ]);
       const replay = run("migrate.mjs", url);
       expect(replay.status, replay.stderr).toBe(0);
-      expect(replay.stdout.trim().split(/\r?\n/u).slice(-13)).toEqual([
+      expect(replay.stdout.trim().split(/\r?\n/u).slice(-14)).toEqual([
         `unchanged ${migration051}`, "unchanged 052_v1_controlled_user_enrollment.sql",
         "unchanged 053_v1_daily_operations_readiness.sql", "unchanged 054_v1_transaction_lifecycle.sql",
         "unchanged 055_v1_daily_operations_qa_remediation.sql", "unchanged 056_v1_operations_admin_ux.sql",
@@ -788,7 +875,8 @@ describe("forward migration discipline", () => {
         "unchanged 060_schedule_override_coverage_ux.sql",
         "unchanged 061_schedule_coverage_qa_remediation.sql",
         "unchanged 062_schedule_publication_review_receipts.sql",
-        "unchanged 063_weekly_workforce_comparison.sql"
+        "unchanged 063_weekly_workforce_comparison.sql",
+        "unchanged 064_weekly_workforce_privacy_remediation.sql"
       ]);
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
@@ -919,7 +1007,7 @@ describe("forward migration discipline", () => {
         }
         const migrated = run("migrate.mjs", url);
         expect(migrated.status, migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-33)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-34)).toEqual([
           "applied 031_bm011_support_grants.sql",
           "applied 032_mg04_operations_safe_drops.sql",
           "applied 033_mg04_business_day_concurrency.sql",
@@ -952,7 +1040,8 @@ describe("forward migration discipline", () => {
           "applied 060_schedule_override_coverage_ux.sql",
           "applied 061_schedule_coverage_qa_remediation.sql",
           "applied 062_schedule_publication_review_receipts.sql",
-          "applied 063_weekly_workforce_comparison.sql"
+          "applied 063_weekly_workforce_comparison.sql",
+          "applied 064_weekly_workforce_privacy_remediation.sql"
         ]);
         const rows = await database.query<{
           id: string;
@@ -1605,7 +1694,8 @@ describe("forward migration discipline", () => {
            "applied 060_schedule_override_coverage_ux.sql",
            "applied 061_schedule_coverage_qa_remediation.sql",
            "applied 062_schedule_publication_review_receipts.sql",
-           "applied 063_weekly_workforce_comparison.sql"
+           "applied 063_weekly_workforce_comparison.sql",
+          "applied 064_weekly_workforce_privacy_remediation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         await expect(getEvidenceUploadContext(runtime, {
@@ -1881,7 +1971,8 @@ describe("forward migration discipline", () => {
            "applied 060_schedule_override_coverage_ux.sql",
            "applied 061_schedule_coverage_qa_remediation.sql",
            "applied 062_schedule_publication_review_receipts.sql",
-           "applied 063_weekly_workforce_comparison.sql"
+           "applied 063_weekly_workforce_comparison.sql",
+          "applied 064_weekly_workforce_privacy_remediation.sql"
         ]);
         expect((await database.query(
           `SELECT
@@ -2098,7 +2189,8 @@ describe("forward migration discipline", () => {
            "applied 060_schedule_override_coverage_ux.sql",
            "applied 061_schedule_coverage_qa_remediation.sql",
            "applied 062_schedule_publication_review_receipts.sql",
-           "applied 063_weekly_workforce_comparison.sql"
+           "applied 063_weekly_workforce_comparison.sql",
+          "applied 064_weekly_workforce_privacy_remediation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -2368,7 +2460,8 @@ describe("forward migration discipline", () => {
            "applied 060_schedule_override_coverage_ux.sql",
            "applied 061_schedule_coverage_qa_remediation.sql",
            "applied 062_schedule_publication_review_receipts.sql",
-           "applied 063_weekly_workforce_comparison.sql"
+           "applied 063_weekly_workforce_comparison.sql",
+          "applied 064_weekly_workforce_privacy_remediation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
 
@@ -3272,8 +3365,8 @@ describe("R2-01 clean checkout migration integrity", () => {
       expect(readFileSync(resolve(directory,name))).toEqual(blob.stdout);
     }
   });
-  it("preserves approved 001-062 bytes and adds only 063", () => {
-    expect(allMigrations).toHaveLength(63);
+  it("preserves approved 001-062 and frozen 063 bytes with forward-only 064", () => {
+    expect(allMigrations).toHaveLength(64);
     expect(allMigrations.at(62)).toBe(weeklyWorkforceComparisonMigrations[0]);
     expect(readdirSync(directory).filter((name) => /^063_.*\.sql$/u.test(name)))
       .toEqual(weeklyWorkforceComparisonMigrations);
@@ -3390,7 +3483,7 @@ describe("R2-01 clean checkout migration integrity", () => {
         const upgrade = run("migrate.mjs", url);
         expect(upgrade.status, upgrade.stderr).toBe(0);
         expect(upgrade.stdout.trim().split(/\r?\n/u).at(-1))
-          .toBe("applied 063_weekly_workforce_comparison.sql");
+          .toBe("applied 064_weekly_workforce_privacy_remediation.sql");
         expect(await snapshot()).toEqual(before);
         expect((await inspector.query(
           "SELECT subject_membership_id FROM bm.temporary_coverage_grants WHERE tenant_id=$1 AND id=$2",
@@ -3546,7 +3639,7 @@ describe("R2-01 clean checkout migration integrity", () => {
         const upgrade = run("migrate.mjs", url);
         expect(upgrade.status, upgrade.stderr).toBe(0);
         expect(upgrade.stdout.trim().split(/\r?\n/u).at(-1))
-          .toBe("applied 063_weekly_workforce_comparison.sql");
+          .toBe("applied 064_weekly_workforce_privacy_remediation.sql");
         const after = (await inspector.query(
           `SELECT tenant_id,id,location_id,employee_location_assignment_id,starts_at,ends_at,
                   allowed_actions,allowed_responsibilities,reason,status,version,approved_by_actor_id,
@@ -3763,7 +3856,7 @@ describe("R2-01 clean checkout migration integrity", () => {
         const upgrade = run("migrate.mjs", url);
         expect(upgrade.status, upgrade.stderr).toBe(0);
         expect(upgrade.stdout.trim().split(/\r?\n/u).at(-1))
-          .toBe("applied 063_weekly_workforce_comparison.sql");
+          .toBe("applied 064_weekly_workforce_privacy_remediation.sql");
         expect(await snapshot()).toEqual(before);
         expect((await inspector.query(
           "SELECT count(*)::int AS count FROM bm.schedule_publication_review_receipts"
@@ -3966,14 +4059,15 @@ describe("R2-01 clean checkout migration integrity", () => {
             ) row_data)) AS snapshot`,[tenantId,locationId])).rows[0]?.snapshot;
         const migrated=run("migrate.mjs",url);
         expect(migrated.status,migrated.stderr).toBe(0);
-        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-8)).toEqual([
+        expect(migrated.stdout.trim().split(/\r?\n/u).slice(-9)).toEqual([
           "applied 056_v1_operations_admin_ux.sql","applied 057_v1_operations_admin_ux_qa_remediation.sql",
           "applied 058_employee_operations_defaults_and_schedule_picker.sql",
           "applied 059_personal_entries_capability_ux.sql",
           "applied 060_schedule_override_coverage_ux.sql",
           "applied 061_schedule_coverage_qa_remediation.sql",
           "applied 062_schedule_publication_review_receipts.sql",
-          "applied 063_weekly_workforce_comparison.sql"
+          "applied 063_weekly_workforce_comparison.sql",
+          "applied 064_weekly_workforce_privacy_remediation.sql"
         ]);
         const after=(await database.query(
           `SELECT jsonb_build_object(
@@ -4267,12 +4361,13 @@ describe("R2-01 clean checkout migration integrity", () => {
         const before=await snapshot();
         const upgrade=run("migrate.mjs",url);
         expect(upgrade.status,upgrade.stderr).toBe(0);
-        expect(upgrade.stdout.trim().split(/\r?\n/u).slice(-5)).toEqual([
+        expect(upgrade.stdout.trim().split(/\r?\n/u).slice(-6)).toEqual([
           "applied 059_personal_entries_capability_ux.sql",
           "applied 060_schedule_override_coverage_ux.sql",
           "applied 061_schedule_coverage_qa_remediation.sql",
           "applied 062_schedule_publication_review_receipts.sql",
-          "applied 063_weekly_workforce_comparison.sql"
+          "applied 063_weekly_workforce_comparison.sql",
+          "applied 064_weekly_workforce_privacy_remediation.sql"
         ]);
         expect(await snapshot()).toEqual(before);
         const own=await listOwnEntries(runtime,{sessionId:employeeSession,status:"all",type:"all",limit:100});
@@ -4289,7 +4384,7 @@ describe("R2-01 clean checkout migration integrity", () => {
         expect(replay.stdout).toContain("unchanged 060_schedule_override_coverage_ux.sql");
         expect(replay.stdout).toContain("unchanged 061_schedule_coverage_qa_remediation.sql");
         expect((await inspector.query("SELECT count(*)::int AS count FROM bm_migrations.applied")).rows[0])
-          .toEqual({count:63});
+          .toEqual({count:64});
         expect(await snapshot()).toEqual(before);
       } finally {await Promise.all([runtime.end(),inspector.end()]);}
     }),60_000);

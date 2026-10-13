@@ -1,319 +1,339 @@
-# P1-GAP-03 — weekly planned-versus-recorded workforce views
+# P1-GAP-03 R1 — weekly workforce privacy and focused proof
 
-Date: 2026-10-12
+Date: 2026-10-12. Implementer validation only; independent focused R1 QA is next.
+No staging/production, real-site data, production-load measurement, independent
+QA or external recovery validation is claimed.
 
-Ticket: `P1-GAP-03 — Weekly Planned-versus-Recorded Workforce Views`
+## Identity and authorized scope
 
-Branch: `codex/workforce-weekly-comparison`
+- Branch: `codex/workforce-weekly-comparison-r1`.
+- Approved ancestor: `f2a21017b3bb6f3e05ee10334b9616f3d498b09c`.
+- Rejected starting SHA: `e90c9ff2ba6c7c79862ec4724c626b8fb354eeb6`.
+- Preflight passed exact HEAD/branch, clean tracked/untracked state, ancestry,
+  frozen 063 hash and unchanged 001–062 before edits.
+- Final SHA/commit list are returned in the handoff and resolved by
+  `git log -1 --format='%H %s'`; a commit cannot embed its own SHA in this file.
+- Local commit subject: `fix(workforce): protect weekly comparison privacy`.
+- Work stayed in `D:\bm-workforce-weekly-comparison-r1`, with no subagents.
+  No push, PR mutation, merge, deployment, email/message, real account, staging,
+  production or external-account mutation occurred.
 
-Frozen starting SHA: `f2a21017b3bb6f3e05ee10334b9616f3d498b09c`
+063 is frozen candidate history, **not an approved historical release**. All
+001–063 bytes remain identical to the starting SHA. 064 is forward-only.
 
-Required ancestor: `b31d9305d0c9713522009de654a106133cf5d24c`
-
-The final local commit is reported in the handoff because a commit cannot contain
-its own SHA. Preflight found the requested branch, a clean tracked and untracked
-source state, `origin/main` equal to the frozen starting SHA, the required
-ancestor, and migration head 062. The base was not rebased. Nothing was pushed,
-merged, deployed, sent externally, or run against staging or production.
-
-## Requirement mapping
-
-| Requirement | GAP-03 evidence |
+| Migration | Raw file SHA-256 |
 | --- | --- |
-| P1-04 | Explicit location-local Monday–Sunday dates, previous/current/next navigation, and current effective published assignments including one-date overrides |
-| P1-15 | Planned/recorded comparison, exact gross/break/net seconds, late/extra/no-log/unscheduled classifications, and separate employee-location scope |
-| P1-21 | Responsive browser coverage, deterministic pagination, immutable migration history, conflict-safe snapshot traversal, and local synthetic recovery evidence |
-| INV-03 | Exact timestamps and numeric second strings; no displayed decimal hours or time rounding are authoritative |
-| INV-04 | The projection adds no mutation path; existing optimistic versions, immutable revisions, idempotency, audit, and cancellation rules remain authoritative |
-| INV-06 | Source time-log/request/assignment identities and recorded planning context remain attributable; current schedule changes do not rewrite history |
-| INV-07 | Planned presence and submitted records are explicitly not physical-attendance claims |
-| AT-22/23 | Canonical 06:00–18:00 versus 06:15–18:30 oracle, exact breaks, overnight/week clipping, effective override, and retained log tests |
-| AM-03 | Pending/rejected/cancelled requests add no recorded time; an approved exception is separate until its linked log exists, and that log counts once |
-| AM-08 | Comparison remains employee-location and location scoped, exposes no rate/payday/earnings data, and never rounds time |
+| 062 | `c24d735ac1389bb92853f31007cd32ac31b1ce2a1b3ae968003c1fef1739f973` |
+| 063 | `023924387530a7b9c5578c2634cecdf78df212bb109b5c6a7f051e525f978ef8` |
+| 064 | `48efff0764950427d28ca3f43c9223709554145eaf85385a86205d47c7cac65b` |
 
-## Backend inventory and final behavior
+## R1 mapping
 
-The existing timekeeping projections already owned the authoritative time-log
-intervals, breaks, immutable revisions, original planned context, flags,
-unscheduled review state, and action capabilities. The scheduling schema already
-owned published versions, assignments, overrides, replacement history, and
-temporary coverage. GAP-03 does not replace those commands or create another
-time, payroll, or attendance ledger.
-
-Migration `063_weekly_workforce_comparison.sql` adds three bounded interval
-indexes and two read functions:
-
-- `bm.weekly_workforce_rows(...)` is an executor-only internal projection;
-- `bm.get_weekly_workforce_comparison(...)` is the only `bm_app`-executable
-  boundary. It authenticates the application session, resolves current
-  authority, derives location-local week bounds, computes the complete summary,
-  and returns one deterministic page.
-
-No table, write command, audit event, outbox event, dependency, environment
-variable, broad role grant, or event name/version was added. Ordinary reads have
-no write, audit, outbox, or idempotency effect.
-
-The application exposes:
-
-- `GET /api/v1/me/workforce-week` for the authoritative self projection; and
-- `GET /api/v1/locations/{locationId}/workforce-week` for the authoritative
-  management projection.
-
-Both routes strictly validate a Monday date, statuses, employee selector, limit,
-and protected cursor. Canonical/generated OpenAPI, JSON Schema, examples, runtime
-types, rate-limit classification, and current migration-head guards are updated.
-
-The existing Workforce page now includes a `Planned versus recorded week`
-region. It provides explicit week dates and location timezone, previous/current/
-next controls, authorized employee and status selectors, complete totals, exact
-row detail, load-more traversal, loading/error/empty states, and links to the
-existing authorized time-log or unscheduled-work workflow. Week, employee, and
-status selections persist in the URL across reloads. Employees receive a reduced
-`My week` navigation entry and no coworker selector.
-
-## Exact week, aggregation, and classification semantics
-
-The database converts the chosen Monday to local midnight in the selected
-location's authoritative IANA timezone. The interval is half-open:
-`[Monday 00:00, next Monday 00:00)`. Work and each break are intersected with
-that interval independently. Source intervals are never changed. An overnight
-record can therefore contribute to two weeks without any instant being counted
-twice. The same rule naturally produces 23-hour and 25-hour DST days; browser
-timezone is not an input.
-
-All durations and differences are elapsed seconds. The API serializes exact
-numeric strings and the UI formats those values for display only. There is no
-rounding tolerance, scheduled break invention, attendance threshold, or decimal-
-hour input.
-
-The complete summary is calculated over every authorized row matching the
-selected filters, not the current page. Planned rows come only from the current
-effective published schedule; superseded assignments do not add current planned
-time. A log linked to a superseded assignment retains its original planned start,
-end, employee, source, and revision, and receives `plan_context_changed` instead
-of being silently moved to the current employee or dropped.
-
-Rows can carry multiple applicable statuses:
-
-- `upcoming` and `in_progress` describe planned shifts relative to the frozen
-  request `as_of` and never imply a missing log;
-- `no_submitted_log` applies only to a completed plan with no current submitted
-  log and is not an absence claim;
-- `recorded`, `late_start`, and `extra_recorded_time` preserve actual intervals;
-- `temporary_coverage` and `approved_exception` expose the existing
-  authorization basis rather than treating live-access grace as work authority;
-- `plan_context_changed` exposes retained historical planning context; and
-- `pending`, `approved`, `rejected`, and `cancelled` remain request rows separate
-  from recorded totals.
-
-The canonical example is exact: planned 06:00–18:00 and recorded
-06:15–18:30 yields start `+900s`, end `+1800s`, and gross duration `+900s`
-before breaks. The extra interval still requires existing temporary coverage or
-a reviewed exception. `Recorded` means a submitted record, not verified physical
-attendance.
-
-An unscheduled request itself always contributes zero recorded seconds.
-Pending, rejected, and cancelled requests remain visible but separate. Approval
-alone does not add time. When approval materializes a linked log, only that log
-contributes recorded time. Existing correction and re-review commands remain the
-only way to change actual intervals or review state.
-
-## Authorization and privacy matrix
-
-| Actor/context | Projection | Required authority | Exclusions |
-| --- | --- | --- | --- |
-| Employee | Self only, including eligible retained personal history | Authenticated tenant membership and applicable own employee-location relationship | No coworker labels, counts, summaries, selectors, cursors, or management route |
-| Owner/partner | Exact selected location | Current location access plus Operations `view` and Schedules `view` as resolved by existing policy | No implicit payroll/rate/advance fields |
-| Manager | Exact selected location and authorized employee filter | Current exact-location Operations `view` **and** Schedules `view`; Operations defaults alone are insufficient | No permission union across locations and no coworker data without both capabilities |
-| READ_ONLY support | Scoped management read only | Active owner-approved location/feature/action/field/time grant and actual support identity | No action capability or mutation |
-| FULL support | Only the approved scope, with actual administrator attribution | Active owner-approved FULL grant plus the same requested scope checks | No owner protection bypass, impersonation, self-extension, or out-of-scope data |
-| Platform administrator alone | None | Not applicable | No business data |
-
-Action capabilities are projected per row from current authority. View does not
-imply correction, cancellation, unscheduled review, schedule management, rate
-setting, or payroll access. Tenant, location, employee, week, filters, effective
-limit, actor/session/support context, and the relevant authorization/data head
-are bound into the encrypted cursor. A concurrent correction, decision,
-publication, override, relationship, or permission change makes later-page use
-fail with a snapshot conflict instead of mixing totals or skipping/duplicating
-rows. Inaccessible and nonexistent management scopes remain nondisclosing.
-
-The response deliberately omits rates, earnings, paydays, payroll state,
-payouts, advances, geolocation, and attendance conclusions. `summary.complete`
-is true only because both projections fail closed unless the actor can see every
-input in the selected scope.
-
-## Pagination and query-plan evidence
-
-The SQL boundary accepts only one week and limits pages to 1–100 rows. Sorting is
-stable by interval, kind, and immutable row ID. The first page freezes `as_of`
-and an authorization/data head fence; subsequent keys are returned only behind
-an AES-GCM cursor bound to the authenticated request scope.
-
-Natural-planner evidence used the final synthetic browser database without
-disabling sequential scans or forcing an index. It contained 3,407 published
-assignments, of which 28 belonged to the selected location/week. The interval
-probe selected those 28 through an `Index Only Scan` on
-`shift_assignments_weekly_current_idx`: one index search, 28 actual rows, zero
-rows removed by index recheck, 28 heap fetches, 17 shared-hit blocks, zero shared
-reads, and 0.184 ms execution. This demonstrates selected-week work amid 3,379
-unrelated assignment rows rather than an output-limit-only fixture.
-
-`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` on the authenticated comparison showed
-page one returning 25 of 28 rows with a next key while the complete summary still
-reported 28; the function call used 876 shared-hit blocks, zero reads, and
-34.652 ms. The protected second page returned the remaining 3 rows, retained the
-same summary of 28, returned no next key, used 1,032 shared-hit blocks, zero
-reads, and 22.169 ms. These are local evidence values, not production latency
-claims.
-
-## Migration and preservation evidence
-
-Migration 063 is forward-only and has canonical SHA-256
-`023924387530a7b9c5578c2634cecdf78df212bb109b5c6a7f051e525f978ef8`.
-The suite compares migrations 001–062 byte-for-byte to frozen starting SHA
-`f2a21017b3bb6f3e05ee10334b9616f3d498b09c`; only 063 is new.
-
-Both functions are owned by `bm_queue_executor` with `SECURITY DEFINER` and
-`search_path=pg_catalog`. The internal row function is executable by no runtime
-role. Only the authenticated public function is executable by `bm_app`; neither
-is executable by `PUBLIC` or `bm_worker`. Runtime roles cannot assume the
-executor role, and executor schema `CREATE` is revoked at migration end.
-
-Fresh development and test databases applied through 063 and replayed unchanged.
-Populated upgrade fixtures preserve tenants, locations, identities,
-relationships, permissions, schedules, assignments, override/history, time
-logs, operational records, audit, outbox, and idempotency facts. A real-runner
-fixture appends a fault to 063 after exact 001–062. The transaction fails with
-the ledger still at 62, both functions and the new index absent, executor schema
-`CREATE` revoked, and protected tenant data unchanged.
-
-Rollback is application rollback plus database restore/forward remediation; the
-migration is not destructively reversed in place. The three added indexes and
-two functions can be removed only in a separately reviewed forward migration.
-There is no backfill and no business-row conversion.
-
-## Validation evidence
-
-Toolchain: repository-pinned Node 24.21.0, pnpm 12.3.4, and native PostgreSQL
-18.6 on isolated loopback port 55552. All accounts and records were synthetic.
-
-| Command / proof | Final result |
+| Requirement | Implementation/proof |
 | --- | --- |
-| base/branch/origin/ancestry/status/migration preflight | PASS; frozen SHA and head 062 confirmed before edits |
-| `corepack pnpm install --frozen-lockfile` | PASS; no dependency or lockfile change |
-| `corepack pnpm env:check` | PASS |
-| `corepack pnpm db:migrate` and `corepack pnpm db:migrate:test` | PASS; 063 applied and replayed |
-| `corepack pnpm db:seed:weekly-workforce-review` twice | PASS; first creation and safe idempotent rerun |
-| `corepack pnpm lint` | PASS; zero warnings |
-| `corepack pnpm typecheck` | PASS; all workspaces |
-| `corepack pnpm contracts:check` | PASS; OpenAPI 3.1, JSON Schema 2020-12, 19 event bindings, 134 schema examples (84 valid/50 invalid), and 59 semantic examples |
-| `corepack pnpm test:unit` | PASS; 49 files, 590 tests |
-| focused GAP-03 integration | PASS; 4/4 canonical, authorization/paging, exception, history/clipping/DST cases |
-| `corepack pnpm test:integration` | PASS; 41 files, 669 tests in 667.07 seconds |
-| focused faulted-063 migration test | PASS; 1/1 with 95 unrelated migration cases skipped |
-| full migration regression | PASS; 96/96 clean apply/replay, populated upgrade, immutable-byte, and rollback cases in 394.28 seconds |
-| `corepack pnpm build` | PASS; all workspaces and 46 Next.js routes/pages, including both weekly APIs |
-| focused GAP-03 Playwright | PASS; 1/1 desktop/mobile journey in 9.6 seconds, including stale management-filter removal from self view |
-| `corepack pnpm test:e2e` | PASS; 78/78 browser tests in 3.6 minutes; outage database removed |
-| natural `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence | PASS; 28 selected of 3,407 assignments, exact 25/3 pages, complete 28-row summary |
-| `git diff --check` | PASS; no whitespace errors |
+| R1-01 | Executable minimum-view manager regression failed on 063 before implementation, exposing notes and a unique request reason. Explicit 064 weekly projections replace both full-record projections. Hidden-only immutable synthetic alternatives produce identical items/options/summary for manager, READ_ONLY and FULL support. Independent detail/self authorization is tested. |
+| R1-02 | Closed nested schemas with exact keys/required lists, kind-specific nullability, nonnegative durations/signed differences as exact text with up to six fractional digits, database as_of and encrypted continuation metadata. Canonical/generated bytes match. 52 additional examples reject excluded fields and invalid durations. No weekly production duration/money uses JavaScript Number. |
+| R1-03 | Database and authenticated HTTP owner, delegated Partner, exact manager, ordinary manager, employee self/coworker, both support modes, administrator without grant, expired/revoked support, revoked delegation, cross-location/tenant and forged subject/membership/role cases. Denials contain no rows/totals/cursor; READ_ONLY mutation denies. Employee Operations defaults remain independent. |
+| R1-04 | New York local half-open week, both exact Monday boundaries, overnight work, breaks crossing both week edges/midnight, multiple breaks, adjacent-week gross/break/net conservation, 3,601-second precision, spring/fall DST and deterministic upcoming/current/completed classifications. Browsers use Honolulu while the location uses UTC. |
+| R1-05 | Pending zero; approval one linked log counted once; correction removes active time pending review; reapproval updates that same log once; cancellation/rejection zero. Immutable revisions, authorship/save clocks and audit/outbox are asserted. A demonstrated direct-linked-log bypass now invokes existing exception-correction policy and its stricter independent authorization. Nonblank notes become the revised request reason and survive reapproval; prior reason/history remains immutable. |
+| R1-06 | AES-256-GCM retained; expiry fixed fifteen minutes from initial database as_of. Deterministic before/exact/after/future tests; nonce/ciphertext/tag tampering; scope rebinding; complete bounded traversal; authority loss; correction/coverage/review/override conflicts. Actual source/revision/permission/relationship versions are fenced, not just an encrypted timestamp. |
+| R1-07 | Seven focused authenticated batch journeys pass, including desktop/mobile manager/employee, owner weekly, former-location My Entries and representative effective override/coverage/exact-review-receipt scheduling. Failed access preserves filters. Drill-through refetches through existing independently authorized detail APIs. |
+| R1-08 | Natural plans after ANALYZE for first/later/summary/sparse reads: 5,026 assignments, 3,002 logs, 3,001 requests. Selected: 26 assignments/two logs/one request/28 rows. Complete 25/3 traversal and unchanged full totals. Historical scans justified three end-first indexes; planner settings are not forced. |
+| R1-09 | PostgreSQL 18.6 real-runner clean apply/replay and populated 063→064, every business/auth table unchanged, function owner/ACL/search-path/security catalogue preserved. Faulted 064 retains exact 063 definitions/ACLs, no new indexes/ledger entry, and revoked executor CREATE. Existing populated historical upgrade/preservation tests continue through 064. |
 
-Initial/setup failures are separated from final product evidence:
+## Exact safe response and independent detail
 
-- invoking the system `pnpm` used unpinned Node/pnpm; the repository-required
-  `corepack pnpm` toolchain installed and passed;
-- the first local PostgreSQL port was occupied and the sandboxed background
-  startup returned a restricted-token result; the isolated service started on
-  55552 through the approved boundary;
-- the initial lint found one unused seed helper and two obsolete checksum
-  constants; removing those dead declarations produced the final clean result;
-- the first focused cursor unit run accepted an invalid encoder input; encoder
-  validation was added and all three focused cases then passed;
-- the first full unit run found the expected canonical contract hash and
-  employee navigation fixture changes. A shell-chain test crossed its existing
-  five-second budget only while a full migration suite was running concurrently;
-  it passed in the final serialized unit run with the original timeout. No
-  timeout, retry, skip, or assertion was weakened;
-- the first focused browser run passed product behavior but used an ambiguous
-  pre-existing `Time Log` heading locator; the assertion now requests the exact
-  heading and the journey passed;
-- the first migration run had 84/95 passes and 11 stale lists ending at 062; the
-  second had 94/95 and exposed one stale ledger count. Updating those head-only
-  expectations produced the passing populated-upgrade case and final suite;
-- two temporary query-plan helper attempts used the migration role and then the
-  app role for fixture discovery; the final split inspector/application
-  execution respected ACLs and produced the evidence above. The ignored helper
-  was deleted.
+The existing GET APIs remain `/api/v1/me/workforce-week` and
+`/api/v1/locations/{locationId}/workforce-week`. No new route, event name/version/
+binding, dependency, environment variable, payroll calculation or runtime table
+grant was added.
 
-## Idempotent local review fixture
+Envelope: `location/week/as_of/scope/employees/summary/items/next_cursor`.
+Location: `id/name/timezone`. Week:
+`start_date/end_date_exclusive/starts_at/ends_at`. Employee option:
+`employee_location_id/label/status`. Summary:
+`planned_seconds/recorded_gross_seconds/break_seconds/recorded_net_seconds/
+gross_variance_seconds/net_variance_seconds/row_count/complete/attendance_claim`.
 
-The development-only seed creates fixed synthetic identities, two
-America/New_York locations, an owner, delegated manager, and two employees; 35
-published assignments; a canonical late/extra record with an exact break;
-cross-location unrelated work; retained plan context; and pending, approved,
-rejected, and cancelled unscheduled requests. A complete rerun validates the
-fixture and exits without layering duplicate facts. A partial fixture fails
-closed and asks for a fresh local database.
+Common row: `row_id/kind/employee_location_id/subject_membership_id/employee_label/
+employee_status/statuses/planned/recorded/differences/request/capabilities`.
+The subject ID is opaque Workforce identity, not Payroll subject data.
 
-From the repository root with the ignored local `.env`:
+- Effective plan: `assignment_id/schedule_version_id/local_date/local_start_at/
+  local_end_at/starts_at/ends_at/timezone/duration_seconds/context`.
+- Retained original plan: `assignment_id/starts_at/ends_at/duration_seconds/context`.
+- Recorded aggregate: `starts_at/ends_at/gross_seconds/break_seconds/net_seconds/records`.
+- Log link: `id/version/shift_assignment_id/unscheduled_work_id/authorization_basis/
+  starts_at/ends_at/worked_seconds/flags/capabilities`. Source worked seconds are
+  for the saved complete log; weekly aggregates independently clip the interval.
+- Differences: `start_seconds/end_seconds/gross_variance_seconds/net_variance_seconds`.
+- Request: `id/version/starts_at/ends_at/state/approved_time_log_id/
+  counts_toward_recorded_totals/capabilities`; contributes zero recorded seconds.
+- Capabilities: row `view_plan`, `view_record/correct_record`, or `view_request`;
+  log `view/correct`; request `view/correct/cancel/review`.
 
-1. `corepack pnpm dev:infra`
-2. `corepack pnpm db:migrate`
-3. `corepack pnpm db:seed:weekly-workforce-review`
-4. `corepack pnpm dev`
-5. Open `http://localhost:3052/sign-in` and request a code for one of:
-   `gap03-owner@example.invalid`, `gap03-manager@example.invalid`, or
-   `gap03-employee-a@example.invalid`.
-6. Read the development-only captured code with
-   `Invoke-RestMethod -Headers @{ Authorization = 'Bearer <AUTH_TEST_CAPTURE_TOKEN>' } 'http://localhost:3052/api/test/otp?email=gap03-owner%40example.invalid'`.
-7. Open
-   `http://localhost:3052/workforce?location=00000000-0000-4000-8000-000000000972&workforce_week=2026-10-05`.
-8. Stop task-owned services with `corepack pnpm dev:infra:stop` after stopping
-   `corepack pnpm dev` with Ctrl+C.
+Excluded: notes/reason/review text; payroll rates/pay/subjects/periods/state;
+evidence/provider/storage information; audit/outbox; authority hashes/permission
+internals; original-author/support/private metadata; save/edit clocks; arbitrary
+properties. HTTP never returns internal head_fence or next_key.
 
-Owner walkthrough: review the complete two-employee summary, load the later page,
-filter by employee/status, inspect exact planned/gross/break/net/variance values,
-and open the canonical time log or request.
+Detail clicks use existing request-detail APIs or independently authorized log
+detail-list keysets, retaining one bounded page and rechecking each request. Weekly
+JSON cannot populate a private detail/correction form. Older log lookup can require
+multiple detail-list requests; weekly results/totals are never paginated in app code.
+Approved-exception correction notes are labelled as a re-review reason in detail.
 
-Delegated-manager walkthrough: sign in as the manager, select either authorized
-location, confirm the same non-payroll comparison, then verify that removing
-either Operations-view or Schedules-view authority removes the management
-projection on the next request.
+## Authorization conclusions
 
-Employee walkthrough: sign in as Employee A, use `My week`, confirm there is no
-employee selector or coworker summary, and open only the employee's own eligible
-record/correction flow. The page states that a submitted record is not verified
-attendance.
+| Actor | Result |
+| --- | --- |
+| Primary Owner | Exact selected authorized location |
+| Partner | Explicit Workforce delegation required under existing policy |
+| Delegated manager | Exact-location Operations view AND Schedules view |
+| Ordinary manager | No weekly management projection without required delegation |
+| Employee | Self only; no coworker selector/management expansion; Operations defaults independent |
+| READ_ONLY support | Active approved exact operations/scheduling/location/action/field/time scope; safe read only |
+| FULL support | Same safe weekly fields; mode alone does not add private content |
+| Administrator without grant | No business projection |
+| Expired/revoked support | HTTP 401 UNAUTHENTICATED; no business projection/continuation |
+| Revoked manager delegation | Next request/page denied without replacement cursor |
+| Foreign location/tenant or forged subject | No rows, counts, summary or continuation |
 
-## Changed-file inventory
+Authority derives from the authenticated database session. Caller-supplied roles,
+tenant/support/assignment/permission claims are not trusted. Field-limited support
+cannot obtain excluded weekly fields. Full detail retains its independent policy.
+Hidden payroll-only relationship versions no longer invalidate the weekly fence;
+the fields actually used by the weekly relationship projection remain fenced.
 
-- Database: migration 063 and `packages/database/src/timekeeping.ts`.
-- API/security: the two route files plus `workforce-api.ts`,
-  `workforce-routes.ts`, and `business-rate-limit.ts`.
-- UI: Workforce page/client, `weekly-workforce-comparison.tsx`, shared styles,
-  and employee shell navigation.
-- Contracts: canonical and generated OpenAPI, schemas, and examples.
-- Operations: current-head build/release/backup/verification guards only.
-- Review data: package seed command and `seed-weekly-workforce-review.mjs`.
-- Tests: GAP-03 unit/integration/e2e files, migration preservation/rollback,
-  contract hash, shell navigation, and current-head guard fixtures.
-- Evidence: this acceptance report.
+## Temporal oracle, re-review and cursor behavior
 
-## Known limits, recovery, and next task
+The interval is `[local Monday 00:00, next local Monday 00:00)`, with both endpoints
+resolved independently in the location IANA timezone. Each break intersects that
+interval independently. Adjacent-week gross/break/net conservation passes.
 
-This ticket does not add pay, overtime, payroll consolidation/settlement,
-attendance/geolocation, reports/exports, notifications, cross-location financial
-aggregation, or deployment. It does not infer missing attendance or validate the
-truth of submitted work. It does not change schedule replacement/review,
-time-log correction, unscheduled review, or live-access policy.
+| Boundary/break case | First week gross / break / net seconds | Adjacent week gross / break / net seconds |
+| --- | --- | --- |
+| Monday start, exact seconds | 3,601 / 0 / 3,601 | 0 / 0 / 0 |
+| Next Monday start | 0 / 0 / 0 | 3,600 / 0 / 3,600 |
+| Sunday overnight; break crosses start | 3,600 / 1,800 / 1,800 | 3,600 / 900 / 2,700 |
+| Break crosses end | 3,600 / 900 / 2,700 | 3,600 / 1,800 / 1,800 |
+| Multiple breaks across midnight | 7,200 / 3,600 / 3,600 | 7,200 / 2,700 / 4,500 |
 
-Local PostgreSQL data and the ignored `.env` are review-only plaintext on the
-developer machine. No container, external network, cloud resource, remote
-repository, account, or provider was created. Final service/process cleanup and
-the clean committed status are reported in the handoff.
+Exact planned/log boundary proof additionally selects just the Monday-start
+assignment/log in each adjacent week (3,600 planned/recorded seconds each), and
+excludes the prior Sunday assignment ending exactly at Monday 00:00.
+Spring week has 601,200 elapsed seconds; fall has 608,400. The canonical row is:
 
-The next dependency-ready activity is independent focused QA followed by owner
-review of the coherent personal-workflow/scheduling/workforce batch. Completion
-does not authorize merge, deployment, or declaration that all of Part One is
-complete.
+| Quantity | Exact seconds |
+| --- | ---: |
+| Plan 06:00–18:00 | 43,200 |
+| Recorded gross 06:15–18:30 | 44,100 |
+| Break / recorded net | 900 / 43,200 |
+| Start / end difference | +900 / +1,800 |
+| Gross / net variance | +900 / 0 |
+
+Before start is upcoming; start-inclusive/end-exclusive is in_progress; completed
+plan without a current submitted log can be no_submitted_log. These describe
+schedule/submission status, never physical attendance, presence or absence.
+Superseded plans add no current planning time; retained records keep original context.
+
+Only the approved linked active log counts. Correction cancels it pending review;
+reapproval uses the same ID, with no duplicate economic log. Direct linked-log
+correction now follows that policy. Nonblank entered notes become the existing
+request correction reason; absent/blank API notes retain its required prior reason.
+History/authorship/save clocks remain; no historical business-data backfill occurs.
+
+Cursor mode/actor/session/tenant/support/location/subject/week/filter/limit and
+collection domain, database classification instant, actual data/authority fence
+and keyset are bound. Expiry never refreshes on later pages. Stable PostgreSQL
+functions share their calling-statement MVCC snapshot; a changed head returns 409
+instead of mixed rows/totals. Current authority is revalidated first. Rejected
+cursors return only an error envelope, never replacement state.
+
+## Natural plans and migration/security preservation
+
+[Raw inner and authenticated boundary plans](evidence/P1-GAP-03-R1-query-plans.json) are committed.
+
+| Inner read | Actual rows | Shared hits / reads | Execution ms | Top sort input / method |
+| --- | ---: | ---: | ---: | --- |
+| first | 26 | 6188 / 0 | 7.757 | 28 / quicksort |
+| later | 3 | 6151 / 0 | 9.228 | 3 / quicksort |
+| summary | 1 | 6154 / 0 | 8.26 | 0.04 average × 26 loops / quicksort |
+| sparse | 2 | 48 / 0 | 0.994 | 2 / quicksort |
+
+Effective plans/current logs/plan-data CTEs materialize 26/2/26 selected rows; the sparse filter materializes 0/1/0. The final natural plans select the existing assignment employee/window index for 26 week rows and the new revision end-first indexes for three log-revision/two request-revision candidates. Current-head joins retain two logs/one request. Parent index scans still read 3,002 log and 3,001 request heads before those joins; this measured limitation is disclosed rather than hiding it behind an output limit. No complete-history CTE is materialized. The raw JSON retains every actual loop and filter count. Public bm_app boundary EXPLAIN calls independently include complete summaries and bounded pages. No forced planner configuration was used.
+
+The authenticated bm_app boundary execution times are 62.228 ms first page,
+62.433 ms later page and 56.929 ms sparse, with shared hits 17,788 / 47,065 /
+57,650 and zero shared reads. PostgreSQL reports per-loop averages for repeated
+inner nodes; the summary sort above has 26 loops, rather than a fractional row.
+
+Raw JSON includes indexes, actual rows/loops, removed rows, shared hits/reads,
+sort methods/input and materialization. Top-level sorts operate on the selected
+authorized week. CTEs materialize selected effective plans/current logs/per-plan
+aggregates, not complete tenant workforce history. The full summary may scan the
+authorized selected week. 064 adds shift_assignments_weekly_end_idx,
+time_log_revisions_weekly_end_idx and unscheduled_work_revisions_weekly_end_idx
+after natural historical-start scans were measured; sparse reads can use existing
+employee-location indexes. These local synthetic timings are not production claims.
+
+064 replaces the two weekly functions and minimally repairs correct_time_log's
+approved-exception branch. Existing owners/ACLs, SECURITY DEFINER, fixed
+search_path=pg_catalog and executor boundaries remain. No runtime table grant or
+table data rewrite occurs. Forced RLS and schema-creation restrictions remain.
+Weekly reads produce no business, audit, outbox, idempotency or job mutation.
+
+Earlier-head populated regressions preserve assignments/schedule versions/dated
+overrides/coverage/review receipts, logs/requests, Operations/personal-entry history,
+evidence references, audit/outbox, permissions and idempotency. The exact populated
+063 fixture compares every bm/bm_auth table, function-security catalogue, 064 reads
+and replay. Faulted 064 compares all function definitions/ACLs and verifies its
+three indexes absent, ledger head 063 and executor CREATE revoked.
+
+Build/release/backup/migration guards now recognize candidate 064. Only previously
+supported historical heads remain; rejected 063 is not approved recovery history.
+No fresh encrypted recovery/deployment drill was run. Historical restore restores
+its recorded head; forward upgrade requires a separate real migration phase.
+
+## Failures separated from final evidence
+
+Candidate defects corrected: private weekly fields; missing expiry; direct linked-log
+re-review bypass; missing coverage/employee-label fence inputs; payroll-only version
+affecting the fence; filter display losing its selected employee on failed access.
+The first repair also failed note-preservation proof; nonblank notes now survive in
+the revised request after reapproval; the log retains its existing reviewer-note policy. Initial failures remain in local logs.
+
+Test/tool defects corrected without reducing coverage: JSON/dollar editing errors;
+Partner fixture assumed implicit delegation; expired support attempted immutable
+update (replaced with a distinct expired synthetic grant); expected 404 instead of
+the existing expired/revoked authentication 401; stale migration head counts/tail
+lengths; JSON-composite fixture evaluation repeated per field and copied a unique
+approval link; browser locators matched label/hidden option text; one-row traversal
+hit the unchanged 30/minute read cap (five-row traversal still proves all 29 unique
+rows); raw assignment fixture lacked HTTP recurring-template override context.
+The first full unit run had 590 passes/one stale count; corrected run passes 591.
+The intermediate full migration run had 95 passes/four stale tail assertions; a focused rerun exposed one additional stale ledger count. All were updated to the exact 064 inventory without changing preservation/security assertions. An initial authenticated-plan helper selected the empty second fixture location; it was anchored to the named volume location. A reapproval-note oracle was corrected to the existing reviewer-note policy while separately asserting preservation of the revised request reason.
+No timeout, retry count, required skip or substantive assertion was weakened.
+
+Environment-only: sandbox npm socket and native PostgreSQL restricted-token errors,
+resolved through scoped approved execution; browser startup after a failed optional
+PageResult TypeScript build had no production build, then corrected/rebuilt.
+The restricted shutdown helper initially reported success while PostgreSQL still
+listened; an elevated read-only process check identified the exact owned cluster,
+and scoped elevated shutdown removed it. Cleanup is verified after that shutdown.
+Automatic review rejected redundant ownership/broad replacement and optional example
+cleanup. The accepted repair retains owner/ACLs and all examples. No rejection remains
+blocked. No test failure is counted as final success.
+
+| Actual command | Result |
+| --- | --- |
+| Exact Git branch/HEAD/status/lineage, 062–064 hashes, byte comparison against starting SHA | PASS preflight; 63 frozen files unchanged |
+| `corepack pnpm install --frozen-lockfile` | PASS; no manifest/dependency/lock change |
+| `corepack pnpm env:check` | PASS; Node 24.21.0, pnpm 12.3.4 |
+| `corepack pnpm dev:infra` | PASS PostgreSQL 18.6, isolated 127.0.0.1:55554 |
+| `corepack pnpm db:reset:test`; `corepack pnpm db:migrate:test` | PASS clean 064 and immediate replay |
+| `corepack pnpm contracts:sync`; `corepack pnpm contracts:check` | PASS canonical/generated bytes, 186 shape cases (85 valid/101 invalid), 59 semantic cases, 19 unchanged event bindings |
+| `corepack pnpm exec vitest run --config vitest.unit.config.ts tests/unit/p1-gap-03-weekly-workforce.test.ts` | PASS four focused cursor cases |
+| `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/p1-gap-03-weekly-workforce.test.ts` | PASS 19 development cases; additional exact-boundary case passes in the final full suite (20/20 weekly cases) |
+| `corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/migrations.test.ts -t 'P1-GAP-03 R1 migration'` | PASS three focused migration cases; unrelated cases filtered |
+| `corepack pnpm test:e2e -- tests/e2e/p1-gap-03-r1-proof.spec.ts tests/e2e/p1-gap-03-weekly-workforce.spec.ts tests/e2e/scheduling.spec.ts tests/e2e/personal-entries-capabilities.spec.ts --grep 'R1\|owner and employee use\|owner completes the five-route\|employee My Entries'` | PASS seven focused batch journeys before final text/extra-cursor assertions |
+| `corepack pnpm lint` | PASS completed candidate, zero warnings; final additional proof-file lint also passes |
+| `corepack pnpm typecheck` | PASS completed candidate, all configured workspaces |
+| `corepack pnpm test:unit` | PASS final: 49 files / 591 tests / zero skipped |
+| `corepack pnpm test:integration` | PASS final: 41 files / 689 tests / zero skipped, including 20 weekly and 99 migration cases |
+| `corepack pnpm build` | PASS final production build |
+| `corepack pnpm test:e2e` | PASS final: 82 tests / zero skipped (3.8 minutes), including all four R1 HTTP/desktop/mobile cases |
+| `git diff --check e90c9ff2ba6c7c79862ec4724c626b8fb354eeb6`; `git diff --check f2a21017b3bb6f3e05ee10334b9616f3d498b09c` | PASS final source and acceptance report |
+| `corepack pnpm db:migrate`; immediate replay; `corepack pnpm db:seed:weekly-workforce-review` twice | PASS final 064 local review database and idempotent synthetic review seed |
+| `node .local/r1-residue.mjs`; `corepack pnpm dev:infra:stop` | PASS only retained development/test/system databases, zero owned active connections; infrastructure stopped with data retained |
+
+Required skipped count is **zero** in all final full gates. Filtered development cases
+are not counted as required skips or full-suite coverage. Exact development/final
+outputs and initial failures are retained under ignored .local/r1-evidence.
+
+
+## Local owner review
+
+The ignored .env is local synthetic configuration. From the worktree:
+
+```text
+corepack pnpm dev:infra
+corepack pnpm db:migrate
+corepack pnpm db:seed:weekly-workforce-review
+corepack pnpm dev
+```
+
+Open http://localhost:3054/sign-in and request a code for
+gap03-owner@example.invalid, gap03-manager@example.invalid,
+gap03-employee-a@example.invalid or gap03-employee-b@example.invalid.
+Read the development-only OTP using the synthetic token from .env:
+
+```powershell
+Invoke-RestMethod -Headers @{ Authorization = 'Bearer <AUTH_TEST_CAPTURE_TOKEN>' } 'http://localhost:3054/api/test/otp?email=gap03-owner%40example.invalid'
+```
+
+Open /workforce?location=00000000-0000-4000-8000-000000000972&workforce_week=2026-10-05.
+Owner: totals, week navigation, filters/reload, pages and authorized record detail.
+Manager: the same exact delegated location; complete totals before/after paging;
+no private weekly text; loss of either required delegation denies the next request
+while filters/navigation persist. Employee: My week, only own rows/no coworker
+selector, 390×844 totals/statuses, and independent My Entries former-location history
+without restored inappropriate live access. Repeat owner/manager at desktop/mobile.
+Stop dev with Ctrl+C, then corepack pnpm dev:infra:stop.
+
+## Rollback, limits and cleanup
+
+No destructive down migration/backfill. Database rollback requires reviewed restore
+or separately reviewed forward remediation. Reverting to rejected 063 would restore
+the disclosure; disable the weekly surface if application rollback cannot retain the
+fix. Release needs 064 and compatible app/contracts. Re-review legitimately removes
+final active time until reapproval. Earlier authorship/history is retained.
+
+No payroll, attendance/geolocation, exports, notification/integration or deployment
+work was added. Historical business records are not automatically re-reviewed or
+rewritten. Detail-list lookup can require multiple bounded requests. Synthetic
+benchmarks do not measure production capacity. No encrypted external recovery proof.
+
+Cleanup passes: no task-owned Node/PostgreSQL process and no listener on review,
+worker, browser-test or PostgreSQL ports (3054/3055/3100–3103/55554). Browser wrappers
+removed temporary/outage databases and verified absence. Before shutdown, only
+bm_dev, bm_test and PostgreSQL system databases remained, with no active review/test
+connections. Retained ignored residue: synthetic .env, pinned node_modules,
+production/build outputs, browser/test artifacts, .local PostgreSQL data and
+synthetic review/test records, local helper scripts and full development/final logs
+under .local/r1-evidence. These are local review artifacts, not live evidence or
+tracked credentials. The final commit leaves tracked and untracked Git state clean.
+
+## Exact changed-file inventory
+
+- `apps/web/app/workforce/weekly-workforce-comparison.tsx`
+- `apps/web/app/workforce/workforce-client.tsx`
+- `apps/web/lib/workforce-api.ts`
+- `docs/acceptance/P1-GAP-03.md`
+- `docs/acceptance/evidence/P1-GAP-03-R1-query-plans.json`
+- `docs/m0/contracts/examples.json`
+- `docs/m0/contracts/openapi.json`
+- `docs/m0/contracts/schemas.json`
+- `infra/staging/bin/build.sh`
+- `infra/staging/ops/backup.sh`
+- `infra/staging/ops/validate-backup-manifest.mjs`
+- `infra/staging/ops/validate-release-record.mjs`
+- `infra/staging/ops/verify-migrations.mjs`
+- `packages/contracts/src/generated/examples.json`
+- `packages/contracts/src/generated/openapi.json`
+- `packages/contracts/src/generated/schemas.json`
+- `packages/database/migrations/064_weekly_workforce_privacy_remediation.sql`
+- `tests/e2e/bm013-http-helpers.ts`
+- `tests/e2e/p1-gap-03-r1-proof.spec.ts`
+- `tests/integration/migrations.test.ts`
+- `tests/integration/p1-gap-03-weekly-workforce.test.ts`
+- `tests/unit/enrollment-contract.test.ts`
+- `tests/unit/historical-restore-wrapper.test.ts`
+- `tests/unit/p1-gap-03-weekly-workforce.test.ts`
+- `tests/unit/staging-deployment-remediation.test.ts`
+- `tests/unit/staging-deployment.test.ts`
+- `tests/unit/v1-daily-operations-qa-remediation.test.ts`
+
+The next dependency-ready task is independent focused R1 QA. Local owner review of
+the coherent workflow batch, required checks/lead or QA approval before merge, and
+separate human approval before production release remain mandatory.

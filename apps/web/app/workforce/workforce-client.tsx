@@ -121,6 +121,35 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoints.assignments, endpoints.employeeLocations, endpoints.timeLogs, capabilities]);
 
+  async function openWeeklyRecord(selection: WorkSelection) {
+    setSelected(null);
+    setBusy(true);
+    try {
+      const id = String(selection.record.id);
+      if (selection.kind.includes("exception")) {
+        const path = selection.kind === "own-exception"
+          ? `/api/v1/me/unscheduled-work/${id}` : `/api/v1/unscheduled-work/${id}`;
+        const record = await apiGet<ApiRecord>(path);
+        setSelected({ ...selection, record });
+      } else {
+        // Weekly authority never supplies private detail. Follow the existing
+        // independently authorized detail-list keyset to the linked record.
+        // Only one bounded page is retained; each request rechecks authority.
+        const path = selection.kind === "own-log" ? "/api/v1/me/time-logs" : endpoints.timeLogs;
+        let cursor: string | null = null;
+        do {
+          const page: PageResult = await apiGet<PageResult>(`${path}?limit=100${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`);
+          const record = (page.items ?? []).find(item => String(item.id) === id);
+          if (record) { setSelected({ ...selection, record }); return; }
+          cursor = page.next_cursor ?? null;
+        } while (cursor !== null);
+        throw new Error("The linked record is unavailable under the current detail policy.");
+      }
+    } catch (error) {
+      setStatus({ tone: "error", message: error instanceof Error ? error.message : "Record detail could not be loaded." });
+    } finally { setBusy(false); }
+  }
+
   async function submitTimeLog(event: FormEvent<HTMLFormElement>, scope: "own" | "location") {
     event.preventDefault();
     const formElement = event.currentTarget;
@@ -258,7 +287,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       <Notice state={status} />
       <WeeklyWorkforceComparison locationId={locationId} timezone={timezone}
         managementScope={capabilities.canViewWeeklyManagement}
-        onOpenRecord={setSelected} />
+        onOpenRecord={(selection) => { void openWeeklyRecord(selection); }} />
       {!capabilities.canCreateManagerTime && !capabilities.canCreateManagerUnscheduled &&
        !capabilities.canManageEmployeeLocations && !capabilities.canManageRates &&
        !capabilities.canManagePaydays && !capabilities.canReviewUnscheduled ? (
@@ -345,7 +374,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <WorkList title="Own Unscheduled Work" items={ownExceptions} kind="own-exception" onSelect={setSelected} />
         {capabilities.canReviewUnscheduled ? <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={setSelected} /> : null}
       </div>
-      {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => setSelected(null)}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || capabilities.canCorrectLocationRecords) ? <form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><Field label="Start"><input name="starts_at" type="datetime-local" required defaultValue={String(selected.record.starts_at ?? "").slice(0, 16)} /></Field><Field label="End"><input name="ends_at" type="datetime-local" required defaultValue={String(selected.record.ends_at ?? "").slice(0, 16)} /></Field><div className="segmented-fields"><Field label="Break start"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end"><input name="break_ends_at" type="datetime-local" /></Field></div>{selected.kind.includes("exception") ? <Field label="Reason"><textarea name="reason" required defaultValue={valueOf(selected.record, "reason")} /></Field> : <Field label="Notes"><textarea name="notes" defaultValue={valueOf(selected.record, "notes")} /></Field>}<button className="module-button" disabled={busy}>Save Correction</button></form> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}
+      {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => setSelected(null)}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || capabilities.canCorrectLocationRecords) ? <form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><Field label="Start"><input name="starts_at" type="datetime-local" required defaultValue={String(selected.record.starts_at ?? "").slice(0, 16)} /></Field><Field label="End"><input name="ends_at" type="datetime-local" required defaultValue={String(selected.record.ends_at ?? "").slice(0, 16)} /></Field><div className="segmented-fields"><Field label="Break start"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end"><input name="break_ends_at" type="datetime-local" /></Field></div>{selected.kind.includes("exception") ? <Field label="Reason"><textarea name="reason" required defaultValue={valueOf(selected.record, "reason")} /></Field> : <Field label={selected.record.authorization_basis === "approved_exception" ? "Notes / re-review reason" : "Notes"}><textarea name="notes" required={selected.record.authorization_basis === "approved_exception"} defaultValue={valueOf(selected.record, "notes")} /></Field>}<button className="module-button" disabled={busy}>Save Correction</button></form> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}
     </div>
   );
 }

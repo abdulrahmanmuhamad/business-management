@@ -786,6 +786,7 @@ describe("P1-GAP-03 R1 migration 064 preservation", () => {
   it("R1-09 faulted 064 leaves exact head 063 with no partial function, ACL, schema, or ledger changes", () => disposable(async url => {
     await applyExactMigrations(url, allMigrations.slice(0, 63));
     const database = createDatabasePool(url);
+    mkdirSync(resolve(root, ".local"), { recursive: true });
     const temporary = mkdtempSync(resolve(root, ".local/r1-064-fault-")), checkout = resolve(temporary, "checkout");
     const catalogue = async () => (await database.query(`SELECT p.oid,pg_get_functiondef(p.oid) definition,p.proacl,pg_get_userbyid(p.proowner) owner FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='bm' ORDER BY p.oid`)).rows;
     try {

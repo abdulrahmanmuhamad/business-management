@@ -1,0 +1,398 @@
+{
+  "task": "BM-020 R2",
+  "start": "8c11fff6310b77ae95c3a417491292d521d7b939",
+  "base": "c40686664193c439f0894a650ad9f17948819075",
+  "focused": [
+    {
+      "name": "integration-final",
+      "command": "corepack pnpm test:integration tests/integration/personal-fuel.test.ts tests/integration/personal-fuel-migration.test.ts tests/integration/fuel.test.ts tests/integration/fuel-migration.test.ts tests/integration/personal-entries.test.ts tests/integration/personal-entries-pagination.test.ts",
+      "started": "2026-10-13T10:51:06.462Z",
+      "ended": "2026-10-13T10:51:47.962Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "browser-file",
+      "command": "corepack pnpm test:e2e -- tests/e2e/bm020-personal-fuel.spec.ts",
+      "started": "2026-10-13T10:51:47.964Z",
+      "ended": "2026-10-13T10:52:22.407Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "browser-focused",
+      "command": "corepack pnpm test:e2e -- tests/e2e/bm020-http-fuel.spec.ts tests/e2e/bm020-personal-fuel.spec.ts tests/e2e/personal-entries-capabilities.spec.ts tests/e2e/p1-gap-03-r1-proof.spec.ts tests/e2e/v1-browser-read-workflows.spec.ts",
+      "started": "2026-10-13T10:52:22.408Z",
+      "ended": "2026-10-13T10:53:29.761Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "p105-regression",
+      "command": "corepack pnpm test:e2e -- tests/e2e/bm020-personal-fuel.spec.ts",
+      "started": "2026-10-13T10:53:29.762Z",
+      "ended": "2026-10-13T10:53:41.263Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "fuel-units",
+      "command": "corepack pnpm test:unit tests/unit/fuel.test.ts tests/unit/personal-fuel-contract.test.ts",
+      "started": "2026-10-13T10:53:41.263Z",
+      "ended": "2026-10-13T10:53:42.884Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "migration-slices",
+      "command": "corepack pnpm test:integration tests/integration/personal-fuel-migration.test.ts tests/integration/migrations.test.ts",
+      "started": "2026-10-13T10:53:42.885Z",
+      "ended": "2026-10-13T11:01:04.715Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "lint",
+      "command": "corepack pnpm lint",
+      "started": "2026-10-13T11:01:04.717Z",
+      "ended": "2026-10-13T11:01:33.070Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "typecheck",
+      "command": "corepack pnpm typecheck",
+      "started": "2026-10-13T11:01:33.070Z",
+      "ended": "2026-10-13T11:01:43.139Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "contracts",
+      "command": "corepack pnpm contracts:check",
+      "started": "2026-10-13T11:01:43.140Z",
+      "ended": "2026-10-13T11:01:45.848Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "build",
+      "command": "corepack pnpm build",
+      "started": "2026-10-13T11:01:45.849Z",
+      "ended": "2026-10-13T11:02:20.592Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null
+    }
+  ],
+  "complete": [
+    {
+      "name": "unit-complete",
+      "command": "corepack pnpm test:unit",
+      "started": "2026-10-13T11:04:17.579Z",
+      "ended": "2026-10-13T11:05:22.342Z",
+      "parallelism": 2,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "integration-complete",
+      "command": "corepack pnpm test:integration",
+      "started": "2026-10-13T11:05:22.344Z",
+      "ended": "2026-10-13T11:18:43.174Z",
+      "parallelism": 2,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "browser-complete",
+      "command": "corepack pnpm test:e2e",
+      "started": "2026-10-13T11:18:43.174Z",
+      "ended": "2026-10-13T11:24:24.954Z",
+      "parallelism": 2,
+      "code": 0,
+      "signal": null
+    },
+    {
+      "name": "check",
+      "command": "corepack pnpm check",
+      "started": "2026-10-13T11:24:24.955Z",
+      "ended": "2026-10-13T11:47:54.855Z",
+      "parallelism": 2,
+      "code": 0,
+      "signal": null
+    }
+  ],
+  "results": {
+    "integration-final": {
+      "name": "integration-final",
+      "command": "corepack pnpm test:integration tests/integration/personal-fuel.test.ts tests/integration/personal-fuel-migration.test.ts tests/integration/fuel.test.ts tests/integration/fuel-migration.test.ts tests/integration/personal-entries.test.ts tests/integration/personal-entries-pagination.test.ts",
+      "started": "2026-10-13T10:51:06.462Z",
+      "ended": "2026-10-13T10:51:47.962Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "34/34; six files; zero skips"
+    },
+    "browser-file": {
+      "name": "browser-file",
+      "command": "corepack pnpm test:e2e -- tests/e2e/bm020-personal-fuel.spec.ts",
+      "started": "2026-10-13T10:51:47.964Z",
+      "ended": "2026-10-13T10:52:22.407Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "1/1; wrapper exit 0; outage absence verified"
+    },
+    "browser-focused": {
+      "name": "browser-focused",
+      "command": "corepack pnpm test:e2e -- tests/e2e/bm020-http-fuel.spec.ts tests/e2e/bm020-personal-fuel.spec.ts tests/e2e/personal-entries-capabilities.spec.ts tests/e2e/p1-gap-03-r1-proof.spec.ts tests/e2e/v1-browser-read-workflows.spec.ts",
+      "started": "2026-10-13T10:52:22.408Z",
+      "ended": "2026-10-13T10:53:29.761Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "15/15; zero skips/retries; wrapper exit 0"
+    },
+    "p105-regression": {
+      "name": "p105-regression",
+      "command": "corepack pnpm test:e2e -- tests/e2e/bm020-personal-fuel.spec.ts",
+      "started": "2026-10-13T10:53:29.762Z",
+      "ended": "2026-10-13T10:53:41.263Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "1/1; owned discovery/detail/history/correction; shared denial; wrapper exit 0"
+    },
+    "fuel-units": {
+      "name": "fuel-units",
+      "command": "corepack pnpm test:unit tests/unit/fuel.test.ts tests/unit/personal-fuel-contract.test.ts",
+      "started": "2026-10-13T10:53:41.263Z",
+      "ended": "2026-10-13T10:53:42.884Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "23/23; zero skips"
+    },
+    "migration-slices": {
+      "name": "migration-slices",
+      "command": "corepack pnpm test:integration tests/integration/personal-fuel-migration.test.ts tests/integration/migrations.test.ts",
+      "started": "2026-10-13T10:53:42.885Z",
+      "ended": "2026-10-13T11:01:04.715Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "101/101; two files; zero skips; clean apply/replay/populated/fault/security"
+    },
+    "lint": {
+      "name": "lint",
+      "command": "corepack pnpm lint",
+      "started": "2026-10-13T11:01:04.717Z",
+      "ended": "2026-10-13T11:01:33.070Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "exit 0"
+    },
+    "typecheck": {
+      "name": "typecheck",
+      "command": "corepack pnpm typecheck",
+      "started": "2026-10-13T11:01:33.070Z",
+      "ended": "2026-10-13T11:01:43.139Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "exit 0; all workspace packages"
+    },
+    "contracts": {
+      "name": "contracts",
+      "command": "corepack pnpm contracts:check",
+      "started": "2026-10-13T11:01:43.140Z",
+      "ended": "2026-10-13T11:01:45.848Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "19 event bindings; 186 schema examples; 59 semantic examples; exit 0"
+    },
+    "build": {
+      "name": "build",
+      "command": "corepack pnpm build",
+      "started": "2026-10-13T11:01:45.849Z",
+      "ended": "2026-10-13T11:02:20.592Z",
+      "parallelism": 12,
+      "code": 0,
+      "signal": null,
+      "result": "optimized production build; exit 0"
+    },
+    "unit-complete": {
+      "name": "unit-complete",
+      "command": "corepack pnpm test:unit",
+      "started": "2026-10-13T11:04:17.579Z",
+      "ended": "2026-10-13T11:05:22.342Z",
+      "parallelism": 2,
+      "code": 0,
+      "signal": null,
+      "result": "614/614; 51 files; zero skips"
+    },
+    "integration-complete": {
+      "name": "integration-complete",
+      "command": "corepack pnpm test:integration",
+      "started": "2026-10-13T11:05:22.344Z",
+      "ended": "2026-10-13T11:18:43.174Z",
+      "parallelism": 2,
+      "code": 0,
+      "signal": null,
+      "result": "729/729; 46 files; zero skips"
+    },
+    "browser-complete": {
+      "name": "browser-complete",
+      "command": "corepack pnpm test:e2e",
+      "started": "2026-10-13T11:18:43.174Z",
+      "ended": "2026-10-13T11:24:24.954Z",
+      "parallelism": 2,
+      "code": 0,
+      "signal": null,
+      "result": "91/91; zero skips/retries; wrapper exit 0"
+    },
+    "check": {
+      "name": "check",
+      "command": "corepack pnpm check",
+      "started": "2026-10-13T11:24:24.955Z",
+      "ended": "2026-10-13T11:47:54.855Z",
+      "parallelism": 2,
+      "code": 0,
+      "signal": null,
+      "result": "exit 0; 614 units, 729 PostgreSQL, 91 browser; all static/build/cleanup gates passed"
+    }
+  },
+  "requiredSkippedTests": 0,
+  "browserRetries": 0,
+  "r2Files": [
+    "docs/acceptance/BM-020.md",
+    "docs/acceptance/bm020-evidence/r2-diagnostics.json",
+    "docs/acceptance/bm020-evidence/r2-identity.json",
+    "docs/acceptance/bm020-evidence/r2-initial-qa-report.txt",
+    "docs/acceptance/bm020-evidence/r2-validation.json",
+    "tests/integration/fuel-migration.test.ts",
+    "tests/integration/fuel.test.ts",
+    "tests/integration/outage-cleanup.test.ts",
+    "tests/integration/personal-fuel-migration.test.ts",
+    "tests/support/disposable-database.mjs",
+    "tests/support/outage-database.mjs"
+  ],
+  "cumulativeFiles": [
+    "apps/web/app/api/v1/locations/[locationId]/fuel/contributions/[contributionId]/cancellation/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/contributions/[contributionId]/corrections/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/contributions/[contributionId]/revisions/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/contributions/[contributionId]/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/contributions/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/delivery-coverage/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/grades/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/tanks/route.ts",
+    "apps/web/app/api/v1/locations/[locationId]/fuel/worksheets/route.ts",
+    "apps/web/app/api/v1/me/fuel/contributions/[contributionId]/revisions/route.ts",
+    "apps/web/app/api/v1/me/fuel/contributions/[contributionId]/route.ts",
+    "apps/web/app/api/v1/me/fuel/contributions/route.ts",
+    "apps/web/app/operations/operations-client.tsx",
+    "apps/web/app/pos/pos-client.tsx",
+    "apps/web/app/workforce/workforce-client.tsx",
+    "apps/web/lib/business-rate-limit.ts",
+    "apps/web/lib/fuel-api.ts",
+    "apps/web/lib/fuel-routes.ts",
+    "apps/web/lib/personal-fuel-cursor.ts",
+    "apps/web/lib/personal-fuel-routes.ts",
+    "docs/acceptance/BM-020.md",
+    "docs/acceptance/bm020-evidence/migration-preservation.json",
+    "docs/acceptance/bm020-evidence/query-plans.json",
+    "docs/acceptance/bm020-evidence/r1-identity.json",
+    "docs/acceptance/bm020-evidence/r1-query-plans.json",
+    "docs/acceptance/bm020-evidence/r2-diagnostics.json",
+    "docs/acceptance/bm020-evidence/r2-identity.json",
+    "docs/acceptance/bm020-evidence/r2-initial-qa-report.txt",
+    "docs/acceptance/bm020-evidence/r2-validation.json",
+    "docs/m0/contracts/openapi.json",
+    "docs/m0/contracts/schemas.json",
+    "packages/contracts/src/generated/openapi.json",
+    "packages/contracts/src/generated/schemas.json",
+    "packages/database/migrations/065_bm020_fuel_operations.sql",
+    "packages/database/migrations/066_bm020_employee_fuel_history.sql",
+    "packages/database/src/fuel.ts",
+    "packages/database/src/index.ts",
+    "packages/domain/src/fuel.ts",
+    "packages/domain/src/index.ts",
+    "scripts/seed-fuel-review.mjs",
+    "scripts/test-e2e.mjs",
+    "tests/e2e/bm020-http-fuel.spec.ts",
+    "tests/e2e/bm020-personal-fuel.spec.ts",
+    "tests/e2e/p1-gap-03-r1-proof.spec.ts",
+    "tests/e2e/v1-browser-read-workflows.spec.ts",
+    "tests/integration/fuel-migration.test.ts",
+    "tests/integration/fuel.test.ts",
+    "tests/integration/migrations.test.ts",
+    "tests/integration/outage-cleanup.test.ts",
+    "tests/integration/personal-fuel-migration.test.ts",
+    "tests/integration/personal-fuel.test.ts",
+    "tests/integration/v1-first-business-bootstrap.test.ts",
+    "tests/support/disposable-database.mjs",
+    "tests/support/outage-database.mjs",
+    "tests/support/owned-database-pool.ts",
+    "tests/unit/enrollment-contract.test.ts",
+    "tests/unit/fuel.test.ts",
+    "tests/unit/personal-fuel-contract.test.ts",
+    "tests/unit/staging-deployment.test.ts"
+  ],
+  "resourceClosure": {
+    "catalog": {
+      "databases": [
+        "bm_dev",
+        "bm_test",
+        "postgres",
+        "template0",
+        "template1"
+      ],
+      "clients": [],
+      "data_directory": "D:/bm020-fuel-foundation-r2/.local/postgres-data",
+      "port": 55494
+    },
+    "auditedAt": "2026-10-13T11:49:11.1840686+00:00",
+    "taskListeners": [],
+    "pgCtlStatus": 3,
+    "taskProcesses": [],
+    "removedPaths": [
+      {
+        "exists": false,
+        "path": "D:\\bm020-fuel-foundation-r2\\.local\\postgres-data"
+      },
+      {
+        "exists": false,
+        "path": "D:\\bm020-fuel-foundation-r2\\.local\\private-evidence"
+      },
+      {
+        "exists": false,
+        "path": "D:\\bm020-fuel-foundation-r2\\.local\\e2e-failure-evidence"
+      },
+      {
+        "exists": false,
+        "path": "D:\\bm020-fuel-foundation-r2\\.local\\tmp"
+      },
+      {
+        "exists": false,
+        "path": "D:\\bm020-fuel-foundation-r2\\test-results"
+      },
+      {
+        "exists": false,
+        "path": "D:\\bm020-fuel-foundation-r2\\playwright-report"
+      }
+    ]
+  }
+}

@@ -621,11 +621,10 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await expect(ownerPage.getByText("Request origin is not authorized.", { exact: true })).toHaveCount(0);
     expect(browserIssues).toEqual([]);
   } finally {
-    await owner.close();
-    await worker.close();
-    await restrictedWorker.close();
-    await managerContext.close();
-    await pool.end();
-    await inspector.end();
+    const cleanup = await Promise.allSettled([
+      owner.close(), worker.close(), restrictedWorker.close(), managerContext.close(), pool.end(), inspector.end()
+    ]);
+    const failures = cleanup.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), "V1 browser workflow cleanup failed.");
   }
 });

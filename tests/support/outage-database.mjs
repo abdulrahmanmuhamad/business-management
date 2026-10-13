@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { createDatabasePool } from "../../packages/database/dist/index.js";
 import { databaseAddress, isLoopback } from "../../scripts/environment.mjs";
+import { cleanupDisposableDatabase } from "./disposable-database.mjs";
 
 // The runner owns this lifecycle before setup starts, including failed migrations.
 // Credentials/role memberships are reused; only the database name changes.
-export function outageDatabase(environment) {
+export function outageDatabase(environment, createDatabasePool) {
   const keys = ["TEST_MIGRATION_DATABASE_URL", "TEST_DATABASE_URL", "TEST_WORKER_DATABASE_URL"];
   const urls = keys.map((key) => databaseAddress(environment[key], key));
   if (urls.some((url) => !isLoopback(url) || !url.pathname.endsWith("_test") ||
@@ -37,25 +37,8 @@ export function outageDatabase(environment) {
       console.log(`Outage database prepared: ${name}`);
     },
     async close() {
-      const errors = [];
-      async function attempt(action) { try { await action(); } catch (error) { errors.push(error); } }
-      if (owned) {
-        await attempt(async () => {
-          const sessions = await admin.query("SELECT pid FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", [name]);
-          if (sessions.rowCount > 0) {
-            await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", [name]);
-          }
-        });
-        await attempt(() => admin.query(`DROP DATABASE IF EXISTS "${name}"`));
-        await attempt(async () => {
-          if ((await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [name])).rowCount !== 0) {
-            throw new Error("Disposable outage database remains after cleanup.");
-          }
-          console.log(`Outage database removed and absence verified: ${name}`);
-        });
-      }
-      await attempt(() => admin.end());
-      if (errors.length > 0) throw new AggregateError(errors, "Outage database cleanup failed.");
+      // Owned web/worker processes have already exited in the runner.
+      await cleanupDisposableDatabase({ admin, name, owned, closeClients: () => Promise.resolve() });
     }
   };
 }

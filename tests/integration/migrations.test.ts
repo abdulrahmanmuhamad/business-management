@@ -185,10 +185,30 @@ const approvedThrough016 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 5)
 const approvedThrough017 = [...mg02BaseMigrations, ...mg02Migrations.slice(0, 6)];
 const protectedMg02Baseline = mg02Migrations.slice(0, -2);
 function run(script: string, url: string, checkout = root) {
-  return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
-    cwd: checkout, encoding: "utf8", timeout: 15_000,
-    env: { ...process.env, MIGRATION_DATABASE_URL: url, TEST_MIGRATION_DATABASE_URL: url }
-  });
+  // These historical regressions assert exact 001-064 catalogues, ACLs and
+  // checkpoint output. Exercise the real runner against that exact inventory;
+  // BM-020's separate migration suite covers 065 and its preservation boundary.
+  let historical: string | undefined;
+  if (checkout === root) {
+    mkdirSync(resolve(root,".local"),{recursive:true});
+    historical=mkdtempSync(resolve(root,".local/historical-064-"));
+    for(const file of [...allMigrations.map(name=>`packages/database/migrations/${name}`),
+      ...["migrate.mjs","migration-checksum.mjs","reset-test.mjs"].map(name=>`packages/database/scripts/${name}`)]){
+      const target=resolve(historical,file);mkdirSync(resolve(target,".."),{recursive:true});
+      writeFileSync(target,readFileSync(resolve(root,file)));
+    }
+    // pg is a database workspace dependency, not a root dependency.
+    symlinkSync(resolve(root,"packages/database/node_modules"),resolve(historical,"packages/database/node_modules"),"junction");
+    checkout=historical;
+  }
+  try {return spawnSync(process.execPath, [resolve(checkout, "packages/database/scripts", script)], {
+      cwd: checkout, encoding: "utf8", timeout: 15_000,
+      env: { ...process.env, MIGRATION_DATABASE_URL: url, TEST_MIGRATION_DATABASE_URL: url }
+    });
+  } finally {if(historical!==undefined){
+    if(!historical.startsWith(resolve(root,".local/historical-064-")))throw new Error("Unsafe historical migration fixture path");
+    rmSync(historical,{recursive:true,force:true});
+  }}
 }
 async function disposable(check: (url: string) => Promise<void>) {
   const name = "bm005_" + randomUUID().replaceAll("-", "") + "_test";

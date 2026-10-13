@@ -168,6 +168,8 @@ export function OperationsClient({ locationId, locationName,timezone,businessDay
     }
   }
   async function load() {
+    setSelection(null);
+    setRevisions([]);
     if (!canView) {
       setSafeDrops([]); setPayouts([]); setVendors([]); setSafeTotals(null);
       setStatus({ tone: "idle", message: accessMessage });
@@ -246,9 +248,6 @@ export function OperationsClient({ locationId, locationName,timezone,businessDay
         error: message
       });
     });
-
-    setSelection(null);
-    setRevisions([]);
 
     setStatus(
       successCount === 0

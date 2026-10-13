@@ -14,6 +14,129 @@ import { encodeWeeklyWorkforceCursor, parseWeeklyWorkforceCursor } from "../../a
 const origin = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" };
 const safe = (value: unknown) => expect(JSON.stringify(value)).not.toMatch(/"(?:notes|reason|hourly_rate|pay_subject_id|original_author_id|storage_key|support_grant_id|head_fence|next_key)":/u);
 
+for (const width of [1280, 390]) test(`R1 opened weekly detail survives delayed authenticated hydration at ${width}`, async ({ browser }) => {
+  const f = await fixture(`r1-hydration-${width}`);
+  const context = await actorContext(browser, f.manager, "Pacific/Honolulu");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width, height: 844 });
+    // Hold request ordering, then continue the real browser request unchanged.
+    // Authentication, origin checks and PostgreSQL reads remain exercised.
+    await page.route("**/api/v1/me/employee-locations?limit=100", async route => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto(`/workforce?location=${f.locationId}&workforce_week=2026-10-05&workforce_status=recorded`);
+    const weekly = page.getByTestId("weekly-workforce");
+    await expect(weekly.getByRole("listitem")).toHaveCount(1);
+    await weekly.getByRole("button", { name: "Open time log", exact: true }).click();
+    const heading = page.getByRole("heading", { name: "Time Log", exact: true });
+    await expect(heading).toBeVisible();
+    const hydration = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/me/employee-locations");
+    release();
+    expect((await hydration).status()).toBe(200);
+    await expect(page.getByText("Loading workforce records...", { exact: true })).toHaveCount(0);
+    await expect(heading).toBeVisible();
+    await expect(page.locator("section.record-detail")).toContainText(`private-notes-r1-hydration-${width}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  } finally {
+    release();
+    const cleanup = await Promise.allSettled([context.close(), f.pool.end(), f.inspector.end()]);
+    const failures = cleanup.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), "R1 hydration cleanup failed.");
+  }
+});
+
+for (const width of [1280, 390]) test(`R1 opened Operations detail survives delayed authenticated refresh at ${width}`, async ({ browser }) => {
+  const f = await fixture(`r1-operations-refresh-${width}`);
+  const context = await actorContext(browser, f.target.owner);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const create = async (minorUnits: string) => {
+      const response = await context.request.post(`/api/v1/locations/${f.locationId}/safe-drops`, {
+        headers: mutationHeaders(randomUUID()),
+        data: { occurred_at: new Date().toISOString(), shift_assignment_id: null, category: "Reg Safe",
+          amount: { currency: "USD", minor_units: minorUnits }, pnc_machine_id: null, notes: `private-refresh-${width}` }
+      });
+      expect(response.status(), await response.text()).toBe(201);
+    };
+    await create("322");
+    const page = await context.newPage();
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/operations?location=${f.locationId}`);
+    const panel = page.locator("section.record-panel").filter({ has: page.getByRole("heading", { name: "Safe Drops", exact: true }) });
+    const row = panel.getByRole("button").filter({ hasText: "USD 3.22" });
+    await expect(row).toBeVisible();
+    await create("444");
+    await page.route(`**/api/v1/locations/${f.locationId}/safe-drops?*`, async route => {
+      await gate;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(page.getByText("Loading operations records...", { exact: true })).toBeVisible();
+    await row.click();
+    const heading = page.getByRole("heading", { name: "Safe Drop", exact: true });
+    await expect(heading).toBeVisible();
+    await expect(page.locator(".revision-item")).toHaveCount(1);
+    release();
+    // The new row proves the refreshed list has rendered, without a timed wait.
+    await expect(panel.getByRole("button").filter({ hasText: "USD 4.44" })).toBeVisible();
+    await expect(heading).toBeVisible();
+    await expect(page.locator("section.record-detail")).toContainText(`private-refresh-${width}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  } finally {
+    release();
+    const cleanup = await Promise.allSettled([context.close(), f.pool.end(), f.inspector.end()]);
+    const failures = cleanup.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), "R1 Operations refresh cleanup failed.");
+  }
+});
+
+for (const width of [1280, 390]) test(`R1 verified POS evidence survives delayed authenticated assignment hydration at ${width}`, async ({ browser }) => {
+  const f = await fixture(`r1-pos-hydration-${width}`);
+  const context = await actorContext(browser, f.target.owner);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width, height: 844 });
+    await page.route(`**/api/v1/locations/${f.locationId}/assignments?limit=100`, async route => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto(`/pos?location=${f.locationId}`);
+    const upload = page.locator("form").filter({ has: page.getByRole("heading", { name: "Evidence Upload", exact: true }) });
+    await upload.getByLabel("POS report file").setInputFiles({
+      name: "hydration-regression.csv", mimeType: "text/csv", buffer: Buffer.from("category,amount\ngross,100.00\n")
+    });
+    await upload.getByRole("button", { name: "Upload Evidence", exact: true }).click();
+    await expect(page.getByText("Evidence content uploaded and queued for verification.", { exact: false })).toBeVisible();
+    await expect.poll(async () => {
+      await upload.getByRole("button", { name: "Refresh Evidence Status", exact: true }).click();
+      return page.locator("p.module-message[role=status]").textContent();
+    }).toContain("Evidence status is clean.");
+    release();
+    await expect(page.getByLabel("Responsible assignment").locator("option")).toHaveCount(29);
+    await expect(upload.getByRole("button", { name: "Refresh Evidence Status", exact: true })).toBeEnabled();
+    const report = page.locator("form").filter({ has: page.getByRole("heading", { name: "Submit POS Report", exact: true }) });
+    await report.getByLabel("Override note").fill("Synthetic authenticated hydration regression");
+    const receipt = page.waitForResponse(response => response.request().method() === "POST"
+      && new URL(response.url()).pathname === `/api/v1/locations/${f.locationId}/pos-reports`);
+    await report.getByRole("button", { name: "Submit Receipt", exact: true }).click();
+    expect((await receipt).status()).toBe(201);
+    await expect(page.getByRole("heading", { name: "Current POS Report", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  } finally {
+    release();
+    const cleanup = await Promise.allSettled([context.close(), f.pool.end(), f.inspector.end()]);
+    const failures = cleanup.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), "R1 POS hydration cleanup failed.");
+  }
+});
+
 async function fixture(label: string) {
   const pool = runtimePool(), inspector = inspectionPool();
   const target = await createHttpTenant(pool, label), locationId = target.locations[0];

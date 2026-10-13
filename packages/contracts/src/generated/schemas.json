@@ -3680,260 +3680,291 @@
       ]
     },
     "FuelContributionCreate": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "business_date": {
-          "$ref": "#/$defs/Date"
-        },
-        "shift_assignment_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "grade_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "tank_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "opening",
-            "delivery",
-            "sold",
-            "closing"
-          ]
-        },
-        "gallons": {
-          "$ref": "#/$defs/Quantity"
-        },
-        "occurred_at": {
-          "$ref": "#/$defs/Instant"
-        },
-        "notes": {
-          "$ref": "#/$defs/Note"
-        }
-      },
-      "required": [
-        "business_date",
-        "shift_assignment_id",
-        "grade_id",
-        "tank_id",
-        "kind",
-        "gallons",
-        "occurred_at"
-      ]
-    },
-    "FuelContributionCorrection": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "expected_version": {
-          "$ref": "#/$defs/Version"
-        },
-        "gallons": {
-          "$ref": "#/$defs/Quantity"
-        },
-        "occurred_at": {
-          "$ref": "#/$defs/Instant"
-        },
-        "notes": {
-          "$ref": "#/$defs/Note"
-        }
-      },
-      "required": [
-        "expected_version",
-        "gallons",
-        "occurred_at"
-      ]
-    },
-    "FuelContribution": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "business_date": {
-          "$ref": "#/$defs/Date"
-        },
-        "shift_assignment_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "grade_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "tank_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "opening",
-            "delivery",
-            "sold",
-            "closing"
-          ]
-        },
-        "gallons": {
-          "$ref": "#/$defs/Quantity"
-        },
-        "occurred_at": {
-          "$ref": "#/$defs/Instant"
-        },
-        "notes": {
-          "$ref": "#/$defs/Note"
-        },
-        "id": {
-          "$ref": "#/$defs/Id"
-        },
-        "version": {
-          "$ref": "#/$defs/Version"
-        },
-        "author_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "created_at": {
-          "$ref": "#/$defs/Instant"
-        },
-        "editable_until": {
-          "$ref": "#/$defs/Instant"
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "active",
-            "cancelled"
-          ]
-        }
-      },
-      "required": [
-        "business_date",
-        "shift_assignment_id",
-        "grade_id",
-        "tank_id",
-        "kind",
-        "gallons",
-        "occurred_at",
-        "id",
-        "version",
-        "author_id",
-        "created_at",
-        "editable_until",
-        "status"
-      ]
-    },
-    "FuelWorksheet": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "business_date": {
-          "$ref": "#/$defs/Date"
-        },
-        "grade_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "tank_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "opening": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Quantity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "delivery_total": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Quantity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sold": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Quantity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "measured_closing": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Quantity"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "expected_closing": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Decimal"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "over_short": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Decimal"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "incomplete",
-            "complete"
-          ]
-        },
-        "contributions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/FuelContribution"
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "business_date": {
+            "$ref": "#/$defs/Date"
+          },
+          "shift_assignment_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grade_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "tank_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "opening",
+              "delivery",
+              "sold",
+              "closing"
+            ]
+          },
+          "gallons": {
+            "$ref": "#/$defs/FuelQuantity"
+          },
+          "occurred_at": {
+            "$ref": "#/$defs/Instant"
+          },
+          "notes": {
+            "$ref": "#/$defs/Note"
+          },
+          "expected_worksheet_version": {
+            "type": "integer",
+            "minimum": 0
           }
         },
-        "id": {
-          "$ref": "#/$defs/Id"
-        },
-        "version": {
-          "$ref": "#/$defs/Version"
-        },
-        "delivery_coverage": {
-          "$ref": "#/$defs/FuelCoverage"
-        }
+        "required": [
+          "business_date",
+          "shift_assignment_id",
+          "grade_id",
+          "tank_id",
+          "kind",
+          "gallons",
+          "occurred_at",
+          "expected_worksheet_version"
+        ]
       },
-      "required": [
-        "business_date",
-        "grade_id",
-        "tank_id",
-        "opening",
-        "delivery_total",
-        "sold",
-        "measured_closing",
-        "expected_closing",
-        "over_short",
-        "status",
-        "contributions",
-        "id",
-        "version",
-        "delivery_coverage"
-      ],
-      "description": "No deliveries may be zero only after explicit coverage/no-delivery confirmation; missing inputs remain null."
-    },
+    "FuelContributionCorrection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "$ref": "#/$defs/Version"
+          },
+          "gallons": {
+            "$ref": "#/$defs/FuelQuantity"
+          },
+          "occurred_at": {
+            "$ref": "#/$defs/Instant"
+          },
+          "notes": {
+            "$ref": "#/$defs/Note"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "expected_version",
+          "gallons",
+          "occurred_at",
+          "reason"
+        ]
+      },
+    "FuelContribution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "business_date": {
+            "$ref": "#/$defs/Date"
+          },
+          "shift_assignment_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "grade_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "tank_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "opening",
+              "delivery",
+              "sold",
+              "closing"
+            ]
+          },
+          "gallons": {
+            "$ref": "#/$defs/FuelQuantity"
+          },
+          "occurred_at": {
+            "$ref": "#/$defs/Instant"
+          },
+          "id": {
+            "$ref": "#/$defs/Id"
+          },
+          "version": {
+            "$ref": "#/$defs/Version"
+          },
+          "author_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "created_at": {
+            "$ref": "#/$defs/Instant"
+          },
+          "editable_until": {
+            "$ref": "#/$defs/Instant"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "cancelled"
+            ]
+          },
+          "worksheet_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "actor_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "source": {
+            "const": "manual"
+          },
+          "recorded_at": {
+            "$ref": "#/$defs/Instant"
+          }
+        },
+        "required": [
+          "business_date",
+          "shift_assignment_id",
+          "grade_id",
+          "tank_id",
+          "kind",
+          "gallons",
+          "occurred_at",
+          "id",
+          "version",
+          "author_id",
+          "created_at",
+          "editable_until",
+          "status",
+          "worksheet_id",
+          "actor_id",
+          "source",
+          "recorded_at"
+        ]
+      },
+    "FuelWorksheet": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "business_date": {
+            "$ref": "#/$defs/Date"
+          },
+          "grade_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "tank_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "opening": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FuelQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery_total": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FuelDecimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sold": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FuelQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measured_closing": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FuelQuantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_closing": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FuelDecimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "over_short": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FuelDecimal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "incomplete",
+              "complete"
+            ]
+          },
+          "id": {
+            "$ref": "#/$defs/Id"
+          },
+          "version": {
+            "$ref": "#/$defs/Version"
+          },
+          "delivery_coverage": {
+            "$ref": "#/$defs/FuelCoverage"
+          }
+        },
+        "required": [
+          "business_date",
+          "grade_id",
+          "tank_id",
+          "opening",
+          "delivery_total",
+          "sold",
+          "measured_closing",
+          "expected_closing",
+          "over_short",
+          "status",
+          "id",
+          "version",
+          "delivery_coverage"
+        ],
+        "description": "No deliveries may be zero only after explicit coverage/no-delivery confirmation; missing inputs remain null."
+      },
     "EbtCreate": {
       "type": "object",
       "additionalProperties": false,
@@ -7832,139 +7863,194 @@
       "description": "All authorized active/current Safe Drop sums for the requested business date from one list/totals snapshot, independent of cursor, limit and current-page rows. Total is PNC Safe + Reg Safe + Liquid Cash, not available cash, revenue, profit or operating expense. An authorized empty day returns explicit zero category totals and total in that business day's/location's currency."
     },
     "FuelCoverageCommand": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "expected_version": {
-          "$ref": "#/$defs/Version"
-        },
-        "business_date": {
-          "$ref": "#/$defs/Date"
-        },
-        "grade_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "tank_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "shift_assignment_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "mode": {
-          "enum": [
-            "no_deliveries",
-            "complete_list"
-          ]
-        },
-        "confirmed_delivery_ids": {
-          "type": "array",
-          "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "$ref": "#/$defs/Version"
+          },
+          "business_date": {
+            "$ref": "#/$defs/Date"
+          },
+          "grade_id": {
             "$ref": "#/$defs/Id"
           },
-          "uniqueItems": true
-        }
-      },
-      "required": [
-        "expected_version",
-        "business_date",
-        "grade_id",
-        "tank_id",
-        "shift_assignment_id",
-        "mode",
-        "confirmed_delivery_ids"
-      ],
-      "oneOf": [
-        {
-          "properties": {
-            "mode": {
-              "const": "no_deliveries"
+          "tank_id": {
+            "$ref": "#/$defs/Id"
+          },
+          "shift_assignment_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "enum": [
+              "no_deliveries",
+              "complete_list"
+            ]
+          },
+          "confirmed_delivery_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Id"
             },
-            "confirmed_delivery_ids": {
-              "maxItems": 0
-            }
+            "uniqueItems": true,
+            "maxItems": 1000
           }
         },
-        {
-          "properties": {
-            "mode": {
-              "const": "complete_list"
-            },
-            "confirmed_delivery_ids": {
-              "minItems": 1
+        "required": [
+          "expected_version",
+          "business_date",
+          "grade_id",
+          "tank_id",
+          "shift_assignment_id",
+          "mode",
+          "confirmed_delivery_ids"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "mode": {
+                "const": "no_deliveries"
+              },
+              "confirmed_delivery_ids": {
+                "maxItems": 0
+              }
+            }
+          },
+          {
+            "properties": {
+              "mode": {
+                "const": "complete_list"
+              },
+              "confirmed_delivery_ids": {
+                "minItems": 1
+              }
             }
           }
-        }
-      ],
-      "description": "Explicit confirmation of complete active delivery set; server verifies current worksheet version. No fake zero-gallon delivery. New/changed delivery invalidates confirmation."
-    },
+        ],
+        "description": "Explicit confirmation of complete active delivery set; server verifies current worksheet version. No fake zero-gallon delivery. New/changed delivery invalidates confirmation."
+      },
     "FuelCoverage": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Id"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "state": {
-          "enum": [
-            "unconfirmed",
-            "confirmed",
-            "stale"
-          ]
-        },
-        "original_author_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Id"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "created_at": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Instant"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "editable_until": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Instant"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "confirmed_delivery_ids": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Id"
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
-          "uniqueItems": true
-        }
+          "state": {
+            "enum": [
+              "unconfirmed",
+              "confirmed",
+              "stale"
+            ]
+          },
+          "original_author_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Instant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "editable_until": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Instant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmed_delivery_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Id"
+            },
+            "uniqueItems": true
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no_deliveries",
+                  "complete_list"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Version"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Instant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "original_author_id",
+          "created_at",
+          "editable_until",
+          "confirmed_delivery_ids",
+          "mode",
+          "version",
+          "actor_id",
+          "confirmed_at"
+        ]
       },
-      "required": [
-        "id",
-        "state",
-        "original_author_id",
-        "created_at",
-        "editable_until",
-        "confirmed_delivery_ids"
-      ]
-    },
     "PayChangedPayload": {
       "type": "object",
       "additionalProperties": false,
@@ -11084,6 +11170,476 @@
         "actor",
         "causation_id",
         "payload"
+      ]
+    },
+    "FuelQuantity": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,17})(\\.[0-9]{1,6})?$"
+    },
+    "FuelDecimal": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]{0,20})(\\.[0-9]{1,6})?$"
+    },
+    "FuelCancellation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "expected_version",
+        "reason"
+      ]
+    },
+    "FuelContributionDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "shift_assignment_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grade_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "tank_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "opening",
+            "delivery",
+            "sold",
+            "closing"
+          ]
+        },
+        "gallons": {
+          "$ref": "#/$defs/FuelQuantity"
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "author_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "editable_until": {
+          "$ref": "#/$defs/Instant"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "cancelled"
+          ]
+        },
+        "worksheet_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "actor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source": {
+          "const": "manual"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Note"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Note"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "business_date",
+        "shift_assignment_id",
+        "grade_id",
+        "tank_id",
+        "kind",
+        "gallons",
+        "occurred_at",
+        "id",
+        "version",
+        "author_id",
+        "created_at",
+        "editable_until",
+        "status",
+        "worksheet_id",
+        "actor_id",
+        "source",
+        "recorded_at",
+        "notes",
+        "reason"
+      ]
+    },
+    "FuelMutation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "shift_assignment_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "grade_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "tank_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "opening",
+            "delivery",
+            "sold",
+            "closing"
+          ]
+        },
+        "gallons": {
+          "$ref": "#/$defs/FuelQuantity"
+        },
+        "occurred_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "author_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "editable_until": {
+          "$ref": "#/$defs/Instant"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "cancelled"
+          ]
+        },
+        "worksheet_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "actor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source": {
+          "const": "manual"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "worksheet_version": {
+          "$ref": "#/$defs/Version"
+        }
+      },
+      "required": [
+        "business_date",
+        "shift_assignment_id",
+        "grade_id",
+        "tank_id",
+        "kind",
+        "gallons",
+        "occurred_at",
+        "id",
+        "version",
+        "author_id",
+        "created_at",
+        "editable_until",
+        "status",
+        "worksheet_id",
+        "actor_id",
+        "source",
+        "recorded_at",
+        "worksheet_version"
+      ]
+    },
+    "FuelConfirmationReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "status": {
+          "const": "confirmed"
+        },
+        "worksheet_version": {
+          "$ref": "#/$defs/Version"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "status",
+        "worksheet_version"
+      ]
+    },
+    "FuelConfigurationCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "record_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "grade_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "label",
+        "active",
+        "expected_version"
+      ]
+    },
+    "FuelConfigurationReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "label": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "label",
+        "active"
+      ]
+    },
+    "FuelConfigurationRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "label": {
+          "type": "string"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "grade",
+            "tank"
+          ]
+        },
+        "grade_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "label",
+        "active",
+        "kind",
+        "grade_id"
+      ]
+    },
+    "FuelWorksheetRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "grade_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "tank_id": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "business_date",
+        "grade_id",
+        "tank_id"
+      ]
+    },
+    "FuelConfigurationPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/FuelConfigurationRow"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
+    "FuelWorksheetPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/FuelWorksheetRow"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
+    "FuelContributionPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/FuelContribution"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
       ]
     }
   }

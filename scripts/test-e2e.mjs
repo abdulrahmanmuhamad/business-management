@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -183,7 +183,19 @@ try {
   for (const result of stopped) if (result.status === "rejected") errors.push(result.reason);
   try { await isolated.close(); } catch (error) { errors.push(error); }
   if (privateObjectStorageRoot !== undefined) {
-    try { await rm(privateObjectStorageRoot, { recursive: true, force: true }); } catch (error) { errors.push(error); }
+    let mayRemove = errors.length === 0;
+    if (errors.length > 0) {
+      try {
+        const retained = join(root, ".local", "e2e-failure-evidence", randomUUID());
+        await mkdir(retained, { recursive: true });
+        await cp(privateObjectStorageRoot, retained, { recursive: true });
+        mayRemove = true;
+        console.log(`E2E private fixture evidence preserved: ${retained}`);
+      } catch (error) { errors.push(error); }
+    }
+    if (mayRemove) {
+      try { await rm(privateObjectStorageRoot, { recursive: true, force: true }); } catch (error) { errors.push(error); }
+    } else console.error(`E2E fixture evidence remains at ${privateObjectStorageRoot}; preservation failed.`);
   }
 }
 if (errors.length > 0) throw new AggregateError(errors, "E2E run or cleanup failed.");

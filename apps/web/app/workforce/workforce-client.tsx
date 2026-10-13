@@ -91,6 +91,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const employeeLocations=peopleDiscovery.items,memberships=membershipDiscovery.items;
 
   async function load() {
+    setSelected(null);
     setStatus({ tone: "idle", message: "Loading workforce records..." });
     try {
       const empty: PageResult = { items: [], next_cursor: null };
@@ -108,7 +109,6 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       setLocationTimeLogs(locationLogPage.items ?? []);
       setOwnExceptions(ownExceptionPage.items ?? []);
       setReviewExceptions(reviewPage.items ?? []);
-      setSelected(null);
       setStatus(idleState);
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Workforce records could not be loaded." });

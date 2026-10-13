@@ -55,11 +55,12 @@ export function PosClient({ locationId, locationName, capabilities }: PosClientP
   const reports=reportDiscovery.items,categories=categoryDiscovery.items;
 
   async function loadAssignments() {
+    setReport(null);setEvidence(null);
     try {
       const page = capabilities.canSubmitResponsible
         ? await apiGet<PageResult>(`${endpoint}/assignments?limit=100`)
         : { items: [] };
-      setAssignments(page.items ?? []);setReport(null);setEvidence(null);
+      setAssignments(page.items ?? []);
     } catch (error) {
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Assignments could not be loaded." });
     }

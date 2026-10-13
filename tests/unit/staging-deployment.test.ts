@@ -174,8 +174,11 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(64);
-    expect(migrations.at(-1)).toBe("064_weekly_workforce_privacy_remediation.sql");
+    expect(migrations).toHaveLength(65);
+    expect(migrations.at(-1)).toBe("065_bm020_fuel_operations.sql");
+    const preservation=spawnSync("git",["diff","--exit-code","c40686664193c439f0894a650ad9f17948819075","--",
+      ...migrations.slice(0,64).map(name=>`packages/database/migrations/${name}`)]);
+    expect(preservation.status,preservation.stdout.toString("utf8")).toBe(0);
   });
 
   it("validates an old-release recovery manifest as its recorded head without relabelling it", () => {

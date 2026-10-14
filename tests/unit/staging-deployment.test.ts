@@ -174,8 +174,8 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(69);
-    expect(migrations.at(-1)).toBe("069_bm022_lottery_cells.sql");
+    expect(migrations).toHaveLength(70);
+    expect(migrations.at(-1)).toBe("070_mg05_pnc_foundation.sql");
     const preservation=spawnSync("git",["diff","--exit-code","c40686664193c439f0894a650ad9f17948819075","--",
       ...migrations.slice(0,64).map(name=>`packages/database/migrations/${name}`)]);
     expect(preservation.status,preservation.stdout.toString("utf8")).toBe(0);

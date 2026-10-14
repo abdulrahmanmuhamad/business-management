@@ -781,9 +781,9 @@
       }
     },
     {
-      "name": "PNC drop requires configured machine",
+      "name": "D-41 PNC drop resolves its configured machine server-side",
       "schema": "SafeDropCreate",
-      "valid": false,
+      "valid": true,
       "value": {
         "occurred_at": "2026-09-10T21:00:00Z",
         "shift_assignment_id": "00000000-0000-4000-8000-000000000001",
@@ -793,6 +793,29 @@
           "minor_units": "90000"
         },
         "pnc_machine_id": null
+      }
+    },
+    {
+      "name": "D-41 PNC drop without an employee machine selector",
+      "schema": "SafeDropCreate",
+      "valid": true,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": null,
+        "category": "PNC Safe",
+        "amount": { "currency": "USD", "minor_units": "90000" }
+      }
+    },
+    {
+      "name": "D-41 malformed explicit PNC assertion rejects",
+      "schema": "SafeDropCreate",
+      "valid": false,
+      "value": {
+        "occurred_at": "2026-09-10T21:00:00Z",
+        "shift_assignment_id": null,
+        "category": "PNC Safe",
+        "amount": { "currency": "USD", "minor_units": "90000" },
+        "pnc_machine_id": "different-location-hint"
       }
     },
     {

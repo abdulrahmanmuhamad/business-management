@@ -117,7 +117,7 @@ test("BM-012 Safe Drop API journey is strict, private, idempotent, and snapshot 
   })).status()).toBe(400);
   expect((await page.request.post(endpoint, {
     headers: mutationHeaders(randomUUID()),
-    data: { ...pncBody, pnc_machine_id: null }
+    data: { ...pncBody, pnc_machine_id: "invalid-identity" }
   })).status()).toBe(400);
 
   const createKey = `e2e-bm012-create-${randomUUID()}`;

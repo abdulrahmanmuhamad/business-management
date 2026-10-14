@@ -736,7 +736,8 @@ async function commitRawSuccessor(
   target: Fixture,
   recordId: string,
   subtype: RawSubtypeValues,
-  witnesses?: RawRollbackWitnesses
+  witnesses?: RawRollbackWitnesses,
+  amountMinorUnits = 200
 ): Promise<string> {
   const revisionId = witnesses?.revisionId ?? randomUUID();
   const client = await inspector.connect();
@@ -773,13 +774,13 @@ async function commitRawSuccessor(
           pnc_machine_label_snapshot,pnc_machine_external_reference_snapshot,
           pnc_machine_active_from_snapshot,pnc_machine_active_until_snapshot)
        SELECT revision.tenant_id,revision.id,revision.operation_record_id,revision.location_id,
-              revision.business_day_id,$4,200,$5,revision.occurred_at,$6,$7,$8,$9,$10,$11
+              revision.business_day_id,$4,$12,$5,revision.occurred_at,$6,$7,$8,$9,$10,$11
          FROM bm.operation_record_revisions AS revision
         WHERE revision.tenant_id=$1 AND revision.operation_record_id=$2 AND revision.id=$3`,
       [target.tenantId, recordId, revisionId, subtype.category, subtype.currency,
         subtype.pncMachineId, subtype.pncMachineVersion, subtype.pncMachineLabel,
         subtype.pncMachineExternalReference, subtype.pncMachineActiveFrom,
-        subtype.pncMachineActiveUntil]
+        subtype.pncMachineActiveUntil, amountMinorUnits]
     );
     await client.query(
       `UPDATE bm.operation_records
@@ -1818,9 +1819,9 @@ describe("MG-04 Operations Foundation Safe Drop commands and projections", () =>
     await assertRejectedCode(unsafeCreateSafeDrop(target, {
       category: "Reg Safe", currency: "EUR", minorUnits: "1", pncMachineId: null
     }), "BM422");
-    await assertRejectedCode(unsafeCreateSafeDrop(target, {
+    await expect(unsafeCreateSafeDrop(target, {
       category: "PNC Safe", currency: "USD", minorUnits: "1", pncMachineId: null
-    }), "BM422");
+    })).resolves.toMatchObject({ pncMachineId: target.machineId });
     await assertRejectedCode(unsafeCreateSafeDrop(target, {
       category: "Reg Safe", currency: "USD", minorUnits: "1", pncMachineId: target.machineId
     }), "BM422");
@@ -3275,12 +3276,6 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
   it("uses the current-head and future PNC interval indexes for their intended shapes", async () => {
     const target = await fixture("query-plans");
     const machineB = randomUUID();
-    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
-      `INSERT INTO bm.pnc_machines
-         (tenant_id,id,location_id,label,active_from)
-       VALUES ($1,$2,$3,'Synthetic machine B','2020-01-01T00:00:00Z')`,
-      [target.tenantId, machineB, target.locationId]
-    ));
     const created = await createSafeDrop(pool, createInput(target, {
       occurredAt: "2026-09-17T10:00:00-04:00",
       amount: { currency: "USD", minorUnits: "10" }
@@ -3290,11 +3285,21 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       amount: { currency: "USD", minorUnits: "11" }
     }));
     await cancelAsFixture(target, cancelledA.id);
-    await createSafeDrop(pool, createInput(target, {
+    const historicalB = await createSafeDrop(pool, createInput(target, {
       occurredAt: "2026-09-17T10:15:00-04:00",
       amount: { currency: "USD", minorUnits: "20" },
-      pncMachineId: machineB
+      category: "Reg Safe", pncMachineId: null
     }));
+    // Internal legacy multi-machine history remains an index/isolation proof.
+    // D-41 disallows new employee drops with two eligible safes; the existing
+    // privileged fixture seeds historical B attribution without an employee selector.
+    await withTenantTransaction(pool, target.tenantId, (client) => client.query(
+      `INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from)
+       VALUES ($1,$2,$3,'Synthetic historical machine B','2020-01-01T00:00:00Z')`,
+      [target.tenantId, machineB, target.locationId]
+    ));
+    await commitRawSuccessor(target,historicalB.id,
+      rawPncSubtype(await readMachineSnapshot(target,machineB),"2026-09-17T10:15:00-04:00"),undefined,20);
     await createSafeDrop(pool, createInput(target, {
       occurredAt: "2026-09-17T10:20:00-04:00",
       category: "Reg Safe",

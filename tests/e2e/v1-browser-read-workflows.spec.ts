@@ -19,6 +19,7 @@ import {
   grantOperations,
   grantPermission,
   inspectionPool,
+  withInspectionTenant,
   mutationHeaders,
   runtimePool
 } from "./bm013-http-helpers.js";
@@ -278,18 +279,17 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await ownerPage.getByRole("button",{name:"Refresh"}).click();
     const safeDropForm=formWithHeading(ownerPage,"New Safe Drop");
     await safeDropForm.getByLabel("Category").selectOption({label:"PNC Safe"});
-    const laterPagePromise=ownerPage.waitForResponse((response)=>{
-      const url=new URL(response.url());
-      return url.pathname===`/api/v1/locations/${locationId}/discovery`&&
-        url.searchParams.get("kind")==="pnc_machine"&&url.searchParams.has("cursor")&&url.searchParams.get("limit")==="25";
-    });
-    await safeDropForm.getByRole("button",{name:"Load more"}).click();
-    const laterPage=await (await laterPagePromise).json() as {items:Array<{id:string;label:string}>};
-    const laterMachine=laterPage.items.find((item)=>item.label==="Later-page PNC");
-    expect(laterMachine).toMatchObject({id:expect.any(String),label:"Later-page PNC"});
-    if(laterMachine===undefined)throw new Error("Later-page machine discovery result is missing.");
-    await expect(safeDropForm.getByRole("status")).toHaveText("All matching results loaded.");
-    await safeDropForm.locator('select[name="pnc_machine_id"]').selectOption(laterMachine.id);
+    await expect(safeDropForm.locator('select[name="pnc_machine_id"]')).toHaveCount(0);
+    // Internal multi-machine discovery remains available; employees do not choose.
+    const laterPage=await ownerPage.evaluate(async location=>{
+      const first=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=25`);
+      const page=await first.json() as {next_cursor:string};
+      const later=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=25&cursor=${encodeURIComponent(page.next_cursor)}`);
+      if(later.status!==200)throw new Error("Internal discovery failed.");
+      return later.json() as Promise<{items:Array<{id:string;label:string}>}>;
+    },locationId);
+    expect(laterPage.items.find(item=>item.label==="Later-page PNC")).toMatchObject({id:laterPageMachineId,label:"Later-page PNC"});
+    await withInspectionTenant(inspector,target.tenantId,client=>client.query("UPDATE bm.pnc_machines SET active_from='2030-01-01',version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id<>$3",[target.tenantId,locationId,laterPageMachineId]));
     await safeDropForm.getByLabel("Amount").fill("12.34");await safeDropForm.getByLabel("Occurred at").fill("2026-09-25T08:30");
     const safeDropResponsePromise=ownerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops`);
     await safeDropForm.getByRole("button",{name:"Save Safe Drop"}).click();
@@ -338,9 +338,9 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await workerPage.goto(`/operations?location=${locationId}`);
     await workerPage.getByLabel("Business date").fill(employeeBusinessDate);await workerPage.getByRole("button",{name:"Refresh"}).click();
     const employeeSafeDrop=formWithHeading(workerPage,"New Safe Drop");
-    await employeeSafeDrop.getByLabel("Category").selectOption({label:"Reg Safe"});await employeeSafeDrop.getByLabel("Amount").fill("3.21");await employeeSafeDrop.getByLabel("Occurred at").fill(employeeOccurredAt);await employeeSafeDrop.getByLabel("Notes").fill("Employee default-authority safe drop");const employeeSafeDropResponsePromise=workerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops`);await employeeSafeDrop.getByRole("button",{name:"Save Safe Drop"}).click();
+    await employeeSafeDrop.getByLabel("Category").selectOption({label:"PNC Safe"});await employeeSafeDrop.getByLabel("Amount").fill("3.21");await employeeSafeDrop.getByLabel("Occurred at").fill(employeeOccurredAt);await employeeSafeDrop.getByLabel("Notes").fill("Employee default-authority safe drop");const employeeSafeDropResponsePromise=workerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops`);await employeeSafeDrop.getByRole("button",{name:"Save Safe Drop"}).click();
     const employeeSafeDropResponse=await employeeSafeDropResponsePromise,employeeSafeDropBody=await employeeSafeDropResponse.json() as {id:string};expect(employeeSafeDropResponse.status(),JSON.stringify(employeeSafeDropBody)).toBe(201);const employeeSafeDropId=employeeSafeDropBody.id;await expect(workerPage.getByText("Safe Drop saved.",{exact:true})).toBeVisible();const employeeSafeDropPanel=workerPage.locator("section.record-panel").filter({has:workerPage.getByRole("heading",{name:"Safe Drops",exact:true})});await employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.21"}).click();
-    const safeDropCorrection=formWithHeading(workerPage,"Correct Safe Drop");await safeDropCorrection.getByLabel("Category").selectOption({label:"Reg Safe"});await safeDropCorrection.getByLabel("Amount").fill("3.22");await safeDropCorrection.getByLabel("Occurred at").fill(employeeOccurredAt);await safeDropCorrection.getByLabel("Notes").fill("Employee corrected own Safe Drop");await safeDropCorrection.getByRole("button",{name:"Save Correction"}).click();await expect(workerPage.getByText("Safe Drop correction saved and prior revisions retained.",{exact:true})).toBeVisible();await expect(workerPage.locator(".revision-item")).toHaveCount(2);await workerPage.getByRole("button",{name:"Close"}).click();await expect(employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"})).toBeVisible();await employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"}).click();await expect(formWithHeading(workerPage,"Cancel Safe Drop")).toBeVisible();await workerPage.getByRole("button",{name:"Close"}).click();
+    const safeDropCorrection=formWithHeading(workerPage,"Correct Safe Drop");await safeDropCorrection.getByLabel("Category").selectOption({label:"PNC Safe"});await safeDropCorrection.getByLabel("Amount").fill("3.22");await safeDropCorrection.getByLabel("Occurred at").fill(employeeOccurredAt);await safeDropCorrection.getByLabel("Notes").fill("Employee corrected own Safe Drop");await safeDropCorrection.getByRole("button",{name:"Save Correction"}).click();await expect(workerPage.getByText("Safe Drop correction saved and prior revisions retained.",{exact:true})).toBeVisible();await expect(workerPage.locator(".revision-item")).toHaveCount(2);await workerPage.getByRole("button",{name:"Close"}).click();await expect(employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"})).toBeVisible();await employeeSafeDropPanel.getByRole("button").filter({hasText:"USD 3.22"}).click();await expect(formWithHeading(workerPage,"Cancel Safe Drop")).toBeVisible();await workerPage.getByRole("button",{name:"Close"}).click();
     const employeePayout=formWithHeading(workerPage,"New Payout");
     await employeePayout.getByLabel("Purpose").selectOption({label:"Owner Expense"});await employeePayout.getByLabel("Method").selectOption({label:"Cash"});await employeePayout.getByLabel("Amount").fill("6.54");await employeePayout.getByLabel("Occurred at").fill(employeeOccurredAt);await employeePayout.getByLabel("Notes").fill("Employee default-authority payout");const employeePayoutResponsePromise=workerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/payouts`);await employeePayout.getByRole("button",{name:"Save Payout"}).click();
     const employeePayoutResponse=await employeePayoutResponsePromise,employeePayoutBody=await employeePayoutResponse.json() as {id:string};expect(employeePayoutResponse.status(),JSON.stringify(employeePayoutBody)).toBe(201);const employeePayoutId=employeePayoutBody.id;expect(employeePayoutId).toMatch(/^[0-9a-f-]{36}$/u);await expect(workerPage.getByText("Payout saved.",{exact:true})).toBeVisible();

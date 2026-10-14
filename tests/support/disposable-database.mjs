@@ -4,7 +4,7 @@ export async function cleanupDisposableDatabase({ admin, name, owned, closeClien
   async function attempt(action) { try { await action(); } catch (error) { errors.push(error); } }
   await attempt(closeClients);
   if (owned) {
-    const safe = /^bm_outage_[a-f0-9]{32}_test$/u.test(name) ||
+    const safe = /^mg05_[a-f0-9]{32}_test$/u.test(name) || /^bm_outage_[a-f0-9]{32}_test$/u.test(name) ||
       /^bm020(?:r1)?_[a-f0-9]{32}_test$/u.test(name) || /^bm021_[a-f0-9]{32}_test$/u.test(name) || /^bm022_[a-f0-9]{32}_test$/u.test(name);
     if (!safe) errors.push(new Error("Unsafe disposable database name."));
     if (safe) {

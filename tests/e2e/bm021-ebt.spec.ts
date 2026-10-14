@@ -1,4 +1,5 @@
 import { required } from "../support/required-value";
+import { screenshotEvidencePath } from "../support/test-evidence";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { createScheduleVersion, publishScheduleVersion, revokeShiftAssignment } from "../../packages/database/dist/index.js";
@@ -7,7 +8,7 @@ import { actorContext, createHttpTenant, createTenantActor, createSupportActor, 
 const headers = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" };
 const writes = () => ({ ...mutationHeaders(randomUUID()), "sec-fetch-site": "same-origin" });
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }])
-    test(`BM-021 EBT coverage and private history ${viewport.width}x${viewport.height}`, async ({ browser }) => {
+    test(`BM-021 EBT coverage and private history ${viewport.width}x${viewport.height}`, async ({ browser }, testInfo) => {
         const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, "Synthetic BM021");
         const loc = target.locations[0], root = `/api/v1/locations/${loc}/ebt`;
         const employees = await Promise.all([0, 1].map(i => createTenantActor(pool, target, "employee", [loc], `EBT S${i + 1}`)));
@@ -69,7 +70,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             await expect(page.getByText("All shifts received", { exact: true })).toBeVisible();
             expect(await pos()).toBe(posBefore);
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            await page.screenshot({ path: `docs/acceptance/bm021-r1-evidence/owner-${viewport.width}.png`, fullPage: true });
+            await page.screenshot({ path: screenshotEvidencePath(testInfo, `owner-${viewport.width}.png`), fullPage: true });
             await page.getByRole('button', { name: `View EBT history for Shift ${secondIndex}`, exact: true }).click();
             await page.getByLabel('Correct EBT amount', { exact: true }).fill('200.00');
             await page.getByLabel('Correction reason', { exact: true }).fill('Synthetic conflict retained values');
@@ -125,7 +126,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
                     await expect(readerPage.getByRole("button", { name: "Cancel EBT contribution", exact: true })).toHaveCount(0);
                 }
                 expect(await readerPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-                await readerPage.screenshot({ path: `docs/acceptance/bm021-r1-evidence/assignment-only-${viewport.width}.png`, fullPage: true });
+                await readerPage.screenshot({ path: screenshotEvidencePath(testInfo, `assignment-only-${viewport.width}.png`), fullPage: true });
                 expect((await readerContext.request.post(`${root}/contributions`, { headers: writes(), data: body })).status()).toBe(404);
                 for (const record of [required(personal.items[0]), required(currentS2.items[0])]) for (const action of ["corrections", "cancellation"]) {
                     expect((await readerContext.request.post(`${root}/contributions/${record.id}/${action}`, { headers: writes(), data: { expected_version: record.version, reason: "Forged", ...(action === "corrections" ? { amount: { currency: "USD", minor_units: "1" } } : {}) } })).status()).toBe(404);

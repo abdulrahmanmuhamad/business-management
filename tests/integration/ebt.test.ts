@@ -1,7 +1,8 @@
 import { required } from "../support/required-value";
 import { seedEbtPos } from "../support/ebt-pos-fixture";
 import { randomUUID } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { writeQueryPlanEvidence } from "../support/test-evidence";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabasePool, createTenantFoundation, provisionIdentity, provisionTenantPrimaryOwner, addTenantMembership, assignLocation, createScheduleVersion, publishScheduleVersion, revokeShiftAssignment, configureEbt, getEbtDay, mutateEbt, discoverEbt, delegatePermission, requestSupportGrant, approveOrExtendSupportGrant, revokeSupportGrant } from "@bm/database";
 if (existsSync(".env"))
@@ -299,7 +300,7 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
       WHERE s.tenant_id=$1 AND s.location_id=$2 AND s.business_day_id=$3`, [tenant, location, day])).rows[0]?.["QUERY PLAN"];
         expect(JSON.stringify(coveragePlan)).toContain("ebt_one_active");
         const total = (await inspect.query("SELECT count(*) FROM bm.ebt_contributions WHERE tenant_id=$1", [tenant])).rows[0]?.count;
-        writeFileSync("docs/acceptance/bm021-r1-evidence/query-plans.json", JSON.stringify({ synthetic: true, total_rows: Number(total), owned: ids.length, pages, plans, coveragePlan }, null, 2));
+        writeQueryPlanEvidence({ synthetic: true, total_rows: Number(total), owned: ids.length, pages, plans, coveragePlan });
     });
     it("platform mode cannot borrow an existing business membership without a support grant",async()=>{
       const employee=required(employees[1]);

@@ -1,6 +1,18 @@
 import { describe,expect,it } from "vitest";
 import { lotteryMinorUnits,parseLotteryCommand } from "../../apps/web/lib/lottery-api";
-import { lotteryDisplay } from "../../apps/web/app/operations/lottery-card";
+import { lotteryDisplay,lotteryAccessDenied } from "../../apps/web/app/operations/lottery-card";
+import { ApiRequestError } from "../../apps/web/app/module-client-utils";
+describe("R1 nondisclosing Lottery recovery classification",()=>{
+  it.each([401,403,404])("treats HTTP %s as inaccessible",status=>{
+    expect(lotteryAccessDenied(new ApiRequestError("Unavailable",status))).toBe(true);
+  });
+  it.each([409,422,503])("does not label HTTP %s as read-authority loss",status=>{
+    expect(lotteryAccessDenied(new ApiRequestError("Request failed",status))).toBe(false);
+  });
+  it("keeps a transport failure recoverable",()=>{
+    expect(lotteryAccessDenied(new TypeError("fetch failed"))).toBe(false);
+  });
+});
 describe("BM-022 exact money and closed Lottery input",()=>{
   it("formats independently signed AT-21 differences",()=>{
     expect(lotteryDisplay("2000",2,true)).toBe("+20.00");expect(lotteryDisplay("-1000",2,true)).toBe("-10.00");expect(lotteryDisplay("-2000",2,true)).toBe("-20.00");expect(lotteryDisplay("0",2,true)).toBe("0.00");

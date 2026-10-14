@@ -4145,11 +4145,18 @@
         },
         "amount": {
           "$ref": "#/$defs/NonnegativeMoney"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
         }
       },
       "required": [
         "expected_version",
-        "amount"
+        "amount",
+        "reason"
       ]
     },
     "EbtContribution": {
@@ -4186,6 +4193,56 @@
             "active",
             "cancelled"
           ]
+        },
+        "actor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "source": {
+          "const": "manual"
+        },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "can_view_history": {
+              "type": "boolean"
+            },
+            "can_correct": {
+              "type": "boolean"
+            },
+            "can_cancel": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "can_view_history",
+            "can_correct",
+            "can_cancel"
+          ]
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
         }
       },
       "required": [
@@ -4197,7 +4254,13 @@
         "business_date",
         "shift_assignment_id",
         "amount",
-        "status"
+        "status",
+        "actor_id",
+        "recorded_at",
+        "source",
+        "location",
+        "capabilities",
+        "currency_precision"
       ]
     },
     "EbtDay": {
@@ -4208,25 +4271,59 @@
           "$ref": "#/$defs/Date"
         },
         "subtotal": {
-          "$ref": "#/$defs/NonnegativeMoney"
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "currency": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$"
+            },
+            "minor_units": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,22})$"
+            }
+          },
+          "required": [
+            "currency",
+            "minor_units"
+          ]
         },
         "expected_shift_ids": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Id"
-          }
+          },
+          "maxItems": 1000
         },
         "missing_shift_ids": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/Id"
-          }
+          },
+          "maxItems": 1000
         },
         "contributions": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/EbtContribution"
+          },
+          "maxItems": 1000
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "shifts": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/EbtShiftCoverage"
           }
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -4234,7 +4331,10 @@
         "subtotal",
         "expected_shift_ids",
         "missing_shift_ids",
-        "contributions"
+        "contributions",
+        "currency_precision",
+        "shifts",
+        "timezone"
       ]
     },
     "LotteryCreate": {
@@ -11791,6 +11891,236 @@
       "required": [
         "items",
         "next_cursor"
+      ]
+    },
+    "EbtCancellation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "expected_version",
+        "reason"
+      ]
+    },
+    "EbtDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "author_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "editable_until": {
+          "$ref": "#/$defs/Instant"
+        },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "shift_assignment_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "amount": {
+          "$ref": "#/$defs/NonnegativeMoney"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "cancelled"
+          ]
+        },
+        "actor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "source": {
+          "const": "manual"
+        },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "can_view_history": {
+              "type": "boolean"
+            },
+            "can_correct": {
+              "type": "boolean"
+            },
+            "can_cancel": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "can_view_history",
+            "can_correct",
+            "can_cancel"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4000,
+              "pattern": "\\S"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "author_id",
+        "created_at",
+        "editable_until",
+        "business_date",
+        "shift_assignment_id",
+        "amount",
+        "status",
+        "actor_id",
+        "recorded_at",
+        "source",
+        "location",
+        "capabilities",
+        "reason",
+        "currency_precision"
+      ]
+    },
+    "EbtPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/EbtContribution"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
+    "EbtSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "version"
+      ]
+    },
+    "EbtSettingsCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "expected_version"
+      ]
+    },
+    "EbtShiftCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "shift_assignment_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "starts_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "ends_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "status": {
+          "enum": [
+            "received",
+            "missing"
+          ]
+        },
+        "can_contribute": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "shift_assignment_id",
+        "starts_at",
+        "ends_at",
+        "status",
+        "can_contribute"
       ]
     }
   }

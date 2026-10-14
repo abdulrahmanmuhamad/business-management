@@ -8,6 +8,7 @@ export const ENROLLMENT_OPERATION_WINDOW_MILLISECONDS = 60_000;
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
 export type BusinessMutationOperation =
+  | "operations.ebt.mutate"
   | "operations.fuel.mutate"
   | "operations.fuel.configure"
   | "access.location_operations_preset.apply"
@@ -48,6 +49,7 @@ export type BusinessMutationOperation =
   | "ingestion.sales.record";
 
 export type BusinessReadOperation =
+  | "operations.ebt.read"
   | "operations.fuel.read"
   | "operations.payout.revisions.read"
   | "operations.safe_drop.revisions.read"

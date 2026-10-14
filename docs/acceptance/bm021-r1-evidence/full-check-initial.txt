@@ -1,0 +1,279 @@
+$ corepack pnpm env:check && corepack pnpm lint && corepack pnpm typecheck && corepack pnpm contracts:check && corepack pnpm test:unit && corepack pnpm test:integration && corepack pnpm build && corepack pnpm test:e2e
+$ node scripts/validate-env.mjs
+Environment development is valid for Node v24.21.0 and pnpm 12.3.4; worker explicitly disabled.
+$ node scripts/verify-lint-config.mjs && eslint . --max-warnings=0
+PASS intended Next/React/hooks/import/accessibility/TypeScript lint diagnostics.
+$ corepack pnpm -r --if-present typecheck
+packages/contracts typecheck$ tsc --noEmit
+packages/ui typecheck$ tsc --noEmit
+packages/domain typecheck$ tsc --noEmit
+packages/contracts typecheck: Done
+packages/domain typecheck: Done
+packages/ui typecheck: Done
+packages/integrations typecheck$ tsc --noEmit
+packages/database typecheck$ tsc --noEmit
+packages/integrations typecheck: Done
+packages/database typecheck: Done
+apps/web typecheck$ tsc --noEmit
+packages/testing typecheck$ tsc --noEmit
+apps/worker typecheck$ tsc --noEmit
+packages/testing typecheck: Done
+apps/worker typecheck: Done
+apps/web typecheck: Done
+$ corepack pnpm --filter @bm/contracts validate
+$ node scripts/validate-contracts.mjs
+Validated OpenAPI 3.1 document, JSON Schema 2020-12 definitions, 19 event bindings, 186 schema examples (85 valid, 101 expected invalid), and 59 semantic examples (37 valid, 22 expected invalid with exact reasons).
+$ vitest run --config vitest.unit.config.ts
+
+ RUN  v5.0.0 D:/bm021-ebt-foundation-r1
+
+
+ Test Files  53 passed (53)
+      Tests  631 passed (631)
+   Start at  19:44:01
+   Duration  34.39s (tests 84%, import 11%, transform 4%, worker 1%)
+
+    Isolate  53 workers spawned · ~200ms startup each (spawn + environment, per file)
+             at least ~5.09s faster with isolate: false — reuses workers across files instead of one per file
+
+$ node scripts/run-test-migrations.mjs && vitest run --config vitest.integration.config.ts --no-file-parallelism
+unchanged 001_foundation_identity.sql
+unchanged 002_mutation_primitives.sql
+unchanged 003_location_contract.sql
+unchanged 004_delivery_lifecycle.sql
+unchanged 005_identity_sessions.sql
+unchanged 006_access_policy.sql
+unchanged 007_support_grants.sql
+unchanged 008_auth_security_remediation.sql
+unchanged 009_support_scope_policy.sql
+unchanged 010_authority_reconciliation.sql
+unchanged 011_canonical_support_location_scope.sql
+unchanged 012_evidence_metadata.sql
+unchanged 013_durable_jobs.sql
+unchanged 014_evidence_storage_key_constraint.sql
+unchanged 015_mg02_security_remediation.sql
+unchanged 016_worker_queue_command_boundary.sql
+unchanged 017_worker_capability_authority.sql
+unchanged 018_app_delivery_capability_confidentiality.sql
+unchanged 019_evidence_intake_authority.sql
+unchanged 020_evidence_content_commands.sql
+unchanged 021_evidence_verification_queue.sql
+unchanged 022_evidence_verification_queue_poisoning_remediation.sql
+unchanged 023_evidence_verify_canonical_payload.sql
+unchanged 024_evidence_verify_operation_recovery.sql
+unchanged 025_evidence_upload_context.sql
+unchanged 026_evidence_upload_context_authenticated_authority.sql
+unchanged 027_schedule_foundation.sql
+unchanged 028_bm009_schedule_contract_bridge.sql
+unchanged 029_bm009_schedule_read_replay_hardening.sql
+unchanged 030_bm010_live_access_foundation.sql
+unchanged 031_bm011_support_grants.sql
+unchanged 032_mg04_operations_safe_drops.sql
+unchanged 033_mg04_business_day_concurrency.sql
+unchanged 034_mg04_operations_payouts.sql
+unchanged 035_bm013_foundation_followup.sql
+unchanged 036_bm014_payout_revisions.sql
+unchanged 037_bm014_cancellation_reason_visibility.sql
+unchanged 038_bm015_timekeeping_foundation.sql
+unchanged 039_bm015_application_foundation_bridge.sql
+unchanged 040_bm015_manager_time_log_creation.sql
+unchanged 041_bm015_employee_location_creation.sql
+unchanged 042_bm016_payroll_advances_allocations.sql
+unchanged 043_bm016_application_contract_alignment.sql
+unchanged 044_bm017_pos_reports_sales.sql
+unchanged 045_empty_payout_day_snapshot.sql
+unchanged 046_v1_discovery.sql
+unchanged 047_schedule_people_discovery.sql
+unchanged 048_payout_snapshot_business_day_guard.sql
+unchanged 049_v1_configuration_support_bootstrap.sql
+unchanged 050_v1_configuration_helper_execute_hardening.sql
+unchanged 051_v1_first_business_bootstrap.sql
+unchanged 052_v1_controlled_user_enrollment.sql
+unchanged 053_v1_daily_operations_readiness.sql
+unchanged 054_v1_transaction_lifecycle.sql
+unchanged 055_v1_daily_operations_qa_remediation.sql
+unchanged 056_v1_operations_admin_ux.sql
+unchanged 057_v1_operations_admin_ux_qa_remediation.sql
+unchanged 058_employee_operations_defaults_and_schedule_picker.sql
+unchanged 059_personal_entries_capability_ux.sql
+unchanged 060_schedule_override_coverage_ux.sql
+unchanged 061_schedule_coverage_qa_remediation.sql
+unchanged 062_schedule_publication_review_receipts.sql
+unchanged 063_weekly_workforce_comparison.sql
+unchanged 064_weekly_workforce_privacy_remediation.sql
+unchanged 065_bm020_fuel_operations.sql
+unchanged 066_bm020_employee_fuel_history.sql
+unchanged 067_bm021_ebt_shift_contributions.sql
+unchanged 068_bm021_assignment_ebt_reads.sql
+
+ RUN  v5.0.0 D:/bm021-ebt-foundation-r1
+
+ ❯ tests/integration/ebt.test.ts (15 tests | 1 failed) 7229ms
+   ❯ BM-021 AT-20 persisted EBT and authority (15)
+     × assignment loss denies continuation of shared revision pages 69ms
+applied 001_foundation_identity.sql
+applied 002_mutation_primitives.sql
+applied 003_location_contract.sql
+applied 004_delivery_lifecycle.sql
+applied 005_identity_sessions.sql
+applied 006_access_policy.sql
+applied 007_support_grants.sql
+applied 008_auth_security_remediation.sql
+applied 009_support_scope_policy.sql
+applied 010_authority_reconciliation.sql
+applied 011_canonical_support_location_scope.sql
+applied 012_evidence_metadata.sql
+applied 013_durable_jobs.sql
+applied 014_evidence_storage_key_constraint.sql
+applied 015_mg02_security_remediation.sql
+applied 016_worker_queue_command_boundary.sql
+applied 017_worker_capability_authority.sql
+applied 018_app_delivery_capability_confidentiality.sql
+applied 019_evidence_intake_authority.sql
+applied 020_evidence_content_commands.sql
+applied 021_evidence_verification_queue.sql
+applied 022_evidence_verification_queue_poisoning_remediation.sql
+applied 023_evidence_verify_canonical_payload.sql
+applied 024_evidence_verify_operation_recovery.sql
+applied 025_evidence_upload_context.sql
+applied 026_evidence_upload_context_authenticated_authority.sql
+applied 027_schedule_foundation.sql
+applied 028_bm009_schedule_contract_bridge.sql
+applied 029_bm009_schedule_read_replay_hardening.sql
+applied 030_bm010_live_access_foundation.sql
+applied 031_bm011_support_grants.sql
+applied 032_mg04_operations_safe_drops.sql
+applied 033_mg04_business_day_concurrency.sql
+applied 034_mg04_operations_payouts.sql
+applied 035_bm013_foundation_followup.sql
+applied 036_bm014_payout_revisions.sql
+applied 037_bm014_cancellation_reason_visibility.sql
+applied 038_bm015_timekeeping_foundation.sql
+applied 039_bm015_application_foundation_bridge.sql
+applied 040_bm015_manager_time_log_creation.sql
+applied 041_bm015_employee_location_creation.sql
+applied 042_bm016_payroll_advances_allocations.sql
+applied 043_bm016_application_contract_alignment.sql
+applied 044_bm017_pos_reports_sales.sql
+applied 045_empty_payout_day_snapshot.sql
+applied 046_v1_discovery.sql
+applied 047_schedule_people_discovery.sql
+applied 048_payout_snapshot_business_day_guard.sql
+applied 049_v1_configuration_support_bootstrap.sql
+applied 050_v1_configuration_helper_execute_hardening.sql
+applied 051_v1_first_business_bootstrap.sql
+applied 052_v1_controlled_user_enrollment.sql
+applied 053_v1_daily_operations_readiness.sql
+applied 054_v1_transaction_lifecycle.sql
+applied 055_v1_daily_operations_qa_remediation.sql
+applied 056_v1_operations_admin_ux.sql
+applied 057_v1_operations_admin_ux_qa_remediation.sql
+applied 058_employee_operations_defaults_and_schedule_picker.sql
+applied 059_personal_entries_capability_ux.sql
+applied 060_schedule_override_coverage_ux.sql
+applied 061_schedule_coverage_qa_remediation.sql
+applied 062_schedule_publication_review_receipts.sql
+applied 063_weekly_workforce_comparison.sql
+applied 064_weekly_workforce_privacy_remediation.sql
+applied 065_bm020_fuel_operations.sql
+applied 066_bm020_employee_fuel_history.sql
+applied 067_bm021_ebt_shift_contributions.sql
+applied 068_bm021_assignment_ebt_reads.sql
+C:\Program Files\nodejs\node.exe: --bm-invalid-node-option is not allowed in NODE_OPTIONS
+applied 001_foundation_identity.sql
+applied 002_mutation_primitives.sql
+applied 003_location_contract.sql
+applied 004_delivery_lifecycle.sql
+applied 005_identity_sessions.sql
+applied 006_access_policy.sql
+applied 007_support_grants.sql
+applied 008_auth_security_remediation.sql
+applied 009_support_scope_policy.sql
+applied 010_authority_reconciliation.sql
+applied 011_canonical_support_location_scope.sql
+applied 012_evidence_metadata.sql
+applied 013_durable_jobs.sql
+applied 014_evidence_storage_key_constraint.sql
+applied 015_mg02_security_remediation.sql
+applied 016_worker_queue_command_boundary.sql
+applied 017_worker_capability_authority.sql
+applied 018_app_delivery_capability_confidentiality.sql
+applied 019_evidence_intake_authority.sql
+applied 020_evidence_content_commands.sql
+applied 021_evidence_verification_queue.sql
+applied 022_evidence_verification_queue_poisoning_remediation.sql
+applied 023_evidence_verify_canonical_payload.sql
+applied 024_evidence_verify_operation_recovery.sql
+applied 025_evidence_upload_context.sql
+applied 026_evidence_upload_context_authenticated_authority.sql
+applied 027_schedule_foundation.sql
+applied 028_bm009_schedule_contract_bridge.sql
+applied 029_bm009_schedule_read_replay_hardening.sql
+applied 030_bm010_live_access_foundation.sql
+applied 031_bm011_support_grants.sql
+applied 032_mg04_operations_safe_drops.sql
+applied 033_mg04_business_day_concurrency.sql
+applied 034_mg04_operations_payouts.sql
+applied 035_bm013_foundation_followup.sql
+applied 036_bm014_payout_revisions.sql
+applied 037_bm014_cancellation_reason_visibility.sql
+applied 038_bm015_timekeeping_foundation.sql
+applied 039_bm015_application_foundation_bridge.sql
+applied 040_bm015_manager_time_log_creation.sql
+applied 041_bm015_employee_location_creation.sql
+applied 042_bm016_payroll_advances_allocations.sql
+applied 043_bm016_application_contract_alignment.sql
+applied 044_bm017_pos_reports_sales.sql
+applied 045_empty_payout_day_snapshot.sql
+applied 046_v1_discovery.sql
+applied 047_schedule_people_discovery.sql
+applied 048_payout_snapshot_business_day_guard.sql
+applied 049_v1_configuration_support_bootstrap.sql
+applied 050_v1_configuration_helper_execute_hardening.sql
+applied 051_v1_first_business_bootstrap.sql
+applied 052_v1_controlled_user_enrollment.sql
+applied 053_v1_daily_operations_readiness.sql
+applied 054_v1_transaction_lifecycle.sql
+applied 055_v1_daily_operations_qa_remediation.sql
+applied 056_v1_operations_admin_ux.sql
+applied 057_v1_operations_admin_ux_qa_remediation.sql
+applied 058_employee_operations_defaults_and_schedule_picker.sql
+applied 059_personal_entries_capability_ux.sql
+applied 060_schedule_override_coverage_ux.sql
+applied 061_schedule_coverage_qa_remediation.sql
+applied 062_schedule_publication_review_receipts.sql
+applied 063_weekly_workforce_comparison.sql
+applied 064_weekly_workforce_privacy_remediation.sql
+applied 065_bm020_fuel_operations.sql
+applied 066_bm020_employee_fuel_history.sql
+applied 067_bm021_ebt_shift_contributions.sql
+applied 068_bm021_assignment_ebt_reads.sql
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/integration/ebt.test.ts > BM-021 AT-20 persisted EBT and authority > assignment loss denies continuation of shared revision pages
+AssertionError: expected error: invalid input syntax for type inte… { …(15) } to match object { code: 'BM404' }
+(17 matching properties omitted from actual)
+
+- Expected
++ Received
+
+- {
+-   "code": "BM404",
++ DatabaseError {
++   "code": "22P02",
+  }
+
+ ❯ tests/integration/ebt.test.ts:211:174
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 49 passed (50)
+      Tests  1 failed | 749 passed (750)
+   Start at  19:44:37
+   Duration  475.19s (tests 98%, import 2%)
+
+[ELIFECYCLE] Command failed with exit code 1.
+[ELIFECYCLE] Command failed with exit code 1.

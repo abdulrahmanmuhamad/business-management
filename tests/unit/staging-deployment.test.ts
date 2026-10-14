@@ -174,14 +174,16 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(66);
-    expect(migrations.at(-1)).toBe("066_bm020_employee_fuel_history.sql");
+    expect(migrations).toHaveLength(68);
+    expect(migrations.at(-1)).toBe("068_bm021_assignment_ebt_reads.sql");
     const preservation=spawnSync("git",["diff","--exit-code","c40686664193c439f0894a650ad9f17948819075","--",
       ...migrations.slice(0,64).map(name=>`packages/database/migrations/${name}`)]);
     expect(preservation.status,preservation.stdout.toString("utf8")).toBe(0);
     const candidatePreservation=spawnSync("git",["diff","--exit-code","66d8621db128bf0fbd5f6434432698892605058c","--",
       ...migrations.slice(0,65).map(name=>`packages/database/migrations/${name}`)]);
     expect(candidatePreservation.status,candidatePreservation.stdout.toString("utf8")).toBe(0);
+    const r1Preservation=spawnSync("git",["diff","--exit-code","753e7c843629816a082087f11e1ddaae14a10232","--",...migrations.slice(0,67).map(name=>`packages/database/migrations/${name}`)]);
+    expect(r1Preservation.status,r1Preservation.stdout.toString("utf8")).toBe(0);
   });
 
   it("validates an old-release recovery manifest as its recorded head without relabelling it", () => {

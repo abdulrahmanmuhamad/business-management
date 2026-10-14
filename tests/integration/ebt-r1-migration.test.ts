@@ -4,7 +4,7 @@ import { existsSync,readFileSync,readdirSync } from "node:fs";
 import { afterAll,beforeAll,describe,expect,it } from "vitest";
 import { createOwnedDatabasePool,endOwnedDatabasePool } from "../support/owned-database-pool";
 import { cleanupDisposableDatabase } from "../support/disposable-database.mjs";
-import { createDatabasePool,createTenantFoundation,provisionIdentity,provisionTenantPrimaryOwner,createSafeDrop,discoverFuel,mutateFuel,addTenantMembership,assignLocation,createScheduleVersion,publishScheduleVersion,configureEbt,mutateEbt,getEbtDay } from "@bm/database";
+import { submitPosReport, recordEvidencedSales, createDatabasePool,createTenantFoundation,provisionIdentity,provisionTenantPrimaryOwner,createSafeDrop,discoverFuel,mutateFuel,addTenantMembership,assignLocation,createScheduleVersion,publishScheduleVersion,configureEbt,mutateEbt,getEbtDay } from "@bm/database";
 if(existsSync(".env"))process.loadEnvFile(".env");
 const url=process.env.TEST_MIGRATION_DATABASE_URL;if(!url)throw new Error("Test migration URL required");
 const name=`bm021_${randomUUID().replaceAll("-","")}_test`,admin=createDatabasePool(url);
@@ -76,7 +76,7 @@ describe("BM-021 exact populated 067 upgrade and fault rollback",()=>{
       expect((await pool.query("SELECT bm.resolve_operations_authority($1,$2,$3,'employee',NULL,$4,'view',ARRAY['operations.*'],false,clock_timestamp())->>'allowed' AS allowed",[tenant,reader,readerMember,location])).rows[0]?.allowed).toBe("true");
       await expect(configureEbt(runtime,{sessionId:readerSession,locationId:location})).rejects.toMatchObject({code:"BM404"});
       await expect(getEbtDay(runtime,{sessionId:readerSession,locationId:location,businessDate:date})).rejects.toMatchObject({code:"BM404"});
-      await seedEbtPos(runtime,pool,{tenant,location,ownerId:actor,sessionId:session,date:"2026-10-12"});
+      await seedEbtPos({ submitPosReport, recordEvidencedSales }, runtime,pool,{tenant,location,ownerId:actor,sessionId:session,date:"2026-10-12"});
     }finally{await endOwnedDatabasePool(runtime);}
     before=await fingerprint();
   });

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { submitPosReport, recordEvidencedSales, type DatabasePool } from "../../packages/database/dist/index.js";
+import type { submitPosReport as SubmitPosReport, recordEvidencedSales as RecordEvidencedSales, DatabasePool } from "../../packages/database/src/index";
 
 /** Local synthetic evidence metadata; no claim of real POS integration or files. */
-export async function seedEbtPos(pool:DatabasePool, inspector:DatabasePool, input:{tenant:string;location:string;ownerId:string;sessionId:string;date:string}) {
+export async function seedEbtPos({ submitPosReport, recordEvidencedSales }: { submitPosReport: typeof SubmitPosReport; recordEvidencedSales: typeof RecordEvidencedSales }, pool:DatabasePool, inspector:DatabasePool, input:{tenant:string;location:string;ownerId:string;sessionId:string;date:string}) {
   const id=randomUUID(),client=await inspector.connect();
   try {
     await client.query("BEGIN");

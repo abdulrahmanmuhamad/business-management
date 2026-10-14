@@ -2,7 +2,7 @@ import { required } from "../support/required-value";
 import { screenshotEvidencePath } from "../support/test-evidence";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { createScheduleVersion, publishScheduleVersion, revokeShiftAssignment } from "../../packages/database/dist/index.js";
+import { submitPosReport, recordEvidencedSales, createScheduleVersion, publishScheduleVersion, revokeShiftAssignment } from "../../packages/database/dist/index.js";
 import { seedEbtPos } from "../support/ebt-pos-fixture";
 import { actorContext, createHttpTenant, createTenantActor, createSupportActor, grantPermission, inspectionPool, mutationHeaders, runtimePool } from "./bm013-http-helpers.js";
 const headers = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" };
@@ -30,7 +30,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             const body = { business_date: date, shift_assignment_id: published.assignmentIds[0], amount: { currency: "USD", minor_units: "0" } };
             expect((await s1.request.post(`${root}/contributions`, { headers: writes(), data: body })).status()).toBe(404);
             expect((await owner.request.post(`${root}/settings`, { headers: writes(), data: { enabled: true, expected_version: 0 } })).status()).toBe(200);
-            await seedEbtPos(pool, inspect, { tenant: target.tenantId, location: loc, ownerId: target.owner.userId, sessionId: target.owner.sessionId, date });
+            await seedEbtPos({ submitPosReport, recordEvidencedSales }, pool, inspect, { tenant: target.tenantId, location: loc, ownerId: target.owner.userId, sessionId: target.owner.sessionId, date });
             const pos = async () => JSON.stringify((await inspect.query("SELECT to_jsonb(s) AS value FROM bm.evidenced_sales s WHERE tenant_id=$1", [target.tenantId])).rows);
             const posBefore = await pos();
             expect(JSON.parse(posBefore)).toHaveLength(1);

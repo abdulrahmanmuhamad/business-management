@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { writeQueryPlanEvidence } from "../support/test-evidence";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDatabasePool, createTenantFoundation, provisionIdentity, provisionTenantPrimaryOwner, addTenantMembership, assignLocation, createScheduleVersion, publishScheduleVersion, revokeShiftAssignment, configureEbt, getEbtDay, mutateEbt, discoverEbt, delegatePermission, requestSupportGrant, approveOrExtendSupportGrant, revokeSupportGrant } from "@bm/database";
+import { submitPosReport, recordEvidencedSales, createDatabasePool, createTenantFoundation, provisionIdentity, provisionTenantPrimaryOwner, addTenantMembership, assignLocation, createScheduleVersion, publishScheduleVersion, revokeShiftAssignment, configureEbt, getEbtDay, mutateEbt, discoverEbt, delegatePermission, requestSupportGrant, approveOrExtendSupportGrant, revokeSupportGrant } from "@bm/database";
 if (existsSync(".env"))
     process.loadEnvFile(".env");
 const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? ""), inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
@@ -66,7 +66,7 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
     });
     it("S1 explicit zero is received, S2 missing; S2 100.00 completes coverage without changing POS", async () => {
         const pos = async () => JSON.stringify((await inspect.query("SELECT to_jsonb(s) AS value FROM bm.evidenced_sales s WHERE tenant_id=$1 ORDER BY id", [tenant])).rows);
-        await seedEbtPos(pool, inspect, { tenant, location, ownerId, sessionId: owner, date });
+        await seedEbtPos({ submitPosReport, recordEvidencedSales }, pool, inspect, { tenant, location, ownerId, sessionId: owner, date });
         const before = await pos();
         expect(JSON.parse(before)).toHaveLength(1);
         await create(0, "0", s1Key);

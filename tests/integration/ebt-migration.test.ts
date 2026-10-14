@@ -4,7 +4,7 @@ import { existsSync,readFileSync,readdirSync } from "node:fs";
 import { afterAll,beforeAll,describe,expect,it } from "vitest";
 import { createOwnedDatabasePool,endOwnedDatabasePool } from "../support/owned-database-pool";
 import { cleanupDisposableDatabase } from "../support/disposable-database.mjs";
-import { createDatabasePool,createTenantFoundation,provisionIdentity,provisionTenantPrimaryOwner,createSafeDrop,discoverFuel,mutateFuel } from "@bm/database";
+import { submitPosReport, recordEvidencedSales, createDatabasePool,createTenantFoundation,provisionIdentity,provisionTenantPrimaryOwner,createSafeDrop,discoverFuel,mutateFuel } from "@bm/database";
 if(existsSync(".env"))process.loadEnvFile(".env");
 const url=process.env.TEST_MIGRATION_DATABASE_URL;if(!url)throw new Error("Test migration URL required");
 const name=`bm021_${randomUUID().replaceAll("-","")}_test`,admin=createDatabasePool(url);
@@ -55,7 +55,7 @@ describe("BM-021 exact populated 066 upgrade and fault rollback",()=>{
         grade_id:grade,tank_id:tank,shift_assignment_id:null,kind:"delivery",gallons:"10.000001",occurred_at:"2026-10-12T12:00:00Z",expected_worksheet_version:0}});
       await mutateFuel(runtime,{sessionId:session,locationId:location,action:"correct",recordId:String(contribution.id),idempotencyKey:randomUUID(),payload:{
         expected_version:1,gallons:"11",occurred_at:"2026-10-12T12:00:00Z",reason:"Synthetic populated 066 revision"}});
-      await seedEbtPos(runtime,pool,{tenant,location,ownerId:actor,sessionId:session,date:"2026-10-12"});
+      await seedEbtPos({ submitPosReport, recordEvidencedSales }, runtime,pool,{tenant,location,ownerId:actor,sessionId:session,date:"2026-10-12"});
     }finally{await endOwnedDatabasePool(runtime);}
     before=await fingerprint();
   });

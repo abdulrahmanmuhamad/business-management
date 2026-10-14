@@ -40,7 +40,7 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
             relations.push(await assignLocation(pool, { tenantId: tenant, actorUserId: ownerId, membershipId: member, locationId: location, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID() }));
             employees.push({ session: await session(user), user, member, assignment: "" });
         }
-        const now = Math.floor(Date.now() / 1000) * 1000, start = new Date(now - 3600000), end = new Date(now + 3600000);
+        const now = Math.floor(Date.now() / 1000) * 1000, start = new Date(Math.max(now - 3600000, Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00Z"))), end = new Date(now + 3600000);
         date = new Date(now).toISOString().slice(0, 10);
         const draft = await createScheduleVersion(pool, { ...base(), label: "Synthetic EBT S1 S2", idempotencyKey: randomUUID() });
         const published = await publishScheduleVersion(pool, { sessionId: owner, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
@@ -101,9 +101,47 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
         expect(await create(1, "10000", keys[index])).toEqual(result.status === "fulfilled" ? result.value : null);
         await expect(create(1, "10001", keys[index])).rejects.toMatchObject({ code: "BM409", constraint: "ebt_idempotency_conflict" });
     });
+    it("assignment-only reads use Operations defaults without manufacturing shift writes", async () => {
+        const user = await provisionIdentity(pool, { email: `ebt-reader-${randomUUID()}@example.test`, name: "Synthetic assignment reader", emailVerified: true });
+        const member = await addTenantMembership(pool, { tenantId: tenant, actorUserId: ownerId, subjectUserId: user, role: "employee", idempotencyKey: randomUUID() });
+        const actor = await session(user), scope = { sessionId: actor, locationId: location };
+        await expect(configureEbt(pool, scope)).rejects.toMatchObject({ code: "BM404" });
+        const relationship = await assignLocation(pool, { tenantId: tenant, actorUserId: ownerId, membershipId: member, locationId: location, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+        const settings = await configureEbt(pool, scope);
+        expect(settings.enabled).toBe(true);
+        const day = await getEbtDay(pool, { ...scope, businessDate: date });
+        expect(day.shifts).toHaveLength(2);
+        expect(day.shifts.every(shift => shift.can_contribute === false)).toBe(true);
+        expect(JSON.stringify(day)).not.toMatch(/payroll|permission|support_grant|outbox|audit|notes|reason/u);
+        for (const employee of employees) {
+            await expect(mutateEbt(pool, { ...scope, action: "create", idempotencyKey: randomUUID(), payload: { business_date: date, shift_assignment_id: employee.assignment, amount: { currency: "USD", minor_units: "1" } } })).rejects.toMatchObject({ code: "BM404" });
+        }
+        for (const record of day.contributions) for (const action of ["correct", "cancel"] as const) {
+            await expect(mutateEbt(pool, { ...scope, action, recordId: String(record.id), idempotencyKey: randomUUID(), payload: { expected_version: record.version, reason: "Forged coworker mutation", ...(action === "correct" ? { amount: { currency: "USD", minor_units: "1" } } : {}) } })).rejects.toMatchObject({ code: "BM404" });
+        }
+        await expect(getEbtDay(pool, { ...scope, locationId: randomUUID(), businessDate: date })).rejects.toMatchObject({ code: "BM404" });
+        const foreignTenant = randomUUID(), foreignLocation = randomUUID(), foreignSession = randomUUID();
+        await createTenantFoundation(pool, { tenantId: foreignTenant, legalEntityId: randomUUID(), locationId: foreignLocation, tenantName: "Synthetic foreign EBT", legalEntityName: "Synthetic foreign entity", locationName: "Synthetic foreign station", locationType: "gas_station", timezone: "UTC", currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
+        await provisionTenantPrimaryOwner(pool, foreignTenant, ownerId);
+        await pool.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+            VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`, [foreignSession, ownerId, randomUUID(), foreignTenant]);
+        await expect(configureEbt(pool, { sessionId: foreignSession, locationId: location })).rejects.toMatchObject({ code: "BM404" });
+        await expect(getEbtDay(pool, { sessionId: foreignSession, locationId: location, businessDate: date })).rejects.toMatchObject({ code: "BM404" });
+        await expect(configureEbt(pool, { ...scope, locationId: foreignLocation })).rejects.toMatchObject({ code: "BM404" });
+        for (const change of ["active_from='2099-01-01'", "active_from='2020-01-01',active_until='2020-01-02'", "active_until=NULL,status='inactive'"]) {
+            await inspect.query(`UPDATE bm.employee_location_assignments SET ${change},version=version+1 WHERE tenant_id=$1 AND id=$2`, [tenant, relationship]);
+            await expect(configureEbt(pool, scope)).rejects.toMatchObject({ code: "BM404" });
+            await expect(getEbtDay(pool, { ...scope, businessDate: date })).rejects.toMatchObject({ code: "BM404" });
+        }
+        await inspect.query("UPDATE bm.employee_location_assignments SET status='active',active_from='2020-01-01',active_until=NULL,version=version+1 WHERE tenant_id=$1 AND id=$2", [tenant, relationship]);
+        expect((await configureEbt(pool, scope)).enabled).toBe(true);
+        await inspect.query("UPDATE bm.tenant_memberships SET status='revoked',revoked_at=statement_timestamp(),version=version+1 WHERE tenant_id=$1 AND id=$2", [tenant, member]);
+        await expect(configureEbt(pool, scope)).rejects.toMatchObject({ code: "BM404" });
+        await expect(discoverEbt(pool, { sessionId: actor, personal: true, collection: "contributions" })).rejects.toMatchObject({ code: "BM404" });
+    });
     it("live loss retains private own discovery and history, revoked membership closes it", async () => {
         await revokeShiftAssignment(pool, { sessionId: owner, assignmentId: required(employees[0]).assignment, expectedAssignmentVersion: 1, expectedScheduleVersion: version, reason: "Synthetic live loss", idempotencyKey: randomUUID() });
-        await expect(getEbtDay(pool, { sessionId: required(employees[0]).session, locationId: location, businessDate: date })).rejects.toMatchObject({ code: "BM404" });
+        expect((await getEbtDay(pool, { sessionId: required(employees[0]).session, locationId: location, businessDate: date })).shifts).toHaveLength(2);
         await expect(create(0,"0",s1Key)).rejects.toMatchObject({code:"BM404"});
         const page = await discoverEbt(pool, { sessionId: required(employees[0]).session, personal: true, collection: "contributions" });
         expect(page.items).toHaveLength(1);
@@ -111,6 +149,7 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
         const history = await discoverEbt(pool, { sessionId: required(employees[0]).session, personal: true, collection: "revisions", contributionId: String(required(page.items[0]).id) });
         expect(history.items).toHaveLength(1);
         await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive',version=version+1 WHERE tenant_id=$1 AND employee_membership_id=$2", [tenant, required(employees[0]).member]);
+        await expect(getEbtDay(pool, { sessionId: required(employees[0]).session, locationId: location, businessDate: date })).rejects.toMatchObject({ code: "BM404" });
         expect((await discoverEbt(pool, { sessionId: required(employees[0]).session, personal: true, collection: "detail", contributionId: String(required(page.items[0]).id) })).items).toBeUndefined();
         await inspect.query("UPDATE bm.tenant_memberships SET status='revoked',revoked_at=statement_timestamp(),version=version+1 WHERE tenant_id=$1 AND id=$2", [tenant, required(employees[0]).member]);
         await expect(discoverEbt(pool, { sessionId: required(employees[0]).session, personal: true, collection: "contributions" })).rejects.toMatchObject({ code: "BM404" });
@@ -165,6 +204,20 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
                 await expect(mutateEbt(pool, command)).rejects.toMatchObject({ code: "BM404" });
             await pool.query("UPDATE bm_auth.sessions SET selected_tenant_id=NULL,selected_support_grant_id=NULL WHERE id=$1", [actor]);
         }
+    });
+    it("assignment loss denies continuation of shared revision pages", async () => {
+        const user = await provisionIdentity(pool, { email: `ebt-pages-${randomUUID()}@example.test`, name: "Synthetic page reader", emailVerified: true });
+        const member = await addTenantMembership(pool, { tenantId: tenant, actorUserId: ownerId, subjectUserId: user, role: "employee", idempotencyKey: randomUUID() });
+        const relation = await assignLocation(pool, { tenantId: tenant, actorUserId: ownerId, membershipId: member, locationId: location, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+        const actor = await session(user);
+        const record = required((await getEbtDay(pool, { ...base(), businessDate: date })).contributions.find(c => c.shift_assignment_id === required(employees[1]).assignment));
+        const scope = { sessionId: actor, locationId: location, personal: false, collection: "revisions" as const, contributionId: String(record.id), limit: 1 };
+        const page = await discoverEbt(pool, scope);
+        expect(page.items).toHaveLength(1);
+        expect(page.next).not.toBeNull();
+        expect(page.last_version).toBe(1);
+        await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive',version=version+1 WHERE tenant_id=$1 AND id=$2", [tenant, relation]);
+        await expect(discoverEbt(pool, { ...scope, afterVersion: required(page.last_version), asOf: page.as_of, authority: page.authority, headVersion: required(page.head_version) })).rejects.toMatchObject({ code: "BM404" });
     });
     it("correction versus cancellation has one versioned winner and cancellation replay retains history", async () => {
         const r = required((await getEbtDay(pool, { ...base(), businessDate: date })).contributions.find(c => c.shift_assignment_id === required(employees[1]).assignment));
@@ -246,7 +299,7 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
       WHERE s.tenant_id=$1 AND s.location_id=$2 AND s.business_day_id=$3`, [tenant, location, day])).rows[0]?.["QUERY PLAN"];
         expect(JSON.stringify(coveragePlan)).toContain("ebt_one_active");
         const total = (await inspect.query("SELECT count(*) FROM bm.ebt_contributions WHERE tenant_id=$1", [tenant])).rows[0]?.count;
-        writeFileSync("docs/acceptance/bm021-evidence/query-plans.json", JSON.stringify({ synthetic: true, total_rows: Number(total), owned: ids.length, pages, plans, coveragePlan }, null, 2));
+        writeFileSync("docs/acceptance/bm021-r1-evidence/query-plans.json", JSON.stringify({ synthetic: true, total_rows: Number(total), owned: ids.length, pages, plans, coveragePlan }, null, 2));
     });
     it("platform mode cannot borrow an existing business membership without a support grant",async()=>{
       const employee=required(employees[1]);

@@ -3,6 +3,7 @@ import type { EffectiveGrant, PermissionAction } from "@bm/domain";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
 import { OperationsClient } from "./operations-client";
 import { policyPool } from "../../lib/server-context";
+import { ebtSettingsFailure } from "../../lib/ebt-page";
 
 interface OperationsPageProps {
   readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
@@ -71,13 +72,16 @@ async function OperationsForLocation({ current, locationId, locationName }: {
   const accessMessage = !baseAllows("view") ? "Operations permission missing."
     : !canCreate ? "Operations creation permission missing." : "";
   const ebt = await configureEbt(policyPool(), { sessionId:current.session.session.id,locationId,
-    ...(current.policy.supportGrantId===undefined?{}:{supportGrantId:current.policy.supportGrantId}) }).catch(()=>({enabled:false,version:0}));
-  return <OperationsClient ebtEnabled={ebt.enabled} key={locationId} locationId={locationId} locationName={locationName}
+    ...(current.policy.supportGrantId===undefined?{}:{supportGrantId:current.policy.supportGrantId}) }).catch(ebtSettingsFailure);
+  return <>
+    {"error" in ebt && <p role="alert">{ebt.error}</p>}
+    <OperationsClient ebtEnabled={"enabled" in ebt && ebt.enabled} key={locationId} locationId={locationId} locationName={locationName}
     defaultBusinessDate={about?.current_business_date ?? ""} canView={canView}
     timezone={about?.timezone ?? "UTC"} businessDayCutoff={about?.business_day_cutoff ?? "00:00:00"}
     evaluatedAt={new Date().toISOString()}
     canCreate={canCreate} canEdit={canEdit} canCancel={canCancel}
     canViewEvidence={canViewEvidence} canUsePayroll={canUsePayroll}
     isEmployee={employee} membershipId={current.policy.membership?.membershipId ?? ""}
-    accessMessage={accessMessage} />;
+    accessMessage={accessMessage} />
+  </>;
 }

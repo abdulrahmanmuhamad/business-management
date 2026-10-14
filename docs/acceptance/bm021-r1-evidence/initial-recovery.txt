@@ -1,0 +1,38 @@
+$ vitest run --config vitest.unit.config.ts "tests/unit/ebt.test.ts" "tests/unit/ebt-page.test.ts" "tests/unit/historical-restore-wrapper.test.ts" "tests/unit/staging-deployment.test.ts"
+
+ RUN  v5.0.0 D:/bm021-ebt-foundation-r1
+
+ ❯ tests/unit/historical-restore-wrapper.test.ts (30 tests | 2 failed) 30803ms
+   ❯ bounded historical restore wrapper (30)
+     × selects candidate code and preserves historical identity 064_weekly_workforce_privacy_remediatio… 926ms
+     × selects candidate code and preserves historical identity 067_bm021_ebt_shift_contributions.sql 916ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  tests/unit/historical-restore-wrapper.test.ts > bounded historical restore wrapper > selects candidate code and preserves historical identity 064_weekly_workforce_privacy_remediatio…
+ FAIL  tests/unit/historical-restore-wrapper.test.ts > bounded historical restore wrapper > selects candidate code and preserves historical identity 067_bm021_ebt_shift_contributions.sql
+AssertionError: expected 1 to be +0 // Object.is equality
+
+- Expected
++ Received
+
+- 0
++ 1
+
+ ❯ tests/unit/historical-restore-wrapper.test.ts:118:29
+    116|       writeFileSync(f.historical, historicalRecord);
+    117|       const result = f.run([`20260930T172652Z-${sha.slice(0, 12)}`, "-…
+    118|       expect(result.status).toBe(0);
+       |                             ^
+    119|       expect(result.calls).toContain(`--env-file\n${posixPath(f.candid…
+    120|       expect(result.calls).not.toContain(posixPath(f.historical));
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+
+ Test Files  1 failed | 3 passed (4)
+      Tests  2 failed | 55 passed (57)
+   Start at  19:42:46
+   Duration  31.59s (tests 96%, transform 3%, import 1%)
+
+[ELIFECYCLE] Command failed with exit code 1.

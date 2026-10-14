@@ -16,7 +16,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         if (!owner || !s1 || !s2)
             throw Error("contexts missing");
         try {
-            const now = Math.floor(Date.now() / 1000) * 1000, start = new Date(now - 3600000), end = new Date(now + 3600000), date = new Date(now).toISOString().slice(0, 10);
+            const now = Math.floor(Date.now() / 1000) * 1000, start = new Date(Math.max(now - 3600000, Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00Z"))), end = new Date(now + 3600000), date = new Date(now).toISOString().slice(0, 10);
             const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId: loc, label: "Synthetic EBT", idempotencyKey: randomUUID() });
             const published = await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
                 assignments: employees.map(actor => ({ employeeLocationId: required(actor.employeeLocationIds[0]), localDate: start.toISOString().slice(0, 10), localStartAt: start.toISOString().slice(0, 19), localEndAt: end.toISOString().slice(0, 19),
@@ -69,7 +69,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             await expect(page.getByText("All shifts received", { exact: true })).toBeVisible();
             expect(await pos()).toBe(posBefore);
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-            await page.screenshot({ path: `docs/acceptance/bm021-evidence/owner-${viewport.width}.png`, fullPage: true });
+            await page.screenshot({ path: `docs/acceptance/bm021-r1-evidence/owner-${viewport.width}.png`, fullPage: true });
             await page.getByRole('button', { name: `View EBT history for Shift ${secondIndex}`, exact: true }).click();
             await page.getByLabel('Correct EBT amount', { exact: true }).fill('200.00');
             await page.getByLabel('Correction reason', { exact: true }).fill('Synthetic conflict retained values');
@@ -98,8 +98,53 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             expect(read.status()).toBe(200);
             for (const unknown of ['actor_id', 'author_id', 'tenant_id'])
                 expect((await s1.request.post(`${root}/contributions`, { headers: writes(), data: { ...body, [unknown]: randomUUID() } })).status()).toBe(400);
+            const reader = await createTenantActor(pool, target, "employee", [loc, target.locations[1]], "EBT assignment only");
+            const readerContext = await actorContext(browser, reader);
+            try {
+                expect((await readerContext.request.get(`${root}/settings`, { headers })).status()).toBe(200);
+                expect(await (await readerContext.request.get(`${root}/settings`, { headers })).json()).toMatchObject({ enabled: true });
+                const coverage = await readerContext.request.get(`${root}?business_date=${date}`, { headers });
+                expect(coverage.status()).toBe(200);
+                expect(JSON.stringify(await coverage.json())).not.toMatch(/payroll|permission|support_grant|outbox|audit|notes|reason/u);
+                const readerPage = await readerContext.newPage();
+                await readerPage.setViewportSize(viewport);
+                await readerPage.goto(`/operations?location=${target.locations[1]}`);
+                await expect(readerPage.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
+                await expect(readerPage.getByRole("heading", { name: "EBT", exact: true })).toHaveCount(0);
+                expect(await (await readerContext.request.get(`/api/v1/locations/${target.locations[1]}/ebt/settings`, { headers })).json()).toMatchObject({ enabled: false });
+                expect((await readerContext.request.get(`${root}/settings?actor_id=${target.owner.userId}`, { headers })).status()).toBe(400);
+                await readerPage.goto(`/operations?location=${loc}`);
+                await expect(readerPage.getByRole("heading", { name: "EBT", exact: true })).toBeVisible();
+                await expect(readerPage.getByRole("button", { name: /View EBT history for Shift/u })).toHaveCount(2);
+                await expect(readerPage.getByText("All shifts received", { exact: true })).toBeVisible();
+                await expect(readerPage.getByRole("button", { name: /Save EBT for Shift/u })).toHaveCount(0);
+                for (const index of [firstIndex, secondIndex]) {
+                    await readerPage.getByRole("button", { name: `View EBT history for Shift ${index}`, exact: true }).click();
+                    await expect(readerPage.getByRole("heading", { name: "EBT contribution history", exact: true })).toBeVisible();
+                    await expect(readerPage.getByRole("button", { name: "Save EBT correction", exact: true })).toHaveCount(0);
+                    await expect(readerPage.getByRole("button", { name: "Cancel EBT contribution", exact: true })).toHaveCount(0);
+                }
+                expect(await readerPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+                await readerPage.screenshot({ path: `docs/acceptance/bm021-r1-evidence/assignment-only-${viewport.width}.png`, fullPage: true });
+                expect((await readerContext.request.post(`${root}/contributions`, { headers: writes(), data: body })).status()).toBe(404);
+                for (const record of [required(personal.items[0]), required(currentS2.items[0])]) for (const action of ["corrections", "cancellation"]) {
+                    expect((await readerContext.request.post(`${root}/contributions/${record.id}/${action}`, { headers: writes(), data: { expected_version: record.version, reason: "Forged", ...(action === "corrections" ? { amount: { currency: "USD", minor_units: "1" } } : {}) } })).status()).toBe(404);
+                }
+                const revisionsUrl = `${root}/contributions/${required(currentS2.items[0]).id}/revisions?limit=1`;
+                const revisionPage = await (await readerContext.request.get(revisionsUrl, { headers })).json() as { next_cursor: string | null };
+                expect(revisionPage.next_cursor).not.toBeNull();
+                await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive',version=version+1 WHERE tenant_id=$1 AND employee_membership_id=$2", [target.tenantId, reader.membershipId]);
+                expect((await readerContext.request.get(`${revisionsUrl}&cursor=${encodeURIComponent(required(revisionPage.next_cursor))}`, { headers })).status()).toBe(404);
+                expect((await readerContext.request.get(`${root}/settings`, { headers })).status()).toBe(404);
+                expect((await readerContext.request.get(`${root}?business_date=${date}`, { headers })).status()).toBe(404);
+                await readerPage.reload();
+                await expect(readerPage.getByRole("heading", { name: "EBT", exact: true })).toHaveCount(0);
+                await inspect.query("UPDATE bm.tenant_memberships SET status='revoked',revoked_at=statement_timestamp(),version=version+1 WHERE tenant_id=$1 AND id=$2", [target.tenantId, reader.membershipId]);
+                expect((await readerContext.request.get(`${root}/settings`, { headers })).status()).toBe(401);
+                expect((await readerContext.request.get('/api/v1/me/ebt/contributions', { headers })).status()).toBe(401);
+            } finally { await readerContext.close(); }
             await revokeShiftAssignment(pool, { sessionId: target.owner.sessionId, assignmentId: required(published.assignmentIds[0]), expectedAssignmentVersion: 1, expectedScheduleVersion: published.version, reason: "Synthetic live access loss", idempotencyKey: randomUUID() });
-            expect((await s1.request.get(`${root}?business_date=${date}`, { headers })).status()).toBe(404);
+            expect((await s1.request.get(`${root}?business_date=${date}`, { headers })).status()).toBe(200);
             await a.goto('/my-entries');
             await expect(a.getByRole('heading', { name: 'My EBT contributions', exact: true })).toBeVisible();
             await a.getByRole('button', { name: 'View my EBT history', exact: true }).click();

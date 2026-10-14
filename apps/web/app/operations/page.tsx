@@ -1,4 +1,4 @@
-import { configureEbt, readAuthorizedLocationAbout } from "@bm/database";
+import { configureLottery, configureEbt, readAuthorizedLocationAbout } from "@bm/database";
 import type { EffectiveGrant, PermissionAction } from "@bm/domain";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
 import { OperationsClient } from "./operations-client";
@@ -73,9 +73,12 @@ async function OperationsForLocation({ current, locationId, locationName }: {
     : !canCreate ? "Operations creation permission missing." : "";
   const ebt = await configureEbt(policyPool(), { sessionId:current.session.session.id,locationId,
     ...(current.policy.supportGrantId===undefined?{}:{supportGrantId:current.policy.supportGrantId}) }).catch(ebtSettingsFailure);
+  const lottery = await configureLottery(policyPool(), { sessionId:current.session.session.id,locationId,
+    ...(current.policy.supportGrantId===undefined?{}:{supportGrantId:current.policy.supportGrantId}) }).catch(()=>null);
   return <>
+    {lottery===null && <p role="alert">Lottery settings are unavailable under your current access.</p>}
     {"error" in ebt && <p role="alert">{ebt.error}</p>}
-    <OperationsClient ebtEnabled={"enabled" in ebt && ebt.enabled} key={locationId} locationId={locationId} locationName={locationName}
+    <OperationsClient lotteryAvailable={lottery!==null} lotteryEnabled={lottery?.enabled??false} lotterySettingsVersion={lottery?.version??0} canLotterySettings={baseAllows("manage_settings")} ebtEnabled={"enabled" in ebt && ebt.enabled} key={locationId} locationId={locationId} locationName={locationName}
     defaultBusinessDate={about?.current_business_date ?? ""} canView={canView}
     timezone={about?.timezone ?? "UTC"} businessDayCutoff={about?.business_day_cutoff ?? "00:00:00"}
     evaluatedAt={new Date().toISOString()}

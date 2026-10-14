@@ -4345,7 +4345,14 @@
           "$ref": "#/$defs/Date"
         },
         "shift_assignment_id": {
-          "$ref": "#/$defs/Id"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "component": {
           "type": "string",
@@ -4368,11 +4375,11 @@
       },
       "required": [
         "business_date",
-        "shift_assignment_id",
         "component",
         "field",
         "amount"
-      ]
+      ],
+      "description": "Approved BM-022 amendment: one active cell per location/business date/component/field. Shift attribution is optional and is not an access window."
     },
     "LotteryCorrection": {
       "type": "object",
@@ -4383,11 +4390,18 @@
         },
         "amount": {
           "$ref": "#/$defs/NonnegativeMoney"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
         }
       },
       "required": [
         "expected_version",
-        "amount"
+        "amount",
+        "reason"
       ]
     },
     "LotteryCell": {
@@ -4403,23 +4417,117 @@
         "author_id": {
           "$ref": "#/$defs/Id"
         },
-        "amount": {
-          "$ref": "#/$defs/NonnegativeMoney"
-        },
         "created_at": {
           "$ref": "#/$defs/Instant"
         },
         "editable_until": {
           "$ref": "#/$defs/Instant"
+        },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "cancelled"
+          ]
+        },
+        "actor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "source": {
+          "const": "manual"
+        },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "can_view_history": {
+              "type": "boolean"
+            },
+            "can_correct": {
+              "type": "boolean"
+            },
+            "can_cancel": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "can_view_history",
+            "can_correct",
+            "can_cancel"
+          ]
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "shift_assignment_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "component": {
+          "enum": [
+            "Lottery Sales",
+            "Lottery Payouts",
+            "Scratch-Off Sales"
+          ]
+        },
+        "field": {
+          "enum": [
+            "Actual",
+            "Registered"
+          ]
+        },
+        "amount": {
+          "$ref": "#/$defs/NonnegativeMoney"
         }
       },
       "required": [
         "id",
         "version",
         "author_id",
-        "amount",
         "created_at",
-        "editable_until"
+        "editable_until",
+        "business_date",
+        "shift_assignment_id",
+        "amount",
+        "status",
+        "actor_id",
+        "recorded_at",
+        "source",
+        "location",
+        "capabilities",
+        "currency_precision",
+        "component",
+        "field"
       ]
     },
     "LotteryRow": {
@@ -4486,13 +4594,32 @@
         },
         "scratch_off_sales": {
           "$ref": "#/$defs/LotteryRow"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "can_create": {
+          "type": "boolean"
         }
       },
       "required": [
         "business_date",
         "lottery_sales",
         "lottery_payouts",
-        "scratch_off_sales"
+        "scratch_off_sales",
+        "currency",
+        "currency_precision",
+        "timezone",
+        "can_create"
       ],
       "description": "Exactly three rows. Each difference is Actual minus Registered, not profit."
     },
@@ -7663,30 +7790,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "business_date": {
-          "$ref": "#/$defs/Date"
-        },
-        "shift_assignment_id": {
-          "$ref": "#/$defs/Id"
-        },
-        "component": {
-          "type": "string",
-          "enum": [
-            "Lottery Sales",
-            "Lottery Payouts",
-            "Scratch-Off Sales"
-          ]
-        },
-        "field": {
-          "type": "string",
-          "enum": [
-            "Actual",
-            "Registered"
-          ]
-        },
-        "amount": {
-          "$ref": "#/$defs/NonnegativeMoney"
-        },
         "id": {
           "$ref": "#/$defs/Id"
         },
@@ -7702,25 +7805,111 @@
         "editable_until": {
           "$ref": "#/$defs/Instant"
         },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
         "status": {
+          "type": "string",
           "enum": [
             "active",
             "cancelled"
           ]
+        },
+        "actor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "source": {
+          "const": "manual"
+        },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "can_view_history": {
+              "type": "boolean"
+            },
+            "can_correct": {
+              "type": "boolean"
+            },
+            "can_cancel": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "can_view_history",
+            "can_correct",
+            "can_cancel"
+          ]
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "shift_assignment_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "component": {
+          "enum": [
+            "Lottery Sales",
+            "Lottery Payouts",
+            "Scratch-Off Sales"
+          ]
+        },
+        "field": {
+          "enum": [
+            "Actual",
+            "Registered"
+          ]
+        },
+        "amount": {
+          "$ref": "#/$defs/NonnegativeMoney"
         }
       },
       "required": [
-        "business_date",
-        "shift_assignment_id",
-        "component",
-        "field",
-        "amount",
         "id",
         "version",
         "author_id",
         "created_at",
         "editable_until",
-        "status"
+        "business_date",
+        "shift_assignment_id",
+        "amount",
+        "status",
+        "actor_id",
+        "recorded_at",
+        "source",
+        "location",
+        "capabilities",
+        "currency_precision",
+        "component",
+        "field"
       ]
     },
     "OwnPayPage": {
@@ -12123,5 +12312,223 @@
         "can_contribute"
       ]
     }
-  }
+  ,
+    "LotteryDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "author_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "editable_until": {
+          "$ref": "#/$defs/Instant"
+        },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "cancelled"
+          ]
+        },
+        "actor_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "recorded_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "source": {
+          "const": "manual"
+        },
+        "location": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "can_view_history": {
+              "type": "boolean"
+            },
+            "can_correct": {
+              "type": "boolean"
+            },
+            "can_cancel": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "can_view_history",
+            "can_correct",
+            "can_cancel"
+          ]
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "shift_assignment_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "component": {
+          "enum": [
+            "Lottery Sales",
+            "Lottery Payouts",
+            "Scratch-Off Sales"
+          ]
+        },
+        "field": {
+          "enum": [
+            "Actual",
+            "Registered"
+          ]
+        },
+        "amount": {
+          "$ref": "#/$defs/NonnegativeMoney"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "author_id",
+        "created_at",
+        "editable_until",
+        "business_date",
+        "shift_assignment_id",
+        "amount",
+        "status",
+        "actor_id",
+        "recorded_at",
+        "source",
+        "location",
+        "capabilities",
+        "currency_precision",
+        "component",
+        "field",
+        "reason"
+      ]
+    },
+    "LotteryPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/LotteryContribution"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
+    "LotterySettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "version"
+      ]
+    },
+    "LotterySettingsCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "enabled",
+        "expected_version"
+      ]
+    },
+    "LotteryCancellation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "expected_version",
+        "reason"
+      ]
+    }}
 }

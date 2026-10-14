@@ -38,3 +38,5 @@ export * from "./timekeeping.js";
 export * from "./timekeeping-bridge.js";
 export * from "./worker.js";
 export * from "./ebt.js";
+
+export * from "./lottery.js";

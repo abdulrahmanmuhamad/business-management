@@ -24,10 +24,15 @@
         "expected_revision_id": "00000000-0000-4000-8000-000000000301",
         "occurred_at": "2026-09-10T21:15:00Z",
         "category": "Reg Safe",
-        "amount": { "currency": "USD", "minor_units": "91000" },
+        "amount": {
+          "currency": "USD",
+          "minor_units": "91000"
+        },
         "pnc_machine_id": null,
         "notes": "Count corrected against source receipt.",
-        "evidence_ids": ["00000000-0000-4000-8000-000000000302"]
+        "evidence_ids": [
+          "00000000-0000-4000-8000-000000000302"
+        ]
       }
     },
     {
@@ -58,7 +63,10 @@
         "version": 3,
         "committed_at": "2026-09-11T12:00:00Z",
         "transition": "cancelled",
-        "actor": { "id": "00000000-0000-4000-8000-000000000304", "kind": "user" },
+        "actor": {
+          "id": "00000000-0000-4000-8000-000000000304",
+          "kind": "user"
+        },
         "safe_drop": {
           "id": "00000000-0000-4000-8000-000000000305",
           "tenant_id": "00000000-0000-4000-8000-000000000306",
@@ -75,9 +83,14 @@
           "status": "cancelled",
           "economic_event_id": "00000000-0000-4000-8000-000000000309",
           "notes": "Count corrected against source receipt.",
-          "evidence_ids": ["00000000-0000-4000-8000-000000000302"],
+          "evidence_ids": [
+            "00000000-0000-4000-8000-000000000302"
+          ],
           "category": "Reg Safe",
-          "amount": { "currency": "USD", "minor_units": "91000" },
+          "amount": {
+            "currency": "USD",
+            "minor_units": "91000"
+          },
           "pnc_machine_id": null,
           "revision_id": "00000000-0000-4000-8000-000000000303",
           "revision_number": 3,
@@ -326,7 +339,11 @@
           "registered": null,
           "difference": null,
           "status": "incomplete"
-        }
+        },
+        "currency": "USD",
+        "currency_precision": 2,
+        "timezone": "UTC",
+        "can_create": false
       }
     },
     {
@@ -411,7 +428,10 @@
           "status": "active",
           "economic_event_id": "00000000-0000-4000-8000-000000000001",
           "method": "Cash",
-          "amount": { "currency": "USD", "minor_units": "10000" },
+          "amount": {
+            "currency": "USD",
+            "minor_units": "10000"
+          },
           "purpose": "Payroll",
           "projection": "creator_amount",
           "revision_id": "00000000-0000-4000-8000-000000000301",
@@ -431,7 +451,10 @@
         "notes": "Synthetic correction",
         "evidence_ids": [],
         "category": "Reg Safe",
-        "amount": { "currency": "USD", "minor_units": "10000" },
+        "amount": {
+          "currency": "USD",
+          "minor_units": "10000"
+        },
         "pnc_machine_id": null
       }
     },

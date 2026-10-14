@@ -174,8 +174,8 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(68);
-    expect(migrations.at(-1)).toBe("068_bm021_assignment_ebt_reads.sql");
+    expect(migrations).toHaveLength(69);
+    expect(migrations.at(-1)).toBe("069_bm022_lottery_cells.sql");
     const preservation=spawnSync("git",["diff","--exit-code","c40686664193c439f0894a650ad9f17948819075","--",
       ...migrations.slice(0,64).map(name=>`packages/database/migrations/${name}`)]);
     expect(preservation.status,preservation.stdout.toString("utf8")).toBe(0);
@@ -184,6 +184,8 @@ describe("V1 staging deployment package", () => {
     expect(candidatePreservation.status,candidatePreservation.stdout.toString("utf8")).toBe(0);
     const r1Preservation=spawnSync("git",["diff","--exit-code","753e7c843629816a082087f11e1ddaae14a10232","--",...migrations.slice(0,67).map(name=>`packages/database/migrations/${name}`)]);
     expect(r1Preservation.status,r1Preservation.stdout.toString("utf8")).toBe(0);
+    const bm022Preservation=spawnSync("git",["diff","--exit-code","91b27672dc290e2141f63e24521ecc1dbf96b1e2","--",...migrations.slice(0,68).map(name=>`packages/database/migrations/${name}`)]);
+    expect(bm022Preservation.status,bm022Preservation.stdout.toString("utf8")).toBe(0);
   });
 
   it("validates an old-release recovery manifest as its recorded head without relabelling it", () => {

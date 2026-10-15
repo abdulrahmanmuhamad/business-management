@@ -73,7 +73,7 @@ export function validateKeysetPlan(explain: unknown, proof: KeysetPlanProof): vo
     const work = count(node, "Actual Rows") + count(node, "Rows Removed by Filter", node.Filter === undefined)
       + count(node, "Rows Removed by Index Recheck", node["Recheck Cond"] === undefined);
     requireProof(work <= proof.maxWork, "scan/filter work bound");
-    requireProof(count(node, "Heap Fetches", true) <= proof.maxWork, "heap work bound");
+    requireProof(count(node, "Heap Fetches", type !== "Index Only Scan") <= proof.maxWork, "heap work bound");
     requireProof(count(node, "Shared Hit Blocks") + count(node, "Shared Read Blocks") <= proof.maxWork * 4, "buffer work bound");
     requireProof(count(node, "Temp Read Blocks") === 0 && count(node, "Temp Written Blocks") === 0, "temporary work");
     const next = children(node);

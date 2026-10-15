@@ -36,9 +36,39 @@ describe("R1 structured keyset plan proof", () => {
   }
   it("accepts first-page index-only traversal with no continuation", () => {
     const f = fixture(); f.scan["Node Type"] = "Index Only Scan";
+    f.scan["Heap Fetches"] = 0;
     f.scan["Index Cond"] = `(tenant_id = '${tenant}'::uuid)`;
     const { after: unused, ...first } = proof; expect(unused).toBe(after);
     validateKeysetPlan(f.plan, first);
+  });
+  for (const value of [0, 100, 200]) {
+    it(`accepts explicit index-only Heap Fetches ${value} within the existing bound`, () => {
+      const f = fixture(); f.scan["Node Type"] = "Index Only Scan";
+      f.scan["Heap Fetches"] = value;
+      validateKeysetPlan(f.plan, proof);
+    });
+  }
+  it("rejects index-only Heap Fetches 2000 under the existing bound", () => {
+    const f = fixture(); f.scan["Node Type"] = "Index Only Scan";
+    f.scan["Heap Fetches"] = 2000;
+    expect(() => validateKeysetPlan(f.plan, proof)).toThrow(/heap work bound/u);
+  });
+  it("rejects an omitted index-only Heap Fetches counter", () => {
+    const f = fixture(); f.scan["Node Type"] = "Index Only Scan";
+    expect(() => validateKeysetPlan(f.plan, proof)).toThrow(/Heap Fetches/u);
+  });
+  for (const value of [null, "0", -1, NaN, Infinity, -Infinity, undefined, true, {}, 0.5]) {
+    it(`rejects invalid index-only Heap Fetches ${String(value)}`, () => {
+      const f = fixture(); f.scan["Node Type"] = "Index Only Scan";
+      f.scan["Heap Fetches"] = value;
+      expect(() => validateKeysetPlan(f.plan, proof)).toThrow(/Heap Fetches/u);
+    });
+  }
+  it("accepts an ordinary Index Scan without Heap Fetches", () => {
+    const f = fixture();
+    expect(f.scan["Node Type"]).toBe("Index Scan");
+    expect(f.scan).not.toHaveProperty("Heap Fetches");
+    validateKeysetPlan(f.plan, proof);
   });
   it("uses a verified partial predicate only on the selected index", () => {
     const f = fixture();

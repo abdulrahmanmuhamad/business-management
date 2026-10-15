@@ -30,6 +30,15 @@ The deployment group is all seven locations: five gas stations and two financial
 | P1-20 | Restaurants share manual daily sales/purchases/payouts, evidence, time and reporting; omit gas-only cards. Authorized About/settings includes business details without fabricated owner data. | M3,M6; BM-013,017,024,025 | AT-09,13,29; MX-01 |
 | P1-21 | Tenant-private originals, audit, database plus object recovery, isolated environments, mobile QA, deduplication, retries and conflict-safe edits. Up to 100-user measured exercise and seven-location UAT. Three years is the normal active/search-optimized window, followed by archive; record-type retention/deletion remains configurable. Production engineering target: RPO <=15m and RTO <=4h, unimplemented until proved. | M1–M7; BM-005,006,008,028–030 | AT-01,10,11,17,27–32 |
 
+D-42 clarifies P1-21/AT-27: an accepted queued PNC capture survives ordinary
+logout, login expiry and session deletion alone. Worker authority uses immutable
+server-owned capture scope plus current membership, assignment, permission,
+support and evidence/source checks. Explicit queued-capture security invalidation
+must be durable and atomic with its actual security action. Serialize it against
+protected commit: invalidation first denies effects; commit first preserves
+exactly one immutable effect/history. Interactive result reads still require
+current authentication. No employee session extension or impersonation is allowed.
+
 ## Cross-cutting invariants
 
 | ID | Invariant | Tests |

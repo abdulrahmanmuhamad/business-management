@@ -65,6 +65,9 @@ export async function setIdentityStatus(
   }
 }
 
+/** Explicit self-session security revocation, including accepted PNC captures.
+ * Ordinary Better Auth sign-out does not call this entry point.
+ */
 export async function revokeSession(
   pool: DatabasePool,
   actorUserId: string,
@@ -73,12 +76,21 @@ export async function revokeSession(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const deleted = await client.query<{ user_id: string }>(
-      "DELETE FROM bm_auth.sessions WHERE token = $1 RETURNING user_id",
+    const selected = await client.query<{ id: string; user_id: string }>(
+      "SELECT id,user_id FROM bm_auth.sessions WHERE token = $1 FOR UPDATE",
       [sessionToken]
     );
-    const subject = deleted.rows[0]?.user_id;
+    const subject = selected.rows[0]?.user_id;
     if (subject !== undefined) {
+      if (subject !== actorUserId) throw new Error("Session security revocation requires the actual session owner.");
+      // The database trigger records the durable invalidation under the same
+      // commit lock as workers, before deletion; neither half can commit alone.
+      await client.query(
+        `INSERT INTO bm_auth.security_events (id, actor_user_id, subject_user_id, action, details)
+         VALUES ($1, $2, $2, 'session.queued_captures_invalidated', $3::jsonb)`,
+        [randomUUID(), subject, JSON.stringify({ session_id: selected.rows[0]?.id })]
+      );
+      await client.query("DELETE FROM bm_auth.sessions WHERE token = $1", [sessionToken]);
       await client.query(
         `INSERT INTO bm_auth.security_events (id, actor_user_id, subject_user_id, action)
          VALUES ($1, $2, $3, 'session.revoked')`,

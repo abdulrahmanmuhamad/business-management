@@ -25,7 +25,7 @@ All seven current locations remain the intended deployment group: five gas stati
 | P1-18 | Daily operational report and weekly/monthly/yearly/custom operational summaries; PDF/Excel/CSV/print; versioned daily reports and revision notices after affecting changes. Full financial statements are later. |
 | P1-19 | Technical-only platform dashboard; time-bounded owner-approved business-data support grants, extensions/revocation, expiry checks and activity logs. |
 | P1-20 | Shared restaurant daily operations/purchases/report/time workflows without gas-only cards; basic editable location About/settings for authorized owner/manager. |
-| P1-21 | Private uploads, audit trail, backups plus file protection, restore drill, environment separation, mobile browser QA, retry/deduplication and concurrent-edit safety. |
+| P1-21 | Private uploads, audit trail, backups plus file protection, restore drill, environment separation, mobile browser QA, retry/deduplication and concurrent-edit safety. D-42: accepted PNC capture survives normal session expiry/logout while current business authority remains valid; explicit durable security invalidation serializes with protected commit and never undoes committed history. |
 
 ## Exact labels and formulas
 Safe drop category: PNC Safe / Reg Safe / Liquid Cash.

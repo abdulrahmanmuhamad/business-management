@@ -4,7 +4,7 @@ import { existsSync,readFileSync,readdirSync } from "node:fs";
 import { afterAll,beforeAll,describe,expect,it } from "vitest";
 import { createOwnedDatabasePool,endOwnedDatabasePool } from "../support/owned-database-pool";
 import { cleanupDisposableDatabase } from "../support/disposable-database.mjs";
-import { submitPosReport, recordEvidencedSales, createDatabasePool,createTenantFoundation,provisionIdentity,provisionTenantPrimaryOwner,createSafeDrop,discoverFuel,mutateFuel,addTenantMembership,assignLocation,createScheduleVersion,publishScheduleVersion,configureEbt,mutateEbt,getEbtDay } from "@bm/database";
+import { submitPosReport, recordEvidencedSales, createDatabasePool,createTenantFoundation,provisionIdentity,provisionTenantPrimaryOwner,createSafeDrop,discoverFuel,mutateFuel,addTenantMembership,assignLocation,createScheduleVersion,publishScheduleVersion,configureEbt,mutateEbt,getEbtDay, configurePncSource, capturePncCandidate, claimPncFoundationJob, settlePncFoundationJob, revokeSession, type PncJobClaim } from "@bm/database";
 if(existsSync(".env"))process.loadEnvFile(".env");
 const url=process.env.TEST_MIGRATION_DATABASE_URL;if(!url)throw new Error("Test migration URL required");
 const name=`mg05_${randomUUID().replaceAll("-","")}_test`,admin=createDatabasePool(url);
@@ -16,6 +16,8 @@ const source=readFileSync(directory+"070_mg05_pnc_foundation.sql","utf8");
 let before:string,owned=false;
 let readerSession:string,readerLocation:string,readerDate:string;
 let fixtureTenant:string;
+let fixtureLocation:string,fixtureActor:string,fixtureSession:string;
+let committedClaim:PncJobClaim;
 async function fingerprint(){
   const tables=await pool.query<{schema:string;name:string}>(`SELECT schemaname AS schema,tablename AS name FROM pg_tables
     WHERE schemaname IN('bm','bm_auth','bm_migrations') ORDER BY schemaname,tablename`);
@@ -60,6 +62,7 @@ describe("MG-05 exact populated 069 upgrade and fault rollback",()=>{
       await provisionTenantPrimaryOwner(runtime,tenant,actor);
       const session=randomUUID();await runtime.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
         VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,[session,actor,randomUUID(),tenant]);
+      fixtureLocation=location;fixtureActor=actor;fixtureSession=session;
       await createSafeDrop(runtime,{sessionId:session,locationId:location,occurredAt:"2026-10-12T12:00:00Z",category:"Reg Safe",amount:{currency:"USD",minorUnits:"12345"},
         pncMachineId:null,notes:"Synthetic pre-065 history",idempotencyKey:randomUUID()});
       const config=await discoverFuel(runtime,{sessionId:session,locationId:location,collection:"configuration"});
@@ -128,5 +131,64 @@ describe("MG-05 exact populated 069 upgrade and fault rollback",()=>{
       await expect(runtime.query("SELECT bm.ebt_context($1,NULL,$2,'view',false)",[readerSession,readerLocation])).rejects.toMatchObject({code:"42501"});
     } finally { await endOwnedDatabasePool(runtime); }
     expect((await pool.query("SELECT has_schema_privilege('bm_queue_executor','bm','CREATE') AS create,pg_has_role('bm_app','bm_queue_executor','MEMBER') AS assume")).rows[0]).toEqual({create:false,assume:false});
+  });
+  it("R1 upgrades an already accepted expired-session 070 job; full 071 fault rollback preserves all data and ACLs",async()=>{
+    const runtimeUrl=new URL(process.env.TEST_DATABASE_URL??"");runtimeUrl.pathname=`/${name}`;
+    const workerUrl=new URL(process.env.TEST_WORKER_DATABASE_URL??"");workerUrl.pathname=`/${name}`;
+    const runtime=createOwnedDatabasePool(runtimeUrl.toString()),worker=createOwnedDatabasePool(workerUrl.toString());
+    const machine=randomUUID(),evidence=randomUUID();
+    try {
+      const client=await pool.connect();
+      try {await client.query("BEGIN");await client.query("SELECT set_config('app.tenant_id',$1,true)",[fixtureTenant]);
+        await client.query("INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,external_reference,active_from) VALUES($1,$2,$3,'Synthetic R1 upgrade','SYNTHETIC','2020-01-01')",[fixtureTenant,machine,fixtureLocation]);
+        await client.query("INSERT INTO bm.evidence_objects(tenant_id,id,location_id,purpose,source_kind,sensitivity,status,current_object_version,created_by_actor_id) VALUES($1,$2,$3,'pnc_report','manual_upload','operational','clean',1,$4)",[fixtureTenant,evidence,fixtureLocation,fixtureActor]);
+        await client.query("INSERT INTO bm.evidence_object_versions(tenant_id,evidence_id,object_version,original_filename,media_type,byte_size,checksum_sha256,storage_provider,storage_key,created_by_actor_id) VALUES($1,$2,1,'synthetic.pdf','application/pdf',8,$3,'local-test',$4,$5)",[fixtureTenant,evidence,"a".repeat(64),`tenants/${fixtureTenant}/evidence/${evidence}/versions/1/original`,fixtureActor]);
+        await client.query("COMMIT");
+      } finally {await client.query("ROLLBACK");client.release();}
+      await configurePncSource(runtime,{sessionId:fixtureSession,locationId:fixtureLocation,expectedVersion:0,machineId:machine,printedIdentifier:"SYNTHETIC",allowMissingIdentifier:true,mappingEvidenceId:evidence,mappingEvidenceVersion:1,approvalNote:"Synthetic R1 upgrade",idempotencyKey:randomUUID()});
+      const candidate=await capturePncCandidate(runtime,{sessionId:fixtureSession,locationId:fixtureLocation,evidenceId:evidence,evidenceVersion:1,shiftAssignmentId:null,overrideNote:"Synthetic R1 upgrade",idempotencyKey:randomUUID()});
+      await pool.query("UPDATE bm_auth.sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[fixtureSession]);
+      const starting=await fingerprint(),r1=readFileSync(directory+"071_mg05_durable_capture_authority.sql","utf8");
+      const upgrade=await pool.connect();
+      try {await upgrade.query("BEGIN");await upgrade.query(r1);await expect(upgrade.query("SELECT 1/0")).rejects.toMatchObject({code:"22012"});}
+      finally {await upgrade.query("ROLLBACK");upgrade.release();}
+      expect(await fingerprint()).toBe(starting);
+      await pool.query("BEGIN");try {await pool.query(r1);await pool.query("INSERT INTO bm_migrations.applied VALUES($1,$2)",["071_mg05_durable_capture_authority.sql",createHash("sha256").update(r1.replaceAll("\r\n","\n")).digest("hex")]);await pool.query("COMMIT");}catch(e){await pool.query("ROLLBACK");throw e;}
+      const beforeRows=JSON.parse(starting) as {data:unknown[][]},afterRows=JSON.parse(await fingerprint()) as {data:unknown[][]};
+      expect(afterRows.data.filter(row=>row[0]!=="bm_migrations"&&beforeRows.data.some(old=>old[0]===row[0]&&old[1]===row[1]))).toEqual(beforeRows.data.filter(row=>row[0]!=="bm_migrations"));
+      const acl=await pool.query("SELECT has_table_privilege('bm_app','bm.pnc_capture_authorities','SELECT,INSERT,UPDATE,DELETE') app,has_table_privilege('bm_worker','bm.pnc_capture_authorities','SELECT,INSERT,UPDATE,DELETE') worker");
+      expect(acl.rows[0]).toEqual({app:false,worker:false});
+      await expect(runtime.query("SELECT bm.pnc_worker_context($1)",[randomUUID()])).rejects.toMatchObject({code:"42501"});
+      const claim=await claimPncFoundationJob(worker);expect(claim.status).toBe("claimed");
+      committedClaim=claim;
+      expect(await settlePncFoundationJob(worker,claim,"synthetic_attention")).toMatchObject({status:"succeeded",result:{resource_type:"candidate",resource_id:candidate.id}});
+      expect(await settlePncFoundationJob(worker,claim,"synthetic_attention")).toMatchObject({status:"succeeded"});
+    } finally {await Promise.all([endOwnedDatabasePool(runtime),endOwnedDatabasePool(worker)]);}
+  });
+  it("D-42 preserves populated 071 state, rolls back all 072 DDL atomically and retains committed history after actual invalidation",async()=>{
+    const source072=readFileSync(directory+"072_mg05_capture_security_invalidation.sql","utf8"),starting=await fingerprint();
+    const client=await pool.connect();
+    try {await client.query("BEGIN");await client.query(source072);await expect(client.query("SELECT 1/0")).rejects.toMatchObject({code:"22012"});}
+    finally {await client.query("ROLLBACK");client.release();}
+    expect(await fingerprint()).toBe(starting);
+    await pool.query("BEGIN");try {await pool.query(source072);await pool.query("INSERT INTO bm_migrations.applied VALUES($1,$2)",["072_mg05_capture_security_invalidation.sql",createHash("sha256").update(source072.replaceAll("\r\n","\n")).digest("hex")]);await pool.query("COMMIT");}catch(error){await pool.query("ROLLBACK");throw error;}
+    const beforeRows=JSON.parse(starting) as {data:unknown[][]},afterRows=JSON.parse(await fingerprint()) as {data:unknown[][]};
+    expect(afterRows.data.filter(row=>row[0]!=="bm_migrations"&&beforeRows.data.some(old=>old[0]===row[0]&&old[1]===row[1]))).toEqual(beforeRows.data.filter(row=>row[0]!=="bm_migrations"));
+    const acl=await pool.query(`SELECT relrowsecurity,relforcerowsecurity,relowner::regrole::text owner,
+      has_table_privilege('bm_app',oid,'SELECT,INSERT,UPDATE,DELETE') app,has_table_privilege('bm_worker',oid,'SELECT,INSERT,UPDATE,DELETE') worker,
+      has_table_privilege('bm_test_runtime',oid,'SELECT,INSERT,UPDATE,DELETE') login FROM pg_class WHERE oid='bm_auth.pnc_capture_invalidations'::regclass`);
+    expect(acl.rows[0]).toEqual({relrowsecurity:true,relforcerowsecurity:true,owner:"bm_test",app:false,worker:false,login:false});
+    const functions=await pool.query("SELECT proowner::regrole::text owner,proconfig,has_function_privilege('bm_app',oid,'EXECUTE') app,has_function_privilege('bm_worker',oid,'EXECUTE') worker,EXISTS(SELECT 1 FROM aclexplode(proacl) WHERE grantee=0) public FROM pg_proc WHERE oid='bm.pnc_record_security_invalidation()'::regprocedure");
+    expect(functions.rows[0]).toEqual({owner:"bm_queue_executor",proconfig:["search_path=pg_catalog"],app:false,worker:false,public:false});
+    const runtimeUrl=new URL(process.env.TEST_DATABASE_URL??"");runtimeUrl.pathname=`/${name}`;
+    const workerUrl=new URL(process.env.TEST_WORKER_DATABASE_URL??"");workerUrl.pathname=`/${name}`;
+    const runtime=createOwnedDatabasePool(runtimeUrl.toString()),worker=createOwnedDatabasePool(workerUrl.toString());
+    try {
+      const token=String((await runtime.query("SELECT token FROM bm_auth.sessions WHERE id=$1",[fixtureSession])).rows[0]?.token);
+      expect(await revokeSession(runtime,fixtureActor,token)).toBe(true);
+      expect(await settlePncFoundationJob(worker,committedClaim,"synthetic_attention")).toMatchObject({status:"succeeded"});
+      const finalRows=JSON.parse(await fingerprint()) as {data:unknown[][]};
+      expect(finalRows.data.filter(row=>row[0]==="bm")).toEqual(afterRows.data.filter(row=>row[0]==="bm"));
+    } finally {await Promise.all([endOwnedDatabasePool(runtime),endOwnedDatabasePool(worker)]);}
   });
 });

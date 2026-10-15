@@ -1,12 +1,12 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { writeQueryPlanEvidence } from "../support/test-evidence";
 import { capturePncCandidate, configurePncSource, createDatabasePool, createTenantFoundation, discoverPnc,
   claimPncFoundationJob, settlePncFoundationJob, getPncOperationStatus, processOnePncFoundationJob, createSafeDrop, correctSafeDrop, listSafeDropRevisions,
-  postPncReport, provisionIdentity, provisionTenantPrimaryOwner, resolvePncCandidate,
-  addTenantMembership, assignLocation, delegatePermission, revokePermission,
+  postPncReport, provisionIdentity, provisionTenantPrimaryOwner, resolvePncCandidate, revokeSession, createAuthDatabasePool,
+  addTenantMembership, assignLocation, delegatePermission, revokePermission, createScheduleVersion, publishScheduleVersion,
   requestSupportGrant, approveOrExtendSupportGrant, revokeSupportGrant,
   type PncFields, type PncPage } from "@bm/database";
 
@@ -25,6 +25,8 @@ const reportSchema = ajv.compile({ $ref: "bm#/$defs/PncReport" });
 const payloadSchema = ajv.compile({ $ref: "bm#/$defs/PncReportPayload" });
 interface Fixture { tenant: string; location: string; actor: string; sessionId: string; machine: string }
 let f: Fixture;
+let logoutHandler: (request: Request) => Promise<Response>;
+let closeLogout: () => Promise<void>;
 const base = () => ({ sessionId: f.sessionId, locationId: f.location });
 const fields = (minor = "9223372036854775807"): PncFields => ({ report_identifier: "SYNTHETIC-REPORT",
   machine_identifier: "SYNTHETIC-SAFE", starts_at: "2026-10-12T22:00:00Z", ends_at: "2026-10-13T22:00:00Z",
@@ -52,6 +54,23 @@ async function session(actor: string, tenant: string): Promise<string> {
   await runtime.query("INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '4 hours','passkey',clock_timestamp(),$4)", [id, actor, randomUUID(), tenant]);
   return id;
 }
+async function employeeCapture() {
+  const t = await fixture(); await configure(t);
+  const employee = await provisionIdentity(runtime, { email: `r1-${randomUUID()}@example.test`, name: "Synthetic R1 employee", emailVerified: true });
+  const membership = await addTenantMembership(runtime, { tenantId: t.tenant, actorUserId: t.actor, subjectUserId: employee, role: "employee", idempotencyKey: randomUUID() });
+  const relation = await assignLocation(runtime, { tenantId: t.tenant, actorUserId: t.actor, membershipId: membership, locationId: t.location, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const start = new Date(now - 3600000), end = new Date(now + 3600000);
+  const draft = await createScheduleVersion(runtime, { sessionId: t.sessionId, locationId: t.location, label: "Synthetic R1 responsible shift", idempotencyKey: randomUUID() });
+  const schedule = await publishScheduleVersion(runtime, { sessionId: t.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
+    assignments: [{ employeeLocationId: relation, localDate: start.toISOString().slice(0, 10), localStartAt: start.toISOString().slice(0, 19), localEndAt: end.toISOString().slice(0, 19),
+      resolvedStartAt: start.toISOString(), resolvedEndAt: end.toISOString(), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ["pnc_report"], overlapApproved: false }], idempotencyKey: randomUUID() });
+  const employeeSession = await session(employee, t.tenant);
+  const candidate = await capturePncCandidate(runtime, { sessionId: employeeSession, locationId: t.location, evidenceId: await evidence(t), evidenceVersion: 1,
+    shiftAssignmentId: schedule.assignmentIds[0], idempotencyKey: randomUUID() });
+  const op = await getPncOperationStatus(runtime, { sessionId: t.sessionId, locationId: t.location, candidateId: candidate.id });
+  return { t, employee, membership, relation, employeeSession, candidate, op, assignmentId: schedule.assignmentIds[0] };
+}
 async function evidence(target = f, purpose = "pnc_report", loc = target.location): Promise<string> {
   const id = randomUUID(), client = await inspector.connect();
   try {
@@ -75,7 +94,7 @@ async function resolve(id: string, version = 1, value = fields()) {
   return resolvePncCandidate(runtime, { ...base(), candidateId: id, expectedVersion: version, fields: value, fieldEvidence: refs, idempotencyKey: randomUUID() });
 }
 async function effects(target = f): Promise<string> {
-  const tables = ["pnc_source_revisions", "pnc_candidates", "pnc_candidate_revisions", "pnc_windows", "pnc_reports", "pnc_report_heads", "audit_events", "outbox_events", "outbox_deliveries", "idempotency_records", "job_enqueue_receipts", "consumer_effects", "operation_records", "operation_record_revisions", "safe_drop_revisions", "economic_events", "business_days"];
+  const tables = ["pnc_source_revisions", "pnc_candidates", "pnc_candidate_revisions", "pnc_windows", "pnc_reports", "pnc_report_heads", "audit_events", "outbox_events", "outbox_deliveries", "idempotency_records", "job_enqueue_receipts", "consumer_effects", "operation_records", "operation_record_revisions", "safe_drop_revisions", "economic_events", "business_days", "pnc_capture_authorities"];
   const result = [];
   const client = await inspector.connect();
   try {
@@ -84,13 +103,266 @@ async function effects(target = f): Promise<string> {
   } finally { await client.query("ROLLBACK"); client.release(); }
   return JSON.stringify(result);
 }
+async function waitForBlocked(pid: number) {
+  for (let i = 0; i < 100; i++) {
+    if ((await inspector.query("SELECT cardinality(pg_blocking_pids($1))>0 AS blocked", [pid])).rows[0]?.blocked === true) return;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error("Expected real PostgreSQL lock contention was not observed");
+}
+async function claimOperation(operationId: string, leaseSeconds = 30) {
+  let claim = await claimPncFoundationJob(worker, leaseSeconds);
+  while (claim.status === "claimed" && claim.job_id !== operationId) {
+    await settlePncFoundationJob(worker, claim, "adapter_unavailable"); claim = await claimPncFoundationJob(worker, leaseSeconds);
+  }
+  expect(claim).toMatchObject({ status: "claimed", job_id: operationId }); return claim;
+}
+async function originToken(id: string): Promise<string> {
+  const result = await runtime.query("SELECT token FROM bm_auth.sessions WHERE id=$1", [id]);
+  const token: unknown = result.rows[0]?.token; if (typeof token !== "string") throw new Error("Missing synthetic session"); return token;
+}
+async function waitForAdvisory(key: string) {
+  for (let i = 0; i < 100; i++) {
+    const result = await inspector.query(`SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+      AND objid=(hashtextextended($1,0)&4294967295)::oid AND classid=((hashtextextended($1,0)>>32)&4294967295)::oid) AS blocked`, [key]);
+    if (result.rows[0]?.blocked === true) return;
+  }
+  throw new Error("Expected security commit-lock contention was not observed");
+}
+async function waitForDatabaseCondition(sql: string, values: readonly unknown[]) {
+  const client = await inspector.connect();
+  try {
+    await client.query("BEGIN; SET LOCAL ROLE bm_queue_executor");
+    for (let i = 0; i < 300; i++) {
+      if ((await client.query(sql, [...values])).rows[0]?.ready === true) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error("Expected authoritative database condition was not reached");
+  } finally { await client.query("ROLLBACK"); client.release(); }
+}
 describe("MG-05 Foundation — synthetic persistence, never genuine extraction", () => {
-  beforeAll(async () => { f = await fixture(); await configure(); });
+  beforeAll(async () => {
+    f = await fixture(); await configure();
+    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL; process.env.BM_ENV = "test";
+    const module = await import("../../apps/web/lib/auth");
+    const database = createAuthDatabasePool(process.env.TEST_DATABASE_URL ?? "");
+    logoutHandler = module.createBusinessAuthRequestHandler(module.createBusinessAuth(database), database);
+    closeLogout = async () => { await database.end(); await module.authPool().end(); };
+  });
   afterAll(async () => {
     // Complete this suite's synthetic pending work before the browser worker
     // starts; no integration and browser workers share a running test fixture.
     try { while ((await processOnePncFoundationJob(worker)).status !== "idle") { /* drain */ } }
-    finally { await Promise.all([runtime.end(), inspector.end(), worker.end()]); }
+    finally { await Promise.all([runtime.end(), inspector.end(), worker.end(), closeLogout?.()]); }
+  });
+  it("R1 reproduction: accepted employee capture completes after originating session expiry", async () => {
+    const { t, employee, employeeSession, candidate, op } = await employeeCapture();
+    expect(op.state).toBe("queued");
+    await inspector.query("UPDATE bm_auth.sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [employeeSession]);
+    const claim = await claimPncFoundationJob(worker);
+    expect(claim.job_id).toBe(op.operation_id);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded", synthetic: true });
+    expect((await discoverPnc(runtime, { sessionId: t.sessionId, locationId: t.location, collection: "candidate", recordId: candidate.id }))).toMatchObject({ submitted_by: employee, status: "needs_attention", processor_actor: { kind: "service" } });
+    const committed = await effects(t);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded" });
+    expect(await effects(t)).toBe(committed);
+    await expect(getPncOperationStatus(runtime, { sessionId: employeeSession, locationId: t.location, candidateId: candidate.id })).rejects.toMatchObject({ code: "BM404" });
+  });
+  it("D-42 actual Better Auth sign-out deletes the login but preserves accepted capture and attribution", async () => {
+    const { t, employee, employeeSession, candidate, op } = await employeeCapture();
+    const token = await originToken(employeeSession), secret = process.env.BETTER_AUTH_SECRET;
+    if (secret === undefined) throw new Error("Synthetic auth secret required");
+    const origin = process.env.BETTER_AUTH_URL ?? "";
+    const cookie = `bm.session_token=${encodeURIComponent(`${token}.${createHmac("sha256", secret).update(token).digest("base64")}`)}`;
+    const request = (path: string, post = false) => logoutHandler(new Request(`${origin}/api/auth/${path}`, {
+      method: post ? "POST" : "GET", headers: { origin, cookie, ...(post ? { "content-type": "application/json" } : {}) }, ...(post ? { body: "{}" } : {})
+    }));
+    expect((await (await request("get-session")).json()).user.id).toBe(employee);
+    const claim = await claimOperation(op.operation_id);
+    expect((await request("sign-out", true)).status).toBe(200);
+    expect((await runtime.query("SELECT count(*)::integer n FROM bm_auth.sessions WHERE id=$1", [employeeSession])).rows[0]?.n).toBe(0);
+    expect(await (await request("get-session")).json()).toBeNull();
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded", synthetic: true });
+    const committed = await effects(t);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded" }); expect(await effects(t)).toBe(committed);
+    expect(await discoverPnc(runtime, { sessionId: t.sessionId, locationId: t.location, collection: "candidate", recordId: candidate.id })).toMatchObject({ submitted_by: employee, version: 2, status: "needs_attention", processor_actor: { kind: "service" } });
+    await expect(getPncOperationStatus(runtime, { sessionId: employeeSession, locationId: t.location, candidateId: candidate.id })).rejects.toMatchObject({ code: "BM404" });
+  });
+  it("D-42 explicit revokeSession atomically invalidates accepted capture, unlike bare deletion", async () => {
+    const { t, employee, employeeSession, candidate, op } = await employeeCapture();
+    const token = await originToken(employeeSession), before = await effects(t);
+    expect(await revokeSession(runtime, employee, token)).toBe(true);
+    expect(await revokeSession(runtime, employee, token)).toBe(false);
+    const claim = await claimOperation(op.operation_id);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "quarantined", result: null, error_code: "AUTHORITY_UNAVAILABLE" }); expect(await effects(t)).toBe(before);
+    expect(await getPncOperationStatus(runtime, { sessionId: t.sessionId, locationId: t.location, candidateId: candidate.id })).toMatchObject({ state: "failed", result: null, error_code: "AUTHORITY_UNAVAILABLE" });
+    const client = await inspector.connect();
+    try { await client.query("BEGIN; SET LOCAL ROLE bm_queue_executor");
+      expect((await client.query("SELECT actor_id FROM bm_auth.pnc_capture_invalidations WHERE originating_session_id=$1", [employeeSession])).rows).toEqual([{ actor_id: employee }]);
+    } finally { await client.query("ROLLBACK"); client.release(); }
+  });
+  it("D-42 rolls back marker, security event and deletion together on an actual revokeSession failure", async () => {
+    const { t, employee, employeeSession, op } = await employeeCapture(); const token = await originToken(employeeSession);
+    const name = `r1_security_rollback_${employeeSession.replaceAll("-", "")}`;
+    await inspector.query(`CREATE FUNCTION bm.${name}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+      BEGIN IF OLD.id='${employeeSession}'::uuid THEN RAISE EXCEPTION 'Synthetic deletion failure' USING ERRCODE='40001'; END IF; RETURN OLD; END $$;
+      CREATE TRIGGER ${name} BEFORE DELETE ON bm_auth.sessions FOR EACH ROW EXECUTE FUNCTION bm.${name}()`);
+    const before = await effects(t);
+    try { await expect(revokeSession(runtime, employee, token)).rejects.toMatchObject({ code: "40001" }); }
+    finally { await inspector.query(`DROP TRIGGER ${name} ON bm_auth.sessions; DROP FUNCTION bm.${name}()`); }
+    expect(await originToken(employeeSession)).toBe(token); expect(await effects(t)).toBe(before);
+    expect((await runtime.query("SELECT count(*)::integer n FROM bm_auth.security_events WHERE subject_user_id=$1 AND action='session.queued_captures_invalidated'", [employee])).rows[0]?.n).toBe(0);
+    expect(await settlePncFoundationJob(worker, await claimOperation(op.operation_id), "synthetic_attention")).toMatchObject({ status: "succeeded" });
+  });
+  it("D-42 rejects a substituted security actor and confines invalidation to its originating session", async () => {
+    const { t, employee, employeeSession, assignmentId, op } = await employeeCapture(); const token = await originToken(employeeSession);
+    await expect(revokeSession(runtime, t.actor, token)).rejects.toThrow("actual session owner"); expect(await originToken(employeeSession)).toBe(token);
+    const otherSession = await session(employee, t.tenant);
+    const candidate = await capturePncCandidate(runtime, { sessionId: otherSession, locationId: t.location, evidenceId: await evidence(t), evidenceVersion: 1, shiftAssignmentId: assignmentId, idempotencyKey: randomUUID() });
+    const otherOp = await getPncOperationStatus(runtime, { sessionId: t.sessionId, locationId: t.location, candidateId: candidate.id });
+    const before = await effects(t); expect(await revokeSession(runtime, employee, token)).toBe(true);
+    expect(await settlePncFoundationJob(worker, await claimOperation(op.operation_id), "synthetic_attention")).toMatchObject({ status: "quarantined", error_code: "AUTHORITY_UNAVAILABLE" }); expect(await effects(t)).toBe(before);
+    expect(await settlePncFoundationJob(worker, await claimOperation(otherOp.operation_id), "synthetic_attention")).toMatchObject({ status: "succeeded" });
+  });
+  it.each(["membership", "account", "assignment", "permission", "shift", "evidence", "source"])("R1 denies current %s authority loss with no business residue", async loss => {
+    const { t, employee, membership, relation, candidate, op } = await employeeCapture();
+    const client = await inspector.connect();
+    try {
+      await client.query("BEGIN"); await client.query("SELECT set_config('app.tenant_id',$1,true)", [t.tenant]);
+      if (loss === "membership") await client.query("UPDATE bm.tenant_memberships SET status='revoked',revoked_at=clock_timestamp(),version=version+1 WHERE id=$1", [membership]);
+      if (loss === "account") await client.query("UPDATE bm_auth.users SET status='suspended' WHERE id=$1", [employee]);
+      if (loss === "assignment") await client.query("UPDATE bm.employee_location_assignments SET status='inactive',version=version+1 WHERE id=$1", [relation]);
+      if (loss === "permission") await client.query("UPDATE bm.permission_grants SET revoked_at=clock_timestamp(),version=version+1 WHERE membership_id=$1 AND feature='operations'", [membership]);
+      if (loss === "shift") await client.query("UPDATE bm.shift_assignments SET state='revoked',version=version+1,revoked_at=clock_timestamp(),revoked_by_actor_id=$2 WHERE employee_location_assignment_id=$1", [relation, t.actor]);
+      if (loss === "evidence") {
+        await client.query("SET LOCAL ROLE bm_queue_executor");
+        await client.query("UPDATE bm.evidence_objects SET status='rejected',version=version+1 WHERE id=(SELECT evidence_id FROM bm.pnc_candidates WHERE tenant_id=$1 AND id=$2)", [t.tenant, candidate.id]);
+      }
+      if (loss === "source") await client.query("UPDATE bm.pnc_machines SET active_until=clock_timestamp(),version=version+1 WHERE id=$1", [t.machine]);
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+    const before = await effects(t);
+    const claim = await claimPncFoundationJob(worker); expect(claim.job_id).toBe(op.operation_id);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "quarantined", error_code: "AUTHORITY_UNAVAILABLE", result: null });
+    expect(await effects(t)).toBe(before);
+    expect(await getPncOperationStatus(runtime, { sessionId: t.sessionId, locationId: t.location, candidateId: candidate.id })).toMatchObject({ state: "failed", result: null, error_code: "AUTHORITY_UNAVAILABLE" });
+  });
+  it("R1 binds capture to the original actor and tenant despite mutable session selectors", async () => {
+    const { t, employee, employeeSession, candidate, op } = await employeeCapture();
+    const foreign = await fixture();
+    await inspector.query("UPDATE bm_auth.sessions SET selected_tenant_id=$2,selected_support_grant_id=NULL,expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [employeeSession, foreign.tenant]);
+    const claim = await claimPncFoundationJob(worker); expect(claim.job_id).toBe(op.operation_id);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded" });
+    expect(await discoverPnc(runtime, { sessionId: t.sessionId, locationId: t.location, collection: "candidate", recordId: candidate.id })).toMatchObject({ submitted_by: employee, processor_actor: { kind: "service" } });
+    await expect(getPncOperationStatus(runtime, { sessionId: foreign.sessionId, locationId: foreign.location, operationId: op.operation_id })).rejects.toMatchObject({ code: "BM404" });
+  });
+  it("R1 serializes settlement behind a winning membership revocation and leaves no partial effects", async () => {
+    const { t, membership, op } = await employeeCapture();
+    const claim = await claimPncFoundationJob(worker); expect(claim.job_id).toBe(op.operation_id);
+    const revoker = await inspector.connect(), service = await worker.connect();
+    try {
+      await revoker.query("BEGIN"); await revoker.query("SELECT set_config('app.tenant_id',$1,true)", [t.tenant]);
+      await revoker.query("UPDATE bm.tenant_memberships SET status='revoked',revoked_at=clock_timestamp(),version=version+1 WHERE id=$1", [membership]);
+      await service.query("BEGIN; SET LOCAL ROLE bm_worker");
+      const pid = Number((await service.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid);
+      const pending = service.query("SELECT bm.pnc_settle_job($1,$2,$3,$4,'synthetic_attention') AS result", [claim.job_id, claim.attempt_number, claim.lease_token, claim.job_version]);
+      await waitForBlocked(pid);
+      const before = await effects(t);
+      await revoker.query("COMMIT");
+      expect((await pending).rows[0]?.result).toMatchObject({ status: "quarantined", error_code: "AUTHORITY_UNAVAILABLE", result: null });
+      await service.query("COMMIT"); expect(await effects(t)).toBe(before);
+    } finally { await revoker.query("ROLLBACK"); await service.query("ROLLBACK"); revoker.release(); service.release(); }
+  });
+  it.each(["membership", "security"])("R1 holds authority through commit when settlement wins concurrent %s invalidation", async change => {
+    const { t, employee, employeeSession, membership, candidate, op } = await employeeCapture();
+    const token = await originToken(employeeSession);
+    const claim = await claimPncFoundationJob(worker); expect(claim.job_id).toBe(op.operation_id);
+    const name = `r1_lock_${t.tenant.replaceAll("-", "")}`, gateKey = Math.floor(Math.random() * 1000000000);
+    const gate = await inspector.connect(), revoker = await inspector.connect();
+    await inspector.query(`CREATE FUNCTION bm.${name}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+      BEGIN IF NEW.tenant_id='${t.tenant}'::uuid AND NEW.action='internal.pnc.synthetic.handoff.v1' THEN PERFORM pg_advisory_xact_lock(${gateKey}); END IF; RETURN NEW; END $$;
+      CREATE TRIGGER ${name} BEFORE INSERT ON bm.audit_events FOR EACH ROW EXECUTE FUNCTION bm.${name}()`);
+    let pending: ReturnType<typeof settlePncFoundationJob> | undefined;
+    try {
+      await gate.query("BEGIN"); await gate.query("SELECT pg_advisory_xact_lock($1)", [gateKey]);
+      pending = settlePncFoundationJob(worker, claim, "synthetic_attention");
+      // Observe the worker blocked at the effect boundary, after graph locks.
+      for (let i = 0; i < 100; i++) {
+        const blocked = await inspector.query("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=$1 AND NOT granted) AS blocked", [gateKey]);
+        if (blocked.rows[0]?.blocked === true) break;
+        if (i === 99) throw new Error("Worker never reached the real effect barrier");
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      if (change === "security") {
+        const revoke = revokeSession(runtime, employee, token);
+        await waitForAdvisory(`pnc-capture-security:${employeeSession}`); await gate.query("COMMIT");
+        expect(await pending).toMatchObject({ status: "succeeded" }); expect(await revoke).toBe(true);
+      } else {
+        await revoker.query("BEGIN"); await revoker.query("SELECT set_config('app.tenant_id',$1,true)", [t.tenant]);
+        const pid = Number((await revoker.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid);
+        const revoke = revoker.query("UPDATE bm.tenant_memberships SET status='revoked',revoked_at=clock_timestamp(),version=version+1 WHERE id=$1", [membership]);
+        await waitForBlocked(pid); await gate.query("COMMIT");
+        expect(await pending).toMatchObject({ status: "succeeded" }); await revoke; await revoker.query("COMMIT");
+      }
+      const committed = await effects(t);
+      expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded" }); expect(await effects(t)).toBe(committed);
+      expect(await discoverPnc(runtime, { sessionId: t.sessionId, locationId: t.location, collection: "candidate", recordId: candidate.id })).toMatchObject({ status: "needs_attention", version: 2 });
+    } finally {
+      await gate.query("ROLLBACK"); await revoker.query("ROLLBACK"); if (pending !== undefined) await pending;
+      gate.release(); revoker.release(); await inspector.query(`DROP TRIGGER ${name} ON bm.audit_events; DROP FUNCTION bm.${name}()`);
+    }
+  });
+  it("D-42 a winning actual security invalidation serializes the worker and prevents protected commit", async () => {
+    const { t, employee, employeeSession, op } = await employeeCapture(); const token = await originToken(employeeSession);
+    const claim = await claimOperation(op.operation_id), gateKey = Math.floor(Math.random() * 1000000000);
+    const name = `r1_security_gate_${employeeSession.replaceAll("-", "")}`;
+    const gate = await inspector.connect(), service = await worker.connect();
+    await inspector.query(`CREATE FUNCTION bm.${name}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+      BEGIN IF OLD.id='${employeeSession}'::uuid THEN PERFORM pg_advisory_xact_lock(${gateKey}); END IF; RETURN OLD; END $$;
+      CREATE TRIGGER ${name} BEFORE DELETE ON bm_auth.sessions FOR EACH ROW EXECUTE FUNCTION bm.${name}()`);
+    let invalidation: Promise<boolean> | undefined;
+    try {
+      await gate.query("BEGIN"); await gate.query("SELECT pg_advisory_xact_lock($1)", [gateKey]);
+      invalidation = revokeSession(runtime, employee, token);
+      let reached = false;
+      for (let i = 0; i < 100; i++) {
+        if ((await inspector.query("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=$1 AND NOT granted) AS blocked", [gateKey])).rows[0]?.blocked === true) { reached = true; break; }
+      }
+      expect(reached).toBe(true);
+      await service.query("BEGIN; SET LOCAL ROLE bm_worker"); const pid = Number((await service.query("SELECT pg_backend_pid() pid")).rows[0]?.pid);
+      const pending = service.query("SELECT bm.pnc_settle_job($1,$2,$3,$4,'synthetic_attention') AS result", [claim.job_id, claim.attempt_number, claim.lease_token, claim.job_version]);
+      await waitForBlocked(pid); const before = await effects(t);
+      await gate.query("COMMIT"); expect(await invalidation).toBe(true);
+      expect((await pending).rows[0]?.result).toMatchObject({ status: "quarantined", result: null, error_code: "AUTHORITY_UNAVAILABLE" });
+      await service.query("COMMIT"); expect(await effects(t)).toBe(before);
+    } finally {
+      await gate.query("ROLLBACK"); await service.query("ROLLBACK"); if (invalidation !== undefined) await invalidation;
+      gate.release(); service.release(); await inspector.query(`DROP TRIGGER ${name} ON bm_auth.sessions; DROP FUNCTION bm.${name}()`);
+    }
+  });
+  it.each(["actor", "tenant", "location", "evidence", "version", "operation", "action"])("R1 rejects substitution of %s in immutable accepted job identity", async substitution => {
+    const { t, candidate, op } = await employeeCapture();
+    const client = await inspector.connect();
+    try {
+      await client.query("BEGIN"); await client.query("SET LOCAL ROLE bm_queue_executor");
+      const replacement = randomUUID();
+      const mutations: Record<string, [string, unknown[]]> = {
+        actor: ["UPDATE bm.durable_jobs SET payload=jsonb_set(payload,'{session_id}',to_jsonb($2::text)) WHERE id=$1", [op.operation_id, t.sessionId]],
+        tenant: ["UPDATE bm.durable_jobs SET tenant_id=$2 WHERE id=$1", [op.operation_id, replacement]],
+        location: ["UPDATE bm.durable_jobs SET location_id=NULL WHERE id=$1", [op.operation_id]],
+        evidence: ["UPDATE bm.durable_jobs SET evidence_id=$2 WHERE id=$1", [op.operation_id, replacement]],
+        version: ["UPDATE bm.durable_jobs SET evidence_object_version=2 WHERE id=$1", [op.operation_id]],
+        operation: ["UPDATE bm.durable_jobs SET id=$2 WHERE id=$1", [op.operation_id, replacement]],
+        action: ["UPDATE bm.durable_jobs SET payload=jsonb_set(payload,'{action}','\"approve\"') WHERE id=$1", [op.operation_id]]
+      };
+      const mutation = mutations[substitution]; if (mutation === undefined) throw new Error("Missing fixture mutation");
+      await expect(client.query(mutation[0], mutation[1])).rejects.toMatchObject({ code: "55000" });
+      await client.query("ROLLBACK");
+    } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+    const before = await effects(t); const claim = await claimPncFoundationJob(worker); expect(claim.job_id).toBe(op.operation_id);
+    expect(await effects(t)).toBe(before);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded" });
+    expect((await discoverPnc(runtime, { sessionId: t.sessionId, locationId: t.location, collection: "candidate", recordId: candidate.id })).status).toBe("needs_attention");
   });
   it("uses durable leases, bounded private status, retry and post-commit acknowledgement without duplicate effects", async () => {
     const candidate = await capture();
@@ -110,7 +382,7 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     expect(await settlePncFoundationJob(worker, { ...claim, lease_token: randomUUID() }, "synthetic_attention")).toEqual({ status: "stale" });
     expect(await settlePncFoundationJob(worker, claim, "transient_failure")).toMatchObject({ status: "retryable", error_code: "HANDOFF_RETRY" });
     expect((await getPncOperationStatus(runtime, { ...base(), candidateId: candidate.id })).state).toBe("queued");
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    await waitForDatabaseCondition("SELECT clock_timestamp()>=available_at AS ready FROM bm.durable_jobs WHERE id=$1", [queued.operation_id]);
     const retry = await claimPncFoundationJob(worker);
     expect(retry).toMatchObject({ status: "claimed", job_id: queued.operation_id, attempt_number: 2 });
     const result = await settlePncFoundationJob(worker, retry, "synthetic_attention");
@@ -132,7 +404,7 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     const op = await getPncOperationStatus(runtime, { ...base(), candidateId: candidate.id });
     const abandoned = await claimPncFoundationJob(worker, 1);
     expect(abandoned).toMatchObject({ job_id: op.operation_id, status: "claimed" });
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    await waitForDatabaseCondition("SELECT clock_timestamp()>=lease_expires_at AS ready FROM bm.durable_jobs WHERE id=$1", [op.operation_id]);
     const recovered = await claimPncFoundationJob(worker);
     expect(recovered).toMatchObject({ job_id: op.operation_id, status: "claimed", attempt_number: 2 });
     expect(await settlePncFoundationJob(worker, abandoned, "synthetic_attention")).toEqual({ status: "stale" });
@@ -148,9 +420,10 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     const op = await getPncOperationStatus(runtime, { sessionId: t.sessionId, locationId: t.location, candidateId: candidate.id });
     expect(claim.job_id).toBe(op.operation_id);
     await inspector.query("UPDATE bm_auth.sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [t.sessionId]);
-    const before = await effects(t);
-    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "quarantined", error_code: "AUTHORITY_UNAVAILABLE" });
-    expect(await effects(t)).toBe(before);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded", synthetic: true });
+    const committed = await effects(t);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded" });
+    expect(await effects(t)).toBe(committed);
     await expect(getPncOperationStatus(runtime, { sessionId: t.sessionId, locationId: t.location, candidateId: candidate.id })).rejects.toMatchObject({ code: "BM404" });
   });
   it("resolves selector-free Safe Drops, rejects forged attribution, and retains historical correction identity", async () => {
@@ -190,33 +463,46 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     await expect(correctSafeDrop(runtime, { ...input, sessionId: missing.sessionId, locationId: missing.location, recordId: reg.id, expectedVersion: 1, occurredAt: "2010-01-01T00:00:00Z", idempotencyKey: randomUUID() })).rejects.toMatchObject({ code: "BM422" });
     expect(await effects(missing)).toBe(beforeMissingCorrection);
   });
-  it("rolls back all success effects if capture authority expires during settlement, then recovers the lease safely", async () => {
-    const t = await fixture(); await configure(t);
-    const candidate = await capturePncCandidate(runtime, { sessionId: t.sessionId, locationId: t.location,
-      evidenceId: await evidence(t), evidenceVersion: 1, shiftAssignmentId: null, overrideNote: "Synthetic clock race", idempotencyKey: randomUUID() });
-    const op = await getPncOperationStatus(runtime, { sessionId: t.sessionId, locationId: t.location, candidateId: candidate.id });
-    const claim = await claimPncFoundationJob(worker, 1);
+  it.each(["session", "permission"])("R1 distinguishes %s clock expiry during settlement", async expiry => {
+    const { t, employee, employeeSession, membership, candidate, op } = await employeeCapture();
+    const claim = await claimPncFoundationJob(worker, 2);
     expect(claim).toMatchObject({ status: "claimed", job_id: op.operation_id });
-    const name = `mg05_clock_expiry_${t.tenant.replaceAll("-", "")}`;
+    const name = `mg05_clock_expiry_${t.tenant.replaceAll("-", "")}`, gateKey = Math.floor(Math.random() * 1000000000);
+    const gate = await inspector.connect();
     // A tenant-bound privileged test trigger holds the effect path across the
     // real database expiry boundary; no production timeout or retry is changed.
     await inspector.query(`CREATE FUNCTION bm.${name}() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $$
-      BEGIN IF NEW.tenant_id='${t.tenant}'::uuid AND NEW.action='internal.pnc.synthetic.handoff.v1' THEN PERFORM pg_sleep(0.4); END IF; RETURN NEW; END $$;
+      BEGIN IF NEW.tenant_id='${t.tenant}'::uuid AND NEW.action='internal.pnc.synthetic.handoff.v1' THEN PERFORM pg_advisory_xact_lock(${gateKey}); END IF; RETURN NEW; END $$;
       CREATE TRIGGER ${name} BEFORE INSERT ON bm.audit_events FOR EACH ROW EXECUTE FUNCTION bm.${name}()`);
+    let pending: Promise<{ result?: Awaited<ReturnType<typeof settlePncFoundationJob>>; error?: unknown }> | undefined;
     try {
+      await gate.query("BEGIN"); await gate.query("SELECT pg_advisory_xact_lock($1)", [gateKey]);
+      if (expiry === "session") await inspector.query("UPDATE bm_auth.sessions SET expires_at=clock_timestamp()+interval '1 second' WHERE id=$1", [employeeSession]);
+      else {
+        const client = await inspector.connect();
+        try { await client.query("BEGIN"); await client.query("SELECT set_config('app.tenant_id',$1,true)", [t.tenant]);
+          await client.query("UPDATE bm.permission_grants SET ends_at=clock_timestamp()+interval '1 second',version=version+1 WHERE tenant_id=$1 AND membership_id=$2 AND feature='operations'", [t.tenant, membership]); await client.query("COMMIT");
+        } finally { await client.query("ROLLBACK"); client.release(); }
+      }
       const before = await effects(t);
-      await inspector.query("UPDATE bm_auth.sessions SET expires_at=clock_timestamp()+interval '0.2 seconds' WHERE id=$1", [t.sessionId]);
-      await expect(settlePncFoundationJob(worker, claim, "synthetic_attention")).rejects.toMatchObject({ code: "BM404" });
-      expect(await effects(t)).toBe(before);
-      const currentSession = await session(t.actor, t.tenant);
-      expect((await getPncOperationStatus(runtime, { sessionId: currentSession, locationId: t.location, candidateId: candidate.id })).state).toBe("running");
-      await new Promise(resolve => setTimeout(resolve, 1100));
-      const recovered = await claimPncFoundationJob(worker);
-      expect(recovered).toMatchObject({ status: "claimed", job_id: op.operation_id, attempt_number: 2 });
-      expect(await settlePncFoundationJob(worker, recovered, "synthetic_attention")).toMatchObject({ status: "quarantined", error_code: "AUTHORITY_UNAVAILABLE" });
-      expect(await effects(t)).toBe(before);
-      expect((await getPncOperationStatus(runtime, { sessionId: currentSession, locationId: t.location, candidateId: candidate.id })).state).toBe("failed");
+      pending = settlePncFoundationJob(worker, claim, "synthetic_attention").then(result => ({ result }), error => ({ error }));
+      await waitForDatabaseCondition("SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=$1 AND NOT granted) AS ready", [gateKey]);
+      await waitForDatabaseCondition(expiry === "session"
+        ? "SELECT clock_timestamp()>=expires_at AS ready FROM bm_auth.sessions WHERE id=$1"
+        : "SELECT clock_timestamp()>=ends_at AS ready FROM bm.permission_grants WHERE membership_id=$1 AND feature='operations'", [expiry === "session" ? employeeSession : membership]);
+      await gate.query("COMMIT"); const outcome = await pending;
+      if (expiry === "session") {
+        expect(outcome).toMatchObject({ result: { status: "succeeded", synthetic: true } });
+        const committed = await effects(t); const currentSession = await session(employee, t.tenant);
+        expect((await getPncOperationStatus(runtime, { sessionId: currentSession, locationId: t.location, candidateId: candidate.id })).state).toBe("needs_attention");
+        expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded" }); expect(await effects(t)).toBe(committed);
+      } else {
+        expect(outcome).toMatchObject({ error: { code: "BM404" } }); expect(await effects(t)).toBe(before);
+        await waitForDatabaseCondition("SELECT clock_timestamp()>=lease_expires_at AS ready FROM bm.durable_jobs WHERE id=$1", [op.operation_id]); const recovered = await claimOperation(op.operation_id);
+        expect(await settlePncFoundationJob(worker, recovered, "synthetic_attention")).toMatchObject({ status: "quarantined", error_code: "AUTHORITY_UNAVAILABLE" }); expect(await effects(t)).toBe(before);
+      }
     } finally {
+      await gate.query("ROLLBACK"); if (pending !== undefined) await pending; gate.release();
       await inspector.query(`DROP TRIGGER ${name} ON bm.audit_events; DROP FUNCTION bm.${name}()`);
     }
   });
@@ -319,14 +605,31 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
   });
   it("enforces installed forced RLS, immutable history, narrow ACLs, executor ownership and search paths", async () => {
     const tables = await inspector.query("SELECT relname,relrowsecurity,relforcerowsecurity,has_table_privilege('bm_app',oid,'SELECT,INSERT,UPDATE,DELETE') app,has_table_privilege('bm_worker',oid,'SELECT,INSERT,UPDATE,DELETE') worker FROM pg_class WHERE relnamespace='bm'::regnamespace AND relkind='r' AND relname LIKE 'pnc_%' AND relname<>'pnc_machines'");
-    expect(tables.rows).toHaveLength(6); for (const row of tables.rows) { expect(row.relrowsecurity).toBe(true); expect(row.relforcerowsecurity).toBe(true); expect(row.app).toBe(false); expect(row.worker).toBe(["pnc_claim_next_job","pnc_settle_job"].includes(row.proname)); }
+    expect(tables.rows).toHaveLength(7); for (const row of tables.rows) { expect(row.relrowsecurity).toBe(true); expect(row.relforcerowsecurity).toBe(true); expect(row.app).toBe(false); expect(row.worker).toBe(false); }
     const functions = await inspector.query("SELECT proname,proowner::regrole::text owner,proconfig,has_function_privilege('bm_app',oid,'EXECUTE') app,has_function_privilege('bm_worker',oid,'EXECUTE') worker,EXISTS(SELECT 1 FROM aclexplode(proacl) a WHERE grantee=0) public FROM pg_proc WHERE pronamespace='bm'::regnamespace AND proname LIKE 'pnc_%'");
+    expect(functions.rows).toHaveLength(20);
     for (const row of functions.rows) { expect(row.owner).toBe("bm_queue_executor"); expect(row.proconfig).toContain("search_path=pg_catalog"); expect(row.worker).toBe(["pnc_claim_next_job","pnc_settle_job"].includes(row.proname)); expect(row.public).toBe(false); expect(row.app).toBe(["pnc_configure", "pnc_capture", "pnc_resolve_candidate", "pnc_post_report", "pnc_discover", "pnc_operation_status", "pnc_candidate_operation"].includes(row.proname)); }
     await expect(runtime.query("SELECT bm.pnc_single_safe($1,$2,clock_timestamp())", [f.tenant, f.location])).rejects.toMatchObject({ code: "42501" });
+    await expect(runtime.query("SELECT bm.pnc_worker_context($1)", [randomUUID()])).rejects.toMatchObject({ code: "42501" });
+    await expect(worker.query("SELECT bm.pnc_worker_context($1)", [randomUUID()])).rejects.toMatchObject({ code: "42501" });
+    await expect(runtime.query("SELECT * FROM bm.pnc_capture_authorities")).rejects.toMatchObject({ code: "42501" });
+    await expect(worker.query("SELECT * FROM bm.pnc_capture_authorities")).rejects.toMatchObject({ code: "42501" });
+    await expect(runtime.query("SELECT * FROM bm_auth.pnc_capture_invalidations")).rejects.toMatchObject({ code: "42501" });
+    await expect(worker.query("SELECT * FROM bm_auth.pnc_capture_invalidations")).rejects.toMatchObject({ code: "42501" });
+    const security = await inspector.query("SELECT relrowsecurity,relforcerowsecurity,relowner::regrole::text owner FROM pg_class WHERE oid='bm_auth.pnc_capture_invalidations'::regclass");
+    expect(security.rows[0]).toMatchObject({ relrowsecurity: true, relforcerowsecurity: true });
     const client = await inspector.connect();
     try { await client.query("BEGIN"); await client.query("GRANT UPDATE ON bm.pnc_source_revisions TO bm_queue_executor"); await client.query("SET LOCAL ROLE bm_queue_executor");
       await expect(client.query("UPDATE bm.pnc_source_revisions SET printed_identifier='rewrite' WHERE tenant_id=$1", [f.tenant])).rejects.toMatchObject({ code: "55000" });
     } finally { await client.query("ROLLBACK"); client.release(); }
+    const captureClient = await inspector.connect();
+    try { await captureClient.query("BEGIN; GRANT UPDATE ON bm.pnc_capture_authorities TO bm_queue_executor; SET LOCAL ROLE bm_queue_executor");
+      await expect(captureClient.query("UPDATE bm.pnc_capture_authorities SET actor_id=$2 WHERE tenant_id=$1", [f.tenant, randomUUID()])).rejects.toMatchObject({ code: "55000" });
+    } finally { await captureClient.query("ROLLBACK"); captureClient.release(); }
+    const securityClient = await inspector.connect();
+    try { await securityClient.query("BEGIN; GRANT UPDATE ON bm_auth.pnc_capture_invalidations TO bm_queue_executor; SET LOCAL ROLE bm_queue_executor");
+      await expect(securityClient.query("UPDATE bm_auth.pnc_capture_invalidations SET actor_id=$1", [randomUUID()])).rejects.toMatchObject({ code: "55000" });
+    } finally { await securityClient.query("ROLLBACK"); securityClient.release(); }
   });
   it("rechecks delegated manager authority on replay after permission revocation without residue", async () => {
     const user = await provisionIdentity(runtime, { email: `mg05-manager-${randomUUID()}@example.test`, name: "Synthetic manager", emailVerified: true });
@@ -335,17 +638,21 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     const grant = await delegatePermission(runtime, { tenantId: f.tenant, actorUserId: f.actor, subjectMembershipId: member,
       grant: { locationId: f.location, feature: "operations", actions: ["view", "approve"], fields: ["operations.*"], canDelegate: false }, idempotencyKey: randomUUID() });
     const input = { ...base(), sessionId: await session(user, f.tenant), evidenceId: await evidence(), evidenceVersion: 1, shiftAssignmentId: null, overrideNote: "Synthetic manager", idempotencyKey: randomUUID() };
-    await capturePncCandidate(runtime, input);
+    const candidate = await capturePncCandidate(runtime, input);
     await revokePermission(runtime, { tenantId: f.tenant, actorUserId: f.actor, grantId: grant, expectedVersion: 1, idempotencyKey: randomUUID() });
     const before = await effects(); await expect(capturePncCandidate(runtime, input)).rejects.toMatchObject({ code: "BM404" }); expect(await effects()).toBe(before);
+    const operation = await getPncOperationStatus(runtime, { ...base(), candidateId: candidate.id });
+    const claim = await claimOperation(operation.operation_id);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "quarantined", error_code: "AUTHORITY_UNAVAILABLE" });
+    expect(await effects()).toBe(before);
   });
-  it("limits READ_ONLY/FULL support and rejects grant revocation on command replay", async () => {
+  it.each(["revocation", "expiry"])("limits READ_ONLY/FULL support and rejects grant %s on replay and settlement", async loss => {
     const user = await provisionIdentity(runtime, { email: `mg05-support-${randomUUID()}@example.test`, name: "Synthetic support", emailVerified: true });
     await inspector.query("INSERT INTO bm_auth.platform_administrators(user_id) VALUES($1)", [user]);
     const supportSession = await session(user, f.tenant);
     await runtime.query("UPDATE bm_auth.sessions SET selected_tenant_id=NULL WHERE id=$1", [supportSession]);
     for (const mode of ["READ_ONLY", "FULL"] as const) {
-      const startsAt = new Date(Date.now() - 1000).toISOString(), endsAt = new Date(Date.now() + 3600000).toISOString();
+      const startsAt = new Date(Date.now() - 1000).toISOString(), endsAt = new Date(Date.now() + (loss === "expiry" ? 1000 : 3600000)).toISOString();
       const actions = mode === "READ_ONLY" ? ["view"] as const : ["view", "approve"] as const;
       const requested = await requestSupportGrant(runtime, { sessionId: supportSession, administratorId: user, locationIds: [f.location],
         recordTypes: ["operations"], mode, actions, fields: ["operations.*"], startsAt, endsAt, idempotencyKey: randomUUID() });
@@ -356,12 +663,21 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
       expect((await discoverPnc(runtime, { ...context, collection: "candidates", limit: 1 }) as PncPage).items).toHaveLength(1);
       const input = { ...context, evidenceId: await evidence(), evidenceVersion: 1, shiftAssignmentId: null, overrideNote: "Synthetic scoped support", idempotencyKey: randomUUID() };
       const before = await effects();
+      let supportCandidate: string | undefined;
       if (mode === "READ_ONLY") { await expect(capturePncCandidate(runtime, input)).rejects.toMatchObject({ code: "BM404" }); expect(await effects()).toBe(before); }
-      else expect((await capturePncCandidate(runtime, input)).submitted_by).toBe(user);
+      else { const candidate = await capturePncCandidate(runtime, input); expect(candidate.submitted_by).toBe(user); supportCandidate = candidate.id; }
       await expect(discoverPnc(runtime, { ...context, locationId: randomUUID(), collection: "candidates" })).rejects.toMatchObject({ code: "BM404" });
-      await revokeSupportGrant(runtime, { sessionId: f.sessionId, grantId: grant.id, expectedVersion: grant.version, idempotencyKey: randomUUID() });
+      if (loss === "revocation") await revokeSupportGrant(runtime, { sessionId: f.sessionId, grantId: grant.id, expectedVersion: grant.version, idempotencyKey: randomUUID() });
+      else await waitForDatabaseCondition("SELECT clock_timestamp()>=ends_at AS ready FROM bm.support_grants WHERE id=$1", [grant.id]);
       const revoked = await effects();
       await expect(capturePncCandidate(runtime, input)).rejects.toMatchObject({ code: "BM404" }); expect(await effects()).toBe(revoked);
+      if (mode === "FULL") {
+        if (supportCandidate === undefined) throw new Error("Missing accepted support capture");
+        const operation = await getPncOperationStatus(runtime, { ...base(), candidateId: supportCandidate });
+        const claim = await claimOperation(operation.operation_id);
+        expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "quarantined", error_code: "AUTHORITY_UNAVAILABLE" });
+        expect(await effects()).toBe(revoked);
+      }
       await runtime.query("UPDATE bm_auth.sessions SET selected_tenant_id=NULL,selected_support_grant_id=NULL WHERE id=$1", [supportSession]);
     }
   });

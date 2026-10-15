@@ -5,6 +5,8 @@ import { authenticatedContext, policyPool } from './server-context';
 import { posError, posSuccess, posIdempotencyKey, posJsonRequest, readPosJson, posSession } from './pos-api';
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
 import { parsePncSubmission, parsePncResolution } from './pnc-api';
+import { boundedCursorSecret } from './bounded-cursor';
+import { encodePncCursor, parsePncCursor, type PncCursorScope } from './pnc-cursor';
 type Params={params:Promise<{locationId?:string;candidateId?:string;reportId?:string;operationId?:string}>};
 function failure(error:unknown, read:boolean) {
  const code=databaseErrorCode(error);
@@ -44,10 +46,12 @@ export async function pncRoute(request:Request, context:Params, kind:'capture'|'
  return posSuccess(await resolveAndPostPncCandidate(policyPool(),{...base,...parsed,candidateId:params.candidateId,idempotencyKey:key}));
  }
  if(['candidates','history','report_history'].includes(kind)){
- let cursor:Record<string,unknown>|undefined;
- const token=url.searchParams.get('cursor');if(token){try{if(token.length>2000)throw Error();cursor=JSON.parse(Buffer.from(token,'base64url').toString('utf8'));if(cursor?.location!==loc||cursor?.session!==current.session.session.id||cursor?.tenant!==current.policy.tenantId||cursor?.limit!==limit||cursor?.kind!==kind||cursor?.record!==(params.candidateId??params.reportId??null)||typeof cursor?.authority!=='string'||typeof cursor?.asOf!=='string'||(cursor?.afterId!==null && (typeof cursor?.afterId!=='string'||!uuidString(cursor.afterId))) || (cursor?.afterVersion!==null && (!Number.isSafeInteger(cursor?.afterVersion)||Number(cursor?.afterVersion)<1)))throw Error();}catch{return posError('INVALID_REQUEST',400,'Invalid PNC cursor.');}}
+ const scope:PncCursorScope={actorUserId:current.session.user.id,sessionId:current.session.session.id,tenantId:current.policy.tenantId,locationId:loc,supportGrantId:current.policy.supportGrantId??null,kind:kind as PncCursorScope['kind'],recordId:params.candidateId??params.reportId??null,limit};
+ const token=url.searchParams.get('cursor'),secret=boundedCursorSecret();
+ const cursor=token===null?null:parsePncCursor(token,secret,scope);
+ if(token!==null&&!cursor)return posError('INVALID_REQUEST',400,'Invalid or expired PNC cursor. Refresh before continuing.');
  const page=await discoverPnc(policyPool(),{...base,collection:kind==='history'?'candidate_history':kind==='report_history'?'report_history':'candidates',...(params.candidateId??params.reportId?{recordId:(params.candidateId??params.reportId) as string}:{}),limit,...(cursor?{...(cursor.afterId===null?{}:{afterId:String(cursor.afterId)}),...(cursor.afterVersion===null?{}:{afterVersion:Number(cursor.afterVersion)}),asOf:String(cursor.asOf),authority:String(cursor.authority)}:{})}) as PncPage;
- const next=page.next_id===null&&page.next_version===null?null:Buffer.from(JSON.stringify({kind,record:params.candidateId??params.reportId??null,location:loc,session:current.session.session.id,tenant:current.policy.tenantId,limit,afterId:page.next_id,afterVersion:page.next_version,asOf:page.as_of,authority:page.authority})).toString('base64url');
+ const next=page.next_id===null&&page.next_version===null?null:encodePncCursor(secret,scope,{afterId:page.next_id,afterVersion:page.next_version,asOf:page.as_of,authority:page.authority});
  return posSuccess({items:page.items,next_cursor:next});
  }
  return posSuccess(await discoverPnc(policyPool(),{...base,collection:kind==='history'?'candidate_history':kind==='report_history'?'report_history':kind,recordId:(params.candidateId??params.reportId) as string}));

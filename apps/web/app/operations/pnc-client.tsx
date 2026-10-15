@@ -7,10 +7,13 @@ export function PncClient({locationId,canCreate,canReview}:{locationId:string;ca
  const pending=useRef<{signature:string;key:string;contentKey:string;id?:string}|null>(null);
  useEffect(()=>{const listRef=generation, detailRef=recordGeneration;return()=>{listRef.current++;detailRef.current++;};},[locationId]);
  function fail(error:unknown){
- if(error instanceof ApiRequestError && [401,403,404].includes(error.status)){generation.current++;recordGeneration.current++;setDenied(true);setSelected(null);setItems([]);setHistory([]);setEvidence(null);setOperation(null);pending.current=null;}
+ if(error instanceof ApiRequestError && [401,403,404].includes(error.status)){generation.current++;recordGeneration.current++;setDenied(true);setNext(null);setSelected(null);setItems([]);setHistory([]);setEvidence(null);setOperation(null);pending.current=null;}
  setMessage(error instanceof Error?error.message:'PNC request failed. Refresh and retry.');
  }
- async function load(append=false){const g=++generation.current;setBusy(true);try{const page=await apiGet<{items:ApiRecord[];next_cursor:string|null}>(endpoint+'/candidates?limit=25'+(append&&next?'&cursor='+encodeURIComponent(next):''));if(g!==generation.current)return;setItems(old=>append?[...old,...page.items]:page.items);setNext(page.next_cursor);setMessage('');}catch(e){if(g===generation.current)fail(e);}finally{if(g===generation.current)setBusy(false);}}
+ async function load(append=false){const g=++generation.current;setBusy(true);try{const page=await apiGet<{items:ApiRecord[];next_cursor:string|null}>(endpoint+'/candidates?limit=25'+(append&&next?'&cursor='+encodeURIComponent(next):''));if(g!==generation.current)return;setItems(old=>append?[...old,...page.items]:page.items);setNext(page.next_cursor);setMessage('');}catch(e){if(g===generation.current){
+ if(append&&e instanceof ApiRequestError&&[400,409,422].includes(e.status)){recordGeneration.current++;setItems([]);setNext(null);setSelected(null);setHistory([]);setOperation(null);await load();}
+ else fail(e);
+ }}finally{if(g===generation.current)setBusy(false);}}
  async function inspect(item:ApiRecord){const g=++recordGeneration.current;setSelected(null);setHistory([]);setOperation(null);try{const value=await apiGet<ApiRecord>(endpoint+'/candidates/'+String(item.id));const versions=await apiGet<{items:ApiRecord[]}>(endpoint+'/candidates/'+String(item.id)+'/history');if(g!==recordGeneration.current)return;const processing=await apiGet<ApiRecord>(endpoint+'/candidates/'+String(item.id)+'/status');if(g!==recordGeneration.current)return;setSelected(value);setHistory(versions.items);setOperation(processing);setMessage('');}catch(e){if(g===recordGeneration.current)fail(e);}}
  async function upload(event:FormEvent<HTMLFormElement>){event.preventDefault();const file=new FormData(event.currentTarget).get('original');if(!(file instanceof File)||!file.size)return;const g=generation.current;setBusy(true);try{
  const checksum=await sha256Hex(file),signature=JSON.stringify([file.name,file.type,file.size,checksum]);if(g!==generation.current)return;

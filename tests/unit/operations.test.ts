@@ -89,7 +89,7 @@ describe("BM-012 SafeDropCreate request boundary", () => {
   });
 
   it("enforces category-dependent machine attribution without label normalization", () => {
-    expect(parseSafeDropCreate(validBody({ pnc_machine_id: null }))).toBeNull();
+    expect(parseSafeDropCreate(validBody({ pnc_machine_id: null }))).not.toBeNull();
     expect(parseSafeDropCreate(validBody({ category: "Reg Safe", pnc_machine_id: ids.machine }))).toBeNull();
     expect(parseSafeDropCreate(validBody({ category: "Liquid Cash", pnc_machine_id: ids.machine }))).toBeNull();
     expect(parseSafeDropCreate(validBody({ category: "Reg", pnc_machine_id: null }))).toBeNull();

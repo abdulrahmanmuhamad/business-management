@@ -6,6 +6,7 @@ import {
   processOneEvidenceJobEnqueue,
   processOneEvidenceNoopJob,
   processOneFoundationDelivery,
+  processOnePncFoundationJob,
   withWorkerTransaction
 } from "@bm/database";
 import { createLocalPrivateObjectStorage } from "@bm/integrations";
@@ -63,8 +64,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
         ? { status: "idle" as const }
         : await processOneEvidenceVerificationWork(pool, evidenceStorage);
       const evidence = await processOneEvidenceNoopJob(pool);
+      const pnc = await processOnePncFoundationJob(pool);
       recoverDatabase(revision);
-      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence]
+      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, pnc]
         .find((result) => result.status === "retryable" || result.status === "quarantined");
       if (failure !== undefined) lastFailure = failure.status;
       else if (foundation.status === "processed" || enqueue.status === "enqueued" ||

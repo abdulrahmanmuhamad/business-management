@@ -130,6 +130,8 @@ export function createBusinessAuth(database: DatabasePool = authPool()) {
       },
       delete: {
         after: async (session) => {
+          // Login-session audit only. Deletion/sign-out does not express intent
+          // to invalidate durable queued captures (D-42).
           await boundedDatabase.query(
             `INSERT INTO bm_auth.security_events (id, actor_user_id, subject_user_id, action)
              VALUES (gen_random_uuid(), $1, $1, 'session.revoked')`,

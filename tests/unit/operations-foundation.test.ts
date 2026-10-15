@@ -61,7 +61,7 @@ describe("MG-04 Safe Drop Foundation input boundary", () => {
   });
 
   it("requires configured machine attribution only for PNC Safe", () => {
-    expect(() => validateSafeDropCreateInput(validInput({ pncMachineId: null }))).toThrow();
+    expect(() => validateSafeDropCreateInput(validInput({ pncMachineId: null }))).not.toThrow();
     expect(() => validateSafeDropCreateInput(validInput({
       category: "Reg Safe", pncMachineId: ids.machine
     }))).toThrow();

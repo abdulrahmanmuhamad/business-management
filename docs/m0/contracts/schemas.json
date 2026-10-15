@@ -341,15 +341,17 @@
         "occurred_at",
         "shift_assignment_id",
         "category",
-        "amount",
-        "pnc_machine_id"
+        "amount"
       ],
       "allOf": [
         {
           "if": {
             "properties": {
               "category": {
-                "const": "PNC Safe"
+                "enum": [
+                  "Reg Safe",
+                  "Liquid Cash"
+                ]
               }
             },
             "required": [
@@ -359,20 +361,13 @@
           "then": {
             "properties": {
               "pnc_machine_id": {
-                "$ref": "#/$defs/Id"
-              }
-            }
-          },
-          "else": {
-            "properties": {
-              "pnc_machine_id": {
                 "type": "null"
               }
             }
           }
         }
       ],
-      "description": "PNC Safe requires configured same-location machine attribution valid at occurrence; other categories require null. Liquid Cash classifies/moves existing cash, never revenue/operating expense. P2 destination mapping deferred. Machine/time correction retains original author/deadline and invalidates old/new scopes."
+      "description": "D-41: PNC Safe resolves the single configured same-location identity at occurrence server-side. Omitted/null identity is accepted; an explicit identity is a checked assertion. Reg Safe and Liquid Cash have null PNC attribution. Historical identity, original author and correction deadline remain preserved."
     },
     "SafeDropCorrection": {
       "type": "object",
@@ -423,8 +418,7 @@
       "required": [
         "occurred_at",
         "category",
-        "amount",
-        "pnc_machine_id"
+        "amount"
       ],
       "allOf": [
         {
@@ -434,7 +428,10 @@
           "if": {
             "properties": {
               "category": {
-                "const": "PNC Safe"
+                "enum": [
+                  "Reg Safe",
+                  "Liquid Cash"
+                ]
               }
             },
             "required": [
@@ -444,20 +441,13 @@
           "then": {
             "properties": {
               "pnc_machine_id": {
-                "$ref": "#/$defs/Id"
-              }
-            }
-          },
-          "else": {
-            "properties": {
-              "pnc_machine_id": {
                 "type": "null"
               }
             }
           }
         }
       ],
-      "description": "Creates one immutable Safe Drop revision after current authority and the expected authoritative head are checked atomically. PNC Safe requires configured same-location machine attribution valid at occurrence; other categories require null. Liquid Cash classifies/moves existing cash, never revenue/operating expense. Correction retains the original author and initial server-save deadline and invalidates old/new business-date and machine scopes."
+      "description": "D-41: PNC Safe resolves the single configured same-location identity at occurrence server-side. Omitted/null identity is accepted; an explicit identity is a checked assertion. Reg Safe and Liquid Cash have null PNC attribution. Historical identity, original author and correction deadline remain preserved."
     },
     "SafeDrop": {
       "type": "object",

@@ -2,6 +2,8 @@
 
 Version 0.2.0-amended. The user approved M0 direction and then supplied 14 authoritative decisions with a documentation-only amendment request. Source: the user attachment named pasted-text.txt, attachment ID c31c2acb-91d0-4b9e-8c7b-c3851cf32c2b. The accepted decisions below take precedence over conflicting original-pack and M0 0.1.0 proposals. Original source files remain unchanged. BM-005 has not started; this amendment does not authorize M1.
 
+Current-policy supersession (2026-10-14): [D-41](05_DECISIONS.md) replaces the initial multi-machine employee rollout in item 5 with one PNC Safe per location and no employee selector. The text below retains the historical amendment record and does not require deferred multi-machine product acceptance. Internal extensibility and historical identities remain.
+
 ## Accepted decisions and traceability
 
 | User item | Accepted requirement/default | Canonical mapping / checks |

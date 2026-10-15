@@ -213,8 +213,8 @@ export function parseSafeDropCreate(value: unknown): SafeDropCreateCommand | nul
       (body.shift_assignment_id !== null && !uuid(body.shift_assignment_id)) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000)) ||
       !safeDropCategoryValues.includes(body.category as SafeDropCategoryValue) ||
-      (body.pnc_machine_id !== null && !uuid(body.pnc_machine_id))) return null;
-  if (!Object.hasOwn(body, "shift_assignment_id") || !Object.hasOwn(body, "pnc_machine_id")) return null;
+      (body.pnc_machine_id !== undefined && body.pnc_machine_id !== null && !uuid(body.pnc_machine_id))) return null;
+  if (!Object.hasOwn(body, "shift_assignment_id")) return null;
   const amount = parsePositiveMoney(body.amount);
   if (amount === null) return null;
   let evidenceIds: readonly string[] | undefined;
@@ -225,8 +225,8 @@ export function parseSafeDropCreate(value: unknown): SafeDropCreateCommand | nul
     evidenceIds = body.evidence_ids as string[];
   }
   const category = body.category as SafeDropCategoryValue;
-  const pncMachineId = body.pnc_machine_id as string | null;
-  if ((category === "PNC Safe") !== (pncMachineId !== null)) return null;
+  const pncMachineId = (body.pnc_machine_id ?? null) as string | null;
+  if (category !== "PNC Safe" && pncMachineId !== null) return null;
   return {
     occurredAt: body.occurred_at,
     shiftAssignmentId: body.shift_assignment_id as string | null,

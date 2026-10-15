@@ -12,7 +12,8 @@ import {
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
   withTenantTransaction,
-  type DatabasePool
+  type DatabasePool,
+  type TenantClient
 } from "../../packages/database/dist/index.js";
 
 export interface HttpActor {
@@ -43,6 +44,22 @@ export function runtimePool(): DatabasePool {
 
 export function inspectionPool(): DatabasePool {
   return createDatabasePool(requiredDatabaseUrl("TEST_MIGRATION_DATABASE_URL"));
+}
+
+// Privileged synthetic fixture setup does not assume the runtime application
+// role. Its tenant context exists only for the duration of this transaction.
+export async function withInspectionTenant<T>(
+  pool: DatabasePool, tenantId: string, inspect: (client: TenantClient) => Promise<T>
+): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+    const result = await inspect(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) { await client.query("ROLLBACK"); throw error; }
+  finally { client.release(); }
 }
 
 async function createSession(

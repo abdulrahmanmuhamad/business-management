@@ -6,7 +6,7 @@ import {
   createSafeDrop,
   withTenantTransaction
 } from "../../packages/database/dist/index.js";
-import { actorContext, createHttpTenant, inspectionPool, runtimePool } from "./bm013-http-helpers.js";
+import { actorContext, createHttpTenant, inspectionPool, runtimePool, withInspectionTenant } from "./bm013-http-helpers.js";
 
 function formWithHeading(page: Page, heading: string): Locator {
   return page.locator("form").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
@@ -23,7 +23,7 @@ async function optionValues(select: Locator): Promise<readonly string[]> {
   });
 }
 
-test("Operations lists paginate independently and PNC validation recovers without mutation", async ({ browser }) => {
+test("Operations lists paginate independently and selector-free PNC configuration recovers without losing drafts", async ({ browser }) => {
   test.setTimeout(120_000);
   const pool = runtimePool();
   const inspector = inspectionPool();
@@ -32,7 +32,7 @@ test("Operations lists paginate independently and PNC validation recovers withou
   const machineId = randomUUID();
   await withTenantTransaction(pool, target.tenantId, (client) => client.query(
     `INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from)
-     VALUES($1,$2,$3,'Pagination PNC machine','2020-01-01T00:00:00Z')`,
+     VALUES($1,$2,$3,'Pagination PNC machine','2026-09-26T00:00:00Z')`,
     [target.tenantId, machineId, locationId]
   ));
   const seeded = { safeIds: [] as string[], payoutIds: [] as string[], vendorIds: [] as string[] };
@@ -193,13 +193,16 @@ test("Operations lists paginate independently and PNC validation recovers withou
       }
     };
     page.on("request", mutationListener);
+    await expect(safeDropForm.locator('select[name="pnc_machine_id"]')).toHaveCount(0);
+    const deniedResponse=page.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/safe-drops`);
     await safeDropForm.getByRole("button", { name: "Save Safe Drop" }).click();
-    await expect(page.getByText("Choose an active PNC machine.", { exact: true })).toBeVisible();
+    expect((await deniedResponse).status()).toBe(422);
+    await expect(page.getByText("Safe Drop fields are not semantically valid.", { exact: true })).toBeVisible();
     await expect(safeDropForm.getByRole("button", { name: "Save Safe Drop" })).toBeEnabled();
     await expect(safeDropForm.getByLabel("Amount")).toHaveValue("12.34");
     await expect(safeDropForm.getByLabel("Notes")).toHaveValue("PNC validation keeps these notes");
-    expect(mutationAttempts).toHaveLength(0);
-    await safeDropForm.locator('select[name="pnc_machine_id"]').selectOption(machineId);
+    expect(mutationAttempts).toHaveLength(1);
+    await withInspectionTenant(inspector,target.tenantId,client=>client.query("UPDATE bm.pnc_machines SET active_from='2020-01-01',version=version+1 WHERE tenant_id=$1 AND id=$2",[target.tenantId,machineId]));
     const pncResponse = page.waitForResponse((response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/locations/${locationId}/safe-drops`
     );
@@ -219,6 +222,9 @@ test("Operations lists paginate independently and PNC validation recovers withou
 
     const expectedConflict = apiIssues.findIndex((issue) => issue.startsWith("409 GET "));
     if (expectedConflict >= 0) apiIssues.splice(expectedConflict, 1);
+    const configurationFailure=apiIssues.findIndex(issue=>issue===`422 POST http://127.0.0.1:3100/api/v1/locations/${locationId}/safe-drops`||issue.endsWith(`/api/v1/locations/${locationId}/safe-drops`)&&issue.startsWith("422 POST "));
+    expect(configurationFailure).toBeGreaterThanOrEqual(0);
+    apiIssues.splice(configurationFailure,1);
     expect(apiIssues).toEqual([]);
   } finally {
     await context.close();

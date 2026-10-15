@@ -226,8 +226,8 @@ export function validateSafeDropCreateInput(input: CreateSafeDropInput): Validat
     assertUuid(input.shiftAssignmentId, "shiftAssignmentId");
   }
   if (!safeDropCategories.includes(input.category)) throw new TypeError("category is invalid.");
-  if ((input.category === "PNC Safe") !== (input.pncMachineId !== null)) {
-    throw new TypeError("PNC Safe requires one machine; other categories require null.");
+  if (input.category !== "PNC Safe" && input.pncMachineId !== null) {
+    throw new TypeError("Only PNC Safe permits a machine assertion.");
   }
   if (input.pncMachineId !== null) assertUuid(input.pncMachineId, "pncMachineId");
   assertExactMoney(input.amount);

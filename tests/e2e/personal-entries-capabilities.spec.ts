@@ -14,6 +14,7 @@ import {
   createTenantActor,
   grantPermission,
   inspectionPool,
+  withInspectionTenant,
   runtimePool
 } from "./bm013-http-helpers.js";
 
@@ -51,6 +52,11 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     throw new Error("Personal-entry browser fixture is incomplete.");
   }
   const occurredAt = new Date().toISOString();
+  const machineId = randomUUID();
+  await withInspectionTenant(inspector, target.tenantId, client => client.query(
+    "INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,active_from) VALUES($1,$2,$3,'Synthetic personal PNC Safe','2020-01-01')",
+    [target.tenantId, machineId, locationId]
+  ));
   const safeDrop=await createSafeDrop(runtime, {
     sessionId: employee.sessionId, locationId, occurredAt, shiftAssignmentId: null,
     category: "Reg Safe", amount: { currency: "USD", minorUnits: "123456" },
@@ -59,10 +65,11 @@ test("employee My Entries and capability-aware manager controls work on desktop 
   });
   const staleSafeDrop=await createSafeDrop(runtime, {
     sessionId: employee.sessionId, locationId, occurredAt, shiftAssignmentId: null,
-    category: "Liquid Cash", amount: { currency: "USD", minorUnits: "8765" },
+    category: "PNC Safe", amount: { currency: "USD", minorUnits: "8765" },
     pncMachineId: null, evidenceIds: [], notes: "Preserve this stale form",
     idempotencyKey: randomUUID()
   });
+  expect(staleSafeDrop.pncMachineId).toBe(machineId);
   const foreignSafeDrop=await createSafeDrop(runtime, {
     sessionId: foreign.owner.sessionId, locationId: foreign.locations[0] as string,
     occurredAt, shiftAssignmentId: null, category: "Reg Safe",
@@ -123,7 +130,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await employeePage.getByLabel("Amount").fill("88.88");
     await employeePage.getByLabel("Notes").fill("These stale values must survive");
     await correctSafeDrop(runtime,{sessionId:employee.sessionId,locationId,recordId:staleSafeDrop.id,
-      expectedVersion:1,occurredAt,category:"Liquid Cash",amount:{currency:"USD",minorUnits:"8770"},
+      expectedVersion:1,occurredAt,category:"PNC Safe",amount:{currency:"USD",minorUnits:"8770"},
       pncMachineId:null,evidenceIds:[],notes:"Competing correction",idempotencyKey:randomUUID()});
     expectedHttpErrors.add(`409 POST /api/v1/me/entries/${staleSafeDrop.id}/corrections`);
     await employeePage.getByRole("button",{name:"Save correction",exact:true}).click();
@@ -172,6 +179,14 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await employeePage.reload();
     await expect(employeePage.getByRole("heading", { name: "My Entries", exact: true })).toBeVisible();
     await expect(employeePage.getByRole("button", { name: /Safe Drop · USD 1234\.57/u })).toBeVisible();
+    await employeePage.getByRole("button", { name: /Safe Drop · USD 87\.70/u }).click();
+    await expect(employeePage.locator('select[name="pnc_machine_id"]')).toHaveCount(0);
+    await employeePage.getByLabel("Amount").fill("88.88");
+    await employeePage.getByLabel("Notes").fill("Mobile PNC own correction after stale recovery");
+    await employeePage.getByRole("button", { name: "Save correction", exact: true }).click();
+    await expect(employeePage.getByText("Correction saved. The original revision remains in history.", { exact: true })).toBeVisible();
+    await employeePage.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(employeePage.getByRole("button", { name: /Safe Drop · USD 88\.88/u })).toBeVisible();
 
     await ownerPage.goto(`/operations?location=${locationId}`);
     await expect(ownerPage.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();

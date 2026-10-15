@@ -483,6 +483,25 @@ describe("R1 database-bounded keyset pagination", () => {
   });
 
   it("uses the intended keyset indexes at representative volume", async () => {
+    // 039 and 057 install equivalent indexes. PostgreSQL may choose either;
+    // verify their full definitions before accepting the historical name too.
+    expect((await inspector.query(
+      `SELECT relation.relname AS index_name, index.indisunique AS unique,
+              index.indisvalid AS valid,
+              substring(pg_get_indexdef(index.indexrelid) FROM 'USING .*$') AS definition
+         FROM pg_index AS index
+         JOIN pg_class AS relation ON relation.oid = index.indexrelid
+        WHERE index.indexrelid IN (
+          'bm.employee_location_assignments_location_keyset_idx'::regclass,
+          'bm.employee_location_location_id_bridge_idx'::regclass
+        )
+        ORDER BY relation.relname`
+    )).rows).toEqual([
+      { index_name: "employee_location_assignments_location_keyset_idx", unique: false, valid: true,
+        definition: "USING btree (tenant_id, location_id, id)" },
+      { index_name: "employee_location_location_id_bridge_idx", unique: false, valid: true,
+        definition: "USING btree (tenant_id, location_id, id)" }
+    ]);
     const plan = async (sql: string, values: readonly unknown[]) => JSON.stringify((await inspector.query(
       `EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) ${sql}`, [...values]
     )).rows[0]);
@@ -502,7 +521,7 @@ describe("R1 database-bounded keyset pagination", () => {
         "SELECT id FROM bm.employee_location_assignments WHERE tenant_id=$1 AND location_id=$2 ORDER BY id OFFSET 1900 LIMIT 1",
         [tenantId, locationA]
       )]
-    )).toMatch(/employee_location_assignments_(?:location_keyset_idx|pkey)/u);
+    )).toMatch(/(?:employee_location_assignments_(?:location_keyset_idx|pkey)|employee_location_location_id_bridge_idx)/u);
     expect(await plan(
       "SELECT id FROM bm.permission_grants WHERE tenant_id=$1 AND location_id=$2 AND id>$3 ORDER BY id LIMIT 100",
       [tenantId, locationA, await boundary(

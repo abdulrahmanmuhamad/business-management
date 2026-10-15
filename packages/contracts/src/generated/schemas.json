@@ -5342,15 +5342,18 @@
         "fields": {
           "$ref": "#/$defs/PncFields"
         },
-        "notes": {
-          "$ref": "#/$defs/Note"
+        "field_evidence": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/FieldEvidence" }
         }
       },
       "required": [
         "expected_version",
-        "fields"
+        "fields",
+        "field_evidence"
       ],
-      "description": "Authorized correction to candidate evidence; rerun deterministic validation, never force-post invalid values."
+      "description": "Authorized correction with source field evidence; every accepted field is persisted and included in command identity. Freeform review notes are unsupported. Rerun validation; never force-post invalid values."
     },
     "PncReport": {
       "type": "object",

@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("c90ed945074866a21014d717ae74507b84c913e09546b2868424c241f6e09dfb");
+      .toBe("1fb9f3fb16a0ae91c8e6321a5eb876bb12ee9e455ad8be3c21710883d9684857");
     const approved = execFileSync("git", ["show", "91b27672dc290e2141f63e24521ecc1dbf96b1e2:docs/m0/contracts/openapi.json"]);
     expect(createHash("sha256").update(approved).digest("hex"))
       .toBe("9a58d4d21c12997af23e2d81c1c74fb78489316f16adbe9351123472df09943b");

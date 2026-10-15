@@ -175,7 +175,7 @@ test("Operations lists paginate independently and selector-free PNC configuratio
     await expect(safePanel.getByText("USD 100.51", { exact: true })).toHaveCount(0);
 
     await page.getByLabel("Business date").fill("2026-09-25");
-    await page.getByRole("button", { name: "Refresh" }).click();
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(safePanel.getByText("USD 100.51", { exact: true })).toHaveCount(0);
     await expect(payoutPanel.getByText("USD 200.51", { exact: true })).toHaveCount(0);
     await expect(safePanel.getByRole("button", { name: "Load more safe drops" })).toBeVisible();

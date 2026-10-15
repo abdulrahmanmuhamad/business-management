@@ -1,3 +1,4 @@
+import { processOnePncIngestionWork, syntheticPncAdapter } from './pnc-ingestion.js';
 import { createServer } from "node:http";
 import {
   createDatabasePool,
@@ -6,7 +7,6 @@ import {
   processOneEvidenceJobEnqueue,
   processOneEvidenceNoopJob,
   processOneFoundationDelivery,
-  processOnePncFoundationJob,
   withWorkerTransaction
 } from "@bm/database";
 import { createLocalPrivateObjectStorage } from "@bm/integrations";
@@ -64,7 +64,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
         ? { status: "idle" as const }
         : await processOneEvidenceVerificationWork(pool, evidenceStorage);
       const evidence = await processOneEvidenceNoopJob(pool);
-      const pnc = await processOnePncFoundationJob(pool);
+      const pnc = await processOnePncIngestionWork(pool, config.pncSynthetic ? syntheticPncAdapter : undefined);
       recoverDatabase(revision);
       const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, pnc]
         .find((result) => result.status === "retryable" || result.status === "quarantined");

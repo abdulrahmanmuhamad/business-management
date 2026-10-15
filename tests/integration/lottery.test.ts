@@ -157,17 +157,24 @@ describe("BM-022 exact comparisons and secure manual commands",()=>{
     const ownerMembership=(await inspect.query("SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$2",[tenant,ownerId])).rows[0]?.id;
     const fixture=await inspect.connect();
     try {await fixture.query("BEGIN");
-    for(let first=1;first<=90;first+=10){await fixture.query(`WITH days AS MATERIALIZED(SELECT d.id FROM generate_series($8::integer,$9::integer) n CROSS JOIN LATERAL
-      bm.operations_business_day_for_date($1,$2,$3::date-n,true) d)
-      INSERT INTO bm.lottery_contributions(tenant_id,location_id,id,business_day_id,component,field,original_author_id,original_membership_id,original_author_kind,first_saved_at,version,status)
-      SELECT $1,$2,gen_random_uuid(),days.id,(ARRAY['Lottery Sales','Lottery Payouts','Scratch-Off Sales'])[1+(n%3)],
-      CASE WHEN n%2=0 THEN 'Actual' ELSE 'Registered' END,CASE WHEN n<=12 THEN $4::uuid ELSE $6::uuid END,CASE WHEN n<=12 THEN $5::uuid ELSE $7::uuid END,
-      'tenant_membership',clock_timestamp()-interval '1 day',1,'cancelled'
-      FROM days CROSS JOIN generate_series(1,132) n`,[tenant,location,date,required(employees[1]).user,required(employees[1]).member,ownerId,ownerMembership,first,first+9]);
-      await fixture.query(`INSERT INTO bm.lottery_revisions SELECT c.tenant_id,c.location_id,c.id,1,0,c.original_author_id,'cancelled',NULL,c.first_saved_at
-        FROM bm.lottery_contributions c JOIN bm.business_days d ON d.tenant_id=c.tenant_id AND d.id=c.business_day_id
-        WHERE c.tenant_id=$1 AND d.business_date BETWEEN $2::date-$4::integer AND $2::date-$3::integer
-        AND NOT EXISTS(SELECT 1 FROM bm.lottery_revisions r WHERE r.tenant_id=c.tenant_id AND r.contribution_id=c.id)`,[tenant,date,first,first+9]);}
+    // Materialize the same 90 x 132 identities once. Revisions use those exact
+    // newly inserted IDs instead of repeating an anti-join over retained history.
+    await fixture.query(`CREATE TEMP TABLE bm022_plan_fixture ON COMMIT DROP AS
+      WITH days AS MATERIALIZED(SELECT d.id FROM generate_series(1,90) day_number CROSS JOIN LATERAL
+        bm.operations_business_day_for_date($1::uuid,$2::uuid,$3::date-day_number,true) d)
+      SELECT gen_random_uuid() id,days.id business_day_id,n,
+        CASE WHEN n<=12 THEN $4::uuid ELSE $6::uuid END original_author_id,
+        CASE WHEN n<=12 THEN $5::uuid ELSE $7::uuid END original_membership_id,
+        clock_timestamp()-interval '1 day' first_saved_at
+      FROM days CROSS JOIN generate_series(1,132) n`,
+      [tenant,location,date,required(employees[1]).user,required(employees[1]).member,ownerId,ownerMembership]);
+    await fixture.query(`INSERT INTO bm.lottery_contributions(tenant_id,location_id,id,business_day_id,component,field,original_author_id,original_membership_id,original_author_kind,first_saved_at,version,status)
+      SELECT $1,$2,f.id,f.business_day_id,(ARRAY['Lottery Sales','Lottery Payouts','Scratch-Off Sales'])[1+(f.n%3)],
+        CASE WHEN f.n%2=0 THEN 'Actual' ELSE 'Registered' END,f.original_author_id,f.original_membership_id,
+        'tenant_membership',f.first_saved_at,1,'cancelled' FROM bm022_plan_fixture f`,[tenant,location]);
+    await fixture.query(`INSERT INTO bm.lottery_revisions
+      SELECT $1::uuid,$2::uuid,f.id,1,0,f.original_author_id,'cancelled',NULL,f.first_saved_at
+      FROM bm022_plan_fixture f`,[tenant,location]);
       await fixture.query("COMMIT");
     }catch(error){await fixture.query("ROLLBACK");throw error;}finally{fixture.release();}
     expect((await inspect.query("SELECT count(*) FROM bm.lottery_contributions c JOIN bm.business_days d ON d.tenant_id=c.tenant_id AND d.id=c.business_day_id WHERE c.tenant_id=$1 AND d.business_date<$2::date",[tenant,date])).rows[0]?.count).toBe("11880");

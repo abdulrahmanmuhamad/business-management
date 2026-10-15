@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { validateKeysetPlan } from "../support/keyset-plan";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
@@ -440,6 +442,14 @@ describe("R1 database-bounded keyset pagination", () => {
       expect(ids.length).toBeGreaterThan(100);
       expect(new Set(ids).size).toBe(ids.length);
       expect(ids).toEqual(ids.toSorted());
+      const source = collection === "members"
+        ? { table: "tenant_memberships", where: "tenant_id=$1 AND status='active' AND role IN ('manager','employee')", values: [tenantId] }
+        : { table: collection === "assignments" ? "employee_location_assignments" : "permission_grants",
+            where: "tenant_id=$1 AND location_id=$2" + (collection === "grants" ? " AND feature IN ('operations','schedules')" : ""),
+            values: [tenantId, locationA] };
+      expect(ids).toEqual((await inspector.query<{ id: string }>(
+        `SELECT id FROM bm.${source.table} WHERE ${source.where} ORDER BY id`, source.values
+      )).rows.map(row => row.id));
     }
 
     const templateIds: string[] = [];
@@ -458,6 +468,9 @@ describe("R1 database-bounded keyset pagination", () => {
     } while (templateAfter !== undefined);
     expect(templateIds.length).toBeGreaterThan(100);
     expect(new Set(templateIds).size).toBe(templateIds.length);
+    expect(templateIds).toEqual((await inspector.query<{ id: string }>(
+      "SELECT id FROM bm.location_shift_templates WHERE tenant_id=$1 AND location_id=$2 ORDER BY id", [tenantId, locationA]
+    )).rows.map(row => row.id));
 
     const assignmentIds: string[] = [];
     let assignmentAfter: string | undefined;
@@ -476,6 +489,10 @@ describe("R1 database-bounded keyset pagination", () => {
     } while (assignmentAfter !== undefined);
     expect(assignmentIds).toHaveLength(2000);
     expect(new Set(assignmentIds).size).toBe(2000);
+    expect(assignmentIds).toEqual((await inspector.query<{ id: string }>(
+      "SELECT id FROM bm.shift_assignments WHERE tenant_id=$1 AND location_id=$2 AND schedule_version_id=$3 AND state='published' ORDER BY id",
+      [tenantId, locationA, publishedScheduleId]
+    )).rows.map(row => row.id));
     await expect(pageCurrentPublishedScheduleAssignments(runtime, {
       sessionId: ownerSession, locationId: locationA, expectedScheduleId: publishedScheduleId,
       expectedScheduleVersion: 6, limit: 100
@@ -483,47 +500,90 @@ describe("R1 database-bounded keyset pagination", () => {
   });
 
   it("uses the intended keyset indexes at representative volume", async () => {
-    const plan = async (sql: string, values: readonly unknown[]) => JSON.stringify((await inspector.query(
-      `EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) ${sql}`, [...values]
-    )).rows[0]);
-    const boundary = async (sql: string, values: readonly unknown[]) => String(required(
-      (await inspector.query<{ id: string }>(sql, [...values])).rows[0], "Query-plan boundary row was not found."
-    ).id);
-    const memberBoundary = await boundary(
-      "SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 ORDER BY id OFFSET 1900 LIMIT 1", [tenantId]
-    );
-    expect(await plan(
-      "SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND id>$2 ORDER BY id LIMIT 100",
-      [tenantId, memberBoundary]
-    )).toMatch(/tenant_memberships_pkey/u);
-    expect(await plan(
-      "SELECT id FROM bm.employee_location_assignments WHERE tenant_id=$1 AND location_id=$2 AND id>$3 ORDER BY id LIMIT 100",
-      [tenantId, locationA, await boundary(
-        "SELECT id FROM bm.employee_location_assignments WHERE tenant_id=$1 AND location_id=$2 ORDER BY id OFFSET 1900 LIMIT 1",
-        [tenantId, locationA]
-      )]
-    )).toMatch(/employee_location_assignments_(?:location_keyset_idx|pkey)/u);
-    expect(await plan(
-      "SELECT id FROM bm.permission_grants WHERE tenant_id=$1 AND location_id=$2 AND id>$3 ORDER BY id LIMIT 100",
-      [tenantId, locationA, await boundary(
-        "SELECT id FROM bm.permission_grants WHERE tenant_id=$1 AND location_id=$2 ORDER BY id OFFSET 1900 LIMIT 1",
-        [tenantId, locationA]
-      )]
-    )).toMatch(/permission_grants_(?:location_keyset_idx|pkey)/u);
-    expect(await plan(
-      "SELECT id FROM bm.location_shift_templates WHERE tenant_id=$1 AND location_id=$2 AND id>$3 ORDER BY id LIMIT 100",
-      [tenantId, locationA, await boundary(
-        "SELECT id FROM bm.location_shift_templates WHERE tenant_id=$1 AND location_id=$2 ORDER BY id OFFSET 1900 LIMIT 1",
-        [tenantId, locationA]
-      )]
-    )).toMatch(/location_shift_templates_(?:location_keyset_idx|pkey)/u);
-    expect(await plan(
-      "SELECT id FROM bm.shift_assignments WHERE tenant_id=$1 AND location_id=$2 AND schedule_version_id=$3 AND state='published' AND id>$4 ORDER BY id LIMIT 100",
-      [tenantId, locationA, publishedScheduleId, await boundary(
-        "SELECT id FROM bm.shift_assignments WHERE tenant_id=$1 AND location_id=$2 AND schedule_version_id=$3 AND state='published' ORDER BY id OFFSET 1900 LIMIT 1",
-        [tenantId, locationA, publishedScheduleId]
-      )]
-    )).toMatch(/shift_assignments_(?:published_schedule_keyset_idx|pkey)/u);
+    // 039 and 057 install equivalent indexes. PostgreSQL may choose either;
+    // verify their full definitions before accepting the historical name too.
+    expect((await inspector.query(
+      `SELECT relation.relname AS index_name, index.indisunique AS unique,
+              index.indisvalid AS valid,
+              substring(pg_get_indexdef(index.indexrelid) FROM 'USING .*$') AS definition
+         FROM pg_index AS index
+         JOIN pg_class AS relation ON relation.oid = index.indexrelid
+        WHERE index.indexrelid IN (
+          'bm.employee_location_assignments_location_keyset_idx'::regclass,
+          'bm.employee_location_location_id_bridge_idx'::regclass
+        )
+        ORDER BY relation.relname`
+    )).rows).toEqual([
+      { index_name: "employee_location_assignments_location_keyset_idx", unique: false, valid: true,
+        definition: "USING btree (tenant_id, location_id, id)" },
+      { index_name: "employee_location_location_id_bridge_idx", unique: false, valid: true,
+        definition: "USING btree (tenant_id, location_id, id)" }
+    ]);
+    // Primary keys (tenant_id,id) are also valid: scope may be a scan Filter
+    // provided actual discarded work is bounded. These probes permit no joins.
+    const specs = [
+      { table: "tenant_memberships", scope: { tenant_id: tenantId },
+        indexes: ["tenant_memberships_pkey"] },
+      { table: "employee_location_assignments", scope: { tenant_id: tenantId, location_id: locationA },
+        indexes: ["employee_location_assignments_pkey", "employee_location_assignments_location_keyset_idx", "employee_location_location_id_bridge_idx"] },
+      { table: "permission_grants", scope: { tenant_id: tenantId, location_id: locationA },
+        indexes: ["permission_grants_pkey", "permission_grants_location_keyset_idx"] },
+      { table: "location_shift_templates", scope: { tenant_id: tenantId, location_id: locationA },
+        indexes: ["location_shift_templates_pkey", "location_shift_templates_location_keyset_idx"] },
+      { table: "shift_assignments", scope: { tenant_id: tenantId, location_id: locationA,
+          schedule_version_id: publishedScheduleId, state: "published" },
+        indexes: ["shift_assignments_pkey", "shift_assignments_published_schedule_keyset_idx"] }
+    ];
+    mkdirSync(resolve(".local/test-evidence"), { recursive: true });
+    const directory = mkdtempSync(resolve(".local/test-evidence/keyset-plan-"));
+    const evidence: unknown[] = [];
+    try {
+      for (const spec of specs) {
+        const definitions = (await inspector.query<{ name: string; definition: string; valid: boolean }>(
+          `SELECT c.relname AS name, pg_get_indexdef(i.indexrelid) AS definition, i.indisvalid AS valid
+             FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+            WHERE i.indrelid=$1::regclass AND c.relname=ANY($2::text[]) ORDER BY c.relname`,
+          [`bm.${spec.table}`, spec.indexes]
+        )).rows;
+        expect(definitions).toHaveLength(spec.indexes.length);
+        for (const index of definitions) {
+          const primary = index.name.endsWith("_pkey");
+          const keys = primary ? "tenant_id, id" : spec.table === "shift_assignments"
+            ? "tenant_id, location_id, schedule_version_id, id" : "tenant_id, location_id, id";
+          const predicate = primary ? "" : spec.table === "permission_grants" ? " WHERE (location_id IS NOT NULL)"
+            : spec.table === "shift_assignments" ? " WHERE (state = 'published'::text)" : "";
+          expect(index).toEqual({ name: index.name, valid: true,
+            definition: `CREATE ${primary ? "UNIQUE " : ""}INDEX ${index.name} ON bm.${spec.table} USING btree (${keys})${predicate}` });
+        }
+        const entries = Object.entries(spec.scope).filter((entry): entry is [string, string] => entry[1] !== undefined);
+        const scope = Object.fromEntries(entries);
+        const values = entries.map(([, value]) => value);
+        const where = entries.map(([key], n) => `${key}=$${n + 1}`).join(" AND ");
+        const boundary = required((await inspector.query<{ id: string }>(
+          `SELECT id FROM bm.${spec.table} WHERE ${where} ORDER BY id OFFSET 1900 LIMIT 1`, values
+        )).rows[0], "Missing representative boundary").id;
+        for (const after of [undefined, boundary]) {
+          const sql = `SELECT id FROM bm.${spec.table} WHERE ${where}${after === undefined ? "" : ` AND id>$${values.length + 1}`} ORDER BY id LIMIT 100`;
+          const parameters = after === undefined ? values : [...values, after];
+          const explain: unknown = required((await inspector.query<{ "QUERY PLAN": unknown }>(
+            `EXPLAIN (ANALYZE,BUFFERS,VERBOSE,FORMAT JSON) ${sql}`, parameters
+          )).rows[0], "Missing EXPLAIN")["QUERY PLAN"];
+          const expectedRows = (await inspector.query(sql, parameters)).rows.length;
+          // For 2000-row collections OFFSET 1900 leaves ~100 rows. Grants
+          // have a larger tail and must stop at the page. A 2-page work
+          // ceiling permits small scope filters, never all-history work.
+          const proof = { relation: spec.table, indexes: spec.indexes, scope, limit: 100,
+            maxWork: 200, expectedRows,
+            ...(spec.table === "shift_assignments" ? { indexPredicates: {
+              shift_assignments_published_schedule_keyset_idx: "(state = 'published'::text)"
+            } } : {}), ...(after === undefined ? {} : { after }) };
+          evidence.push({ sql, parameters, definitions, explain, proof });
+          validateKeysetPlan(explain, proof);
+        }
+      }
+    } finally {
+      writeFileSync(resolve(directory, "plans.json"), JSON.stringify(evidence, null, 2));
+    }
   });
 
   it("enforces the hard database page maximum and revoked authority on a later page", async () => {

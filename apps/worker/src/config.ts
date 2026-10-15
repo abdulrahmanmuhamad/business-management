@@ -5,7 +5,7 @@ export type WorkerConfig = {
   readonly pollInterval: number;
 } & (
   | { readonly enabled: false }
-  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string }
+  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly pncSynthetic?:true }
 );
 
 export function parseWorkerConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
@@ -36,5 +36,7 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
   if (privateObjectStorageRoot === undefined || !isAbsolute(privateObjectStorageRoot)) {
     throw new Error("PRIVATE_OBJECT_STORAGE_ROOT must be an absolute path when WORKER_ENABLED=true.");
   }
-  return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot };
+  if(env.PNC_SYNTHETIC !== undefined && env.PNC_SYNTHETIC !== 'false' &&
+ (env.PNC_SYNTHETIC !== 'true' || !['development','test','ci'].includes(env.BM_ENV ?? '')))throw new Error('PNC_SYNTHETIC requires an explicit local/test environment.');
+ return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot, ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}) };
 }

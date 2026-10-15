@@ -47,7 +47,8 @@ export type BusinessMutationOperation =
   | "payroll.repayment.record"
   | "payroll.repayment.reverse"
   | "ingestion.pos_report.submit"
-  | "ingestion.sales.record";
+  | "ingestion.sales.record"
+  | "ingestion.pnc.mutate";
 
 export type BusinessReadOperation =
   | "operations.lottery.read"
@@ -62,7 +63,8 @@ export type BusinessReadOperation =
   | "payroll.pay.read"
   | "payroll.advance.read"
   | "payroll.repayment.read"
-  | "ingestion.pos_report.read";
+  | "ingestion.pos_report.read"
+  | "ingestion.pnc.read";
 
 export type EnrollmentOperation =
   | "enrollment.invitation.list"

@@ -11,6 +11,10 @@ import { capturePncCandidate, configurePncSource, createDatabasePool, createTena
   type PncFields, type PncPage } from "@bm/database";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
+// Load the real auth module during collection, like other source imports.
+// The unchanged timed hooks cover fixture/database work, not cold transformation.
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL; process.env.BM_ENV = "test";
+const logoutAuthModule = await import("../../apps/web/lib/auth");
 const runtime = createDatabasePool(process.env.TEST_DATABASE_URL ?? "");
 const inspector = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
 const worker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "");
@@ -143,11 +147,9 @@ async function waitForDatabaseCondition(sql: string, values: readonly unknown[])
 describe("MG-05 Foundation — synthetic persistence, never genuine extraction", () => {
   beforeAll(async () => {
     f = await fixture(); await configure();
-    process.env.DATABASE_URL = process.env.TEST_DATABASE_URL; process.env.BM_ENV = "test";
-    const module = await import("../../apps/web/lib/auth");
     const database = createAuthDatabasePool(process.env.TEST_DATABASE_URL ?? "");
-    logoutHandler = module.createBusinessAuthRequestHandler(module.createBusinessAuth(database), database);
-    closeLogout = async () => { await database.end(); await module.authPool().end(); };
+    logoutHandler = logoutAuthModule.createBusinessAuthRequestHandler(logoutAuthModule.createBusinessAuth(database), database);
+    closeLogout = async () => { await database.end(); await logoutAuthModule.authPool().end(); };
   });
   afterAll(async () => {
     // Complete this suite's synthetic pending work before the browser worker
@@ -159,7 +161,7 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     const { t, employee, employeeSession, candidate, op } = await employeeCapture();
     expect(op.state).toBe("queued");
     await inspector.query("UPDATE bm_auth.sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [employeeSession]);
-    const claim = await claimPncFoundationJob(worker);
+    const claim = await claimOperation(op.operation_id);
     expect(claim.job_id).toBe(op.operation_id);
     expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded", synthetic: true });
     expect((await discoverPnc(runtime, { sessionId: t.sessionId, locationId: t.location, collection: "candidate", recordId: candidate.id }))).toMatchObject({ submitted_by: employee, status: "needs_attention", processor_actor: { kind: "service" } });

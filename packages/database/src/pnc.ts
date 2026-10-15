@@ -109,3 +109,27 @@ export function discoverPnc(pool: DatabasePool, input: PncSession & {
     [...context(input), input.collection, input.recordId ?? null, input.limit ?? 50, input.afterId ?? null,
       input.afterVersion ?? null, input.asOf ?? null, input.authority ?? null]);
 }
+
+// Resolution and posting share one transaction: a failed head/version check retains no partial review.
+export function resolveAndPostPncCandidate(pool: DatabasePool, input: PncSession & {
+ readonly candidateId:string; readonly expectedVersion:number; readonly fields:PncFields;
+ readonly fieldEvidence:readonly Record<string,unknown>[]; readonly idempotencyKey:string;
+}):Promise<PncCandidate> {
+ return withApplicationTransaction(pool,async client=>{
+ const response=await client.query<{result:PncCandidate}>('SELECT bm.pnc_resolve_candidate($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8) AS result',
+ [...context(input),input.candidateId,input.expectedVersion,JSON.stringify(input.fields),JSON.stringify(input.fieldEvidence),input.idempotencyKey]);
+ const candidate=response.rows[0]?.result;if(!candidate)throw new Error('PNC resolution unavailable.');
+ if(candidate.status==='validated')await client.query('SELECT bm.pnc_post_report($1,$2,$3,$4,$5,$6)',[...context(input),candidate.id,candidate.version,input.idempotencyKey]);
+ const final=await client.query<{result:PncCandidate}>("SELECT bm.pnc_discover($1,$2,$3,'candidate',$4,50,NULL,NULL,NULL,NULL) AS result",[...context(input),input.candidateId]);
+ if(!final.rows[0])throw new Error('PNC candidate unavailable.');return final.rows[0].result;
+ });
+}
+
+export function capturePncOperation(pool:DatabasePool,input:Parameters<typeof capturePncCandidate>[1]):Promise<{operation_id:string}> {
+ return withApplicationTransaction(pool,async client=>{
+ const result=await client.query<{result:PncCandidate}>('SELECT bm.pnc_capture($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result',[...context(input),input.evidenceId,input.evidenceVersion,input.shiftAssignmentId,input.replacesReportId??null,input.expectedReplacedVersion??null,input.overrideNote??null,input.idempotencyKey]);
+ const candidate=result.rows[0]?.result;if(!candidate)throw new Error('PNC capture unavailable.');
+ const status=await client.query<{result:{operation_id:string}}>('SELECT bm.pnc_candidate_operation($1,$2,$3,$4) AS result',[...context(input),candidate.id]);
+ if(!status.rows[0])throw new Error('PNC status unavailable.');return status.rows[0].result;
+ });
+}

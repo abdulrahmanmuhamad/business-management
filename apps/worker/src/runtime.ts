@@ -1,4 +1,5 @@
 import { processOnePncIngestionWork, syntheticPncAdapter } from './pnc-ingestion.js';
+import { localPncImageAdapter } from './pnc-local-ocr.js';
 import { createServer } from "node:http";
 import {
   createDatabasePool,
@@ -26,6 +27,8 @@ export function createWorkerRuntime(config: WorkerConfig) {
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
   const evidenceStorage = config.enabled
     ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
+  const pncAdapter=config.enabled&&config.pncOcrPython&&config.pncOcrPackages?localPncImageAdapter({pythonExecutable:config.pncOcrPython,packagesDirectory:config.pncOcrPackages}):config.enabled&&config.pncSynthetic?syntheticPncAdapter:undefined;
+  if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
 
   function failDatabase(reason: string, error?: unknown): void {
     databaseFailure = reason;
@@ -64,14 +67,23 @@ export function createWorkerRuntime(config: WorkerConfig) {
         ? { status: "idle" as const }
         : await processOneEvidenceVerificationWork(pool, evidenceStorage);
       const evidence = await processOneEvidenceNoopJob(pool);
-      const pnc = await processOnePncIngestionWork(pool, config.pncSynthetic ? syntheticPncAdapter : undefined);
+      const pncResults:Awaited<ReturnType<typeof processOnePncIngestionWork>>[]=[];
+      const pncStarted=Date.now();
+      // Bound cheap backlog draining; each job still claims/settles independently.
+      // Stop between jobs after ten seconds; a single image retains its 20s bound.
+      for(let count=0;count<8;count++){
+        const result=await processOnePncIngestionWork(pool,pncAdapter,evidenceStorage);
+        pncResults.push(result);
+        if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
+        if(result.status==='idle'||Date.now()-pncStarted>=10000)break;
+      }
       recoverDatabase(revision);
-      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, pnc]
+      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, ...pncResults]
         .find((result) => result.status === "retryable" || result.status === "quarantined");
       if (failure !== undefined) lastFailure = failure.status;
       else if (foundation.status === "processed" || enqueue.status === "enqueued" ||
           verificationEnqueue.status === "enqueued" || verification.status === "succeeded" ||
-          evidence.status === "succeeded") {
+          evidence.status === "succeeded" || pncResults.some(result=>result.status==='succeeded')) {
         lastFailure = undefined;
       }
     } catch (error) {
@@ -125,6 +137,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
     stopped = true;
     clearTimeout(timer);
     await polling;
+    if(pncAdapter?.kind==='local_image')await pncAdapter.close?.();
     if (server.listening) {
       await new Promise<void>((resolveClose, rejectClose) => {
         server.close((error) => { if (error) rejectClose(error); else resolveClose(); });

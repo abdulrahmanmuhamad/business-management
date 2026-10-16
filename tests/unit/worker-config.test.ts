@@ -8,6 +8,13 @@ const enabled = {
   PRIVATE_OBJECT_STORAGE_ROOT: resolve(".local/synthetic-worker-evidence")
 };
 describe("explicit worker configuration", () => {
+  it('requires paired absolute local OCR runtime paths and rejects synthetic/OCR ambiguity',()=>{
+    const python=resolve('.local/python/python.exe'),packages=resolve('.local/rapidocr');
+    expect(parseWorkerConfig({...enabled,PNC_OCR_PYTHON:python,PNC_OCR_PACKAGES:packages})).toMatchObject({pncOcrPython:python,pncOcrPackages:packages});
+    expect(()=>parseWorkerConfig({...enabled,PNC_OCR_PYTHON:python})).toThrow('PNC OCR');
+    expect(()=>parseWorkerConfig({...enabled,PNC_OCR_PYTHON:'https://example.invalid/python',PNC_OCR_PACKAGES:packages})).toThrow('PNC OCR');
+    expect(()=>parseWorkerConfig({...enabled,PNC_OCR_PYTHON:python,PNC_OCR_PACKAGES:packages,PNC_SYNTHETIC:'true',BM_ENV:'test'})).toThrow('PNC OCR');
+  });
   it("accepts valid enabled configuration", () => {
     expect(parseWorkerConfig(enabled)).toMatchObject({ enabled: true });
   });

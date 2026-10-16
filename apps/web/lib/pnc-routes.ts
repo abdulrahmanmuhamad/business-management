@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { capturePncOperation, discoverPnc, getPncOperationStatus, resolveAndPostPncCandidate, databaseErrorCode, type PncPage } from '@bm/database';
+import { capturePncOperation, discoverPnc, getPncOperationStatus, resolveAndPostPncCandidate, pncSiteSettings, databaseErrorCode, type PncPage } from '@bm/database';
 import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
 import { authenticatedContext, policyPool } from './server-context';
 import { posError, posSuccess, posIdempotencyKey, posJsonRequest, readPosJson, posSession } from './pos-api';
@@ -16,7 +16,7 @@ function failure(error:unknown, read:boolean) {
  if(['BM422','22023','22003','22007','22008','23514'].includes(code??''))return posError('INVALID_FIELDS',422,'PNC source fields are invalid.');
  return posError('UNAVAILABLE',503,'PNC processing is unavailable. Retry the same request.');
 }
-export async function pncRoute(request:Request, context:Params, kind:'capture'|'resolve'|'candidates'|'candidate'|'report'|'history'|'report_history'|'status'|'candidate_status') {
+export async function pncRoute(request:Request, context:Params, kind:'capture'|'resolve'|'candidates'|'candidate'|'report'|'history'|'report_history'|'status'|'candidate_status'|'settings') {
  const read=request.method==='GET';
  if(!(read?requireSameOriginRead(request):requireSameOrigin(request)))return posError('FORBIDDEN',403,'Request origin is not authorized.');
  const current=await authenticatedContext();
@@ -32,6 +32,21 @@ export async function pncRoute(request:Request, context:Params, kind:'capture'|'
  if(!rate.allowed)return posError('RATE_LIMITED',429,'Too many PNC requests.',{'retry-after':String(rate.retryAfterSeconds)});
  const base={...posSession(current),locationId:loc};
  try {
+ if(kind==='settings'){
+  if(read)return posSuccess(await pncSiteSettings(policyPool(),base));
+  const key=posIdempotencyKey(request);if(!key||!posJsonRequest(request))return posError('INVALID_REQUEST',400,'A command key and JSON body are required.');
+  const raw=await readPosJson(request).catch(()=>null);
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return posError('INVALID_REQUEST',400,'Invalid PNC settings.');
+  const v=raw as Record<string,unknown>;
+  if(Object.keys(v).some(k=>!['expected_version','site_name','safe_serial','mapping_evidence_id','mapping_evidence_version','approval_note'].includes(k))||
+    !Number.isInteger(v.expected_version)||Number(v.expected_version)<0||!Number.isInteger(v.mapping_evidence_version)||Number(v.mapping_evidence_version)<1||
+    typeof v.site_name!=='string'||!v.site_name.trim()||v.site_name.length>200||
+    !(v.safe_serial===null||typeof v.safe_serial==='string'&&v.safe_serial.length<=200)||
+    typeof v.mapping_evidence_id!=='string'||!uuidString(v.mapping_evidence_id)||typeof v.approval_note!=='string'||!v.approval_note.trim()||v.approval_note.length>2000)
+    return posError('INVALID_REQUEST',400,'Invalid PNC settings.');
+  return posSuccess(await pncSiteSettings(policyPool(),{...base,command:{expected_version:Number(v.expected_version),site_name:v.site_name,
+    safe_serial:v.safe_serial as string|null,mapping_evidence_id:v.mapping_evidence_id,mapping_evidence_version:Number(v.mapping_evidence_version),approval_note:v.approval_note,idempotency_key:key}}));
+ }
  if(kind==='candidate_status')return posSuccess(await getPncOperationStatus(policyPool(),{...base,candidateId:params.candidateId as string}));
  if(kind==='status')return posSuccess(await getPncOperationStatus(policyPool(),{...base,operationId:params.operationId as string}));
  if(kind==='capture'||kind==='resolve') {

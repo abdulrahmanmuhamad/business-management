@@ -85,9 +85,9 @@ async function evidence(target = f, purpose = "pnc_report", loc = target.locatio
   } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
   return id;
 }
-async function configure(target = f, expected = 0) {
+async function configure(target = f, expected = 0, printedIdentifier = "SYNTHETIC-SAFE") {
   return configurePncSource(runtime, { sessionId: target.sessionId, locationId: target.location, expectedVersion: expected, machineId: target.machine,
-    printedIdentifier: "SYNTHETIC-SAFE", allowMissingIdentifier: true, mappingEvidenceId: await evidence(target), mappingEvidenceVersion: 1,
+    printedIdentifier, allowMissingIdentifier: true, mappingEvidenceId: await evidence(target), mappingEvidenceVersion: 1,
     approvalNote: "Synthetic approved mapping; no genuine extraction evidence", idempotencyKey: randomUUID() });
 }
 async function capture(replaces?: { id: string; version: number }) {
@@ -607,10 +607,10 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
   });
   it("enforces installed forced RLS, immutable history, narrow ACLs, executor ownership and search paths", async () => {
     const tables = await inspector.query("SELECT relname,relrowsecurity,relforcerowsecurity,has_table_privilege('bm_app',oid,'SELECT,INSERT,UPDATE,DELETE') app,has_table_privilege('bm_worker',oid,'SELECT,INSERT,UPDATE,DELETE') worker FROM pg_class WHERE relnamespace='bm'::regnamespace AND relkind='r' AND relname LIKE 'pnc_%' AND relname<>'pnc_machines'");
-    expect(tables.rows).toHaveLength(7); for (const row of tables.rows) { expect(row.relrowsecurity).toBe(true); expect(row.relforcerowsecurity).toBe(true); expect(row.app).toBe(false); expect(row.worker).toBe(false); }
+    expect(tables.rows.map(row=>row.relname).sort()).toEqual(["pnc_candidates","pnc_candidate_revisions","pnc_capture_authorities","pnc_image_extractions","pnc_report_heads","pnc_reports","pnc_site_settings","pnc_source_revisions","pnc_windows"].sort()); for (const row of tables.rows) { expect(row.relrowsecurity).toBe(true); expect(row.relforcerowsecurity).toBe(true); expect(row.app).toBe(false); expect(row.worker).toBe(false); }
     const functions = await inspector.query("SELECT proname,proowner::regrole::text owner,proconfig,has_function_privilege('bm_app',oid,'EXECUTE') app,has_function_privilege('bm_worker',oid,'EXECUTE') worker,EXISTS(SELECT 1 FROM aclexplode(proacl) a WHERE grantee=0) public FROM pg_proc WHERE pronamespace='bm'::regnamespace AND proname LIKE 'pnc_%'");
-    expect(functions.rows).toHaveLength(20);
-    for (const row of functions.rows) { expect(row.owner).toBe("bm_queue_executor"); expect(row.proconfig).toContain("search_path=pg_catalog"); expect(row.worker).toBe(["pnc_claim_next_job","pnc_settle_job"].includes(row.proname)); expect(row.public).toBe(false); expect(row.app).toBe(["pnc_configure", "pnc_capture", "pnc_resolve_candidate", "pnc_post_report", "pnc_discover", "pnc_operation_status", "pnc_candidate_operation"].includes(row.proname)); }
+    expect(functions.rows).toHaveLength(25);
+    for (const row of functions.rows) { expect(row.owner).toBe("bm_queue_executor"); expect(row.proconfig).toContain("search_path=pg_catalog"); expect(row.worker).toBe(["pnc_claim_next_job","pnc_settle_job","pnc_image_source","pnc_settle_image"].includes(row.proname)); expect(row.public).toBe(false); expect(row.app).toBe(["pnc_configure", "pnc_capture", "pnc_resolve_candidate", "pnc_post_report", "pnc_discover", "pnc_operation_status", "pnc_candidate_operation", "pnc_site_settings"].includes(row.proname)); }
     await expect(runtime.query("SELECT bm.pnc_single_safe($1,$2,clock_timestamp())", [f.tenant, f.location])).rejects.toMatchObject({ code: "42501" });
     await expect(runtime.query("SELECT bm.pnc_worker_context($1)", [randomUUID()])).rejects.toMatchObject({ code: "42501" });
     await expect(worker.query("SELECT bm.pnc_worker_context($1)", [randomUUID()])).rejects.toMatchObject({ code: "42501" });
@@ -689,9 +689,9 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     try {
       await client.query("BEGIN"); await client.query("SELECT set_config('app.tenant_id',$1,true)", [f.tenant]);
       await client.query("INSERT INTO bm.locations(tenant_id,id,legal_entity_id,name,location_type,timezone,currency,currency_precision,pnc_window_cutoff,business_day_cutoff) SELECT tenant_id,$2,legal_entity_id,'Synthetic other plan location',location_type,timezone,currency,currency_precision,pnc_window_cutoff,business_day_cutoff FROM bm.locations WHERE tenant_id=$1 AND id=$3", [f.tenant, otherLocation, f.location]);
-      await client.query("INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,external_reference,active_from) VALUES($1,$2,$3,'Synthetic other safe','SYNTHETIC-SAFE','2020-01-01')", [f.tenant, otherMachine, otherLocation]);
+      await client.query("INSERT INTO bm.pnc_machines(tenant_id,id,location_id,label,external_reference,active_from) VALUES($1,$2,$3,'Synthetic other safe','SYNTHETIC-OTHER-SAFE','2020-01-01')", [f.tenant, otherMachine, otherLocation]);
       await client.query("COMMIT");
-      await configure({ ...f, location: otherLocation, machine: otherMachine });
+      await configure({ ...f, location: otherLocation, machine: otherMachine },0,"SYNTHETIC-OTHER-SAFE");
       await client.query("BEGIN"); await client.query("SELECT set_config('app.tenant_id',$1,true)", [f.tenant]);
       await client.query("CREATE TEMP TABLE mg05_plan_ids ON COMMIT DROP AS SELECT n,gen_random_uuid() AS id,gen_random_uuid() AS evidence,CASE WHEN n<=3000 THEN $1::uuid ELSE $2::uuid END AS location FROM generate_series(1,33000) n", [f.location, otherLocation]);
       await client.query("INSERT INTO bm.evidence_objects(tenant_id,id,location_id,purpose,source_kind,sensitivity,status,current_object_version,created_by_actor_id) SELECT $1,evidence,location,'pnc_report','manual_upload','operational','clean',1,$2 FROM mg05_plan_ids", [f.tenant, f.actor]);

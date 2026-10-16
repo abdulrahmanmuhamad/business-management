@@ -103,3 +103,7 @@ Additional amendment gates: Liquid Cash never enters revenue/operating-expense t
 Contract journey additions: a personal employee-location list supplies only the subject's stable relationship ID and minimal location context before payroll setup, without live access. Current PNC read takes explicit ONE_MACHINE/ALL_APPLICABLE scope, while exact run-ID read follows async results and retains history. Switching scope cannot substitute a different comparison or broaden access.
 
 D-41 acceptance above is required behavior, not a passed test result. At the approved BM-018 base, the selector and client-ID requirement remain pending the Foundation capability/contract prerequisite; see [BM-018](../acceptance/BM-018.md).
+
+## AT-17 genuine-photo evidence amendment, D-43
+
+The five owner photos are genuine input evidence, not fixtures to commit. A successful OCR invocation is not exact extraction acceptance. Compare report identifier, printed site, exact source bounds and Day Totals / Total independently; uncertain site characters remain unconfirmed. Retain mismatches, originals and private OCR in ignored task storage. A manually corrected posted result proves review, not automatic extraction accuracy. B-01 sample availability, B-02 source/oracle mapping and AT-17 acceptance statuses must be reported separately. Require independent focused QA and owner review; no reconciliation acceptance is inferred.

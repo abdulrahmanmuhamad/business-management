@@ -174,8 +174,11 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(72);
-    expect(migrations.at(-1)).toBe("072_mg05_capture_security_invalidation.sql");
+    expect(migrations).toHaveLength(73);
+    expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
+    expect(migrations.at(-1)).toBe("073_pnc_genuine_image_adapter.sql");
+    const pncBasePreservation=spawnSync("git",["diff","--exit-code","b67f7e95537a2baeae6f327e7e44cad876c596f2","--",...migrations.slice(0,72).map(name=>`packages/database/migrations/${name}`)]);
+    expect(pncBasePreservation.status,pncBasePreservation.stdout.toString("utf8")).toBe(0);
     const queuedCapturePreservation=spawnSync("git",["diff","--exit-code","b2404d88ec38cb69da481fff7ea31ae18e406fd3","--",...migrations.slice(0,70).map(name=>`packages/database/migrations/${name}`)]);
     expect(queuedCapturePreservation.status,queuedCapturePreservation.stdout.toString("utf8")).toBe(0);
     const preservation=spawnSync("git",["diff","--exit-code","c40686664193c439f0894a650ad9f17948819075","--",

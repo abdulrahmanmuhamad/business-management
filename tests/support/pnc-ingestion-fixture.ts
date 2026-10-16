@@ -3,10 +3,10 @@ import type * as DatabaseApi from '../../packages/database/src/index.js';
 import type { DatabasePool } from '../../packages/database/src/index.js';
 type Api=Pick<typeof DatabaseApi,'createTenantFoundation'|'provisionIdentity'|'provisionTenantPrimaryOwner'|'configurePncSource'>;
 // Synthetic persistence fixture shared by Vitest and Playwright; no test-runner imports.
-export async function pncFixture(runtime:DatabasePool,inspector:DatabasePool,api:Api) {
+export async function pncFixture(runtime:DatabasePool,inspector:DatabasePool,api:Api,options:{readonly timezone?:string}={}) {
  const {createTenantFoundation,provisionIdentity,provisionTenantPrimaryOwner,configurePncSource}=api;
  const tenant=randomUUID(),location=randomUUID(),machine=randomUUID(),sessionId=randomUUID(),sessionToken=randomUUID();
- await createTenantFoundation(runtime,{tenantId:tenant,legalEntityId:randomUUID(),locationId:location,tenantName:'BM-018 Synthetic',legalEntityName:'Synthetic entity',locationName:'Synthetic PNC station',locationType:'gas_station',timezone:'UTC',currency:'USD',currencyPrecision:2,pncWindowCutoff:'22:00',businessDayCutoff:'00:00'});
+ await createTenantFoundation(runtime,{tenantId:tenant,legalEntityId:randomUUID(),locationId:location,tenantName:'BM-018 Synthetic',legalEntityName:'Synthetic entity',locationName:'Synthetic PNC station',locationType:'gas_station',timezone:options.timezone??'UTC',currency:'USD',currencyPrecision:2,pncWindowCutoff:'22:00',businessDayCutoff:'00:00'});
  const actor=await provisionIdentity(runtime,{email:`bm018-${randomUUID()}@example.invalid`,name:'Synthetic BM-018 owner',emailVerified:true});
  await provisionTenantPrimaryOwner(runtime,tenant,actor);
  await runtime.query("INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '4 hours','passkey',clock_timestamp(),$4)",[sessionId,actor,sessionToken,tenant]);

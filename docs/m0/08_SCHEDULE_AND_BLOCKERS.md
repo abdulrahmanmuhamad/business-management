@@ -28,3 +28,9 @@ At most three write workers, each isolated by worktree/environment. Foundation a
 | B-07 | User explicitly says not to start BM-005 in this amendment. No actual approved merge/base handoff hash, transitive lockfile, full standards validator or clean install/build exists yet. | Starting BM-005 in this task; then its own completion gate until local compatibility/full validation passes. | Completing amended M0 documentation. Direction/business decisions are already approved; do not ask them again. |
 
 Liquid Cash meaning, 36h manager boundary, D-41 single-PNC-safe rollout with retained internal extensibility, explicit Maryland defaults, employee-location payroll administration, support modes, archive policy and recovery targets are resolved decisions, not remaining owner questions. A blocked genuine adapter is never called implemented. No P2 financial semantics are silently selected during M1.
+
+## BM-018 source-blocker update — 2026-10-16
+
+This supersedes historical zero-sample statements for the genuine-photo continuation. B-01 availability now has five owner-authorized original JPEG receipts and a real local image/worker path; processing success and exact-field accuracy are reported separately in docs/acceptance/BM-018.md. Scope is the supplied closing format; unknown or unreadable fields require attention. AT-17 is not accepted without independent focused QA and owner review.
+
+B-02 remains open for independent oracle/source review, uncertain printed Site Name confirmation, and later owner configuration of real location/safe mappings. Real mappings are not inferred from sample codes. Synthetic locations and accounts permit engineering validation without fabricating real owner data. BM-019 remains unstarted.

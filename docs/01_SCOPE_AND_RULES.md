@@ -28,6 +28,8 @@ All seven current locations remain the intended deployment group: five gas stati
 | P1-21 | Private uploads, audit trail, backups plus file protection, restore drill, environment separation, mobile browser QA, retry/deduplication and concurrent-edit safety. D-42: accepted PNC capture survives normal session expiry/logout while current business authority remains valid; explicit durable security invalidation serializes with protected commit and never undoes committed history. |
 
 ## Exact labels and formulas
+Owner-confirmed PNC receipt format (D-43): an owner-configured printed Site Name maps to the existing location's single PNC safe. Never infer real station assignments from sample codes. Read the explicitly labelled Report Number, actual Period Started/Ended in America/New_York and the exact Total row inside Day Totals. The small Day Report counter, Report Printed, cashier subtotals, Sales and denomination All rows are not substitutes. Each daily endpoint is local 22:00 on consecutive dates, including DST; this does not change business-date cutoffs. Original photos/OCR and initial fields remain private and immutable; authorized corrections are separate revisions. Incidental cashier text creates no employee deposits. Unknown/unreadable/conflicting fields or mappings require review.
+
 Safe drop category: PNC Safe / Reg Safe / Liquid Cash.
 Payout method: Cash / Check.
 Payout purpose: Vendor / Payroll / Owner Expense.

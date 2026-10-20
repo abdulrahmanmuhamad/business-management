@@ -3,6 +3,92 @@
   "title": "Business Management M0 DTO and event proposals",
   "description": "Amended M0 0.2.0-amended. Accepted authoritative decisions from 11_AMENDMENT.md. Schema-valid input still requires domain authorization/exact arithmetic/source coverage checks. Documentation only.",
   "$defs": {
+    "PncSiteSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "site_name",
+        "safe_serial",
+        "version"
+      ],
+      "properties": {
+        "site_name": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "safe_serial": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "PncSiteSettingsCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "site_name",
+        "safe_serial",
+        "expected_version",
+        "mapping_evidence_id",
+        "mapping_evidence_version",
+        "approval_note"
+      ],
+      "properties": {
+        "site_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "safe_serial": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mapping_evidence_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "mapping_evidence_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "approval_note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      }
+    },
     "PersonalFuelContribution": {
       "type": "object",
       "additionalProperties": false,
@@ -5297,7 +5383,8 @@
               "partial_machine_coverage",
               "ambiguous_machine_coverage",
               "overlapping_machine_coverage",
-              "machine_mapping_missing"
+              "machine_mapping_missing",
+            "source_review_required"
             ]
           }
         },

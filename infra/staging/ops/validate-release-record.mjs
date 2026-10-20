@@ -22,7 +22,7 @@ const legacy052Recovery = options.has("--recovery") &&
 const required = legacy052Recovery ? legacy052Required : currentRequired;
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-const candidateHead = "072_mg05_capture_security_invalidation.sql";
+const candidateHead = "074_shift_assignment_scope_statistics.sql";
 const recoveryHeads = new Set([
   "052_v1_controlled_user_enrollment.sql",
   "053_v1_daily_operations_readiness.sql",
@@ -37,6 +37,9 @@ const recoveryHeads = new Set([
   "067_bm021_ebt_shift_contributions.sql",
   "068_bm021_assignment_ebt_reads.sql",
   "069_bm022_lottery_cells.sql",
+  // Preserve the previously supported recovery record; this does not expand
+  // restore-verify.sh's reviewed historical-release allowlist.
+  "072_mg05_capture_security_invalidation.sql",
   // Same-release record validation only. restore-verify.sh retains its separate
   // reviewed historical allowlist and rejects this candidate as historical.
   candidateHead

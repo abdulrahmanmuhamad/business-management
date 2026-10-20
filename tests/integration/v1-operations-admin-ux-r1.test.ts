@@ -500,6 +500,17 @@ describe("R1 database-bounded keyset pagination", () => {
   });
 
   it("uses the intended keyset indexes at representative volume", async () => {
+    // Correlated scope must be available to the planner; otherwise unrelated
+    // tenant history can make a 2,000-row scope look smaller than one page.
+    expect((await inspector.query(
+      `SELECT pg_get_statisticsobjdef(s.oid) AS definition, s.stxkind::text[] AS kinds
+         FROM pg_statistic_ext s
+        WHERE s.stxrelid='bm.shift_assignments'::regclass
+          AND s.stxname='shift_assignments_scope_statistics'`
+    )).rows).toEqual([{
+      definition: "CREATE STATISTICS bm.shift_assignments_scope_statistics (dependencies, mcv) ON tenant_id, location_id, schedule_version_id, state FROM bm.shift_assignments",
+      kinds: ["f", "m"]
+    }]);
     // 039 and 057 install equivalent indexes. PostgreSQL may choose either;
     // verify their full definitions before accepting the historical name too.
     expect((await inspector.query(
@@ -519,6 +530,41 @@ describe("R1 database-bounded keyset pagination", () => {
       { index_name: "employee_location_location_id_bridge_idx", unique: false, valid: true,
         definition: "USING btree (tenant_id, location_id, id)" }
     ]);
+    // The existing unique constraint also orders IDs within tenant/location.
+    // It supplies no implicit schedule/state scope: those remain plan conditions.
+    expect((await inspector.query(
+      `SELECT ni.nspname AS index_schema, ci.relname AS index_name,
+              nt.nspname AS table_schema, ct.relname AS table_name,
+              am.amname AS access_method, i.indisunique AS unique,
+              i.indisprimary AS primary, i.indisvalid AS valid, i.indisready AS ready,
+              i.indnkeyatts AS key_count, i.indnatts AS attribute_count,
+              ARRAY(SELECT pg_get_indexdef(i.indexrelid,k,true)
+                    FROM generate_series(1,i.indnkeyatts) k) AS ordered_keys,
+              i.indoption::text AS key_options,
+              pg_get_expr(i.indexprs,i.indrelid) AS expressions,
+              pg_get_expr(i.indpred,i.indrelid) AS predicate,
+              pg_get_indexdef(i.indexrelid) AS definition,
+              con.conname AS constraint_name, con.contype AS constraint_type,
+              con.convalidated AS constraint_validated
+         FROM pg_index i
+         JOIN pg_class ci ON ci.oid=i.indexrelid
+         JOIN pg_namespace ni ON ni.oid=ci.relnamespace
+         JOIN pg_class ct ON ct.oid=i.indrelid
+         JOIN pg_namespace nt ON nt.oid=ct.relnamespace
+         JOIN pg_am am ON am.oid=ci.relam
+         JOIN pg_constraint con ON con.conindid=i.indexrelid
+          AND con.conrelid=i.indrelid AND con.contype='u'
+        WHERE i.indexrelid='bm.shift_assignments_tenant_id_location_id_id_key'::regclass`
+    )).rows).toEqual([{
+      index_schema: "bm", index_name: "shift_assignments_tenant_id_location_id_id_key",
+      table_schema: "bm", table_name: "shift_assignments", access_method: "btree",
+      unique: true, primary: false, valid: true, ready: true,
+      key_count: 3, attribute_count: 3, ordered_keys: ["tenant_id", "location_id", "id"],
+      key_options: "0 0 0", expressions: null, predicate: null,
+      definition: "CREATE UNIQUE INDEX shift_assignments_tenant_id_location_id_id_key ON bm.shift_assignments USING btree (tenant_id, location_id, id)",
+      constraint_name: "shift_assignments_tenant_id_location_id_id_key",
+      constraint_type: "u", constraint_validated: true
+    }]);
     // Primary keys (tenant_id,id) are also valid: scope may be a scan Filter
     // provided actual discarded work is bounded. These probes permit no joins.
     const specs = [
@@ -532,7 +578,7 @@ describe("R1 database-bounded keyset pagination", () => {
         indexes: ["location_shift_templates_pkey", "location_shift_templates_location_keyset_idx"] },
       { table: "shift_assignments", scope: { tenant_id: tenantId, location_id: locationA,
           schedule_version_id: publishedScheduleId, state: "published" },
-        indexes: ["shift_assignments_pkey", "shift_assignments_published_schedule_keyset_idx"] }
+        indexes: ["shift_assignments_pkey", "shift_assignments_published_schedule_keyset_idx", "shift_assignments_tenant_id_location_id_id_key"] }
     ];
     mkdirSync(resolve(".local/test-evidence"), { recursive: true });
     const directory = mkdtempSync(resolve(".local/test-evidence/keyset-plan-"));
@@ -548,12 +594,13 @@ describe("R1 database-bounded keyset pagination", () => {
         expect(definitions).toHaveLength(spec.indexes.length);
         for (const index of definitions) {
           const primary = index.name.endsWith("_pkey");
-          const keys = primary ? "tenant_id, id" : spec.table === "shift_assignments"
+          const uniqueScope = index.name === "shift_assignments_tenant_id_location_id_id_key";
+          const keys = primary ? "tenant_id, id" : uniqueScope ? "tenant_id, location_id, id" : spec.table === "shift_assignments"
             ? "tenant_id, location_id, schedule_version_id, id" : "tenant_id, location_id, id";
-          const predicate = primary ? "" : spec.table === "permission_grants" ? " WHERE (location_id IS NOT NULL)"
+          const predicate = primary || uniqueScope ? "" : spec.table === "permission_grants" ? " WHERE (location_id IS NOT NULL)"
             : spec.table === "shift_assignments" ? " WHERE (state = 'published'::text)" : "";
           expect(index).toEqual({ name: index.name, valid: true,
-            definition: `CREATE ${primary ? "UNIQUE " : ""}INDEX ${index.name} ON bm.${spec.table} USING btree (${keys})${predicate}` });
+            definition: `CREATE ${primary || uniqueScope ? "UNIQUE " : ""}INDEX ${index.name} ON bm.${spec.table} USING btree (${keys})${predicate}` });
         }
         const entries = Object.entries(spec.scope).filter((entry): entry is [string, string] => entry[1] !== undefined);
         const scope = Object.fromEntries(entries);

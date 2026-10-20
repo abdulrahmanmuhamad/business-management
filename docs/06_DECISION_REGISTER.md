@@ -23,3 +23,5 @@ Do not restart the questionnaire. Codex should carry forward confirmed business 
 | Dependencies | Actual owner account permissions, report samples, document formats and 7-location configuration | Required before calling adapters or locations ready. |
 
 All product defaults and unresolved matters remain visible in docs/decisions; none should become a hidden conditional in the UI.
+
+D-43 (owner-confirmed 2026-10-15): genuine closing-receipt fields, America/New_York source bounds, exact Day Totals / Total, explicit Report Number and owner-configured tenant-unique Site Name are recorded in the canonical [M0 decision register](m0/05_DECISIONS.md). See the [BM-018 acceptance record](acceptance/BM-018.md) for actual local evidence and open QA/owner-review gates; this is not acceptance or deployment approval.

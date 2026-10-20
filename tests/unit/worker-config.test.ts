@@ -8,6 +8,21 @@ const enabled = {
   PRIVATE_OBJECT_STORAGE_ROOT: resolve(".local/synthetic-worker-evidence")
 };
 describe("explicit worker configuration", () => {
+  it('requires packaged OCR paths in deployed workers without disclosing supplied values',()=>{
+    const paths={PNC_OCR_PYTHON:'/usr/local/bin/python3.12',PNC_OCR_PACKAGES:'/opt/pnc-ocr/packages'};
+    expect(parseWorkerConfig({...enabled,BM_ENV:'staging',...paths})).toMatchObject({pncOcrPython:paths.PNC_OCR_PYTHON,pncOcrPackages:paths.PNC_OCR_PACKAGES});
+    for(const BM_ENV of ['staging','production'])for(const supplied of [{},{...paths,PNC_OCR_PYTHON:''},{...paths,PNC_OCR_PACKAGES:'/private/do-not-disclose'},{...paths,PNC_OCR_PYTHON:'D:/python.exe'}]){
+      expect(()=>parseWorkerConfig({...enabled,BM_ENV,...supplied})).toThrow('PNC OCR');
+      try{parseWorkerConfig({...enabled,BM_ENV,...supplied});}catch(error){expect(String(error)).not.toContain('do-not-disclose');}
+    }
+  });
+  it('requires paired absolute local OCR runtime paths and rejects synthetic/OCR ambiguity',()=>{
+    const python=resolve('.local/python/python.exe'),packages=resolve('.local/rapidocr');
+    expect(parseWorkerConfig({...enabled,PNC_OCR_PYTHON:python,PNC_OCR_PACKAGES:packages})).toMatchObject({pncOcrPython:python,pncOcrPackages:packages});
+    expect(()=>parseWorkerConfig({...enabled,PNC_OCR_PYTHON:python})).toThrow('PNC OCR');
+    expect(()=>parseWorkerConfig({...enabled,PNC_OCR_PYTHON:'https://example.invalid/python',PNC_OCR_PACKAGES:packages})).toThrow('PNC OCR');
+    expect(()=>parseWorkerConfig({...enabled,PNC_OCR_PYTHON:python,PNC_OCR_PACKAGES:packages,PNC_SYNTHETIC:'true',BM_ENV:'test'})).toThrow('PNC OCR');
+  });
   it("accepts valid enabled configuration", () => {
     expect(parseWorkerConfig(enabled)).toMatchObject({ enabled: true });
   });

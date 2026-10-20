@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 const read = (path: string) => readFileSync(path, "utf8");
@@ -132,6 +133,8 @@ describe("V1 staging deployment package", () => {
     const valid = [
       ...Object.entries(passwords).map(([name, value]) => `${name}=${value}`),
       "POSTGRES_DATABASE=laila26_staging",
+      "PNC_OCR_PYTHON=/usr/local/bin/python3.12",
+      "PNC_OCR_PACKAGES=/opt/pnc-ocr/packages",
       `POSTGRES_ADMIN_DATABASE_URL=postgresql://postgres:${passwords.POSTGRES_PASSWORD}@postgres/laila26_staging`,
       `MIGRATION_DATABASE_URL=postgresql://bm_migrator:${passwords.MIGRATION_DATABASE_PASSWORD}@postgres/laila26_staging`,
       `DATABASE_URL=postgresql://bm_web_runtime:${passwords.DATABASE_PASSWORD}@postgres/laila26_staging`,
@@ -152,6 +155,15 @@ describe("V1 staging deployment package", () => {
       const accepted = spawnSync(process.execPath, ["infra/staging/validate-deployment-env.mjs", path], { encoding: "utf8" });
       expect(accepted.status).toBe(0);
       expect(accepted.stdout).toContain("structurally valid");
+      for(const name of ['PNC_OCR_PYTHON','PNC_OCR_PACKAGES']){
+        writeFileSync(path,valid.split('\n').filter(line=>!line.startsWith(`${name}=`)).join('\n'));
+        const missing=spawnSync(process.execPath,['infra/staging/validate-deployment-env.mjs',path],{encoding:'utf8'});
+        expect(missing.status).not.toBe(0);
+        writeFileSync(path,valid.replace(new RegExp(`${name}=.*`,'u'),`${name}=/private/ocr-do-not-disclose`));
+        const invalid=spawnSync(process.execPath,['infra/staging/validate-deployment-env.mjs',path],{encoding:'utf8'});
+        expect(invalid.status).not.toBe(0);
+        expect(`${invalid.stdout}${invalid.stderr}`).not.toContain('ocr-do-not-disclose');
+      }
       const marker = "do-not-disclose-this-placeholder";
       writeFileSync(path, valid.replace(passwords.DATABASE_PASSWORD, marker));
       const rejected = spawnSync(process.execPath, ["infra/staging/validate-deployment-env.mjs", path], { encoding: "utf8" });
@@ -174,8 +186,18 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(72);
-    expect(migrations.at(-1)).toBe("072_mg05_capture_security_invalidation.sql");
+    expect(migrations).toHaveLength(74);
+    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 74 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
+    expect(migrations[72]).toBe("073_pnc_genuine_image_adapter.sql");
+    expect(migrations.at(-1)).toBe("074_shift_assignment_scope_statistics.sql");
+    expect(createHash("sha256").update(readFileSync(`packages/database/migrations/${migrations.at(-1)}`)).digest("hex"))
+      .toBe("edf168c0ff28f7d494d3da61452eec8eafa564844f6475010e4b732c459407b1");
+    const r2Preservation = spawnSync("git", ["diff", "--exit-code", "0d07e5a9b8dc84ffbea782370cb026816eb6c31c", "--",
+      ...migrations.map(name => `packages/database/migrations/${name}`)]);
+    expect(r2Preservation.status, r2Preservation.stdout.toString("utf8")).toBe(0);
+    const pncBasePreservation=spawnSync("git",["diff","--exit-code","b67f7e95537a2baeae6f327e7e44cad876c596f2","--",...migrations.slice(0,72).map(name=>`packages/database/migrations/${name}`)]);
+    expect(pncBasePreservation.status,pncBasePreservation.stdout.toString("utf8")).toBe(0);
     const queuedCapturePreservation=spawnSync("git",["diff","--exit-code","b2404d88ec38cb69da481fff7ea31ae18e406fd3","--",...migrations.slice(0,70).map(name=>`packages/database/migrations/${name}`)]);
     expect(queuedCapturePreservation.status,queuedCapturePreservation.stdout.toString("utf8")).toBe(0);
     const preservation=spawnSync("git",["diff","--exit-code","c40686664193c439f0894a650ad9f17948819075","--",
@@ -188,6 +210,17 @@ describe("V1 staging deployment package", () => {
     expect(r1Preservation.status,r1Preservation.stdout.toString("utf8")).toBe(0);
     const bm022Preservation=spawnSync("git",["diff","--exit-code","91b27672dc290e2141f63e24521ecc1dbf96b1e2","--",...migrations.slice(0,68).map(name=>`packages/database/migrations/${name}`)]);
     expect(bm022Preservation.status,bm022Preservation.stdout.toString("utf8")).toBe(0);
+  });
+
+  it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
+    const head = "074_shift_assignment_scope_statistics.sql";
+    expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
+    expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
+    expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
+    expect(read("infra/staging/bin/preflight.sh")).toContain('test "$actual_head" = "$migration_head"');
+    expect(read("infra/staging/bin/preflight.sh")).toContain('test "$(git -C "$REPO_ROOT" rev-parse HEAD)" = "$release_sha"');
+    expect(read("infra/staging/bin/preflight.sh")).toContain('validate_release_images "$RELEASE_FILE"');
+    expect(read("infra/staging/bin/deploy.sh")).toContain('"$SCRIPT_DIR/preflight.sh"');
   });
 
   it("validates an old-release recovery manifest as its recorded head without relabelling it", () => {
@@ -221,6 +254,21 @@ describe("V1 staging deployment package", () => {
       expect(run().status).toBe(0);
       expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
+      const currentHead = "074_shift_assignment_scope_statistics.sql";
+      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
+      expect(run(currentHead).status).toBe(0);
+      const wrongHead = run("052_v1_controlled_user_enrollment.sql");
+      expect(wrongHead.status).not.toBe(0);
+      expect(wrongHead.stderr).toContain("Backup migration head does not match the expected head.");
+      const wrongSha = spawnSync(process.execPath, ["infra/staging/ops/validate-backup-manifest.mjs", path], {
+        encoding: "utf8", env: { ...process.env, BACKUP_SET: backupSet, EXPECTED_RELEASE_SHA: "f".repeat(40), EXPECTED_MIGRATION_HEAD: currentHead }
+      });
+      expect(wrongSha.status).not.toBe(0);
+      expect(wrongSha.stderr).toContain("Backup release does not match the expected release.");
+      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "073_pnc_genuine_image_adapter.sql" }));
+      const unsupported = run();
+      expect(unsupported.status).not.toBe(0);
+      expect(unsupported.stderr).toContain("Backup release identity is invalid.");
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "055_unreviewed.sql" }));
       expect(run().status).not.toBe(0);
     } finally {

@@ -10,7 +10,7 @@ export function PncClient({locationId,canCreate,canReview}:{locationId:string;ca
  if(error instanceof ApiRequestError && [401,403,404].includes(error.status)){generation.current++;recordGeneration.current++;setDenied(true);setNext(null);setSelected(null);setItems([]);setHistory([]);setEvidence(null);setOperation(null);pending.current=null;}
  setMessage(error instanceof Error?error.message:'PNC request failed. Refresh and retry.');
  }
- async function load(append=false){const g=++generation.current;setBusy(true);try{const page=await apiGet<{items:ApiRecord[];next_cursor:string|null}>(endpoint+'/candidates?limit=25'+(append&&next?'&cursor='+encodeURIComponent(next):''));if(g!==generation.current)return;setItems(old=>append?[...old,...page.items]:page.items);setNext(page.next_cursor);setMessage('');}catch(e){if(g===generation.current){
+ async function load(append=false,preserveMessage=false){const g=++generation.current;setBusy(true);try{const page=await apiGet<{items:ApiRecord[];next_cursor:string|null}>(endpoint+'/candidates?limit=25'+(append&&next?'&cursor='+encodeURIComponent(next):''));if(g!==generation.current)return;setItems(old=>append?[...old,...page.items]:page.items);setNext(page.next_cursor);if(!preserveMessage)setMessage('');}catch(e){if(g===generation.current){
  if(append&&e instanceof ApiRequestError&&[400,409,422].includes(e.status)){recordGeneration.current++;setItems([]);setNext(null);setSelected(null);setHistory([]);setOperation(null);await load();}
  else fail(e);
  }}finally{if(g===generation.current)setBusy(false);}}
@@ -29,7 +29,7 @@ export function PncClient({locationId,canCreate,canReview}:{locationId:string;ca
  const replacement=String(f.get('replacement')??'').trim(),shift=String(f.get('shift')??'').trim();
  const body={evidence_id:evidence.id,evidence_version:1,shift_assignment_id:shift||null,...(!shift?{override_note:String(f.get('override'))}:{}),...(replacement?{replaces_report_id:replacement,expected_replaced_version:Number(f.get('replacementVersion'))}:{})};
  const receipt=await apiSend<ApiRecord>(endpoint+'/pnc-reports','POST',body,idempotencyKey('pnc-capture'));
- if(g!==generation.current)return;setOperation(receipt);setMessage('Accepted for processing. A report has not been posted.');setEvidence(null);pending.current=null;await load();
+ if(g!==generation.current)return;setOperation(receipt);setMessage('Accepted for processing. A report has not been posted.');setEvidence(null);pending.current=null;await load(false,true);
  }catch(e){if(g===generation.current)fail(e);}finally{if(g===generation.current)setBusy(false);}}
  async function status(){if(!operation)return;const g=recordGeneration.current;try{const value=await apiGet<ApiRecord>('/api/v1/operations/'+String(operation.operation_id)+'?location_id='+locationId);if(g===recordGeneration.current)setOperation(value);}catch(e){if(g===recordGeneration.current)fail(e);}}
  async function review(event:FormEvent<HTMLFormElement>){event.preventDefault();if(!selected)return;const f=new FormData(event.currentTarget),g=recordGeneration.current;setBusy(true);try{
@@ -39,7 +39,7 @@ export function PncClient({locationId,canCreate,canReview}:{locationId:string;ca
  if(g!==recordGeneration.current)return;setSelected(value);setMessage(value.status==='posted'?'Report posted; history retained. Reconciliation is separate.':'Needs Attention: source validation did not permit posting.');
  }catch(e){if(g===recordGeneration.current)fail(e);}finally{if(g===recordGeneration.current)setBusy(false);}}
  const fields=selected?.fields as ApiRecord|undefined,total=fields?.total as ApiRecord|undefined;
- return <section className="module-card" style={{overflowWrap:"anywhere"}} aria-label="PNC reports"><h2>PNC reports</h2><p>Private source reports for this location’s configured PNC Safe. Genuine extraction support awaits authorized samples. Processing and report receipt do not mean a reconciliation match.</p>
+ return <section className="module-card" style={{overflowWrap:"anywhere"}} aria-label="PNC reports"><h2>PNC reports</h2><p>Private source reports for this location’s configured PNC Safe. Photo extraction requires review against the original. Processing and report receipt do not mean a reconciliation match.</p>
  {message&&<p role="status">{message}</p>}
  <button className="module-button module-button--secondary" disabled={busy||denied} onClick={()=>void load()}>Refresh PNC candidates</button>
  {denied&&<p role="alert">Access is unavailable. Reload the page to establish current authority.</p>}

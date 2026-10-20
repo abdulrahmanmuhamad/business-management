@@ -26,3 +26,9 @@ configuration rather than secret material but remain in the root-readable runtim
 file. Project, hostname, ports, Caddyfile selection and storage paths live in the
 separate non-secret deployment profile. Immutable image/config digests live only
 in generated release records.
+
+Genuine local PNC OCR also requires these non-secret entries in the runtime file:
+`PNC_OCR_PYTHON=/usr/local/bin/python3.12` and
+`PNC_OCR_PACKAGES=/opt/pnc-ocr/packages`. Compose forwards both existing names
+to the worker; deployment/worker validation rejects missing or alternate paths.
+They refer to immutable image contents, never host paths or evidence mounts.

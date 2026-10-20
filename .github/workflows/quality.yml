@@ -68,6 +68,21 @@ jobs:
       - name: Install pinned pnpm
         id: pnpm
         run: npm install --global pnpm@12.3.4 --ignore-scripts
+      - name: Set pinned local OCR Python
+        id: python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12.14'
+      - name: Install pinned local OCR runtime and packaged models
+        id: ocr
+        run: |
+          python -m pip install --target .local/rapidocr -r scripts/pnc-ocr-requirements.txt
+          python - <<'PY'
+          import os, sys
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write('PNC_OCR_PYTHON=' + sys.executable + '\n')
+              output.write('PNC_OCR_PACKAGES=' + os.path.abspath('.local/rapidocr') + '\n')
+          PY
       - name: Locate dependency store
         id: store
         run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"

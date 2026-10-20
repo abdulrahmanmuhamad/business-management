@@ -10,6 +10,10 @@ const proof: KeysetPlanProof = { relation: "employee_location_assignments", inde
   scope: { tenant_id: tenant, location_id: location }, after, limit: 100, expectedRows: 100, maxWork: 200 };
 const range = `((tenant_id = '${tenant}'::uuid) AND (id > '${after}'::uuid))`;
 const scope = `(location_id = '${location}'::uuid)`;
+const shiftIndex = "shift_assignments_tenant_id_location_id_id_key";
+const schedule = "33333333-3333-3333-3333-333333333333";
+const shiftProof: KeysetPlanProof = { ...proof, relation: "shift_assignments", indexes: [shiftIndex],
+  scope: { ...proof.scope, schedule_version_id: schedule, state: "published" } };
 function node(type: string, extra: Node = {}): Node {
   return { "Node Type": type, "Actual Rows": 100, "Actual Loops": 1, "Shared Hit Blocks": 100,
     "Shared Read Blocks": 0, "Temp Read Blocks": 0, "Temp Written Blocks": 0,
@@ -26,8 +30,45 @@ function fixture(bitmap = false) {
   const root = node("Limit", { Plans: [bitmap ? sort : scan] });
   return { scan, heap, sort, root, plan: [{ Plan: root }] };
 }
+function shiftFixture(bitmap = false) {
+  const f = fixture(bitmap);
+  f.scan["Relation Name"] = shiftProof.relation;
+  f.scan["Index Name"] = shiftIndex;
+  f.heap["Relation Name"] = shiftProof.relation;
+  const filter = `${scope} AND (schedule_version_id = '${schedule}'::uuid) AND (state = 'published'::text)`;
+  if (bitmap) f.heap.Filter = filter;
+  else f.scan.Filter = filter;
+  return f;
+}
 
 describe("R1 structured keyset plan proof", () => {
+  for (const bitmap of [false, true]) for (const later of [false, true]) {
+    it(`accepts exact shift unique constraint with explicit scope, bitmap=${bitmap}, later=${later}`, () => {
+      const f = shiftFixture(bitmap);
+      if (later) validateKeysetPlan(f.plan, shiftProof);
+      else {
+        f.scan["Index Cond"] = `(tenant_id = '${tenant}'::uuid)`;
+        if (bitmap) f.heap["Recheck Cond"] = f.scan["Index Cond"];
+        const { after: unused, ...first } = shiftProof; expect(unused).toBe(after);
+        validateKeysetPlan(f.plan, first);
+      }
+    });
+  }
+  for (const field of ["schedule_version_id", "state"]) for (const wrong of [false, true]) {
+    it(`rejects shift unique constraint with ${wrong ? "wrong" : "missing"} ${field}`, () => {
+      const f = shiftFixture();
+      f.scan.Filter = field === "state"
+        ? `${scope} AND (schedule_version_id = '${schedule}'::uuid)${wrong ? " AND (state = 'draft'::text)" : ""}`
+        : `${scope} AND (state = 'published'::text)${wrong ? ` AND (schedule_version_id = '${tenant}'::uuid)` : ""}`;
+      expect(() => validateKeysetPlan(f.plan, shiftProof)).toThrow(/Invalid keyset plan/u);
+    });
+  }
+  for (const name of [`${shiftIndex}_decoy`, `decoy_${shiftIndex}`, "unverified_key"]) {
+    it(`rejects unverified shift index ${name}`, () => {
+      const f = shiftFixture(); f.scan["Index Name"] = name;
+      expect(() => validateKeysetPlan(f.plan, shiftProof)).toThrow(/exact index/u);
+    });
+  }
   for (const name of names) for (const bitmap of [false, true]) {
     it(`accepts bounded ${bitmap ? "bitmap and sort" : "ordered"} scan using exact ${name}`, () => {
       const f = fixture(bitmap); f.scan["Index Name"] = name;
@@ -120,6 +161,10 @@ describe("R1 structured keyset plan proof", () => {
   for (const [label, mutate] of bad) it(`rejects ${label}`, () => {
     const f = fixture(); mutate(f); expect(() => validateKeysetPlan(f.plan, proof)).toThrow(/Invalid keyset plan/u);
   });
+  for (const [label, mutate] of bad) it(`rejects shift unique constraint ${label}`, () => {
+    const f = shiftFixture(); mutate(f);
+    expect(() => validateKeysetPlan(f.plan, shiftProof)).toThrow(/Invalid keyset plan/u);
+  });
   const bitmapBad: [string, (f: ReturnType<typeof fixture>) => void][] = [
     ["full-history sort input", f => { f.heap["Actual Rows"] = 2000; f.scan["Actual Rows"] = 2000; }],
     ["bitmap index work hidden by filter", f => { f.scan["Actual Rows"] = 2000; }],
@@ -135,6 +180,10 @@ describe("R1 structured keyset plan proof", () => {
   ];
   for (const [label, mutate] of bitmapBad) it(`rejects ${label}`, () => {
     const f = fixture(true); mutate(f); expect(() => validateKeysetPlan(f.plan, proof)).toThrow(/Invalid keyset plan/u);
+  });
+  for (const [label, mutate] of bitmapBad) it(`rejects shift unique constraint ${label}`, () => {
+    const f = shiftFixture(true); mutate(f);
+    expect(() => validateKeysetPlan(f.plan, shiftProof)).toThrow(/Invalid keyset plan/u);
   });
   for (const invalid of [null, {}, [], [{ }], [{ Plan: null }], [{ Plan: {} }]]) {
     it(`rejects malformed envelope ${JSON.stringify(invalid)}`, () => {

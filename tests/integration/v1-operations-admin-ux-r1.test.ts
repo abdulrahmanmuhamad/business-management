@@ -500,6 +500,17 @@ describe("R1 database-bounded keyset pagination", () => {
   });
 
   it("uses the intended keyset indexes at representative volume", async () => {
+    // Correlated scope must be available to the planner; otherwise unrelated
+    // tenant history can make a 2,000-row scope look smaller than one page.
+    expect((await inspector.query(
+      `SELECT pg_get_statisticsobjdef(s.oid) AS definition, s.stxkind::text[] AS kinds
+         FROM pg_statistic_ext s
+        WHERE s.stxrelid='bm.shift_assignments'::regclass
+          AND s.stxname='shift_assignments_scope_statistics'`
+    )).rows).toEqual([{
+      definition: "CREATE STATISTICS bm.shift_assignments_scope_statistics (dependencies, mcv) ON tenant_id, location_id, schedule_version_id, state FROM bm.shift_assignments",
+      kinds: ["f", "m"]
+    }]);
     // 039 and 057 install equivalent indexes. PostgreSQL may choose either;
     // verify their full definitions before accepting the historical name too.
     expect((await inspector.query(

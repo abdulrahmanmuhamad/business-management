@@ -21,6 +21,12 @@ describe('PNC closing receipt section parser',()=>{
  it('reads only exact Day Totals / Total with exact money, printed identity and independent local bounds',()=>{
   expect(parsePncDayReport(text)).toMatchObject({fields:{report_identifier:'D000012',machine_identifier:'TEST_SITE',starts_at:'2026-10-14T02:00:00.000Z',ends_at:'2026-10-15T02:00:00.000Z',total:{currency:'USD',minor_units:'123456'}},reasons:[]});
  });
+ it.each(['TEST_SITE','TEST__SITE','TEST-SITE','TEST_-SITE','TESTSITE'])('preserves internal identifier characters exactly: %s',identifier=>{
+  const result=parsePncDayReport(text.replace('TEST_SITE',identifier).replace('TEST_SERIAL',identifier));
+  expect(result.fields.machine_identifier).toBe(identifier);
+  expect(result.safe_serial).toBe(identifier);
+  expect(result.reasons).toEqual([]);
+ });
  it.each([
   text.replace('Day Totals:','Other Totals:'),text.replace('Total: 1234.56','Sales: 1234.56'),
   text.replace('Total: 1234.56','Total: 1234.56\nTotal: 1234.57'),text+'\nDay Totals:\nTotal: 999.00',

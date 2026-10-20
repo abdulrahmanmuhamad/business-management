@@ -47,6 +47,23 @@ describe('BM-018 image worker and settings with genuine local OCR runtime',()=>{
   expect(original.rows[0]?.extraction.fields.coverage_evidence.claim).toBe('UNRESOLVED');
   await expect(worker.query('SELECT * FROM bm.pnc_image_extractions')).rejects.toBeDefined();
  });
+ it('keeps a confidently read identifier mismatch review-required and cannot silently post it',async()=>{
+  const f=await pncFixture(runtime,inspector,db,{timezone:'America/New_York'});await configureImageFixture(f,'TEST_SITE');
+  const evidence=await imageEvidence(f,await syntheticPncImage('TESTSITE'));
+  const receipt=await db.capturePncOperation(runtime,{...f.base,evidenceId:evidence,evidenceVersion:1,shiftAssignmentId:null,overrideNote:'Synthetic exact identifier mismatch',idempotencyKey:randomUUID()});
+  expect(await processOnePncIngestionWork(worker,localPncImageAdapter({pythonExecutable:process.env.PNC_OCR_PYTHON??'',packagesDirectory:process.env.PNC_OCR_PACKAGES??''}),storage)).toMatchObject({status:'succeeded',synthetic:false});
+  const status=await db.getPncOperationStatus(runtime,{...f.base,operationId:receipt.operation_id});expect(status.state).toBe('needs_attention');
+  const candidate=await db.discoverPnc(runtime,{...f.base,collection:'candidate',recordId:status.result?.resource_id??randomUUID()}) as db.PncCandidate;
+  expect(candidate.fields.machine_identifier).toBe('TESTSITE');expect(candidate.validation_reasons).toContain('source_conflict');
+  const fields={...candidate.fields,coverage_evidence:{claim:'ONE_MACHINE' as const,source_machine_identifiers:['TESTSITE'],source_statement:'Synthetic complete source'}};
+  const reviewed=await db.resolveAndPostPncCandidate(runtime,{...f.base,candidateId:candidate.id,expectedVersion:candidate.version,fields,fieldEvidence:Object.keys(fields).map(field=>({field,page:1})),idempotencyKey:randomUUID()});
+  expect(reviewed).toMatchObject({version:candidate.version+1,status:'needs_attention',matched_report_id:null,validation_reasons:['source_conflict'],fields:{machine_identifier:'TESTSITE',coverage_evidence:{claim:'ONE_MACHINE'}}});
+  expect(await db.discoverPnc(runtime,{...f.base,collection:'candidate',recordId:candidate.id})).toEqual(reviewed);
+  expect((await db.discoverPnc(runtime,{...f.base,collection:'reports'}) as db.PncPage).items).toHaveLength(0);
+  const original=await inspectTenant(f.tenant,c=>c.query('SELECT extraction FROM bm.pnc_image_extractions WHERE tenant_id=$1 AND candidate_id=$2',[f.tenant,candidate.id]));
+  expect(original.rows[0]?.extraction.fields.machine_identifier).toBe('TESTSITE');
+  expect(original.rows[0]?.extraction.fields.coverage_evidence.claim).toBe('UNRESOLVED');
+ });
  it('blocks a missing photo Report Number even before OCR, without partial review/posting',async()=>{
   const f=await pncFixture(runtime,inspector,db,{timezone:'America/New_York'});await configureImageFixture(f);
   const candidate=await db.capturePncCandidate(runtime,{...f.base,evidenceId:await imageEvidence(f,await syntheticPncImage()),evidenceVersion:1,shiftAssignmentId:null,overrideNote:'Synthetic photo review before OCR',idempotencyKey:randomUUID()});

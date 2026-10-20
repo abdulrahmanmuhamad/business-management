@@ -3432,7 +3432,9 @@ describe("MG-04 Operations Foundation storage security and plans", () => {
       expect(totalsPlanText.indexOf("saved_at <= statement_timestamp()"))
         .toBeLessThan(totalsPlanText.indexOf("business_day_id"));
       expect(pncPlan.rows.map((row) => row["QUERY PLAN"]).join("\n"))
-        .toContain("safe_drop_pnc_window_idx");
+        // BM-019 adds the covering interval index; either preserves the same
+        // tenant/location/machine/time index access without planner overrides.
+        .toMatch(/safe_drop_pnc_window_idx|pnc_drop_interval/u);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");

@@ -8,6 +8,7 @@ export const ENROLLMENT_OPERATION_WINDOW_MILLISECONDS = 60_000;
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
 export type BusinessMutationOperation =
+  | "pnc.reconciliation.mutate"
   | "operations.lottery.mutate"
   | "operations.ebt.mutate"
   | "operations.fuel.mutate"
@@ -51,6 +52,7 @@ export type BusinessMutationOperation =
   | "ingestion.pnc.mutate";
 
 export type BusinessReadOperation =
+  | "pnc.reconciliation.read"
   | "operations.lottery.read"
   | "operations.ebt.read"
   | "operations.fuel.read"

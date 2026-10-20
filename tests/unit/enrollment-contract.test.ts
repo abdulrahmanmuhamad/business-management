@@ -143,10 +143,16 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("67e1399c24f8c1e6c42ea38031bf2a2cffd98064c03dff5b771cc489cce75755");
+      .toBe("af72e1280d914675f25fdcba36f9fe55bd78d06d48fcee561ce08cab397a6203");
+    const bm018Base=execFileSync('git',['show','c213c20c7fe2d4ee4f33b6d02a2867d4ec150560:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(bm018Base).digest('hex')).toBe('67e1399c24f8c1e6c42ea38031bf2a2cffd98064c03dff5b771cc489cce75755');
+    const bm019Base=JSON.parse(canonical.toString('utf8'));
+    for(const path of ['/locations/{locationId}/pnc-windows','/locations/{locationId}/pnc-windows/{windowId}/comparison','/locations/{locationId}/pnc-windows/{windowId}/reconciliation-history','/locations/{locationId}/pnc-reconciliations/{reconciliationId}/inputs','/locations/{locationId}/pnc-reconciliation-operations/{operationId}'])Reflect.deleteProperty(bm019Base.paths,path);
+    for(const name of ['PncWindowPage','PncComparisonOverview','PncReconciliationPage','PncReconciliationInputs','PncReconciliationOperation'])Reflect.deleteProperty(bm019Base.components.schemas,name);
+    expect(bm019Base).toEqual(JSON.parse(bm018Base.toString('utf8')));
     const pncBase=execFileSync("git",["show","b67f7e95537a2baeae6f327e7e44cad876c596f2:docs/m0/contracts/openapi.json"]);
     expect(createHash("sha256").update(pncBase).digest("hex")).toBe("1fb9f3fb16a0ae91c8e6321a5eb876bb12ee9e455ad8be3c21710883d9684857");
-    const unchanged=JSON.parse(canonical.toString("utf8"));
+    const unchanged=JSON.parse(bm018Base.toString("utf8"));
     delete unchanged.paths['/locations/{locationId}/pnc-settings'];
     delete unchanged.components.schemas.PncSiteSettings;
     delete unchanged.components.schemas.PncSiteSettingsCommand;

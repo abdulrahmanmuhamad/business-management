@@ -690,10 +690,10 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "FROM pg_proc AS procedure JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
       "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
-      "OR procedure.proname IN ('pnc_claim_next_job','pnc_image_source','pnc_settle_image','pnc_settle_job')) ORDER BY procedure.proname"
+      "OR procedure.proname IN ('pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job')) ORDER BY procedure.proname"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
-      "pnc_claim_next_job", "pnc_image_source", "pnc_settle_image", "pnc_settle_job",
+      "pnc_claim_next_job", "pnc_comparison_claim", "pnc_comparison_settle", "pnc_image_source", "pnc_settle_image", "pnc_settle_job",
       "queue_claim_next_evidence_noop_job", "queue_claim_next_evidence_verify_job",
       "queue_claim_next_foundation_delivery",
       "queue_enqueue_next_evidence_noop", "queue_enqueue_next_evidence_verify",

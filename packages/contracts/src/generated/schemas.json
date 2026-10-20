@@ -3,6 +3,237 @@
   "title": "Business Management M0 DTO and event proposals",
   "description": "Amended M0 0.2.0-amended. Accepted authoritative decisions from 11_AMENDMENT.md. Schema-valid input still requires domain authorization/exact arithmetic/source coverage checks. Documentation only.",
   "$defs": {
+    "PncWindowPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/PncWindow"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
+    "PncReconciliationPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/PncReconciliation"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4096
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
+    "PncComparisonOverview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "$ref": "#/$defs/PncWindow"
+        },
+        "report": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PncReport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PncReconciliation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "can_rerun": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "window",
+        "report",
+        "current",
+        "can_rerun"
+      ]
+    },
+    "PncReconciliationInputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "$ref": "#/$defs/PncWindow"
+        },
+        "report": {
+          "$ref": "#/$defs/PncReport"
+        },
+        "source_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "policy_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "input_epoch": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "drops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/Id"
+              },
+              "record_id": {
+                "$ref": "#/$defs/Id"
+              },
+              "version": {
+                "$ref": "#/$defs/Version"
+              },
+              "pnc_machine_id": {
+                "$ref": "#/$defs/Id"
+              },
+              "machine_version": {
+                "$ref": "#/$defs/Version"
+              },
+              "amount": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "currency": {
+                "type": "string",
+                "pattern": "^[A-Z]{3}$"
+              },
+              "occurred_at": {
+                "$ref": "#/$defs/Instant"
+              }
+            },
+            "required": [
+              "id",
+              "record_id",
+              "version",
+              "pnc_machine_id",
+              "machine_version",
+              "amount",
+              "currency",
+              "occurred_at"
+            ]
+          }
+        }
+      },
+      "required": [
+        "window",
+        "report",
+        "source_version",
+        "policy_version",
+        "input_epoch",
+        "drops"
+      ]
+    },
+    "PncReconciliationOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "failed",
+            "succeeded"
+          ]
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "resource_type": {
+                  "const": "reconciliation"
+                },
+                "resource_id": {
+                  "$ref": "#/$defs/Id"
+                }
+              },
+              "required": [
+                "resource_type",
+                "resource_id"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "operation_id",
+        "state",
+        "result",
+        "error_code",
+        "updated_at"
+      ]
+    },
+
     "PncSiteSettings": {
       "type": "object",
       "additionalProperties": false,

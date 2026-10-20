@@ -186,15 +186,15 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(74);
-    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 74 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations).toHaveLength(75);
+    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 75 }, (_, index) => String(index + 1).padStart(3, "0")));
     expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
     expect(migrations[72]).toBe("073_pnc_genuine_image_adapter.sql");
-    expect(migrations.at(-1)).toBe("074_shift_assignment_scope_statistics.sql");
-    expect(createHash("sha256").update(readFileSync(`packages/database/migrations/${migrations.at(-1)}`)).digest("hex"))
+    expect(migrations.at(-1)).toBe("075_bm019_pnc_reconciliation.sql");
+    expect(createHash("sha256").update(readFileSync(`packages/database/migrations/${migrations[73]}`)).digest("hex"))
       .toBe("edf168c0ff28f7d494d3da61452eec8eafa564844f6475010e4b732c459407b1");
     const r2Preservation = spawnSync("git", ["diff", "--exit-code", "0d07e5a9b8dc84ffbea782370cb026816eb6c31c", "--",
-      ...migrations.map(name => `packages/database/migrations/${name}`)]);
+      ...migrations.slice(0,74).map(name => `packages/database/migrations/${name}`)]);
     expect(r2Preservation.status, r2Preservation.stdout.toString("utf8")).toBe(0);
     const pncBasePreservation=spawnSync("git",["diff","--exit-code","b67f7e95537a2baeae6f327e7e44cad876c596f2","--",...migrations.slice(0,72).map(name=>`packages/database/migrations/${name}`)]);
     expect(pncBasePreservation.status,pncBasePreservation.stdout.toString("utf8")).toBe(0);
@@ -213,7 +213,7 @@ describe("V1 staging deployment package", () => {
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "074_shift_assignment_scope_statistics.sql";
+    const head = "075_bm019_pnc_reconciliation.sql";
     expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
     expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
     expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
@@ -254,7 +254,7 @@ describe("V1 staging deployment package", () => {
       expect(run().status).toBe(0);
       expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
-      const currentHead = "074_shift_assignment_scope_statistics.sql";
+      const currentHead = "075_bm019_pnc_reconciliation.sql";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");

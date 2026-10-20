@@ -7,7 +7,7 @@ export interface PncCursorScope {
   readonly tenantId: string;
   readonly locationId: string;
   readonly supportGrantId: string | null;
-  readonly kind: 'candidates' | 'history' | 'report_history';
+  readonly kind: 'candidates' | 'history' | 'report_history' | 'windows' | 'comparison_history';
   readonly recordId: string | null;
   readonly limit: number;
 }
@@ -26,14 +26,14 @@ function scopeFor(scope: PncCursorScope): BoundedCursorScope {
 function validScope(scope: PncCursorScope): boolean {
   return [scope.actorUserId, scope.sessionId, scope.tenantId, scope.locationId].every(value => Boolean(uuidString(value))) &&
     (scope.supportGrantId === null || Boolean(uuidString(scope.supportGrantId))) &&
-    ['candidates', 'history', 'report_history'].includes(scope.kind) &&
-    (scope.kind === 'candidates' ? scope.recordId === null : typeof scope.recordId === 'string' && Boolean(uuidString(scope.recordId))) &&
+    ['candidates', 'history', 'report_history', 'windows', 'comparison_history'].includes(scope.kind) &&
+    (['candidates','windows'].includes(scope.kind) ? scope.recordId === null : typeof scope.recordId === 'string' && Boolean(uuidString(scope.recordId))) &&
     Number.isInteger(scope.limit) && scope.limit >= 1 && scope.limit <= 100;
 }
 function validState(scope: PncCursorScope, state: PncCursorState): boolean {
   return typeof state.asOf === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/u.test(state.asOf) &&
     Number.isFinite(Date.parse(state.asOf)) && typeof state.authority === 'string' && /^[a-f0-9]{64}$/u.test(state.authority) &&
-    (scope.kind === 'history'
+    (['history','comparison_history'].includes(scope.kind)
       ? state.afterId === null && Number.isSafeInteger(state.afterVersion) && Number(state.afterVersion) >= 1
       : typeof state.afterId === 'string' && Boolean(uuidString(state.afterId)) && state.afterVersion === null);
 }
@@ -54,8 +54,8 @@ export function parsePncCursor(token: string, secret: string, scope: PncCursorSc
   try {
     const snapshot = JSON.parse(parsed.snapshot) as Record<string, unknown>;
     if (snapshot === null || Array.isArray(snapshot) || Object.keys(snapshot).sort().join(',') !== 'afterVersion,asOf,authority') return null;
-    const state = { ...snapshot, afterId: scope.kind === 'history' ? null : parsed.lastId } as unknown as PncCursorState;
-    if (!validState(scope, state) || (scope.kind === 'history' && parsed.lastId !== scope.recordId)) return null;
+    const state = { ...snapshot, afterId: ['history','comparison_history'].includes(scope.kind) ? null : parsed.lastId } as unknown as PncCursorState;
+    if (!validState(scope, state) || (['history','comparison_history'].includes(scope.kind) && parsed.lastId !== scope.recordId)) return null;
     const age = now - Date.parse(state.asOf);
     // Same fixed snapshot lifetime as Foundation; issuing later pages never renews it.
     return age >= 0 && age < 15 * 60 * 1000 ? state : null;

@@ -1,4 +1,5 @@
 import { PncClient } from "./pnc-client";
+import { PncReconciliationClient } from "./pnc-reconciliation-client";
 import { configureLottery, configureEbt, readAuthorizedLocationAbout } from "@bm/database";
 import type { EffectiveGrant, PermissionAction } from "@bm/domain";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
@@ -80,6 +81,7 @@ async function OperationsForLocation({ current, locationId, locationName }: {
     {lottery===null && <p role="alert">Lottery settings are unavailable under your current access.</p>}
     {"error" in ebt && <p role="alert">{ebt.error}</p>}
     {canView && <PncClient key={'pnc-'+locationId} locationId={locationId} canCreate={canCreate||baseAllows('approve')} canReview={baseAllows('approve')} />}
+    {canView && <PncReconciliationClient key={'pnc-comparison-'+locationId} locationId={locationId} />}
     <OperationsClient lotteryAvailable={lottery!==null} lotteryEnabled={lottery?.enabled??false} lotterySettingsVersion={lottery?.version??0} canLotterySettings={baseAllows("manage_settings")} ebtEnabled={"enabled" in ebt && ebt.enabled} key={locationId} locationId={locationId} locationName={locationName}
     defaultBusinessDate={about?.current_business_date ?? ""} canView={canView}
     timezone={about?.timezone ?? "UTC"} businessDayCutoff={about?.business_day_cutoff ?? "00:00:00"}

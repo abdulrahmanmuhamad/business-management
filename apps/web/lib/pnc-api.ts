@@ -1,6 +1,6 @@
 import { strictObjectBody, uuidString } from './api-security';
 import { parsePosReportCreate } from './pos-api';
-import type { PncFields } from '@bm/database';
+import type { PncFields, PncReconcileCommand } from '@bm/database';
 export function parsePncSubmission(value: unknown) {
  const body = strictObjectBody(value, ['evidence_id','evidence_version','shift_assignment_id','replaces_report_id','expected_replaced_version','override_note']);
  if (!body) return null;
@@ -28,3 +28,15 @@ export function parsePncResolution(value: unknown) {
  return {expectedVersion:Number(body.expected_version),fields:fields as unknown as PncFields,fieldEvidence:refs as Record<string,unknown>[]};
 }
 export function pncLocation(value: string | null) {return uuidString(value);}
+
+export function parseReconcileRequest(raw:unknown):PncReconcileCommand|null {
+ const b=strictObjectBody(raw,['scope','machine_id','reports','expected_window_config_version_id']);
+ if(!b||Object.keys(b).length!==4||!['ONE_MACHINE','ALL_APPLICABLE'].includes(String(b.scope))||
+  (b.scope==='ONE_MACHINE'?typeof b.machine_id!=='string'||!uuidString(b.machine_id):b.machine_id!==null)||
+  typeof b.expected_window_config_version_id!=='string'||!uuidString(b.expected_window_config_version_id)||
+  !Array.isArray(b.reports)||b.reports.length!==1)return null;
+ const report=strictObjectBody(b.reports[0],['report_id','expected_report_version']);
+ if(!report||Object.keys(report).length!==2||typeof report.report_id!=='string'||!uuidString(report.report_id)||
+  !Number.isSafeInteger(report.expected_report_version)||Number(report.expected_report_version)<1)return null;
+ return b as unknown as PncReconcileCommand;
+}

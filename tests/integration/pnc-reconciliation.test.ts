@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync,readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import type { PoolClient } from 'pg';
 import { afterAll,expect,it } from 'vitest';
 import * as db from '@bm/database';
 import { reconciliationFixture } from '../support/pnc-reconciliation-fixture.js';
@@ -35,7 +37,61 @@ async function run(f:Awaited<ReturnType<typeof reconciliationFixture>>,command=f
  const result=await db.readPncComparison<Row>(runtime,{...f.base,kind:'run',recordId:String((receipt.result as Row).resource_id)});
  expect(runSchema(result),JSON.stringify(runSchema.errors)).toBe(true);return result;
 }
-async function inspectTenant<T>(tenant:string,fn:(c:Awaited<ReturnType<typeof inspector.connect>>)=>Promise<T>){const c=await inspector.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('app.tenant_id',$1,true)",[tenant]);const r=await fn(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
+async function inspectTenant<T>(tenant:string,fn:(c:PoolClient)=>Promise<T>){const c=await inspector.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('app.tenant_id',$1,true)",[tenant]);const r=await fn(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}}
+it('R1 publishes exact aggregates beyond individual bigint limits and reopens immutable history',async()=>{
+ const max='9223372036854775807',f=await reconciliationFixture(runtime,inspector,db,{minor:max});
+ expect(()=>f.drop('9223372036854775808')).toThrow('exceeds the exact storage bound');
+ await f.drop(max);
+ const first=await run(f);expect(first.status).toBe('matched');
+ expect(first.recorded_total).toEqual({currency:'USD',minor_units:max});
+ expect(first.difference).toEqual({currency:'USD',minor_units:'0'});
+ await f.drop(max);
+ const second=await run(f);expect(second.status).toBe('mismatch');
+ expect(second.recorded_total).toEqual({currency:'USD',minor_units:'18446744073709551614'});
+ expect(second.difference).toEqual({currency:'USD',minor_units:'-9223372036854775807'});
+ // Confirm BM019-QA-01 against the actual rejected candidate's canonical schema.
+ const legacy=new Ajv({strict:false});formats(legacy);
+ legacy.addSchema(JSON.parse(execFileSync('git',['show','ef108971225fed1ded08397f7bc943d045900725:docs/m0/contracts/schemas.json'],{encoding:'utf8'})),'rejected');
+ const rejected=legacy.compile({$ref:'rejected#/$defs/PncReconciliation'});
+ expect(rejected(second)).toBe(false);
+ expect(rejected.errors).toEqual(expect.arrayContaining([expect.objectContaining({instancePath:'/scope_results/0/recorded_total/minor_units',keyword:'pattern'})]));
+ await f.drop(max);
+ const third=await run(f);expect(third.status).toBe('mismatch');
+ expect(third.recorded_total).toEqual({currency:'USD',minor_units:'27670116110564327421'});
+ expect(third.difference).toEqual({currency:'USD',minor_units:'-18446744073709551614'});
+ expect(third.drop_revisions).toHaveLength(3);
+ expect((third.scope_results as Row[])[0]).toMatchObject({recorded_total:third.recorded_total,difference:third.difference});
+ const history=await db.readPncComparison<{items:Row[]}>(runtime,{...f.base,kind:'history',recordId:f.report.window_id});
+ expect(history.items.map(r=>r.id)).toEqual([first.id,second.id,third.id]);
+ for(const original of [first,second,third]){
+  const reopened=await db.readPncComparison<Row>(runtime,{...f.base,kind:'run',recordId:String(original.id)});
+  expect(runSchema(reopened),JSON.stringify(runSchema.errors)).toBe(true);
+  expect(reopened).toEqual({...original,status:original===third?'mismatch':'stale'});
+ }
+});
+it('R1 keeps incompatible-currency totals null and refuses missing source coverage',async()=>{
+ const f=await reconciliationFixture(runtime,inspector,db);
+ // Configure only this synthetic location, then create a genuine EUR revision;
+ // never rewrite an economic input to simulate the incompatible currency.
+ await inspectTenant(f.tenant,c=>c.query("UPDATE bm.locations SET currency='EUR',version=version+1 WHERE tenant_id=$1 AND id=$2",[f.tenant,f.location]));
+ await db.createSafeDrop(runtime,{...f.base,occurredAt:f.start,category:'PNC Safe',pncMachineId:null,amount:{currency:'EUR',minorUnits:'9223372036854775807'},idempotencyKey:randomUUID()});
+ await inspectTenant(f.tenant,c=>c.query("UPDATE bm.locations SET currency='USD',version=version+1 WHERE tenant_id=$1 AND id=$2",[f.tenant,f.location]));
+ const invalid=await run(f);
+ expect(invalid).toMatchObject({status:'needs_attention',recorded_total:null,machine_total:null,difference:null,scope_results:[]});
+ const candidate=await db.capturePncCandidate(runtime,{...f.base,evidenceId:await f.evidence(),evidenceVersion:1,shiftAssignmentId:null,overrideNote:'Synthetic missing coverage',idempotencyKey:randomUUID()});
+ const revision=await db.resolvePncCandidate(runtime,{...f.base,candidateId:candidate.id,expectedVersion:candidate.version,
+  fields:{...pncSyntheticFields,coverage_evidence:{claim:'UNRESOLVED',source_machine_identifiers:[],source_statement:null}},fieldEvidence:pncSyntheticRefs,idempotencyKey:randomUUID()});
+ expect(revision.status).toBe('needs_attention');
+ await expect(db.postPncReport(runtime,{...f.base,candidateId:candidate.id,expectedVersion:revision.version,idempotencyKey:randomUUID()})).rejects.toThrow();
+ expect(await db.readPncComparison(runtime,{...f.base,kind:'current',recordId:f.report.window_id})).toEqual(invalid);
+});
+it('R1 PostgreSQL numeric and JSON transport support the declared aggregate magnitude boundary',async()=>{
+ const result=await inspector.query("SELECT jsonb_build_object('currency','USD','minor_units',repeat('9',131072)::numeric::text) AS total, jsonb_build_object('currency','USD','minor_units',('-'||repeat('9',131072))::numeric::text) AS difference");
+ for(const [key,name] of [['total','PncNonnegativeAggregateMoney'],['difference','PncSignedAggregateMoney']] as const){
+  const validate=ajv.compile({$ref:'bm#/$defs/'+name});expect(validate(result.rows[0][key]),JSON.stringify(validate.errors)).toBe(true);
+ }
+ await expect(inspector.query("SELECT ('1'||repeat('0',131072))::numeric")).rejects.toMatchObject({code:'22003'});
+});
 it('uses exact report-minus-recorded arithmetic, zero tolerance, immutable versions and reference-only events',async()=>{
  const f=await reconciliationFixture(runtime,inspector,db);await f.drop();expect(windowSchema(f.window),JSON.stringify(windowSchema.errors)).toBe(true);
  let result=await run(f);expect(result.status).toBe('matched');expect(result.difference).toEqual({currency:'USD',minor_units:'0'});let head=f.report;
@@ -175,7 +231,7 @@ it('READ_ONLY support cannot rerun and an administrator without an approved gran
  const sessionId=randomUUID();await runtime.query("INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at) VALUES($1,$2,$3,clock_timestamp()+interval '1 hour','passkey',clock_timestamp())",[sessionId,actor,randomUUID()]);
  await expect(db.readPncComparison(runtime,{...f.base,sessionId,kind:'window',recordId:f.report.window_id})).rejects.toMatchObject({code:'BM404'});
  const startsAt=new Date(Date.now()-1000).toISOString(),endsAt=new Date(Date.now()+3600000).toISOString();
- const scope={recordTypes:['operations'],mode:'READ_ONLY' as const,actions:['view'] as const,fields:['operations.*'],startsAt,endsAt};
+ const scope={recordTypes:['operations'] as const,mode:'READ_ONLY' as const,actions:['view'] as const,fields:['operations.*'],startsAt,endsAt};
  const request=await db.requestSupportGrant(runtime,{sessionId,administratorId:actor,locationIds:[f.location],...scope,idempotencyKey:randomUUID()});
  const grant=await db.approveOrExtendSupportGrant(runtime,{sessionId:f.sessionId,grantId:request.id,expectedVersion:request.version,...scope,idempotencyKey:randomUUID()});
  await runtime.query('UPDATE bm_auth.sessions SET selected_tenant_id=$2,selected_support_grant_id=$3 WHERE id=$1',[sessionId,f.tenant,grant.id]);

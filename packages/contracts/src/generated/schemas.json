@@ -497,6 +497,54 @@
       "type": "string",
       "maxLength": 4000
     },
+    "PncNonnegativeAggregateMoney": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "minor_units": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 131072
+        }
+      },
+      "required": [
+        "currency",
+        "minor_units"
+      ],
+      "description": "PNC result total only: exact integer minor units from 0 through 10^131072 - 1, the PostgreSQL unconstrained numeric integer range. Individual inputs retain bigint limits; currencies must match."
+    },
+    "PncSignedAggregateMoney": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "minor_units": {
+          "type": "string",
+          "anyOf": [
+            {
+              "pattern": "^(0|[1-9][0-9]*)$",
+              "maxLength": 131072
+            },
+            {
+              "pattern": "^-[1-9][0-9]*$",
+              "maxLength": 131073
+            }
+          ]
+        }
+      },
+      "required": [
+        "currency",
+        "minor_units"
+      ],
+      "description": "PNC result difference only: exact report-minus-recorded integer minor units, magnitude at most 10^131072 - 1. Zero is canonical 0; negative zero, fractions, exponents and JSON numbers are invalid."
+    },
     "Money": {
       "type": "object",
       "additionalProperties": false,
@@ -5888,7 +5936,7 @@
         "recorded_total": {
           "anyOf": [
             {
-              "$ref": "#/$defs/NonnegativeMoney"
+              "$ref": "#/$defs/PncNonnegativeAggregateMoney"
             },
             {
               "type": "null"
@@ -5898,7 +5946,7 @@
         "machine_total": {
           "anyOf": [
             {
-              "$ref": "#/$defs/NonnegativeMoney"
+              "$ref": "#/$defs/PncNonnegativeAggregateMoney"
             },
             {
               "type": "null"
@@ -5908,7 +5956,7 @@
         "difference": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Money"
+              "$ref": "#/$defs/PncSignedAggregateMoney"
             },
             {
               "type": "null"
@@ -9282,13 +9330,13 @@
           "$ref": "#/$defs/Version"
         },
         "recorded_total": {
-          "$ref": "#/$defs/NonnegativeMoney"
+          "$ref": "#/$defs/PncNonnegativeAggregateMoney"
         },
         "machine_total": {
-          "$ref": "#/$defs/NonnegativeMoney"
+          "$ref": "#/$defs/PncNonnegativeAggregateMoney"
         },
         "difference": {
-          "$ref": "#/$defs/Money"
+          "$ref": "#/$defs/PncSignedAggregateMoney"
         },
         "status": {
           "type": "string",

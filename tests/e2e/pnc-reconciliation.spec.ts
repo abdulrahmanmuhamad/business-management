@@ -1,9 +1,52 @@
 import * as db from '../../packages/database/dist/index.js';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import Ajv2020 from '../../packages/contracts/node_modules/ajv/dist/2020.js';
+import addFormats from '../../packages/contracts/node_modules/ajv-formats/dist/index.js';
 import { test,expect } from '@playwright/test';
 import { reconciliationFixture } from '../support/pnc-reconciliation-fixture.js';
 import { actorContext,mutationHeaders } from './bm013-http-helpers.js';
 const headers={origin:'http://localhost:3100','sec-fetch-site':'same-origin'};
+const ajv=new Ajv2020({strict:false});addFormats(ajv);
+ajv.addSchema(JSON.parse(readFileSync('docs/m0/contracts/schemas.json','utf8')),'bm');
+const validateRun=ajv.compile({$ref:'bm#/$defs/PncReconciliation'});
+for(const width of [1280,390])test(`BM-019 R1 exact aggregate HTTP, display and persisted history at ${width}px`,async({browser},info)=>{
+ const runtime=db.createDatabasePool(process.env.TEST_DATABASE_URL??''),inspector=db.createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??'');
+ const f=await reconciliationFixture(runtime,inspector,db,{minor:'9223372036854775807'});
+ await f.drop('9223372036854775807');await f.drop('9223372036854775807');
+ const ctx=await actorContext(browser,{userId:f.actor,sessionId:f.sessionId,sessionToken:f.sessionToken,employeeLocationIds:[]});
+ try{
+  const endpoint='/api/v1/locations/'+f.location,windowPath=endpoint+'/pnc-windows/'+f.report.window_id;
+  async function reconcile(){
+   const accepted=await ctx.request.post(windowPath+'/reconciliations',{headers:mutationHeaders(),data:f.command()});expect(accepted.status()).toBe(202);
+   const receipt=await accepted.json();
+   await expect.poll(async()=>{const response=await ctx.request.get(endpoint+'/pnc-reconciliation-operations/'+receipt.operation_id,{headers});expect(response.status()).toBe(200);return(await response.json()).state;}).toBe('succeeded');
+   const response=await ctx.request.get(windowPath+'/reconciliation',{headers});expect(response.status()).toBe(200);
+   const run=await response.json();expect(validateRun(run),JSON.stringify(validateRun.errors)).toBe(true);return run;
+  }
+  const first=await reconcile();expect(first.recorded_total).toEqual({currency:'USD',minor_units:'18446744073709551614'});
+  expect(first.difference).toEqual({currency:'USD',minor_units:'-9223372036854775807'});
+  await f.drop('9223372036854775807');const second=await reconcile();
+  expect(second.recorded_total).toEqual({currency:'USD',minor_units:'27670116110564327421'});
+  expect(second.difference).toEqual({currency:'USD',minor_units:'-18446744073709551614'});
+  const page=await ctx.newPage();await page.setViewportSize({width,height:900});await page.goto('/operations?location='+f.location);
+  const panel=page.getByRole('region',{name:'PNC reconciliation'});
+  await panel.getByRole('button',{name:'Browse PNC windows'}).click();await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();
+  await expect(panel.getByText('USD 27670116110564327421 minor units',{exact:true})).toBeVisible();
+  await expect(panel.getByText('USD -18446744073709551614 minor units',{exact:true})).toBeVisible();
+  await page.reload();await panel.getByRole('button',{name:'Browse PNC windows'}).click();await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();
+  await panel.getByRole('button',{name:'Run 1 — stale'}).click();
+  await expect(panel.getByText('USD 18446744073709551614 minor units',{exact:true})).toBeVisible();
+  await expect(panel.getByText('USD -9223372036854775807 minor units',{exact:true})).toBeVisible();
+  const oldResponse=await ctx.request.get(endpoint+'/pnc-reconciliations/'+first.id,{headers});expect(oldResponse.status()).toBe(200);
+  const old=await oldResponse.json();expect(validateRun(old),JSON.stringify(validateRun.errors)).toBe(true);expect(old).toEqual({...first,status:'stale'});
+  const historyResponse=await ctx.request.get(windowPath+'/reconciliation-history',{headers});expect(historyResponse.status()).toBe(200);
+  const history=await historyResponse.json();expect(history.items.map((r:{id:string})=>r.id)).toEqual([first.id,second.id]);
+  for(const run of history.items)expect(validateRun(run),JSON.stringify(validateRun.errors)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.screenshot({path:info.outputPath('r1-exact-aggregate.png'),fullPage:true});
+ }finally{await ctx.close();await Promise.all([runtime.end(),inspector.end()]);}
+});
 for(const width of [1280,390])test(`BM-019 comparison, queued rerun, stale inputs and retained history at ${width}px`,async({browser},info)=>{
  const runtime=db.createDatabasePool(process.env.TEST_DATABASE_URL??''),inspector=db.createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??'');
  const f=await reconciliationFixture(runtime,inspector,db,{timezone:'America/New_York',start:'2026-10-13T02:00:00Z',end:'2026-10-14T02:00:00Z'});await f.drop();

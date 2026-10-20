@@ -5,7 +5,8 @@ type Node = Record<string, unknown> & { Plans?: Node[] };
 const tenant = "11111111-1111-1111-1111-111111111111";
 const location = "22222222-2222-2222-2222-222222222222";
 const after = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
-const names = ["employee_location_assignments_location_keyset_idx", "employee_location_location_id_bridge_idx", "employee_location_assignments_pkey"];
+const assignmentUniqueIndex = "employee_location_assignments_tenant_location_id_key";
+const names = ["employee_location_assignments_location_keyset_idx", "employee_location_location_id_bridge_idx", "employee_location_assignments_pkey", assignmentUniqueIndex];
 const proof: KeysetPlanProof = { relation: "employee_location_assignments", indexes: names,
   scope: { tenant_id: tenant, location_id: location }, after, limit: 100, expectedRows: 100, maxWork: 200 };
 const range = `((tenant_id = '${tenant}'::uuid) AND (id > '${after}'::uuid))`;
@@ -42,6 +43,31 @@ function shiftFixture(bitmap = false) {
 }
 
 describe("R1 structured keyset plan proof", () => {
+  for (const later of [false, true]) {
+    it(`accepts the exact assignment unique index with complete ordered scope, later=${later}`, () => {
+      const f = fixture();
+      f.scan["Node Type"] = "Index Only Scan";
+      f.scan["Index Name"] = assignmentUniqueIndex;
+      f.scan["Heap Fetches"] = 0;
+      f.scan["Index Cond"] = later ? `${range} AND ${scope}` : `(tenant_id = '${tenant}'::uuid) AND ${scope}`;
+      delete f.scan.Filter; delete f.scan["Rows Removed by Filter"];
+      const { after: unused, ...first } = proof; expect(unused).toBe(after);
+      validateKeysetPlan(f.plan, later ? proof : first);
+    });
+  }
+  for (const name of [`${assignmentUniqueIndex}_decoy`, `decoy_${assignmentUniqueIndex}`]) {
+    it(`rejects assignment unique index lookalike ${name}`, () => {
+      const f = fixture(); f.scan["Index Name"] = name;
+      expect(() => validateKeysetPlan(f.plan, proof)).toThrow(/exact index/u);
+    });
+  }
+  for (const field of ["Shared Hit Blocks", "Shared Read Blocks", "Temp Read Blocks", "Temp Written Blocks"]) {
+    it(`rejects missing required ${field} on the assignment unique index`, () => {
+      const f = fixture(); f.scan["Index Name"] = assignmentUniqueIndex;
+      Reflect.deleteProperty(f.scan, field);
+      expect(() => validateKeysetPlan(f.plan, proof)).toThrow(/Invalid keyset plan/u);
+    });
+  }
   for (const bitmap of [false, true]) for (const later of [false, true]) {
     it(`accepts exact shift unique constraint with explicit scope, bitmap=${bitmap}, later=${later}`, () => {
       const f = shiftFixture(bitmap);

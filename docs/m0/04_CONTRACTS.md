@@ -67,6 +67,23 @@ Manager/owner time-log writes identify the employee-location relationship under 
 
 Advance repayments are actual returned money recorded against already-disbursed principal. `POST /advances/{advanceId}/repayments` records a positive repayment under the current outstanding-principal cap, `POST /repayments/{repaymentId}/reversal` reverses one unreversed repayment once, and `GET /advances/{advanceId}/repayments` returns authorized repayment history with reversal markers but not private reversal reason text. These contracts do not introduce automatic wage deductions, repayment schedules, allocation reversal or new money movement.
 
+BM-019 R1 aggregate results use separate strict `PncNonnegativeAggregateMoney`
+and `PncSignedAggregateMoney` objects for reconciliation/scope totals and
+report-minus-recorded differences. Individual Safe Drops and source-report
+amounts retain their existing bigint limits. Aggregate magnitudes are at most
+`10^131072 - 1`, matching the integer capacity of PostgreSQL 18 unconstrained
+[`numeric`](https://www.postgresql.org/docs/18/datatype-numeric.html).
+Totals cannot be negative; differences may be negative. Canonical base-10
+integer strings preserve exact minor units and existing currency checks;
+fractions, exponents, JSON numbers and negative zero are invalid. Missing
+coverage/currency conflicts retain existing null/needs-attention behavior;
+complete large totals remain complete. Zero tolerance and the difference sign
+are unchanged. Only these result fields expand: existing individual schemas,
+report inputs, routes and event payloads retain their contracts. Clients must
+accept aggregate strings beyond bigint, without coercing them to Number.
+The existing SQL SUM, numeric subtraction and JSON string storage already
+support this range; no migration or economic/source rewrite is required.
+
 ## Independent status dimensions
 
 | Dimension | Proposed values | Transition authority |

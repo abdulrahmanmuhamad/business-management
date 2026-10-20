@@ -31,6 +31,14 @@ for(const width of [1280,390])test(`PNC photo settings, extraction and persisted
   await panel.getByRole('button',{name:'Submit original for processing'}).click();
   await expect(panel.getByText('Accepted for processing. A report has not been posted.')).toBeVisible();
   const candidateResponse=await context.request.get(endpoint+'/candidates',{headers});const candidate=(await candidateResponse.json()).items[0];
+  // Image dispatch permits 20s after claim; allow the 250ms worker poll and
+  // status/commit overhead here, rather than treating expect's 5s default as an
+  // OCR SLA. Poll one authoritative state within the 30-reads/minute limit.
+  await expect.poll(async()=>{
+   const response=await context.request.get(endpoint+'/candidates/'+candidate.id+'/status',{headers});
+   expect(response.ok()).toBe(true);
+   return(await response.json()).state;
+  },{timeout:25000,intervals:[1000,2000],message:'PNC image processing must reach source review within the bounded dispatch window.'}).toBe('needs_attention');
   await expect.poll(async()=>{const r=await context.request.get(endpoint+'/candidates/'+candidate.id,{headers});return(await r.json()).parser_version;}).toBe('pnc-day-report-rapidocr-v1');
   await panel.getByRole('button',{name:'Refresh PNC candidates'}).click();await panel.getByRole('button',{name:new RegExp('Candidate '+candidate.id)}).click();
   await expect(panel.getByText(/Parser: pnc-day-report-rapidocr-v1/)).toBeVisible();

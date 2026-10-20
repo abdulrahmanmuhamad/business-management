@@ -39,5 +39,6 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
   if(env.PNC_SYNTHETIC !== undefined && env.PNC_SYNTHETIC !== 'false' &&
  (env.PNC_SYNTHETIC !== 'true' || !['development','test','ci'].includes(env.BM_ENV ?? '')))throw new Error('PNC_SYNTHETIC requires an explicit local/test environment.');
  if((env.PNC_OCR_PYTHON===undefined)!==(env.PNC_OCR_PACKAGES===undefined)||env.PNC_OCR_PYTHON!==undefined&&(!isAbsolute(env.PNC_OCR_PYTHON)||!isAbsolute(env.PNC_OCR_PACKAGES??'')||env.PNC_SYNTHETIC==='true'))throw Error('PNC OCR requires absolute local Python/package paths and cannot use synthetic mode.');
+ if(['staging','production'].includes(env.BM_ENV??'')&&(env.PNC_OCR_PYTHON!=='/usr/local/bin/python3.12'||env.PNC_OCR_PACKAGES!=='/opt/pnc-ocr/packages'))throw Error('PNC OCR requires the packaged container Python and package paths.');
  return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot, ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
 }

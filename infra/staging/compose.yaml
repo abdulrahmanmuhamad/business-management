@@ -178,6 +178,8 @@ services:
       WORKER_POLL_INTERVAL_MS: "250"
       PRIVATE_OBJECT_STORAGE_ROOT: /var/lib/laila26/private-evidence
       WORKER_DATABASE_URL: ${WORKER_DATABASE_URL:?set WORKER_DATABASE_URL}
+      PNC_OCR_PYTHON: ${PNC_OCR_PYTHON:?set PNC_OCR_PYTHON}
+      PNC_OCR_PACKAGES: ${PNC_OCR_PACKAGES:?set PNC_OCR_PACKAGES}
     depends_on:
       postgres:
         condition: service_healthy

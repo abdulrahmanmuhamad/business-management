@@ -25,24 +25,25 @@ export function pncOcrRows(regions:readonly Region[]):string {
 export function localPncImageAdapter(config:{pythonExecutable:string;packagesDirectory:string}):PncImageAdapter {
  if(!isAbsolute(config.pythonExecutable)||!isAbsolute(config.packagesDirectory))throw Error('PNC OCR requires absolute local Python and package paths.');
  function start(){
-  const child=spawn(config.pythonExecutable,['-I',fileURLToPath(new URL('../../../scripts/pnc-rapidocr.py',import.meta.url)),config.packagesDirectory],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const child=spawn(config.pythonExecutable,['-I','-B',fileURLToPath(new URL('../../../scripts/pnc-rapidocr.py',import.meta.url)),config.packagesDirectory],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const stop=()=>{if(child.pid!==undefined&&!child.killed&&child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');};
   let readyResolve:()=>void=()=>{},readyReject:(error:Error)=>void=()=>{},resultResolve:(value:string)=>void=()=>{},resultReject:(error:Error)=>void=()=>{};
   const ready=new Promise<void>((resolve,reject)=>{readyResolve=resolve;readyReject=reject;}),result=new Promise<string>((resolve,reject)=>{resultResolve=resolve;resultReject=reject;});
   void ready.catch(()=>{});void result.catch(()=>{});
   const decoder=new StringDecoder('utf8');let text='',size=0,initialized=false;
   function fail(){const error=Error('Local PNC OCR unavailable.');readyReject(error);resultReject(error);}
   child.stderr.resume();child.on('error',fail);child.stdin.on('error',fail);
-  child.stdout.on('data',(chunk:Buffer)=>{size+=chunk.length;if(size>262144){child.kill();fail();return;}text+=decoder.write(chunk);if(!initialized&&text.includes('\n')){if(!text.startsWith('READY\n')){child.kill();fail();return;}initialized=true;text=text.slice(6);readyResolve();}});
+  child.stdout.on('data',(chunk:Buffer)=>{size+=chunk.length;if(size>262144){stop();fail();return;}text+=decoder.write(chunk);if(!initialized&&text.includes('\n')){if(!text.startsWith('READY\n')){stop();fail();return;}initialized=true;text=text.slice(6);readyResolve();}});
   const closed=new Promise<void>(resolve=>child.on('close',code=>{text+=decoder.end();if(code===0&&initialized)resultResolve(text);else fail();resolve();}));
-  return {child,ready,result,closed};
+  return {child,ready,result,closed,stop};
  }
  let pending:ReturnType<typeof start>|undefined,active:ReturnType<typeof start>|undefined;
  function warm(){pending??=start();}
- return {kind:'local_image',warm,async close(){const processes=[pending,active].filter(p=>p!==undefined);pending=undefined;active=undefined;for(const p of processes)p.child.kill();await Promise.all(processes.map(p=>p.closed));},async extract(bytes,mediaType,signal){
+ return {kind:'local_image',warm,async close(){const processes=[pending,active].filter(p=>p!==undefined);pending=undefined;active=undefined;for(const p of processes)p.stop();await Promise.all(processes.map(p=>p.closed));},async extract(bytes,mediaType,signal){
   if(!['image/jpeg','image/png'].includes(mediaType))return parsePncDayReport('');
   if(active)throw Error('Local PNC OCR is busy.');warm();const process=pending;if(!process)throw Error('Local PNC OCR unavailable.');pending=undefined;active=process;
-  const abort=()=>process.child.kill();signal.addEventListener('abort',abort,{once:true});let output:string;
-  try{signal.throwIfAborted();await process.ready;signal.throwIfAborted();process.child.stdin.end(bytes);output=await process.result;}finally{signal.removeEventListener('abort',abort);active=undefined;}
+  const abort=()=>process.stop();signal.addEventListener('abort',abort,{once:true});let output:string;
+  try{signal.throwIfAborted();await process.ready;signal.throwIfAborted();process.child.stdin.end(bytes);output=await process.result;}finally{signal.removeEventListener('abort',abort);process.stop();await process.closed;active=undefined;}
   const result=JSON.parse(output) as {regions:Region[];image_width:number;provenance:PncImageExtraction['provenance']};
   if(!Array.isArray(result.regions)||result.regions.length>2000||result.regions.some(r=>!Array.isArray(r.box)||typeof r.text!=='string'||r.text.length>2000||typeof r.score!=='number'))throw Error('Invalid local PNC OCR result.');
   // Supplied portrait receipts keep required printed columns inside this region;

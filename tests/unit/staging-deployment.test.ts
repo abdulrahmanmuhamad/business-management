@@ -132,6 +132,8 @@ describe("V1 staging deployment package", () => {
     const valid = [
       ...Object.entries(passwords).map(([name, value]) => `${name}=${value}`),
       "POSTGRES_DATABASE=laila26_staging",
+      "PNC_OCR_PYTHON=/usr/local/bin/python3.12",
+      "PNC_OCR_PACKAGES=/opt/pnc-ocr/packages",
       `POSTGRES_ADMIN_DATABASE_URL=postgresql://postgres:${passwords.POSTGRES_PASSWORD}@postgres/laila26_staging`,
       `MIGRATION_DATABASE_URL=postgresql://bm_migrator:${passwords.MIGRATION_DATABASE_PASSWORD}@postgres/laila26_staging`,
       `DATABASE_URL=postgresql://bm_web_runtime:${passwords.DATABASE_PASSWORD}@postgres/laila26_staging`,
@@ -152,6 +154,15 @@ describe("V1 staging deployment package", () => {
       const accepted = spawnSync(process.execPath, ["infra/staging/validate-deployment-env.mjs", path], { encoding: "utf8" });
       expect(accepted.status).toBe(0);
       expect(accepted.stdout).toContain("structurally valid");
+      for(const name of ['PNC_OCR_PYTHON','PNC_OCR_PACKAGES']){
+        writeFileSync(path,valid.split('\n').filter(line=>!line.startsWith(`${name}=`)).join('\n'));
+        const missing=spawnSync(process.execPath,['infra/staging/validate-deployment-env.mjs',path],{encoding:'utf8'});
+        expect(missing.status).not.toBe(0);
+        writeFileSync(path,valid.replace(new RegExp(`${name}=.*`,'u'),`${name}=/private/ocr-do-not-disclose`));
+        const invalid=spawnSync(process.execPath,['infra/staging/validate-deployment-env.mjs',path],{encoding:'utf8'});
+        expect(invalid.status).not.toBe(0);
+        expect(`${invalid.stdout}${invalid.stderr}`).not.toContain('ocr-do-not-disclose');
+      }
       const marker = "do-not-disclose-this-placeholder";
       writeFileSync(path, valid.replace(passwords.DATABASE_PASSWORD, marker));
       const rejected = spawnSync(process.execPath, ["infra/staging/validate-deployment-env.mjs", path], { encoding: "utf8" });

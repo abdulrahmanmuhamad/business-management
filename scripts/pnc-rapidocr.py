@@ -1,9 +1,15 @@
 """Private local OCR: no network, filenames, instructions or business authority."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
+os.umask(0o077)
+# The supported worker has one CPU. Avoid competing native thread pools under
+# that quota; oversubscription can exhaust the fixed extraction deadline.
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "1"
 if sys.version_info[:2] != (3, 12):
     raise RuntimeError("PNC OCR requires Python 3.12")
 packages = Path(sys.argv[1])
@@ -22,11 +28,22 @@ sys.path.insert(0, str(packages))
 from rapidocr_onnxruntime import RapidOCR
 from importlib.metadata import version
 from PIL import Image
+import cv2
 import io
+
+cv2.setNumThreads(1)
 
 if version("rapidocr-onnxruntime") != "1.4.4" or version("onnxruntime") != "1.31.0":
     raise RuntimeError("PNC OCR runtime version mismatch")
-engine = RapidOCR(intra_op_num_threads=8, inter_op_num_threads=1, det_limit_side_len=1200, max_side_len=5000, rec_batch_num=6)
+model_root = packages / "rapidocr_onnxruntime" / "models"
+engine = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1, det_limit_side_len=1200, max_side_len=5000, rec_batch_num=6,
+                  det_model_path=str(model_root / "ch_PP-OCRv4_det_infer.onnx"),
+                  rec_model_path=str(model_root / "ch_PP-OCRv4_rec_infer.onnx"),
+                  cls_model_path=str(model_root / "ch_ppocr_mobile_v2.0_cls_infer.onnx"))
+if sys.argv[2:] == ["--verify"]:
+    # Build-time/non-root offline probe, before any evidence bytes are supplied.
+    print("PNC OCR runtime verified")
+    sys.exit(0)
 sys.stdout.buffer.write(b"READY\n")
 sys.stdout.buffer.flush()
 body = sys.stdin.buffer.read(20 * 1024 * 1024 + 1)

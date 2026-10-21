@@ -13,10 +13,13 @@ export interface LocationDashboard {
 export interface LocationSettings {
   readonly id:string; readonly version:number; readonly name:string; readonly legal_entity_id:string;
   readonly type:"gas_station"|"restaurant"; readonly timezone:string; readonly currency:string;
+  readonly transitions?: { readonly can_manage:boolean; readonly timezone:readonly string[]; readonly currency:readonly string[];
+    readonly currency_precision:readonly string[]; readonly business_day_cutoff:readonly string[]; readonly pnc_cutoff:readonly string[];
+    readonly legal_entity_id:readonly string[]; readonly operation_conflicts:readonly string[] };
   readonly currency_precision:number; readonly business_day_cutoff:string; readonly pnc_cutoff:string;
 }
 export interface LocationSettingsCommand {
-  readonly expected_version:number; readonly name?:string; readonly timezone?:string; readonly currency?:string;
+  readonly currency_precision?:number; readonly expected_version:number; readonly name?:string; readonly timezone?:string; readonly currency?:string;
   readonly business_day_cutoff?:string; readonly pnc_cutoff?:string; readonly legal_entity_id?:string;
 }
 async function capability<T>(pool:DatabasePool,statement:string,values:readonly unknown[]):Promise<T> {

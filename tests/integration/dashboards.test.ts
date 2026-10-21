@@ -64,7 +64,7 @@ it('POS receipt is independent of completion and omits evidence, actor and saved
  const result=await db.getLocationDashboard(runtime,base());expect(result.pos).toMatchObject({state:'complete',receipt:'received',version:1});expect(result.completeness).not.toBe('complete');
  expect(schema(result),JSON.stringify(schema.errors)).toBe(true);expect(JSON.stringify(result)).not.toContain(evidence);expect(JSON.stringify(result)).not.toContain('private synthetic note');
 });
-it('settings action is separate from view; snapshots, optimistic conflict, safe core restriction and replay preserve history',async()=>{
+it('settings action is separate from view; snapshots, optimistic conflict, safe mutable core and replay preserve history',async()=>{
  const initial=await db.getLocationSettings(runtime,base());expect(settingsSchema(initial),JSON.stringify(settingsSchema.errors)).toBe(true);
  await expect(db.getLocationSettings(runtime,{...base(),sessionId:required(actors.employee).sessionId})).rejects.toMatchObject({code:'BM404'});
  await expect(db.updateLocationSettings(runtime,{...base(),sessionId:required(actors.manager).sessionId,command:{expected_version:initial.version,name:'forged'},idempotencyKey:randomUUID()})).rejects.toMatchObject({code:'BM404'});
@@ -73,10 +73,7 @@ it('settings action is separate from view; snapshots, optimistic conflict, safe 
  expect(await db.updateLocationSettings(runtime,{...base(),command,idempotencyKey:key})).toEqual(updated);
  await expect(db.updateLocationSettings(runtime,{...base(),command,idempotencyKey:randomUUID()})).rejects.toMatchObject({code:'BM409'});
  await expect(db.updateLocationSettings(runtime,{...base(),command:{...command,name:'Changed payload'},idempotencyKey:key})).rejects.toMatchObject({code:'BM409'});
- for(const field of ['currency','timezone','business_day_cutoff','pnc_cutoff','legal_entity_id']){
-  const value=({currency:'JPY',timezone:'America/New_York',business_day_cutoff:'01:00',pnc_cutoff:'21:00',legal_entity_id:randomUUID()} as Record<string,string>)[field];
-  await expect(db.updateLocationSettings(runtime,{...base(),command:{expected_version:updated.version,[field]:value},idempotencyKey:randomUUID()})).rejects.toMatchObject({code:'BM409'});
- }
+ await expect(db.updateLocationSettings(runtime,{...base(),command:{expected_version:updated.version,legal_entity_id:randomUUID()},idempotencyKey:randomUUID()})).rejects.toMatchObject({code:'BM409'});
  expect((await db.getLocationSettings(runtime,base())).currency).toBe(initial.currency);
  const client=await inspect.connect();try{await client.query('BEGIN');await client.query("SELECT set_config('app.tenant_id',$1,true)",[f.tenantId]);
   const rows=await client.query('SELECT snapshot FROM bm.location_settings_revisions WHERE tenant_id=$1 AND location_id=$2 ORDER BY version',[f.tenantId,f.locations[0]]);expect(rows.rows.map(r=>r.snapshot.name)).toEqual([initial.name,updated.name]);
@@ -94,7 +91,9 @@ it('READ_ONLY/FULL support scope, real attribution, revocation and expiry apply 
   const grant=await db.approveOrExtendSupportGrant(runtime,{sessionId:f.owner.sessionId,grantId:request.id,expectedVersion:request.version,mode,recordTypes,actions,fields,startsAt,endsAt,idempotencyKey:randomUUID()});
   await runtime.query('UPDATE bm_auth.sessions SET selected_tenant_id=$2,selected_support_grant_id=$3 WHERE id=$1',[sid,f.tenantId,grant.id]);
   const scope={...base(),sessionId:sid,supportGrantId:grant.id};expect((await db.getLocationDashboard(runtime,scope)).location_id).toBe(f.locations[0]);
-  const settings=await db.getLocationSettings(runtime,scope),command={expected_version:settings.version,name:`Synthetic ${mode}`},key=randomUUID();
+  const settings=await db.getLocationSettings(runtime,scope),command={expected_version:settings.version,name:`Synthetic ${mode}`,pnc_cutoff:'21:30'},key=randomUUID();
+  expect(settings.transitions?.can_manage).toBe(mode==='FULL');
+  await expect(db.updateLocationSettings(runtime,{...scope,locationId:f.locations[1],command,idempotencyKey:randomUUID()})).rejects.toMatchObject({code:'BM404'});
   if(mode==='READ_ONLY')await expect(db.updateLocationSettings(runtime,{...scope,command,idempotencyKey:key})).rejects.toMatchObject({code:'BM404'});
   else {
    await db.updateLocationSettings(runtime,{...scope,command,idempotencyKey:key});
@@ -120,13 +119,17 @@ it('expired persisted support grants deny dashboard/settings reads and settings 
  await inspect.query(`INSERT INTO bm.support_grants(tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,starts_at,ends_at,status,
  requested_by_user_id,approved_by_membership_id,approved_at,record_types,public_actions,public_fields,scope_contract_version)
  VALUES($1,$2,$3,'FULL',$4::uuid[],bm.support_internal_features(ARRAY['operations','locations']),bm.support_internal_actions(ARRAY['view','settings']),
- bm.support_internal_fields(ARRAY['operations.*','locations.settings']),clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute','approved',$3,
+ bm.support_internal_fields(ARRAY['operations.*','locations.settings']),clock_timestamp()-interval '2 minutes',clock_timestamp()+interval '3 seconds','approved',$3,
  (SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$5),clock_timestamp()-interval '2 minutes',ARRAY['operations','locations'],ARRAY['view','settings'],ARRAY['operations.*','locations.settings'],1)`,[f.tenantId,gid,user,[f.locations[0]],f.owner.userId]);
  await runtime.query('UPDATE bm_auth.sessions SET selected_tenant_id=$2,selected_support_grant_id=$3 WHERE id=$1',[sid,f.tenantId,gid]);
  const scope={...base(),sessionId:sid,supportGrantId:gid};
+ const settings=await db.getLocationSettings(runtime,scope),command={expected_version:settings.version,pnc_cutoff:'21:15'},key=randomUUID();
+ await db.updateLocationSettings(runtime,{...scope,command,idempotencyKey:key});
+ const expiry=(await inspect.query('SELECT ends_at FROM bm.support_grants WHERE tenant_id=$1 AND id=$2',[f.tenantId,gid])).rows[0]?.ends_at as Date;
+ await new Promise(resolve=>setTimeout(resolve,Math.max(0,expiry.getTime()-Date.now()+20)));
  await expect(db.getLocationDashboard(runtime,scope)).rejects.toMatchObject({code:'BM404'});
  await expect(db.getLocationSettings(runtime,scope)).rejects.toMatchObject({code:'BM404'});
- await expect(db.updateLocationSettings(runtime,{...scope,command:{expected_version:1,name:'forged expired'},idempotencyKey:randomUUID()})).rejects.toMatchObject({code:'BM404'});
+ await expect(db.updateLocationSettings(runtime,{...scope,command,idempotencyKey:key})).rejects.toMatchObject({code:'BM404'});
 });
 it('EBT zero is received and exact large totals stay separate from POS; Lottery differences stay per row',async()=>{
  const actor=required(actors.employee),now=Math.floor(Date.now()/1000)*1000,start=new Date(Math.max(now-600000,Date.parse(today+'T00:00:00Z'))),end=new Date(now+3600000);

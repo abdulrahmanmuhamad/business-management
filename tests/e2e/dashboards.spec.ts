@@ -36,11 +36,13 @@ test('BM-025A real HTTP dashboard/settings contracts, current scope, protected c
   expect((await worker.request.get(next,{headers})).status()).toBe(400);
   expect((await owner.request.get(next.replace('limit=1','limit=2'),{headers})).status()).toBe(400);
   const root=`/api/v1/locations/${loc}/settings`,initial=await (await owner.request.get(root,{headers})).json() as {version:number};
-  const body={expected_version:initial.version,name:'Synthetic HTTP renamed'},key=randomUUID(),writes={...mutationHeaders(key),...headers};
+  const body={expected_version:initial.version,name:'Synthetic HTTP renamed',timezone:'America/New_York',currency:'EUR',currency_precision:2,business_day_cutoff:'01:30',pnc_cutoff:'21:30'},key=randomUUID(),writes={...mutationHeaders(key),...headers};
   expect((await managed.request.patch(root,{headers:writes,data:body})).status()).toBe(404);
   const changed=await owner.request.patch(root,{headers:writes,data:body});expect(changed.status(),await changed.text()).toBe(200);
+  expect(await changed.json()).toMatchObject({timezone:'America/New_York',currency:'EUR',business_day_cutoff:'01:30',pnc_cutoff:'21:30',transitions:{can_manage:true,currency:[]}});
   expect(await (await owner.request.patch(root,{headers:writes,data:body})).json()).toEqual(await changed.json());
   expect((await owner.request.patch(root,{headers:{...mutationHeaders(randomUUID()),...headers},data:body})).status()).toBe(409);
+  expect((await owner.request.patch(root,{headers:writes,data:{...body,currency:'GBP'}})).status()).toBe(409);
   expect((await owner.request.patch(root,{headers:{...mutationHeaders(randomUUID()),...headers},data:{...body,author_id:f.owner.userId}})).status()).toBe(400);
   expect((await owner.request.get(url,{headers:{origin:'https://foreign.invalid','sec-fetch-site':'cross-site'}})).status()).toBe(403);
   // Revoke the active relationship after a successful shared read. Personal

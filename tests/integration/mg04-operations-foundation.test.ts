@@ -1518,17 +1518,33 @@ describe("MG-04 Operations Foundation business-day model", () => {
           WHERE tenant_id=$1 AND id=$2`,
         [target.tenantId, target.locationId]
       ));
+      // R1 locks the location before resolving current configuration. A stale
+      // REPEATABLE READ snapshot must fail with the bounded calendar conflict,
+      // without persisting a day from superseded current settings.
+      await expect(staleClient.query(
+        "SELECT * FROM bm.operations_business_day_for_instant($1,$2,'2033-06-15T12:00:00Z',true)",
+        [target.tenantId,target.locationId]
+      )).rejects.toMatchObject({code:'BM422'});
+      await staleClient.query('ROLLBACK');
+      expect((await queueQuery<{count:number}>(
+        'SELECT count(*)::int AS count FROM bm.business_days WHERE tenant_id=$1 AND location_id=$2',
+        [target.tenantId,target.locationId]
+      )).rows[0]?.count).toBe(0);
+      await staleClient.query('BEGIN');await staleClient.query('SET LOCAL ROLE bm_queue_executor');
+      // Retain the original unique-conflict race and all its assertions using
+      // an explicit legacy historical snapshot fixture. Current commands can
+      // no longer manufacture this stale snapshot through the locked helper.
       const staleWinner = await staleClient.query<{
         id: string;
         business_day_cutoff_snapshot: string;
         currency_snapshot: string;
         location_configuration_version: number;
       }>(
-        `SELECT id,business_day_cutoff_snapshot::text,currency_snapshot,
-                location_configuration_version
-           FROM bm.operations_business_day_for_instant(
-             $1,$2,'2033-06-15T12:00:00Z'::timestamptz,true
-           )`,
+        `INSERT INTO bm.business_days(tenant_id,id,location_id,business_date,starts_at,ends_at,
+            timezone_snapshot,business_day_cutoff_snapshot,currency_snapshot,currency_precision_snapshot,location_configuration_version)
+         VALUES($1::uuid,bm.operations_deterministic_uuid('business-day',($1::uuid)::text||':'||($2::uuid)::text||':2033-06-15'),$2::uuid,'2033-06-15',
+            '2033-06-15T04:00:00Z','2033-06-16T04:00:00Z','UTC','04:00','USD',2,1)
+         RETURNING id,business_day_cutoff_snapshot::text,currency_snapshot,location_configuration_version`,
         [target.tenantId, target.locationId]
       );
       expect(staleWinner.rows[0]).toMatchObject({

@@ -4,11 +4,45 @@ import { createRequire } from 'node:module';
 import { afterAll,expect,it } from 'vitest';
 import * as db from '@bm/database';
 import { reconciliationFixture } from '../support/pnc-reconciliation-fixture.js';
+import { pncFixture,pncSyntheticFields,pncSyntheticRefs } from '../support/pnc-ingestion-fixture.js';
 import { writeQueryPlanEvidence } from '../support/test-evidence.js';
 if(existsSync('.env'))process.loadEnvFile('.env');
 const runtime=db.createDatabasePool(process.env.TEST_DATABASE_URL??''),inspect=db.createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??''),worker=db.createDatabasePool(process.env.TEST_WORKER_DATABASE_URL??'');
 afterAll(async()=>{try{while((await db.processOnePncReconciliation(worker)).status!=='idle'){/* finite accepted fixtures */}while((await db.processOnePncFoundationJob(worker)).status!=='idle'){/* retain exact durable history */}}finally{await Promise.all([runtime.end(),inspect.end(),worker.end()]);}});
 const require=createRequire(new URL('../../packages/contracts/package.json',import.meta.url));const Ajv=require('ajv/dist/2020.js').default,formats=require('ajv-formats').default,ajv=new Ajv({strict:false});formats(ajv);ajv.addSchema(JSON.parse(readFileSync('docs/m0/contracts/schemas.json','utf8')),'bm');const schema=ajv.compile({$ref:'bm#/$defs/LocationDashboard'});
+it('BM-025 R1 does not flatten separately dated PNC policies into one cutoff',async()=>{
+ const f=await pncFixture(runtime,inspect,db),client=await inspect.connect();
+ try{await client.query('BEGIN');await client.query("SELECT set_config('app.tenant_id',$1,true)",[f.tenant]);
+  await client.query("INSERT INTO bm.location_pnc_reporting_policies(tenant_id,location_id,effective_from,cutoff_local_time) VALUES($1,$2,'2030-01-01','21:00')",[f.tenant,f.location]);await client.query('COMMIT');
+ }finally{await client.query('ROLLBACK');client.release();}
+ const settings=await db.getLocationSettings(runtime,f.base);expect(settings.transitions?.pnc_cutoff).toEqual(['dependent_history_requires_review']);
+ await expect(db.updateLocationSettings(runtime,{...f.base,command:{expected_version:settings.version,pnc_cutoff:'21:30'},idempotencyKey:randomUUID()})).rejects.toMatchObject({code:'BM409'});
+ expect(await db.getLocationSettings(runtime,f.base)).toEqual(settings);
+});
+it('BM-025 R1 unused PNC policy edits govern new DST windows; posted sources and intervals survive business-cutoff changes',async()=>{
+ const f=await pncFixture(runtime,inspect,db,{timezone:'America/New_York'});
+ let settings=await db.getLocationSettings(runtime,f.base);
+ settings=await db.updateLocationSettings(runtime,{...f.base,command:{expected_version:settings.version,pnc_cutoff:'21:30'},idempotencyKey:randomUUID()});
+ const candidate=await db.capturePncCandidate(runtime,{...f.base,evidenceId:await f.evidence(),evidenceVersion:1,shiftAssignmentId:null,overrideNote:'Synthetic R1 DST source',idempotencyKey:randomUUID()});
+ const revision=await db.resolvePncCandidate(runtime,{...f.base,candidateId:candidate.id,expectedVersion:candidate.version,
+  fields:{...pncSyntheticFields,starts_at:'2026-03-08T02:30:00Z',ends_at:'2026-03-09T01:30:00Z'},fieldEvidence:pncSyntheticRefs,idempotencyKey:randomUUID()});
+ expect(revision.status).toBe('validated');
+ const report=await db.postPncReport(runtime,{...f.base,candidateId:candidate.id,expectedVersion:revision.version,idempotencyKey:randomUUID()});
+ const window=await db.readPncComparison(runtime,{...f.base,kind:'window',recordId:report.window_id});
+ const facts=async()=>{const c=await inspect.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('app.tenant_id',$1,true)",[f.tenant]);
+  return (await c.query(`SELECT (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM bm.pnc_windows t WHERE tenant_id=$1) windows,
+   (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM bm.pnc_reports t WHERE tenant_id=$1) reports,
+   (SELECT jsonb_agg(to_jsonb(t) ORDER BY version) FROM bm.pnc_candidate_revisions t WHERE tenant_id=$1) revisions,
+   (SELECT jsonb_agg(to_jsonb(t) ORDER BY effective_from) FROM bm.location_pnc_reporting_policies t WHERE tenant_id=$1) policies`,[f.tenant])).rows;
+ }finally{await c.query('ROLLBACK');c.release();}};
+ const before=await facts();settings=await db.updateLocationSettings(runtime,{...f.base,command:{expected_version:settings.version,business_day_cutoff:'01:00'},idempotencyKey:randomUUID()});
+ expect(await facts()).toEqual(before);expect(await db.readPncComparison(runtime,{...f.base,kind:'window',recordId:report.window_id})).toEqual(window);
+ expect(settings.transitions).toMatchObject({timezone:['dependent_history_requires_review'],currency:['dependent_history_requires_review'],pnc_cutoff:['dependent_history_requires_review'],business_day_cutoff:[]});
+ for(const change of [{timezone:'UTC'},{currency:'EUR'},{currency_precision:3},{pnc_cutoff:'22:00'}]){
+  await expect(db.updateLocationSettings(runtime,{...f.base,command:{expected_version:settings.version,...change},idempotencyKey:randomUUID()})).rejects.toMatchObject({code:'BM409'});
+  expect(await facts()).toEqual(before);
+ }
+});
 it('PNC missing comparison, exact zero, stale and signed aggregate preserve module/window semantics',async()=>{
  const max='9223372036854775807',f=await reconciliationFixture(runtime,inspect,db,{minor:max});
  const base={...f.base,businessDate:'2026-10-12'};

@@ -1,5 +1,45 @@
 # API and event contract semantics
 
+BM-025A implementation amendment (2026-10-21): dashboard routes now use closed
+`LocationDashboard` / `ManagedDashboard` projections. Each location independently
+authorizes Operations View and each source projection. Current assignment-based
+Operations reads supersede the historical blanket employee live-shift rule;
+personal history grants no dashboard access. POS receipt/review, independent PNC
+local-start interval/comparison, Fuel coverage/over-short, EBT tender subtotal and
+three Lottery row differences stay separate. No Payroll, private notes, evidence
+internals, revenue sum or cross-location financial total is returned. Managed
+pagination is a current view, not a frozen report; encrypted scoped cursors
+recheck current authority and carry no hidden counts. Limits are 1–10 locations
+per request and 100 Fuel worksheets per location (overflow is unavailable).
+
+`GET/PATCH /locations/{locationId}/settings` uses `LocationSettings` and
+`LocationSettingsCommand`. Explicit `about/view` and field `locations.settings`
+authorize this core projection; writes additionally require
+`about/manage_settings`. Primary-owner wildcard scope covers that field. About
+delegation can narrow a tenant-wide owner's authority to an exact location.
+Existing module settings retain their separate per-action APIs. READ_ONLY
+support can read only approved locations/view/locations.settings; FULL needs the
+additional locations/settings action. Replays recheck authority before return.
+
+Conservative technical restriction inferred for this slice: core identity,
+legal-entity relationship, timezone, currency/precision and the two cutoffs are
+configured explicitly at creation and cannot be changed in place. Existing
+readers are not uniformly effective-dated, so changing these through PATCH
+returns 409 rather than reinterpreting stored facts. A future safe transition
+workflow is separate work. Names can be changed with optimistic versions,
+immutable snapshots, actual actor audit and existing
+`location.config.changed.v1` reference-only events. No event family is added.
+
+`GET /platform/health` requires a current active platform administrator and
+returns only database availability. It grants no business access. All new
+technical requests authenticate the session and platform role independently of
+the selected business context, so support expiry/revocation cannot confer
+business access or block technical-only health.
+All new
+responses are private/no-store; inaccessible scopes return generic 404,
+malformed requests 400, conflicts 409, semantic validation 422, and unexpected
+backend failures 503. See `docs/acceptance/BM-025.md` for validation and UI handoff.
+
 Version 0.2.0-amended. [openapi.json](contracts/openapi.json) describes the amended, unpublished `/api/v1` design using [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html). [schemas.json](contracts/schemas.json) uses [JSON Schema 2020-12](https://json-schema.org/draft/2020-12/json-schema-core); [events.json](contracts/events.json) binds event types to payload definitions. None is a running endpoint or completed integration. The user accepted the business direction and the decisions in 05_DECISIONS; implementation remains unauthorized. These amended documents take precedence over conflicting original proposals. M1 may generate application contracts only when separately authorized.
 
 ## Common transport and command rules

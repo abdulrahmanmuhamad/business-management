@@ -2619,10 +2619,117 @@
       }
     },
     "/locations/{locationId}/settings": {
+      "get": {
+        "operationId": "getLocationSettings",
+        "summary": "Read authorized location core settings",
+        "description": "Explicit about/view with locations.settings field. Separate module settings use their existing action-specific APIs.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version/idempotency/state conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation or disabled module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "operationId": "updateLocationSettings",
-        "summary": "updateLocationSettings",
-        "description": "Owner or authorized manager settings; effective dated; immutable history; restaurant gas fields forbidden.",
+        "summary": "Update location settings with current authority",
+        "description": "Explicit about/manage_settings plus view and locations.settings field; FULL support locations/settings scope. Name changes are revisioned. Clocks, currency and legal-entity reassignment require a versioned transition and return 409 when changed; creation configures them explicitly. Same-key replay rechecks authority.",
         "parameters": [
           {
             "name": "locationId",
@@ -2639,9 +2746,8 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
-            },
-            "description": "Unique per authenticated tenant/actor/operation; reused payload must be identical."
+              "maxLength": 200
+            }
           }
         ],
         "responses": {
@@ -2650,7 +2756,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MutationReceipt"
+                  "$ref": "#/components/schemas/LocationSettings"
                 }
               }
             }
@@ -2741,7 +2847,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LocationSettings"
+                "$ref": "#/components/schemas/LocationSettingsCommand"
               }
             }
           }
@@ -12955,7 +13061,7 @@
       "get": {
         "operationId": "getLocationDashboard",
         "summary": "getLocationDashboard",
-        "description": "Live employee or location manager/owner; payroll projection before totals.",
+        "description": "Current exact-location Operations View; employee current/prior business day follows amended assignment-based policy. Independent source/module states, no payroll or financial KPIs. PNC uses the explicit local-start date separately from the business interval.",
         "parameters": [
           {
             "name": "locationId",
@@ -12980,7 +13086,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationalSummary"
+                  "$ref": "#/components/schemas/LocationDashboard"
                 }
               }
             }
@@ -13072,7 +13178,7 @@
       "get": {
         "operationId": "getManagedDashboard",
         "summary": "getManagedDashboard",
-        "description": "Per-location independently filtered measures; no cross-location grant accumulation.",
+        "description": "Bounded independent current-authorized location projections, keyset order. No cross-location numeric totals or across-page completeness. Continuations recheck authority and may reflect current updates; this is not a frozen report.",
         "parameters": [
           {
             "name": "business_date",
@@ -13083,21 +13189,21 @@
             }
           },
           {
-            "name": "cursor",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "maxLength": 2000
-            }
-          },
-          {
             "name": "limit",
             "in": "query",
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
-              "default": 50
+              "maximum": 10,
+              "default": 5
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
             }
           }
         ],
@@ -13107,7 +13213,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OperationalSummaryPage"
+                  "$ref": "#/components/schemas/ManagedDashboard"
                 }
               }
             }
@@ -13916,7 +14022,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TechnicalHealth"
+                  "$ref": "#/components/schemas/TechnicalDashboard"
                 }
               }
             }
@@ -20672,7 +20778,64 @@
         "$ref": "schemas.json#/$defs/LegalEntity"
       },
       "LocationSettings": {
-        "$ref": "schemas.json#/$defs/LocationSettings"
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "legal_entity_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "type": {
+            "enum": [
+              "gas_station",
+              "restaurant"
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "currency_precision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9
+          },
+          "business_day_cutoff": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "pnc_cutoff": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "name",
+          "legal_entity_id",
+          "type",
+          "timezone",
+          "currency",
+          "currency_precision",
+          "business_day_cutoff",
+          "pnc_cutoff"
+        ]
       },
       "GrantRequest": {
         "$ref": "schemas.json#/$defs/GrantRequest"
@@ -21508,7 +21671,464 @@
       },
       "LotteryCancellation": {
         "$ref": "schemas.json#/$defs/LotteryCancellation"
-      }},
+      },
+      "DashboardPos": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "complete",
+              "incomplete",
+              "missing",
+              "disabled",
+              "unavailable",
+              "stale",
+              "not_applicable"
+            ]
+          },
+          "receipt": {
+            "enum": [
+              "received",
+              "replaced",
+              "rejected"
+            ]
+          },
+          "review": {
+            "enum": [
+              "not_reviewed",
+              "acknowledged",
+              "needs_followup"
+            ]
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Instant"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "DashboardPnc": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "complete",
+              "incomplete",
+              "missing",
+              "disabled",
+              "unavailable",
+              "stale",
+              "not_applicable"
+            ]
+          },
+          "starts_at": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "ends_at": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "report_state": {
+            "enum": [
+              "received",
+              "missing"
+            ]
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "enum": [
+                  "matched",
+                  "mismatch",
+                  "needs_attention",
+                  "stale"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "difference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PncSignedAggregateMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "DashboardFuelItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "enum": [
+              "complete",
+              "incomplete"
+            ]
+          },
+          "over_short": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery_state": {
+            "enum": [
+              "confirmed",
+              "unconfirmed",
+              "stale"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state",
+          "over_short",
+          "delivery_state"
+        ]
+      },
+      "DashboardFuel": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "complete",
+              "incomplete",
+              "missing",
+              "disabled",
+              "unavailable",
+              "stale",
+              "not_applicable"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/DashboardFuelItem"
+            }
+          }
+        },
+        "required": [
+          "state",
+          "items"
+        ]
+      },
+      "DashboardEbt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "complete",
+              "incomplete",
+              "missing",
+              "disabled",
+              "unavailable",
+              "stale",
+              "not_applicable"
+            ]
+          },
+          "subtotal": {
+            "$ref": "#/components/schemas/PncNonnegativeAggregateMoney"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "DashboardLottery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "complete",
+              "incomplete",
+              "missing",
+              "disabled",
+              "unavailable",
+              "stale",
+              "not_applicable"
+            ]
+          },
+          "rows": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "lottery_sales": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "complete",
+                      "incomplete"
+                    ]
+                  },
+                  "difference": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Money"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "difference"
+                ]
+              },
+              "lottery_payouts": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "complete",
+                      "incomplete"
+                    ]
+                  },
+                  "difference": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Money"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "difference"
+                ]
+              },
+              "scratch_off_sales": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "complete",
+                      "incomplete"
+                    ]
+                  },
+                  "difference": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Money"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "difference"
+                ]
+              }
+            },
+            "required": [
+              "lottery_sales",
+              "lottery_payouts",
+              "scratch_off_sales"
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "LocationDashboard": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "location_id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "type": {
+            "enum": [
+              "gas_station",
+              "restaurant"
+            ]
+          },
+          "business_date": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "pnc_local_start_date": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "as_of": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "completeness": {
+            "enum": [
+              "complete",
+              "incomplete",
+              "unavailable"
+            ]
+          },
+          "pos": {
+            "$ref": "#/components/schemas/DashboardPos"
+          },
+          "pnc": {
+            "$ref": "#/components/schemas/DashboardPnc"
+          },
+          "fuel": {
+            "$ref": "#/components/schemas/DashboardFuel"
+          },
+          "ebt": {
+            "$ref": "#/components/schemas/DashboardEbt"
+          },
+          "lottery": {
+            "$ref": "#/components/schemas/DashboardLottery"
+          }
+        },
+        "required": [
+          "location_id",
+          "name",
+          "type",
+          "business_date",
+          "pnc_local_start_date",
+          "as_of",
+          "completeness",
+          "pos",
+          "pnc",
+          "fuel",
+          "ebt",
+          "lottery"
+        ]
+      },
+      "ManagedDashboard": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/LocationDashboard"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ]
+      },
+      "LocationSettingsCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "business_day_cutoff": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "pnc_cutoff": {
+            "type": "string",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          },
+          "legal_entity_id": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "minProperties": 2
+      },
+      "TechnicalDashboard": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "const": "ready"
+          },
+          "database": {
+            "const": "available"
+          }
+        },
+        "required": [
+          "status",
+          "database"
+        ]
+      },
+      "PncSignedAggregateMoney": {
+        "$ref": "schemas.json#/$defs/PncSignedAggregateMoney"
+      },
+      "PncNonnegativeAggregateMoney": {
+        "$ref": "schemas.json#/$defs/PncNonnegativeAggregateMoney"
+      }
+},
     "responses": {
       "InvalidRequest": { "description": "Invalid request.", "headers": { "Cache-Control": { "required": true, "schema": { "type": "string", "const": "private, no-store" } }, "Pragma": { "required": true, "schema": { "type": "string", "const": "no-cache" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "const": "invalid_request" } }, "additionalProperties": false }, "example": { "error": "invalid_request" } } } },
       "Unauthenticated": { "description": "Authentication is required.", "headers": { "Cache-Control": { "required": true, "schema": { "type": "string", "const": "private, no-store" } }, "Pragma": { "required": true, "schema": { "type": "string", "const": "no-cache" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "const": "unauthenticated" } }, "additionalProperties": false }, "example": { "error": "unauthenticated" } } } },

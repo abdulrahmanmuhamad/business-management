@@ -67,6 +67,7 @@ async function OperationsForLocation({ query, current, locationId, locationName 
   }).catch(() => null) : null;
   const defaultDate = about?.current_business_date ?? "";
   return <DailyWorkspace key={locationId} initialDate={dailyDate(query.date, defaultDate)} initialModule={dailyModule(query.module)}
+    posAuthorityContext={`${current.session.user.id}:${current.session.session.id}:${current.policy.supportGrantId ?? "member"}`}
     restaurant={about?.location_type === "restaurant"} pos={posCapabilities(current.policy, locationId)}
     actorId={current.session.user.id} fuelLateCorrection={current.policy.membership?.role === "primary_owner" || current.policy.membership?.role === "partner" || current.policy.support?.mode === "FULL"}
     canApprove={baseAllows("approve")} fuelCreate={canCreate && (!employee || live?.allowed === true && live.authority === "published_assignment")}

@@ -6,9 +6,9 @@ import {
   ApiRequestError,
   apiSend,
   displayDateTime,
+  displayMoney,
   idleState,
   idempotencyKey,
-  moneyMinorUnits,
   sha256Hex,
   today,
   uploadEvidenceContent,
@@ -17,6 +17,7 @@ import {
   type PageResult
 } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
+import { posMoneyMinorUnits } from "./pos-money";
 
 interface PosClientProps {
   readonly businessDate?: string;
@@ -211,11 +212,11 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
   async function recordSales(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const gross = moneyMinorUnits(String(form.get("gross_sales") ?? ""));
-    const voidAmount = String(form.get("void_total") ?? "").trim() === "" ? "0" : moneyMinorUnits(String(form.get("void_total") ?? ""));
+    const gross = posMoneyMinorUnits(String(form.get("gross_sales") ?? ""));
+    const voidAmount = String(form.get("void_total") ?? "").trim() === "" ? "0" : posMoneyMinorUnits(String(form.get("void_total") ?? ""));
     if (gross === null || voidAmount === null) return setStatus({ tone: "error", message: "Enter valid gross and void amounts." });
     const categoryAmounts:ApiRecord[]=[];
-    for(const category of categories){const raw=String(form.get(`category_${String(category.id)}`)??"").trim();if(raw==="")continue;const amount=moneyMinorUnits(raw);if(amount===null)return setStatus({tone:"error",message:`Enter a valid amount for ${String(category.label)}.`});categoryAmounts.push({category_id:category.id,amount:{currency:"USD",minor_units:amount}});}
+    for(const category of categories){const raw=String(form.get(`category_${String(category.id)}`)??"").trim();if(raw==="")continue;const amount=posMoneyMinorUnits(raw);if(amount===null)return setStatus({tone:"error",message:`Enter a valid amount for ${String(category.label)}.`});categoryAmounts.push({category_id:category.id,amount:{currency:"USD",minor_units:amount}});}
     if (busy || denied.current || mutationsPaused) return;
     const g = generation.current;
     setBusy(true);
@@ -230,6 +231,10 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
         evidence_id: String(evidence?.id || "")
       }, idempotencyKey("evidenced-sales"));
       if (!active.current || denied.current || g !== generation.current) return;
+      // Read authoritative persisted values; the mutation receipt has no money.
+      const detail = await apiGet<ApiRecord>(`${endpoint}/pos-reports/${String(report?.id)}`);
+      if (!active.current || denied.current || g !== generation.current) return;
+      setReport(detail);
       setStatus({ tone: "success", message: "Evidenced sales accepted. Receipt received does not imply reconciliation." });
     } catch (error) {
       fail(error, "Sales were not recorded.", g);
@@ -293,6 +298,10 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
       {report === null ? null : (
         <section className="module-card record-detail">
           <h2>Current POS Report</h2>
+          <p>Saved Void total: {report.saved_sales === undefined ? "Unavailable — reopen the report to refresh." :
+            (report.saved_sales as ApiRecord).state === "recorded" ?
+              (report.saved_sales as ApiRecord).void_total === null ? "Not provided" : displayMoney((report.saved_sales as ApiRecord).void_total) :
+            (report.saved_sales as ApiRecord).state === "not_recorded" ? "Not recorded" : "Unavailable"}</p>
           <dl className="detail-grid"><div><dt>Business date</dt><dd>{String(report.business_date ?? "Not provided")}</dd></div><div><dt>Version</dt><dd>{String(report.version ?? 1)}</dd></div><div><dt>Receipt state</dt><dd>{String(report.receipt ?? report.state ?? "received")}</dd></div><div><dt>Review state</dt><dd>{String(report.review ?? "not reviewed")}</dd></div><div><dt>Submitted</dt><dd>{displayDateTime(report.submitted_at)}</dd></div><div><dt>Evidence</dt><dd>{evidence === null ? "Unavailable" : String(evidence.status ?? evidence.state ?? "processing")}</dd></div></dl>
         </section>
       )}

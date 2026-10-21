@@ -186,11 +186,27 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(75);
-    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 75 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations).toHaveLength(76);
+    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 76 }, (_, index) => String(index + 1).padStart(3, "0")));
     expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
     expect(migrations[72]).toBe("073_pnc_genuine_image_adapter.sql");
-    expect(migrations.at(-1)).toBe("075_bm019_pnc_reconciliation.sql");
+    expect(migrations.at(-1)).toBe("076_bm024b_pos_sales_readback.sql");
+    const original = spawnSync("git", ["cat-file", "--batch"], {
+      input: migrations.slice(0, 75).map(name => `62fa8e37703db95b9032f5fefee9216d75047149:packages/database/migrations/${name}`).join("\n") + "\n",
+      maxBuffer: 20_000_000
+    });
+    expect(original.status).toBe(0);
+    let offset = 0;
+    for (const name of migrations.slice(0, 75)) {
+      const end = original.stdout.indexOf(10, offset);
+      const header = /^[0-9a-f]+ blob (\d+)$/u.exec(original.stdout.subarray(offset, end).toString("ascii"));
+      if (header?.[1] === undefined) throw new Error(`Missing original migration blob: ${name}`);
+      offset = end + 1;
+      const size = Number(header[1]);
+      expect(createHash("sha256").update(readFileSync(`packages/database/migrations/${name}`)).digest("hex"))
+        .toBe(createHash("sha256").update(original.stdout.subarray(offset, offset + size)).digest("hex"));
+      offset += size + 1;
+    }
     expect(createHash("sha256").update(readFileSync(`packages/database/migrations/${migrations[73]}`)).digest("hex"))
       .toBe("edf168c0ff28f7d494d3da61452eec8eafa564844f6475010e4b732c459407b1");
     const r2Preservation = spawnSync("git", ["diff", "--exit-code", "0d07e5a9b8dc84ffbea782370cb026816eb6c31c", "--",
@@ -213,7 +229,7 @@ describe("V1 staging deployment package", () => {
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "075_bm019_pnc_reconciliation.sql";
+    const head = "076_bm024b_pos_sales_readback.sql";
     expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
     expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
     expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
@@ -254,7 +270,7 @@ describe("V1 staging deployment package", () => {
       expect(run().status).toBe(0);
       expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
-      const currentHead = "075_bm019_pnc_reconciliation.sql";
+      const currentHead = "076_bm024b_pos_sales_readback.sql";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");

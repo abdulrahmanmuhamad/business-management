@@ -14,6 +14,10 @@ export interface PosReport {
   readonly receipt: "received" | "replaced" | "rejected";
   readonly review: "not_reviewed" | "acknowledged" | "needs_followup";
   readonly supersedes_id: string | null;
+  // Present on exact GET; receipt mutations/idempotent replay retain their shape.
+  readonly saved_sales?:
+    | { readonly state: "unavailable" | "not_recorded" }
+    | { readonly state: "recorded"; readonly id: string; readonly version: number; readonly void_total: Money | null };
 }
 
 export interface SalesMutationReceipt {

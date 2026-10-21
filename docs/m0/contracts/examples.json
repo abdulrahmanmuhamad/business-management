@@ -8659,6 +8659,112 @@
         ],
         "next_cursor": null
       }
+    },
+    {
+      "name": "BM-024B R2 saved POS zero",
+      "schema": "SavedPosSales",
+      "valid": true,
+      "value": {
+        "state": "recorded",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "void_total": {
+          "currency": "USD",
+          "minor_units": "0"
+        }
+      }
+    },
+    {
+      "name": "BM-024B R2 saved POS positive",
+      "schema": "SavedPosSales",
+      "valid": true,
+      "value": {
+        "state": "recorded",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "void_total": {
+          "currency": "USD",
+          "minor_units": "1234"
+        }
+      }
+    },
+    {
+      "name": "BM-024B R2 saved POS missing Void",
+      "schema": "SavedPosSales",
+      "valid": true,
+      "value": {
+        "state": "recorded",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "void_total": null
+      }
+    },
+    {
+      "name": "BM-024B R2 saved POS unavailable",
+      "schema": "SavedPosSales",
+      "valid": true,
+      "value": {
+        "state": "unavailable"
+      }
+    },
+    {
+      "name": "BM-024B R2 saved POS not recorded",
+      "schema": "SavedPosSales",
+      "valid": true,
+      "value": {
+        "state": "not_recorded"
+      }
+    },
+    {
+      "name": "BM-024B R2 saved POS no existence leak",
+      "schema": "SavedPosSales",
+      "valid": false,
+      "value": {
+        "state": "unavailable",
+        "void_total": {
+          "currency": "USD",
+          "minor_units": "0"
+        }
+      }
+    },
+    {
+      "name": "BM-024B R2 saved POS strict recorded",
+      "schema": "SavedPosSales",
+      "valid": false,
+      "value": {
+        "state": "recorded",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "void_total": {
+          "currency": "USD",
+          "minor_units": "0"
+        },
+        "notes": "private"
+      }
+    },
+    {
+      "name": "BM-024B R2 saved POS negative rejected",
+      "schema": "SavedPosSales",
+      "valid": false,
+      "value": {
+        "state": "recorded",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "version": 1,
+        "void_total": {
+          "currency": "USD",
+          "minor_units": "-1"
+        }
+      }
+    },
+    {
+      "name": "BM-024B R2 saved POS missing property rejected",
+      "schema": "SavedPosSales",
+      "valid": false,
+      "value": {
+        "state": "recorded",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "version": 1
+      }
     }
   ],
   "scenario_index": {

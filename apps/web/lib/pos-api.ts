@@ -179,7 +179,12 @@ export function projectPosReport(value: PosReport) {
     shift_assignment_id: value.shift_assignment_id,
     receipt: value.receipt,
     review: value.review,
-    supersedes_id: value.supersedes_id
+    supersedes_id: value.supersedes_id,
+    ...(value.saved_sales === undefined ? {} : { saved_sales: value.saved_sales.state === "recorded"
+      ? { state: value.saved_sales.state, id: value.saved_sales.id, version: value.saved_sales.version,
+        void_total: value.saved_sales.void_total === null ? null : {
+          currency: value.saved_sales.void_total.currency, minor_units: value.saved_sales.void_total.minor_units } }
+      : { state: value.saved_sales.state } })
   } as const;
 }
 export function projectSalesReceipt(value: SalesMutationReceipt) {

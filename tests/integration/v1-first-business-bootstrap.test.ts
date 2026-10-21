@@ -1,9 +1,10 @@
+import { dropDisposableDatabase } from "../support/disposable-database.mjs";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Socket } from "node:net";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import { awaitOwnedPoolDisconnects, createOwnedDatabasePool, endOwnedDatabasePool } from "../support/owned-database-pool";
 import {
   bootstrapFirstBusiness,
@@ -79,9 +80,11 @@ describe("V1 disposable bootstrap fixture cleanup", () => {
       stream?.uncork();
       client?.release();
       try { if (ended) await awaitOwnedPoolDisconnects(pool); else await endOwnedDatabasePool(pool); }
-      finally { await adminPool.query(`DROP DATABASE "${name}"`); }
+      finally { onTestFinished(async () => {
+        await dropDisposableDatabase(adminPool, name);
+        expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
+      }, 60_000); }
     }
-    expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
   });
 
   it("removes the disposable database when the test body fails", async () => {
@@ -90,10 +93,12 @@ describe("V1 disposable bootstrap fixture cleanup", () => {
     await expect(disposableDatabase(async ({ urls }) => {
       name = new URL(urls.migration).pathname.slice(1);
       throw failure;
+    }, undefined, async cleanupFailure => {
+      expect(cleanupFailure).toBeUndefined();
+      expect(name).toMatch(/^bm051_[a-f0-9]{32}_test$/u);
+      expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
+      expect((await adminPool.query("SELECT 1 FROM pg_stat_activity WHERE datname=$1", [name])).rowCount).toBe(0);
     })).rejects.toBe(failure);
-    expect(name).toMatch(/^bm051_[a-f0-9]{32}_test$/u);
-    expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
-    expect((await adminPool.query("SELECT 1 FROM pg_stat_activity WHERE datname=$1", [name])).rowCount).toBe(0);
   });
 
   it("fails the zero-connection gate and retains session evidence while removing owned residue", async () => {
@@ -101,42 +106,40 @@ describe("V1 disposable bootstrap fixture cleanup", () => {
     let leaked: DatabasePool | undefined;
     let pid: number | undefined;
     let disconnected = false;
-    try {
-      await expect(disposableDatabase(async ({ urls }) => {
-        name = new URL(urls.migration).pathname.slice(1);
-        // Unmanaged by the fixture's normal pool list, but still test-owned.
-        // Its different login also exercises restricted pg_stat_activity visibility.
-        leaked = createOwnedDatabasePool(urls.runtime);
-        pid = (await leaked.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid;
-      }, async () => {
-        if (leaked) await endOwnedDatabasePool(leaked);
-        disconnected = true;
-      })).rejects.toMatchObject({
-        message: "Disposable bootstrap cleanup failed.",
-        errors: [expect.objectContaining({ message: "Disposable bootstrap database retained 1 connection(s)." })]
-      });
-      const evidence = JSON.parse(readFileSync(resolve(cleanupEvidenceDirectory, `${name}.json`), "utf8"));
-      expect(evidence.activeConnections).toBe(1);
-      expect(evidence.connections.filter((connection: { usename: string | null }) => connection.usename !== null))
-        .toEqual([expect.objectContaining({ pid, usename: runtimeBase.username, backend_type: null })]);
-      expect(disconnected).toBe(true);
-      expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
-      expect((await adminPool.query("SELECT 1 FROM pg_stat_activity WHERE datname=$1", [name])).rowCount).toBe(0);
-    } finally { if (leaked && !disconnected) await endOwnedDatabasePool(leaked); }
+    await disposableDatabase(async ({ urls }) => {
+      name = new URL(urls.migration).pathname.slice(1);
+      leaked = createOwnedDatabasePool(urls.runtime);
+      pid = (await leaked.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid;
+    }, async () => {
+      if (leaked) await endOwnedDatabasePool(leaked);
+      disconnected = true;
+    }, async failure => {
+      try {
+        expect(failure).toMatchObject({ message: "Disposable bootstrap cleanup failed.",
+          errors: [expect.objectContaining({ message: "Disposable bootstrap database retained 1 connection(s)." })] });
+        const evidence = JSON.parse(readFileSync(resolve(cleanupEvidenceDirectory, `${name}.json`), "utf8"));
+        expect(evidence.activeConnections).toBe(1);
+        expect(evidence.connections.filter((connection: { usename: string | null }) => connection.usename !== null))
+          .toEqual([expect.objectContaining({ pid, usename: runtimeBase.username, backend_type: null })]);
+        expect(disconnected).toBe(true);
+        expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
+        expect((await adminPool.query("SELECT 1 FROM pg_stat_activity WHERE datname=$1", [name])).rowCount).toBe(0);
+      } finally { if (leaked && !disconnected) await endOwnedDatabasePool(leaked); }
+    });
   });
 
   it("retains diagnostics and propagates an owned teardown failure even when DROP succeeds", async () => {
     let name = "";
-    const failure = new Error("Synthetic owned resource teardown failure");
-    await expect(disposableDatabase(async ({ urls }) => {
+    const original = new Error("Synthetic owned resource teardown failure");
+    await disposableDatabase(async ({ urls }) => {
       name = new URL(urls.migration).pathname.slice(1);
-    }, async () => { throw failure; })).rejects.toMatchObject({
-      message: "Disposable bootstrap cleanup failed.", errors: [failure]
+    }, async () => { throw original; }, async failure => {
+      expect(failure).toMatchObject({ message: "Disposable bootstrap cleanup failed.", errors: [original] });
+      const evidence = JSON.parse(readFileSync(resolve(cleanupEvidenceDirectory, `${name}.json`), "utf8"));
+      expect(evidence.cleanupErrors).toEqual([String(original)]);
+      expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
+      expect((await adminPool.query("SELECT 1 FROM pg_stat_activity WHERE datname=$1", [name])).rowCount).toBe(0);
     });
-    const evidence = JSON.parse(readFileSync(resolve(cleanupEvidenceDirectory, `${name}.json`), "utf8"));
-    expect(evidence.cleanupErrors).toEqual([String(failure)]);
-    expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
-    expect((await adminPool.query("SELECT 1 FROM pg_stat_activity WHERE datname=$1", [name])).rowCount).toBe(0);
   });
 
   it("retains the database and diagnostics when an unmanaged client cannot be closed", async () => {
@@ -144,34 +147,32 @@ describe("V1 disposable bootstrap fixture cleanup", () => {
     let leaked: DatabasePool | undefined;
     let client: TenantClient | undefined;
     let pid: number | undefined;
-    try {
-      await expect(disposableDatabase(async ({ urls }) => {
-        name = new URL(urls.migration).pathname.slice(1);
-        leaked = createOwnedDatabasePool(urls.runtime);
-        // Hold the lease so idle-pool eviction cannot remove the obstruction.
-        client = await leaked.connect();
-        pid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid;
-      })).rejects.toMatchObject({
-        message: "Disposable bootstrap cleanup failed.",
-        errors: [
+    await disposableDatabase(async ({ urls }) => {
+      name = new URL(urls.migration).pathname.slice(1);
+      leaked = createOwnedDatabasePool(urls.runtime);
+      client = await leaked.connect();
+      pid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]?.pid;
+    }, undefined, async failure => {
+      try {
+        expect(failure).toMatchObject({ message: "Disposable bootstrap cleanup failed.", errors: [
           { message: "Disposable bootstrap database retained 1 connection(s)." },
           { message: "Disposable bootstrap database still has client sessions." },
           { message: "Disposable bootstrap database remains after cleanup." }
-        ]
-      });
-      const evidence = JSON.parse(readFileSync(resolve(cleanupEvidenceDirectory, `${name}.json`), "utf8"));
-      expect(evidence.activeConnections).toBe(1);
-      expect(evidence.connections).toContainEqual(expect.objectContaining({ pid, usename: runtimeBase.username }));
-      expect(evidence.cleanupErrors).toHaveLength(3);
-      expect((await client?.query<{ pid: number }>("SELECT pg_backend_pid() AS pid"))?.rows[0]?.pid).toBe(pid);
-      expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(1);
-    } finally {
-      client?.release();
-      if (leaked) await endOwnedDatabasePool(leaked);
-      if (name) await adminPool.query(`DROP DATABASE IF EXISTS "${name}"`);
-    }
-    expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
-    expect((await adminPool.query("SELECT 1 FROM pg_stat_activity WHERE datname=$1", [name])).rowCount).toBe(0);
+        ] });
+        const evidence = JSON.parse(readFileSync(resolve(cleanupEvidenceDirectory, `${name}.json`), "utf8"));
+        expect(evidence.activeConnections).toBe(1);
+        expect(evidence.connections).toContainEqual(expect.objectContaining({ pid, usename: runtimeBase.username }));
+        expect(evidence.cleanupErrors).toHaveLength(3);
+        expect((await client?.query<{ pid: number }>("SELECT pg_backend_pid() AS pid"))?.rows[0]?.pid).toBe(pid);
+        expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(1);
+      } finally {
+        client?.release();
+        if (leaked) await endOwnedDatabasePool(leaked);
+        if (name) await dropDisposableDatabase(adminPool, name);
+      }
+      expect((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(0);
+      expect((await adminPool.query("SELECT 1 FROM pg_stat_activity WHERE datname=$1", [name])).rowCount).toBe(0);
+    });
   });
 });
 
@@ -482,7 +483,8 @@ async function disposableDatabase<T>(runTest: (pools: {
     readonly worker: string;
     readonly bootstrap: string;
   };
-}) => Promise<T>, closeOwnedResources: () => Promise<void> = async () => {}): Promise<T> {
+}) => Promise<T>, closeOwnedResources: () => Promise<void> = async () => {},
+  verifyCleanup?: (failure: unknown) => Promise<void>): Promise<T> {
   const name = `bm051_${randomUUID().replaceAll("-", "")}_test`;
   if (!/^bm051_[a-f0-9]{32}_test$/u.test(name)) throw new Error("Unsafe disposable database name.");
   const disposableMigrationUrl = databaseUrlFor(migrationBase, name);
@@ -517,55 +519,60 @@ async function disposableDatabase<T>(runTest: (pools: {
     bodyError = error;
     throw error;
   } finally {
-    const ended = await Promise.allSettled(pools.map(endOwnedDatabasePool));
-    const cleanupErrors: unknown[] = ended.filter((result): result is PromiseRejectedResult => result.status === "rejected")
-      .map(result => result.reason);
-    let activeConnections = 0;
-    let connections: unknown[] = [];
-    try {
-      const snapshot = await adminPool.query<{ usename: string | null; backend_type: string | null }>(
-        `SELECT pid,usename,application_name,state,wait_event_type,wait_event,backend_type,backend_start,xact_start
-         FROM pg_stat_activity WHERE datname=$1 ORDER BY pid`, [name]
-      );
-      connections = snapshot.rows;
-      // Another login's backend_type is hidden without pg_read_all_stats, but
-      // its public login attribution still identifies a client. Autovacuum has
-      // no login and must never be classified as a leaked application client.
-      activeConnections = snapshot.rows.filter(connection =>
-        connection.backend_type === "client backend" || connection.usename !== null).length;
-      if (activeConnections !== 0) {
-        cleanupErrors.push(new Error(`Disposable bootstrap database retained ${activeConnections} connection(s).`));
-      }
-    } catch (error) { cleanupErrors.push(error); }
-    // Preserve the failed gate snapshot before closing explicitly test-owned
-    // resources omitted from the normal pool list. Never signal arbitrary PIDs.
-    try { await closeOwnedResources(); } catch (error) { cleanupErrors.push(error); }
-    try {
-      // Match the established disposable helper: a remaining client is a real
-      // cleanup failure. Retain its database rather than attempting to evict it.
-      const remaining = await adminPool.query(
-        `SELECT pid FROM pg_stat_activity WHERE datname=$1
-         AND (backend_type='client backend' OR usename IS NOT NULL)`, [name]
-      );
-      if (remaining.rowCount !== 0) throw new Error("Disposable bootstrap database still has client sessions.");
-      // Ordinary DROP lets PostgreSQL handle its own background workers. FORCE
-      // tries to signal them and can fail with 42501 under the CI migrator role.
-      await adminPool.query(`DROP DATABASE "${name}"`);
-    } catch (error) { cleanupErrors.push(error); }
-    try {
-      if ((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount !== 0) {
-        throw new Error("Disposable bootstrap database remains after cleanup.");
-      }
-    } catch (error) { cleanupErrors.push(error); }
-    if (cleanupErrors.length > 0) {
+    onTestFinished(async () => {
+      const ended = await Promise.allSettled(pools.map(endOwnedDatabasePool));
+      const cleanupErrors: unknown[] = ended.filter((result): result is PromiseRejectedResult => result.status === "rejected")
+        .map(result => result.reason);
+      let activeConnections = 0;
+      let connections: unknown[] = [];
       try {
-        writeFileSync(resolve(cleanupEvidenceDirectory, `${name}.json`), JSON.stringify({
-          database: name, activeConnections, connections, bodyError: bodyError === undefined ? null : String(bodyError),
-          cleanupErrors: cleanupErrors.map(error => String(error))
-        }, null, 2));
+        const snapshot = await adminPool.query<{ usename: string | null; backend_type: string | null }>(
+          `SELECT pid,usename,application_name,state,wait_event_type,wait_event,backend_type,backend_start,xact_start
+           FROM pg_stat_activity WHERE datname=$1 ORDER BY pid`, [name]
+        );
+        connections = snapshot.rows;
+        // Another login's backend_type is hidden without pg_read_all_stats, but
+        // its public login attribution still identifies a client. Autovacuum has
+        // no login and must never be classified as a leaked application client.
+        activeConnections = snapshot.rows.filter(connection =>
+          connection.backend_type === "client backend" || connection.usename !== null).length;
+        if (activeConnections !== 0) {
+          cleanupErrors.push(new Error(`Disposable bootstrap database retained ${activeConnections} connection(s).`));
+        }
       } catch (error) { cleanupErrors.push(error); }
-      throw new AggregateError(bodyError === undefined ? cleanupErrors : [bodyError, ...cleanupErrors], "Disposable bootstrap cleanup failed.");
-    }
+      // Preserve the failed gate snapshot before closing explicitly test-owned
+      // resources omitted from the normal pool list. Never signal arbitrary PIDs.
+      try { await closeOwnedResources(); } catch (error) { cleanupErrors.push(error); }
+      try {
+        // Match the established disposable helper: a remaining client is a real
+        // cleanup failure. Retain its database rather than attempting to evict it.
+        const remaining = await adminPool.query(
+          `SELECT pid FROM pg_stat_activity WHERE datname=$1
+           AND (backend_type='client backend' OR usename IS NOT NULL)`, [name]
+        );
+        if (remaining.rowCount !== 0) throw new Error("Disposable bootstrap database still has client sessions.");
+        // Ordinary DROP lets PostgreSQL handle its own background workers. FORCE
+        // tries to signal them and can fail with 42501 under the CI migrator role.
+        await dropDisposableDatabase(adminPool, name);
+      } catch (error) { cleanupErrors.push(error); }
+      try {
+        if ((await adminPool.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount !== 0) {
+          throw new Error("Disposable bootstrap database remains after cleanup.");
+        }
+      } catch (error) { cleanupErrors.push(error); }
+      let failure: unknown;
+      if (cleanupErrors.length > 0) {
+        try {
+          writeFileSync(resolve(cleanupEvidenceDirectory, `${name}.json`), JSON.stringify({
+            database: name, activeConnections, connections, bodyError: bodyError === undefined ? null : String(bodyError),
+            cleanupErrors: cleanupErrors.map(error => String(error))
+          }, null, 2));
+        } catch (error) { cleanupErrors.push(error); }
+        failure = new AggregateError(bodyError === undefined ? cleanupErrors : [bodyError, ...cleanupErrors], "Disposable bootstrap cleanup failed.");
+      }
+      if (verifyCleanup) await verifyCleanup(failure);
+      else if (failure !== undefined) throw failure;
+    }, 60_000);
   }
 }
 

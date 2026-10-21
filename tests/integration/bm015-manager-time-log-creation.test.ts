@@ -3,9 +3,9 @@ import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 
 import type { Socket } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  addTenantMembership, assignLocation, createDatabasePool, createTenantFoundation,
+  addTenantMembership, assignLocation, createTenantFoundation,
   createScheduleVersion, publishScheduleVersion, delegatePermission, provisionIdentity,
   provisionTenantPrimaryOwner, createTimeLog, createOwnTimeLog, correctOwnTimeLog, correctTimeLog,
   setEffectiveRate, getOwnPay,
@@ -14,6 +14,13 @@ import {
   type DatabasePool, type PublishedAssignmentInput, type TenantClient,
   type TimeLogCreateInput, type TimeLogProjection
 } from "@bm/database";
+
+import { createOwnedDatabasePool as createDatabasePool, endOwnedDatabasePool, awaitOwnedPoolDisconnects } from "../support/owned-database-pool";
+import { createManagerDisposableDatabase, dropManagerDisposableDatabase } from "../support/manager-create-drop";
+
+const managerTeardowns: { name: string; run: () => Promise<void> }[] = [];
+// 30s deletion + existing bounded inspection/disconnect work; bodies stay 20s.
+afterEach(async () => { await runCleanup(managerTeardowns.splice(0)); }, 60_000);
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -61,7 +68,7 @@ interface ManagerCreateBackend {
 }
 async function waitForManagerCreateDisconnect(
   name: string, timeoutMs = 3_000,
-  onPending = (backends: ManagerCreateBackend[]): void => {
+  onPending: (backends: ManagerCreateBackend[]) => void | Promise<void> = (backends) => {
     console.info("BM-015 manager-create disconnect pending", { database: name, backends });
   }
 ): Promise<void> {
@@ -76,7 +83,7 @@ async function waitForManagerCreateDisconnect(
          FROM pg_stat_activity WHERE datname=$1 ORDER BY pid LIMIT 20`, [name]
     );
     if (result.rows.length === 0) return;
-    if (!reported) { reported = true; onPending(result.rows); }
+    if (!reported) { reported = true; await onPending(result.rows); }
     if (performance.now() >= deadline) {
       throw new Error(`Exact manager-create database still has backends: ${JSON.stringify(result.rows)}`);
     }
@@ -85,11 +92,11 @@ async function waitForManagerCreateDisconnect(
 }
 
 async function dropManagerCreateDatabase(
-  name: string, onPending?: (backends: ManagerCreateBackend[]) => void
+  name: string, onPending?: (backends: ManagerCreateBackend[]) => void | Promise<void>
 ): Promise<void> {
   // pg-pool end() can resolve before PostgreSQL completes backend disconnection.
   await waitForManagerCreateDisconnect(name, 3_000, onPending);
-  await sourceInspector.query(`DROP DATABASE ${name}`);
+  await dropManagerDisposableDatabase(sourceInspector, name);
 }
 
 async function assertManagerCreateAbsent(name: string): Promise<void> {
@@ -100,7 +107,7 @@ async function assertManagerCreateAbsent(name: string): Promise<void> {
 beforeAll(async () => {
   const source = await sourceInspector.query<{ database: string }>("SELECT current_database() AS database");
   if (source.rows[0]?.database !== "bm_test") throw new Error("Bridge test source is not bm_test.");
-  await sourceInspector.query(`CREATE DATABASE ${databaseName}`);
+  await createManagerDisposableDatabase(sourceInspector, databaseName);
   created = true;
   const migrationUrl = databaseUrl(testMigrationUrl);
   inspector = createDatabasePool(migrationUrl);
@@ -116,8 +123,8 @@ afterAll(async () => {
       mkdirSync(".local/bm015-manager-create",{recursive:true});
       writeFileSync(`.local/bm015-manager-create/proofs-${databaseName}.json`,JSON.stringify(proofEvidence,null,2));
     } },
-    { name: "close runtime pool", run: async () => { await pool?.end(); } },
-    { name: "close inspector pool", run: async () => { await inspector?.end(); } },
+    { name: "close runtime pool", run: async () => { if (pool) await endOwnedDatabasePool(pool); } },
+    { name: "close inspector pool", run: async () => { if (inspector) await endOwnedDatabasePool(inspector); } },
     { name: "drop exact bridge test database", run: async () => {
       if (!created) return;
       await dropManagerCreateDatabase(databaseName);
@@ -125,9 +132,9 @@ afterAll(async () => {
     { name: "verify exact bridge test database absent", run: async () => {
       if (created) await assertManagerCreateAbsent(databaseName);
     } },
-    { name: "close source inspector", run: async () => { await sourceInspector.end(); } }
+    { name: "close source inspector", run: async () => { await endOwnedDatabasePool(sourceInspector); } }
   ]);
-});
+}, 60_000);
 
 interface Actor { userId: string; membershipId: string; sessionId: string; employeeLocationId?: string }
 interface Fixture { tenantId: string; locationId: string; otherLocationId: string; owner: Actor }
@@ -297,7 +304,7 @@ describe("BM-015 selected employee creation",()=>{
     let client: TenantClient | undefined;
     let ended = false, databaseCreated = false;
     await withCleanup(async () => {
-      await sourceInspector.query(`CREATE DATABASE ${name}`); databaseCreated = true;
+      await createManagerDisposableDatabase(sourceInspector, name); databaseCreated = true;
       client = await closing.connect();
       const diagnostic = await client.query<ManagerCreateBackend>(
         `SELECT pid,usename AS role,backend_type,state,application_name
@@ -312,25 +319,29 @@ describe("BM-015 selected employee creation",()=>{
       await expect(sourceInspector.query(`DROP DATABASE ${name} WITH (FORCE)`))
         .rejects.toMatchObject({ code: "42501", message: "permission denied to terminate process" });
       let observed = false;
-      await dropManagerCreateDatabase(name, (backends) => {
+      await waitForManagerCreateDisconnect(name, 3_000, async (backends) => {
         expect(backends).toHaveLength(1);
         expect(backends[0]?.pid).toBe(diagnostic.rows[0]?.pid);
         observed = true;
         stream?.uncork();
+        await awaitOwnedPoolDisconnects(closing);
       });
       expect(observed).toBe(true);
-      await assertManagerCreateAbsent(name); databaseCreated = false;
+      // Successful deletion and absence assertions run in the teardown hook.
       expect((await sourceInspector.query<{ database: string }>("SELECT current_database() AS database")).rows)
         .toEqual([{ database: "bm_test" }]);
     }, async () => {
-      stream?.uncork(); client?.release();
-      await runCleanup([
-        { name: "close regression runtime", run: async () => { if (!ended) await closing.end(); } },
-        { name: "drop regression database", run: async () => {
-          if (databaseCreated) await dropManagerCreateDatabase(name);
-        } },
-        { name: "verify regression database absent", run: async () => { await assertManagerCreateAbsent(name); } }
-      ]);
+      managerTeardowns.push({ name: "restricted-role regression disposal", run: async () => {
+        stream?.uncork(); client?.release();
+        await runCleanup([
+          { name: "close regression runtime", run: async () => { if (!ended) await endOwnedDatabasePool(closing); } },
+          { name: "await regression physical disconnect", run: async () => { await awaitOwnedPoolDisconnects(closing); } },
+          { name: "drop regression database", run: async () => {
+            if (databaseCreated) await dropManagerCreateDatabase(name);
+          } },
+          { name: "verify regression database absent", run: async () => { await assertManagerCreateAbsent(name); } }
+        ]);
+      } });
     });
   });
 
@@ -341,7 +352,7 @@ describe("BM-015 selected employee creation",()=>{
     const original = new Error("original manager-create test failure");
     let databaseCreated = false, attempted = false;
     await withCleanup(async () => {
-      await sourceInspector.query(`CREATE DATABASE ${name}`); databaseCreated = true;
+      await createManagerDisposableDatabase(sourceInspector, name); databaseCreated = true;
       await held.query("SELECT 1");
       const failure = await withCleanup(async () => { throw original; }, async () => { await runCleanup([
         { name: "disconnect wait", run: async () => { await dropManagerCreateDatabase(name); } },
@@ -361,14 +372,145 @@ describe("BM-015 selected employee creation",()=>{
       expect((await sourceInspector.query<{ database: string }>("SELECT current_database() AS database")).rows)
         .toEqual([{ database: "bm_test" }]);
     }, async () => {
-      await runCleanup([
-        { name: "release held backend", run: async () => { await held.end(); } },
-        { name: "drop regression database", run: async () => {
-          if (databaseCreated) await dropManagerCreateDatabase(name);
-        } },
-        { name: "verify regression database absent", run: async () => { await assertManagerCreateAbsent(name); } }
-      ]);
+      managerTeardowns.push({ name: "retained-client regression disposal", run: async () => {
+        await runCleanup([
+          { name: "release held backend", run: async () => { await endOwnedDatabasePool(held); } },
+          { name: "drop regression database", run: async () => {
+            if (databaseCreated) await dropManagerCreateDatabase(name);
+          } },
+          { name: "verify regression database absent", run: async () => { await assertManagerCreateAbsent(name); } }
+        ]);
+      } });
     });
+  });
+
+  it("isolates the 30-second deletion budget from ordinary pool and server queries", async () => {
+    const name = `bm015_create_${randomBytes(8).toString("hex")}`;
+    const baseline = (await sourceInspector.query("SELECT current_setting('statement_timeout') AS statement, current_setting('lock_timeout') AS lock")).rows[0];
+    const calls: { text: string; timeout: unknown; scheduled: unknown[] }[] = [];
+    let effective: { statement: string; lock: string } | undefined;
+    let driverDefault: number | undefined;
+    const recording = new Proxy(sourceInspector, {
+      get(target, property, receiver) {
+        if (property !== "connect") {
+          const value: unknown = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? (...args: unknown[]) => Reflect.apply(value, target, args) as unknown : value;
+        }
+        return async () => {
+          const client = await target.connect();
+          // A deliberately shorter inherited session budget must not defeat DROP.
+          try { await client.query("SET statement_timeout='1s'; SET lock_timeout='2s'"); }
+          catch (error) { client.release(true); throw error; }
+          return new Proxy(client, {
+            get(connection, key, connectionReceiver) {
+              if (key !== "query") return Reflect.get(connection, key, connectionReceiver) as unknown;
+              return async (...args: unknown[]) => {
+                const input = args[0] as string | { text: string; query_timeout?: number };
+                const text = typeof input === "string" ? input : input.text;
+                if (text.startsWith("DROP DATABASE")) {
+                  driverDefault = (connection as unknown as { connectionParameters: { query_timeout: number } }).connectionParameters.query_timeout;
+                  effective = (await connection.query<{ statement: string; lock: string }>(
+                    "SELECT current_setting('statement_timeout') AS statement, current_setting('lock_timeout') AS lock")).rows[0];
+                }
+                // Observe the real driver's timer selection without changing time.
+                const timer = vi.spyOn(globalThis, "setTimeout");
+                try {
+                  const result = Reflect.apply(connection.query, connection, args) as Promise<unknown>;
+                  calls.push({ text, timeout: typeof input === "string" ? undefined : input.query_timeout,
+                    scheduled: timer.mock.calls.map(call => call[1]) });
+                  return result;
+                } finally { timer.mockRestore(); }
+              };
+            }
+          });
+        };
+      }
+    });
+    await createManagerDisposableDatabase(recording, name);
+    managerTeardowns.push({ name: "administrative budget regression", run: async () => {
+      await dropManagerDisposableDatabase(recording, name);
+      expect(calls.filter(call => call.text.startsWith("DROP DATABASE"))).toEqual([{ text: `DROP DATABASE "${name}"`, timeout: 30_000, scheduled: [30_000] }]);
+      expect(calls.filter(call => !call.text.startsWith("DROP DATABASE")).every(call => call.timeout === undefined && call.scheduled.length === 1 && call.scheduled[0] === 5_000)).toBe(true);
+      expect(driverDefault).toBe(5_000);
+      expect(sourceInspector.options.query_timeout).toBe(5_000);
+      expect(runtime().options.query_timeout).toBe(5_000);
+      expect(effective).toEqual({ statement: "30s", lock: "30s" });
+      expect((await sourceInspector.query("SELECT current_setting('statement_timeout') AS statement, current_setting('lock_timeout') AS lock")).rows[0]).toEqual(baseline);
+      await assertManagerCreateAbsent(name);
+    } });
+  });
+
+  it("preserves genuine deletion errors, original errors and independent absence checks", async () => {
+    const name = `bm015_create_${randomBytes(8).toString("hex")}`;
+    const original = new Error("Original assertion before administrative deletion");
+    let readOnly = true;
+    const faulted = new Proxy(sourceInspector, {
+      get(target, property, receiver) {
+        if (property !== "connect") {
+          const value: unknown = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? (...args: unknown[]) => Reflect.apply(value, target, args) as unknown : value;
+        }
+        return async () => {
+          const client = await target.connect();
+          try {
+            if (readOnly) await client.query("SET default_transaction_read_only=on");
+            return client;
+          } catch (error) { client.release(true); throw error; }
+        };
+      }
+    });
+    await createManagerDisposableDatabase(faulted, name);
+    managerTeardowns.push({ name: "genuine deletion error regression", run: async () => {
+      await withCleanup(async () => {
+        const failure = await withCleanup(async () => { throw original; },
+          () => dropManagerDisposableDatabase(faulted, name)).then(() => null, (error: unknown) => error);
+        expect(failure).toBeInstanceOf(AggregateError);
+        const combined = (failure as AggregateError).errors as unknown[];
+        expect(combined[0]).toBe(original);
+        expect(combined[1]).toBeInstanceOf(AggregateError);
+        const errors = (combined[1] as AggregateError).errors as unknown[];
+        expect(errors).toHaveLength(2);
+        expect(errors[0]).toMatchObject({ code: "25006" });
+        expect(errors[1]).toMatchObject({ message: "Exact test database remains after manager-create cleanup." });
+        expect((await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(1);
+        expect((await sourceInspector.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=$1", [name])).rows[0]).toEqual({ count: 0 });
+      }, async () => {
+        readOnly = false;
+        await dropManagerDisposableDatabase(faulted, name);
+        await assertManagerCreateAbsent(name);
+      });
+    } });
+  });
+
+  it("detects a retained owned client without deleting its database or disconnecting it", async () => {
+    const name = `bm015_create_${randomBytes(8).toString("hex")}`;
+    await createManagerDisposableDatabase(sourceInspector, name);
+    const url = new URL(testRuntimeUrl); url.pathname = `/${name}`;
+    const held = createDatabasePool(url.toString());
+    managerTeardowns.push({ name: "administrative retained-client regression", run: async () => {
+      await runCleanup([
+        { name: "close held client physically", run: () => endOwnedDatabasePool(held) },
+        { name: "delete exact owned database", run: () => dropManagerDisposableDatabase(sourceInspector, name) },
+        { name: "verify absence", run: () => assertManagerCreateAbsent(name) }
+      ]);
+    } });
+    const pid = (await held.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid;
+    const failure = await dropManagerDisposableDatabase(sourceInspector, name).then(() => null, (error: unknown) => error);
+    expect(failure).toBeInstanceOf(AggregateError);
+    const errors = (failure as AggregateError).errors as Error[];
+    expect(errors.map(error => error.message)).toEqual([
+      "Exact manager-create database still has backends.", "Exact test database remains after manager-create cleanup."
+    ]);
+    expect((await held.query("SELECT pg_backend_pid() AS pid")).rows[0]?.pid).toBe(pid);
+    expect((await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(1);
+  });
+
+  it("rejects protected, pre-existing and unowned database identities", async () => {
+    await expect(dropManagerDisposableDatabase(sourceInspector, "bm_test")).rejects.toThrow("Not an exact disposable manager-create database.");
+    await expect(createManagerDisposableDatabase(sourceInspector, databaseName)).rejects.toThrow("already exists; refusing ownership");
+    await expect(dropManagerDisposableDatabase(sourceInspector, `bm015_create_${randomBytes(8).toString("hex")}`)).rejects.toThrow("not created by this fixture");
+    expect((await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname=current_database()")).rowCount).toBe(1);
+    expect((await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname=$1", [databaseName])).rowCount).toBe(1);
   });
 
   it("reproduces owner AND manager denial on unchanged 039 with real subject coverage",async()=>{
@@ -683,7 +825,7 @@ describe("BM-015 selected employee creation",()=>{
           .then(()=>undefined,(reason:unknown)=>reason);
         expect(error).toMatchObject({code:"42501"}); expect(classifyTimekeepingError(error)).toBeUndefined();
       } finally {try {await client.query("ROLLBACK");} finally {client.release();}}
-    } } finally {await workerPool.end();}
+    } } finally {await endOwnedDatabasePool(workerPool);}
     const {target,subject,grant}=await covered("published");
     for (const [sql,params] of [
       ["SELECT id FROM bm.employee_location_assignments WHERE tenant_id=$1 AND id=$2",[target.tenantId,requireRelationship(subject)]],

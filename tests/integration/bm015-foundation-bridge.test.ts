@@ -1,15 +1,16 @@
+import { dropDisposableDatabase } from "../support/disposable-database.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Socket } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, assignLocation, cancelOwnUnscheduledWork,
   correctOwnTimeLog, correctOwnUnscheduledWork, correctTimeLog,
   correctUnscheduledWork, cancelUnscheduledWork, submitUnscheduledWork,
-  createDatabasePool, createOwnTimeLog, createScheduleVersion, createTenantFoundation,
+  createOwnTimeLog, createScheduleVersion, createTenantFoundation,
   delegatePermission, getOwnUnscheduledWork, getReviewableUnscheduledWork,
   listLocationTimeLogsBridge, listLocationEmployeeLocationsBridge, listOwnEmployeeLocationsBridge,
   listOwnTimeLogs, listOwnUnscheduledWork, listReviewableUnscheduledWork,
@@ -20,6 +21,11 @@ import {
   classifyTimekeepingError,
   type DatabasePool, type PublishedAssignmentInput, type TenantClient
 } from "@bm/database";
+
+import { createOwnedDatabasePool, endOwnedDatabasePool, awaitOwnedPoolDisconnects } from "../support/owned-database-pool";
+
+const bridgeTeardowns: { name: string; run: () => Promise<void> }[] = [];
+afterEach(async () => { await runCleanup(bridgeTeardowns.splice(0)); }, 60_000);
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -35,7 +41,7 @@ function databaseUrl(base: string): string {
   url.pathname = `/${databaseName}`;
   return url.toString();
 }
-const sourceInspector = createDatabasePool(testMigrationUrl);
+const sourceInspector = createOwnedDatabasePool(testMigrationUrl);
 let inspector: DatabasePool | undefined;
 let pool: DatabasePool | undefined;
 let created = false;
@@ -66,7 +72,7 @@ interface BridgeBackend {
 }
 async function waitForBridgeDisconnect(
   name: string, timeoutMs = 3_000,
-  onPending = (backends: BridgeBackend[]): void => {
+  onPending: (backends: BridgeBackend[]) => void | Promise<void> = (backends) => {
     // Other roles' state/type may be null under CI privileges. Never query SQL text.
     console.info("BM-015 bridge disconnect pending", { database: name, backends });
   }
@@ -80,7 +86,7 @@ async function waitForBridgeDisconnect(
          FROM pg_stat_activity WHERE datname=$1 ORDER BY pid LIMIT 20`, [name]
     );
     if (result.rows.length === 0) return;
-    if (!reported) { reported = true; onPending(result.rows); }
+    if (!reported) { reported = true; await onPending(result.rows); }
     if (performance.now() >= deadline) {
       throw new Error(`Exact bridge database still has backends: ${JSON.stringify(result.rows)}`);
     }
@@ -88,11 +94,27 @@ async function waitForBridgeDisconnect(
   }
 }
 
-async function dropBridgeDatabase(name: string, onPending?: (backends: BridgeBackend[]) => void): Promise<void> {
+async function createBridgeDatabase(name: string): Promise<void> {
+  if (!/^bm015_bridge_[0-9a-f]{16}$/u.test(name)) throw new Error("Not an exact disposable bridge database.");
+  if ((await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount !== 0) {
+    throw new Error("Generated bridge database already exists; refusing ownership.");
+  }
+  await sourceInspector.query(`CREATE DATABASE ${name}`);
+}
+
+async function dropBridgeDatabase(name: string, onPending?: (backends: BridgeBackend[]) => void | Promise<void>): Promise<void> {
+  if (!/^bm015_bridge_[0-9a-f]{16}$/u.test(name)) throw new Error("Not an exact disposable bridge database.");
+  const owner = await sourceInspector.query<{ owns: boolean }>(
+    "SELECT pg_get_userbyid(datdba)=current_user AS owns FROM pg_database WHERE datname=$1", [name]
+  );
+  if (owner.rowCount !== 0 && owner.rows[0]?.owns !== true) {
+    throw new Error("Bridge database is not owned by the test-admin role.");
+  }
   // pg-pool end() drains its client list before the server has finished disconnecting.
   // Observe the exact database becoming empty; never signal an unexplained backend.
   await waitForBridgeDisconnect(name, 3_000, onPending);
-  await sourceInspector.query(`DROP DATABASE ${name}`);
+  await dropDisposableDatabase(sourceInspector, name);
+  await assertBridgeAbsent(name);
 }
 
 async function assertBridgeAbsent(name: string): Promise<void> {
@@ -103,7 +125,7 @@ async function assertBridgeAbsent(name: string): Promise<void> {
 beforeAll(async () => {
   const source = await sourceInspector.query<{ database: string }>("SELECT current_database() AS database");
   if (source.rows[0]?.database !== "bm_test") throw new Error("Bridge test source is not bm_test.");
-  await sourceInspector.query(`CREATE DATABASE ${databaseName}`);
+  await createBridgeDatabase(databaseName);
   created = true;
   const migrationUrl = databaseUrl(testMigrationUrl);
   const migration = spawnSync(process.execPath, ["packages/database/scripts/migrate.mjs"], {
@@ -113,14 +135,14 @@ beforeAll(async () => {
   if (migration.status !== 0) {
     throw new Error(`Fresh 001-039 migration failed: ${migration.stderr || migration.stdout}`);
   }
-  inspector = createDatabasePool(migrationUrl);
-  pool = createDatabasePool(databaseUrl(testRuntimeUrl));
+  inspector = createOwnedDatabasePool(migrationUrl);
+  pool = createOwnedDatabasePool(databaseUrl(testRuntimeUrl));
 });
 
 afterAll(async () => {
   await runCleanup([
-    { name: "close runtime pool", run: async () => { await pool?.end(); } },
-    { name: "close inspector pool", run: async () => { await inspector?.end(); } },
+    { name: "close runtime pool", run: async () => { if (pool) await endOwnedDatabasePool(pool); } },
+    { name: "close inspector pool", run: async () => { if (inspector) await endOwnedDatabasePool(inspector); } },
     { name: "drop exact bridge test database", run: async () => {
       if (!created) return;
       await dropBridgeDatabase(databaseName);
@@ -128,9 +150,9 @@ afterAll(async () => {
     { name: "verify exact bridge test database absent", run: async () => {
       if (created) await assertBridgeAbsent(databaseName);
     } },
-    { name: "close source inspector", run: async () => { await sourceInspector.end(); } }
+    { name: "close source inspector", run: async () => { await endOwnedDatabasePool(sourceInspector); } }
   ]);
-});
+}, 60_000);
 
 interface Actor { userId: string; membershipId: string; sessionId: string; employeeLocationId?: string }
 interface Fixture { tenantId: string; locationId: string; otherLocationId: string; owner: Actor }
@@ -271,12 +293,12 @@ describe("BM-015 Foundation application bridge", () => {
     const url = new URL(testRuntimeUrl);
     url.pathname = `/${name}`;
     url.searchParams.set("application_name", "bm015_disconnect_regression");
-    const closing = createDatabasePool(url.toString());
+    const closing = createOwnedDatabasePool(url.toString());
     let stream: Socket | undefined;
     let client: TenantClient | undefined;
     let ended = false, databaseCreated = false;
     await withCleanup(async () => {
-      await sourceInspector.query(`CREATE DATABASE ${name}`); databaseCreated = true;
+      await createBridgeDatabase(name); databaseCreated = true;
       client = await closing.connect();
       const diagnostic = await client.query<BridgeBackend>(
         `SELECT pid,usename AS role,backend_type,state,application_name
@@ -294,32 +316,37 @@ describe("BM-015 Foundation application bridge", () => {
       await expect(sourceInspector.query(`DROP DATABASE ${name} WITH (FORCE)`))
         .rejects.toMatchObject({ code: "42501", message: "permission denied to terminate process" });
       let observed = false;
-      await dropBridgeDatabase(name, (backends) => {
+      await waitForBridgeDisconnect(name, 3_000, async (backends) => {
         expect(backends).toHaveLength(1);
         expect(backends[0]?.pid).toBe(diagnostic.rows[0]?.pid);
         observed = true;
         stream?.uncork();
+        await awaitOwnedPoolDisconnects(closing);
       });
+      await awaitOwnedPoolDisconnects(closing);
       expect(observed).toBe(true);
-      await assertBridgeAbsent(name); databaseCreated = false;
+      // Successful deletion and absence verification run in the teardown hook.
     }, async () => {
-      stream?.uncork(); client?.release();
-      await runCleanup([
-        { name: "close regression runtime", run: async () => { if (!ended) await closing.end(); } },
-        { name: "drop regression database", run: async () => { if (databaseCreated) await dropBridgeDatabase(name); } },
-        { name: "verify regression database absent", run: async () => { await assertBridgeAbsent(name); } }
-      ]);
+      bridgeTeardowns.push({ name: "disconnect regression disposal", run: async () => {
+        stream?.uncork(); client?.release();
+        await runCleanup([
+          { name: "close regression runtime", run: async () => { if (!ended) await closing.end(); } },
+          { name: "await physical regression disconnect", run: async () => { await awaitOwnedPoolDisconnects(closing); } },
+          { name: "drop regression database", run: async () => { if (databaseCreated) await dropBridgeDatabase(name); } },
+          { name: "verify regression database absent", run: async () => { await assertBridgeAbsent(name); } }
+        ]);
+      } });
     });
   });
 
   it("preserves persistent-backend and independent cleanup failures without dropping the database", async () => {
     const name = `bm015_bridge_${randomBytes(8).toString("hex")}`;
     const url = new URL(testRuntimeUrl); url.pathname = `/${name}`;
-    const held = createDatabasePool(url.toString());
+    const held = createOwnedDatabasePool(url.toString());
     const original = new Error("original test failure");
     let databaseCreated = false, attempted = false;
     await withCleanup(async () => {
-      await sourceInspector.query(`CREATE DATABASE ${name}`); databaseCreated = true;
+      await createBridgeDatabase(name); databaseCreated = true;
       await held.query("SELECT 1");
       const failure = await withCleanup(async () => { throw original; }, async () => { await runCleanup([
         { name: "disconnect wait", run: async () => { await dropBridgeDatabase(name); } },
@@ -337,11 +364,27 @@ describe("BM-015 Foundation application bridge", () => {
       expect(attempted).toBe(true);
       expect((await held.query("SELECT 1 AS alive")).rows).toEqual([{ alive: 1 }]);
     }, async () => {
-      await runCleanup([
-        { name: "release held backend", run: async () => { await held.end(); } },
-        { name: "drop regression database", run: async () => { if (databaseCreated) await dropBridgeDatabase(name); } },
-        { name: "verify regression database absent", run: async () => { await assertBridgeAbsent(name); } }
-      ]);
+      bridgeTeardowns.push({ name: "retained-client regression disposal", run: async () => {
+        await runCleanup([
+          { name: "release held backend", run: async () => { await endOwnedDatabasePool(held); } },
+          { name: "drop regression database", run: async () => { if (databaseCreated) await dropBridgeDatabase(name); } },
+          { name: "verify regression database absent", run: async () => { await assertBridgeAbsent(name); } }
+        ]);
+      } });
+    });
+  });
+
+  it("rejects protected names and existing databases without assuming ownership", async () => {
+    await expect(dropBridgeDatabase("bm_test")).rejects.toThrow("Not an exact disposable bridge database.");
+    const name = `bm015_bridge_${randomBytes(8).toString("hex")}`;
+    let owned = false;
+    await withCleanup(async () => {
+      await createBridgeDatabase(name); owned = true;
+      await expect(createBridgeDatabase(name)).rejects.toThrow("Generated bridge database already exists; refusing ownership.");
+      expect((await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname=$1", [name])).rowCount).toBe(1);
+      expect((await sourceInspector.query("SELECT 1 FROM pg_database WHERE datname='bm_test'")).rowCount).toBe(1);
+    }, async () => {
+      bridgeTeardowns.push({ name: "protected-name regression disposal", run: async () => { if (owned) await dropBridgeDatabase(name); } });
     });
   });
 
@@ -395,14 +438,14 @@ describe("BM-015 Foundation application bridge", () => {
     expect(classifyTimekeepingError(raw)).toBeUndefined();
     const workerBase=process.env.TEST_WORKER_DATABASE_URL;
     if (!workerBase) throw new Error("Bridge ACL proof requires TEST_WORKER_DATABASE_URL.");
-    const worker=createDatabasePool(databaseUrl(workerBase));
+    const worker=createOwnedDatabasePool(databaseUrl(workerBase));
     await withCleanup(async () => {
       const denied=await getOwnUnscheduledWork(worker,{
         sessionId:randomUUID(),exceptionId:randomUUID()
       }).then(()=>null,(error:unknown)=>error);
       expect(denied).toMatchObject({code:"42501"});
       expect(classifyTimekeepingError(denied)).toBeUndefined();
-    }, async () => { await worker.end(); });
+    }, async () => { await endOwnedDatabasePool(worker); });
   });
   it("enforces exact-ID personal time-log correction and replays one logical command", async () => {
     const target=await fixture("bridge-log");
@@ -895,7 +938,7 @@ describe("BM-015 Foundation application bridge", () => {
     const marker=`bm015_replay_${randomBytes(5).toString("hex")}`;
     const racerUrl=new URL(databaseUrl(testRuntimeUrl));
     racerUrl.searchParams.set("application_name",marker);
-    const racer=createDatabasePool(racerUrl.toString());
+    const racer=createOwnedDatabasePool(racerUrl.toString());
     let invalidatorOpen=false;
     let replayWork: Promise<unknown> | undefined;
     await withCleanup(async () => {
@@ -968,7 +1011,7 @@ describe("BM-015 Foundation application bridge", () => {
       { name: "rollback first invalidation", run: async () => { if (invalidatorOpen) await invalidator.query("ROLLBACK"); } },
       { name: "release first invalidator", run: async () => { invalidator.release(invalidatorOpen); } },
       { name: "settle replay", run: async () => { await replayWork; } },
-      { name: "close replay pool", run: async () => { await racer.end(); } }
+      { name: "close replay pool", run: async () => { await endOwnedDatabasePool(racer); } }
     ]); });
   });
 
@@ -996,7 +1039,7 @@ describe("BM-015 Foundation application bridge", () => {
     const writerMarker=`bm015_fence_writer_${randomBytes(4).toString("hex")}`;
     const writerUrl=new URL(databaseUrl(testRuntimeUrl));
     writerUrl.searchParams.set("application_name",writerMarker);
-    const legacyWriter=createDatabasePool(writerUrl.toString());
+    const legacyWriter=createOwnedDatabasePool(writerUrl.toString());
     let readerOpen=false;
     let legacyWork: Promise<unknown> | undefined;
     await withCleanup(async () => {
@@ -1025,7 +1068,7 @@ describe("BM-015 Foundation application bridge", () => {
       { name: "rollback fenced reader", run: async () => { if (readerOpen) await reader.query("ROLLBACK"); } },
       { name: "release fenced reader", run: async () => { reader.release(readerOpen); } },
       { name: "settle legacy writer", run: async () => { await legacyWork; } },
-      { name: "close legacy writer", run: async () => { await legacyWriter.end(); } }
+      { name: "close legacy writer", run: async () => { await endOwnedDatabasePool(legacyWriter); } }
     ]); });
 
     const refreshed=await listOwnUnscheduledWork(runtime(),{sessionId:alice.sessionId,limit:1});
@@ -1034,7 +1077,7 @@ describe("BM-015 Foundation application bridge", () => {
     const marker=`bm015_fence_reader_${randomBytes(4).toString("hex")}`;
     const readerUrl=new URL(databaseUrl(testRuntimeUrl));
     readerUrl.searchParams.set("application_name",marker);
-    const continuationReader=createDatabasePool(readerUrl.toString());
+    const continuationReader=createOwnedDatabasePool(readerUrl.toString());
     let writerOpen=false;
     let continuationWork: Promise<unknown> | undefined;
     await withCleanup(async () => {
@@ -1066,7 +1109,7 @@ describe("BM-015 Foundation application bridge", () => {
       { name: "rollback fence writer", run: async () => { if (writerOpen) await writer.query("ROLLBACK"); } },
       { name: "release fence writer", run: async () => { writer.release(writerOpen); } },
       { name: "settle continuation", run: async () => { await continuationWork; } },
-      { name: "close continuation reader", run: async () => { await continuationReader.end(); } }
+      { name: "close continuation reader", run: async () => { await endOwnedDatabasePool(continuationReader); } }
     ]); });
   });
 });

@@ -11,7 +11,7 @@ async function fixture(browser:Parameters<typeof actorContext>[0],width:number){
  const date=new Date().toISOString().slice(0,10);
  const response=await worker.request.post(`${root}/contributions`,{headers:writes(),data:{business_date:date,component:'Lottery Sales',field:'Actual',amount:{currency:'USD',minor_units:'10000'}}});
  expect(response.status()).toBe(201);const row=await response.json() as {id:string};
- const page=await worker.newPage();await page.setViewportSize({width,height:900});await page.goto(`/operations?location=${loc}`);
+ const page=await worker.newPage();await page.setViewportSize({width,height:900});await page.goto(`/operations?module=lottery&location=${loc}`);
  await page.getByRole('button',{name:'View Lottery Sales Actual history',exact:true}).click();
  await page.getByLabel('Correct Lottery amount',{exact:true}).fill('101.00');await page.getByLabel('Lottery correction reason',{exact:true}).fill('Retain my draft');
  const permissions=async(actions:string[])=>{await inspect.query("UPDATE bm.permission_grants SET actions=CASE WHEN cardinality($3::text[])>0 THEN $3::text[] ELSE actions END,revoked_at=CASE WHEN cardinality($3::text[])=0 THEN statement_timestamp() ELSE NULL END,version=version+1 WHERE tenant_id=$1 AND membership_id=$2 AND feature='operations'",[target.tenantId,actor.membershipId,actions]);};
@@ -98,7 +98,7 @@ for(const width of [1280,390]){
    expect((await f.submit()).status()).toBe(409);await started.promise;await noActions(f.page);
    if(switchTo==='close')await f.page.getByRole('button',{name:'Close Lottery history',exact:true}).click();
    else if(switchTo==='date')await f.page.getByLabel('Business date',{exact:true}).fill(new Date(Date.parse(f.date+'T00:00:00Z')-86400000).toISOString().slice(0,10));
-   else await f.page.goto(`/operations?location=${f.otherLocation}`);
+   else await f.page.goto(`/operations?module=lottery&location=${f.otherLocation}`);
    held.resolve();await done.promise;
    await f.page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
    await noActions(f.page);await expect(f.page.getByRole('heading',{name:'Lottery cell history',exact:true})).toBeHidden();
@@ -115,7 +115,7 @@ for(const width of [1280,390]){
    if(switchTo==='close'){
     await f.page.getByRole('button',{name:'Close Lottery history',exact:true}).click();
    }else if(switchTo==='date')await f.page.getByLabel('Business date',{exact:true}).fill(new Date(Date.parse(f.date+'T00:00:00Z')-86400000).toISOString().slice(0,10));
-   else if(switchTo==='location')await f.page.goto(`/operations?location=${f.otherLocation}`);
+   else if(switchTo==='location')await f.page.goto(`/operations?module=lottery&location=${f.otherLocation}`);
    else if(switchTo==='record'){await f.page.getByRole('button',{name:'View Lottery Sales Registered history',exact:true}).click();await expect(f.page.getByText(/Lottery Sales · Registered/)).toBeVisible();}
    else{
     await f.page.getByRole('button',{name:'View Lottery Sales Actual history',exact:true}).click();await f.page.getByLabel('Correct Lottery amount',{exact:true}).fill('101.00');await f.page.getByLabel('Lottery correction reason',{exact:true}).fill('Denied after held read');await f.concurrent();await f.permissions(['view']);expect((await f.submit()).status()).toBe(404);await expect(f.page.getByText(/Current revision 2/)).toBeVisible();

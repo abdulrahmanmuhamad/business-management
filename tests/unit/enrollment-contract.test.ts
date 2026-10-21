@@ -143,10 +143,19 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("af72e1280d914675f25fdcba36f9fe55bd78d06d48fcee561ce08cab397a6203");
+      .toBe("fdbaa91478e50831a9a347a2fe367412ad8c1bdbacdafb1df4d4d5d63b10cc59");
+    const bm024Parent = execFileSync('git', ['show', '62fa8e37703db95b9032f5fefee9216d75047149:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(bm024Parent).digest('hex')).toBe('af72e1280d914675f25fdcba36f9fe55bd78d06d48fcee561ce08cab397a6203');
+    const unchangedReadback = JSON.parse(canonical.toString('utf8'));
+    const beforeReadback = JSON.parse(bm024Parent.toString('utf8'));
+    expect(unchangedReadback.components.schemas.SavedPosSales).toEqual({ $ref: 'schemas.json#/$defs/SavedPosSales' });
+    Reflect.deleteProperty(unchangedReadback.components.schemas, 'SavedPosSales');
+    const reportPath = '/locations/{locationId}/pos-reports/{reportId}';
+    unchangedReadback.paths[reportPath].get.description = beforeReadback.paths[reportPath].get.description;
+    expect(unchangedReadback).toEqual(beforeReadback);
     const bm018Base=execFileSync('git',['show','c213c20c7fe2d4ee4f33b6d02a2867d4ec150560:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(bm018Base).digest('hex')).toBe('67e1399c24f8c1e6c42ea38031bf2a2cffd98064c03dff5b771cc489cce75755');
-    const bm019Base=JSON.parse(canonical.toString('utf8'));
+    const bm019Base=JSON.parse(bm024Parent.toString('utf8'));
     for(const path of ['/locations/{locationId}/pnc-windows','/locations/{locationId}/pnc-windows/{windowId}/comparison','/locations/{locationId}/pnc-windows/{windowId}/reconciliation-history','/locations/{locationId}/pnc-reconciliations/{reconciliationId}/inputs','/locations/{locationId}/pnc-reconciliation-operations/{operationId}'])Reflect.deleteProperty(bm019Base.paths,path);
     for(const name of ['PncWindowPage','PncComparisonOverview','PncReconciliationPage','PncReconciliationInputs','PncReconciliationOperation'])Reflect.deleteProperty(bm019Base.components.schemas,name);
     expect(bm019Base).toEqual(JSON.parse(bm018Base.toString('utf8')));

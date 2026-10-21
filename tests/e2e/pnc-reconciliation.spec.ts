@@ -29,7 +29,7 @@ for(const width of [1280,390])test(`BM-019 R1 exact aggregate HTTP, display and 
   await f.drop('9223372036854775807');const second=await reconcile();
   expect(second.recorded_total).toEqual({currency:'USD',minor_units:'27670116110564327421'});
   expect(second.difference).toEqual({currency:'USD',minor_units:'-18446744073709551614'});
-  const page=await ctx.newPage();await page.setViewportSize({width,height:900});await page.goto('/operations?location='+f.location);
+  const page=await ctx.newPage();await page.setViewportSize({width,height:900});await page.goto('/operations?module=pnc&location='+f.location);
   const panel=page.getByRole('region',{name:'PNC reconciliation'});
   await panel.getByRole('button',{name:'Browse PNC windows'}).click();await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();
   await expect(panel.getByText('USD 27670116110564327421 minor units',{exact:true})).toBeVisible();
@@ -52,7 +52,7 @@ for(const width of [1280,390])test(`BM-019 comparison, queued rerun, stale input
  const f=await reconciliationFixture(runtime,inspector,db,{timezone:'America/New_York',start:'2026-10-13T02:00:00Z',end:'2026-10-14T02:00:00Z'});await f.drop();
  const ctx=await actorContext(browser,{userId:f.actor,sessionId:f.sessionId,sessionToken:f.sessionToken,employeeLocationIds:[]});
  try{
-  const page=await ctx.newPage();await page.setViewportSize({width,height:900});await page.goto('/operations?location='+f.location);
+  const page=await ctx.newPage();await page.setViewportSize({width,height:900});await page.goto('/operations?module=pnc&location='+f.location);
   const panel=page.getByRole('region',{name:'PNC reconciliation'});await panel.getByRole('button',{name:'Browse PNC windows'}).click();
   await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();await expect(panel.getByText('Difference = report total − recorded total')).toBeVisible();
   const accepted=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/reconciliations'));await panel.getByRole('button',{name:'Run reconciliation',exact:true}).click();const firstReceipt=await(await accepted).json();await expect(panel.getByText('Queued. This receipt is not a completed reconciliation.')).toBeVisible();
@@ -93,7 +93,7 @@ test('BM-019 delegated manager and assignment-based employee comparison perspect
   const sessionId=randomUUID(),sessionToken=randomUUID();await runtime.query("INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '1 hour','passkey',clock_timestamp(),$4)",[sessionId,userId,sessionToken,f.tenant]);
   const context=await actorContext(browser,{userId,sessionId,sessionToken,membershipId,employeeLocationIds:[relation]});
   try{
-   const page=await context.newPage();await page.setViewportSize({width:390,height:900});await page.goto('/operations?location='+f.location);
+   const page=await context.newPage();await page.setViewportSize({width:390,height:900});await page.goto('/operations?module=pnc&location='+f.location);
    const panel=page.getByRole('region',{name:'PNC reconciliation'});await expect(panel).toBeVisible();await panel.getByRole('button',{name:'Browse PNC windows'}).click();await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();
    if(role==='manager')await expect(panel.getByRole('button',{name:'Run reconciliation',exact:true})).toBeVisible();
    else{await expect(panel.getByRole('button',{name:'Run reconciliation',exact:true})).toHaveCount(0);expect((await context.request.post('/api/v1/locations/'+f.location+'/pnc-windows/'+f.report.window_id+'/reconciliations',{headers:mutationHeaders(),data:f.command()})).status()).toBe(404);}

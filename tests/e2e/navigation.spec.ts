@@ -535,7 +535,7 @@ test("implemented module pages render without overflow across release viewports"
 
   await signInWithOtp(page, request, fixture.ownerEmail);
   const modules = [
-    ["operations", "Operations"], ["schedule", "Schedules And Access Windows"],
+    ["operations", "Daily Operations"], ["schedule", "Schedules And Access Windows"],
     ["workforce", "Schedule And Workforce"], ["pay", "Pay, Advances And Repayments"],
     ["pos", "POS Reports And Evidenced Sales"], ["administration", "Access And Support Administration"]
   ] as const;

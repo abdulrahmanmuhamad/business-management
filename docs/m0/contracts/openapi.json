@@ -11666,7 +11666,7 @@
       "get": {
         "operationId": "getPosReport",
         "summary": "getPosReport",
-        "description": "Authorized report/evidence projection; no sensitive original via metadata.",
+        "description": "Read exact report metadata. saved_sales is independently authorized by sales_categories.view with operations.* fields; unavailable conceals sales existence. Recorded Void is persisted exact money or null for missing. No economic/history effects.",
         "parameters": [
           {
             "name": "locationId",
@@ -20821,6 +20821,7 @@
       "ReportSubmissionCreate": {
         "$ref": "schemas.json#/$defs/ReportSubmissionCreate"
       },
+      "SavedPosSales": { "$ref": "schemas.json#/$defs/SavedPosSales" },
       "PosReport": {
         "$ref": "schemas.json#/$defs/PosReport"
       },

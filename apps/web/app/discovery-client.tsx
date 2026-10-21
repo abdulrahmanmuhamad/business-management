@@ -26,7 +26,8 @@ function mergeUnique(previous: readonly ApiRecord[], incoming: readonly ApiRecor
   })];
 }
 
-export function useDiscovery(endpoint: string, kind: string, limit = 25, enabled = true): DiscoveryController {
+export function useDiscovery(endpoint: string, kind: string, limit = 25, enabled = true,
+  onFailure?: (error: unknown) => void, retainWhileRefreshing = false): DiscoveryController {
   const [items, setItems] = useState<readonly ApiRecord[]>([]);
   const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
@@ -38,7 +39,7 @@ export function useDiscovery(endpoint: string, kind: string, limit = 25, enabled
     const current = ++generation.current;
     setStatus("loading");
     if (reset) {
-      setItems([]);
+      if (!retainWhileRefreshing) setItems([]);
       setCursor(null);
     }
     const parameters = new URLSearchParams({ kind, limit: String(limit) });
@@ -52,12 +53,13 @@ export function useDiscovery(endpoint: string, kind: string, limit = 25, enabled
       setItems((previous) => reset ? mergeUnique([], incoming) : mergeUnique(previous, incoming));
       setCursor(next);
       setStatus(incoming.length === 0 && reset ? "empty" : next === null ? "exhausted" : "ready");
-    } catch {
+    } catch (error) {
       if (generation.current !== current) return;
       setCursor(null);
       setStatus(reset ? "failed" : "stale");
+      onFailure?.(error);
     }
-  }, [endpoint, kind, limit]);
+  }, [endpoint, kind, limit, onFailure, retainWhileRefreshing]);
 
   useEffect(() => {
     generation.current += 1;

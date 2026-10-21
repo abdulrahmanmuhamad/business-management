@@ -98,7 +98,7 @@ test("Operations lists paginate independently and selector-free PNC configuratio
     expect(seeded.vendorIds).toHaveLength(51);
 
     await page.goto(`/operations?location=${locationId}`);
-    await expect(page.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
     await page.getByLabel("Business date").fill("2026-09-25");
     const safePanel = panelWithHeading(page, "Safe Drops");
     const payoutPanel = panelWithHeading(page, "Payouts");
@@ -218,7 +218,7 @@ test("Operations lists paginate independently and selector-free PNC configuratio
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(payoutForm.getByLabel("Permanent vendor")).toBeVisible();
     await page.setViewportSize({ width: 1366, height: 820 });
-    await expect(page.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
 
     const expectedConflict = apiIssues.findIndex((issue) => issue.startsWith("409 GET "));
     if (expectedConflict >= 0) apiIssues.splice(expectedConflict, 1);

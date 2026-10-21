@@ -1,0 +1,59 @@
+"use client";
+import { useEffect, useState, type ComponentProps } from "react";
+import { dailyDate, dailyModule, type DailyModule } from "../../lib/daily-context";
+import { OperationsClient } from "./operations-client";
+import { PosClient, type PosCapabilities } from "../pos/pos-client";
+import { PncClient } from "./pnc-client";
+import { PncReconciliationClient } from "./pnc-reconciliation-client";
+import { EbtCard } from "./ebt-card";
+import { LotteryCard } from "./lottery-card";
+import { FuelCard } from "./fuel-card";
+
+type Props = { readonly operations: ComponentProps<typeof OperationsClient>; readonly initialDate: string;
+  readonly initialModule: DailyModule; readonly restaurant: boolean; readonly pos: PosCapabilities;
+  readonly canApprove: boolean; readonly fuelCreate: boolean; readonly fuelShift: string | null;
+  readonly actorId:string; readonly posAuthorityContext: string; readonly fuelLateCorrection:boolean; readonly ebtAvailable: boolean };
+
+export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, canApprove, fuelCreate, fuelShift, actorId, posAuthorityContext, fuelLateCorrection, ebtAvailable }: Props) {
+  const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
+  const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
+  const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: "Safe Drops & Payouts" }, { id: "pos", label: "POS & Sales" },
+    ...(!restaurant ? [{ id: "fuel" as const, label: "Fuel" }] : []),
+    ...(ebtAvailable && operations.ebtEnabled ? [{ id: "ebt" as const, label: "EBT" }] : []),
+    ...(operations.lotteryAvailable && (lottery.enabled || operations.canLotterySettings && !restaurant) ? [{ id: "lottery" as const, label: "Lottery" }] : []),
+    ...(!restaurant ? [{ id: "pnc" as const, label: "PNC Reports & Comparison" }] : [])];
+  const selected = modules.some(item => item.id === module) ? module : "cash";
+  function navigate(nextDate: string, nextModule: DailyModule) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("date", nextDate); url.searchParams.set("module", nextModule);
+    window.history.pushState(null, "", url); setDate(nextDate); setModule(nextModule);
+  }
+  useEffect(() => {
+    const back = () => { const q = new URLSearchParams(window.location.search); setDate(dailyDate(q.get("date"), initialDate)); setModule(dailyModule(q.get("module"))); };
+    window.addEventListener("popstate", back); return () => window.removeEventListener("popstate", back);
+  }, [initialDate]);
+  return <div className="module-stack">
+    <section className="module-hero"><p className="module-eyebrow">{operations.locationName}</p><h1>Daily Operations</h1>
+      <p>Review each module separately. Report receipt, completeness and PNC reconciliation are independent.</p>
+      <a className="text-link" href="/my-entries">My entries and corrections</a>{" · "}<a className="text-link" href={`/workforce?location=${operations.locationId}`}>Weekly workforce</a>
+    </section>
+    <label className="form-field">Business date<input type="date" value={date} onChange={event => { const next = dailyDate(event.target.value, ""); if (next) navigate(next, selected); }} /></label>
+    <nav className="daily-navigation" aria-label="Daily modules">{modules.map(item => <a key={item.id} className="module-button module-button--secondary"
+      aria-current={selected === item.id ? "page" : undefined} href={`?location=${operations.locationId}&date=${date}&module=${item.id}`}
+      onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); navigate(date, item.id); } }}>{item.label}</a>)}</nav>
+    {!operations.ebtEnabled && ebtAvailable && <p className="field-note">EBT is disabled for this location.</p>}
+    {!lottery.enabled && operations.lotteryAvailable && selected !== "lottery" && <p className="field-note">Lottery is disabled for this location.</p>}
+    {!ebtAvailable && <p role="alert">EBT configuration is unavailable. Reload to retry.</p>}
+    {!operations.lotteryAvailable && <p role="alert">Lottery configuration is unavailable. Reload to retry.</p>}
+    {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>
+      {selected === "cash" && <OperationsClient {...operations} dailyBusinessDate={date} />}
+      {selected === "pos" && <PosClient authorityContext={posAuthorityContext} locationId={operations.locationId} locationName={operations.locationName} capabilities={pos} businessDate={date} />}
+      {selected === "fuel" && <FuelCard locationId={operations.locationId} businessDate={date} timezone={operations.timezone} canCreate={fuelCreate} shiftId={fuelShift} canEdit={operations.canEdit} canCancel={operations.canCancel} actorId={actorId} employee={operations.isEmployee} lateCorrection={fuelLateCorrection} evaluatedAt={operations.evaluatedAt} />}
+      {selected === "ebt" && <EbtCard locationId={operations.locationId} businessDate={date} />}
+      {selected === "lottery" && <LotteryCard locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
+      {selected === "pnc" && <div className="module-stack"><p role="note">PNC periods follow the report’s authoritative endpoints. The selected daily business date does not filter or change period membership. Reg Safe is separate.</p>
+        <PncClient locationId={operations.locationId} canCreate={pos.canSubmitResponsible || pos.canOverrideReport} canReview={canApprove} membershipId={operations.isEmployee ? operations.membershipId : undefined} />
+        <PncReconciliationClient locationId={operations.locationId} /></div>}
+    </div>}
+  </div>;
+}

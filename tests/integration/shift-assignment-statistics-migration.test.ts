@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished } from 'vitest';
 import { pncFixture, pncSyntheticFields, pncSyntheticRefs } from '../support/pnc-ingestion-fixture.js';
 import { createOwnedDatabasePool, endOwnedDatabasePool } from '../support/owned-database-pool.js';
 import { cleanupDisposableDatabase } from '../support/disposable-database.mjs';
@@ -52,9 +52,13 @@ async function fixture() {
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
   };
   return { owner, runtime, run, add074, fingerprint, close: async () => {
-    try { await cleanupDisposableDatabase({ admin, name, owned: true, closeClients: async () => {
-      await endOwnedDatabasePool(runtime); await endOwnedDatabasePool(owner);
-    } }); } finally { rmSync(directory, { recursive: true, force: true }); }
+    onTestFinished(async () => {
+      try { await cleanupDisposableDatabase({ admin, name, owned: true, closeClients: async () => {
+        const closed = await Promise.allSettled([endOwnedDatabasePool(runtime), endOwnedDatabasePool(owner)]);
+        const errors = closed.filter(result => result.status === 'rejected').map(result => result.reason);
+        if (errors.length) throw new AggregateError(errors, 'Migration fixture client shutdown failed.');
+      } }); } finally { rmSync(directory, { recursive: true, force: true }); }
+    }, 60_000);
   } };
 }
 

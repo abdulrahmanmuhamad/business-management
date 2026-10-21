@@ -142,6 +142,13 @@ describe("BM-017 POS HTTP boundary", () => {
   });
 
   it("keeps serializers allow-listed and maps only structured errors", async () => {
+    const persisted = {
+      id: id(1), version: 1, business_date: "2026-09-14", evidence_id: id(2), evidence_version: 1,
+      submitted_by: id(3), submitted_at: "2026-09-14T12:00:00Z", shift_assignment_id: null,
+      receipt: "received" as const, review: "not_reviewed" as const, supersedes_id: null,
+      saved_sales: { state: "recorded" as const, id: id(4), version: 1, void_total: { ...money("0"), private_source: "secret" }, private_note: "secret" }
+    };
+    expect(projectPosReport(persisted).saved_sales).toEqual({ state: "recorded", id: id(4), version: 1, void_total: money("0") });
     expect(projectPosReport({
       id: id(1), version: 1, business_date: "2026-09-14", evidence_id: id(2),
       evidence_version: 1, submitted_by: id(3), submitted_at: "2026-09-14T12:00:00Z",

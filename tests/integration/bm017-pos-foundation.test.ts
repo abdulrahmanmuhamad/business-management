@@ -515,7 +515,7 @@ describe("BM-017 POS report Foundation behavior", () => {
     })).rejects.toMatchObject({ code: "BM409" });
     expect(await getPosReport(pool, {
       sessionId: target.owner.sessionId, locationId: target.locationId, reportId: first.id
-    })).toEqual(first);
+    })).toEqual({ ...first, saved_sales: { state: "not_recorded" } });
 
     const replacementEvidence = await evidence(target);
     const replacement = await submitPosReport(pool, {

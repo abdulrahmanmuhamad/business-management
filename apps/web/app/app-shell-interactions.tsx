@@ -26,6 +26,10 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
     if (!options.some((option) => option.value === value)) return;
     setIsNavigating(true);
     const query = new URLSearchParams({ location: value });
+    if (pathname === "/operations") {
+      const current = new URLSearchParams(window.location.search);
+      for (const field of ["date", "module"]) { const retained = current.get(field); if (retained) query.set(field, retained); }
+    }
     router.push(`${pathname}?${query.toString()}`);
   }
 

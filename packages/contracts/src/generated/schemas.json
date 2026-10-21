@@ -5186,6 +5186,66 @@
       ],
       "description": "Replacement requires expected_replaced_version and atomic current-report-head check; concurrent replacements conflict. New submission omits replacement version."
     },
+    "SavedPosSales": {
+      "description": "Exact persisted sales for this report/source version. Unavailable never reveals existence; not_recorded is authorized absence; null Void is missing, not zero.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "unavailable"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "not_recorded"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "const": "recorded"
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            },
+            "version": {
+              "$ref": "#/$defs/Version"
+            },
+            "void_total": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NonnegativeMoney"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "version",
+            "void_total"
+          ]
+        }
+      ]
+    },
     "PosReport": {
       "type": "object",
       "additionalProperties": false,
@@ -5246,6 +5306,9 @@
               "type": "null"
             }
           ]
+        },
+        "saved_sales": {
+          "$ref": "#/$defs/SavedPosSales"
         }
       },
       "required": [
@@ -5260,7 +5323,8 @@
         "receipt",
         "review",
         "supersedes_id"
-      ]
+      ],
+      "description": "Receipt metadata. Exact GET adds optional saved_sales; receipt mutations and historical idempotent responses retain their original shape. Sales requires separate sales_categories view and operations.* field authority; report/evidence access alone is insufficient."
     },
     "SalesCreate": {
       "type": "object",

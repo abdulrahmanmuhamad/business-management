@@ -11,7 +11,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}])test(`BM-
   await grantPermission(pool,target,manager,loc,"operations",["view","create","edit","cancel","manage_settings"],["operations.*"]);
   const owner=await actorContext(browser,target.owner),worker=await actorContext(browser,employee),coworker=await actorContext(browser,other),management=await actorContext(browser,manager);
   try {
-    const page=await owner.newPage();await page.setViewportSize(viewport);await page.goto(`/operations?location=${loc}`);
+    const page=await owner.newPage();await page.setViewportSize(viewport);await page.goto(`/operations?module=lottery&location=${loc}`);
     const card=page.getByRole("region",{name:"Lottery",exact:true});await expect(card.getByText("Lottery is disabled for this location.")).toBeVisible();
     const date=new Date().toISOString().slice(0,10),data={business_date:date,component:"Lottery Sales",field:"Actual",amount:{currency:"USD",minor_units:"142000"}};
     expect((await worker.request.post(`${root}/contributions`,{headers:writes(),data})).status()).toBe(404);
@@ -19,7 +19,7 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}])test(`BM-
     const previousDate=new Date(Date.parse(date+"T00:00:00Z")-86400000).toISOString().slice(0,10);
     await page.getByLabel("Business date",{exact:true}).fill(previousDate);await expect(card.getByRole("heading",{name:"Lottery Sales",exact:true})).toBeVisible();
     await page.getByLabel("Business date",{exact:true}).fill(date);await expect(card.getByRole("heading",{name:"Lottery Sales",exact:true})).toBeVisible();
-    const a=await worker.newPage();await a.setViewportSize(viewport);await a.goto(`/operations?location=${loc}`);
+    const a=await worker.newPage();await a.setViewportSize(viewport);await a.goto(`/operations?module=lottery&location=${loc}`);
     await a.getByLabel("Lottery Sales Actual amount",{exact:true}).fill("1420.00");await a.getByRole("button",{name:"Save Lottery Sales Actual",exact:true}).click();await expect(a.getByText("Lottery cell saved.",{exact:true})).toBeVisible();
     for(const [component,actual,registered] of [["Lottery Sales","142000","140000"],["Lottery Payouts","57000","58000"],["Scratch-Off Sales","88000","90000"]]){
       if(component!=="Lottery Sales")expect((await worker.request.post(`${root}/contributions`,{headers:writes(),data:{...data,component,amount:{currency:"USD",minor_units:actual}}})).status()).toBe(201);
@@ -58,6 +58,6 @@ for(const viewport of [{width:1280,height:900},{width:390,height:844}])test(`BM-
     await card.getByRole("button",{name:"Disable Lottery",exact:true}).click();await expect(card.getByText("Lottery is disabled for this location.",{exact:true})).toBeVisible();
     await page.getByLabel("Business date",{exact:true}).fill(previousDate);await expect(card.getByText("Lottery is disabled for this location.",{exact:true})).toBeVisible();
     await page.getByLabel("Business date",{exact:true}).fill(date);await expect(card.getByText("Lottery is disabled for this location.",{exact:true})).toBeVisible();
-    await page.goto(`/operations?location=${required(target.locations[1])}`);await expect(page.getByText("Lottery is disabled for this location.",{exact:true})).toBeVisible();
+    await page.goto(`/operations?module=lottery&location=${required(target.locations[1])}`);await expect(page.getByText("Lottery is disabled for this location.",{exact:true})).toBeVisible();
   }finally{await Promise.all([owner.close(),worker.close(),coworker.close(),management.close()]);await Promise.all([pool.end(),inspect.end()]);}
 });

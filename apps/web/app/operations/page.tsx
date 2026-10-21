@@ -1,17 +1,21 @@
-import { PncClient } from "./pnc-client";
-import { PncReconciliationClient } from "./pnc-reconciliation-client";
-import { configureLottery, configureEbt, readAuthorizedLocationAbout } from "@bm/database";
-import type { EffectiveGrant, PermissionAction } from "@bm/domain";
+import { DailyWorkspace } from "./daily-workspace";
+import { dailyDate, dailyModule } from "../../lib/daily-context";
+import { posCapabilities } from "../../lib/pos-capabilities";
+import { evidenceLocationActionAllowed } from "../../lib/evidence-security";
+
+import { configureLottery, configureEbt, evaluateLiveLocationAccess, readAuthorizedLocationAbout } from "@bm/database";
+import { authorize, type PermissionAction } from "@bm/domain";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
-import { OperationsClient } from "./operations-client";
+
 import { policyPool } from "../../lib/server-context";
 import { ebtSettingsFailure } from "../../lib/ebt-page";
 
 interface OperationsPageProps {
-  readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
+  readonly searchParams: Promise<{ readonly date?: string; readonly module?: string; readonly location?: string | readonly string[] }>;
 }
 
 export default async function OperationsPage({ searchParams }: OperationsPageProps) {
+  const query = await searchParams;
   return (
     <BusinessShell active="operations" searchParams={searchParams}>
       {({ selection, current }) => {
@@ -19,7 +23,7 @@ export default async function OperationsPage({ searchParams }: OperationsPagePro
           return <RequireLocation selection={selection} />;
         }
         return (
-          <OperationsForLocation current={current} locationId={selection.location.locationId}
+          <OperationsForLocation query={query} current={current} locationId={selection.location.locationId}
             locationName={selection.location.name} />
         );
       }}
@@ -27,29 +31,16 @@ export default async function OperationsPage({ searchParams }: OperationsPagePro
   );
 }
 
-function grantAllows(grant: EffectiveGrant, locationId: string, action: string, fields: readonly string[]) {
-  return grant.feature === "operations" && (grant.locationId === null || grant.locationId === locationId)
-    && grant.actions.includes(action as PermissionAction)
-    && fields.every((field) => grant.fields.includes("*") || grant.fields.includes(field));
-}
-
-async function OperationsForLocation({ current, locationId, locationName }: {
+async function OperationsForLocation({ query, current, locationId, locationName }: {
+  readonly query: { readonly date?: string; readonly module?: string };
   readonly current: BusinessShellState["current"];
   readonly locationId: string;
   readonly locationName: string;
 }) {
   const fields = ["operations.*"] as const;
-  const supportOperations = current.policy.support !== undefined
-    && current.policy.support.locations.includes(locationId)
-    && current.policy.support.recordTypes.includes("operations");
-  const supportAllows = (action: string) => supportOperations
-    && current.policy.support?.publicActions.includes(action as never) === true
-    && fields.every((field) => current.policy.support?.publicFields.includes("*")
-      || current.policy.support?.publicFields.includes(field));
-  const permissionAllows = (action: string) => current.policy.grants.some((grant) =>
-    grantAllows(grant, locationId, action, fields));
-  const baseAllows = (action: string) => current.policy.support === undefined
-    ? permissionAllows(action) : supportAllows(action);
+  const baseAllows = (action: PermissionAction) => authorize({ grants: current.policy.grants,
+    ...(current.policy.support === undefined ? {} : { support: current.policy.support }) },
+    { locationId, feature: "operations", action, fields, mutation: action !== "view" }).allowed;
   const employee = current.policy.membership?.role === "employee";
   const about = await readAuthorizedLocationAbout(policyPool(), {
     tenantId: current.policy.tenantId as string,
@@ -61,34 +52,29 @@ async function OperationsForLocation({ current, locationId, locationName }: {
   const canCreate = baseAllows("create");
   const canEdit = baseAllows("edit");
   const canCancel = baseAllows("cancel");
-  const canUsePayroll = current.policy.support === undefined
-    ? current.policy.grants.some((grant) => grantAllows(grant, locationId, "view", ["operations.*", "payroll"]))
-    : supportOperations && (current.policy.support?.publicFields.includes("*")
-      || (current.policy.support?.publicFields.includes("operations.*")
-        && current.policy.support?.publicFields.includes("payroll")));
-  const canViewEvidence = current.policy.membership?.role === "primary_owner"
-    || current.policy.membership?.role === "partner"
-    || current.policy.grants.some((grant) => grant.feature === "evidence"
-      && (grant.locationId === null || grant.locationId === locationId)
-      && grant.actions.includes("view"));
+  const canUsePayroll = authorize({ grants: current.policy.grants,
+    ...(current.policy.support === undefined ? {} : { support: current.policy.support }) },
+    { locationId, feature: "operations", action: "view", fields: ["operations.*", "payroll"] }).allowed;
+  const canViewEvidence = evidenceLocationActionAllowed(current.policy, locationId, "view");
   const accessMessage = !baseAllows("view") ? "Operations permission missing."
     : !canCreate ? "Operations creation permission missing." : "";
   const ebt = await configureEbt(policyPool(), { sessionId:current.session.session.id,locationId,
     ...(current.policy.supportGrantId===undefined?{}:{supportGrantId:current.policy.supportGrantId}) }).catch(ebtSettingsFailure);
   const lottery = await configureLottery(policyPool(), { sessionId:current.session.session.id,locationId,
     ...(current.policy.supportGrantId===undefined?{}:{supportGrantId:current.policy.supportGrantId}) }).catch(()=>null);
-  return <>
-    {lottery===null && <p role="alert">Lottery settings are unavailable under your current access.</p>}
-    {"error" in ebt && <p role="alert">{ebt.error}</p>}
-    {canView && <PncClient key={'pnc-'+locationId} locationId={locationId} canCreate={canCreate||baseAllows('approve')} canReview={baseAllows('approve')} />}
-    {canView && <PncReconciliationClient key={'pnc-comparison-'+locationId} locationId={locationId} />}
-    <OperationsClient lotteryAvailable={lottery!==null} lotteryEnabled={lottery?.enabled??false} lotterySettingsVersion={lottery?.version??0} canLotterySettings={baseAllows("manage_settings")} ebtEnabled={"enabled" in ebt && ebt.enabled} key={locationId} locationId={locationId} locationName={locationName}
-    defaultBusinessDate={about?.current_business_date ?? ""} canView={canView}
-    timezone={about?.timezone ?? "UTC"} businessDayCutoff={about?.business_day_cutoff ?? "00:00:00"}
-    evaluatedAt={new Date().toISOString()}
-    canCreate={canCreate} canEdit={canEdit} canCancel={canCancel}
-    canViewEvidence={canViewEvidence} canUsePayroll={canUsePayroll}
-    isEmployee={employee} membershipId={current.policy.membership?.membershipId ?? ""}
-    accessMessage={accessMessage} />
-  </>;
+  const live = employee && canCreate ? await evaluateLiveLocationAccess(policyPool(), {
+    sessionId: current.session.session.id, locationId, action: "create", fields: ["operations.*"]
+  }).catch(() => null) : null;
+  const defaultDate = about?.current_business_date ?? "";
+  return <DailyWorkspace key={locationId} initialDate={dailyDate(query.date, defaultDate)} initialModule={dailyModule(query.module)}
+    restaurant={about?.location_type === "restaurant"} pos={posCapabilities(current.policy, locationId)}
+    actorId={current.session.user.id} fuelLateCorrection={current.policy.membership?.role === "primary_owner" || current.policy.membership?.role === "partner" || current.policy.support?.mode === "FULL"}
+    canApprove={baseAllows("approve")} fuelCreate={canCreate && (!employee || live?.allowed === true && live.authority === "published_assignment")}
+    fuelShift={live?.authority === "published_assignment" ? live.authorityId : null} ebtAvailable={!("error" in ebt)}
+    operations={{ lotteryAvailable: lottery !== null, lotteryEnabled: lottery?.enabled ?? false,
+      lotterySettingsVersion: lottery?.version ?? 0, canLotterySettings: baseAllows("manage_settings"),
+      ebtEnabled: "enabled" in ebt && ebt.enabled, locationId, locationName, defaultBusinessDate: defaultDate,
+      canView, timezone: about?.timezone ?? "UTC", businessDayCutoff: about?.business_day_cutoff ?? "00:00:00",
+      evaluatedAt: new Date().toISOString(), canCreate, canEdit, canCancel, canViewEvidence, canUsePayroll,
+      isEmployee: employee, membershipId: current.policy.membership?.membershipId ?? "", accessMessage }} />;
 }

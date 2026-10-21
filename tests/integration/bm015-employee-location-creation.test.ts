@@ -1,13 +1,14 @@
+import { createOwnedDatabasePool as createDatabasePool, endOwnedDatabasePool, awaitOwnedPoolDisconnects } from "../support/owned-database-pool";
+import { dropDisposableDatabase } from "../support/disposable-database.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import type { Socket } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   assignLocation,
-  createDatabasePool,
   createEmployeeLocation,
   createTenantFoundation,
   delegatePermission,
@@ -16,6 +17,9 @@ import {
   type DatabasePool,
   type TenantClient
 } from "@bm/database";
+
+const employeeTeardowns: { name: string; run: () => Promise<void> }[] = [];
+afterEach(async () => { await runCleanup(employeeTeardowns.splice(0)); }, 60_000);
 
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -63,7 +67,7 @@ interface EmployeeLocationBackend {
 }
 async function waitForEmployeeLocationDisconnect(
   name: string, timeoutMs = 3_000,
-  onPending = (backends: EmployeeLocationBackend[]): void => {
+  onPending: (backends: EmployeeLocationBackend[]) => void | Promise<void> = (backends) => {
     console.info("BM-015 employee-location disconnect pending", { database: name, backends });
   }
 ): Promise<void> {
@@ -78,7 +82,7 @@ async function waitForEmployeeLocationDisconnect(
          FROM pg_stat_activity WHERE datname=$1 ORDER BY pid LIMIT 20`, [name]
     );
     if (result.rows.length === 0) return;
-    if (!reported) { reported = true; onPending(result.rows); }
+    if (!reported) { reported = true; await onPending(result.rows); }
     if (performance.now() >= deadline) {
       throw new Error(`Exact employee-location database still has backends: ${JSON.stringify(result.rows)}`);
     }
@@ -87,10 +91,10 @@ async function waitForEmployeeLocationDisconnect(
 }
 
 async function dropEmployeeLocationDatabase(
-  name: string, onPending?: (backends: EmployeeLocationBackend[]) => void
+  name: string, onPending?: (backends: EmployeeLocationBackend[]) => void | Promise<void>
 ): Promise<void> {
   await waitForEmployeeLocationDisconnect(name, 3_000, onPending);
-  await source.query(`DROP DATABASE ${name}`);
+  await dropDisposableDatabase(source, name);
 }
 
 async function assertEmployeeLocationAbsent(name: string): Promise<void> {
@@ -112,17 +116,17 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await runCleanup([
-    { name: "close runtime pool", run: async () => { await runtime?.end(); } },
-    { name: "close migration pool", run: async () => { await migration?.end(); } },
+    { name: "close runtime pool", run: async () => { if (runtime) await endOwnedDatabasePool(runtime); } },
+    { name: "close migration pool", run: async () => { if (migration) await endOwnedDatabasePool(migration); } },
     { name: "drop exact employee-location test database", run: async () => {
       if (created) await dropEmployeeLocationDatabase(databaseName);
     } },
     { name: "verify exact employee-location test database absent", run: async () => {
       if (created) await assertEmployeeLocationAbsent(databaseName);
     } },
-    { name: "close source pool", run: async () => { await source.end(); } }
+    { name: "close source pool", run: async () => { await endOwnedDatabasePool(source); } }
   ]);
-});
+}, 60_000);
 
 interface Actor { userId: string; membershipId: string; sessionId: string }
 interface TenantFixture { tenantId: string; locationId: string; otherLocationId: string; owner: Actor }
@@ -226,25 +230,29 @@ describe("BM-015 employee-location creation capability", () => {
       await expect(source.query(`DROP DATABASE ${name} WITH (FORCE)`))
         .rejects.toMatchObject({ code: "42501", message: "permission denied to terminate process" });
       let observed = false;
-      await dropEmployeeLocationDatabase(name, (backends) => {
+      await waitForEmployeeLocationDisconnect(name, 3_000, async (backends) => {
         expect(backends).toHaveLength(1);
         expect(backends[0]?.pid).toBe(diagnostic.rows[0]?.pid);
         observed = true;
         stream?.uncork();
+        await awaitOwnedPoolDisconnects(closing);
       });
       expect(observed).toBe(true);
-      await assertEmployeeLocationAbsent(name); databaseCreated = false;
+      // Successful deletion and absence verification run in the teardown hook.
       expect((await source.query<{ database: string }>("SELECT current_database() AS database")).rows)
         .toEqual([{ database: "bm_test" }]);
     }, async () => {
-      stream?.uncork(); client?.release();
-      await runCleanup([
-        { name: "close regression runtime", run: async () => { if (!ended) await closing.end(); } },
-        { name: "drop regression database", run: async () => {
-          if (databaseCreated) await dropEmployeeLocationDatabase(name);
-        } },
-        { name: "verify regression database absent", run: async () => { await assertEmployeeLocationAbsent(name); } }
-      ]);
+      employeeTeardowns.push({ name: "disconnect regression disposal", run: async () => {
+        stream?.uncork(); client?.release();
+        await runCleanup([
+          { name: "close regression runtime", run: async () => { if (!ended) await closing.end(); } },
+          { name: "await physical disconnect", run: () => awaitOwnedPoolDisconnects(closing) },
+          { name: "drop regression database", run: async () => {
+            if (databaseCreated) await dropEmployeeLocationDatabase(name);
+          } },
+          { name: "verify regression database absent", run: async () => { await assertEmployeeLocationAbsent(name); } }
+        ]);
+      } });
     });
   });
 
@@ -275,13 +283,15 @@ describe("BM-015 employee-location creation capability", () => {
       expect((await source.query<{ database: string }>("SELECT current_database() AS database")).rows)
         .toEqual([{ database: "bm_test" }]);
     }, async () => {
-      await runCleanup([
-        { name: "release held backend", run: async () => { await held.end(); } },
-        { name: "drop regression database", run: async () => {
-          if (databaseCreated) await dropEmployeeLocationDatabase(name);
-        } },
-        { name: "verify regression database absent", run: async () => { await assertEmployeeLocationAbsent(name); } }
-      ]);
+      employeeTeardowns.push({ name: "retained-client regression disposal", run: async () => {
+        await runCleanup([
+          { name: "release held backend", run: async () => { await endOwnedDatabasePool(held); } },
+          { name: "drop regression database", run: async () => {
+            if (databaseCreated) await dropEmployeeLocationDatabase(name);
+          } },
+          { name: "verify regression database absent", run: async () => { await assertEmployeeLocationAbsent(name); } }
+        ]);
+      } });
     });
   });
 

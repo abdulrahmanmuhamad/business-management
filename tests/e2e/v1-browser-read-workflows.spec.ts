@@ -270,7 +270,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
         total: { currency: "USD", minor_units: "0" }
       }
     });
-    await expect(ownerPage.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
     const discoveryHttp=await ownerPage.evaluate(async({location,other})=>{const first=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1`),body=await first.json() as {next_cursor:string};const [payload,tag]=body.next_cursor.split(".");if(payload===undefined||tag===undefined)throw new Error("Discovery cursor is malformed.");const changedTag=`${tag.startsWith("A")?"B":"A"}${tag.slice(1)}`;const tampered=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1&cursor=${encodeURIComponent(`${payload}.${changedTag}`)}`);const substituted=await fetch(`/api/v1/locations/${other}/discovery?kind=pnc_machine&limit=1&cursor=${encodeURIComponent(body.next_cursor)}`);return{status:first.status,cache:first.headers.get("cache-control"),body,tampered:tampered.status,substituted:substituted.status};},{location:locationId,other:target.locations[1]});
     expect(discoveryHttp).toMatchObject({status:200,cache:"no-store, private",tampered:400,substituted:400,body:{items:[expect.objectContaining({label:expect.any(String)})]}});expect(discoveryHttp.body.next_cursor).toEqual(expect.any(String));
     for(let index=browserIssues.length-1;index>=0;index-=1){const issue=browserIssues[index];if(issue?.includes("400")&&issue.includes("/discovery?"))browserIssues.splice(index,1);}

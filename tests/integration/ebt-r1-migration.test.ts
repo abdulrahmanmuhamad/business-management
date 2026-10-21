@@ -82,7 +82,7 @@ describe("BM-021 exact populated 067 upgrade and fault rollback",()=>{
   });
   afterAll(async()=>{
     await cleanupDisposableDatabase({admin,name,owned,closeClients:()=>endOwnedDatabasePool(pool)});
-  });
+  },60_000);
   it("a fault after all 068 DDL rolls back data, ACLs, functions and ledger exactly to 067",async()=>{
     const client=await pool.connect();
     try{await client.query("BEGIN");await client.query(source);await client.query("INSERT INTO bm_migrations.applied VALUES('068_bm021_assignment_ebt_reads.sql','fault')");

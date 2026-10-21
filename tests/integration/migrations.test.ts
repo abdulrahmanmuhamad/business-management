@@ -1,3 +1,4 @@
+import { dropDisposableDatabase } from "../support/disposable-database.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
@@ -5,7 +6,7 @@ import {
 } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import {
   addTenantMembership,
   assignLocation,
@@ -217,34 +218,44 @@ async function disposable(check: (url: string) => Promise<void>) {
   const url = new URL(baseUrl);
   url.pathname = "/" + name;
   let checkError: unknown;
+  let owned = false;
   try {
     await admin.query(`CREATE DATABASE "${name}"`);
+    owned = true;
     await check(url.toString());
   } catch (error) {
     checkError = error;
     throw error;
   } finally {
-    try {
-      let activeConnections = 0;
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        activeConnections = Number((await admin.query<{ count: string }>(
-          "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
-          [name]
-        )).rows[0]?.count ?? "0");
-        if (activeConnections === 0) break;
-        await delay(50);
-      }
-      if (activeConnections !== 0) {
-        const leak = new Error(`Disposable migration database retained ${activeConnections} connection(s).`);
-        if (checkError !== undefined) {
-          throw new AggregateError([checkError, leak], "Migration regression failed and retained a connection.");
+    onTestFinished(async () => {
+      try {
+        if (!owned) return;
+        let activeConnections = 0;
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+          activeConnections = Number((await admin.query<{ count: string }>(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
+            [name]
+          )).rows[0]?.count ?? "0");
+          if (activeConnections === 0) break;
+          await delay(50);
         }
-        throw leak;
+        if (activeConnections !== 0) {
+          const leak = new Error(`Disposable migration database retained ${activeConnections} connection(s).`);
+          if (checkError !== undefined) {
+            throw new AggregateError([checkError, leak], "Migration regression failed and retained a connection.");
+          }
+          throw leak;
+        }
+        await dropDisposableDatabase(admin, name);
+      } catch (error) {
+        if (checkError !== undefined && !(error instanceof AggregateError && error.errors.includes(checkError))) {
+          throw new AggregateError([checkError, error], "Migration regression and cleanup failed.");
+        }
+        throw error;
+      } finally {
+        await admin.end();
       }
-      await admin.query(`DROP DATABASE IF EXISTS "${name}"`);
-    } finally {
-      await admin.end();
-    }
+    }, 60_000);
   }
 }
 async function historical(url: string) {

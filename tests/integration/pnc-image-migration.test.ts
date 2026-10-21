@@ -13,7 +13,7 @@ const businessUrl=new URL(process.env.TEST_DATABASE_URL??'');businessUrl.pathnam
 let owned=false;
 const directory='packages/database/migrations/',source=readFileSync(directory+'073_pnc_genuine_image_adapter.sql','utf8');
 beforeAll(async()=>{await admin.query('CREATE DATABASE "'+name+'"');owned=true;const client=await owner.connect();try{for(const file of readdirSync(directory).filter(n=>/^\d{3}_/u.test(n)&&n<'073_').sort()){await client.query('BEGIN');try{await client.query(readFileSync(directory+file,'utf8'));await client.query('COMMIT');}catch(e){await client.query('ROLLBACK');throw e;}}}finally{client.release();}});
-afterAll(async()=>{await runtime.end();await cleanupDisposableDatabase({admin,name,owned,closeClients:()=>endOwnedDatabasePool(owner)});});
+afterAll(async()=>{await runtime.end();await cleanupDisposableDatabase({admin,name,owned,closeClients:()=>endOwnedDatabasePool(owner)});},60_000);
 it('preserves populated 072 posted history, rolls back all 073 DDL on fault and enforces narrow ACL/RLS',async()=>{
  const f=await pncFixture(runtime,owner,db),c=await db.capturePncCandidate(runtime,{...f.base,evidenceId:await f.evidence(),evidenceVersion:1,shiftAssignmentId:null,overrideNote:'Synthetic populated base',idempotencyKey:randomUUID()});
  const posted=await db.resolveAndPostPncCandidate(runtime,{...f.base,candidateId:c.id,expectedVersion:c.version,fields:pncSyntheticFields,fieldEvidence:pncSyntheticRefs,idempotencyKey:randomUUID()});

@@ -24,8 +24,8 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
                     resolvedStartAt: start.toISOString(), resolvedEndAt: end.toISOString(), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ["operations"], overlapApproved: false })), idempotencyKey: randomUUID() });
             const page = await owner.newPage();
             await page.setViewportSize(viewport);
-            await page.goto(`/operations?location=${loc}`);
-            await expect(page.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
+            await page.goto(`/operations?module=ebt&location=${loc}`);
+            await expect(page.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
             await expect(page.getByRole("heading", { name: "EBT", exact: true })).toHaveCount(0);
             const body = { business_date: date, shift_assignment_id: published.assignmentIds[0], amount: { currency: "USD", minor_units: "0" } };
             expect((await s1.request.post(`${root}/contributions`, { headers: writes(), data: body })).status()).toBe(404);
@@ -34,11 +34,11 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             const pos = async () => JSON.stringify((await inspect.query("SELECT to_jsonb(s) AS value FROM bm.evidenced_sales s WHERE tenant_id=$1", [target.tenantId])).rows);
             const posBefore = await pos();
             expect(JSON.parse(posBefore)).toHaveLength(1);
-            await page.goto(`/operations?location=${target.locations[1]}`);
-            await expect(page.getByRole("heading",{name:"Operations",exact:true})).toBeVisible();
+            await page.goto(`/operations?module=ebt&location=${target.locations[1]}`);
+            await expect(page.getByRole("heading",{name:"Daily Operations",exact:true})).toBeVisible();
             await expect(page.getByRole("heading",{name:"EBT",exact:true})).toHaveCount(0);
             expect((await owner.request.get(`/api/v1/locations/${target.locations[1]}/ebt?business_date=${date}`,{headers})).status()).toBe(404);
-            await page.goto(`/operations?location=${loc}`);
+            await page.goto(`/operations?module=ebt&location=${loc}`);
             await expect(page.getByRole("heading", { name: "EBT", exact: true })).toBeVisible();
             await expect(page.getByText("2 shifts missing", { exact: true })).toBeVisible();
             const day = await (await owner.request.get(`${root}?business_date=${date}`, { headers })).json() as {
@@ -49,7 +49,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             const firstIndex = day.shifts.findIndex(s => s.shift_assignment_id === published.assignmentIds[0]) + 1, secondIndex = day.shifts.findIndex(s => s.shift_assignment_id === published.assignmentIds[1]) + 1;
             const a = await s1.newPage();
             await a.setViewportSize(viewport);
-            await a.goto(`/operations?location=${loc}`);
+            await a.goto(`/operations?module=ebt&location=${loc}`);
             await expect(a.getByText("Read-only shift", { exact: true })).toBeVisible();
             await a.getByLabel(`EBT amount for Shift ${firstIndex}`, { exact: true }).fill("0.00");
             await a.getByRole("button", { name: `Save EBT for Shift ${firstIndex}`, exact: true }).click();
@@ -61,7 +61,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             expect((await s1.request.post(`${root}/contributions`, { headers: writes(), data: { ...body, shift_assignment_id: published.assignmentIds[1] } })).status()).toBe(404);
             const b = await s2.newPage();
             await b.setViewportSize(viewport);
-            await b.goto(`/operations?location=${loc}`);
+            await b.goto(`/operations?module=ebt&location=${loc}`);
             await b.getByLabel(`EBT amount for Shift ${secondIndex}`, { exact: true }).fill("100.00");
             await b.getByRole("button", { name: `Save EBT for Shift ${secondIndex}`, exact: true }).click();
             await expect(b.getByText("EBT contribution saved.", { exact: true })).toBeVisible();
@@ -109,12 +109,12 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
                 expect(JSON.stringify(await coverage.json())).not.toMatch(/payroll|permission|support_grant|outbox|audit|notes|reason/u);
                 const readerPage = await readerContext.newPage();
                 await readerPage.setViewportSize(viewport);
-                await readerPage.goto(`/operations?location=${target.locations[1]}`);
-                await expect(readerPage.getByRole("heading", { name: "Operations", exact: true })).toBeVisible();
+                await readerPage.goto(`/operations?module=ebt&location=${target.locations[1]}`);
+                await expect(readerPage.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
                 await expect(readerPage.getByRole("heading", { name: "EBT", exact: true })).toHaveCount(0);
                 expect(await (await readerContext.request.get(`/api/v1/locations/${target.locations[1]}/ebt/settings`, { headers })).json()).toMatchObject({ enabled: false });
                 expect((await readerContext.request.get(`${root}/settings?actor_id=${target.owner.userId}`, { headers })).status()).toBe(400);
-                await readerPage.goto(`/operations?location=${loc}`);
+                await readerPage.goto(`/operations?module=ebt&location=${loc}`);
                 await expect(readerPage.getByRole("heading", { name: "EBT", exact: true })).toBeVisible();
                 await expect(readerPage.getByRole("button", { name: /View EBT history for Shift/u })).toHaveCount(2);
                 await expect(readerPage.getByText("All shifts received", { exact: true })).toBeVisible();

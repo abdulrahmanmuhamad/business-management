@@ -201,7 +201,7 @@ test('R1 browser restarts rejected pagination without stale controls or appended
   try {
     for (let n = 0; n < 26; n++) await database.capturePncOperation(runtime, { ...f.base, evidenceId: await f.evidence(), evidenceVersion: 1, shiftAssignmentId: null, overrideNote: 'Synthetic R1 browser pagination', idempotencyKey: randomUUID() });
     const page = await context.newPage();
-    await page.goto(`/operations?location=${f.location}`);
+    await page.goto(`/operations?module=pnc&location=${f.location}`);
     const panel = page.getByRole('region', { name: 'PNC reports' });
     const candidates = panel.getByRole('button', { name: /^Candidate /u });
     await panel.getByRole('button', { name: 'Refresh PNC candidates' }).click();

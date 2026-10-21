@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { expect, it, onTestFinished } from "vitest";
 import { createDatabasePool, getPosReport, recordEvidencedSales, submitPosReport } from "@bm/database";
-import { createCleanEvidence, createHttpTenant } from "../e2e/bm013-http-helpers.js";
+import { createPosMigrationEvidence, createPosMigrationTenant } from "../support/pos-migration-fixture.js";
 import { createOwnedDatabasePool, endOwnedDatabasePool } from "../support/owned-database-pool.js";
 import { cleanupDisposableDatabase } from "../support/disposable-database.mjs";
 
@@ -59,8 +59,8 @@ it("BM-024B 076 applies cleanly and unchanged replay preserves the complete ledg
 
 it("BM-024B populated 075 facts survive 076 and transactional runner failure; read ACLs remain narrow", async () => {
   const f = await fixture(); expect(f.run().status).toBe(0);
-  const target = await createHttpTenant(f.runtime, "Synthetic populated 075 POS");
-  const locationId = target.locations[0], evidence = await createCleanEvidence(f.owner, target, locationId, "operational", "pos_report");
+  const target = await createPosMigrationTenant(f.runtime, "Synthetic populated 075 POS");
+  const locationId = target.locations[0], evidence = await createPosMigrationEvidence(f.owner, target, locationId);
   const base = { sessionId: target.owner.sessionId, locationId };
   const report = await submitPosReport(f.runtime, { ...base, business_date: "2026-10-21", shift_assignment_id: null,
     evidence_id: evidence, evidence_version: 1, override_note: "Synthetic 075 original", idempotencyKey: randomUUID() });

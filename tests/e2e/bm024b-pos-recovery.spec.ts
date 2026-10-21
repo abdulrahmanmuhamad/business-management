@@ -1,10 +1,90 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page, type Request, type TestInfo } from "@playwright/test";
 import { mutateSalesCategory, submitPosReport } from "../../packages/database/dist/index.js";
 import { actorContext, createCleanEvidence, createHttpTenant, createTenantActor, grantOperations, inspectionPool, runtimePool } from "./bm013-http-helpers.js";
 
 const headers = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" };
 
+function discoveryRequest(request: Request, location: string, kind: string): boolean {
+  const url = new URL(request.url());
+  return request.method() === "GET" && url.pathname === `/api/v1/locations/${location}/discovery` && url.searchParams.get("kind") === kind;
+}
+
+async function failDiscovery(page: Page, area: Locator, location: string, kind: string, fault: number | "network",
+  trigger: () => Promise<unknown>, info: TestInfo, label: string, forward = false) {
+  const order: unknown[] = [];
+  let release!: () => void, attempted!: Request;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`**/api/v1/locations/${location}/discovery?*`, async route => {
+    if (!discoveryRequest(route.request(), location, kind)) return route.continue();
+    if (forward) {
+      const response = await route.fetch({ headers: { ...route.request().headers(), ...headers } });
+      expect(response.status()).toBe(200);
+    }
+    await held;
+    if (fault === "network") await route.abort("failed");
+    else await route.fulfill({ status: fault, json: { code: "UNAVAILABLE", message: "Synthetic discovery outage" } });
+  });
+  const requested = page.waitForRequest(request => {
+    if (!discoveryRequest(request, location, kind)) return false;
+    attempted = request; order.push({ at: Date.now(), event: "new-request", method: request.method(), url: request.url() }); return true;
+  });
+  const failed = fault === "network" ? page.waitForEvent("requestfailed", { predicate: request => request === attempted }) : null;
+  const responded = fault === "network" ? null : page.waitForResponse(response => response.request() === attempted);
+  try {
+    await trigger(); await requested;
+    // Hold this attempt's outcome until its loading state replaces the old failure.
+    await expect(area.getByRole("status")).toHaveText("Loading results...");
+    await expect(area.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+    order.push({ at: Date.now(), event: "new-attempt-loading" }); release();
+    if (failed !== null) {
+      const request = await failed;
+      expect(request.failure()).not.toBeNull();
+      order.push({ at: Date.now(), event: "injected-request-failed", failure: request.failure() });
+    } else if (responded !== null) {
+      const response = await responded;
+      expect(response.status()).toBe(fault); expect(await response.finished()).toBeNull();
+      order.push({ at: Date.now(), event: "injected-response-finished", status: response.status(), url: response.url() });
+    }
+    await expect(area.getByRole("status")).toHaveText("Results unavailable. Retry the search.");
+    await expect(area.getByRole("button", { name: "Search", exact: true })).toBeEnabled();
+    await expect(area.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    order.push({ at: Date.now(), event: "new-attempt-settled-failure" });
+  } finally {
+    release();
+    await info.attach(label, { body: JSON.stringify(order), contentType: "application/json" });
+  }
+}
+
+async function recoverDiscovery(page: Page, area: Locator, location: string, kind: string, info: TestInfo, label: string) {
+  const order: unknown[] = [];
+  await page.unrouteAll({ behavior: "wait" }); order.push({ at: Date.now(), event: "fault-interception-removed" });
+  let attempted!: Request;
+  const requested = page.waitForRequest(request => {
+    if (!discoveryRequest(request, location, kind)) return false;
+    attempted = request; order.push({ at: Date.now(), event: "new-request", method: request.method(), url: request.url() }); return true;
+  });
+  const responded = page.waitForResponse(response => response.request() === attempted);
+  await area.getByRole("button", { name: "Retry", exact: true }).click(); await requested;
+  const response = await responded;
+  expect(response.status()).toBe(200); expect(await response.finished()).toBeNull();
+  order.push({ at: Date.now(), event: "successful-response-finished", status: response.status(), url: response.url() });
+  await expect(area.getByRole("status")).toHaveText(/^(All matching results loaded\.|No authorized results\.|More authorized results are available\.)$/);
+  await expect(area.getByRole("button", { name: "Search", exact: true })).toBeEnabled();
+  await expect(area.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+  order.push({ at: Date.now(), event: "settled-recovery" });
+  await info.attach(label, { body: JSON.stringify(order), contentType: "application/json" });
+}
+
+async function closeOwned(context: BrowserContext, pools: ReturnType<typeof runtimePool>[], originalErrors: unknown[]) {
+  const cleanupErrors: unknown[] = [];
+  try { await context.close(); } catch (error) { cleanupErrors.push(error); }
+  const closed = await Promise.allSettled(pools.map(async pool => { await pool.end(); }));
+  for (const result of closed) if (result.status === "rejected") cleanupErrors.push(result.reason);
+  if (cleanupErrors.length) throw new AggregateError([...originalErrors, ...cleanupErrors], "POS recovery test cleanup failed.");
+}
+
 for (const delayed of ["success", "denial"]) test(`BM-024B R1 obsolete report ${delayed} cannot overwrite a new selection`, async ({ browser }) => {
+  const errors: unknown[] = [];
   const pool = runtimePool(), inspector = inspectionPool(), target = await createHttpTenant(pool, "Synthetic R1 reports");
   const location = target.locations[0], context = await actorContext(browser, target.owner);
   let release!: () => void, entered!: () => void;
@@ -36,10 +116,12 @@ for (const delayed of ["success", "denial"]) test(`BM-024B R1 obsolete report ${
     await expect(detail.getByText("2026-09-13", { exact: true })).toBeVisible();
     await expect(page.getByText(/POS access was denied or the session ended/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeEnabled();
-  } finally { release(); await context.close(); await pool.end(); await inspector.end(); }
+  } catch (error) { errors.push(error); throw error; }
+  finally { release(); await closeOwned(context, [pool, inspector], errors); }
 });
 
 for (const width of [1280, 390]) test(`BM-024B R1 persisted POS recovery at ${width}px`, async ({ browser }, info) => {
+  const errors: unknown[] = [];
   const pool = runtimePool(), inspector = inspectionPool();
   const target = await createHttpTenant(pool, "Synthetic R1 recovery");
   const location = target.locations[0], date = new Date().toISOString().slice(0, 10);
@@ -58,14 +140,8 @@ for (const width of [1280, 390]) test(`BM-024B R1 persisted POS recovery at ${wi
     await page.getByLabel("Gross sales", { exact: true }).fill("123.45");
     await page.getByLabel("Synthetic category", { exact: true }).fill("12.34");
     // QA24-F01: forward a genuine authenticated discovery (200), then inject 503.
-    await page.route(`**/api/v1/locations/${location}/discovery?*`, async route => {
-      if (new URL(route.request().url()).searchParams.get("kind") !== "pos_report") return route.continue();
-      const response = await route.fetch({ headers: { ...route.request().headers(), ...headers } });
-      expect(response.status()).toBe(200);
-      await route.fulfill({ status: 503, json: { code: "UNAVAILABLE", message: "Synthetic discovery outage" } });
-    });
-    const failed = page.waitForResponse(response => response.status() === 503 && response.url().includes("kind=pos_report"));
-    await recovery.getByRole("button", { name: "Search", exact: true }).click(); await failed;
+    await failDiscovery(page, recovery, location, "pos_report", 503,
+      () => recovery.getByRole("button", { name: "Search", exact: true }).click(), info, "report-search-failure", true);
     const independent = await context.request.get(`/api/v1/locations/${location}/pos-reports/${report.id}`, { headers });
     expect(independent.status()).toBe(200); expect(await independent.json()).toMatchObject({ id: report.id });
     await info.attach("independent-report-read", { body: JSON.stringify({ status: independent.status(), reportId: report.id }), contentType: "application/json" });
@@ -76,24 +152,18 @@ for (const width of [1280, 390]) test(`BM-024B R1 persisted POS recovery at ${wi
     await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toBeDisabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`pos-unavailable-${width}.png`), fullPage: true });
-    await recovery.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(recovery.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-    await page.unrouteAll({ behavior: "wait" });
-    await recovery.getByRole("button", { name: "Retry", exact: true }).click();
+    await failDiscovery(page, recovery, location, "pos_report", 503,
+      () => recovery.getByRole("button", { name: "Retry", exact: true }).click(), info, "report-repeated-failure", true);
+    await recoverDiscovery(page, recovery, location, "pos_report", info, "report-successful-retry");
     await expect(recovery.getByRole("button", { name: new RegExp(date) })).toBeVisible();
     await expect(page.getByLabel("Gross sales", { exact: true })).toHaveValue("123.45");
     await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toBeEnabled();
-    await page.route(`**/api/v1/locations/${location}/discovery?*`, async route => {
-      if (new URL(route.request().url()).searchParams.get("kind") !== "sales_category") return route.continue();
-      await route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
-    });
     const categoryForm = page.locator("form").filter({ has: page.getByRole("heading", { name: "Evidenced Sales", exact: true }) });
-    await categoryForm.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(categoryForm.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    await failDiscovery(page, categoryForm, location, "sales_category", 503,
+      () => categoryForm.getByRole("button", { name: "Search", exact: true }).click(), info, "category-search-failure");
     await expect(page.getByLabel("Synthetic category", { exact: true })).toHaveValue("12.34");
     await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toBeDisabled();
-    await page.unrouteAll({ behavior: "wait" });
-    await categoryForm.getByRole("button", { name: "Retry", exact: true }).click();
+    await recoverDiscovery(page, categoryForm, location, "sales_category", info, "category-successful-retry");
     await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toBeEnabled();
     await expect(page.getByLabel("Synthetic category", { exact: true })).toHaveValue("12.34");
     expect((await inspector.query("SELECT count(*)::text AS n FROM bm.evidenced_sales WHERE tenant_id=$1", [target.tenantId])).rows[0]?.n).toBe("0");
@@ -103,38 +173,39 @@ for (const width of [1280, 390]) test(`BM-024B R1 persisted POS recovery at ${wi
     expect((await inspector.query("SELECT report_id,gross_minor_units::text,categories FROM bm.evidenced_sales WHERE tenant_id=$1", [target.tenantId])).rows[0])
       .toMatchObject({ report_id: report.id, gross_minor_units: "12345", categories: [{ amount: { currency: "USD", minor_units: "1234" } }] });
     await page.screenshot({ path: info.outputPath(`pos-recovered-${width}.png`), fullPage: true });
-  } finally { await context.close(); await pool.end(); await inspector.end(); }
+  } catch (error) { errors.push(error); throw error; }
+  finally { await closeOwned(context, [pool, inspector], errors); }
 });
 
-for (const fault of ["503", "network", "category404"]) test(`BM-024B R1 initial ${fault} retains retry and draft`, async ({ browser }) => {
+for (const fault of ["503", "network", "category404"]) test(`BM-024B R1 initial ${fault} retains retry and draft`, async ({ browser }, info) => {
+  const errors: unknown[] = [];
   const pool = runtimePool(), target = await createHttpTenant(pool, "Synthetic R1 initial");
   const context = await actorContext(browser, target.owner), location = target.locations[0];
   try {
     const page = await context.newPage();
-    await page.route(`**/api/v1/locations/${location}/discovery?*`, async route => {
-      const kind = new URL(route.request().url()).searchParams.get("kind");
-      if (kind !== (fault === "category404" ? "sales_category" : "pos_report")) return route.continue();
-      if (fault === "network") return route.abort("failed");
-      return route.fulfill({ status: fault === "category404" ? 404 : 503, json: { error: "synthetic_fault" } });
-    });
-    await page.goto(`/operations?location=${location}&module=pos`);
+    const kind = fault === "category404" ? "sales_category" : "pos_report", outcome = fault === "network" ? "network" : fault === "category404" ? 404 : 503;
+    const area = fault === "category404" ? page.locator("form").filter({ has: page.getByRole("heading", { name: "Evidenced Sales", exact: true }) })
+      : page.locator("section").filter({ has: page.getByRole("heading", { name: "Report Recovery", exact: true }) });
+    await failDiscovery(page, area, location, kind, outcome,
+      () => page.goto(`/operations?location=${location}&module=pos`), info, "initial-injected-failure");
     await expect(page.getByText(/POS discovery is unavailable/)).toBeVisible();
     if (fault === "category404") await expect(page.getByText("No supported sales categories are configured. Gross and void totals remain available.", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Read-only POS access" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Report Recovery" })).toBeVisible();
     await page.getByLabel("Gross sales", { exact: true }).fill("456.78");
     await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeDisabled();
-    await page.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-    await page.unrouteAll({ behavior: "wait" });
-    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await failDiscovery(page, area, location, kind, outcome,
+      () => area.getByRole("button", { name: "Retry", exact: true }).click(), info, "initial-repeated-failure");
+    await recoverDiscovery(page, area, location, kind, info, "initial-successful-retry");
     await expect(page.getByText(/POS discovery is unavailable/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeEnabled();
     await expect(page.getByLabel("Gross sales", { exact: true })).toHaveValue("456.78");
-  } finally { await context.close(); await pool.end(); }
+  } catch (error) { errors.push(error); throw error; }
+  finally { await closeOwned(context, [pool], errors); }
 });
 
 for (const loss of ["session", "permission", "session-discovery"]) test(`BM-024B R1 ${loss} loss fences delayed success`, async ({ browser }) => {
+  const errors: unknown[] = [];
   const pool = runtimePool(), inspector = inspectionPool(), target = await createHttpTenant(pool, "Synthetic R1 loss");
   const location = target.locations[0], date = new Date().toISOString().slice(0, 10);
   const actor = loss === "permission" ? await createTenantActor(pool, target, "manager", [location], "R1 reader") : target.owner;
@@ -172,10 +243,12 @@ for (const loss of ["session", "permission", "session-discovery"]) test(`BM-024B
     await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toHaveCount(0);
     expect((await context.request.get(`/api/v1/locations/${location}/pos-reports/${report.id}`, { headers })).status()).toBe(loss === "permission" ? 404 : 401);
     expect((await inspector.query("SELECT count(*)::text AS n FROM bm.evidenced_sales WHERE tenant_id=$1", [target.tenantId])).rows[0]?.n).toBe("0");
-  } finally { release(); await context.close(); await pool.end(); await inspector.end(); }
+  } catch (error) { errors.push(error); throw error; }
+  finally { release(); await closeOwned(context, [pool, inspector], errors); }
 });
 
 test("BM-024B R1 report 404 rechecks scope without fabricating read-only access", async ({ browser }) => {
+  const errors: unknown[] = [];
   const pool = runtimePool(), inspector = inspectionPool(), target = await createHttpTenant(pool, "Synthetic R1 missing report");
   const location = target.locations[0], date = new Date().toISOString().slice(0, 10), context = await actorContext(browser, target.owner);
   try {
@@ -185,18 +258,32 @@ test("BM-024B R1 report 404 rechecks scope without fabricating read-only access"
     const page = await context.newPage(); await page.goto(`/operations?location=${location}&module=pos`);
     await page.route(`**/pos-reports/${report.id}`, route => route.fulfill({ status: 404, json: { code: "NOT_FOUND" } }));
     const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Report Recovery", exact: true }) });
-    await recovery.getByRole("button", { name: new RegExp(date) }).click();
+    let attempted: Request | undefined;
+    const request = () => {
+      attempted = undefined;
+      return page.waitForRequest(value => {
+        if (value.method() !== "GET" || new URL(value.url()).pathname !== `/api/v1/locations/${location}/pos-reports/${report.id}`) return false;
+        attempted = value; return true;
+      });
+    };
+    const failedRequest = request(), failedResponse = page.waitForResponse(response => response.request() === attempted);
+    await recovery.getByRole("button", { name: new RegExp(date) }).click(); await failedRequest;
+    const missing = await failedResponse; expect(missing.status()).toBe(404); expect(await missing.finished()).toBeNull();
     await expect(page.locator("p[role=alert]")).toContainText("Request failed with 404");
     await expect(page.getByRole("heading", { name: "Current POS Report" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Read-only POS access" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeEnabled();
     await page.unrouteAll({ behavior: "wait" });
-    await recovery.getByRole("button", { name: new RegExp(date) }).click();
+    const recoveredRequest = request(), recoveredResponse = page.waitForResponse(response => response.request() === attempted);
+    await recovery.getByRole("button", { name: new RegExp(date) }).click(); await recoveredRequest;
+    const recovered = await recoveredResponse; expect(recovered.status()).toBe(200); expect(await recovered.finished()).toBeNull();
     await expect(page.getByRole("heading", { name: "Current POS Report" })).toBeVisible();
-  } finally { await context.close(); await pool.end(); await inspector.end(); }
+  } catch (error) { errors.push(error); throw error; }
+  finally { await closeOwned(context, [pool, inspector], errors); }
 });
 
 for (const change of ["location", "date", "actor"]) test(`BM-024B R1 ${change} switch fences delayed report`, async ({ browser }) => {
+  const errors: unknown[] = [];
   const pool = runtimePool(), inspector = inspectionPool(), target = await createHttpTenant(pool, "Synthetic R1 switching");
   const location = target.locations[0], date = new Date().toISOString().slice(0, 10), context = await actorContext(browser, target.owner);
   let release!: () => void, entered!: () => void;
@@ -230,5 +317,6 @@ for (const change of ["location", "date", "actor"]) test(`BM-024B R1 ${change} s
     await expect(page.getByRole("heading", { name: "Current POS Report" })).toHaveCount(0);
     if (change === "actor") await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toHaveCount(0);
     else await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toBeDisabled();
-  } finally { release(); await context.close(); await pool.end(); await inspector.end(); }
+  } catch (error) { errors.push(error); throw error; }
+  finally { release(); await closeOwned(context, [pool, inspector], errors); }
 });

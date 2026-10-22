@@ -311,17 +311,14 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
     page.getByRole("link", { name: /Account security for/u }),
     page.locator(".top-bar")
   );
-  await expectFocusContrast(
-    page.getByRole("link", { name: /Open account security/u }),
-    page.locator(".section-card").nth(1)
-  );
+  await expectFocusContrast(page.getByRole('button', { name: 'Refresh dashboard' }), page.locator('.module-stack').first());
   await expectFocusContrast(
     page.getByRole("link", { name: "Manage account security" }),
     page.locator(".welcome-panel")
   );
 
   await expectTextContrast(page.locator(".section-card__heading p").first(), page.locator(".section-card").first());
-  await expectTextContrast(page.locator(".context-note"), page.locator(".section-card").first());
+  await expectTextContrast(page.locator('.dashboard-location .field-note').first(), page.locator('.dashboard-location').first());
   await expectTextContrast(page.locator(".location-card__copy span").first(), page.locator(".location-card").first());
   await expectTextContrast(page.locator(".top-bar-profile__copy span"), page.locator(".top-bar"));
 });
@@ -710,9 +707,9 @@ test("support mode identifies scope and loses business context after revocation"
     });
     expect(selection.status()).toBe(200);
     await administratorPage.goto("/");
-    await expect(administratorPage.getByRole("status")).toContainText("Support access is active");
-    await expect(administratorPage.getByRole("status")).toContainText("READ ONLY");
-    await expect(administratorPage.getByRole("status")).toContainText("administrator identity");
+    await expect(administratorPage.locator('.support-banner').first()).toContainText("Support access is active");
+    await expect(administratorPage.locator('.support-banner').first()).toContainText("READ ONLY");
+    await expect(administratorPage.locator('.support-banner').first()).toContainText("administrator identity");
     await expect(administratorPage.getByText(fixture.locationAName, { exact: true }).last()).toBeVisible();
     await expect(administratorPage.getByText(fixture.locationBName, { exact: true })).toHaveCount(0);
 

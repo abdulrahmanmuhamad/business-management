@@ -22,6 +22,8 @@ import {
 } from "../lib/ui-shell";
 import { authorizedShellLocations } from "../lib/ui-shell-server";
 import { LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
+import { activeSupportExpiry } from '../lib/support-ui';
+import { SupportBoundary } from './support-boundary';
 
 export interface BusinessShellState {
   readonly current: NonNullable<Awaited<ReturnType<typeof authenticatedContext>>>;
@@ -75,6 +77,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
     ...locations.map((location) => ({ value: location.locationId, label: location.name }))
   ];
 
+  const supportExpiry = supportActive ? await activeSupportExpiry(current) : undefined;
   const sidebar = (
     <Sidebar footer={
       <div className="sidebar-profile">
@@ -141,7 +144,9 @@ export async function BusinessShell({ active, searchParams, children }: Business
             <AccessBadge mode={current.policy.support?.mode ?? "READ_ONLY"} />
           </div>
         ) : null}
-        {children({
+        {supportActive && supportExpiry ? <SupportBoundary key={current.policy.supportGrantId} evaluatedAt={new Date().toISOString()} mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)}>{children({
+          current, role, roleLabel: humanRole, userName, selection, selectedLabel, locations, supportActive
+        })}</SupportBoundary> : children({
           current,
           role,
           roleLabel: humanRole,

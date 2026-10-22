@@ -416,3 +416,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .daily-navigation { display: flex; flex-wrap: wrap; gap: .5rem; }
 .daily-navigation a { white-space: normal; text-align: center; text-decoration: none; }
 .daily-navigation [aria-current="page"] { outline: 2px solid currentColor; outline-offset: 2px; }
+/* BM-025B: source summaries wrap at narrow widths and preserve readable focus. */
+.dashboard-modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; }
+.dashboard-module { min-width: 0; padding: 18px; border: 1px solid var(--border, #d9e1eb); border-radius: 14px; overflow-wrap: anywhere; }
+.dashboard-module h3 { margin-top: 0; }
+.dashboard-module[data-state="missing"], .dashboard-module[data-state="incomplete"], .dashboard-module[data-state="stale"] { border-left: 4px solid #996000; }
+.dashboard-module[data-state="unavailable"] { border-left: 4px solid #a32939; }
+.dashboard-module .text-link { display: block; margin-top: 12px; }
+.dashboard-links { display: flex; flex-wrap: wrap; gap: 16px; }
+.dashboard-location { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .dashboard-location .section-heading-row { align-items: flex-start; flex-direction: column; gap: 12px; } }
+
+.module-form fieldset { min-width: 0; margin: 0; padding: 16px; border: 1px solid #d9e1eb; border-radius: 12px; display: grid; gap: 16px; }

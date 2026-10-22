@@ -62,25 +62,90 @@ it('FS-07 natural source-date and first/later location keysets remain bounded wi
  const f=await reconciliationFixture(runtime,inspect,db),client=await inspect.connect();
  try{
   await client.query('BEGIN');await client.query("SELECT set_config('app.tenant_id',$1,true)",[f.tenant]);
-  await client.query(`INSERT INTO bm.pnc_windows(tenant_id,id,location_id,machine_id,source_version,timezone,local_start_date,cutoff_local_time,starts_at,ends_at,currency,policy_effective_from,policy_version)
+  const distribution=async()=>(await client.query(`SELECT
+   (SELECT count(*)::integer FROM bm.pnc_windows WHERE tenant_id=$1 AND location_id=$2) windows,
+   (SELECT count(*)::integer FROM bm.pnc_windows WHERE tenant_id=$1 AND location_id<>$2) unrelated_location_windows,
+   (SELECT count(*)::integer FROM bm.pnc_windows WHERE tenant_id<>$1) unrelated_tenant_windows,
+   (SELECT count(*)::integer FROM bm.locations WHERE tenant_id=$1) locations,
+   (SELECT count(*)::integer FROM bm.locations WHERE tenant_id<>$1) unrelated_tenant_locations`,[f.tenant,f.location])).rows[0];
+  const before=await distribution(),batchMilliseconds:number[]=[];
+  // Same 1..10000 series and one transaction; bound each setup statement by 100 rows.
+  // Keep row triggers/FKs and the ordinary pool deadline. Setup is outside read measurement.
+  const insertWindows=`INSERT INTO bm.pnc_windows(tenant_id,id,location_id,machine_id,source_version,timezone,local_start_date,cutoff_local_time,starts_at,ends_at,currency,policy_effective_from,policy_version)
   SELECT w.tenant_id,gen_random_uuid(),w.location_id,w.machine_id,w.source_version,w.timezone,'1980-01-01'::date+n,'22:00',
    '1980-01-01T22:00:00Z'::timestamptz+n*interval '1 day','1980-01-02T22:00:00Z'::timestamptz+n*interval '1 day',w.currency,w.policy_effective_from,w.policy_version
-  FROM bm.pnc_windows w CROSS JOIN generate_series(1,10000) n WHERE w.tenant_id=$1 AND w.id=$2`,[f.tenant,f.report.window_id]);
-  await client.query(`INSERT INTO bm.locations(tenant_id,id,legal_entity_id,name,location_type,timezone,currency,currency_precision,pnc_window_cutoff,business_day_cutoff)
+  FROM bm.pnc_windows w CROSS JOIN generate_series($3::integer,$4::integer) n WHERE w.tenant_id=$1 AND w.id=$2`;
+  let setupPlan:unknown;
+  for(let start=1;start<=10000;start+=100){
+   const at=performance.now(),args=[f.tenant,f.report.window_id,start,start+99];
+   if(start===1){
+    // Executes this batch once, retaining real trigger timing rather than guessing at setup cost.
+    setupPlan=(await client.query('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) '+insertWindows,args)).rows[0]?.['QUERY PLAN'];
+   }else expect((await client.query(insertWindows,args)).rowCount).toBe(100);
+   batchMilliseconds.push(performance.now()-at);
+  }
+  for(let start=1;start<=1000;start+=100)expect((await client.query(`INSERT INTO bm.locations(tenant_id,id,legal_entity_id,name,location_type,timezone,currency,currency_precision,pnc_window_cutoff,business_day_cutoff)
    SELECT tenant_id,gen_random_uuid(),legal_entity_id,'Synthetic FS07 restaurant','restaurant',timezone,currency,currency_precision,pnc_window_cutoff,business_day_cutoff
-   FROM bm.locations CROSS JOIN generate_series(1,1000) n WHERE tenant_id=$1 AND id=$2`,[f.tenant,f.location]);
+   FROM bm.locations CROSS JOIN generate_series($3::integer,$4::integer) n WHERE tenant_id=$1 AND id=$2`,[f.tenant,f.location,start,start+99])).rowCount).toBe(100);
+  const after=await distribution();
+  expect(after).toEqual({...before,windows:before.windows+10000,locations:before.locations+1000});
+  // Exact generated endpoints/configuration and unique dates prove no gaps, changed overlap or selectivity.
+  const dataset=(await client.query(`SELECT count(*)::integer matched,count(DISTINCT w.local_start_date)::integer dates
+   FROM generate_series(1,10000) n JOIN bm.pnc_windows w ON w.tenant_id=$1 AND w.location_id=$2
+    AND w.local_start_date='1980-01-01'::date+n
+   JOIN bm.pnc_windows source ON source.tenant_id=w.tenant_id AND source.id=$3
+   WHERE w.starts_at='1980-01-01T22:00:00Z'::timestamptz+n*interval '1 day'
+    AND w.ends_at='1980-01-02T22:00:00Z'::timestamptz+n*interval '1 day' AND w.cutoff_local_time='22:00'
+    AND (w.machine_id,w.source_version,w.timezone,w.currency,w.policy_effective_from,w.policy_version)=
+        (source.machine_id,source.source_version,source.timezone,source.currency,source.policy_effective_from,source.policy_version)`,[f.tenant,f.location,f.report.window_id])).rows[0];
+  expect(dataset).toEqual({matched:10000,dates:10000});
+  expect((await client.query(`SELECT count(*)::integer n FROM bm.locations l JOIN bm.locations source
+   ON source.tenant_id=l.tenant_id AND source.id=$2 WHERE l.tenant_id=$1 AND l.name='Synthetic FS07 restaurant'
+    AND l.location_type='restaurant' AND (l.legal_entity_id,l.timezone,l.currency,l.currency_precision,l.pnc_window_cutoff,l.business_day_cutoff)=
+     (source.legal_entity_id,source.timezone,source.currency,source.currency_precision,source.pnc_window_cutoff,source.business_day_cutoff)`,[f.tenant,f.location])).rows[0]).toEqual({n:1000});
   await client.query('ANALYZE bm.pnc_windows');await client.query('ANALYZE bm.locations');
   const explain=async(sql:string,args:unknown[])=>(await client.query('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) '+sql,args)).rows[0]?.['QUERY PLAN'];
-  const window=await explain('SELECT id FROM bm.pnc_windows WHERE tenant_id=$1 AND location_id=$2 AND local_start_date=$3 ORDER BY id LIMIT 3',[f.tenant,f.location,'2000-01-01']);
+  const windowSql='SELECT id FROM bm.pnc_windows WHERE tenant_id=$1 AND location_id=$2 AND local_start_date=$3 ORDER BY id LIMIT 3';
+  const window=await explain(windowSql,[f.tenant,f.location,'2000-01-01']);
+  const missing=await explain(windowSql,[f.tenant,f.location,'1979-12-31']);
   const first=await explain('SELECT id FROM bm.locations WHERE tenant_id=$1 ORDER BY id LIMIT 6',[f.tenant]);
   const median=(await client.query('SELECT id FROM bm.locations WHERE tenant_id=$1 ORDER BY id OFFSET 500 LIMIT 1',[f.tenant])).rows[0]?.id;
   const later=await explain('SELECT id FROM bm.locations WHERE tenant_id=$1 AND id>$2 ORDER BY id LIMIT 6',[f.tenant,median]);
   const nodes=(p:Record<string,unknown>):Record<string,unknown>[]=>[p,...((p.Plans??[]) as Record<string,unknown>[]).flatMap(nodes)];
-  for(const [name,value] of Object.entries({window,first,later})){
-   const plan=value[0].Plan;expect(plan['Actual Rows']).toBeLessThanOrEqual(name==='window'?3:6);expect(plan['Shared Hit Blocks']+plan['Shared Read Blocks']).toBeLessThan(200);
+  const plans={window,missing,first,later};
+  writeQueryPlanEvidence({ticket:'BM-025A',phase:'before-plan-assertions',synthetic:true,
+   setup:{batchSize:100,batchMilliseconds,setupPlan,before,after,dataset},...plans});
+  for(const [name,value] of Object.entries(plans)){
+   const isWindow=!['first','later'].includes(name),bound=isWindow?3:6;
+   const plan=value[0].Plan;expect(plan['Actual Rows']).toBeLessThanOrEqual(bound);expect(plan['Shared Hit Blocks']+plan['Shared Read Blocks']).toBeLessThan(200);
+   expect(plan['Actual Rows']).toBe(name==='window'?1:isWindow?0:6);
    const index=nodes(plan).find(p=>String(p['Index Cond']).includes('tenant_id')&&String(p['Node Type']).includes('Index'));expect(index).toBeDefined();
    if(name==='window')expect(String(index?.['Index Cond'])).toContain('local_start_date');if(name==='later')expect(String(index?.['Index Cond'])).toContain('id >');
+   expect(index?.['Index Name']).toBe(isWindow?'pnc_windows_dashboard_date':'locations_pkey');
+   if(isWindow){expect(String(index?.['Index Cond'])).toContain('location_id');expect(String(index?.['Index Cond'])).toContain('local_start_date');}
+   for(const node of nodes(plan)){
+    expect(Number(node['Actual Rows'])*Number(node['Actual Loops'])).toBeLessThanOrEqual(bound);
+    expect(Number(node['Rows Removed by Filter']??0)*Number(node['Actual Loops'])).toBeLessThanOrEqual(bound);
+    expect(Number(node['Rows Removed by Index Recheck']??0)*Number(node['Actual Loops'])).toBeLessThanOrEqual(bound);
+    expect(node['Node Type']).not.toBe('Sort');
+    if(node['Node Type']==='Index Only Scan'){
+     expect(node['Heap Fetches']).toEqual(expect.any(Number));expect(node['Heap Fetches']).toBeLessThanOrEqual(bound);
+    }
+   }
   }
-  writeQueryPlanEvidence({ticket:'BM-025A',synthetic:true,volumes:{windows:10000,locations:1000},window,first,later,limitations:'Natural bounded source/keyset queries; authority and complete dashboard correctness are tested separately.'});
+  const expected=(await client.query('SELECT id FROM bm.locations WHERE tenant_id=$1 ORDER BY id',[f.tenant])).rows.map(r=>r.id);
+  const traversed:string[]=[];let cursor:string|null=null;
+  for(;;){
+   const page=cursor===null?await client.query('SELECT id FROM bm.locations WHERE tenant_id=$1 ORDER BY id LIMIT 6',[f.tenant]):
+    await client.query('SELECT id FROM bm.locations WHERE tenant_id=$1 AND id>$2 ORDER BY id LIMIT 6',[f.tenant,cursor]);
+   if(page.rows.length===0)break;
+   traversed.push(...page.rows.map(r=>r.id));cursor=page.rows.at(-1)?.id;
+   expect(traversed.length).toBeLessThanOrEqual(expected.length);
+  }
+  expect(traversed).toEqual(expected);expect(new Set(traversed).size).toBe(after.locations);
+  writeQueryPlanEvidence({ticket:'BM-025A',synthetic:true,volumes:{windows:10000,locations:1000},
+   setup:{batchSize:100,batchMilliseconds,setupPlan,before,after,dataset},...plans,
+   traversal:{expected:expected.length,actual:traversed.length,unique:new Set(traversed).size},
+   limitations:'Natural bounded source/keyset queries; authority and complete dashboard correctness are tested separately.'});
  }finally{await client.query('ROLLBACK');client.release();}
 });

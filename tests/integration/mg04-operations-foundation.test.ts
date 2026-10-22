@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import Ajv2020 from "../../packages/contracts/node_modules/ajv/dist/2020.js";
 import addFormats from "../../packages/contracts/node_modules/ajv-formats/dist/index.js";
 import type { QueryResult } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   approveOrExtendSupportGrant,
@@ -37,8 +37,19 @@ const testMigrationDatabaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
 if (testDatabaseUrl === undefined || testMigrationDatabaseUrl === undefined) {
   throw new Error("MG-04 integration tests require isolated test database URLs.");
 }
-const pool = createDatabasePool(testDatabaseUrl);
-const inspector = createDatabasePool(testMigrationDatabaseUrl);
+const currentPool = createDatabasePool(testDatabaseUrl);
+let pool=currentPool;
+const currentInspector = createDatabasePool(testMigrationDatabaseUrl);
+let inspector=currentInspector;
+import {migrationFixture} from '../support/settings-migration-fixture.js';
+beforeEach(async context=>{
+ pool=currentPool;inspector=currentInspector;
+ if(/creates one immutable PNC record|rejects a raw EUR subtype/.test(context.task.name)){
+  // Preserve original historical currency assertions on the protected parent.
+  const legacy=await migrationFixture('079_bm025_supported_currency_precision.sql');
+  expect(legacy.run().status).toBe(0);pool=legacy.runtime;inspector=legacy.owner;
+ }
+});
 const eventSchemaPath = resolve(process.cwd(), "docs/m0/contracts/schemas.json");
 const eventSchema = JSON.parse(readFileSync(eventSchemaPath, "utf8")) as object;
 const eventSchemaUri = pathToFileURL(eventSchemaPath).href;
@@ -1017,7 +1028,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await Promise.all([pool.end(), inspector.end()]);
+  await Promise.all([currentPool.end(), currentInspector.end()]);
 });
 
 describe("MG-04 Operations Foundation business-day model", () => {
@@ -1246,8 +1257,8 @@ describe("MG-04 Operations Foundation business-day model", () => {
     );
     await withTenantTransaction(pool, target.tenantId, (client) => client.query(
       `UPDATE bm.locations
-          SET business_day_cutoff='22:00',currency='EUR',
-              currency_precision=3,version=version+1,updated_at=statement_timestamp()
+          SET business_day_cutoff='22:00',currency='USD',
+              currency_precision=2,version=version+1,updated_at=statement_timestamp()
         WHERE tenant_id=$1 AND id=$2`,
       [target.tenantId, target.locationId]
     ));
@@ -1513,7 +1524,7 @@ describe("MG-04 Operations Foundation business-day model", () => {
       )).rows[0]?.version).toBe(1);
       await withTenantTransaction(pool, target.tenantId, (client) => client.query(
         `UPDATE bm.locations
-            SET business_day_cutoff='05:00',currency='EUR',currency_precision=3,
+            SET business_day_cutoff='05:00',currency='USD',currency_precision=2,
                 version=version+1,updated_at=statement_timestamp()
           WHERE tenant_id=$1 AND id=$2`,
         [target.tenantId, target.locationId]

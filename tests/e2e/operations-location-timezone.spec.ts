@@ -70,8 +70,11 @@ test("Operations datetime-local uses the selected location timezone, not the bro
       new URL(response.url()).pathname === `/api/v1/locations/${locationId}/safe-drops`);
     await safeForm.getByRole("button", { name: "Save Safe Drop" }).click();
     const safe = await safeResponse;
-    const safeBody = await safe.json() as { id?: string; error?: string };
+    const safeBody = await safe.json() as { id?: string; error?: string; amount?: unknown };
     expect(safe.status(), JSON.stringify(safeBody)).toBe(201);
+    expect(safeBody.amount).toEqual({currency:'USD',minor_units:'1234'});
+    const frozenMoney=await inspector.query('SELECT currency_snapshot,currency_precision_snapshot FROM bm.business_days WHERE tenant_id=$1 AND location_id=$2 AND business_date=$3',[target.tenantId,locationId,expectedBusinessDate]);
+    expect(frozenMoney.rows[0]).toEqual({currency_snapshot:'USD',currency_precision_snapshot:2});
     const safeId = String(safeBody.id);
 
     const payoutForm = formWithHeading(employeePage, "New Payout");

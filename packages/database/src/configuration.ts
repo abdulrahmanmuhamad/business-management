@@ -68,7 +68,7 @@ export function createLocation(pool:DatabasePool,input:ConfigurationSession&{
   id(input.sessionId,"sessionId");id(input.legalEntityId,"legalEntityId");key(input.idempotencyKey);
   if(input.name.trim().length<1||input.name.trim().length>200||!['gas_station','restaurant'].includes(input.type)||
     input.timezone.trim().length<1||input.timezone.length>100||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(input.businessDayCutoff)||
-    !/^[A-Z]{3}$/u.test(input.currency)||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(input.pncReportingPolicy.cutoffLocalTime)||
+    input.currency!=="USD"||!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(input.pncReportingPolicy.cutoffLocalTime)||
     input.pncReportingPolicy.toleranceMinorUnits!=="0"||!/^\d{4}-\d{2}-\d{2}$/u.test(input.pncReportingPolicy.effectiveFrom)){
     throw new TypeError("Invalid location input.");
   }

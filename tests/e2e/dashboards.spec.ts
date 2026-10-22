@@ -36,13 +36,36 @@ test('BM-025A real HTTP dashboard/settings contracts, current scope, protected c
   expect((await worker.request.get(next,{headers})).status()).toBe(400);
   expect((await owner.request.get(next.replace('limit=1','limit=2'),{headers})).status()).toBe(400);
   const root=`/api/v1/locations/${loc}/settings`,initial=await (await owner.request.get(root,{headers})).json() as {version:number};
-  const body={expected_version:initial.version,name:'Synthetic HTTP renamed',timezone:'America/New_York',currency:'EUR',currency_precision:2,business_day_cutoff:'01:30',pnc_cutoff:'21:30'},key=randomUUID(),writes={...mutationHeaders(key),...headers};
+  // Unsupported partial/combined inputs fail before persistence through authenticated HTTP.
+  const state=async()=> (await inspect.query(`SELECT
+   (SELECT jsonb_agg(to_jsonb(t) ORDER BY id) FROM bm.locations t WHERE tenant_id=$1) locations,
+   (SELECT count(*) FROM bm.location_settings_revisions WHERE tenant_id=$1) history,
+   (SELECT count(*) FROM bm.audit_events WHERE tenant_id=$1) audit,
+   (SELECT count(*) FROM bm.outbox_events WHERE tenant_id=$1) outbox,
+   (SELECT count(*) FROM bm.idempotency_records WHERE tenant_id=$1) keys`,[f.tenantId])).rows;
+  const unchanged=await state();
+  for(const patch of [{currency_precision:0},{currency:'EUR'},{currency:'XTS',currency_precision:2},{currency:'USD',currency_precision:0}]){
+   expect((await owner.request.patch(root,{headers:{...mutationHeaders(randomUUID()),...headers},data:{expected_version:initial.version,...patch}})).status()).toBe(400);
+   expect(await state()).toEqual(unchanged);
+  }
+  const creation={legal_entity_id:f.legalEntityId,name:'Synthetic R2 HTTP creation',type:'gas_station',timezone:'UTC',business_day_cutoff:'00:00',currency:'USD',pnc_reporting_policy:{cutoff_local_time:'22:00',tolerance_minor_units:'0',effective_from:'2026-01-01'}};
+  for(const currency of ['EUR','JPY','XTS']){
+   const rejected=await owner.request.post('/api/v1/locations',{headers:{...mutationHeaders(randomUUID()),...headers},data:{...creation,currency}});
+   expect(rejected.status(),await rejected.text()).toBe(400);expect(await state()).toEqual(unchanged);
+  }
+  const creationKey=randomUUID(),creationHeaders={...mutationHeaders(creationKey),...headers};
+  const created=await owner.request.post('/api/v1/locations',{headers:creationHeaders,data:creation});expect(created.status(),await created.text()).toBe(200);
+  // Existing configuration-route fallback maps raw BM409 to 403; state still rejects atomically.
+  const createdBody=await created.json(),afterCreation=await state();
+  expect(await (await owner.request.post('/api/v1/locations',{headers:creationHeaders,data:creation})).json()).toEqual(createdBody);
+  expect((await owner.request.post('/api/v1/locations',{headers:creationHeaders,data:{...creation,name:'Changed creation replay'}})).status()).toBe(403);expect(await state()).toEqual(afterCreation);
+  const body={expected_version:initial.version,name:'Synthetic HTTP renamed',timezone:'America/New_York',currency:'USD',currency_precision:2,business_day_cutoff:'01:30',pnc_cutoff:'21:30'},key=randomUUID(),writes={...mutationHeaders(key),...headers};
   expect((await managed.request.patch(root,{headers:writes,data:body})).status()).toBe(404);
   const changed=await owner.request.patch(root,{headers:writes,data:body});expect(changed.status(),await changed.text()).toBe(200);
-  expect(await changed.json()).toMatchObject({timezone:'America/New_York',currency:'EUR',business_day_cutoff:'01:30',pnc_cutoff:'21:30',transitions:{can_manage:true,currency:[]}});
+  expect(await changed.json()).toMatchObject({timezone:'America/New_York',currency:'USD',business_day_cutoff:'01:30',pnc_cutoff:'21:30',transitions:{can_manage:true,currency:[]}});
   expect(await (await owner.request.patch(root,{headers:writes,data:body})).json()).toEqual(await changed.json());
   expect((await owner.request.patch(root,{headers:{...mutationHeaders(randomUUID()),...headers},data:body})).status()).toBe(409);
-  expect((await owner.request.patch(root,{headers:writes,data:{...body,currency:'GBP'}})).status()).toBe(409);
+  expect((await owner.request.patch(root,{headers:writes,data:{...body,name:'Changed replay payload'}})).status()).toBe(409);
   expect((await owner.request.patch(root,{headers:{...mutationHeaders(randomUUID()),...headers},data:{...body,author_id:f.owner.userId}})).status()).toBe(400);
   expect((await owner.request.get(url,{headers:{origin:'https://foreign.invalid','sec-fetch-site':'cross-site'}})).status()).toBe(403);
   // Revoke the active relationship after a successful shared read. Personal

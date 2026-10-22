@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import Ajv2020 from "../../packages/contracts/node_modules/ajv/dist/2020.js";
 import addFormats from "../../packages/contracts/node_modules/ajv-formats/dist/index.js";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   allocateRecordedPayment,
@@ -39,8 +39,19 @@ if (runtimeUrl === undefined || migrationUrl === undefined) {
   throw new Error("BM-016 integration tests require isolated test database URLs.");
 }
 
-const pool = createDatabasePool(runtimeUrl);
-const inspector = createDatabasePool(migrationUrl);
+const currentPool = createDatabasePool(runtimeUrl);
+let pool = currentPool;
+const currentInspector = createDatabasePool(migrationUrl);
+let inspector = currentInspector;
+import { migrationFixture } from '../support/settings-migration-fixture.js';
+beforeEach(async context => {
+ pool=currentPool;inspector=currentInspector;
+ if (/honors configured currency precision|rounds precision|rounds final OwnPay/.test(context.task.name)) {
+  // Historical arithmetic coverage; unsupported runtime configuration rejects at 079.
+  const legacy=await migrationFixture('079_bm025_supported_currency_precision.sql');
+  expect(legacy.run().status).toBe(0);pool=legacy.runtime;inspector=legacy.owner;
+ }
+});
 const schemaPath = resolve(process.cwd(), "docs/m0/contracts/schemas.json");
 const schemaDocument = JSON.parse(readFileSync(schemaPath, "utf8")) as unknown;
 const schemaUri = pathToFileURL(schemaPath).href;
@@ -294,7 +305,7 @@ function publicAdvance(value: Record<string, unknown>): Record<string, unknown> 
 }
 
 afterAll(async () => {
-  await Promise.all([pool.end(), inspector.end()]);
+  await Promise.all([currentPool.end(), currentInspector.end()]);
 });
 
 describe("BM-016 payroll Foundation", () => {

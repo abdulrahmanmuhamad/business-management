@@ -8,16 +8,21 @@ import {
   processOneEvidenceJobEnqueue,
   processOneEvidenceNoopJob,
   processOneFoundationDelivery,
+  processOneNotificationEvent,
+  scheduleOneVoidSummary,
+  notificationDispatchHealthy,
   processOnePncReconciliation,
   withWorkerTransaction
 } from "@bm/database";
-import { createLocalPrivateObjectStorage } from "@bm/integrations";
+import { createLocalPrivateObjectStorage,createCaptureNotificationTransport,createNotificationTransport,createEmailNotificationTransport,createPushNotificationTransport } from "@bm/integrations";
+import { processOneNotificationDispatch } from './notifications.js';
 import type { WorkerConfig } from "./config.js";
 import { processOneEvidenceVerificationWork } from "./evidence-verification.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
   // Delivery failures retain QA-06 semantics; database recovery cannot clear them.
   let lastFailure: string | undefined;
+  let notificationFailure: string | undefined;
   let databaseFailure: string | undefined;
   let failureRevision = 0;
   let consecutiveFailures = 0;
@@ -28,6 +33,10 @@ export function createWorkerRuntime(config: WorkerConfig) {
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
   const evidenceStorage = config.enabled
     ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
+  const notificationTransport=config.enabled&&config.notificationCapture?createCaptureNotificationTransport(config.notificationCapture):createNotificationTransport({
+    ...(config.enabled&&config.notificationEmail?{email:createEmailNotificationTransport(config.notificationEmail)}:{}),
+    ...(config.enabled&&config.notificationPush?{push:createPushNotificationTransport(config.notificationPush)}:{})
+  });
   const pncAdapter=config.enabled&&config.pncOcrPython&&config.pncOcrPackages?localPncImageAdapter({pythonExecutable:config.pncOcrPython,packagesDirectory:config.pncOcrPackages}):config.enabled&&config.pncSynthetic?syntheticPncAdapter:undefined;
   if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
 
@@ -62,6 +71,11 @@ export function createWorkerRuntime(config: WorkerConfig) {
     const revision = failureRevision;
     try {
       const foundation = await processOneFoundationDelivery(pool);
+      const notification = await processOneNotificationEvent(pool);
+      await scheduleOneVoidSummary(pool);
+      const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
+      const dispatch = deliveryEnabled?await processOneNotificationDispatch(pool,notificationTransport):{status:'idle'};
+      const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);
       const enqueue = await processOneEvidenceJobEnqueue(pool);
       const verificationEnqueue = await processOneEvidenceVerificationJobEnqueue(pool);
       const verification = evidenceStorage === undefined
@@ -88,6 +102,10 @@ export function createWorkerRuntime(config: WorkerConfig) {
           evidence.status === "succeeded" || reconciliation.status === 'succeeded' || pncResults.some(result=>result.status==='succeeded')) {
         lastFailure = undefined;
       }
+      // Notification work cannot erase another consumer's retained failure.
+      if (!notificationHealthy || ['unknown','unconfigured'].includes(dispatch.status)) notificationFailure='notification_delivery_unavailable';
+      else if(notification.status==='retryable'||notification.status==='quarantined')notificationFailure=notification.status;
+      else if(notification.status==='processed')notificationFailure=undefined;
     } catch (error) {
       failDatabase("poll_failed", error);
     }
@@ -120,14 +138,14 @@ export function createWorkerRuntime(config: WorkerConfig) {
           recoverDatabase(revision);
         } catch (error) { failDatabase("readiness_failed", error); }
       }
-      const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined;
+      const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined && notificationFailure === undefined;
       response.statusCode = ready ? 200 : 503;
       response.end(JSON.stringify({
         service: "worker",
         status: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         processing: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         database: !config.enabled ? "not_checked" : databaseReady ? "ready" : "unavailable",
-        lastFailure: databaseFailure ?? lastFailure ?? null
+        lastFailure: databaseFailure ?? lastFailure ?? notificationFailure ?? null
       }));
       return;
     }

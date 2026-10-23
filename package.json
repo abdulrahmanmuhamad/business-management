@@ -13,6 +13,7 @@
     "dev:infra:stop": "node scripts/dev-infra.mjs stop",
     "db:init:local": "node scripts/dev-infra.mjs init",
     "db:seed:demo": "node scripts/seed-demo.mjs",
+    "db:seed:notifications-review": "corepack pnpm --filter @bm/worker... build && node scripts/seed-notifications-review.mjs",
     "db:seed:personal-entries-review": "corepack pnpm --filter @bm/database build && node scripts/seed-personal-entries-review.mjs",
     "db:seed:schedule-coverage-review": "corepack pnpm --filter @bm/database... build && node scripts/seed-schedule-coverage-review.mjs",
     "db:seed:weekly-workforce-review": "corepack pnpm --filter @bm/database... build && node scripts/seed-weekly-workforce-review.mjs",

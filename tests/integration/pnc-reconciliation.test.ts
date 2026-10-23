@@ -9,7 +9,7 @@ import { reconciliationFixture } from '../support/pnc-reconciliation-fixture.js'
 import { pncSyntheticFields,pncSyntheticRefs } from '../support/pnc-ingestion-fixture.js';
 import { writeQueryPlanEvidence } from '../support/test-evidence.js';
 if(existsSync('.env'))process.loadEnvFile('.env');
-const runtime=db.createDatabasePool(process.env.TEST_DATABASE_URL??''),inspector=db.createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??''),worker=db.createDatabasePool(process.env.TEST_WORKER_DATABASE_URL??'');
+let runtime=db.createDatabasePool(process.env.TEST_DATABASE_URL??''),inspector=db.createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??''),worker=db.createDatabasePool(process.env.TEST_WORKER_DATABASE_URL??'');
 afterAll(async()=>{
  try{
   // These synthetic sources are posted by authorized review, leaving their
@@ -70,6 +70,14 @@ it('R1 publishes exact aggregates beyond individual bigint limits and reopens im
  }
 });
 it('R1 keeps incompatible-currency totals null and refuses missing source coverage',async()=>{
+ const {migrationFixture}=await import('../support/settings-migration-fixture.js');
+ const legacy=await migrationFixture('079_bm025_supported_currency_precision.sql');expect(legacy.run().status).toBe(0);
+ const current={runtime,inspector,worker};
+ runtime=legacy.runtime;inspector=legacy.owner;
+ const legacyWorkerUrl=new URL(process.env.TEST_WORKER_DATABASE_URL??'');
+ const legacyName=(await legacy.owner.query('SELECT current_database() name')).rows[0]?.name;legacyWorkerUrl.pathname='/'+String(legacyName);
+ worker=db.createDatabasePool(legacyWorkerUrl.toString());
+ try {
  const f=await reconciliationFixture(runtime,inspector,db);
  // Configure only this synthetic location, then create a genuine EUR revision;
  // never rewrite an economic input to simulate the incompatible currency.
@@ -84,6 +92,7 @@ it('R1 keeps incompatible-currency totals null and refuses missing source covera
  expect(revision.status).toBe('needs_attention');
  await expect(db.postPncReport(runtime,{...f.base,candidateId:candidate.id,expectedVersion:revision.version,idempotencyKey:randomUUID()})).rejects.toThrow();
  expect(await db.readPncComparison(runtime,{...f.base,kind:'current',recordId:f.report.window_id})).toEqual(invalid);
+ } finally {await worker.end();({runtime,inspector,worker}=current);}
 });
 it('R1 PostgreSQL numeric and JSON transport support the declared aggregate magnitude boundary',async()=>{
  const result=await inspector.query("SELECT jsonb_build_object('currency','USD','minor_units',repeat('9',131072)::numeric::text) AS total, jsonb_build_object('currency','USD','minor_units',('-'||repeat('9',131072))::numeric::text) AS difference");

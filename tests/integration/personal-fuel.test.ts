@@ -47,16 +47,21 @@ describe("BM-020 R1 personal Fuel authority and privacy",()=>{
     const detail=await discoverOwnFuel(pool,own("detail",record));expect(validate(detail),ajv.errorsText(validate.errors)).toBe(true);
     expect(detail).toMatchObject({id:record,gallons:"10.000001",capabilities:{can_correct:true,can_view_history:true}});
   });
-  it("reproduces live-read denial then discovers, reads and corrects through personal authority",async()=>{
+  it("retains assigned current-day shared View after shift loss and corrects through personal authority",async()=>{
     await revokeShiftAssignment(pool,{sessionId:owner,assignmentId:assignment,expectedAssignmentVersion:1,expectedScheduleVersion:scheduleVersion,reason:"Synthetic assignment ended",idempotencyKey:randomUUID()});
-    for(const collection of ["detail","revisions"] as const)await expect(discoverFuel(pool,{sessionId:employee,locationId:location,collection,contributionId:record})).rejects.toMatchObject({code:"BM404"});
+    // BM-025A applies the current amended Operations policy to shared reads.
+    // Shift loss still denies creation; it does not revoke location View.
+    for(const collection of ["detail","revisions"] as const)expect(await discoverFuel(pool,{sessionId:employee,locationId:location,collection,contributionId:record}))
+      .toMatchObject(collection==="detail"?{id:record}:{items:[{id:record,version:1}]});
+    await expect(discoverFuel(pool,{sessionId:employee,locationId:location,collection:"worksheets",businessDate:"2020-01-01"})).rejects.toMatchObject({code:"BM404"});
+    await expect(discoverFuel(pool,{sessionId:employee,locationId:randomUUID(),collection:"configuration"})).rejects.toMatchObject({code:"BM404"});
     const page=await discoverOwnFuel(pool,own("contributions"));expect(page.items.map(i=>i.id)).toEqual([record]);expect(page.next).toBeNull();
     const detail=await discoverOwnFuel(pool,own("detail",record));expect(detail).toMatchObject({version:1,gallons:"10.000001"});
     const history=await discoverOwnFuel(pool,own("revisions",record));expect(history.items).toHaveLength(1);expect(validate(history.items[0])).toBe(true);
     expect(JSON.stringify(history)).not.toMatch(/PRIVATE|notes|reason|worksheet_id|delivery_total|support_grant|audit|outbox/u);
     const corrected=await mutateFuel(pool,{sessionId:employee,locationId:location,action:"correct",recordId:record,idempotencyKey:randomUUID(),payload:{expected_version:1,gallons:"11",occurred_at:occurred,reason:"PRIVATE correction"}});
     expect(corrected).toMatchObject({version:2,author_id:employeeId,actor_id:employeeId});
-    await expect(discoverFuel(pool,{sessionId:employee,locationId:location,collection:"configuration"})).rejects.toMatchObject({code:"BM404"});
+    expect((await discoverFuel(pool,{sessionId:employee,locationId:location,collection:"configuration"})).items.length).toBeGreaterThan(0);
     await expect(mutateFuel(pool,{sessionId:employee,locationId:location,action:"create",idempotencyKey:randomUUID(),payload:{business_date:date,grade_id:grade,tank_id:tank,
       shift_assignment_id:assignment,kind:"delivery",gallons:"1",occurred_at:occurred,expected_worksheet_version:2}})).rejects.toMatchObject({code:"BM404"});
   });
@@ -146,6 +151,8 @@ describe("BM-020 R1 personal Fuel authority and privacy",()=>{
   it("permission loss between pages, revoked membership and expired session fail closed",async()=>{
     const page=await discoverOwnFuel(pool,{...own("contributions"),limit:1});
     await inspector.query("UPDATE bm.permission_grants SET revoked_at=statement_timestamp(),version=version+1 WHERE tenant_id=$1 AND membership_id=$2",[tenant,membership]);
+    for(const collection of ["configuration","detail","revisions"] as const)
+      await expect(discoverFuel(pool,{sessionId:employee,locationId:location,collection,...(collection==="configuration"?{}:{contributionId:record})})).rejects.toMatchObject({code:"BM404"});
     await expect(discoverOwnFuel(pool,{...own("contributions"),limit:1,afterId:page.next??"",asOf:page.as_of,authority:page.authority})).rejects.toMatchObject({code:"BM409"});
     expect((await discoverOwnFuel(pool,own("contributions"))).items).toEqual([]);
     await expect(discoverOwnFuel(pool,own("detail",record))).rejects.toMatchObject({code:"BM404"});

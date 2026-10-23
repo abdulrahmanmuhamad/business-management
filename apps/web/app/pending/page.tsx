@@ -13,7 +13,7 @@ export default async function PendingPage() {
       <h1>Pending assignment</h1>
       <p>Your identity is verified, but it does not have an active business or location assignment yet.</p>
       <p className="muted">No customer, tenant, employee, transaction, or financial information is available in this state.</p>
-      {current.policy.platformAdministrator?<SupportBootstrapClient/>:null}
+      {current.policy.platformAdministrator?<><Link className="button-link" href="/platform">Technical dashboard</Link><SupportBootstrapClient/></>:null}
       <Link className="text-link" href="/account/security">Manage account security</Link>
     </main>
   );

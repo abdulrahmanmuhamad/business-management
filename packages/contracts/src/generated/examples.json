@@ -663,9 +663,9 @@
       }
     },
     {
-      "name": "non-global timezone currency and PNC cutoff",
+      "name": "unsupported currency creation rejects despite two decimal precision",
       "schema": "LocationInput",
-      "valid": true,
+      "valid": false,
       "value": {
         "legal_entity_id": "00000000-0000-4000-8000-000000000001",
         "name": "Synthetic future location",

@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import Ajv2020 from "../../packages/contracts/node_modules/ajv/dist/2020.js";
 import addFormats from "../../packages/contracts/node_modules/ajv-formats/dist/index.js";
 import type { QueryResult } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   approveOrExtendSupportGrant,
@@ -37,8 +37,19 @@ const testMigrationDatabaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
 if (testDatabaseUrl === undefined || testMigrationDatabaseUrl === undefined) {
   throw new Error("MG-04 integration tests require isolated test database URLs.");
 }
-const pool = createDatabasePool(testDatabaseUrl);
-const inspector = createDatabasePool(testMigrationDatabaseUrl);
+const currentPool = createDatabasePool(testDatabaseUrl);
+let pool=currentPool;
+const currentInspector = createDatabasePool(testMigrationDatabaseUrl);
+let inspector=currentInspector;
+import {migrationFixture} from '../support/settings-migration-fixture.js';
+beforeEach(async context=>{
+ pool=currentPool;inspector=currentInspector;
+ if(/creates one immutable PNC record|rejects a raw EUR subtype/.test(context.task.name)){
+  // Preserve original historical currency assertions on the protected parent.
+  const legacy=await migrationFixture('079_bm025_supported_currency_precision.sql');
+  expect(legacy.run().status).toBe(0);pool=legacy.runtime;inspector=legacy.owner;
+ }
+});
 const eventSchemaPath = resolve(process.cwd(), "docs/m0/contracts/schemas.json");
 const eventSchema = JSON.parse(readFileSync(eventSchemaPath, "utf8")) as object;
 const eventSchemaUri = pathToFileURL(eventSchemaPath).href;
@@ -1017,7 +1028,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await Promise.all([pool.end(), inspector.end()]);
+  await Promise.all([currentPool.end(), currentInspector.end()]);
 });
 
 describe("MG-04 Operations Foundation business-day model", () => {
@@ -1246,8 +1257,8 @@ describe("MG-04 Operations Foundation business-day model", () => {
     );
     await withTenantTransaction(pool, target.tenantId, (client) => client.query(
       `UPDATE bm.locations
-          SET business_day_cutoff='22:00',currency='EUR',
-              currency_precision=3,version=version+1,updated_at=statement_timestamp()
+          SET business_day_cutoff='22:00',currency='USD',
+              currency_precision=2,version=version+1,updated_at=statement_timestamp()
         WHERE tenant_id=$1 AND id=$2`,
       [target.tenantId, target.locationId]
     ));
@@ -1513,22 +1524,38 @@ describe("MG-04 Operations Foundation business-day model", () => {
       )).rows[0]?.version).toBe(1);
       await withTenantTransaction(pool, target.tenantId, (client) => client.query(
         `UPDATE bm.locations
-            SET business_day_cutoff='05:00',currency='EUR',currency_precision=3,
+            SET business_day_cutoff='05:00',currency='USD',currency_precision=2,
                 version=version+1,updated_at=statement_timestamp()
           WHERE tenant_id=$1 AND id=$2`,
         [target.tenantId, target.locationId]
       ));
+      // R1 locks the location before resolving current configuration. A stale
+      // REPEATABLE READ snapshot must fail with the bounded calendar conflict,
+      // without persisting a day from superseded current settings.
+      await expect(staleClient.query(
+        "SELECT * FROM bm.operations_business_day_for_instant($1,$2,'2033-06-15T12:00:00Z',true)",
+        [target.tenantId,target.locationId]
+      )).rejects.toMatchObject({code:'BM422'});
+      await staleClient.query('ROLLBACK');
+      expect((await queueQuery<{count:number}>(
+        'SELECT count(*)::int AS count FROM bm.business_days WHERE tenant_id=$1 AND location_id=$2',
+        [target.tenantId,target.locationId]
+      )).rows[0]?.count).toBe(0);
+      await staleClient.query('BEGIN');await staleClient.query('SET LOCAL ROLE bm_queue_executor');
+      // Retain the original unique-conflict race and all its assertions using
+      // an explicit legacy historical snapshot fixture. Current commands can
+      // no longer manufacture this stale snapshot through the locked helper.
       const staleWinner = await staleClient.query<{
         id: string;
         business_day_cutoff_snapshot: string;
         currency_snapshot: string;
         location_configuration_version: number;
       }>(
-        `SELECT id,business_day_cutoff_snapshot::text,currency_snapshot,
-                location_configuration_version
-           FROM bm.operations_business_day_for_instant(
-             $1,$2,'2033-06-15T12:00:00Z'::timestamptz,true
-           )`,
+        `INSERT INTO bm.business_days(tenant_id,id,location_id,business_date,starts_at,ends_at,
+            timezone_snapshot,business_day_cutoff_snapshot,currency_snapshot,currency_precision_snapshot,location_configuration_version)
+         VALUES($1::uuid,bm.operations_deterministic_uuid('business-day',($1::uuid)::text||':'||($2::uuid)::text||':2033-06-15'),$2::uuid,'2033-06-15',
+            '2033-06-15T04:00:00Z','2033-06-16T04:00:00Z','UTC','04:00','USD',2,1)
+         RETURNING id,business_day_cutoff_snapshot::text,currency_snapshot,location_configuration_version`,
         [target.tenantId, target.locationId]
       );
       expect(staleWinner.rows[0]).toMatchObject({

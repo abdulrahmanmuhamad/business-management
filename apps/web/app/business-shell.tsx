@@ -22,6 +22,8 @@ import {
 } from "../lib/ui-shell";
 import { authorizedShellLocations } from "../lib/ui-shell-server";
 import { LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
+import { activeSupportExpiry } from '../lib/support-ui';
+import { SupportBoundary, SupportDetails } from './support-boundary';
 
 export interface BusinessShellState {
   readonly current: NonNullable<Awaited<ReturnType<typeof authenticatedContext>>>;
@@ -75,6 +77,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
     ...locations.map((location) => ({ value: location.locationId, label: location.name }))
   ];
 
+  const supportExpiry = supportActive ? await activeSupportExpiry(current) : undefined;
   const sidebar = (
     <Sidebar footer={
       <div className="sidebar-profile">
@@ -127,7 +130,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
     />
   );
 
-  return (
+  const shell = (
     <>
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <AppShell sidebar={sidebar} topBar={topBar}>
@@ -141,6 +144,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
             <AccessBadge mode={current.policy.support?.mode ?? "READ_ONLY"} />
           </div>
         ) : null}
+        {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
         {children({
           current,
           role,
@@ -154,6 +158,9 @@ export async function BusinessShell({ active, searchParams, children }: Business
       </AppShell>
     </>
   );
+  return supportActive && supportExpiry
+    ? <SupportBoundary key={`${current.session.user.id}:${current.policy.supportGrantId}`} contextKey={`${active}:${selection.value}`} evaluatedAt={new Date().toISOString()} expiresAt={supportExpiry}>{shell}</SupportBoundary>
+    : shell;
 }
 
 export function RequireLocation({ selection }: { readonly selection: LocationSelection }) {

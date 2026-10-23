@@ -7,7 +7,7 @@ import { encodePersonalFuelCursor as encodeBoundedCursor, parsePersonalFuelCurso
 const headers={origin:"http://localhost:3100","sec-fetch-site":"same-origin"};
 const writes=()=>({...mutationHeaders(randomUUID()),"sec-fetch-site":"same-origin"});
 const personal="/api/v1/me/fuel/contributions";
-test("BM-020 R1 authenticated employee discovery, history, correction and nondisclosure after live loss",async({browser})=>{
+test("BM-020 R1 assignment-based shared View, personal history and mutation denial after shift loss",async({browser})=>{
   const pool=runtimePool(),inspector=inspectionPool(),target=await createHttpTenant(pool,"Synthetic R1 HTTP");
   const location=target.locations[0],root=`/api/v1/locations/${location}/fuel`;
   const employee=await createTenantActor(pool,target,"employee",[location],"r1-a");
@@ -36,7 +36,9 @@ test("BM-020 R1 authenticated employee discovery, history, correction and nondis
     expect((await a.request.get(`${personal}/${id}`,{headers})).status()).toBe(200);
     await revokeShiftAssignment(pool,{sessionId:target.owner.sessionId,assignmentId:published.assignmentIds[0]??"",expectedAssignmentVersion:1,expectedScheduleVersion:published.version,reason:"Synthetic live loss",idempotencyKey:randomUUID()});
     for(const suffix of ["/grades",`/contributions/${id}`,`/contributions/${id}/revisions`,`?business_date=${date}&grade_id=${grade}&tank_id=${tank}`])
-      expect((await a.request.get(root+suffix,{headers})).status()).toBe(404);
+      expect((await a.request.get(root+suffix,{headers})).status()).toBe(200);
+    expect((await a.request.get(`${root}?business_date=2020-01-01&grade_id=${grade}&tank_id=${tank}`,{headers})).status()).toBe(404);
+    expect((await a.request.get(`/api/v1/locations/${target.locations[1]}/fuel/grades`,{headers})).status()).toBe(404);
     const first=await a.request.get(`${personal}?limit=1`,{headers});expect(first.status(),await first.text()).toBe(200);
     let page=await first.json() as {items:{id:string;version:number;capabilities:{can_correct:boolean}}[];next_cursor:string|null};
     const initialCursor=page.next_cursor;expect(initialCursor).not.toBeNull();const traversed:string[]=[];
@@ -85,6 +87,8 @@ test("BM-020 R1 authenticated employee discovery, history, correction and nondis
     const expired=await (await a.request.get(`${personal}/${ids[1]}`,{headers})).json();expect(expired).toMatchObject({capabilities:{can_correct:false,can_cancel:false}});
     expect((await a.request.post(`${root}/contributions/${ids[1]}/corrections`,{headers:writes(),data:{...command,expected_version:1}})).status()).toBe(404);
     await inspector.query("UPDATE bm.permission_grants SET revoked_at=statement_timestamp(),version=version+1 WHERE tenant_id=$1 AND membership_id=$2",[target.tenantId,employee.membershipId]);
+    for(const suffix of ["/grades",`/contributions/${id}`,`/contributions/${id}/revisions`,`?business_date=${date}&grade_id=${grade}&tank_id=${tank}`])
+      expect((await a.request.get(root+suffix,{headers})).status()).toBe(404);
     expect((await a.request.get(`${personal}?limit=1&cursor=${initialCursor}`,{headers})).status()).toBe(409);
     expect(await (await a.request.get(personal,{headers})).json()).toEqual({items:[],next_cursor:null});
     expect((await a.request.get(`${personal}/${id}`,{headers})).status()).toBe(404);

@@ -1,5 +1,16 @@
 # Permission contract
 
+BM-025A (2026-10-21) implements current assignment-based Operations dashboard
+reads for employee current/prior business days, per the post-M0 amendment.
+Fuel shared reads now follow that same policy; Fuel mutations retain their
+existing live/assignment checks. The closed core settings projection uses
+`about/view` and `locations.settings`; writes require additional
+`about/manage_settings`. An owner can delegate About to a narrower location;
+actions/fields/delegation ceilings still apply. READ_ONLY/FULL support uses the
+existing `locations` record type and exact approved field/actions. Settings
+authority never follows from view alone. Payroll and own-pay remain in their
+existing purpose-specific APIs and are absent from all dashboard projections.
+
 Version 0.2.0-amended. Requirements P1-01,03–06,08,09,15,19,21; INV-01,02,05. This is a server policy specification, not an implemented authorization system. Unspecified permissions deny. D-02/03/06/09 in the decision register now record accepted boundaries; remaining technical proposals are labeled separately.
 
 ## Decision order

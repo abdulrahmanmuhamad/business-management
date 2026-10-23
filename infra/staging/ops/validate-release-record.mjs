@@ -22,7 +22,7 @@ const legacy052Recovery = options.has("--recovery") &&
 const required = legacy052Recovery ? legacy052Required : currentRequired;
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-const candidateHead = "076_bm024b_pos_sales_readback.sql";
+const candidateHead = "079_bm025_supported_currency_precision.sql";
 const recoveryHeads = new Set([
   "052_v1_controlled_user_enrollment.sql",
   "053_v1_daily_operations_readiness.sql",
@@ -43,6 +43,8 @@ const recoveryHeads = new Set([
   // Same-release record validation only. restore-verify.sh retains its separate
   // reviewed historical allowlist and rejects this candidate as historical.
   "075_bm019_pnc_reconciliation.sql", // Previous candidate remains readable; historical restore allowlist is unchanged.
+  "076_bm024b_pos_sales_readback.sql",
+  "077_bm025_dashboard_settings.sql",
   candidateHead
 ]);
 if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {

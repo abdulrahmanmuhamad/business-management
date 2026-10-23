@@ -2095,7 +2095,7 @@
         },
         "currency": {
           "type": "string",
-          "pattern": "^[A-Z]{3}$"
+          "const": "USD"
         },
         "pnc_reporting_policy": {
           "$ref": "#/$defs/PncReportingPolicy"
@@ -2204,89 +2204,171 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "expected_version": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
           "$ref": "#/$defs/Version"
         },
-        "effective_from": {
-          "$ref": "#/$defs/Date"
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "legal_entity_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "type": {
+          "enum": [
+            "gas_station",
+            "restaurant"
+          ]
         },
         "timezone": {
-          "$ref": "#/$defs/Timezone"
-        },
-        "business_day_cutoff": {
           "type": "string",
-          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
-        },
-        "ebt_enabled": {
-          "type": "boolean"
-        },
-        "lottery_enabled": {
-          "type": "boolean"
-        },
-        "check_number_policy": {
-          "type": "string",
-          "enum": [
-            "optional",
-            "required"
-          ]
-        },
-        "about": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "name": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            },
-            "address": {
-              "type": "string",
-              "maxLength": 1000
-            },
-            "hours": {
-              "type": "string",
-              "maxLength": 1000
-            },
-            "contact": {
-              "type": "string",
-              "maxLength": 1000
-            }
-          },
-          "required": []
-        },
-        "pos_responsible_template_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Id"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "pnc_responsible_template_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Id"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "minLength": 1,
+          "maxLength": 100
         },
         "currency": {
           "type": "string",
           "pattern": "^[A-Z]{3}$"
         },
-        "pnc_reporting_policy": {
-          "$ref": "#/$defs/PncReportingPolicy"
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "business_day_cutoff": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "pnc_cutoff": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "transitions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "can_manage": {
+              "type": "boolean"
+            },
+            "timezone": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "dependent_history_requires_review",
+                  "entity_reassignment_not_supported",
+                  "persisted_day_interval_authoritative"
+                ]
+              },
+              "maxItems": 1,
+              "uniqueItems": true
+            },
+            "currency": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "dependent_history_requires_review",
+                  "entity_reassignment_not_supported",
+                  "persisted_day_interval_authoritative"
+                ]
+              },
+              "maxItems": 1,
+              "uniqueItems": true
+            },
+            "currency_precision": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "dependent_history_requires_review",
+                  "entity_reassignment_not_supported",
+                  "persisted_day_interval_authoritative"
+                ]
+              },
+              "maxItems": 1,
+              "uniqueItems": true
+            },
+            "business_day_cutoff": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "dependent_history_requires_review",
+                  "entity_reassignment_not_supported",
+                  "persisted_day_interval_authoritative"
+                ]
+              },
+              "maxItems": 1,
+              "uniqueItems": true
+            },
+            "pnc_cutoff": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "dependent_history_requires_review",
+                  "entity_reassignment_not_supported",
+                  "persisted_day_interval_authoritative"
+                ]
+              },
+              "maxItems": 1,
+              "uniqueItems": true
+            },
+            "legal_entity_id": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "dependent_history_requires_review",
+                  "entity_reassignment_not_supported",
+                  "persisted_day_interval_authoritative"
+                ]
+              },
+              "maxItems": 1,
+              "uniqueItems": true
+            },
+            "operation_conflicts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "dependent_history_requires_review",
+                  "entity_reassignment_not_supported",
+                  "persisted_day_interval_authoritative"
+                ]
+              },
+              "maxItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "can_manage",
+            "timezone",
+            "currency",
+            "currency_precision",
+            "business_day_cutoff",
+            "pnc_cutoff",
+            "legal_entity_id",
+            "operation_conflicts"
+          ]
         }
       },
       "required": [
-        "expected_version",
-        "effective_from"
-      ],
-      "description": "Effective-dated timezone/currency/cutoffs/PNC policy/modules/report responsibility. Currency changes do not relabel historical money; unsupported cross-currency transitions require explicit policy and may be rejected. No universal receipt threshold."
+        "id",
+        "version",
+        "name",
+        "legal_entity_id",
+        "type",
+        "timezone",
+        "currency",
+        "currency_precision",
+        "business_day_cutoff",
+        "pnc_cutoff"
+      ]
     },
     "GrantRequest": {
       "type": "object",
@@ -12953,5 +13035,460 @@
         "expected_version",
         "reason"
       ]
-    }}
+    },
+    "DashboardPos": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "missing",
+            "disabled",
+            "unavailable",
+            "stale",
+            "not_applicable"
+          ]
+        },
+        "receipt": {
+          "enum": [
+            "received",
+            "replaced",
+            "rejected"
+          ]
+        },
+        "review": {
+          "enum": [
+            "not_reviewed",
+            "acknowledged",
+            "needs_followup"
+          ]
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "DashboardPnc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "missing",
+            "disabled",
+            "unavailable",
+            "stale",
+            "not_applicable"
+          ]
+        },
+        "starts_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "ends_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "report_state": {
+          "enum": [
+            "received",
+            "missing"
+          ]
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "enum": [
+                "matched",
+                "mismatch",
+                "needs_attention",
+                "stale"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "difference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PncSignedAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "DashboardFuelItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "enum": [
+            "complete",
+            "incomplete"
+          ]
+        },
+        "over_short": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "delivery_state": {
+          "enum": [
+            "confirmed",
+            "unconfirmed",
+            "stale"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "state",
+        "over_short",
+        "delivery_state"
+      ]
+    },
+    "DashboardFuel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "missing",
+            "disabled",
+            "unavailable",
+            "stale",
+            "not_applicable"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/DashboardFuelItem"
+          }
+        }
+      },
+      "required": [
+        "state",
+        "items"
+      ]
+    },
+    "DashboardEbt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "missing",
+            "disabled",
+            "unavailable",
+            "stale",
+            "not_applicable"
+          ]
+        },
+        "subtotal": {
+          "$ref": "#/$defs/PncNonnegativeAggregateMoney"
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "DashboardLottery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "missing",
+            "disabled",
+            "unavailable",
+            "stale",
+            "not_applicable"
+          ]
+        },
+        "rows": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lottery_sales": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "state": {
+                  "enum": [
+                    "complete",
+                    "incomplete"
+                  ]
+                },
+                "difference": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "difference"
+              ]
+            },
+            "lottery_payouts": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "state": {
+                  "enum": [
+                    "complete",
+                    "incomplete"
+                  ]
+                },
+                "difference": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "difference"
+              ]
+            },
+            "scratch_off_sales": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "state": {
+                  "enum": [
+                    "complete",
+                    "incomplete"
+                  ]
+                },
+                "difference": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Money"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "difference"
+              ]
+            }
+          },
+          "required": [
+            "lottery_sales",
+            "lottery_payouts",
+            "scratch_off_sales"
+          ]
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
+    "LocationDashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "location_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "type": {
+          "enum": [
+            "gas_station",
+            "restaurant"
+          ]
+        },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "pnc_local_start_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "as_of": {
+          "$ref": "#/$defs/Instant"
+        },
+        "completeness": {
+          "enum": [
+            "complete",
+            "incomplete",
+            "unavailable"
+          ]
+        },
+        "pos": {
+          "$ref": "#/$defs/DashboardPos"
+        },
+        "pnc": {
+          "$ref": "#/$defs/DashboardPnc"
+        },
+        "fuel": {
+          "$ref": "#/$defs/DashboardFuel"
+        },
+        "ebt": {
+          "$ref": "#/$defs/DashboardEbt"
+        },
+        "lottery": {
+          "$ref": "#/$defs/DashboardLottery"
+        }
+      },
+      "required": [
+        "location_id",
+        "name",
+        "type",
+        "business_date",
+        "pnc_local_start_date",
+        "as_of",
+        "completeness",
+        "pos",
+        "pnc",
+        "fuel",
+        "ebt",
+        "lottery"
+      ]
+    },
+    "ManagedDashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/LocationDashboard"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
+    "LocationSettingsCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "currency": {
+          "type": "string",
+          "const": "USD"
+        },
+        "business_day_cutoff": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "pnc_cutoff": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+        },
+        "legal_entity_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "currency_precision": {
+          "type": "integer",
+          "const": 2
+        }
+      },
+      "required": [
+        "expected_version"
+      ],
+      "minProperties": 2
+    },
+    "TechnicalDashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "const": "ready"
+        },
+        "database": {
+          "const": "available"
+        }
+      },
+      "required": [
+        "status",
+        "database"
+      ]
+    }
+}
 }

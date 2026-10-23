@@ -143,10 +143,22 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("fdbaa91478e50831a9a347a2fe367412ad8c1bdbacdafb1df4d4d5d63b10cc59");
+      .toBe("f49a6a1996fec62cf51fd81cb02282816f84d577400d906e9b245e9d5a33b961");
+    const bm025Parent = execFileSync('git', ['show', 'c961cd2441f3dd7966911ff70683917b616020b8:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(bm025Parent).digest('hex')).toBe('fdbaa91478e50831a9a347a2fe367412ad8c1bdbacdafb1df4d4d5d63b10cc59');
+    const dashboardDelta = JSON.parse(canonical.toString('utf8'));
+    const beforeDashboard = JSON.parse(bm025Parent.toString('utf8'));
+    for (const path of ['/locations/{locationId}/dashboard','/dashboards/managed','/platform/health','/locations/{locationId}/settings']) {
+      dashboardDelta.paths[path] = beforeDashboard.paths[path];
+    }
+    for (const name of ['DashboardPos','DashboardPnc','DashboardFuelItem','DashboardFuel','DashboardEbt','DashboardLottery','LocationDashboard','ManagedDashboard','LocationSettings','LocationSettingsCommand','TechnicalDashboard','PncSignedAggregateMoney','PncNonnegativeAggregateMoney']) {
+      if (name in beforeDashboard.components.schemas) dashboardDelta.components.schemas[name] = beforeDashboard.components.schemas[name];
+      else Reflect.deleteProperty(dashboardDelta.components.schemas,name);
+    }
+    expect(dashboardDelta).toEqual(beforeDashboard);
     const bm024Parent = execFileSync('git', ['show', '62fa8e37703db95b9032f5fefee9216d75047149:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(bm024Parent).digest('hex')).toBe('af72e1280d914675f25fdcba36f9fe55bd78d06d48fcee561ce08cab397a6203');
-    const unchangedReadback = JSON.parse(canonical.toString('utf8'));
+    const unchangedReadback = JSON.parse(bm025Parent.toString('utf8'));
     const beforeReadback = JSON.parse(bm024Parent.toString('utf8'));
     expect(unchangedReadback.components.schemas.SavedPosSales).toEqual({ $ref: 'schemas.json#/$defs/SavedPosSales' });
     Reflect.deleteProperty(unchangedReadback.components.schemas, 'SavedPosSales');

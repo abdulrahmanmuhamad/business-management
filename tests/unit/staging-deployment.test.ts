@@ -186,18 +186,18 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(76);
-    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 76 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations).toHaveLength(79);
+    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 79 }, (_, index) => String(index + 1).padStart(3, "0")));
     expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
     expect(migrations[72]).toBe("073_pnc_genuine_image_adapter.sql");
-    expect(migrations.at(-1)).toBe("076_bm024b_pos_sales_readback.sql");
+    expect(migrations.at(-1)).toBe("079_bm025_supported_currency_precision.sql");
     const original = spawnSync("git", ["cat-file", "--batch"], {
-      input: migrations.slice(0, 75).map(name => `62fa8e37703db95b9032f5fefee9216d75047149:packages/database/migrations/${name}`).join("\n") + "\n",
+      input: migrations.slice(0, 76).map(name => `c961cd2441f3dd7966911ff70683917b616020b8:packages/database/migrations/${name}`).join("\n") + "\n",
       maxBuffer: 20_000_000
     });
     expect(original.status).toBe(0);
     let offset = 0;
-    for (const name of migrations.slice(0, 75)) {
+    for (const name of migrations.slice(0, 76)) {
       const end = original.stdout.indexOf(10, offset);
       const header = /^[0-9a-f]+ blob (\d+)$/u.exec(original.stdout.subarray(offset, end).toString("ascii"));
       if (header?.[1] === undefined) throw new Error(`Missing original migration blob: ${name}`);
@@ -209,27 +209,24 @@ describe("V1 staging deployment package", () => {
     }
     expect(createHash("sha256").update(readFileSync(`packages/database/migrations/${migrations[73]}`)).digest("hex"))
       .toBe("edf168c0ff28f7d494d3da61452eec8eafa564844f6475010e4b732c459407b1");
-    const r2Preservation = spawnSync("git", ["diff", "--exit-code", "0d07e5a9b8dc84ffbea782370cb026816eb6c31c", "--",
-      ...migrations.slice(0,74).map(name => `packages/database/migrations/${name}`)]);
-    expect(r2Preservation.status, r2Preservation.stdout.toString("utf8")).toBe(0);
-    const pncBasePreservation=spawnSync("git",["diff","--exit-code","b67f7e95537a2baeae6f327e7e44cad876c596f2","--",...migrations.slice(0,72).map(name=>`packages/database/migrations/${name}`)]);
-    expect(pncBasePreservation.status,pncBasePreservation.stdout.toString("utf8")).toBe(0);
-    const queuedCapturePreservation=spawnSync("git",["diff","--exit-code","b2404d88ec38cb69da481fff7ea31ae18e406fd3","--",...migrations.slice(0,70).map(name=>`packages/database/migrations/${name}`)]);
-    expect(queuedCapturePreservation.status,queuedCapturePreservation.stdout.toString("utf8")).toBe(0);
-    const preservation=spawnSync("git",["diff","--exit-code","c40686664193c439f0894a650ad9f17948819075","--",
-      ...migrations.slice(0,64).map(name=>`packages/database/migrations/${name}`)]);
-    expect(preservation.status,preservation.stdout.toString("utf8")).toBe(0);
-    const candidatePreservation=spawnSync("git",["diff","--exit-code","66d8621db128bf0fbd5f6434432698892605058c","--",
-      ...migrations.slice(0,65).map(name=>`packages/database/migrations/${name}`)]);
-    expect(candidatePreservation.status,candidatePreservation.stdout.toString("utf8")).toBe(0);
-    const r1Preservation=spawnSync("git",["diff","--exit-code","753e7c843629816a082087f11e1ddaae14a10232","--",...migrations.slice(0,67).map(name=>`packages/database/migrations/${name}`)]);
-    expect(r1Preservation.status,r1Preservation.stdout.toString("utf8")).toBe(0);
-    const bm022Preservation=spawnSync("git",["diff","--exit-code","91b27672dc290e2141f63e24521ecc1dbf96b1e2","--",...migrations.slice(0,68).map(name=>`packages/database/migrations/${name}`)]);
-    expect(bm022Preservation.status,bm022Preservation.stdout.toString("utf8")).toBe(0);
+  });
+
+  it.each([
+    ['0d07e5a9b8dc84ffbea782370cb026816eb6c31c', 74],
+    ['b67f7e95537a2baeae6f327e7e44cad876c596f2', 72],
+    ['b2404d88ec38cb69da481fff7ea31ae18e406fd3', 70],
+    ['c40686664193c439f0894a650ad9f17948819075', 64],
+    ['66d8621db128bf0fbd5f6434432698892605058c', 65],
+    ['753e7c843629816a082087f11e1ddaae14a10232', 67],
+    ['91b27672dc290e2141f63e24521ecc1dbf96b1e2', 68]
+  ] as const)('preserves every historical migration through %s (%i files)', (base, count) => {
+    const migrations = readdirSync('packages/database/migrations').filter(name => /^\d{3}_.*\.sql$/u.test(name)).sort();
+    const preservation = spawnSync('git', ['diff', '--exit-code', base, '--', ...migrations.slice(0,count).map(name => 'packages/database/migrations/'+name)]);
+    expect(preservation.status, preservation.stdout.toString('utf8')).toBe(0);
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "076_bm024b_pos_sales_readback.sql";
+    const head = "079_bm025_supported_currency_precision.sql";
     expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
     expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
     expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
@@ -270,7 +267,7 @@ describe("V1 staging deployment package", () => {
       expect(run().status).toBe(0);
       expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
-      const currentHead = "076_bm024b_pos_sales_readback.sql";
+      const currentHead = "079_bm025_supported_currency_precision.sql";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");

@@ -7,7 +7,7 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration";
+  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration" | "settings";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
@@ -99,6 +99,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       home,
       { ...operations, label: "Scoped operations" },
       pos,
+      { id: "settings", label: "Scoped settings", href: moduleHref("/settings", selection) },
       { id: "reports", label: "Scoped reports", supportingText: "Available in a later milestone" }
     ];
   }
@@ -109,6 +110,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     { id: "workforce", label: "Workforce", href: moduleHref("/workforce", selection) },
     pay,
     pos,
+    { id: "settings", label: "Settings and About", href: moduleHref("/settings", selection) },
     { id: "reports", label: "Reports", supportingText: "Available in a later milestone" },
     { id: "documents", label: "Documents", supportingText: "Available in a later milestone" },
     { id: "administration", label: "Administration", href: moduleHref("/administration", selection) }

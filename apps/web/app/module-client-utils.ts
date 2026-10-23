@@ -1,4 +1,5 @@
 "use client";
+import type { SupportAuthority } from './support-authority';
 
 export type ApiState = { readonly tone: "idle" | "success" | "error"; readonly message: string };
 export type ApiRecord = Record<string, unknown>;
@@ -71,9 +72,12 @@ export function valueOf(record: ApiRecord, key: string): string {
     : JSON.stringify(value);
 }
 
-export async function apiGet<T = unknown>(path: string): Promise<T> {
-  const response = await fetch(path, { cache: "no-store" });
+export async function apiGet<T = unknown>(path: string, authority?: SupportAuthority): Promise<T> {
+  authority?.assertActive();
+  const response = await fetch(path, { cache: "no-store", ...(authority ? { signal: authority.signal } : {}) });
+  authority?.response(path, response.status);
   const payload = await response.json().catch(() => ({}));
+  authority?.assertActive();
   if (!response.ok) {
     const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
     throw new ApiRequestError(message, response.status);
@@ -81,29 +85,35 @@ export async function apiGet<T = unknown>(path: string): Promise<T> {
   return payload as T;
 }
 
-export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT", body: unknown, key: string): Promise<T> {
+export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT", body: unknown, key: string, authority?: SupportAuthority): Promise<T> {
+  authority?.assertActive();
   const serialized = JSON.stringify(body);
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${method}\0${path}\0${serialized}`));
   const command = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  const retryKey = uncertainCommands.get(command) ?? key;
-  uncertainCommands.set(command, retryKey);
+  authority?.assertActive();
+  const commands = authority?.uncertainCommands ?? uncertainCommands;
+  const retryKey = commands.get(command) ?? key;
+  commands.set(command, retryKey);
   let response: Response;
   try {
     response = await fetch(path, {
       method,
       headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey },
-      body: serialized
+      body: serialized,
+      ...(authority ? { signal: authority.signal } : {})
     });
   } catch (error) {
     throw error;
   }
+  authority?.response(path, response.status);
   const payload = await response.json().catch(() => ({}));
+  authority?.assertActive();
   if (!response.ok) {
-    if (response.status < 500) uncertainCommands.delete(command);
+    if (response.status < 500) commands.delete(command);
     const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
     throw new ApiRequestError(message, response.status);
   }
-  uncertainCommands.delete(command);
+  commands.delete(command);
   return payload as T;
 }
 

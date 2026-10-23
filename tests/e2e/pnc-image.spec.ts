@@ -16,9 +16,10 @@ for(const width of [1280,390])test(`PNC photo settings, extraction and persisted
   const page=await context.newPage();await page.setViewportSize({width,height:900});
   await page.goto('/administration?location='+f.location);const settings=page.locator('section').filter({has:page.getByRole('heading',{name:'PNC location settings',exact:true})});
   await settings.getByLabel('PNC Site Name',{exact:true}).fill(expected.site.toLowerCase());
+  await settings.getByText('Use an existing verified mapping original',{exact:true}).click();
   await settings.getByLabel('Mapping evidence ID',{exact:true}).fill(await f.evidence());
   await settings.getByLabel('Mapping approval note',{exact:true}).fill('Isolated synthetic location; owner-authorized source review');
-  await settings.getByRole('button',{name:'Save PNC Site Name'}).click();await expect(settings.getByText('PNC Site Name saved. Posted report history is retained.')).toBeVisible();
+  await settings.getByRole('button',{name:'Save PNC Site Name'}).click();await expect(settings.getByText('Configuration saved. Existing history is retained.')).toBeVisible();
   const endpoint='/api/v1/locations/'+f.location;
   expect((await(await context.request.get(endpoint+'/pnc-settings',{headers})).json()).site_name).toBe(expected.site);
   await page.goto('/operations?module=pnc&location='+f.location);const panel=page.getByRole('region',{name:'PNC reports'});

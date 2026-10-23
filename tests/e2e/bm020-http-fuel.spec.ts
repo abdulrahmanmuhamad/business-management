@@ -92,13 +92,19 @@ test("BM-020 employees contribute independently; own corrections survive live ex
     for(const assignmentId of published.assignmentIds){const receipt=await revokeShiftAssignment(pool,{sessionId:target.owner.sessionId,
       assignmentId,expectedAssignmentVersion:1,expectedScheduleVersion:scheduleVersion,reason:"Synthetic live access ended",idempotencyKey:randomUUID()});
       scheduleVersion=receipt.scheduleVersion;}
-    expect((await a.request.get(`${root}/grades`,{headers:readHeaders})).status()).toBe(404);
+    // Current Operations View follows the active location assignment, while
+    // creation and ownership-limited corrections retain their distinct gates.
+    expect((await a.request.get(`${root}/grades`,{headers:readHeaders})).status()).toBe(200);
+    expect((await a.request.get(`${root}?business_date=2020-01-01&grade_id=${gradeId}&tank_id=${tankId}`,{headers:readHeaders})).status()).toBe(404);
+    expect((await a.request.get(`/api/v1/locations/${target.locations[1]}/fuel/grades`,{headers:readHeaders})).status()).toBe(404);
     const own=await a.request.post(`${root}/contributions/${saved.id}/corrections`,{headers:writeHeaders(),data:{...correction,expected_version:3}});expect(own.status(),await own.text()).toBe(200);
     expect(await own.json()).toMatchObject({author_id:employeeA.userId,actor_id:employeeA.userId});
     const confirmKey=randomUUID(),ownConfirmation={...confirmationBody,expected_version:6};
     expect((await a.request.post(`${root}/delivery-coverage`,{headers:writeHeaders(confirmKey),data:ownConfirmation})).status()).toBe(200);
     expect((await a.request.post(`${root}/delivery-coverage`,{headers:writeHeaders(confirmKey),data:ownConfirmation})).status()).toBe(200);
     expect((await b.request.post(`${root}/delivery-coverage`,{headers:writeHeaders(),data:{...ownConfirmation,expected_version:7}})).status()).toBe(404);
+    await inspector.query("UPDATE bm.permission_grants SET actions=array_remove(actions,'view'),version=version+1 WHERE tenant_id=$1 AND membership_id=$2 AND feature='operations'",[target.tenantId,employeeA.membershipId]);
+    expect((await a.request.get(`${root}/grades`,{headers:readHeaders})).status()).toBe(404);
     await inspector.query("UPDATE bm.tenant_memberships SET status='revoked',revoked_at=statement_timestamp(),version=version+1 WHERE tenant_id=$1 AND id=$2",[target.tenantId,employeeA.membershipId]);
     expect((await a.request.post(`${root}/contributions/${saved.id}/corrections`,{headers:writeHeaders(),data:{...correction,expected_version:4}})).status()).toBe(401);
   }finally{await Promise.all(contexts.map(c=>c.close()));await Promise.all([pool.end(),inspector.end()]);}

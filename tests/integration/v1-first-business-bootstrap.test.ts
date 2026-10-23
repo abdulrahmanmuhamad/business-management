@@ -986,3 +986,13 @@ describe("V1 first-business bootstrap", () => {
       expect(failed.stderr).not.toMatch(/postgresql:|bm_test_bootstrap_runtime|owner_user_id|owner_membership_id|tenant_id|legal_entity_id|location_id/ui);
     }));
 });
+
+it('R2 first-business bootstrap cannot bypass supported currency and rolls back every business effect',()=>
+ disposableDatabase(async({bootstrap,inspector})=>{
+  await enrollFirstOwner(bootstrap,approvedInput.ownerEmail);
+  await inspector.query('UPDATE bm_auth.users SET email_verified=true WHERE email=$1',[approvedInput.ownerEmail]);
+  const before=await counts(inspector);
+  await expect(bootstrapFirstBusiness(bootstrap,{...approvedInput,currency:'EUR'})).rejects.toMatchObject({code:'BM422'});
+  expect(await counts(inspector)).toEqual(before);
+  expect((await inspector.query('SELECT count(*)::int n FROM bm.first_business_bootstrap_records')).rows[0]).toEqual({n:0});
+ }));

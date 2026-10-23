@@ -120,7 +120,9 @@ it('R2-03 retained unsupported creation replay blocks upgrade even after a raw c
 it('R2-03 retained unsupported bootstrap input blocks upgrade even after a raw current-settings correction',async()=>{
  const f=await migrationFixture(head);expect(f.run().status).toBe(0);
  const database=(await f.owner.query('SELECT current_database() name')).rows[0]?.name;
- const url=new URL(process.env.TEST_BOOTSTRAP_DATABASE_URL??'');url.pathname='/'+String(database);const bootstrap=db.createDatabasePool(url.toString());
+ const derivedBootstrapUrl=new URL(process.env.TEST_DATABASE_URL??'');
+ derivedBootstrapUrl.username='bm_test_bootstrap_runtime';derivedBootstrapUrl.password='bm_test_bootstrap_runtime';
+ const url=new URL(process.env.TEST_BOOTSTRAP_DATABASE_URL??derivedBootstrapUrl.toString());url.pathname='/'+String(database);const bootstrap=db.createDatabasePool(url.toString());
  try{
   const email=`r2-bootstrap-${randomUUID()}@example.invalid`;
   await db.enrollFirstOwner(bootstrap,email);await f.owner.query('UPDATE bm_auth.users SET email_verified=true WHERE email=$1',[email]);

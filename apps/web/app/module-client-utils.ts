@@ -72,9 +72,9 @@ export function valueOf(record: ApiRecord, key: string): string {
     : JSON.stringify(value);
 }
 
-export async function apiGet<T = unknown>(path: string, authority?: SupportAuthority): Promise<T> {
+export async function apiGet<T = unknown>(path: string, authority?: SupportAuthority,notificationContext?:string): Promise<T> {
   authority?.assertActive();
-  const response = await fetch(path, { cache: "no-store", ...(authority ? { signal: authority.signal } : {}) });
+  const response = await fetch(path, { cache: "no-store", ...(notificationContext?{headers:{'x-bm-notification-context':notificationContext}}:{}), ...(authority ? { signal: authority.signal } : {}) });
   authority?.response(path, response.status);
   const payload = await response.json().catch(() => ({}));
   authority?.assertActive();
@@ -85,10 +85,10 @@ export async function apiGet<T = unknown>(path: string, authority?: SupportAutho
   return payload as T;
 }
 
-export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT", body: unknown, key: string, authority?: SupportAuthority): Promise<T> {
+export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string): Promise<T> {
   authority?.assertActive();
   const serialized = JSON.stringify(body);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${method}\0${path}\0${serialized}`));
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${method}\0${path}\0${serialized}${notificationContext?`\0${notificationContext}`:''}`));
   const command = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   authority?.assertActive();
   const commands = authority?.uncertainCommands ?? uncertainCommands;
@@ -98,7 +98,7 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   try {
     response = await fetch(path, {
       method,
-      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey },
+      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}) },
       body: serialized,
       ...(authority ? { signal: authority.signal } : {})
     });

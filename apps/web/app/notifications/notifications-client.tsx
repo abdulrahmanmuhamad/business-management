@@ -1,0 +1,102 @@
+'use client';
+import {useCallback,useEffect,useRef,useState} from 'react';
+import type {PersonalNotification,NotificationDetail,NotificationPreferences} from '@bm/database';
+import {useAuthorizedRead,authorityLost} from '../use-authorized-read';
+import {apiGet,apiSend,ApiRequestError,displayMoney,idempotencyKey} from '../module-client-utils';
+import {useSupportAuthority} from '../support-context';
+
+interface Page {readonly items:readonly PersonalNotification[];readonly next_cursor:string|null;readonly unread_count:number;readonly unread_capped:boolean}
+export function NotificationsClient({pushPublicKey,notificationContext}:{readonly pushPublicKey:string;readonly notificationContext:string}){
+  const authority=useSupportAuthority(),[cursor,setCursor]=useState<string|null>(null);
+  const list=useAuthorizedRead<Page>(`/api/v1/me/notifications?limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,notificationContext);
+  const prefs=useAuthorizedRead<NotificationPreferences>('/api/v1/me/notification-preferences',notificationContext);
+  const [selection,setSelection]=useState<{detail:NotificationDetail;source:Page|null}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[denied,setDenied]=useState(false),[uncertain,setUncertain]=useState(false),[pushState,setPushState]=useState('Checking browser support…');
+  const lost=denied||list.denied||prefs.denied;
+  const selected=!lost&&selection?.source===list.data?selection?.detail:null;
+  if(lost&&selection!==null)setSelection(null);
+  const life=useRef(0),lock=useRef(false),detailGeneration=useRef(0),pending=useRef<{path:string;method:'PATCH'|'POST'|'DELETE';body:object;key:string}|null>(null);
+  const detailOrigin=useRef<HTMLButtonElement|null>(null),pushLock=useRef(false),[pushBusy,setPushBusy]=useState(false);
+  const focusDetail=useCallback((node:HTMLElement|null)=>node?.focus(),[]);
+  useEffect(()=>{const ref=life;return()=>{ref.current++;};},[]);
+  useEffect(()=>{const update=()=>setPushState(!('Notification' in window)||!('serviceWorker' in navigator)||!('PushManager' in window)?'Browser push is unsupported here.':Notification.permission==='denied'?'Browser permission is denied. Change it in browser settings before opting in.':Notification.permission==='granted'?'Browser permission is granted. Use Enable push to register this account.':'Browser push is off. Permission is requested only when you choose Enable push.');const timer=window.setTimeout(update,0);window.addEventListener('focus',update);return()=>{window.clearTimeout(timer);window.removeEventListener('focus',update);};},[]);
+  useEffect(()=>{if(list.denied||prefs.denied){pending.current=null;detailGeneration.current++;}},[list.denied,prefs.denied]);
+  async function open(id:string,origin:HTMLButtonElement){
+    detailOrigin.current=origin;
+    const g=++detailGeneration.current,l=life.current,source=list.data;setSelection(null);setMessage('Loading notification…');
+    try{const value=await apiGet<NotificationDetail>(`/api/v1/me/notifications/${id}`,authority,notificationContext);if(g===detailGeneration.current&&l===life.current){setSelection({detail:value,source});setMessage('');}}
+    catch(e){if(g!==detailGeneration.current||l!==life.current)return;if(authorityLost(e)){setSelection(null);void list.refresh();}setMessage(authorityLost(e)?'This notification is no longer available.':'Could not load this notification. Select it again to retry.');}
+  }
+  async function mutate(path?:string,body?:object,method:'PATCH'|'POST'|'DELETE'='PATCH'){
+    if(lock.current)return false;
+    if(!pending.current){if(!path||!body)return false;pending.current={path,body,method,key:idempotencyKey('notifications')};}
+    const command=pending.current,l=life.current;lock.current=true;setBusy(true);setMessage('Saving…');
+    try{
+      await apiSend(command.path,command.method,command.body,command.key,authority,notificationContext);
+      if(l!==life.current)return false;pending.current=null;setUncertain(false);setSelection(null);setMessage('Saved.');await Promise.all([list.refresh(),prefs.refresh()]);return true;
+    }catch(e){
+      if(l!==life.current)return false;
+      if(authorityLost(e)){pending.current=null;setUncertain(false);setSelection(null);setDenied(true);setMessage('Access was removed. Protected content has been cleared.');void list.refresh();}
+      else if(e instanceof ApiRequestError&&e.status<500){pending.current=null;setUncertain(false);setMessage(e.status===409?'The saved state changed. Reload preferences and try again.':'The change was not accepted. Please reload and retry.');void prefs.refresh();}
+      else{setUncertain(true);setMessage('The save outcome is uncertain. Retry the same change before making another change.');}
+      return false;
+    }finally{if(l===life.current){lock.current=false;setBusy(false);}}
+  }
+  async function enablePush(){
+    if(lock.current||pending.current||pushLock.current)return;
+    if(!('Notification' in window)||!('serviceWorker' in navigator)||!('PushManager' in window)){setPushState('Browser push is unsupported here.');return;}
+    if(!pushPublicKey){setPushState('Push delivery is unavailable until an approved provider is configured. Your inbox and email preferences remain available.');return;}
+    const l=life.current;pushLock.current=true;setPushBusy(true);setPushState('Setting up browser push…');
+    try{
+      const permission=await Notification.requestPermission();if(l!==life.current)return;
+      if(permission!=='granted'){setPushState(permission==='denied'?'Browser permission was denied. You can change it in browser settings.':'Permission was not granted. Push remains off.');return;}
+      const registration=await navigator.serviceWorker.register('/notifications-sw.js');
+      await navigator.serviceWorker.ready;if(l!==life.current)return;
+      // A new explicit enrollment replaces the browser's previous account binding.
+      const old=await registration.pushManager.getSubscription();
+      if(old){
+        const removed=await mutate('/api/v1/me/push-subscriptions',{endpoint:old.endpoint},'DELETE');
+        if(!removed||l!==life.current)return;
+        await old.unsubscribe();
+      }
+      const bytes=Uint8Array.from(atob(pushPublicKey.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+      const subscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+      if(l!==life.current){await subscription.unsubscribe();return;}
+      const json=subscription.toJSON();
+      const saved=await mutate('/api/v1/me/push-subscriptions',{endpoint:json.endpoint,p256dh:json.keys?.p256dh,auth:json.keys?.auth},'POST');
+      if(saved&&l===life.current){const current=await prefs.refresh();if(current&&l===life.current){const enabled=await mutate('/api/v1/me/notification-preferences',{expected_version:current.version,push_opt_in:true,email_fallback:current.email_fallback});if(enabled&&l===life.current)setPushState('This browser is registered. Delivery depends on browser and device availability.');}}
+    }catch{if(l===life.current)setPushState('Push setup failed or permission was revoked. Retry Enable push, or keep using the inbox.');}
+    finally{if(l===life.current){pushLock.current=false;setPushBusy(false);}}
+  }
+  async function disablePush(){
+    if(lock.current||pending.current||pushLock.current)return;
+    const l=life.current;pushLock.current=true;setPushBusy(true);setPushState('Removing browser push…');
+    try{
+      const registration='serviceWorker' in navigator?await navigator.serviceWorker.getRegistration('/notifications-sw.js'):undefined;
+      const subscription=await registration?.pushManager.getSubscription();
+      if(l!==life.current)return;
+      if(subscription){await subscription.unsubscribe();if(l!==life.current)return;const removed=await mutate('/api/v1/me/push-subscriptions',{endpoint:subscription.endpoint},'DELETE');if(!removed)return;}
+      const current=await prefs.refresh();if(current&&l===life.current){const disabled=await mutate('/api/v1/me/notification-preferences',{expected_version:current.version,push_opt_in:false,email_fallback:current.email_fallback});if(disabled&&l===life.current)setPushState('Push is off for this account.');}
+    }catch{if(l===life.current)setPushState('Could not finish removing push. Retry to verify the saved state.');}
+    finally{if(l===life.current){pushLock.current=false;setPushBusy(false);}}
+  }
+  const visible=!lost?list.data:null,p=prefs.data;
+  return <div className="module-stack"><section className="module-hero"><p className="module-eyebrow">Personal inbox</p><h1>Notifications</h1>
+    <p>{visible?`${visible.unread_count}${visible.unread_capped?'+':''} unread`:'Unread count unavailable'}</p><p>Only notifications you can currently access appear here.</p><a className="text-link" href="#notification-preferences">Notification preferences</a></section>
+    <p role="status" aria-live="polite">{message}</p>
+    {uncertain&&!busy&&!lost?<button className="module-button module-button--secondary" type="button" onClick={()=>void mutate()}>Retry same change</button>:null}
+    {list.loading?<p role="status">Loading notifications…</p>:null}
+    {list.error?<div role="alert"><p>{list.error}</p><button className="module-button module-button--secondary" type="button" onClick={()=>void list.refresh()}>Retry inbox</button></div>:null}
+    {visible?.items.length===0?<p>No notifications to show.</p>:null}
+    {visible?<ul className="module-stack notification-list" aria-label="Your notifications">{visible.items.map(n=><li key={n.id} className="module-card"><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy} onClick={event=>void open(n.id,event.currentTarget)}>{n.title}{n.read?'':' — Unread'}</button><p><time dateTime={n.created_at}>{new Date(n.created_at).toLocaleString()}</time></p>
+      <button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void mutate(`/api/v1/me/notifications/${n.id}`,{read:!n.read})}>Mark {n.read?'unread':'read'}</button></li>)}</ul>:null}
+    <div>{cursor?<button className="module-button module-button--secondary" type="button" onClick={()=>{setCursor(null);setSelection(null);}}>Newest notifications</button>:null}{visible?.next_cursor?<button className="module-button module-button--secondary" type="button" disabled={list.loading} onClick={()=>{setCursor(visible.next_cursor);setSelection(null);}}>Older notifications</button>:null}</div>
+    {selected&&!lost?<section ref={focusDetail} tabIndex={-1} className="module-card" aria-label="Notification detail"><h2>{selected.title}</h2>
+      {selected.summary?<><p>{selected.summary.business_date} · revision {selected.summary.version}</p><p>{selected.summary.state==='missing_report'?'POS report is missing.':selected.summary.state==='not_recorded'?'Void total has not been recorded.':`Void total: ${displayMoney(selected.summary.void_total)}`}</p><p>Business day ends {selected.summary.ends_at} ({selected.summary.timezone}).</p></>:null}
+      {selected.href?<a href={selected.href}>Open authorized destination</a>:<p>Published report navigation will be available with reporting.</p>}<button className="module-button module-button--secondary" type="button" onClick={()=>{setSelection(null);detailOrigin.current?.focus();}}>Close detail</button></section>:null}
+    <section id="notification-preferences" className="module-card"><h2>Notification preferences</h2>{prefs.loading?<p role="status">Loading preferences…</p>:null}{prefs.error?<p role="alert">{prefs.error}</p>:null}
+      {p&&!lost?<><p>Email fallback: {p.email_fallback?'On':'Off'}. Required owner notices remain enabled.</p><button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void mutate('/api/v1/me/notification-preferences',{expected_version:p.version,push_opt_in:p.push_opt_in,email_fallback:!p.email_fallback})}>{p.email_fallback?'Turn off':'Turn on'} optional email fallback</button>
+      <p>Push preference: {p.push_opt_in?'On':'Off'}</p></>:null}
+      <p role="status">{pushState}</p><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy||lost||uncertain} onClick={()=>void enablePush()}>Enable push</button><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy||lost||uncertain} onClick={()=>void disablePush()}>Disable push</button>
+      <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={()=>void prefs.refresh()}>Reload preferences</button></section>
+  </div>;
+}

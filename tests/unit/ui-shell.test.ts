@@ -82,7 +82,7 @@ describe("BM-023 role labels and navigation", () => {
   it("keeps employee navigation reduced and excludes administration", () => {
     const labels = shellNavigation("employee").map((item) => item.label);
     expect(labels).toEqual([
-      "Home", "Live operations", "My entries", "My schedule", "My week", "My pay", "POS reports", "Documents"
+      "Home", "Live operations", "My entries", "My schedule", "My week", "My pay", "POS reports", "Notifications", "Documents"
     ]);
     expect(shellNavigation("employee").find((item) => item.id === "my_entries")?.href).toBe("/my-entries");
     expect(labels).not.toContain("Administration");

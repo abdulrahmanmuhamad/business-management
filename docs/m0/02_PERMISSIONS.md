@@ -15,6 +15,16 @@ Version 0.2.0-amended. Requirements P1-01,03–06,08,09,15,19,21; INV-01,02,05. 
 
 ## Decision order
 
+BM-026 personal notifications use current tenant membership and recipient identity,
+not caller-provided recipients or cached inbox membership. Current exact-location
+feature/action/field chains govern operational notices; Payroll and private advance
+rules apply before inbox storage, dispatch, reads, counts and replay. Original
+employee authors use the existing own-entry View capability, never an expanded
+location dashboard. Platform role alone and selected READ_ONLY/FULL support grants
+do not subscribe administrators to personal business notices; existing module
+grant policy and expiry remain unchanged. See the BM-026 contract section and
+acceptance matrix for the concrete recipient rules.
+
 1. Authenticate the actual user/service; reject revoked account/session or membership on interactive requests. For accepted queued PNC capture, D-42 separates worker service authentication from the originating login: expiry, ordinary logout or session deletion alone does not revoke capture authority. Require immutable accepted scope, current business authority and no durable explicit queued-capture security invalidation; serialize invalidation with protected commit and preserve already committed history. For business users resolve tenant from authenticated membership; scoped service identities use a server-owned connection. For authenticated platform support, derive tenant/location from the active owner-approved grant bound to that actual administrator, without creating business/owner membership. Deny when none exists; enforce step 6 before any business access. Never use document text or a client-supplied author as authority.
 2. Resolve the record/location inside that tenant. Use same-tenant references. Return a generic not-found response for inaccessible object IDs; list/count/subscription endpoints do not reveal their existence.
 3. Find a valid location-scoped role grant for the requested action and fields. Evaluate each location independently for All Managed Locations. The union of payroll permission at A and ordinary access at B is not payroll access at B.

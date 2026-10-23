@@ -190,3 +190,52 @@ GET/PUT `/locations/{locationId}/pnc-settings` require exact-location Operations
 Exact GET /locations/{locationId}/pos-reports/{reportId} adds optional strict saved_sales. Receipt mutations and stored replay responses retain their old metadata shape. Sales visibility separately requires sales_categories view with operations.* fields through the existing effective delegation chain, in addition to report Operations view. Report/evidence access alone does not confer sales visibility. Current public support scopes do not confer sales_categories, so their exact report reads remain metadata-only with saved_sales state unavailable, including FULL Operations support. Unavailable conceals existence; not_recorded is an authorized absent sale; recorded carries only the immutable sales identity/version and persisted void_total (exact NonnegativeMoney or null for missing). Zero is distinct from null. No gross/categories/private fields are added. Selection binds the exact tenant/location/report/version/evidence/object-version source. Reads create no economic, audit or outbox effects. Existing unpublished contract version 0.2.0-amended and endpoints/events remain; additive migration 076 preserves 001-075.
 
 BM-025A R2 runtime compatibility: current location creation and settings commands support only explicit `USD` with precision `2`. Operations submits USD and parses/displays two decimals; accepting a different pair would make existing entry/readback unsafe. This is a bounded application capability, not a change to D-05 or a general currency standard. Currency-only USD, precision-only 2, omitted money fields, and USD/2 no-ops remain supported. Calendar/cutoff changes retain D-20 and R1 dependency checks. General Money and immutable historical projection schemas stay general; no amount or snapshot is relabeled or converted. Migration 079 refuses unsupported current or retained day/settings-history, location-command replay, or bootstrap configurations with an operator diagnostic, including empty locations. Additional currencies/precisions require reviewed consumer support before their configuration is enabled.
+
+## BM-026 notification contract
+
+The unpublished JSON amendment adds personal detail/read-state, persisted preference
+readback/version and explicit push subscription commands to the existing inbox.
+GET/list/detail and absolute PATCH read/unread all recheck the current authenticated
+recipient and source authority. Inaccessible rows do not contribute to unread
+counts. Counts cap at 100 with an explicit capped flag. Continuations use an
+authenticated recipient-local sequence snapshot, bound to actor, tenant, session
+and limit; another recipient's sequence or count is not exposed. The client also
+fences requests by its expected account/tenant/session context.
+
+Only current management Operations authority receives operational notices; Payroll
+requires its additional exact-location field authority. Existing personal own-entry
+View is a separate, narrow recipient path. Private advance notifications route to
+subject and current owner-authority; managers/coworkers gain no private notices or
+counts for another subject. A manager's own advance remains a subject-self view. Support
+record scopes contain no personal-inbox subscription authority: use the existing
+approved grant-scoped module APIs, with expiry/revocation checks intact.
+
+Employee correction/advance destinations use `/my-entries` and `/pay` without a
+workspace query. Existing personal capabilities can survive assignment loss;
+requiring an active workspace would block an otherwise authorized destination.
+The employee Pay page uses its existing personal APIs with no active location.
+Management destinations remain location-scoped, and no personal link grants
+dashboard or shared-record authority.
+
+The same personal advance capability applies to a manager or another existing
+subject role after assignment loss. When the destination location is absent from
+the current authorized workspace set, the link uses `/pay`. With no active
+workspace, that page keeps the actual role and uses only personal API reads;
+management discovery, decisions and repayment controls stay hidden. Existing
+location-selected management behavior and server authorization remain intact.
+
+Notification text and external previews contain no sensitive values, reasons,
+notes, evidence details or source identifiers. Existing reference-only events stay
+reference-only. New advance events complete the already-defined AdvancePayload
+from the actual immutable revision and current state. The additional `import` kind
+distinguishes successful import from source failure. A Fuel event that also creates
+a live mismatch produces one canonical mismatch notice per eligible recipient,
+not a second identical external correction alert. Distinct source events retain
+their history. Void summaries retain exact source identities and immutable day
+configuration; missing report, absent Void and true zero stay distinct.
+
+Published-report revision consumption is ready, but BM-027's producer/destination
+is not implemented by this ticket. Its notification detail has a null destination;
+POS receipt is never presented as operational report publication. See
+[BM-026 acceptance and matrix](../acceptance/BM-026.md) for transport semantics,
+proposed fallback defaults and actual validation.

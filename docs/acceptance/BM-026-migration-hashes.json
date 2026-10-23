@@ -1,0 +1,418 @@
+{
+  "task": "BM-026",
+  "base": "560e1aaeb5d4fb5fd643c22ae186fbd5126a4907",
+  "protected_range": "001–079 byte-for-byte",
+  "head": "082_bm026_canonical_notice_dedup.sql",
+  "migrations": [
+    {
+      "name": "001_foundation_identity.sql",
+      "sha256": "b69a3329bd675d4dc2724ee189aef700074fc4a719e8faff0a45cac971b9ba7b",
+      "protected": true
+    },
+    {
+      "name": "002_mutation_primitives.sql",
+      "sha256": "b60e4873c3762378ab1ff2edf069a9486e53d39da3c69979c961bfb059b5789f",
+      "protected": true
+    },
+    {
+      "name": "003_location_contract.sql",
+      "sha256": "f7bf833479758e0038e60fd113b9711df500d2715efb7562ba82ec581529151a",
+      "protected": true
+    },
+    {
+      "name": "004_delivery_lifecycle.sql",
+      "sha256": "306baf3e2c206679ae58387d1bab5ea573883b31b14227a18168f8f7ef122835",
+      "protected": true
+    },
+    {
+      "name": "005_identity_sessions.sql",
+      "sha256": "f68a9ab25d54f447f4d6a24b926a6d24c77ad4def01e5643498ff2360ae53928",
+      "protected": true
+    },
+    {
+      "name": "006_access_policy.sql",
+      "sha256": "c83891d302408fff94b1c59886524cbf62ad8baf7fc288689ff64a93c497b713",
+      "protected": true
+    },
+    {
+      "name": "007_support_grants.sql",
+      "sha256": "78cfd5aa98511fb9106e3a99c81f70c453f6f7269c7e4b06d9ec486859d48bcc",
+      "protected": true
+    },
+    {
+      "name": "008_auth_security_remediation.sql",
+      "sha256": "3aa63ac0bc28789ba24a2b485d20838cdb3915f60fd8a2b67d1c405ea8d5b18f",
+      "protected": true
+    },
+    {
+      "name": "009_support_scope_policy.sql",
+      "sha256": "80fda61614900bf938335e72d16947edda58986c91d878b14ea870631c6c164f",
+      "protected": true
+    },
+    {
+      "name": "010_authority_reconciliation.sql",
+      "sha256": "c34f8b4a1c5ac24c472d25a41d5f2886a1b9cf35c7e3315f2bbae37b99102b36",
+      "protected": true
+    },
+    {
+      "name": "011_canonical_support_location_scope.sql",
+      "sha256": "f16694f9fbac6060b539ad27a0dd88adc4eff5add022df001045ed907e276bc4",
+      "protected": true
+    },
+    {
+      "name": "012_evidence_metadata.sql",
+      "sha256": "fe576262032ff94e877b93d6fccfa619b59e09dc077f1209920eb8d94a387039",
+      "protected": true
+    },
+    {
+      "name": "013_durable_jobs.sql",
+      "sha256": "83bac534f453a9177c26cafdc95b94964dda0914a3d463f332475c39e94e6d26",
+      "protected": true
+    },
+    {
+      "name": "014_evidence_storage_key_constraint.sql",
+      "sha256": "337a352487fafdc324a797478f8a138ccdd2dfca8cea100e3ea969ad1d686959",
+      "protected": true
+    },
+    {
+      "name": "015_mg02_security_remediation.sql",
+      "sha256": "f49092db9496fe296db4ed6291a730778dc09384274c46c3a07a9a046595ca51",
+      "protected": true
+    },
+    {
+      "name": "016_worker_queue_command_boundary.sql",
+      "sha256": "6510849ac33fa56169cc112b7045c07a747dd17fceb480a5f41e433522b2e82d",
+      "protected": true
+    },
+    {
+      "name": "017_worker_capability_authority.sql",
+      "sha256": "ef48f39c55193305d6ac6518913ad9025fd0c16b1f1d63b47ef96c15df2015be",
+      "protected": true
+    },
+    {
+      "name": "018_app_delivery_capability_confidentiality.sql",
+      "sha256": "4008478bc8e6bb0fa5862c7baa2cddab863e4acd5355c10b68345d3a21bed0c0",
+      "protected": true
+    },
+    {
+      "name": "019_evidence_intake_authority.sql",
+      "sha256": "4cdb1f6c6ebf494e97dd90275dd11d14fed11eca092c58a640c0363895b5ed2a",
+      "protected": true
+    },
+    {
+      "name": "020_evidence_content_commands.sql",
+      "sha256": "7425bfbfb71bb50a7c37e4a5cac4a20ecb12ea05b6b982e8e3bc63e79d169b25",
+      "protected": true
+    },
+    {
+      "name": "021_evidence_verification_queue.sql",
+      "sha256": "d1691c4fe12eb0a5f8d6369d9c34fa69cb120eab2019e148036f6a0b1fbc1c98",
+      "protected": true
+    },
+    {
+      "name": "022_evidence_verification_queue_poisoning_remediation.sql",
+      "sha256": "169b33c6c051dace221448bd664842ceb3e96d471081b4ad716c9ddac3800901",
+      "protected": true
+    },
+    {
+      "name": "023_evidence_verify_canonical_payload.sql",
+      "sha256": "ee665ce589a14a41f51838e9ffd40e7d6729c9f74169425f0d65f8e8a7e1fcdb",
+      "protected": true
+    },
+    {
+      "name": "024_evidence_verify_operation_recovery.sql",
+      "sha256": "f8ed408a104cd9b5b1c4b53c88db1dbcc75af0f07d708f30bfe6b148665e8581",
+      "protected": true
+    },
+    {
+      "name": "025_evidence_upload_context.sql",
+      "sha256": "0b78a87733c96f94949163479c9986695d27893120b312c693f99f593ac2fd79",
+      "protected": true
+    },
+    {
+      "name": "026_evidence_upload_context_authenticated_authority.sql",
+      "sha256": "f77559b360b150e62a3704f6a9b5b507944a880ebae86bc0fef54be6b75bf838",
+      "protected": true
+    },
+    {
+      "name": "027_schedule_foundation.sql",
+      "sha256": "6f488afe235df5cc22ba228f8b5068b78e861fc6541b6a0ba6ea9c01d45b2ddd",
+      "protected": true
+    },
+    {
+      "name": "028_bm009_schedule_contract_bridge.sql",
+      "sha256": "bebb43e86e4461e1c48591cfd2d87d84ad4372d60022d89ca8b9e6e61e75c73b",
+      "protected": true
+    },
+    {
+      "name": "029_bm009_schedule_read_replay_hardening.sql",
+      "sha256": "af078938873c854f516f8efd2b23df92d2fdbf2db9be2f2616230eaf1a75106d",
+      "protected": true
+    },
+    {
+      "name": "030_bm010_live_access_foundation.sql",
+      "sha256": "07626fdde5b4e6b229ae86651772786280f3abf23e7892867c1b8eb36bd1f274",
+      "protected": true
+    },
+    {
+      "name": "031_bm011_support_grants.sql",
+      "sha256": "9c982a7575b766d41f8fa655434cfd25fa7e3f7a2e0826757d7f4d125cad2c73",
+      "protected": true
+    },
+    {
+      "name": "032_mg04_operations_safe_drops.sql",
+      "sha256": "7dfb7207aaf627cd7c43989d3dd463405a7c829b3879d60cf348b573981a4731",
+      "protected": true
+    },
+    {
+      "name": "033_mg04_business_day_concurrency.sql",
+      "sha256": "26a36da3b4d79999481460872759cfa3a34904475c4b43da3231189003e1ae10",
+      "protected": true
+    },
+    {
+      "name": "034_mg04_operations_payouts.sql",
+      "sha256": "66cb651474fc700fa329de0b73a30b7e02faffb23d497a6747d6c60140849976",
+      "protected": true
+    },
+    {
+      "name": "035_bm013_foundation_followup.sql",
+      "sha256": "4b58582a5e44ee879549c9ee18c016a568bd36ba1e0be4158b346fe4e429b63b",
+      "protected": true
+    },
+    {
+      "name": "036_bm014_payout_revisions.sql",
+      "sha256": "ff85d0fc5afab5fb92177eabac449f944d8d2d5e917d8e62d133d3ba682f7c84",
+      "protected": true
+    },
+    {
+      "name": "037_bm014_cancellation_reason_visibility.sql",
+      "sha256": "5fca122a344afe83cf5996b6aa6f959b932ec739da5d65a4a1d01cce463859dd",
+      "protected": true
+    },
+    {
+      "name": "038_bm015_timekeeping_foundation.sql",
+      "sha256": "e806fb37adbf204f821a453c7699640728080d327857fbeecd6790c9a4552865",
+      "protected": true
+    },
+    {
+      "name": "039_bm015_application_foundation_bridge.sql",
+      "sha256": "f15f0ac6caddb55b3d8b417c7ad2bf49e45f93e9d0c9d2a7cd51d6decaeda0d6",
+      "protected": true
+    },
+    {
+      "name": "040_bm015_manager_time_log_creation.sql",
+      "sha256": "cab4062e60cac3bd04d3bc0e69df10c99b3cd5e15db7c9bb419adcee29a8cd68",
+      "protected": true
+    },
+    {
+      "name": "041_bm015_employee_location_creation.sql",
+      "sha256": "00b1dae4b25b4ac23d45665c6dfed81736daee6d9b1e396b610a77b460385f45",
+      "protected": true
+    },
+    {
+      "name": "042_bm016_payroll_advances_allocations.sql",
+      "sha256": "5a1ef6f1d9c2ef4189ff4fce810f3e221a0f94a6a65fb055e5b3d50192f13aca",
+      "protected": true
+    },
+    {
+      "name": "043_bm016_application_contract_alignment.sql",
+      "sha256": "e1e401b9891d734c2c622cd01d63e723db128ecb0e738a1157ca824627c7f029",
+      "protected": true
+    },
+    {
+      "name": "044_bm017_pos_reports_sales.sql",
+      "sha256": "3f319070263a54ee5dc4cca8dab570302c3089c0ec21384f38ba11d5ee15f78f",
+      "protected": true
+    },
+    {
+      "name": "045_empty_payout_day_snapshot.sql",
+      "sha256": "b57f4d16e8e4b0288547420d42f3daea271062ae8ea20ee2a7b63760e88d193d",
+      "protected": true
+    },
+    {
+      "name": "046_v1_discovery.sql",
+      "sha256": "8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47b2f09a9c08aea",
+      "protected": true
+    },
+    {
+      "name": "047_schedule_people_discovery.sql",
+      "sha256": "7bd948d0da15cb8a198c029eafa85e2b3a62f86665a4ab5d66ec0696b3f93a69",
+      "protected": true
+    },
+    {
+      "name": "048_payout_snapshot_business_day_guard.sql",
+      "sha256": "477070b47fc5911e514684a8804c385fbefc36e96f0a96c2d5a6c6093b783a13",
+      "protected": true
+    },
+    {
+      "name": "049_v1_configuration_support_bootstrap.sql",
+      "sha256": "58fa43cc5f33d8c928122eb6a2b8bc4c91f2d70a903c749c98dceffd1697cc44",
+      "protected": true
+    },
+    {
+      "name": "050_v1_configuration_helper_execute_hardening.sql",
+      "sha256": "f965f3067ea015e14f1802257fe3f8ebd327fc8ac177d2232e0fb8415f8bdf5d",
+      "protected": true
+    },
+    {
+      "name": "051_v1_first_business_bootstrap.sql",
+      "sha256": "e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea",
+      "protected": true
+    },
+    {
+      "name": "052_v1_controlled_user_enrollment.sql",
+      "sha256": "32e53d44fc0b4dd36faf4c65b51930d4c783fdc19e00a60eece6bb0daf68f69f",
+      "protected": true
+    },
+    {
+      "name": "053_v1_daily_operations_readiness.sql",
+      "sha256": "9bc9e7a8723af186a1b98891e8c1f21c509e8735605b1e150d81d81f18148bb0",
+      "protected": true
+    },
+    {
+      "name": "054_v1_transaction_lifecycle.sql",
+      "sha256": "c634f85d1d2eab1f34339370a44d6a9ddd24cdc1073cecd1cee6a1536c6e4b8d",
+      "protected": true
+    },
+    {
+      "name": "055_v1_daily_operations_qa_remediation.sql",
+      "sha256": "a6ffb4d5e77ffaf5ff39a7e5936ebc85431e04eac6dd5a40d4c2a9f2d38fded7",
+      "protected": true
+    },
+    {
+      "name": "056_v1_operations_admin_ux.sql",
+      "sha256": "4bffcee3760b81671e9bf20b925f24d9544ad48909b7ee1ac9ba60f8368bd72e",
+      "protected": true
+    },
+    {
+      "name": "057_v1_operations_admin_ux_qa_remediation.sql",
+      "sha256": "849b0eb01cdc9783c81929d46055d145547db51995b72ad6dcb551ec6b82df45",
+      "protected": true
+    },
+    {
+      "name": "058_employee_operations_defaults_and_schedule_picker.sql",
+      "sha256": "80952f6b95daf7018992c98820c043018bd5c704c8a16608b3e88aae814906a0",
+      "protected": true
+    },
+    {
+      "name": "059_personal_entries_capability_ux.sql",
+      "sha256": "29a52d1d73963a920996df36ea5633031156753762a5d7748a774163670f659c",
+      "protected": true
+    },
+    {
+      "name": "060_schedule_override_coverage_ux.sql",
+      "sha256": "c1a9fc3d740c4321f43529c456232a27646d9fa6a899356cf092420f24024bf0",
+      "protected": true
+    },
+    {
+      "name": "061_schedule_coverage_qa_remediation.sql",
+      "sha256": "25fa61b494d644d0f5b904cb6f7c9ae543338ad9ff0337380c25861b45ce50eb",
+      "protected": true
+    },
+    {
+      "name": "062_schedule_publication_review_receipts.sql",
+      "sha256": "c24d735ac1389bb92853f31007cd32ac31b1ce2a1b3ae968003c1fef1739f973",
+      "protected": true
+    },
+    {
+      "name": "063_weekly_workforce_comparison.sql",
+      "sha256": "023924387530a7b9c5578c2634cecdf78df212bb109b5c6a7f051e525f978ef8",
+      "protected": true
+    },
+    {
+      "name": "064_weekly_workforce_privacy_remediation.sql",
+      "sha256": "48efff0764950427d28ca3f43c9223709554145eaf85385a86205d47c7cac65b",
+      "protected": true
+    },
+    {
+      "name": "065_bm020_fuel_operations.sql",
+      "sha256": "6246270be19f95599e5d059c1eb999f0c7a0a9429a2f317f0e93612b190804ac",
+      "protected": true
+    },
+    {
+      "name": "066_bm020_employee_fuel_history.sql",
+      "sha256": "037d20f6eadb653f1eccffb4628e6b0f5ca0f61f87cb2039972591c239cae9d5",
+      "protected": true
+    },
+    {
+      "name": "067_bm021_ebt_shift_contributions.sql",
+      "sha256": "8602246a3bc7635a979976b977738525815bcc87272d7df3011c7cf1123e373c",
+      "protected": true
+    },
+    {
+      "name": "068_bm021_assignment_ebt_reads.sql",
+      "sha256": "f67199244ed804f395224cefb2bba7adfabaf43ef8792747952a3d8a5b467208",
+      "protected": true
+    },
+    {
+      "name": "069_bm022_lottery_cells.sql",
+      "sha256": "692bc69ec20e881b567f1061e6332b5bbe11593c804cd48c1652d5a03b4ef6b9",
+      "protected": true
+    },
+    {
+      "name": "070_mg05_pnc_foundation.sql",
+      "sha256": "ece0d5fd51199fff6e4646ff3495565f7e7ffbd62ca337bec09fe76ac406cbd2",
+      "protected": true
+    },
+    {
+      "name": "071_mg05_durable_capture_authority.sql",
+      "sha256": "455234cb64494aeedad7e09ec4ec73afd9ab408062ff30ec29fe0e609dcdb224",
+      "protected": true
+    },
+    {
+      "name": "072_mg05_capture_security_invalidation.sql",
+      "sha256": "049d7608ce7ad0c000a4a218b8a77ed4fa8ed80b8590e7237624ae08a7727034",
+      "protected": true
+    },
+    {
+      "name": "073_pnc_genuine_image_adapter.sql",
+      "sha256": "88d4174a110e2da9f9412e46ecb4261820bdf42cc42255f2dc7c60230f0ffb14",
+      "protected": true
+    },
+    {
+      "name": "074_shift_assignment_scope_statistics.sql",
+      "sha256": "edf168c0ff28f7d494d3da61452eec8eafa564844f6475010e4b732c459407b1",
+      "protected": true
+    },
+    {
+      "name": "075_bm019_pnc_reconciliation.sql",
+      "sha256": "d595a8124cd1b1531938c629f94e520a63f4f804999580ffc1230603ff6f92be",
+      "protected": true
+    },
+    {
+      "name": "076_bm024b_pos_sales_readback.sql",
+      "sha256": "ccaaecc6f18701cafc202c1a05d9f40bff68edd6445674e7252add53c0ca8d3d",
+      "protected": true
+    },
+    {
+      "name": "077_bm025_dashboard_settings.sql",
+      "sha256": "d232c0aa1e9c7552d180f0d5c163c79659e530f6396131ad406cffef4809f766",
+      "protected": true
+    },
+    {
+      "name": "078_bm025_safe_settings_transitions.sql",
+      "sha256": "8f677eb1bd2cb43635c6e52174b12fc927f70da8cd2a7a0e1e23bf513911cf85",
+      "protected": true
+    },
+    {
+      "name": "079_bm025_supported_currency_precision.sql",
+      "sha256": "b05c4592dcdc272e9aa2fc93072893f3caaf17074dd4aabdcb9fe05296ce5b66",
+      "protected": true
+    },
+    {
+      "name": "080_bm026_notifications.sql",
+      "sha256": "7b081f9feb0269b34804d9f5fbc8d70fa08cf9ec4281900438262f5449075125",
+      "protected": false
+    },
+    {
+      "name": "081_bm026_push_session_detach.sql",
+      "sha256": "b46e7fe9f2ed84664d6a8ec6fd151f0fcbc4d7248456fdf1b2dd84faefc8bada",
+      "protected": false
+    },
+    {
+      "name": "082_bm026_canonical_notice_dedup.sql",
+      "sha256": "afdd4d284f605f9ec7ffeeea97e020c6e33cec1370144eb4505ab62ad9dfab48",
+      "protected": false
+    }
+  ]
+}

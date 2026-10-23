@@ -2,9 +2,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { apiSend, ApiRequestError, idempotencyKey, type ApiRecord } from '../module-client-utils';
 import { authorityLost, useAuthorizedRead } from '../use-authorized-read';
+import { useSupportAuthority } from '../support-context';
 
 // Retain the exact uncertain command; never guess whether a write committed.
 export function useConfigurationCommand(refresh: () => Promise<unknown>, method: 'POST' | 'PUT' = 'POST') {
+  const authority = useSupportAuthority();
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [denied, setDenied] = useState(false), [conflict, setConflict] = useState(false), [uncertain, setUncertain] = useState(false);
   const command = useRef<{ url: string; body: object; key: string } | null>(null), locked = useRef(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -13,7 +15,7 @@ export function useConfigurationCommand(refresh: () => Promise<unknown>, method:
     command.current ??= { url, body, key: idempotencyKey('configuration') };
     locked.current = true; setBusy(true);
     try {
-      const c = command.current; await apiSend(c.url, method, c.body, c.key);
+      const c = command.current; await apiSend(c.url, method, c.body, c.key, authority);
       if (!alive.current) return;
       command.current = null; setUncertain(false); setMessage('Configuration saved. Existing history is retained.'); await refresh();
     } catch (error) {

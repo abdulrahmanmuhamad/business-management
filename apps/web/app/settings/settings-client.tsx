@@ -6,11 +6,13 @@ import { authorityLost, useAuthorizedRead } from '../use-authorized-read';
 import { OperationalConfiguration } from './operational-configuration';
 import { PncSettingsClient } from '../administration/pnc-settings-client';
 import { useRouter } from 'next/navigation';
+import { useSupportAuthority } from '../support-context';
 
 type Proposal = { name: string; timezone: string; business_day_cutoff: string; pnc_cutoff: string };
 const proposalOf = (s: LocationSettings): Proposal => ({ name: s.name, timezone: s.timezone, business_day_cutoff: s.business_day_cutoff, pnc_cutoff: s.pnc_cutoff });
 export function SettingsClient({ locationId, canConfigureOperations }: { readonly locationId: string; readonly canConfigureOperations: boolean }) {
   const router = useRouter();
+  const authority = useSupportAuthority();
   useEffect(() => { const refresh = () => router.refresh(); const timer = window.setInterval(refresh, 30_000); window.addEventListener('focus', refresh); return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); }; }, [router]);
   const url = `/api/v1/locations/${locationId}/settings`;
   const read = useAuthorizedRead<LocationSettings>(url);
@@ -43,7 +45,7 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
     const command = pending.current, g = lifetime.current;
     lock.current = true; setBusy(true); setMessage('Saving settings…');
     try {
-      await apiSend<LocationSettings>(url, 'PATCH', command.body, command.key);
+      await apiSend<LocationSettings>(url, 'PATCH', command.body, command.key, authority);
       if (g !== lifetime.current) return;
       pending.current = null; setUncertain(false); setProposal(null); setBase(null);
       setMessage('Settings saved. Reloading the persisted settings…');

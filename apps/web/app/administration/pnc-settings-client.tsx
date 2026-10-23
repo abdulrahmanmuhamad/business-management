@@ -3,8 +3,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { apiGet, apiSend, ApiRequestError, sha256Hex, idempotencyKey, type ApiRecord } from '../module-client-utils';
 import { authorityLost, useAuthorizedRead } from '../use-authorized-read';
 import { useConfigurationCommand } from '../settings/operational-configuration';
+import { useSupportAuthority } from '../support-context';
 
 export function PncSettingsClient({ locationId }: { readonly locationId: string }) {
+  const authority = useSupportAuthority();
   const url = `/api/v1/locations/${locationId}/pnc-settings`, read = useAuthorizedRead<ApiRecord>(url);
   const command = useConfigurationCommand(read.refresh, 'PUT');
   const [uploadBusy, setUploadBusy] = useState(false), [uploadMessage, setUploadMessage] = useState(''), [denied, setDenied] = useState(false);
@@ -24,15 +26,17 @@ export function PncSettingsClient({ locationId }: { readonly locationId: string 
       if (!alive.current) return;
       if (uploadCommand.current?.signature !== signature) uploadCommand.current = { signature, key: idempotencyKey('pnc-mapping-original'), contentKey: idempotencyKey('pnc-mapping-content') };
       const c = uploadCommand.current;
-      if (!c.id) { const result = await apiSend<ApiRecord>(`/api/v1/locations/${locationId}/evidence`, 'POST', { filename: file.name, media_type: file.type, byte_size: file.size, sha256: checksum, purpose: 'pnc_report' }, c.key); c.id = String(result.id); }
+      if (!c.id) { const result = await apiSend<ApiRecord>(`/api/v1/locations/${locationId}/evidence`, 'POST', { filename: file.name, media_type: file.type, byte_size: file.size, sha256: checksum, purpose: 'pnc_report' }, c.key, authority); c.id = String(result.id); }
       if (!alive.current) return;
-      const response = await fetch(`/api/v1/evidence/${c.id}/content`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'idempotency-key': c.contentKey }, body: file });
+      authority?.assertActive();
+      const response = await fetch(`/api/v1/evidence/${c.id}/content`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'idempotency-key': c.contentKey }, body: file, ...(authority ? { signal: authority.signal } : {}) });
+      authority?.response(`/api/v1/evidence/${c.id}/content`, response.status);
       if (!response.ok) throw new ApiRequestError('Mapping original upload failed. Retry the same file.', response.status);
       edit({ evidence: c.id }); setUploadMessage('Mapping original uploaded privately. Check verification before saving.');
     } catch (error) { if (alive.current) { if (authorityLost(error)) setDenied(true); setUploadMessage('Mapping original could not be uploaded. Retry the same file after checking current access.'); } }
     finally { uploadLock.current = false; if (alive.current) setUploadBusy(false); }
   }
-  async function verify() { try { const result = await apiGet<ApiRecord>(`/api/v1/evidence/${proposal.evidence}`); if (result.status === 'clean') edit({ evidenceVersion: Number(result.version ?? 1) }); setUploadMessage(result.status === 'clean' ? 'Mapping evidence verified. Read the printed code before saving.' : `Mapping evidence is ${String(result.status)}.`); } catch (error) { if (authorityLost(error)) setDenied(true); setUploadMessage('Mapping verification is unavailable. Retry verification.'); } }
+  async function verify() { try { const result = await apiGet<ApiRecord>(`/api/v1/evidence/${proposal.evidence}`, authority); if (result.status === 'clean') edit({ evidenceVersion: Number(result.version ?? 1) }); setUploadMessage(result.status === 'clean' ? 'Mapping evidence verified. Read the printed code before saving.' : `Mapping evidence is ${String(result.status)}.`); } catch (error) { if (authorityLost(error)) setDenied(true); setUploadMessage('Mapping verification is unavailable. Retry verification.'); } }
   async function save(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (!settings || uploadBusy) return; await command.save(url, { expected_version: proposal.version, site_name: proposal.site, safe_serial: proposal.serial.trim() || null, mapping_evidence_id: proposal.evidence, mapping_evidence_version: proposal.evidenceVersion, approval_note: proposal.note }); }
   const busy = uploadBusy || command.busy;
   return <section className="module-card"><h2>PNC location settings</h2><p>Map the printed Site Name to this location’s single PNC Safe using a verified private original. No sample code is mapped to a real location. Codes are trimmed and uppercased; internal characters are preserved.</p>

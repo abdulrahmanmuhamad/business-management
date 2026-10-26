@@ -691,7 +691,8 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
       "OR procedure.proname IN ('pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job'," +
-      "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_void')) ORDER BY procedure.proname"
+      "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_void'," +
+      "'reporting_claim','reporting_schedule','reporting_settle')) ORDER BY procedure.proname"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
       "notification_dispatch_claim", "notification_dispatch_healthy", "notification_dispatch_settle", "notification_process_event", "notification_schedule_void",
@@ -702,7 +703,8 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "queue_settle_evidence_noop_failure", "queue_settle_evidence_noop_success",
       "queue_settle_evidence_verify_failure", "queue_settle_evidence_verify_success",
       "queue_settle_foundation_delivery_failure",
-      "queue_settle_foundation_delivery_success", "queue_worker_principal"
+      "queue_settle_foundation_delivery_success", "queue_worker_principal",
+      "reporting_claim", "reporting_schedule", "reporting_settle"
     ]);
     for (const routine of routines.rows) {
       expect(routine).toMatchObject({

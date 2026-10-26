@@ -8,6 +8,7 @@ export const ENROLLMENT_OPERATION_WINDOW_MILLISECONDS = 60_000;
 const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 
 export type BusinessMutationOperation =
+  | "reports.request"
   | "notifications.write"
   | "location.settings"
   | "pnc.reconciliation.mutate"
@@ -54,6 +55,7 @@ export type BusinessMutationOperation =
   | "ingestion.pnc.mutate";
 
 export type BusinessReadOperation =
+  | "reports.read"
   | "notifications.read"
   | "dashboard.read"
   | "pnc.reconciliation.read"

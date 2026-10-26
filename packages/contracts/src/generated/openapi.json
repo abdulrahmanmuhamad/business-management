@@ -13305,7 +13305,7 @@
       "post": {
         "operationId": "requestOperationalReport",
         "summary": "requestOperationalReport",
-        "description": "Authorized export scope/fields at enqueue, generation and fetch. Daily/period operational only.",
+        "description": "BM-027A queues a bounded snapshot of current source heads, generated under one repeatable-read worker transaction and published once. Requires independent financial_reports view/reports.* and Operations view/operations.* at each requested location. Employees denied; payroll and sales rights are separate. JSON only; BM-027B renders exports from this representation. Current session, membership and support expiry/revocation are rechecked at worker and retrieval boundaries.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -13427,7 +13427,7 @@
       "get": {
         "operationId": "getReportRevision",
         "summary": "getReportRevision",
-        "description": "Projection-specific report; current permissions checked on old snapshot access.",
+        "description": "Immutable authorized operational representation. Current exact actor, tenant, location, report and source-field authority is rechecked on every read. Rows and provenance are separately paginated. Snapshot data never changes; freshness is current, revision_pending or superseded.",
         "parameters": [
           {
             "name": "reportId",
@@ -13536,7 +13536,7 @@
       "get": {
         "operationId": "downloadReportRevision",
         "summary": "downloadReportRevision",
-        "description": "Authorized proxy; never serve privileged snapshot to restricted caller. Approved FULL access still expires at ends_at; no routine admin visibility or lingering result/download access.",
+        "description": "BM-027B deferred renderer contract; no downloadable renderer is implemented in BM-027A. Future screen/PDF/Excel/CSV/print must consume the authorized ReportRevision/ReportDay/ReportInput representation, preserve exact strings and nulls, escape spreadsheet formulas, generate safe filenames, use private storage, and reauthorize every fetch.",
         "parameters": [
           {
             "name": "reportId",
@@ -21186,7 +21186,373 @@
           }
         }
       }
-    }},
+    },
+    "/reports/operations/{reportId}": {
+      "get": {
+        "operationId": "getOperationalReportOperation",
+        "summary": "getOperationalReportOperation",
+        "description": "Immutable authorized operational representation. Current exact actor, tenant, location, report and source-field authority is rechecked on every read. Rows and provenance are separately paginated. Snapshot data never changes; freshness is current, revision_pending or superseded.",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportOperation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version/idempotency/state conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation or disabled module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/{reportId}/rows": {
+      "get": {
+        "operationId": "getOperationalReportRows",
+        "summary": "getOperationalReportRows",
+        "description": "Immutable authorized operational representation. Current exact actor, tenant, location, report and source-field authority is rechecked on every read. Rows and provenance are separately paginated. Snapshot data never changes; freshness is current, revision_pending or superseded.",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "description": "Authenticated actor/session/tenant/grant/report/collection/page-size bound continuation with original expiry; reauthorization on each page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportRowsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version/idempotency/state conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation or disabled module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/reports/{reportId}/inputs": {
+      "get": {
+        "operationId": "getOperationalReportInputs",
+        "summary": "getOperationalReportInputs",
+        "description": "Immutable authorized operational representation. Current exact actor, tenant, location, report and source-field authority is rechecked on every read. Rows and provenance are separately paginated. Snapshot data never changes; freshness is current, revision_pending or superseded.",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "description": "Authenticated actor/session/tenant/grant/report/collection/page-size bound continuation with original expiry; reauthorization on each page."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportInputsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version/idempotency/state conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation or disabled module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "components": {
     "securitySchemes": {
       "Session": {
@@ -22691,7 +23057,68 @@
       "PushSubscriptionState": {
         "$ref": "schemas.json#/$defs/PushSubscriptionState"
       }
-},
+,
+      "ReportAggregateMoney": {
+        "$ref": "schemas.json#/$defs/ReportAggregateMoney"
+      },
+      "ReportCalendar": {
+        "$ref": "schemas.json#/$defs/ReportCalendar"
+      },
+      "ReportDropTotals": {
+        "$ref": "schemas.json#/$defs/ReportDropTotals"
+      },
+      "ReportPayoutTotals": {
+        "$ref": "schemas.json#/$defs/ReportPayoutTotals"
+      },
+      "ReportPos": {
+        "$ref": "schemas.json#/$defs/ReportPos"
+      },
+      "ReportFuel": {
+        "$ref": "schemas.json#/$defs/ReportFuel"
+      },
+      "ReportEbt": {
+        "$ref": "schemas.json#/$defs/ReportEbt"
+      },
+      "ReportLotteryRow": {
+        "$ref": "schemas.json#/$defs/ReportLotteryRow"
+      },
+      "ReportLottery": {
+        "$ref": "schemas.json#/$defs/ReportLottery"
+      },
+      "ReportPnc": {
+        "$ref": "schemas.json#/$defs/ReportPnc"
+      },
+      "ReportDay": {
+        "$ref": "schemas.json#/$defs/ReportDay"
+      },
+      "ReportSummary": {
+        "$ref": "schemas.json#/$defs/ReportSummary"
+      },
+      "ReportInput": {
+        "$ref": "schemas.json#/$defs/ReportInput"
+      },
+      "ReportRowsPage": {
+        "$ref": "schemas.json#/$defs/ReportRowsPage"
+      },
+      "ReportInputsPage": {
+        "$ref": "schemas.json#/$defs/ReportInputsPage"
+      },
+      "ReportOperation": {
+        "$ref": "schemas.json#/$defs/ReportOperation"
+      },
+      "ReportLotterySummary": {
+        "$ref": "schemas.json#/$defs/ReportLotterySummary"
+      },
+      "ReportFuelSummary": {
+        "$ref": "schemas.json#/$defs/ReportFuelSummary"
+      },
+      "ReportPncSummary": {
+        "$ref": "schemas.json#/$defs/ReportPncSummary"
+      },
+      "ReportModuleSummary": {
+        "$ref": "schemas.json#/$defs/ReportModuleSummary"
+      }
+    },
     "responses": {
       "InvalidRequest": { "description": "Invalid request.", "headers": { "Cache-Control": { "required": true, "schema": { "type": "string", "const": "private, no-store" } }, "Pragma": { "required": true, "schema": { "type": "string", "const": "no-cache" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "const": "invalid_request" } }, "additionalProperties": false }, "example": { "error": "invalid_request" } } } },
       "Unauthenticated": { "description": "Authentication is required.", "headers": { "Cache-Control": { "required": true, "schema": { "type": "string", "const": "private, no-store" } }, "Pragma": { "required": true, "schema": { "type": "string", "const": "no-cache" } } }, "content": { "application/json": { "schema": { "type": "object", "required": ["error"], "properties": { "error": { "const": "unauthenticated" } }, "additionalProperties": false }, "example": { "error": "unauthenticated" } } } },

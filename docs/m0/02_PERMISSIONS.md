@@ -1,5 +1,24 @@
 # Permission contract
 
+BM-027A operational JSON reports require the legacy `financial_reports` feature's
+view action with `reports.*`, plus independent Operations view/operations.* at
+every exact location. The name does not authorize financial statements. Employees
+cannot generate historical reports; existing personal pay/schedule paths remain
+separate. Sales requires its own sales_categories view/operations.* chain; Payroll
+requires full exact-location payroll view/payroll.*. A report stores that authorized
+projection, and later readers must currently cover all of it. More authority does
+not recalculate a restricted snapshot. Partial non-payroll totals and metadata
+contain no hidden payroll-derived counts, refs or changes. READ_ONLY/FULL support
+needs explicit reports and Operations scope and current approved fields/window;
+Payroll additionally requires the literal approved `payroll.*` field (`*` alone
+does not authorize the report's payroll projection). Neither mode currently
+confers sales_categories. Worker requests retain originating
+session identity and recheck it, membership, all source/report rights and expiry
+before publication. Revocation denies report metadata, rows, inputs, operation
+status and pagination on the next request. Report revision notifications evaluate
+the entire frozen scope, including private field rights, before storage/counts.
+Export renderers remain BM-027B and require independent export authority.
+
 BM-025A (2026-10-21) implements current assignment-based Operations dashboard
 reads for employee current/prior business days, per the post-M0 amendment.
 Fuel shared reads now follow that same policy; Fuel mutations retain their

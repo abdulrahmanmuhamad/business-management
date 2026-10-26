@@ -44,10 +44,15 @@ it('actual PNC source/import and comparison events route exceptions, while match
  await compare();await drain();expect((await kinds(f.base.sessionId)).filter(k=>k==='pnc_issue')).toHaveLength(1);
  await f.drop();await compare();await drain();expect((await kinds(f.base.sessionId)).filter(k=>k==='pnc_issue')).toHaveLength(1);
 });
-it('contract-only published revision routing deduplicates without inventing a publication producer or POS link',async()=>{
- const t=await createPosMigrationTenant(runtime,'Synthetic notification revision'),id=randomUUID(),report=randomUUID();
+it('real reporting publication routes once, while an orphan envelope cannot invent an authorized report or POS link',async()=>{
+ const t=await createPosMigrationTenant(runtime,'Synthetic notification revision'),orphan=randomUUID(),missingReport=randomUUID();
  await owner.query(`INSERT INTO bm.outbox_events(tenant_id,id,location_id,aggregate_type,aggregate_id,aggregate_version,event_type,actor,payload)
-  VALUES($1,$2,$3,'daily_report',$4,2,'report.revision.published.v1',jsonb_build_object('id',$5::text,'kind','user'),jsonb_build_object('report_id',$4::uuid,'report_version',2,'supersedes_id',NULL,'window_id',NULL,'affected_periods','[]'::jsonb))`,[t.tenantId,id,t.locations[0],report,t.owner.userId]);
+  VALUES($1,$2,$3,'daily_report',$4,2,'report.revision.published.v1',jsonb_build_object('id',$5::text,'kind','user'),jsonb_build_object('report_id',$4::uuid,'report_version',2,'supersedes_id',NULL,'window_id',NULL,'affected_periods','[]'::jsonb))`,[t.tenantId,orphan,t.locations[0],missingReport,t.owner.userId]);
+ await drain();expect((await db.listPersonalNotifications(runtime,{sessionId:t.owner.sessionId})).items).toHaveLength(0);
+ const request=await db.requestOperationalReport(runtime,{sessionId:t.owner.sessionId,command:{location_ids:[t.locations[0]],period:'daily',from_date:'2026-01-01',through_date:'2026-01-01',format:'json'},idempotencyKey:randomUUID()});
+ const claim=await db.claimOperationalReport(worker);expect(claim.job_id).toBe(request.operation_id);expect(await db.settleOperationalReport(worker,claim)).toMatchObject({status:'succeeded'});
+ const status=await db.readOperationalReport<{report_id:string}>(runtime,{sessionId:t.owner.sessionId,kind:'status',id:request.operation_id});
+ const id=required((await owner.query("SELECT id FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2 AND event_type='report.revision.published.v1'",[t.tenantId,status.report_id])).rows[0]).id as string;
  await drain();let page=await db.listPersonalNotifications(runtime,{sessionId:t.owner.sessionId});expect(page.items).toHaveLength(1);expect(required(page.items[0]).kind).toBe('report_revision');
  const detail=await db.personalNotification(runtime,{sessionId:t.owner.sessionId,id:required(page.items[0]).id});expect(detail.href).toBeNull();expect(detail.title).toBe('Report revision available');
  await owner.query("UPDATE bm.outbox_deliveries SET status='pending' WHERE event_id=$1 AND consumer='notifications-v1'",[id]);await drain();page=await db.listPersonalNotifications(runtime,{sessionId:t.owner.sessionId});expect(page.items).toHaveLength(1);

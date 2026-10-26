@@ -143,10 +143,20 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("e352ce7f5773c4414cafdc124511a32bd9fe05ca5235adda2561fcab4aa4d9d0");
+      .toBe("74187e691820e770f3c4e306cef7111728facc0131386e2d2cff9788ac268006");
+    const bm027Parent=execFileSync('git',['show','41ca8957731c8c424db39cdb85f256b15bc9dcd8:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(bm027Parent).digest('hex')).toBe('e352ce7f5773c4414cafdc124511a32bd9fe05ca5235adda2561fcab4aa4d9d0');
+    const reportingDelta=JSON.parse(canonical.toString('utf8')),beforeReporting=JSON.parse(bm027Parent.toString('utf8'));
+    for(const path of Object.keys(reportingDelta.paths).filter(path=>path.startsWith('/reports'))){
+      if(path in beforeReporting.paths)reportingDelta.paths[path]=beforeReporting.paths[path];else Reflect.deleteProperty(reportingDelta.paths,path);
+    }
+    for(const name of Object.keys(reportingDelta.components.schemas).filter(name=>name.startsWith('Report'))){
+      if(name in beforeReporting.components.schemas)reportingDelta.components.schemas[name]=beforeReporting.components.schemas[name];else Reflect.deleteProperty(reportingDelta.components.schemas,name);
+    }
+    expect(reportingDelta).toEqual(beforeReporting);
     const bm026Parent=execFileSync('git',['show','560e1aaeb5d4fb5fd643c22ae186fbd5126a4907:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(bm026Parent).digest('hex')).toBe('f49a6a1996fec62cf51fd81cb02282816f84d577400d906e9b245e9d5a33b961');
-    const notificationDelta=JSON.parse(canonical.toString('utf8')),beforeNotifications=JSON.parse(bm026Parent.toString('utf8'));
+    const notificationDelta=JSON.parse(bm027Parent.toString('utf8')),beforeNotifications=JSON.parse(bm026Parent.toString('utf8'));
     for(const path of ['/me/notifications','/me/notification-preferences','/me/notifications/{notificationId}','/me/push-subscriptions']){
       if(path in beforeNotifications.paths)notificationDelta.paths[path]=beforeNotifications.paths[path];
       else Reflect.deleteProperty(notificationDelta.paths,path);

@@ -8766,6 +8766,48 @@
         "version": 1
       }
     }
+  ,
+    {
+      "name": "BM-027 aggregate greater than signed bigint",
+      "schema": "ReportAggregateMoney",
+      "valid": true,
+      "value": {
+        "currency": "USD",
+        "minor_units": "18446744073709551614"
+      }
+    },
+    {
+      "name": "BM-027 exact signed difference",
+      "schema": "ReportAggregateMoney",
+      "valid": true,
+      "value": {
+        "currency": "USD",
+        "minor_units": "-18446744073709551614"
+      }
+    },
+    {
+      "name": "BM-027 refuses Number money",
+      "schema": "ReportAggregateMoney",
+      "valid": false,
+      "value": {
+        "currency": "USD",
+        "minor_units": 9007199254740992
+      }
+    },
+    {
+      "name": "BM-027 JSON yearly snapshot request",
+      "schema": "ReportRequest",
+      "valid": true,
+      "value": {
+        "location_ids": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "period": "yearly",
+        "from_date": "2024-01-01",
+        "through_date": "2024-12-31",
+        "format": "json"
+      }
+    }
   ],
   "scenario_index": {
     "AM-01": "07_ACCEPTANCE scheduled window oracle",

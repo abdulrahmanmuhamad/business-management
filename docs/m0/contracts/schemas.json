@@ -6444,6 +6444,7 @@
             "$ref": "#/$defs/Id"
           },
           "minItems": 1,
+          "maxItems": 7,
           "uniqueItems": true
         },
         "period": {
@@ -6463,13 +6464,8 @@
           "$ref": "#/$defs/Date"
         },
         "format": {
-          "type": "string",
-          "enum": [
-            "pdf",
-            "xlsx",
-            "csv",
-            "print"
-          ]
+          "const": "json",
+          "type": "string"
         }
       },
       "required": [
@@ -6478,7 +6474,8 @@
         "from_date",
         "through_date",
         "format"
-      ]
+      ],
+      "description": "BM-027A queues the authoritative JSON representation; renderers are BM-027B. Dates inclusive, daily equal; weekly Monday through Sunday; monthly/yearly complete calendar periods. Custom up to 366 dates. Dates 2000–2199. Up to seven independent locations, no combined currency/calendar totals."
     },
     "ReportRevision": {
       "type": "object",
@@ -6490,30 +6487,6 @@
         "version": {
           "$ref": "#/$defs/Version"
         },
-        "location_ids": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Id"
-          },
-          "minItems": 1
-        },
-        "from_date": {
-          "$ref": "#/$defs/Date"
-        },
-        "through_date": {
-          "$ref": "#/$defs/Date"
-        },
-        "generated_at": {
-          "$ref": "#/$defs/Instant"
-        },
-        "projection": {
-          "type": "string",
-          "enum": [
-            "operational_restricted",
-            "authorized_management",
-            "personal_pay"
-          ]
-        },
         "supersedes_id": {
           "anyOf": [
             {
@@ -6524,44 +6497,69 @@
             }
           ]
         },
-        "states": {
-          "$ref": "#/$defs/DailyStates"
+        "period": {
+          "type": "string",
+          "enum": [
+            "daily",
+            "weekly",
+            "monthly",
+            "yearly",
+            "custom"
+          ]
         },
-        "evidence_id": {
-          "$ref": "#/$defs/Id"
+        "from_date": {
+          "$ref": "#/$defs/Date"
         },
-        "inputs": {
+        "through_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "location_ids": {
           "type": "array",
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "record_id": {
-                "$ref": "#/$defs/Id"
-              },
-              "version": {
-                "$ref": "#/$defs/Version"
-              }
-            },
-            "required": [
-              "record_id",
-              "version"
-            ]
-          }
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true
+        },
+        "snapshot_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "generated_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "representation_version": {
+          "const": 1,
+          "type": "integer"
+        },
+        "freshness": {
+          "enum": [
+            "current",
+            "revision_pending",
+            "superseded"
+          ]
+        },
+        "summary": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportSummary"
+          },
+          "maxItems": 2562
         }
       },
       "required": [
         "id",
         "version",
-        "location_ids",
+        "supersedes_id",
+        "period",
         "from_date",
         "through_date",
+        "location_ids",
+        "snapshot_at",
         "generated_at",
-        "projection",
-        "supersedes_id",
-        "states",
-        "evidence_id",
-        "inputs"
+        "representation_version",
+        "freshness",
+        "summary"
       ]
     },
     "AuditProjection": {
@@ -13698,5 +13696,1058 @@
         "active"
       ]
     }
-}
+,
+    "ReportAggregateMoney": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "minor_units": {
+          "type": "string",
+          "anyOf": [
+            {
+              "pattern": "^(0|[1-9][0-9]*)$",
+              "maxLength": 131072
+            },
+            {
+              "pattern": "^-[1-9][0-9]*$",
+              "maxLength": 131073
+            }
+          ]
+        }
+      },
+      "required": [
+        "currency",
+        "minor_units"
+      ],
+      "description": "Exact operational aggregate integer minor units. No bigint or JavaScript safe-integer aggregate ceiling; PostgreSQL numeric magnitude at most 10^131072-1. Null represents absent evidence."
+    },
+    "ReportCalendar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "starts_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "ends_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "cutoff": {
+          "$ref": "#/$defs/LocalTime"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "configuration_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "persisted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "starts_at",
+        "ends_at",
+        "timezone",
+        "cutoff",
+        "currency",
+        "currency_precision",
+        "configuration_version",
+        "persisted"
+      ]
+    },
+    "ReportDropTotals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pnc": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "regular": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "liquid": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "total": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        }
+      },
+      "required": [
+        "pnc",
+        "regular",
+        "liquid",
+        "total"
+      ]
+    },
+    "ReportPayoutTotals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "enum": [
+            "all_authorized",
+            "non_payroll_only"
+          ]
+        },
+        "cash": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "check": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "vendor": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "owner_expense": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "payroll": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        }
+      },
+      "required": [
+        "scope",
+        "cash",
+        "check",
+        "vendor",
+        "owner_expense",
+        "payroll",
+        "total"
+      ]
+    },
+    "ReportPos": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "receipt": {
+          "enum": [
+            "missing",
+            "received",
+            "replaced",
+            "rejected"
+          ]
+        },
+        "review": {
+          "anyOf": [
+            {
+              "enum": [
+                "not_reviewed",
+                "acknowledged",
+                "needs_followup"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sales_state": {
+          "enum": [
+            "unavailable",
+            "missing",
+            "recorded"
+          ]
+        },
+        "gross": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "void": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "receipt",
+        "review",
+        "sales_state",
+        "gross",
+        "void"
+      ]
+    },
+    "ReportFuel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "grade_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "tank_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "opening": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "delivery_total": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sold": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "measured_closing": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected_closing": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "over_short": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "enum": [
+            "incomplete",
+            "complete"
+          ]
+        },
+        "delivery_state": {
+          "enum": [
+            "confirmed",
+            "unconfirmed",
+            "stale"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "business_date",
+        "grade_id",
+        "tank_id",
+        "opening",
+        "delivery_total",
+        "sold",
+        "measured_closing",
+        "expected_closing",
+        "over_short",
+        "status",
+        "delivery_state"
+      ],
+      "description": "All quantities are exact US gallons, decimal strings with up to six places. Delivery total/expected/difference remain null until coverage is confirmed. No closing-stock summation across days."
+    },
+    "ReportEbt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "disabled",
+            "incomplete",
+            "complete"
+          ]
+        },
+        "subtotal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expected_shifts": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "missing_shifts": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "subtotal",
+        "expected_shifts",
+        "missing_shifts"
+      ]
+    },
+    "ReportLotteryRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "actual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "registered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "difference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "actual",
+        "registered",
+        "difference"
+      ]
+    },
+    "ReportLottery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lottery_sales": {
+          "$ref": "#/$defs/ReportLotteryRow"
+        },
+        "lottery_payouts": {
+          "$ref": "#/$defs/ReportLotteryRow"
+        },
+        "scratch_off_sales": {
+          "$ref": "#/$defs/ReportLotteryRow"
+        }
+      },
+      "required": [
+        "lottery_sales",
+        "lottery_payouts",
+        "scratch_off_sales"
+      ]
+    },
+    "ReportPnc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "window": {
+          "$ref": "#/$defs/PncWindow"
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PncReconciliation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "report_state": {
+          "enum": [
+            "missing",
+            "received"
+          ]
+        },
+        "report_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "report_version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Version"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "window",
+        "comparison",
+        "report_state",
+        "report_id",
+        "report_version"
+      ]
+    },
+    "ReportDay": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "location_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "location_name": {
+          "type": "string"
+        },
+        "location_type": {
+          "enum": [
+            "gas_station",
+            "restaurant"
+          ]
+        },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "calendar": {
+          "$ref": "#/$defs/ReportCalendar"
+        },
+        "safe_drops": {
+          "$ref": "#/$defs/ReportDropTotals"
+        },
+        "payouts": {
+          "$ref": "#/$defs/ReportPayoutTotals"
+        },
+        "pos": {
+          "$ref": "#/$defs/ReportPos"
+        },
+        "fuel": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportFuel"
+          },
+          "maxItems": 1000
+        },
+        "ebt": {
+          "$ref": "#/$defs/ReportEbt"
+        },
+        "lottery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportLottery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pnc": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportPnc"
+          },
+          "maxItems": 1000
+        },
+        "input_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "location_id",
+        "location_name",
+        "location_type",
+        "business_date",
+        "calendar",
+        "safe_drops",
+        "payouts",
+        "pos",
+        "fuel",
+        "ebt",
+        "lottery",
+        "pnc",
+        "input_count"
+      ]
+    },
+    "ReportSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "location_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "cutoff": {
+          "$ref": "#/$defs/LocalTime"
+        },
+        "days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pos_gross": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pos_recorded_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "void": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "void_recorded_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "safe_drop_movements": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "payouts": {
+          "$ref": "#/$defs/ReportAggregateMoney"
+        },
+        "payout_scope": {
+          "enum": [
+            "all_authorized",
+            "non_payroll_only"
+          ]
+        },
+        "ebt_tender": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ebt_complete_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "modules": {
+          "$ref": "#/$defs/ReportModuleSummary"
+        }
+      },
+      "required": [
+        "location_id",
+        "currency",
+        "timezone",
+        "cutoff",
+        "days",
+        "pos_gross",
+        "pos_recorded_days",
+        "void",
+        "void_recorded_days",
+        "safe_drop_movements",
+        "payouts",
+        "payout_scope",
+        "ebt_tender",
+        "ebt_complete_days",
+        "modules"
+      ]
+    },
+    "ReportInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "safe_drop",
+            "payout",
+            "pos",
+            "sales",
+            "fuel",
+            "fuel_contribution",
+            "fuel_coverage",
+            "ebt",
+            "ebt_shift",
+            "lottery",
+            "pnc_report",
+          "pnc_window",
+            "pnc_comparison"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revision_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "location_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "business_date": {
+          "$ref": "#/$defs/Date"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "version",
+        "location_id",
+        "business_date"
+      ]
+    },
+    "ReportRowsPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "report_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportDay"
+          },
+          "maxItems": 100
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "report_id",
+        "items",
+        "next_cursor"
+      ]
+    },
+    "ReportInputsPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "report_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportInput"
+          },
+          "maxItems": 100
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 2000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "report_id",
+        "items",
+        "next_cursor"
+      ]
+    },
+    "ReportOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "processing",
+            "available",
+            "failed"
+          ]
+        },
+        "report_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operation_id",
+        "state",
+        "report_id"
+      ]
+    },
+    "ReportLotterySummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actual_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "registered_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "paired_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "actual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "registered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "difference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "enabled_days",
+        "actual_days",
+        "registered_days",
+        "paired_days",
+        "actual",
+        "registered",
+        "difference"
+      ]
+    },
+    "ReportFuelSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "grade_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "tank_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "unit": {
+          "const": "US_gallon"
+        },
+        "worksheet_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "complete_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sold_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "delivery_days": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sold": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "delivered": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "grade_id",
+        "tank_id",
+        "unit",
+        "worksheet_days",
+        "complete_days",
+        "sold_days",
+        "delivery_days",
+        "sold",
+        "delivered"
+      ]
+    },
+    "ReportPncSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timezone": {
+          "type": "string"
+        },
+        "cutoff": {
+          "$ref": "#/$defs/LocalTime"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "machine_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "maxItems": 100
+        },
+        "windows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "compared_windows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched_windows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stale_windows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "recorded": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "machine": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "difference": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportAggregateMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "timezone",
+        "cutoff",
+        "currency",
+        "machine_ids",
+        "windows",
+        "compared_windows",
+        "matched_windows",
+        "stale_windows",
+        "recorded",
+        "machine",
+        "difference"
+      ]
+    },
+    "ReportModuleSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lottery": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "lottery_sales": {
+              "$ref": "#/$defs/ReportLotterySummary"
+            },
+            "lottery_payouts": {
+              "$ref": "#/$defs/ReportLotterySummary"
+            },
+            "scratch_off_sales": {
+              "$ref": "#/$defs/ReportLotterySummary"
+            }
+          },
+          "required": [
+            "lottery_sales",
+            "lottery_payouts",
+            "scratch_off_sales"
+          ]
+        },
+        "fuel": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportFuelSummary"
+          },
+          "maxItems": 1000
+        },
+        "pnc": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportPncSummary"
+          },
+          "maxItems": 2562
+        }
+      },
+      "required": [
+        "lottery",
+        "fuel",
+        "pnc"
+      ]
+    }
+  }
 }

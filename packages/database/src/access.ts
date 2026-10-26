@@ -254,7 +254,7 @@ export async function loadEffectiveGrants(
        WHERE child.grant_source = 'owner_delegation'
          AND parent.can_delegate AND parent.feature = child.feature
          AND (parent.location_id IS NOT DISTINCT FROM child.location_id OR
-              (parent.location_id IS NULL AND parent.feature IN ('about','evidence','schedules','operations','sales_categories') AND
+              (parent.location_id IS NULL AND parent.feature IN ('about','evidence','schedules','operations','sales_categories','financial_reports') AND
                child.location_id IS NOT NULL))
          AND child.actions <@ parent.actions
          AND (ARRAY['*']::text[] <@ parent.fields OR child.fields <@ parent.fields)

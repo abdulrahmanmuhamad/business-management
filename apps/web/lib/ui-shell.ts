@@ -7,7 +7,7 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration" | "settings";
+  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration" | "settings" | "notifications";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
@@ -82,6 +82,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   const schedule: ShellNavigationItem = { id: "schedule", label: role === "employee" ? "My schedule" : "Schedule", href: moduleHref("/schedule", selection) };
   const pay: ShellNavigationItem = { id: "pay", label: role === "employee" ? "My pay" : "Pay", href: moduleHref("/pay", selection) };
   const pos: ShellNavigationItem = { id: "pos", label: "POS reports", href: moduleHref("/pos", selection) };
+  const notifications:ShellNavigationItem={id:'notifications',label:'Notifications',href:'/notifications'};
   if (role === "employee") {
     return [
       home,
@@ -91,6 +92,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       { id: "workforce", label: "My week", href: moduleHref("/workforce", selection) },
       pay,
       pos,
+      notifications,
       { id: "documents", label: "Documents", supportingText: "Available in a later milestone" }
     ];
   }
@@ -110,6 +112,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     { id: "workforce", label: "Workforce", href: moduleHref("/workforce", selection) },
     pay,
     pos,
+    notifications,
     { id: "settings", label: "Settings and About", href: moduleHref("/settings", selection) },
     { id: "reports", label: "Reports", supportingText: "Available in a later milestone" },
     { id: "documents", label: "Documents", supportingText: "Available in a later milestone" },

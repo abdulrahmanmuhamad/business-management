@@ -8,7 +8,7 @@ export function authorityLost(error: unknown): boolean {
 }
 // Each endpoint identity owns its results. A refresh preserves valid context on
 // transport failure; a confirmed authority loss removes the protected projection.
-export function useAuthorizedRead<T>(url: string) {
+export function useAuthorizedRead<T>(url: string,notificationContext?:string) {
   const authority = useSupportAuthority();
   const [result, setResult] = useState<{ url: string; data: T | null; error: string; denied: boolean; loading: boolean }>({ url, data: null, error: '', denied: false, loading: true });
   const generation = useRef(0);
@@ -16,7 +16,7 @@ export function useAuthorizedRead<T>(url: string) {
     const g = ++generation.current;
     setResult(previous => ({ url, data: previous.url === url ? previous.data : null, error: '', denied: false, loading: true }));
     try {
-      const data = await apiGet<T>(url, authority);
+      const data = await apiGet<T>(url, authority,notificationContext);
       if (g === generation.current) setResult({ url, data, error: '', denied: false, loading: false });
       return g === generation.current ? data : null;
     } catch (error) {
@@ -24,7 +24,7 @@ export function useAuthorizedRead<T>(url: string) {
         error: authorityLost(error) ? 'Access denied or revoked. Protected information has been cleared.' : 'Temporarily unavailable. Your last successful view may be stale. Retry to check current information.' }));
       return null;
     }
-  }, [url, authority]);
+  }, [url, authority,notificationContext]);
   useEffect(() => {
     void refresh();
     const focus = () => { void refresh(); };

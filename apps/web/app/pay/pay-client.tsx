@@ -9,6 +9,7 @@ interface PayClientProps {
   readonly locationId: string;
   readonly locationName: string;
   readonly role: ShellRole;
+  readonly personalOnly?: boolean;
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
@@ -41,7 +42,8 @@ function AdvanceList({ title, items, onSelect }: { readonly title: string; reado
   );
 }
 
-export function PayClient({ locationId, locationName, role }: PayClientProps) {
+export function PayClient({ locationId, locationName, role, personalOnly = false }: PayClientProps) {
+  const personal = personalOnly || role === "employee";
   const [ownPay, setOwnPay] = useState<readonly ApiRecord[]>([]);
   const [ownAdvances, setOwnAdvances] = useState<readonly ApiRecord[]>([]);
   const [ownEmployeeLocations, setOwnEmployeeLocations] = useState<readonly ApiRecord[]>([]);
@@ -52,7 +54,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
   const endpoint = useMemo(() => `/api/v1/locations/${locationId}`, [locationId]);
-  const managerDiscovery=role!=="employee";
+  const managerDiscovery=!personal;
   const peopleDiscovery=useDiscovery(`${endpoint}/discovery`,"person",25,managerDiscovery);
   const payoutDiscovery=useDiscovery(`${endpoint}/discovery`,"payment_event",25,managerDiscovery);
   const periodDiscovery=useDiscovery(`${endpoint}/discovery`,"pay_period",25,managerDiscovery);
@@ -68,7 +70,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
       setOwnPay(payPage.items ?? []);
       setOwnAdvances(ownAdvancePage.items ?? []);
       setOwnEmployeeLocations(ownEmployeePage.items ?? []);
-      if (role === "employee") {
+      if (personal) {
         setAuthorizedAdvances([]);
         setSelected(null);
         setRepayments([]);
@@ -91,7 +93,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
     const handle = window.setTimeout(() => { void load(); }, 0);
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint, role]);
+  }, [endpoint, role, personal]);
 
   async function requestAdvance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -248,7 +250,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
         {ownPay.length === 0 ? <p className="empty-inline">No pay periods are available, or configuration is required.</p> : ownPay.map((item) => <div className="record-row record-row--static" key={`${String(item.employee_location_id)}-${String(item.period_start)}`}><span><strong>{valueOf(item, "period_start")} to {valueOf(item, "period_end")}</strong><small>Earned {displayMoney(item.earned)} · Paid {displayMoney(item.paid)} · Due {displayMoney(item.due)}</small></span><span>{valueOf(item, "status")}</span></div>)}
       </section>
 
-      <div className={role === "employee" ? "module-grid" : "module-grid module-grid--two"}>
+      <div className={personal ? "module-grid" : "module-grid module-grid--two"}>
         <form className="module-card module-form" onSubmit={(event) => void requestAdvance(event)}>
           <h2>Own Advance Request</h2>
           <Field label="Work location"><select name="employee_location_id">{ownEmployeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>Authorized work assignment {index + 1}</option>)}</select></Field>
@@ -258,7 +260,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
           <button className="module-button" disabled={busy} type="submit">Request Advance</button>
         </form>
 
-        {role === "employee" ? null : <form className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
+        {personal ? null : <form className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
           <h2>Manager-Recorded Advance</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
@@ -268,7 +270,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
         </form>}
       </div>
 
-      {role === "employee" ? null : <form className="module-card module-form" onSubmit={(event) => void allocatePayment(event)}>
+      {personal ? null : <form className="module-card module-form" onSubmit={(event) => void allocatePayment(event)}>
         <h2>Allocate Recorded Payroll Payment</h2>
         <p className="field-note">Uses the selected day&apos;s authorized payroll payout and current pay/advance projections. A payout record is not itself proof that an employee was paid.</p>
         <DiscoveryControls controller={payoutDiscovery} label="Search payroll payouts" />
@@ -279,7 +281,7 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
         <button className="module-button" disabled={busy || payrollPayouts.length === 0}>Save Allocation</button>
       </form>}
 
-      {role === "employee" ? null : <div className="module-grid module-grid--two">
+      {personal ? null : <div className="module-grid module-grid--two">
         <form className="module-card module-form" onSubmit={(event) => void decideAdvance(event)}>
           <h2>Advance Decision</h2>
           <Field label="Advance"><select name="advance_id">{authorizedAdvances.map((item) => <option key={String(item.id)} value={String(item.id)}>{displayMoney(item.amount)} · {valueOf(item, "state")}</option>)}</select></Field>
@@ -297,16 +299,16 @@ export function PayClient({ locationId, locationName, role }: PayClientProps) {
         </form>
       </div>}
 
-      <div className={role === "employee" ? "module-grid" : "module-grid module-grid--two"}>
+      <div className={personal ? "module-grid" : "module-grid module-grid--two"}>
         <AdvanceList title="Own Advances" items={ownAdvances} onSelect={(item) => void openAdvance(item, true)} />
-        {role === "employee" ? null : <AdvanceList title="Authorized Advance Queue" items={authorizedAdvances} onSelect={(item) => void openAdvance(item, false)} />}
+        {personal ? null : <AdvanceList title="Authorized Advance Queue" items={authorizedAdvances} onSelect={(item) => void openAdvance(item, false)} />}
       </div>
 
       {selected === null ? null : <section className="module-card record-detail">
         <div className="section-heading-row"><div><p className="module-eyebrow">Private payroll record</p><h2>Advance Detail</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => setSelected(null)}>Close</button></div>
         <dl className="detail-grid"><div><dt>Amount</dt><dd>{displayMoney(selected.amount)}</dd></div><div><dt>State</dt><dd>{valueOf(selected, "state")}</dd></div><div><dt>Payment status</dt><dd>{valueOf(selected, "payment_status")}</dd></div><div><dt>Requested date</dt><dd>{valueOf(selected, "requested_date")}</dd></div><div><dt>Outstanding</dt><dd>{displayMoney(selected.outstanding_amount)}</dd></div><div><dt>Repaid</dt><dd>{displayMoney(selected.net_repaid_amount)}</dd></div><div className="detail-grid__wide"><dt>Notes</dt><dd>{valueOf(selected, "notes") || "None"}</dd></div></dl>
         {selectedIsOwn && selected.state === "requested" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelOwn(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Advance Request</button></form> : null}
-        <div className="revision-list"><h3>Repayment History</h3>{repayments.length === 0 ? <p className="empty-inline">No repayments recorded.</p> : repayments.map((item) => <div className="repayment-row" key={String(item.id)}><span><strong>{displayMoney(item.amount)}</strong><small>{displayDateTime(item.actual_repayment_at)}{item.reversed_at ? " · Reversed" : ""}</small></span>{item.reversed_at || role === "employee" ? null : <button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void reverseRepayment(item)}>Reverse</button>}</div>)}</div>
+        <div className="revision-list"><h3>Repayment History</h3>{repayments.length === 0 ? <p className="empty-inline">No repayments recorded.</p> : repayments.map((item) => <div className="repayment-row" key={String(item.id)}><span><strong>{displayMoney(item.amount)}</strong><small>{displayDateTime(item.actual_repayment_at)}{item.reversed_at ? " · Reversed" : ""}</small></span>{item.reversed_at || personal ? null : <button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void reverseRepayment(item)}>Reverse</button>}</div>)}</div>
       </section>}
     </div>
   );

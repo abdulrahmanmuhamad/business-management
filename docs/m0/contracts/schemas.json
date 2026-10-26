@@ -6638,7 +6638,8 @@
             "advance",
             "void_summary",
             "source_failure",
-            "schedule_change"
+            "schedule_change",
+            "import"
           ]
         },
         "title": {
@@ -7098,12 +7099,23 @@
               "type": "null"
             }
           ]
+        },
+        "unread_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "unread_capped": {
+          "type": "boolean"
         }
       },
       "required": [
         "items",
-        "next_cursor"
-      ]
+        "next_cursor",
+        "unread_count",
+        "unread_capped"
+      ],
+      "description": "Current-authority recipient projection. Descending immutable inbox sequence; signed snapshot cursor bound to actor, tenant, session and limit. Count is capped at 100; denial removes protected counts."
     },
     "OperationalSummaryPage": {
       "type": "object",
@@ -13488,6 +13500,202 @@
       "required": [
         "status",
         "database"
+      ]
+    },
+    "NotificationPreferencesState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "push_opt_in": {
+          "type": "boolean"
+        },
+        "email_fallback": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "version",
+        "push_opt_in",
+        "email_fallback"
+      ]
+    },
+    "NotificationRead": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "read": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "read"
+      ]
+    },
+    "NotificationVoidSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "business_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "version": {
+          "$ref": "#/$defs/Version"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "ends_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "configuration_version": {
+          "$ref": "#/$defs/Version"
+        },
+        "state": {
+          "enum": [
+            "missing_report",
+            "not_recorded",
+            "recorded"
+          ]
+        },
+        "void_total": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NonnegativeMoney"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "business_date",
+        "version",
+        "timezone",
+        "ends_at",
+        "configuration_version",
+        "state",
+        "void_total"
+      ]
+    },
+    "NotificationDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "correction",
+            "report_revision",
+            "pnc_issue",
+            "fuel_issue",
+            "advance",
+            "void_summary",
+            "source_failure",
+            "schedule_change",
+            "import"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "href": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:/(pay|my-entries)|/(pay|my-entries|schedule|pos|operations)\\?location=[a-f0-9-]{36}(&date=[0-9-]{10}&module=(cash|pos))?)$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "$ref": "#/$defs/NotificationVoidSummary"
+        }
+      },
+      "required": [
+        "id",
+        "created_at",
+        "kind",
+        "title",
+        "read",
+        "target_id",
+        "href"
+      ]
+    },
+    "PushSubscriptionCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048
+        },
+        "p256dh": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{87}$"
+        },
+        "auth": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}$"
+        }
+      },
+      "required": [
+        "endpoint",
+        "p256dh",
+        "auth"
+      ]
+    },
+    "PushSubscriptionRemove": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "endpoint"
+      ]
+    },
+    "PushSubscriptionState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "active"
       ]
     }
 }

@@ -242,6 +242,9 @@ a.navigation-item:hover { background: #14365d; color: #fff; }
 .module-message--success { border: 1px solid #b8d9c3; background: #edf8f0; color: #236040; }
 .module-message--error { border: 1px solid #e0b1aa; background: #fff1ef; color: #88372e; }
 .record-list { display: grid; gap: .55rem; }
+.notification-list { list-style: none; padding: 0; margin: 0; }
+.notification-list .module-card { display: grid; gap: .65rem; justify-items: start; }
+.notification-list .module-card p { margin: 0; color: #607188; font-size: .8rem; }
 .record-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .7rem; width: 100%;
   min-height: 3.75rem; padding: .75rem; border: 1px solid #d8e2ec; border-radius: .65rem;

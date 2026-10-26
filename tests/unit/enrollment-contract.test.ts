@@ -143,10 +143,19 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("f49a6a1996fec62cf51fd81cb02282816f84d577400d906e9b245e9d5a33b961");
+      .toBe("e352ce7f5773c4414cafdc124511a32bd9fe05ca5235adda2561fcab4aa4d9d0");
+    const bm026Parent=execFileSync('git',['show','560e1aaeb5d4fb5fd643c22ae186fbd5126a4907:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(bm026Parent).digest('hex')).toBe('f49a6a1996fec62cf51fd81cb02282816f84d577400d906e9b245e9d5a33b961');
+    const notificationDelta=JSON.parse(canonical.toString('utf8')),beforeNotifications=JSON.parse(bm026Parent.toString('utf8'));
+    for(const path of ['/me/notifications','/me/notification-preferences','/me/notifications/{notificationId}','/me/push-subscriptions']){
+      if(path in beforeNotifications.paths)notificationDelta.paths[path]=beforeNotifications.paths[path];
+      else Reflect.deleteProperty(notificationDelta.paths,path);
+    }
+    for(const name of ['NotificationPreferencesState','NotificationRead','NotificationDetail','NotificationVoidSummary','PushSubscriptionCreate','PushSubscriptionRemove','PushSubscriptionState'])Reflect.deleteProperty(notificationDelta.components.schemas,name);
+    expect(notificationDelta).toEqual(beforeNotifications);
     const bm025Parent = execFileSync('git', ['show', 'c961cd2441f3dd7966911ff70683917b616020b8:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(bm025Parent).digest('hex')).toBe('fdbaa91478e50831a9a347a2fe367412ad8c1bdbacdafb1df4d4d5d63b10cc59');
-    const dashboardDelta = JSON.parse(canonical.toString('utf8'));
+    const dashboardDelta = JSON.parse(bm026Parent.toString('utf8'));
     const beforeDashboard = JSON.parse(bm025Parent.toString('utf8'));
     for (const path of ['/locations/{locationId}/dashboard','/dashboards/managed','/platform/health','/locations/{locationId}/settings']) {
       dashboardDelta.paths[path] = beforeDashboard.paths[path];

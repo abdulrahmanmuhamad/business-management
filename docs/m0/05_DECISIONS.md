@@ -55,3 +55,22 @@ Version 0.2.0-amended. M0 direction is approved. The authoritative amendment rec
 | D-43 ACCEPTED owner genuine PNC receipt policy, 2026-10-15 | Owner configures a tenant-unique trimmed/ASCII-uppercase Site Name in location settings; no hardcoded real location mapping or employee machine selection. Preserve printed source identity and optional configured serial validation. Receipt format: Closing Report / Totals Complete, explicit Report Number (leading zeros preserved), Period Started and Period Ended at consecutive local 22:00 in America/New_York, exact Day Totals / Total. Never use printing time, Day Report counter, cashier subtotals, Sales or denomination totals as substitutes. Resolve each local endpoint separately over DST and retain exact bounds independently of business_date. Cashier/denomination data is incidental private OCR, never employee deposits. Original extraction and evidence remain immutable alongside authorized correction revisions. | Five owner-supplied photos authorize local processing; no external image provider. Supplied oracle values require original-image verification; uncertain site characters remain unresolved. Real location assignments are configured later by the owner; tests use isolated synthetic locations. Unknown format/required ambiguity requires attention. BM-018/AT-17 still need independent QA and owner review; BM-019 is unstarted. |
 
 Residual technical details are explicitly separated from accepted business decisions: provider implementations, full dependency resolution/standards validation, and source-specific file envelope. They do not reopen accepted rules or require production-provider choices to finish BM-005. M0 stops after amendment; implementation requires the user's next instruction.
+
+## BM-026 technical defaults — proposed, not new owner policy
+
+P1-17's persistent inbox, explicit push opt-in, important email fallback and existing
+private-recipient boundaries are accepted requirements. The following timing
+details remain conservative implementation proposals: important email is queued
+when no usable opted-in push exists, or once push is definitively unavailable,
+exhausted or acknowledgment is uncertain; schedule-only changes are not important
+email fallback. The optional preference cannot remove mandatory primary-owner
+important routing. Unknown push may therefore be followed by an email despite a
+possible accepted push. There is no invented device-read deadline or exactly-once
+external delivery promise. Payload-free push TTL is five minutes.
+
+Calendar activation starts at the latest completed business date for pre-existing
+configurations, and at the current business date for newly created locations.
+There is no general historical notification backfill. Persisted day snapshots and
+source changes govern subsequent bounded catch-up and summary revisions. Production
+provider/device acceptance and owner review of fallback timing remain separate
+gates; no provider was configured or contacted for delivery in this task.

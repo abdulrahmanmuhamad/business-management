@@ -5,7 +5,7 @@ export type WorkerConfig = {
   readonly pollInterval: number;
 } & (
   | { readonly enabled: false }
-  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string }
+  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly notificationCapture?:{readonly mode:string;readonly directory:string}; readonly notificationEmail?:{readonly from:string;readonly apiKey:string}; readonly notificationPush?:{readonly publicKey:string;readonly privateKey:string;readonly subject:string;readonly origins:readonly string[]}; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string }
 );
 
 export function parseWorkerConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
@@ -40,5 +40,12 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  (env.PNC_SYNTHETIC !== 'true' || !['development','test','ci'].includes(env.BM_ENV ?? '')))throw new Error('PNC_SYNTHETIC requires an explicit local/test environment.');
  if((env.PNC_OCR_PYTHON===undefined)!==(env.PNC_OCR_PACKAGES===undefined)||env.PNC_OCR_PYTHON!==undefined&&(!isAbsolute(env.PNC_OCR_PYTHON)||!isAbsolute(env.PNC_OCR_PACKAGES??'')||env.PNC_SYNTHETIC==='true'))throw Error('PNC OCR requires absolute local Python/package paths and cannot use synthetic mode.');
  if(['staging','production'].includes(env.BM_ENV??'')&&(env.PNC_OCR_PYTHON!=='/usr/local/bin/python3.12'||env.PNC_OCR_PACKAGES!=='/opt/pnc-ocr/packages'))throw Error('PNC OCR requires the packaged container Python and package paths.');
- return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot, ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
+ if(env.NOTIFICATION_CAPTURE_ROOT&&(!['development','test','ci'].includes(env.BM_ENV??'')||!isAbsolute(env.NOTIFICATION_CAPTURE_ROOT)))throw Error('Notification capture requires a local environment and absolute path.');
+ if(env.NOTIFICATION_EXTERNAL_ENABLED!==undefined&&!['true','false'].includes(env.NOTIFICATION_EXTERNAL_ENABLED))throw Error('Invalid notification transport mode.');
+ if(env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&(env.NOTIFICATION_CAPTURE_ROOT||!['staging','production'].includes(env.BM_ENV??'')))throw Error('External notification delivery requires separately approved staging/production configuration.');
+ const notificationEmail=env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&env.NOTIFICATION_EMAIL_FROM&&env.RESEND_API_KEY?{from:env.NOTIFICATION_EMAIL_FROM,apiKey:env.RESEND_API_KEY}:undefined;
+ const pushValues=[env.NOTIFICATION_PUSH_PUBLIC_KEY,env.NOTIFICATION_PUSH_PRIVATE_KEY,env.NOTIFICATION_PUSH_SUBJECT,env.NOTIFICATION_PUSH_ORIGINS];
+ if(env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&pushValues.some(Boolean)&&!pushValues.every(Boolean))throw Error('Incomplete notification push configuration.');
+ const notificationPush=env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&pushValues.every(Boolean)?{publicKey:(pushValues[0]??''),privateKey:(pushValues[1]??''),subject:(pushValues[2]??''),origins:(pushValues[3]??'').split(',')}:undefined;
+ return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot, ...(notificationEmail?{notificationEmail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
 }

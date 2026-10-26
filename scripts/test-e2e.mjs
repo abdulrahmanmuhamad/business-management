@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID,createECDH } from "node:crypto";
 import {
   createDatabasePool,
   createTenantFoundation,
@@ -128,10 +128,15 @@ try {
   privateObjectStorageRoot = await mkdtemp(join(tmpdir(), "bm008-e2e-private-"));
   await prepareFixtures();
   await isolated.setup();
+  const notificationTestKey=createECDH('prime256v1');notificationTestKey.generateKeys();
   const environment = {
     ...process.env,
     ...isolated.environment,
     BM_ENV: "test",
+    // Browser notification tests stub PushManager: this key never enrolls a real endpoint.
+    NOTIFICATION_PUSH_PUBLIC_KEY:notificationTestKey.getPublicKey().toString('base64url'),
+    NOTIFICATION_EXTERNAL_ENABLED:'false',
+    NOTIFICATION_CAPTURE_ROOT:'',
     DATABASE_URL: testUrl.toString(),
     WORKER_DATABASE_URL: process.env.TEST_WORKER_DATABASE_URL,
     WORKER_ENABLED: "true",

@@ -2,6 +2,9 @@ import { randomUUID, createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { outageDatabase } from '../support/outage-database.mjs';
+import { createOwnedDatabasePool, endOwnedDatabasePool } from '../support/owned-database-pool.js';
+import type { DatabasePool } from '@bm/database';
 import { writeQueryPlanEvidence } from "../support/test-evidence";
 import { capturePncCandidate, configurePncSource, createDatabasePool, createTenantFoundation, discoverPnc,
   claimPncFoundationJob, settlePncFoundationJob, getPncOperationStatus, processOnePncFoundationJob, createSafeDrop, correctSafeDrop, listSafeDropRevisions,
@@ -11,13 +14,25 @@ import { capturePncCandidate, configurePncSource, createDatabasePool, createTena
   type PncFields, type PncPage } from "@bm/database";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
+// Retain the real 33,000-row workload and deadline while isolating it from other suites.
+const isolated = outageDatabase(process.env, createDatabasePool);
+const environment = isolated.environment;
 // Load the real auth module during collection, like other source imports.
 // The unchanged timed hooks cover fixture/database work, not cold transformation.
-process.env.DATABASE_URL = process.env.TEST_DATABASE_URL; process.env.BM_ENV = "test";
+process.env.DATABASE_URL = environment.OUTAGE_TEST_DATABASE_URL; process.env.BM_ENV = "test";
 const logoutAuthModule = await import("../../apps/web/lib/auth");
-const runtime = createDatabasePool(process.env.TEST_DATABASE_URL ?? "");
-const inspector = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
-const worker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "");
+const runtime = createOwnedDatabasePool(environment.OUTAGE_TEST_DATABASE_URL ?? "");
+const inspector = createOwnedDatabasePool(environment.OUTAGE_TEST_MIGRATION_DATABASE_URL ?? "");
+const worker = createOwnedDatabasePool(environment.OUTAGE_TEST_WORKER_DATABASE_URL ?? "");
+function physicalAuthClose(pool: DatabasePool) {
+  const disconnects = new Set<Promise<void>>();
+  pool.on('connect', client => {
+    const ended = new Promise<void>(resolve => client.once('end', resolve));
+    disconnects.add(ended); void ended.then(() => { disconnects.delete(ended); });
+  });
+  return async () => { await pool.end(); await Promise.all([...disconnects]); };
+}
+const closeModuleAuth = physicalAuthClose(logoutAuthModule.authPool());
 const contractRequire = createRequire(new URL("../../packages/contracts/package.json", import.meta.url));
 const Ajv = contractRequire("ajv/dist/2020.js").default;
 const formats = contractRequire("ajv-formats").default;
@@ -146,16 +161,23 @@ async function waitForDatabaseCondition(sql: string, values: readonly unknown[])
 }
 describe("MG-05 Foundation — synthetic persistence, never genuine extraction", () => {
   beforeAll(async () => {
+    await isolated.setup();
     f = await fixture(); await configure();
-    const database = createAuthDatabasePool(process.env.TEST_DATABASE_URL ?? "");
+    const database = createAuthDatabasePool(environment.OUTAGE_TEST_DATABASE_URL ?? "");
     logoutHandler = logoutAuthModule.createBusinessAuthRequestHandler(logoutAuthModule.createBusinessAuth(database), database);
-    closeLogout = async () => { await database.end(); await logoutAuthModule.authPool().end(); };
+    closeLogout = physicalAuthClose(database);
   });
   afterAll(async () => {
     // Complete this suite's synthetic pending work before the browser worker
     // starts; no integration and browser workers share a running test fixture.
     try { while ((await processOnePncFoundationJob(worker)).status !== "idle") { /* drain */ } }
-    finally { await Promise.all([runtime.end(), inspector.end(), worker.end(), closeLogout?.()]); }
+    finally {
+      try {
+        const closed = await Promise.allSettled([endOwnedDatabasePool(runtime), endOwnedDatabasePool(inspector), endOwnedDatabasePool(worker), closeLogout?.(), closeModuleAuth()]);
+        const errors = closed.filter(result => result.status === 'rejected').map(result => result.reason);
+        if (errors.length) throw new AggregateError(errors, 'PNC fixture disconnect failed');
+      } finally { await isolated.close(); }
+    }
   });
   it("R1 reproduction: accepted employee capture completes after originating session expiry", async () => {
     const { t, employee, employeeSession, candidate, op } = await employeeCapture();

@@ -187,3 +187,40 @@ test('BM-026 uncertain preference save replays once; a delayed old read cannot r
   release();await expect(page.getByText('Access denied or revoked. Protected information has been cleared.').first()).toBeVisible();await expect(page.getByRole('button',{name:'Mark read',exact:true})).toHaveCount(0);
  }finally{await context.close();await f.close();}
 });
+
+test('BM-026 R1 authenticated HTTP rejects eleventh reactivation atomically, preserves active replay and isolated recipient/tenant authority',async({browser,request})=>{
+ const f=await setup('Synthetic BM026 R1 HTTP',1),context=await actorContext(browser,f.employee),other=await actorContext(browser,f.manager);
+ const foreign=await createHttpTenant(f.pool,'Synthetic BM026 R1 HTTP foreign'),foreignContext=await actorContext(browser,foreign.owner);
+ const path='/api/v1/me/push-subscriptions',bindings=Array.from({length:10},()=>({endpoint:`https://push.example.invalid/${randomUUID()}`,p256dh:'B'.repeat(87),auth:'a'.repeat(22)}));
+ const first=required(bindings[0]),replacement={...first,endpoint:`https://push.example.invalid/${randomUUID()}`};
+ const rows=async()=> (await f.inspect.query('SELECT * FROM bm.notification_subscriptions WHERE tenant_id=$1 ORDER BY id',[f.f.tenantId])).rows;
+ const post=(data:unknown)=>context.request.post(path,{headers,data});
+ const disable=(endpoint:string)=>context.request.delete(path,{headers,data:{endpoint}});
+ try{
+  expect((await request.post(path,{headers,data:first})).status()).toBe(401);
+  for(const b of bindings)expect((await post(b)).status()).toBe(200);
+  expect((await disable(first.endpoint)).status()).toBe(200);expect((await post(replacement)).status()).toBe(200);
+  const before=await rows();expect((await post({...first,auth:'z'.repeat(22)})).status()).toBe(422);expect(await rows()).toEqual(before);
+  const update={...replacement,auth:'y'.repeat(22)};expect((await post(update)).status()).toBe(200);const replay=await rows();expect((await post(update)).status()).toBe(200);expect(await rows()).toEqual(replay);
+  expect((await other.request.post(path,{headers,data:replacement})).status()).toBe(409);
+  expect((await foreignContext.request.post(path,{headers,data:replacement})).status()).toBe(409);
+  expect((await other.request.delete(path,{headers,data:{endpoint:replacement.endpoint}})).status()).toBe(200);expect(await rows()).toEqual(replay);
+  expect((await disable(replacement.endpoint)).status()).toBe(200);expect((await post(first)).status()).toBe(200);
+  expect((await rows()).filter(r=>r.active)).toHaveLength(10);
+  await f.inspect.query("UPDATE bm.tenant_memberships SET status='revoked',revoked_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2",[f.f.tenantId,f.employee.membershipId]);
+  const revokedBefore=await rows();expect((await post(first)).status()).toBe(401);expect((await disable(first.endpoint)).status()).toBe(401);expect(await rows()).toEqual(revokedBefore);
+ }finally{await context.close();await other.close();await foreignContext.close();await f.close();}
+});
+
+test('BM-026 approved prerequisite deterministically reads a correction through authenticated HTTP using its current revision day',async({browser})=>{
+ const f=await setup('Synthetic BM026 deterministic correction detail',1),context=await actorContext(browser,f.f.owner);
+ try{
+  const input={sessionId:f.f.owner.sessionId,locationId:f.loc,occurredAt:'2026-01-10T12:00:00Z',category:'Reg Safe' as const,pncMachineId:null,amount:{currency:'USD',minorUnits:'1234'},idempotencyKey:randomUUID()};
+  const entry=await db.createSafeDrop(f.pool,input);await db.correctSafeDrop(f.pool,{...input,recordId:entry.id,expectedVersion:1,occurredAt:'2026-01-11T12:00:00Z',idempotencyKey:randomUUID()});
+  let id:string|undefined;
+  for(let i=0;i<1000;i++){id=(await db.listPersonalNotifications(f.pool,{sessionId:f.f.owner.sessionId})).items.find(n=>n.target_id===entry.id)?.id;if(id)break;await db.processOneNotificationEvent(f.worker);if(i===999)throw Error('Correction notice did not converge');}
+  const path=`/api/v1/me/notifications/${required(id)}`,href=`/operations?location=${f.loc}&date=2026-01-11&module=cash`;
+  const detail=await context.request.get(path,{headers});expect(detail.status()).toBe(200);expect(await detail.json()).toMatchObject({read:false,href});
+  for(const read of [true,true,false]){const changed=await context.request.patch(path,{headers:{...headers,...mutationHeaders(randomUUID())},data:{read}});expect(changed.status()).toBe(200);expect(await changed.json()).toMatchObject({read,href});}
+ }finally{await context.close();await f.close();}
+});

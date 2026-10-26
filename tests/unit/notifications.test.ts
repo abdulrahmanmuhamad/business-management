@@ -1,5 +1,5 @@
 import {required} from '../support/required-value.js';
-import {randomUUID,createECDH,createPublicKey,verify} from 'node:crypto';
+import {createHash,randomUUID,createECDH,createPublicKey,verify} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -60,4 +60,15 @@ it('preserves protected migration 001–079 byte-for-byte against required BM-02
  const names=readdirSync('packages/database/migrations').filter(n=>/^\d{3}_/u.test(n)&&n<'080').sort();expect(names).toHaveLength(79);
  const blobs=execFileSync('git',['cat-file','--batch'],{input:names.map(n=>`560e1aaeb5d4fb5fd643c22ae186fbd5126a4907:packages/database/migrations/${n}`).join('\n')+'\n',maxBuffer:20000000});
  let offset=0;for(const name of names){const end=blobs.indexOf(10,offset),header=blobs.subarray(offset,end).toString('utf8'),size=Number(header.split(' ').at(-1));expect(Number.isSafeInteger(size)).toBe(true);expect(readFileSync(`packages/database/migrations/${name}`).equals(blobs.subarray(end+1,end+1+size))).toBe(true);offset=end+size+2;}
+});
+
+it('BM-026 R1 preserves all 001–082 bytes and the historical restore approval boundary',()=>{
+ const names=readdirSync('packages/database/migrations').filter(n=>/^\d{3}_/u.test(n)&&n<'083').sort();expect(names).toHaveLength(82);
+ const paths=[...names.map(n=>'packages/database/migrations/'+n),'infra/staging/ops/restore-verify.sh'];
+ const blobs=execFileSync('git',['cat-file','--batch'],{input:paths.map(n=>'744247f9eb35c762bc3522fb0a11e03e03364db8:'+n).join('\n')+'\n',maxBuffer:20000000});
+ let offset=0;for(const path of paths){const end=blobs.indexOf(10,offset),size=Number(blobs.subarray(offset,end).toString('utf8').split(' ').at(-1));expect(Number.isSafeInteger(size)).toBe(true);expect(readFileSync(path).equals(blobs.subarray(end+1,end+1+size))).toBe(true);offset=end+size+2;}
+});
+
+it('preserves the already-applied R1 capacity migration 083 during the approved detail prerequisite',()=>{
+ expect(createHash('sha256').update(readFileSync('packages/database/migrations/083_bm026_push_binding_capacity.sql')).digest('hex')).toBe('38fa379c575f9f7404d6954fd9d40823ee0e75680883f51d0c60a469a2f2adb6');
 });

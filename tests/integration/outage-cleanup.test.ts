@@ -146,7 +146,10 @@ it("isolates the 30-second deletion budget from ordinary pool and server queries
 
 it("propagates genuine deletion errors and still attempts independent cleanup", async () => {
   const fixture = outageDatabase(process.env, createDatabasePool);
-  await fixture.setup();
+  // This error-propagation fixture needs no application schema or connections.
+  // Refuse new connections from creation so PostgreSQL background workers cannot
+  // race the unchanged zero-backend assertion. Other tests retain live clients.
+  await admin.query(`CREATE DATABASE "${fixture.name}" ALLOW_CONNECTIONS false`);
   onTestFinished(async () => {
     const original = new Error("Original assertion before shared cleanup");
     const errors: unknown[] = [original];
@@ -175,7 +178,10 @@ it("propagates genuine deletion errors and still attempts independent cleanup", 
       expect(lifecycle.ended).toBe(true);
       expect((await admin.query("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname=$1", [fixture.name])).rows[0]).toEqual({count: 0});
       expect((await admin.query("SELECT 1 FROM pg_database WHERE datname=$1", [fixture.name])).rowCount).toBe(1);
-    } finally { await fixture.close(); }
+    } finally {
+      try { await dropDisposableDatabase(admin, fixture.name); }
+      finally { await fixture.close(); }
+    }
     expect((await admin.query("SELECT 1 FROM pg_database WHERE datname=$1", [fixture.name])).rowCount).toBe(0);
   }, 60_000);
 });

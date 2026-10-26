@@ -1,0 +1,1293 @@
+{
+  "task": "BM-026 R1",
+  "base": "744247f9eb35c762bc3522fb0a11e03e03364db8",
+  "branch": "codex/bm026-notifications",
+  "workspace": "E:/Work/bm026-notifications",
+  "inventory": [
+    {
+      "path": "docs/acceptance/BM-026-R1.json",
+      "testedSource": false,
+      "sha256": null,
+      "note": "Self hash is recorded by the postcommit evidence index."
+    },
+    {
+      "path": "docs/acceptance/BM-026.md",
+      "testedSource": false,
+      "sha256": "8746f43cbb7f37ac0002044ea4dbd467984abfe1ce61b9d8e6de466495746262"
+    },
+    {
+      "path": "docs/engineering/MG-07-notifications-handoff.md",
+      "testedSource": false,
+      "sha256": "b32a56505cf31c2489205ba0f05de42fed9ea14010b1ea89ee7d2e45433c4fa9"
+    },
+    {
+      "path": "infra/staging/bin/build.sh",
+      "testedSource": true,
+      "sha256": "1557a62d8fa7132ca8429c2329a23387b8288de71a353dcb0b231478fd689419"
+    },
+    {
+      "path": "infra/staging/ops/backup.sh",
+      "testedSource": true,
+      "sha256": "a27b75cfcf7d06c53bf0cc1372bbfdca0ce5bcf7d109377db4871cbc22b597b4"
+    },
+    {
+      "path": "infra/staging/ops/validate-backup-manifest.mjs",
+      "testedSource": true,
+      "sha256": "576615d27a4073997dc4146eaed8ce3fdffe0aa10ef113d4d8aab5bc0389270e"
+    },
+    {
+      "path": "infra/staging/ops/validate-release-record.mjs",
+      "testedSource": true,
+      "sha256": "77e634471bc94b5436da39ec9d9e07b291ea1057f7bbdf3d827ceeb6cf05fe59"
+    },
+    {
+      "path": "infra/staging/ops/verify-migrations.mjs",
+      "testedSource": true,
+      "sha256": "0a7790bfe5dc37edcc9b48a2d990ef31092584873b4e89d446b079a4566580e4"
+    },
+    {
+      "path": "packages/database/migrations/083_bm026_push_binding_capacity.sql",
+      "testedSource": true,
+      "sha256": "38fa379c575f9f7404d6954fd9d40823ee0e75680883f51d0c60a469a2f2adb6"
+    },
+    {
+      "path": "packages/database/migrations/084_bm026_notification_detail_current_day.sql",
+      "testedSource": true,
+      "sha256": "6ba60c9b1fb7c765b7636d251594b393359df1c4759816186c6cc83ab3f5d1de"
+    },
+    {
+      "path": "tests/e2e/notifications.spec.ts",
+      "testedSource": true,
+      "sha256": "b6c2149b5b4802a6c8e1f707f859296e51160342c6865201cf9c8d36a4e8d78f"
+    },
+    {
+      "path": "tests/integration/notification-detail-migration.test.ts",
+      "testedSource": true,
+      "sha256": "d919dd8ab1290e898d089485af60defb0cf7fd1515169c8b25e880b7491c7211"
+    },
+    {
+      "path": "tests/integration/notification-push-capacity.test.ts",
+      "testedSource": true,
+      "sha256": "168c40cebceaaefae87e8b639f34f6b59d59fb3d32866720bea4dcf07f086c4f"
+    },
+    {
+      "path": "tests/integration/outage-cleanup.test.ts",
+      "testedSource": true,
+      "sha256": "18c707d2b7e162f3878434c216349d1751624aa37b0568b286f7d5aa5ee4d921"
+    },
+    {
+      "path": "tests/integration/pnc-foundation.test.ts",
+      "testedSource": true,
+      "sha256": "0f459e3aa2185845784c720661e172ad4ddff235898fb13f5d8abb99121a186b"
+    },
+    {
+      "path": "tests/unit/historical-restore-wrapper.test.ts",
+      "testedSource": true,
+      "sha256": "9058abef221131574de836934f631190e9fdbc0689eef511795def1c45e31548"
+    },
+    {
+      "path": "tests/unit/notifications.test.ts",
+      "testedSource": true,
+      "sha256": "a73b7dbc6d457441c4078c77b45f138d27d3e6341237b01495e219ed704cd4a4"
+    },
+    {
+      "path": "tests/unit/staging-deployment.test.ts",
+      "testedSource": true,
+      "sha256": "afab12c5a9699d56dc72a72e135373fff62c9ae5c0d92c8696b766dd3c36abd5"
+    },
+    {
+      "path": "tests/unit/v1-daily-operations-qa-remediation.test.ts",
+      "testedSource": true,
+      "sha256": "724f5205724c709c0795c3b3d65ba6589572703c6b5719ead21ea7abd7010d89"
+    }
+  ],
+  "protectedRange": "001-082 against starting HEAD; applied083/084 identical to their retained R1 snapshots",
+  "head": "084_bm026_notification_detail_current_day.sql",
+  "migrations": [
+    {
+      "name": "001_foundation_identity.sql",
+      "sha256": "b69a3329bd675d4dc2724ee189aef700074fc4a719e8faff0a45cac971b9ba7b",
+      "protected": true
+    },
+    {
+      "name": "002_mutation_primitives.sql",
+      "sha256": "b60e4873c3762378ab1ff2edf069a9486e53d39da3c69979c961bfb059b5789f",
+      "protected": true
+    },
+    {
+      "name": "003_location_contract.sql",
+      "sha256": "f7bf833479758e0038e60fd113b9711df500d2715efb7562ba82ec581529151a",
+      "protected": true
+    },
+    {
+      "name": "004_delivery_lifecycle.sql",
+      "sha256": "306baf3e2c206679ae58387d1bab5ea573883b31b14227a18168f8f7ef122835",
+      "protected": true
+    },
+    {
+      "name": "005_identity_sessions.sql",
+      "sha256": "f68a9ab25d54f447f4d6a24b926a6d24c77ad4def01e5643498ff2360ae53928",
+      "protected": true
+    },
+    {
+      "name": "006_access_policy.sql",
+      "sha256": "c83891d302408fff94b1c59886524cbf62ad8baf7fc288689ff64a93c497b713",
+      "protected": true
+    },
+    {
+      "name": "007_support_grants.sql",
+      "sha256": "78cfd5aa98511fb9106e3a99c81f70c453f6f7269c7e4b06d9ec486859d48bcc",
+      "protected": true
+    },
+    {
+      "name": "008_auth_security_remediation.sql",
+      "sha256": "3aa63ac0bc28789ba24a2b485d20838cdb3915f60fd8a2b67d1c405ea8d5b18f",
+      "protected": true
+    },
+    {
+      "name": "009_support_scope_policy.sql",
+      "sha256": "80fda61614900bf938335e72d16947edda58986c91d878b14ea870631c6c164f",
+      "protected": true
+    },
+    {
+      "name": "010_authority_reconciliation.sql",
+      "sha256": "c34f8b4a1c5ac24c472d25a41d5f2886a1b9cf35c7e3315f2bbae37b99102b36",
+      "protected": true
+    },
+    {
+      "name": "011_canonical_support_location_scope.sql",
+      "sha256": "f16694f9fbac6060b539ad27a0dd88adc4eff5add022df001045ed907e276bc4",
+      "protected": true
+    },
+    {
+      "name": "012_evidence_metadata.sql",
+      "sha256": "fe576262032ff94e877b93d6fccfa619b59e09dc077f1209920eb8d94a387039",
+      "protected": true
+    },
+    {
+      "name": "013_durable_jobs.sql",
+      "sha256": "83bac534f453a9177c26cafdc95b94964dda0914a3d463f332475c39e94e6d26",
+      "protected": true
+    },
+    {
+      "name": "014_evidence_storage_key_constraint.sql",
+      "sha256": "337a352487fafdc324a797478f8a138ccdd2dfca8cea100e3ea969ad1d686959",
+      "protected": true
+    },
+    {
+      "name": "015_mg02_security_remediation.sql",
+      "sha256": "f49092db9496fe296db4ed6291a730778dc09384274c46c3a07a9a046595ca51",
+      "protected": true
+    },
+    {
+      "name": "016_worker_queue_command_boundary.sql",
+      "sha256": "6510849ac33fa56169cc112b7045c07a747dd17fceb480a5f41e433522b2e82d",
+      "protected": true
+    },
+    {
+      "name": "017_worker_capability_authority.sql",
+      "sha256": "ef48f39c55193305d6ac6518913ad9025fd0c16b1f1d63b47ef96c15df2015be",
+      "protected": true
+    },
+    {
+      "name": "018_app_delivery_capability_confidentiality.sql",
+      "sha256": "4008478bc8e6bb0fa5862c7baa2cddab863e4acd5355c10b68345d3a21bed0c0",
+      "protected": true
+    },
+    {
+      "name": "019_evidence_intake_authority.sql",
+      "sha256": "4cdb1f6c6ebf494e97dd90275dd11d14fed11eca092c58a640c0363895b5ed2a",
+      "protected": true
+    },
+    {
+      "name": "020_evidence_content_commands.sql",
+      "sha256": "7425bfbfb71bb50a7c37e4a5cac4a20ecb12ea05b6b982e8e3bc63e79d169b25",
+      "protected": true
+    },
+    {
+      "name": "021_evidence_verification_queue.sql",
+      "sha256": "d1691c4fe12eb0a5f8d6369d9c34fa69cb120eab2019e148036f6a0b1fbc1c98",
+      "protected": true
+    },
+    {
+      "name": "022_evidence_verification_queue_poisoning_remediation.sql",
+      "sha256": "169b33c6c051dace221448bd664842ceb3e96d471081b4ad716c9ddac3800901",
+      "protected": true
+    },
+    {
+      "name": "023_evidence_verify_canonical_payload.sql",
+      "sha256": "ee665ce589a14a41f51838e9ffd40e7d6729c9f74169425f0d65f8e8a7e1fcdb",
+      "protected": true
+    },
+    {
+      "name": "024_evidence_verify_operation_recovery.sql",
+      "sha256": "f8ed408a104cd9b5b1c4b53c88db1dbcc75af0f07d708f30bfe6b148665e8581",
+      "protected": true
+    },
+    {
+      "name": "025_evidence_upload_context.sql",
+      "sha256": "0b78a87733c96f94949163479c9986695d27893120b312c693f99f593ac2fd79",
+      "protected": true
+    },
+    {
+      "name": "026_evidence_upload_context_authenticated_authority.sql",
+      "sha256": "f77559b360b150e62a3704f6a9b5b507944a880ebae86bc0fef54be6b75bf838",
+      "protected": true
+    },
+    {
+      "name": "027_schedule_foundation.sql",
+      "sha256": "6f488afe235df5cc22ba228f8b5068b78e861fc6541b6a0ba6ea9c01d45b2ddd",
+      "protected": true
+    },
+    {
+      "name": "028_bm009_schedule_contract_bridge.sql",
+      "sha256": "bebb43e86e4461e1c48591cfd2d87d84ad4372d60022d89ca8b9e6e61e75c73b",
+      "protected": true
+    },
+    {
+      "name": "029_bm009_schedule_read_replay_hardening.sql",
+      "sha256": "af078938873c854f516f8efd2b23df92d2fdbf2db9be2f2616230eaf1a75106d",
+      "protected": true
+    },
+    {
+      "name": "030_bm010_live_access_foundation.sql",
+      "sha256": "07626fdde5b4e6b229ae86651772786280f3abf23e7892867c1b8eb36bd1f274",
+      "protected": true
+    },
+    {
+      "name": "031_bm011_support_grants.sql",
+      "sha256": "9c982a7575b766d41f8fa655434cfd25fa7e3f7a2e0826757d7f4d125cad2c73",
+      "protected": true
+    },
+    {
+      "name": "032_mg04_operations_safe_drops.sql",
+      "sha256": "7dfb7207aaf627cd7c43989d3dd463405a7c829b3879d60cf348b573981a4731",
+      "protected": true
+    },
+    {
+      "name": "033_mg04_business_day_concurrency.sql",
+      "sha256": "26a36da3b4d79999481460872759cfa3a34904475c4b43da3231189003e1ae10",
+      "protected": true
+    },
+    {
+      "name": "034_mg04_operations_payouts.sql",
+      "sha256": "66cb651474fc700fa329de0b73a30b7e02faffb23d497a6747d6c60140849976",
+      "protected": true
+    },
+    {
+      "name": "035_bm013_foundation_followup.sql",
+      "sha256": "4b58582a5e44ee879549c9ee18c016a568bd36ba1e0be4158b346fe4e429b63b",
+      "protected": true
+    },
+    {
+      "name": "036_bm014_payout_revisions.sql",
+      "sha256": "ff85d0fc5afab5fb92177eabac449f944d8d2d5e917d8e62d133d3ba682f7c84",
+      "protected": true
+    },
+    {
+      "name": "037_bm014_cancellation_reason_visibility.sql",
+      "sha256": "5fca122a344afe83cf5996b6aa6f959b932ec739da5d65a4a1d01cce463859dd",
+      "protected": true
+    },
+    {
+      "name": "038_bm015_timekeeping_foundation.sql",
+      "sha256": "e806fb37adbf204f821a453c7699640728080d327857fbeecd6790c9a4552865",
+      "protected": true
+    },
+    {
+      "name": "039_bm015_application_foundation_bridge.sql",
+      "sha256": "f15f0ac6caddb55b3d8b417c7ad2bf49e45f93e9d0c9d2a7cd51d6decaeda0d6",
+      "protected": true
+    },
+    {
+      "name": "040_bm015_manager_time_log_creation.sql",
+      "sha256": "cab4062e60cac3bd04d3bc0e69df10c99b3cd5e15db7c9bb419adcee29a8cd68",
+      "protected": true
+    },
+    {
+      "name": "041_bm015_employee_location_creation.sql",
+      "sha256": "00b1dae4b25b4ac23d45665c6dfed81736daee6d9b1e396b610a77b460385f45",
+      "protected": true
+    },
+    {
+      "name": "042_bm016_payroll_advances_allocations.sql",
+      "sha256": "5a1ef6f1d9c2ef4189ff4fce810f3e221a0f94a6a65fb055e5b3d50192f13aca",
+      "protected": true
+    },
+    {
+      "name": "043_bm016_application_contract_alignment.sql",
+      "sha256": "e1e401b9891d734c2c622cd01d63e723db128ecb0e738a1157ca824627c7f029",
+      "protected": true
+    },
+    {
+      "name": "044_bm017_pos_reports_sales.sql",
+      "sha256": "3f319070263a54ee5dc4cca8dab570302c3089c0ec21384f38ba11d5ee15f78f",
+      "protected": true
+    },
+    {
+      "name": "045_empty_payout_day_snapshot.sql",
+      "sha256": "b57f4d16e8e4b0288547420d42f3daea271062ae8ea20ee2a7b63760e88d193d",
+      "protected": true
+    },
+    {
+      "name": "046_v1_discovery.sql",
+      "sha256": "8128d9a8713a98e4a445afe3383df08df8b9b71ea1d67113d47b2f09a9c08aea",
+      "protected": true
+    },
+    {
+      "name": "047_schedule_people_discovery.sql",
+      "sha256": "7bd948d0da15cb8a198c029eafa85e2b3a62f86665a4ab5d66ec0696b3f93a69",
+      "protected": true
+    },
+    {
+      "name": "048_payout_snapshot_business_day_guard.sql",
+      "sha256": "477070b47fc5911e514684a8804c385fbefc36e96f0a96c2d5a6c6093b783a13",
+      "protected": true
+    },
+    {
+      "name": "049_v1_configuration_support_bootstrap.sql",
+      "sha256": "58fa43cc5f33d8c928122eb6a2b8bc4c91f2d70a903c749c98dceffd1697cc44",
+      "protected": true
+    },
+    {
+      "name": "050_v1_configuration_helper_execute_hardening.sql",
+      "sha256": "f965f3067ea015e14f1802257fe3f8ebd327fc8ac177d2232e0fb8415f8bdf5d",
+      "protected": true
+    },
+    {
+      "name": "051_v1_first_business_bootstrap.sql",
+      "sha256": "e929257adfe608bbcae6e97eccd3fce4334c06cb00c99bd1fd4c35a0532710ea",
+      "protected": true
+    },
+    {
+      "name": "052_v1_controlled_user_enrollment.sql",
+      "sha256": "32e53d44fc0b4dd36faf4c65b51930d4c783fdc19e00a60eece6bb0daf68f69f",
+      "protected": true
+    },
+    {
+      "name": "053_v1_daily_operations_readiness.sql",
+      "sha256": "9bc9e7a8723af186a1b98891e8c1f21c509e8735605b1e150d81d81f18148bb0",
+      "protected": true
+    },
+    {
+      "name": "054_v1_transaction_lifecycle.sql",
+      "sha256": "c634f85d1d2eab1f34339370a44d6a9ddd24cdc1073cecd1cee6a1536c6e4b8d",
+      "protected": true
+    },
+    {
+      "name": "055_v1_daily_operations_qa_remediation.sql",
+      "sha256": "a6ffb4d5e77ffaf5ff39a7e5936ebc85431e04eac6dd5a40d4c2a9f2d38fded7",
+      "protected": true
+    },
+    {
+      "name": "056_v1_operations_admin_ux.sql",
+      "sha256": "4bffcee3760b81671e9bf20b925f24d9544ad48909b7ee1ac9ba60f8368bd72e",
+      "protected": true
+    },
+    {
+      "name": "057_v1_operations_admin_ux_qa_remediation.sql",
+      "sha256": "849b0eb01cdc9783c81929d46055d145547db51995b72ad6dcb551ec6b82df45",
+      "protected": true
+    },
+    {
+      "name": "058_employee_operations_defaults_and_schedule_picker.sql",
+      "sha256": "80952f6b95daf7018992c98820c043018bd5c704c8a16608b3e88aae814906a0",
+      "protected": true
+    },
+    {
+      "name": "059_personal_entries_capability_ux.sql",
+      "sha256": "29a52d1d73963a920996df36ea5633031156753762a5d7748a774163670f659c",
+      "protected": true
+    },
+    {
+      "name": "060_schedule_override_coverage_ux.sql",
+      "sha256": "c1a9fc3d740c4321f43529c456232a27646d9fa6a899356cf092420f24024bf0",
+      "protected": true
+    },
+    {
+      "name": "061_schedule_coverage_qa_remediation.sql",
+      "sha256": "25fa61b494d644d0f5b904cb6f7c9ae543338ad9ff0337380c25861b45ce50eb",
+      "protected": true
+    },
+    {
+      "name": "062_schedule_publication_review_receipts.sql",
+      "sha256": "c24d735ac1389bb92853f31007cd32ac31b1ce2a1b3ae968003c1fef1739f973",
+      "protected": true
+    },
+    {
+      "name": "063_weekly_workforce_comparison.sql",
+      "sha256": "023924387530a7b9c5578c2634cecdf78df212bb109b5c6a7f051e525f978ef8",
+      "protected": true
+    },
+    {
+      "name": "064_weekly_workforce_privacy_remediation.sql",
+      "sha256": "48efff0764950427d28ca3f43c9223709554145eaf85385a86205d47c7cac65b",
+      "protected": true
+    },
+    {
+      "name": "065_bm020_fuel_operations.sql",
+      "sha256": "6246270be19f95599e5d059c1eb999f0c7a0a9429a2f317f0e93612b190804ac",
+      "protected": true
+    },
+    {
+      "name": "066_bm020_employee_fuel_history.sql",
+      "sha256": "037d20f6eadb653f1eccffb4628e6b0f5ca0f61f87cb2039972591c239cae9d5",
+      "protected": true
+    },
+    {
+      "name": "067_bm021_ebt_shift_contributions.sql",
+      "sha256": "8602246a3bc7635a979976b977738525815bcc87272d7df3011c7cf1123e373c",
+      "protected": true
+    },
+    {
+      "name": "068_bm021_assignment_ebt_reads.sql",
+      "sha256": "f67199244ed804f395224cefb2bba7adfabaf43ef8792747952a3d8a5b467208",
+      "protected": true
+    },
+    {
+      "name": "069_bm022_lottery_cells.sql",
+      "sha256": "692bc69ec20e881b567f1061e6332b5bbe11593c804cd48c1652d5a03b4ef6b9",
+      "protected": true
+    },
+    {
+      "name": "070_mg05_pnc_foundation.sql",
+      "sha256": "ece0d5fd51199fff6e4646ff3495565f7e7ffbd62ca337bec09fe76ac406cbd2",
+      "protected": true
+    },
+    {
+      "name": "071_mg05_durable_capture_authority.sql",
+      "sha256": "455234cb64494aeedad7e09ec4ec73afd9ab408062ff30ec29fe0e609dcdb224",
+      "protected": true
+    },
+    {
+      "name": "072_mg05_capture_security_invalidation.sql",
+      "sha256": "049d7608ce7ad0c000a4a218b8a77ed4fa8ed80b8590e7237624ae08a7727034",
+      "protected": true
+    },
+    {
+      "name": "073_pnc_genuine_image_adapter.sql",
+      "sha256": "88d4174a110e2da9f9412e46ecb4261820bdf42cc42255f2dc7c60230f0ffb14",
+      "protected": true
+    },
+    {
+      "name": "074_shift_assignment_scope_statistics.sql",
+      "sha256": "edf168c0ff28f7d494d3da61452eec8eafa564844f6475010e4b732c459407b1",
+      "protected": true
+    },
+    {
+      "name": "075_bm019_pnc_reconciliation.sql",
+      "sha256": "d595a8124cd1b1531938c629f94e520a63f4f804999580ffc1230603ff6f92be",
+      "protected": true
+    },
+    {
+      "name": "076_bm024b_pos_sales_readback.sql",
+      "sha256": "ccaaecc6f18701cafc202c1a05d9f40bff68edd6445674e7252add53c0ca8d3d",
+      "protected": true
+    },
+    {
+      "name": "077_bm025_dashboard_settings.sql",
+      "sha256": "d232c0aa1e9c7552d180f0d5c163c79659e530f6396131ad406cffef4809f766",
+      "protected": true
+    },
+    {
+      "name": "078_bm025_safe_settings_transitions.sql",
+      "sha256": "8f677eb1bd2cb43635c6e52174b12fc927f70da8cd2a7a0e1e23bf513911cf85",
+      "protected": true
+    },
+    {
+      "name": "079_bm025_supported_currency_precision.sql",
+      "sha256": "b05c4592dcdc272e9aa2fc93072893f3caaf17074dd4aabdcb9fe05296ce5b66",
+      "protected": true
+    },
+    {
+      "name": "080_bm026_notifications.sql",
+      "sha256": "7b081f9feb0269b34804d9f5fbc8d70fa08cf9ec4281900438262f5449075125",
+      "protected": true
+    },
+    {
+      "name": "081_bm026_push_session_detach.sql",
+      "sha256": "b46e7fe9f2ed84664d6a8ec6fd151f0fcbc4d7248456fdf1b2dd84faefc8bada",
+      "protected": true
+    },
+    {
+      "name": "082_bm026_canonical_notice_dedup.sql",
+      "sha256": "afdd4d284f605f9ec7ffeeea97e020c6e33cec1370144eb4505ab62ad9dfab48",
+      "protected": true
+    },
+    {
+      "name": "083_bm026_push_binding_capacity.sql",
+      "sha256": "38fa379c575f9f7404d6954fd9d40823ee0e75680883f51d0c60a469a2f2adb6",
+      "protected": true
+    },
+    {
+      "name": "084_bm026_notification_detail_current_day.sql",
+      "sha256": "6ba60c9b1fb7c765b7636d251594b393359df1c4759816186c6cc83ab3f5d1de",
+      "protected": true
+    }
+  ],
+  "schemaChanges": {
+    "replace": [
+      "bm.notification_subscription(uuid,jsonb,boolean)",
+      "bm.notification_detail(uuid,uuid,boolean)"
+    ],
+    "add": [
+      "bm.notification_subscription_capacity()",
+      "notification_subscription_capacity AFTER trigger on bm.notification_subscriptions"
+    ],
+    "tablesAdded": [],
+    "apiChanges": {
+      "routes": [],
+      "contracts": [],
+      "behavior": [
+        "Registration/reactivation enforce ten active recipient bindings atomically",
+        "Correction detail/read resolves the authoritative current revision business day"
+      ]
+    },
+    "eventChanges": [],
+    "transportChanges": [],
+    "limit": 10
+  },
+  "requirements": [
+    "P1-17",
+    "P1-21",
+    "AT-27",
+    "AT-31",
+    "MX-03"
+  ],
+  "independentReport": {
+    "expectedMigratedPath": "E:/Work/bm026-notifications-qa/.local/bm026-independent-qa/REPORT.txt",
+    "originalReadOnlyPath": "D:/bm026-notifications-qa/.local/bm026-independent-qa/REPORT.txt",
+    "status": "unavailable at both paths; contents/evidence not inspected",
+    "preservedQaFiles": 409
+  },
+  "validation": {
+    "focusedUnit": 64,
+    "focusedIntegration": 23,
+    "focusedPncIsolation": 42,
+    "focusedCleanup": 7,
+    "focusedBrowser": 9,
+    "fullGate": {
+      "record": ".local/bm026-r1/completion-check.command.json",
+      "command": "corepack pnpm check",
+      "mode": "check",
+      "port": 55628,
+      "database": "bm_test",
+      "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/completion-cluster",
+      "started_at": "2026-10-26T09:13:52.181Z",
+      "sourceManifest": ".local/bm026-r1/frozen-source-completion.json",
+      "VITEST_MAX_WORKERS": "1",
+      "exit": 0,
+      "finished_at": "2026-10-26T09:43:18.564Z"
+    },
+    "fullGateAttempts": [
+      {
+        "record": ".local/bm026-r1/check.command.json",
+        "command": "corepack pnpm check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:39:49.8377683Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T22:09:05.3529028Z",
+        "exit": 1
+      },
+      {
+        "record": ".local/bm026-r1/completion-check.command.json",
+        "command": "corepack pnpm check",
+        "mode": "check",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/completion-cluster",
+        "started_at": "2026-10-26T09:13:52.181Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source-completion.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 0,
+        "finished_at": "2026-10-26T09:43:18.564Z"
+      },
+      {
+        "record": ".local/bm026-r1/isolated-check.command.json",
+        "mode": "check",
+        "started_at": "2026-10-26T05:27:05.826Z",
+        "database": "bm_outage_2ec959dfe21e4e28a6256e096526065f_test",
+        "sourceManifest": ".local/bm026-r1/frozen-source.json",
+        "VITEST_MAX_WORKERS": "1",
+        "command": "corepack pnpm check",
+        "exit": 1,
+        "finished_at": "2026-10-26T05:45:43.959Z",
+        "cleanupVerified": true
+      },
+      {
+        "record": ".local/bm026-r1/isolated-final-check.command.json",
+        "command": "corepack pnpm check",
+        "mode": "check",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/isolated-final-cluster",
+        "started_at": "2026-10-26T08:39:25.101Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source-final-isolated.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 1,
+        "finished_at": "2026-10-26T08:58:38.513Z"
+      },
+      {
+        "record": ".local/bm026-r1/named-check.command.json",
+        "command": "corepack pnpm check",
+        "mode": "check",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/final-cluster",
+        "started_at": "2026-10-26T06:36:35.151Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 1,
+        "finished_at": "2026-10-26T07:06:03.380Z"
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-check.command.json",
+        "command": "corepack pnpm check",
+        "mode": "check",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/prerequisite-final-cluster",
+        "started_at": "2026-10-26T07:51:15.734Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source-prerequisite.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 1,
+        "finished_at": "2026-10-26T08:10:53.800Z"
+      }
+    ],
+    "commands": [
+      {
+        "record": ".local/bm026-r1/browser.command.json",
+        "command": "corepack pnpm test:e2e -- tests/e2e/notifications.spec.ts",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:38:47.5293867Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:39:18.9643805Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/build.command.json",
+        "command": "corepack pnpm build",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:37:43.6314512Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:38:46.8604279Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/check-completion.command.json",
+        "command": "node .local/bm026-r1/completion-run.mjs check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T09:13:51.5885504Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T09:43:18.6305820Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/check-corrected-approved.command.json",
+        "command": "node .local/bm026-r1/named-run.mjs check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T06:36:34.5445287Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:06:03.4408587Z",
+        "exit": 1
+      },
+      {
+        "record": ".local/bm026-r1/check-isolated-approved.command.json",
+        "command": "node .local/bm026-r1/isolated-run.mjs check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T05:27:02.3136704Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T05:45:44.4461694Z",
+        "exit": 1
+      },
+      {
+        "record": ".local/bm026-r1/check-isolated-final.command.json",
+        "command": "node .local/bm026-r1/isolated-final-run.mjs check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:39:24.4680726Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:58:38.5729288Z",
+        "exit": 1
+      },
+      {
+        "record": ".local/bm026-r1/check-prerequisite-final.command.json",
+        "command": "node .local/bm026-r1/prerequisite-run.mjs check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:51:15.1503372Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:10:53.8642097Z",
+        "exit": 1
+      },
+      {
+        "record": ".local/bm026-r1/check.command.json",
+        "command": "corepack pnpm check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:39:49.8377683Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T22:09:05.3529028Z",
+        "exit": 1
+      },
+      {
+        "record": ".local/bm026-r1/cleanup-fixture-focused.command.json",
+        "command": "corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/outage-cleanup.test.ts --no-file-parallelism",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T09:10:20.5237903Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T09:10:32.7348146Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/completion-check.command.json",
+        "command": "corepack pnpm check",
+        "mode": "check",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/completion-cluster",
+        "started_at": "2026-10-26T09:13:52.181Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source-completion.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 0,
+        "finished_at": "2026-10-26T09:43:18.564Z"
+      },
+      {
+        "record": ".local/bm026-r1/completion-static.command.json",
+        "command": "corepack pnpm lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; corepack pnpm contracts:check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T09:13:06.1448951Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T09:15:02.6611028Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/completion-stop.command.json",
+        "command": "node scripts/dev-infra.mjs stop; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; & E:\\Work\\postgresql-18.6\\pgsql\\bin\\pg_ctl.exe -D E:\\Work\\bm026-notifications\\.local\\bm026-r1\\completion-cluster -w -t 30 -m fast stop",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T09:44:06.0511115Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T09:44:07.9517649Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/contracts.command.json",
+        "command": "corepack pnpm contracts:check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:36:36.5995474Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:36:43.8969523Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/detail-focused.command.json",
+        "command": "corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/notification-detail-migration.test.ts tests/integration/notification-push-capacity.test.ts tests/integration/notifications.test.ts tests/integration/notifications-migration.test.ts tests/integration/notifications-timing.test.ts --no-file-parallelism",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:43:18.1600191Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:44:34.9029950Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/final-cluster-start.command.json",
+        "command": "pwsh -NoProfile -File .local/bm026-r1/start-final-cluster.ps1",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T06:36:15.3586793Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T06:36:27.7875632Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/focused-final.command.json",
+        "command": "corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/notification-push-capacity.test.ts tests/integration/notifications.test.ts tests/integration/notifications-migration.test.ts tests/integration/notifications-timing.test.ts --no-file-parallelism",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:36:44.5309335Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:37:36.6834667Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/isolated-browser-proof.command.json",
+        "command": "node .local/bm026-r1/isolated-run.mjs focused-browser",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T22:11:36.0549614Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T22:12:51.1376080Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/isolated-check.command.json",
+        "mode": "check",
+        "started_at": "2026-10-26T05:27:05.826Z",
+        "database": "bm_outage_2ec959dfe21e4e28a6256e096526065f_test",
+        "sourceManifest": ".local/bm026-r1/frozen-source.json",
+        "VITEST_MAX_WORKERS": "1",
+        "command": "corepack pnpm check",
+        "exit": 1,
+        "finished_at": "2026-10-26T05:45:43.959Z",
+        "cleanupVerified": true
+      },
+      {
+        "record": ".local/bm026-r1/isolated-final-check.command.json",
+        "command": "corepack pnpm check",
+        "mode": "check",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/isolated-final-cluster",
+        "started_at": "2026-10-26T08:39:25.101Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source-final-isolated.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 1,
+        "finished_at": "2026-10-26T08:58:38.513Z"
+      },
+      {
+        "record": ".local/bm026-r1/isolated-final-cluster-start.command.json",
+        "command": "pwsh -NoProfile -File .local/bm026-r1/start-isolated-final-cluster.ps1",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:39:11.0068081Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:39:23.8403154Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/isolated-focused-browser.command.json",
+        "mode": "focused-browser",
+        "started_at": "2026-10-25T22:11:37.053Z",
+        "database": "bm_outage_a124c7f8d8994be78a5b38bf8cc4c4e5_test",
+        "sourceManifest": ".local/bm026-r1/frozen-source.json",
+        "VITEST_MAX_WORKERS": "1",
+        "command": "corepack pnpm test:e2e -- tests/e2e/pnc-image.spec.ts tests/e2e/pnc-reconciliation.spec.ts tests/e2e/v1-browser-read-workflows.spec.ts",
+        "exit": 0,
+        "finished_at": "2026-10-25T22:12:50.590Z",
+        "cleanupVerified": true
+      },
+      {
+        "record": ".local/bm026-r1/isolation-contracts.command.json",
+        "command": "corepack pnpm contracts:check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:38:58.2501746Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:39:03.6389054Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/isolation-lint.command.json",
+        "command": "corepack pnpm lint",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:36:44.3621053Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:38:44.0827603Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/isolation-types.command.json",
+        "command": "corepack pnpm typecheck",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:38:44.7557361Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:38:57.5783406Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/lint.command.json",
+        "command": "corepack pnpm lint",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:34:30.3715012Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:36:14.9167935Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/migrate-development.command.json",
+        "command": "corepack pnpm db:migrate",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:37:37.3011662Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:37:38.9605903Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/migrate-test.command.json",
+        "command": "corepack pnpm db:migrate:test",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:37:39.5969340Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:37:41.0745221Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/named-check.command.json",
+        "command": "corepack pnpm check",
+        "mode": "check",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/final-cluster",
+        "started_at": "2026-10-26T06:36:35.151Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 1,
+        "finished_at": "2026-10-26T07:06:03.380Z"
+      },
+      {
+        "record": ".local/bm026-r1/named-cluster-start.command.json",
+        "command": "pwsh -NoProfile -File .local/bm026-r1/start-named-cluster.ps1",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T06:18:45.4817992Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T06:19:00.4716150Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/named-preflight.command.json",
+        "command": "node .local/bm026-r1/named-run.mjs preflight",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T06:19:01.1524164Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T06:35:54.4651338Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/outage-fixture-proposal-proof.command.json",
+        "command": "corepack pnpm exec vitest run --config .local/bm026-r1/outage-cleanup-proposal.config.ts --no-file-parallelism",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T09:04:35.1520422Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T09:04:46.1962180Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/pnc-diagnostic.command.json",
+        "command": "corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/pnc-foundation.test.ts --no-file-parallelism",
+        "started_at": "2026-10-26T08:11:28.365Z",
+        "database": "bm_outage_3d6a86a1c4da4fc98a982418fc2efda4_test",
+        "deadline": 20000,
+        "retries": 0,
+        "fixtureIdentities": 33000,
+        "targetIdentities": 3000,
+        "instrumentation": "timed SQL operations only; no values or credentials",
+        "sourceUnmodified": true,
+        "exit": 0,
+        "finished_at": "2026-10-26T08:11:57.693Z",
+        "cleanupVerified": true
+      },
+      {
+        "record": ".local/bm026-r1/pnc-isolated-focused.command.json",
+        "command": "corepack pnpm exec vitest run --config vitest.integration.config.ts tests/integration/pnc-foundation.test.ts --no-file-parallelism",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:35:20.0330998Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:35:54.4114605Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/pnc-timing-diagnostic.command.json",
+        "command": "node .local/bm026-r1/pnc-diagnostic.mjs",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:11:26.8551674Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:11:59.0588683Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-browser-transport.command.json",
+        "command": "corepack pnpm test:e2e -- tests/e2e/notifications.spec.ts",
+        "mode": "browser",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/prerequisite-focused-cluster",
+        "started_at": "2026-10-26T07:50:21.348Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source-prerequisite.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 0,
+        "finished_at": "2026-10-26T07:50:55.102Z"
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-browser.command.json",
+        "command": "node .local/bm026-r1/prerequisite-run.mjs browser",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:50:20.6973777Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:50:55.1818073Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-build.command.json",
+        "command": "corepack pnpm build",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:49:11.2039803Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:50:05.3819519Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-check.command.json",
+        "command": "corepack pnpm check",
+        "mode": "check",
+        "port": 55628,
+        "database": "bm_test",
+        "dataDirectory": "E:/Work/bm026-notifications/.local/bm026-r1/prerequisite-final-cluster",
+        "started_at": "2026-10-26T07:51:15.734Z",
+        "sourceManifest": ".local/bm026-r1/frozen-source-prerequisite.json",
+        "VITEST_MAX_WORKERS": "1",
+        "exit": 1,
+        "finished_at": "2026-10-26T08:10:53.800Z"
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-contracts.command.json",
+        "command": "corepack pnpm contracts:check",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:48:19.7156749Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:48:26.5921221Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-final-cluster-start.command.json",
+        "command": "pwsh -NoProfile -File .local/bm026-r1/start-prerequisite-cluster.ps1",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:51:02.5154204Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:51:14.4998812Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-focused-cluster-start.command.json",
+        "command": "pwsh -NoProfile -File .local/bm026-r1/start-prerequisite-focused-cluster.ps1",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:50:06.0269243Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:50:20.0530000Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-focused-migration.command.json",
+        "command": "corepack pnpm db:migrate:test",
+        "port": 55628,
+        "database": "bm_test",
+        "started_at": "2026-10-26T07:50:21.351Z",
+        "finished_at": "2026-10-26T07:50:24.024Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-lint.command.json",
+        "command": "corepack pnpm lint",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:46:11.6365495Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:48:04.3929184Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-migrate-development.command.json",
+        "command": "corepack pnpm db:migrate",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:49:04.0408568Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:49:05.8854444Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-migrate-test.command.json",
+        "command": "corepack pnpm db:migrate:test",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:49:06.5848803Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:49:08.1748921Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-review-after.command.json",
+        "command": "node .local/bm026-r1/audit.mjs prerequisite-after",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:49:08.8612367Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:49:10.5258751Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-types.command.json",
+        "command": "corepack pnpm typecheck",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:48:05.0636922Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:48:18.9825578Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/prerequisite-unit.command.json",
+        "command": "corepack pnpm exec vitest run --config vitest.unit.config.ts tests/unit/notifications.test.ts tests/unit/staging-deployment.test.ts tests/unit/historical-restore-wrapper.test.ts tests/unit/v1-daily-operations-qa-remediation.test.ts",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:48:27.3664540Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:49:03.3532461Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/review-after.command.json",
+        "command": "node .local/bm026-r1/audit.mjs after",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:37:41.7163457Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:37:42.9740316Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/review-before.command.json",
+        "command": "node .local/bm026-r1/audit.mjs before",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:34:27.5782046Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:34:29.3777380Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/review-cleanup-after-corrected-failure.command.json",
+        "command": "node .local/bm026-r1/audit.mjs cleanup-after-corrected-failure",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:11:03.1085492Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:11:04.9228500Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/review-cleanup-after-fixture-failure.command.json",
+        "command": "node .local/bm026-r1/audit.mjs cleanup-after-fixture-failure",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T09:06:45.8731633Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T09:06:48.6890966Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/review-cleanup-after-pnc-timeout.command.json",
+        "command": "node .local/bm026-r1/audit.mjs cleanup-after-pnc-timeout",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:17:54.3921526Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:17:55.6836043Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/review-cleanup.command.json",
+        "command": "node .local/bm026-r1/audit.mjs cleanup",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T22:13:43.9610579Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T22:13:45.6442758Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/service-stop-after-corrected-failure.command.json",
+        "command": "node scripts/dev-infra.mjs stop",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T07:11:05.5780410Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T07:11:07.0230173Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/service-stop-after-fixture-failure.command.json",
+        "command": "node scripts/dev-infra.mjs stop",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T09:06:49.4850609Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T09:06:51.1080231Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/service-stop-after-pnc-timeout.command.json",
+        "command": "node scripts/dev-infra.mjs stop",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-26T08:17:56.2964943Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-26T08:17:57.6402936Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/service-stop.command.json",
+        "command": "node scripts/dev-infra.mjs stop",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T22:13:49.5500738Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T22:13:51.0182121Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/types.command.json",
+        "command": "corepack pnpm typecheck",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:36:15.5560190Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:36:36.0305416Z",
+        "exit": 0
+      },
+      {
+        "record": ".local/bm026-r1/unit.command.json",
+        "command": "corepack pnpm exec vitest run --config vitest.unit.config.ts tests/unit/notifications.test.ts tests/unit/staging-deployment.test.ts tests/unit/historical-restore-wrapper.test.ts tests/unit/v1-daily-operations-qa-remediation.test.ts",
+        "cwd": "E:\\Work\\bm026-notifications",
+        "started_at": "2026-10-25T21:33:15.6101831Z",
+        "VITEST_MAX_WORKERS": "1",
+        "TEMP": "E:\\Work\\bm026-notifications\\.local\\bm026-r1\\temp",
+        "finished_at": "2026-10-25T21:33:51.2960081Z",
+        "exit": 0
+      }
+    ]
+  },
+  "runtimePolicy": {
+    "temporaryRoot": "E:/Work/bm026-notifications/.local/bm026-r1/temp",
+    "VITEST_MAX_WORKERS": 1,
+    "notifications": "local captures/fakes only"
+  },
+  "historicalRestoreSha256": "bb36ab211a36e1600c3cc5319df7f5acafdca48f3749c7ffa69b125746f8fbbe",
+  "evidenceRoot": ".local/bm026-r1",
+  "rollback": "reviewed forward fix; preserve bindings/history; do not run old application against new migration head",
+  "next": "Fresh independent E:/Work R1 QA worktree after the one local commit; no merge approval implied"
+}

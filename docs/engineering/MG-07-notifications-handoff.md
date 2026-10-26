@@ -22,7 +22,7 @@ Migration `081_bm026_push_session_detach.sql` deactivates
 session-detached push bindings while retaining endpoints and dispatch receipts,
 so logout does not consume the active-device quota. Migration 080 had already
 been applied to the synthetic review database; 081 preserves that applied identity
-and review data. The final head, `082_bm026_canonical_notice_dedup.sql`, gives a
+and review data. The original implementation head, `082_bm026_canonical_notice_dedup.sql`, gives a
 live Fuel mismatch priority over the same event's generic correction notice and
 suppresses only queued legacy duplicate channel intents. Every inbox, attempt,
 accepted and unknown fact is retained. Quiesce notification workers before 082.
@@ -62,3 +62,29 @@ Disabling transport leaves queued rows available for later approved configuratio
 
 See [BM-026 acceptance](../acceptance/BM-026.md) for actual validation, limitations,
 owner review and rollback. MG-07 reporting/export work remains a separate boundary.
+
+## BM-026 R1 capacity repair
+
+Additive head `083_bm026_push_binding_capacity.sql` preserves migrations 001–082
+byte-for-byte. The database subscription command locks tenant + recipient before
+endpoint/row locks and resolves current authority again after waiting. An executor-owned
+AFTER trigger enforces ten active bindings for inserts, inactive-to-active transitions
+and recipient moves. Active updates/replay and disabling remain available even for a
+legacy over-limit recipient. No legacy binding is deleted or automatically disabled;
+explicitly disable enough devices before any further activation.
+
+Growth uses READ COMMITTED, the existing application transaction isolation. Fixed
+snapshot transactions receive BM409 on growth rather than risk a stale count; active
+updates and disabling remain permitted. BM422 remains the capacity error. No HTTP,
+event or transport contract changes. Application/worker table grants and the reviewed
+historical restore allowlist are unchanged. See the R1 addendum in the acceptance
+report for executable parent reproduction, concurrency and migration rollback proof.
+
+
+Approved R1 prerequisite head `084_bm026_notification_detail_current_day.sql`
+repairs the parent's correction-detail/read path: the current operation revision
+owns `business_day_id`; the header owns `current_revision_id`. The replacement
+function joins those authoritative identities, retaining both recipient/source
+authorization checks, function ownership/ACL and all historical rows. Migrations
+001–083 remain byte-identical. A deterministic migration/HTTP regression exercises
+a correction moved to another business day, read/unread replay and rollback.

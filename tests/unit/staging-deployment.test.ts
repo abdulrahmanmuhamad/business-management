@@ -186,11 +186,11 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(82);
-    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 82 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations).toHaveLength(84);
+    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 84 }, (_, index) => String(index + 1).padStart(3, "0")));
     expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
     expect(migrations[72]).toBe("073_pnc_genuine_image_adapter.sql");
-    expect(migrations.at(-1)).toBe("082_bm026_canonical_notice_dedup.sql");
+    expect(migrations.at(-1)).toBe("084_bm026_notification_detail_current_day.sql");
     const original = spawnSync("git", ["cat-file", "--batch"], {
       input: migrations.slice(0, 76).map(name => `c961cd2441f3dd7966911ff70683917b616020b8:packages/database/migrations/${name}`).join("\n") + "\n",
       maxBuffer: 20_000_000
@@ -226,7 +226,7 @@ describe("V1 staging deployment package", () => {
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "082_bm026_canonical_notice_dedup.sql";
+    const head = "084_bm026_notification_detail_current_day.sql";
     expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
     expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
     expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
@@ -267,7 +267,7 @@ describe("V1 staging deployment package", () => {
       expect(run().status).toBe(0);
       expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
-      const currentHead = "082_bm026_canonical_notice_dedup.sql";
+      const currentHead = "084_bm026_notification_detail_current_day.sql";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");

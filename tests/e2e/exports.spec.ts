@@ -19,6 +19,55 @@ async function otp(page:Page,inspect:db.DatabasePool,actor:HttpActor){
  await page.getByLabel('One-time code').fill((await capture.json()).otp);await page.getByRole('button',{name:'Verify and sign in'}).click();await expect(page).not.toHaveURL(/\/sign-in$/u);return email;
 }
 const reportUrl=(location:string,id:string)=>`/reports?location=${location}&period=daily&from=2026-01-01&through=2026-01-01&revision=${id}`;
+for(const width of [1280,390]){
+ test(`BM-027B R1 ${width}px rejects the exact absent Latin glyph safely and preserves selection and alternate exports`,async({browser},info)=>{
+  const pool=runtimePool(),inspect=inspectionPool(),f=await createHttpTenant(pool,'r1-absent-glyph'),context=await actorContext(browser,f.owner),page=await context.newPage(),loc=f.locations[0],name='North \uA7CB Depot';
+  try{
+   await page.setViewportSize({width,height:844});
+   const settings=await db.getLocationSettings(pool,{sessionId:f.owner.sessionId,locationId:loc});
+   await db.updateLocationSettings(pool,{sessionId:f.owner.sessionId,locationId:loc,command:{expected_version:settings.version,name},idempotencyKey:randomUUID()});
+   const id=await publish(context,loc),url=reportUrl(loc,id),rows=await context.request.get(`/api/v1/reports/${id}/rows`,{headers});
+   expect((await rows.json()).items[0].location_name).toBe(name);
+   await page.goto(url);await expect(page.getByRole('article')).toBeVisible();let downloads=0;page.on('download',()=>{downloads++;});
+   const responsePromise=page.waitForResponse(r=>r.url().endsWith(`/reports/${id}/download?format=pdf`));
+   await page.getByRole('button',{name:'Download PDF',exact:true}).click();const response=await responsePromise;
+   expect(response.status()).toBe(422);expect(response.headers()['content-type']).toContain('application/json');expect(response.headers()['cache-control']).toBe('no-store, private');expect(response.headers()['content-disposition']).toBeUndefined();
+   const failure=await response.json();expect(failure).toEqual({code:'PDF_TEXT_UNSUPPORTED',request_id:expect.stringMatching(/^[0-9a-f-]{36}$/u),message:'The requested report is unavailable.'});
+   await expect(page.getByRole('status')).toHaveText('PDF export cannot display some report characters accurately. Your selected report is preserved. Download XLSX, CSV or Print view instead.');
+   expect(downloads).toBe(0);await expect(page).toHaveURL(new RegExp(`revision=${id}$`));await expect(page.getByRole('article')).toContainText(name);await expect(page.getByRole('button',{name:'Download PDF',exact:true})).toBeEnabled();
+   await page.screenshot({path:info.outputPath('safe-failure.png'),fullPage:true});
+   for(const format of ['CSV','XLSX','Print view']){
+    const event=page.waitForEvent('download');await page.getByRole('button',{name:format==='Print view'?format:`Download ${format}`,exact:true}).click();const download=await event;expect(await download.failure()).toBeNull();
+    const path=info.outputPath(`alternate.${format==='Print view'?'html':format.toLowerCase()}`);await download.saveAs(path);const bytes=readFileSync(path);
+    if(format==='XLSX'){const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(new Uint8Array(bytes).buffer);expect(workbook.getWorksheet('Operational report')?.getCell('A2').value).toBe(name);}
+    else expect(bytes.toString('utf8')).toContain(name);
+   }
+   await page.getByRole('button',{name:'Refresh / retry',exact:true}).click();await expect(page.getByRole('article')).toContainText(name);expect(new URL(page.url()).searchParams.get('revision')).toBe(id);
+   writeFileSync(info.outputPath('failure.json'),JSON.stringify({name,codepoints:Array.from(name,c=>c.codePointAt(0)),id,failure,downloads},null,2));
+  }finally{await Promise.all([context.close(),pool.end(),inspect.end()]);}
+ });
+ test(`BM-027B R1 ${width}px downloads supported mixed long Latin Greek Cyrillic text with embedded glyphs and exact amounts`,async({browser},info)=>{
+  const pool=runtimePool(),inspect=inspectionPool(),f=await createHttpTenant(pool,'r1-supported-glyphs'),context=await actorContext(browser,f.owner),page=await context.newPage(),loc=f.locations[0];
+  const name='North café cafe\u0301 Ångström Łódź Œuvre Straße ẞ ǅ ǽ Αθήνα Москва Й ё “Depot” — '+ 'ÉŁ '.repeat(25)+'South';
+  try{
+   await page.setViewportSize({width,height:844});const settings=await db.getLocationSettings(pool,{sessionId:f.owner.sessionId,locationId:loc});
+   await db.updateLocationSettings(pool,{sessionId:f.owner.sessionId,locationId:loc,command:{expected_version:settings.version,name},idempotencyKey:randomUUID()});
+   for(const units of ['9223372036854775807','9223372036854775807','9007199254740993'])await db.createSafeDrop(pool,{sessionId:f.owner.sessionId,locationId:loc,occurredAt:'2026-01-01T12:00:00Z',category:'Reg Safe',pncMachineId:null,amount:{currency:'USD',minorUnits:units},idempotencyKey:randomUUID()});
+   const id=await publish(context,loc),rows=await context.request.get(`/api/v1/reports/${id}/rows`,{headers}),payload=await rows.json();expect(payload.items[0].location_name).toBe(name);
+   await page.goto(reportUrl(loc,id));await expect(page.getByRole('article')).toContainText(name);
+   const event=page.waitForEvent('download'),responsePromise=page.waitForResponse(r=>r.url().endsWith(`/reports/${id}/download?format=pdf`));await page.getByRole('button',{name:'Download PDF',exact:true}).click();const download=await event,response=await responsePromise;
+   expect(response.status()).toBe(200);expect(response.headers()['content-type']).toBe('application/pdf');expect(await download.failure()).toBeNull();const path=info.outputPath('supported.pdf');await download.saveAs(path);const bytes=readFileSync(path);expect(bytes.toString('latin1')).toContain('/FontFile2');
+   const pdfRequire=createRequire(new URL('../../packages/integrations/package.json',import.meta.url)),pdfjs=await import(pathToFileURL(pdfRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs')).href),task=pdfjs.getDocument({data:new Uint8Array(bytes),useSystemFonts:false}),pdf=await task.promise;const pages:string[]=[];
+   try{for(let n=1;n<=pdf.numPages;n++){const p=await pdf.getPage(n),content=await p.getTextContent();let text='';for(const item of content.items){if('str' in item){text+=item.str;expect(item.str).not.toContain('\u0000');expect(item.transform[4]).toBeGreaterThanOrEqual(29);expect(item.transform[4]+item.width).toBeLessThanOrEqual(813);expect(item.transform[5]).toBeGreaterThanOrEqual(item.str.startsWith('Operational report · Revision')?15:42);expect(item.transform[5]).toBeLessThanOrEqual(p.view[3]-29);}}
+    expect(text.normalize('NFC')).toContain(name.normalize('NFC'));expect(text).toContain(`Page ${n} of ${pdf.numPages}`);pages.push(text);
+   }}finally{await task.destroy();}
+   const text=pages.join('\n');for(const value of ['18455751272964292607','Revision 1','2026-01-01','Missing','US gallons','EBT'])expect(text).toContain(value);
+   const oracle=(await inspect.query("SELECT sum(r.amount_minor_units)::text total FROM bm.safe_drop_revisions r JOIN bm.operation_records h ON h.tenant_id=r.tenant_id AND h.current_revision_id=r.operation_revision_id WHERE r.tenant_id=$1 AND r.location_id=$2 AND h.current_state='active'",[f.tenantId,loc])).rows[0]?.total;expect(oracle).toBe('18455751272964292607');
+   writeFileSync(info.outputPath('pdf-text.txt'),text);writeFileSync(info.outputPath('authorized-rows.json'),JSON.stringify(payload,null,2));writeFileSync(info.outputPath('proof.json'),JSON.stringify({name,codepoints:Array.from(name,c=>c.codePointAt(0)),oracle,pages:pages.length,id},null,2));
+   await page.screenshot({path:info.outputPath('supported-screen.png'),fullPage:true});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }finally{await Promise.all([context.close(),pool.end(),inspect.end()]);}
+ });
+}
 test('BM-027B transient generation status pauses and explicitly resumes the same operation without a second publication request',async({browser})=>{
  const pool=runtimePool(),inspect=inspectionPool(),f=await createHttpTenant(pool,'b-status-retry'),context=await actorContext(browser,f.owner),page=await context.newPage(),loc=f.locations[0];
  try{

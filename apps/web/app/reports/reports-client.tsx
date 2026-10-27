@@ -56,7 +56,12 @@ export function ReportsClient(props:Props){
   if(!document)return;const generation=actionEpoch.current;abort.current?.abort();const controller=new AbortController();abort.current=controller;setBusy(true);setMessage('');
   try{
    authority?.assertActive();const response=await fetch(`/api/v1/reports/${document.revision.id}/download?format=${format}`,{cache:'no-store',signal:controller.signal});authority?.response('/api/v1/reports/download',response.status);
-   if(!response.ok){if([401,403,404].includes(response.status))setExportDenied(true);throw new ApiRequestError('Download unavailable.',response.status);}
+   if(!response.ok){
+    if(format==='pdf'&&response.status===422){const failure=await response.json().catch(()=>null);if(failure?.code==='PDF_TEXT_UNSUPPORTED'){
+     authority?.assertActive();if(generation===actionEpoch.current&&!controller.signal.aborted)setMessage('PDF export cannot display some report characters accurately. Your selected report is preserved. Download XLSX, CSV or Print view instead.');return;
+    }}
+    if([401,403,404].includes(response.status))setExportDenied(true);throw new ApiRequestError('Download unavailable.',response.status);
+   }
    const blob=await response.blob();authority?.assertActive();if(generation!==actionEpoch.current||controller.signal.aborted)return;
    const url=URL.createObjectURL(blob),anchor=window.document.createElement('a');anchor.href=url;
    anchor.download=`operational-report-r${document.revision.version}.${format==='print'?'html':format}`;

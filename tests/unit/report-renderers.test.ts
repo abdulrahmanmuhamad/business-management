@@ -2,7 +2,7 @@ import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {expect,it} from 'vitest';
 import {presentReport,collectReportDays,lineCells,type ReportRevision,type ReportDay} from '../../apps/web/lib/report-presentation';
-import {renderReportCsv,renderReportExcel,renderReportPdf,safeCsvCell} from '../../apps/web/lib/report-renderers';
+import {renderReportCsv,renderReportExcel,renderReportPdf,safeCsvCell,UnsupportedReportPdfText} from '../../apps/web/lib/report-renderers';
 import {encodeCatalogCursor,parseCatalogCursor} from '../../apps/web/lib/report-catalog-cursor';
 import type ExcelTypes from '../../apps/web/node_modules/exceljs';
 import type {Readable} from 'node:stream';
@@ -63,6 +63,24 @@ it('produces a real multipage PDF with an embedded font and no off-page text',as
  const pdfjs=await import(integrationRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs'));
  const task=pdfjs.getDocument({data:new Uint8Array(bytes),useSystemFonts:false}),pdf=await task.promise;let text='';
  try{expect(pdf.numPages).toBeGreaterThan(1);for(let n=1;n<=pdf.numPages;n++){const page=await pdf.getPage(n),content=await page.getTextContent();for(const item of content.items){if('str' in item){text+=item.str+' ';expect(item.transform[4]).toBeGreaterThanOrEqual(29);expect(item.transform[4]+item.width).toBeLessThanOrEqual(813);}}}expect(text).toContain('18455751272964292607');expect(text).toContain('1999999999999999999.999998');expect(text).toContain('Revision 7');expect(text).toContain('café');expect(text).toContain(`Page ${pdf.numPages} of ${pdf.numPages}`);}finally{await task.destroy();}
+});
+it.each(['North \uA7CB Depot','North 😀 Depot','North 漢 Depot','North \u0378 Depot','North \u0000 Depot'])('explicitly rejects absent glyphs including the independent QA reproduction %j',async name=>{
+ await expect(renderReportPdf(presentReport(revision,[{...day,location_name:name}]))).rejects.toBeInstanceOf(UnsupportedReportPdfText);
+ // Export failure does not change the authorized representation or other formats.
+ expect(renderReportCsv(presentReport(revision,[{...day,location_name:name}])).toString()).toContain(name);
+});
+it.each(['location','period','timezone','section','measure','value','unit'] as const)('preflights shared renderer text in %s, even on the last row',async field=>{
+ const first=document.lines[0];if(!first)throw Error('Missing report line.');
+ await expect(renderReportPdf({...document,lines:[...document.lines,{...first,[field]:'unsupported \uA7CB'}]})).rejects.toBeInstanceOf(UnsupportedReportPdfText);
+});
+it.each(['café Ångström Łódź Œuvre Straße ẞ ǅ ǽ', 'cafe\u0301 A\u030Angstro\u0308m', 'Αθήνα Ελληνικά Москва Й ё', 'North “café” — Δепо '+ 'ÉŁ '.repeat(40)+'Depot'])('embeds supported mixed/long text and preserves canonical diacritics %j',async name=>{
+ const bytes=await renderReportPdf(presentReport(revision,[{...day,location_name:name}]));
+ expect(bytes.toString('latin1')).toContain('/FontFile2');
+ const pdfRequire=createRequire(new URL('../../packages/integrations/package.json',import.meta.url)),pdfjs=await import(pdfRequire.resolve('pdfjs-dist/legacy/build/pdf.mjs'));
+ const task=pdfjs.getDocument({data:new Uint8Array(bytes),useSystemFonts:false}),pdf=await task.promise;let text='';
+ try{for(let n=1;n<=pdf.numPages;n++){const page=await pdf.getPage(n),content=await page.getTextContent();for(const item of content.items){if('str' in item){text+=item.str;expect(item.str).not.toContain('\u0000');expect(item.transform[4]).toBeGreaterThanOrEqual(29);expect(item.transform[4]+item.width).toBeLessThanOrEqual(813);expect(item.transform[5]).toBeGreaterThanOrEqual(item.str.startsWith('Operational report · Revision')?15:42);expect(item.transform[5]).toBeLessThanOrEqual(page.view[3]-29);}}}
+  expect(text.normalize('NFC')).toContain(name.normalize('NFC'));for(const value of ['18455751272964292607','1999999999999999999.999998','-1000','-5000','Revision 7'])expect(text).toContain(value);
+ }finally{await task.destroy();}
 });
 it('requires complete immutable day traversal and rejects partial, duplicate, foreign and switched revisions',async()=>{
  const r={...revision,period:'custom',through_date:'2026-04-11'},rows=Array.from({length:101},(_,i)=>({...day,business_date:new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10)}));

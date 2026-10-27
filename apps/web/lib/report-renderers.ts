@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import {join} from 'node:path';
 import {existsSync} from 'node:fs';
+import type {Readable} from 'node:stream';
 import {lineCells,reportColumns,reportIdentity,type ReportDocument} from './report-presentation';
 
 // Every cell is quoted. An apostrophe prefix safely represents formula-like
@@ -39,13 +40,38 @@ export async function renderReportExcel(document:ReportDocument):Promise<Buffer>
  sheet.eachRow((row,index)=>{row.alignment={vertical:'top',wrapText:true};row.eachCell(cell=>{cell.numFmt='@';if(typeof cell.value!=='string')throw Error('Invalid report cell.');});if(index===1){row.font={bold:true,color:{argb:'FFFFFFFF'}};row.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF164A52'}};}});
  return Buffer.from(await workbook.xlsx.writeBuffer());
 }
+export class UnsupportedReportPdfText extends Error {
+ constructor(){super('PDF text is unsupported.');this.name='UnsupportedReportPdfText';}
+}
+// PDFKit 0.17.2's selected embedded font exposes its actual fontkit font.
+// Inspect that same font, rather than guessing coverage from Unicode scripts or
+// resolving a second font that might differ from the one embedded in the PDF.
+interface EmbeddedReportFont {
+ font:{hasGlyphForCodePoint:(point:number)=>boolean;layout:(text:string)=>{glyphs:{id:number}[]}};
+}
+function preflightPdfText(doc:PDFKit.PDFDocument,document:ReportDocument){
+ const selected=(doc as PDFKit.PDFDocument&{_font:EmbeddedReportFont})._font;
+ const values=new Set([...reportIdentity(document.revision),'Section','Measure / coverage','Exact value','Unit',
+  `Operational report · Revision ${document.revision.version} · Page 0123456789 of`,
+  ...document.lines.flatMap(line=>[line.location,`${line.period} · ${line.timezone}`,line.section,line.measure,line.value,line.unit])]);
+ for(const value of values){
+  // Newlines are layout boundaries, not glyphs. Do not normalize, strip accents,
+  // replace punctuation or silently discard unsupported controls/characters.
+  for(const segment of value.split('\n')){
+   if(/[\p{Cc}\p{Cf}]/u.test(segment))throw new UnsupportedReportPdfText();
+   for(const character of segment){const point=character.codePointAt(0);if(point===undefined||!selected.font.hasGlyphForCodePoint(point))throw new UnsupportedReportPdfText();}
+   if(selected.font.layout(segment).glyphs.some(glyph=>glyph.id===0))throw new UnsupportedReportPdfText();
+  }
+ }
+}
 export async function renderReportPdf(document:ReportDocument):Promise<Buffer> {
  const doc=new PDFDocument({size:'A4',layout:'landscape',margin:30,bufferPages:true,info:{Title:'Operational report',Author:'Business Management'}});
- const result=new Promise<Buffer>((resolve,reject)=>{const buffers:Buffer[]=[];doc.on('data',(chunk:Buffer)=>buffers.push(chunk));doc.on('end',()=>resolve(Buffer.concat(buffers)));doc.on('error',reject);});
  // Bundled OFL font, included explicitly in Next standalone tracing. No system
  // fonts or globally installed renderer are needed in production.
  const font=join(process.cwd(),'assets/report-font/NotoSans.ttf');
  doc.registerFont('Report',existsSync(font)?font:join(process.cwd(),'apps/web/assets/report-font/NotoSans.ttf')).font('Report');
+ try{preflightPdfText(doc,document);}catch(error){(doc as unknown as Readable).destroy();throw error;}
+ const result=new Promise<Buffer>((resolve,reject)=>{const buffers:Buffer[]=[];doc.on('data',(chunk:Buffer)=>buffers.push(chunk));doc.on('end',()=>resolve(Buffer.concat(buffers)));doc.on('error',reject);});
  const widths=[120,310,240,111],left=30,pageBottom=doc.page.height-42;
  let y=30;
  const text=(value:string,x:number,top:number,width:number,size=8)=>{doc.fontSize(size).fillColor('#18333b').text(value,x,top,{width,lineGap:1});};

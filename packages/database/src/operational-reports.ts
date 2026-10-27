@@ -17,6 +17,9 @@ export function readOperationalReport<T=Record<string,unknown>>(pool:DatabasePoo
  kind:'report'|'status'|'rows'|'inputs';id:string;afterOrdinal?:string;limit?:number;
 }) {
  return withApplicationTransaction(pool,async c=>{
+  // Publication atomically updates the request and job. The status capability
+  // reads both in separate statements, which must share one snapshot.
+  if(input.kind==='status')await c.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
   const r=await c.query<{result:T}>('SELECT bm.reporting_read($1,$2,$3,$4,$5::bigint,$6) result',
    [input.sessionId,input.supportGrantId??null,input.kind,input.id,input.afterOrdinal??'0',input.limit??50]);
   if(!r.rows[0])throw Error('Report unavailable.');return r.rows[0].result;

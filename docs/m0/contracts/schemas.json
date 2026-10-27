@@ -13754,6 +13754,7 @@
           "$ref": "#/$defs/Version"
         },
         "persisted": {
+          "description": "True when this projection uses a retained business-day calendar: full Payroll-authorized reports may use every retained day; restricted reports require an included authorized day-bound source (Safe Drop, non-Payroll payout, current POS receipt, Fuel worksheet, enabled EBT frozen day or active enabled Lottery). Otherwise false and all calendar fields derive from public location configuration at generation. It never exposes hidden-only day storage.",
           "type": "boolean"
         }
       },

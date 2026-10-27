@@ -19,6 +19,13 @@ status and pagination on the next request. Report revision notifications evaluat
 the entire frozen scope, including private field rights, before storage/counts.
 Export renderers remain BM-027B and require independent export authority.
 
+BM-027A R2 applies this scope before calendar calculation. Restricted reports
+use a retained day only for included authorized day-bound sources; hidden-only
+days cannot establish a public persisted flag or freeze public calendar settings.
+Migration 090 retains pre-090 restricted snapshots but uniformly denies their
+status/detail/pages and notification eligibility. New explicit generation is
+required; full Payroll-authorized history remains unchanged.
+
 BM-025A (2026-10-21) implements current assignment-based Operations dashboard
 reads for employee current/prior business days, per the post-M0 amendment.
 Fuel shared reads now follow that same policy; Fuel mutations retain their

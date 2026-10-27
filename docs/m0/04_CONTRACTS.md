@@ -342,3 +342,35 @@ allowlisted filenames, fixed extensions/media types and attachment headers; no
 source notes or user filenames in paths, links or public metadata. Abort revoked
 or expired access, including continuations. No renderer or public artifact URL is
 implemented in this stage.
+
+
+BM-027A R2 (migration 090) narrows `ReportCalendar.persisted` to **retained
+calendar used by this authorized projection**. With full independent Payroll
+rights, all retained days remain authoritative. Without Payroll detail, a retained
+day is used only when required by an included public day-bound source: active
+Safe Drop/non-Payroll payout, current POS receipt, gas Fuel worksheet, enabled
+frozen EBT day (including its retained roster), or active enabled Lottery. PNC
+alone does not establish a persisted business day. Otherwise the complete calendar comes from public
+location configuration at generation, using the canonical independent local/DST
+endpoint resolver; `persisted=false` describes that derived context. This rule
+applies before amounts, roster completeness and summary partitioning are derived.
+It changes no operational occurrence classification or source day. Authorized
+amounts always retain their own source day and exact currency. Historical report
+context remains frozen; greater read authority never expands the stored projection.
+
+Pre-090 restricted materializations cannot reliably establish this basis. They
+remain byte-preserved but uniformly unavailable through status/detail/row/input
+reads and revision-notification eligibility, regardless of hidden activity or the
+reader's greater current authority. The additive `metadata_policy_version` marks
+existing revisions 1 and future revisions 2; it is internal and immutable. New
+explicit generation produces a safe next version with the same history chain.
+Full Payroll-authorized historical snapshots remain readable unchanged. The
+uniform legacy restriction is deliberate fail-closed remediation, not deletion,
+economic recalculation, permission widening, or a hidden-source-dependent error.
+
+Report operation status reads use one repeatable-read transaction, matching the
+worker's atomic publication. `available` always names the published immutable
+report; an in-flight publication may instead be observed as processing with a
+null report ID. Current authority and wall-clock grant expiry are still checked.
+This prevents combining an older request row with a newer succeeded job row;
+other interactive report read isolation remains unchanged.

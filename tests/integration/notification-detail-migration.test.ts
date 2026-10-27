@@ -1,5 +1,6 @@
+import {writeTestEvidence} from '../support/test-evidence.js';
 import {randomUUID} from 'node:crypto';
-import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {expect,it} from 'vitest';
 import * as db from '@bm/database';
 import {migrationFixture} from '../support/settings-migration-fixture.js';
@@ -37,5 +38,5 @@ it('BM-026 approved prerequisite deterministically reproduces parent correction-
  const c=await f.runtime.connect();try{await c.query('BEGIN');await c.query('SET LOCAL ROLE bm_app');await c.query('SELECT bm.notification_detail($1,$2,true)',[t.owner.sessionId,notice.id]);await expect(c.query('SELECT 1/0')).rejects.toMatchObject({code:'22012'});}finally{await c.query('ROLLBACK');c.release();}
  expect(await f.fingerprint()).toEqual(denialBefore);
  const clean=await migrationFixture(head);clean.add();expect(clean.run().status).toBe(0);const cleanAfter=await clean.fingerprint();expect(clean.run().status).toBe(0);expect(await clean.fingerprint()).toEqual(cleanAfter);
- mkdirSync('.local/bm026-r1',{recursive:true});writeFileSync('.local/bm026-r1/detail-prerequisite-proof.json',JSON.stringify({parentFailure:'42703',failedReadAtomic:true,upgradePreservesAllRows:true,aclPreserved:acl,faultRollback:true,cleanApplyReplay:true,currentRevisionDate:'2026-01-11',readUnreadReplay:true,foreignDenied:true,transactionRollback:true},null,2));
+ writeTestEvidence("detail-prerequisite-proof.json",{parentFailure:'42703',failedReadAtomic:true,upgradePreservesAllRows:true,aclPreserved:acl,faultRollback:true,cleanApplyReplay:true,currentRevisionDate:'2026-01-11',readUnreadReplay:true,foreignDenied:true,transactionRollback:true});
 });

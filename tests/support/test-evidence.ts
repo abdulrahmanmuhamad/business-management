@@ -30,8 +30,9 @@ function beneath(root: string, destination: string): void {
   }
 }
 
-export function writeQueryPlanEvidence(value: unknown, override = process.env.BM_TEST_EVIDENCE_ROOT,
-  repository = process.cwd()): string {
+function writeEvidence(filename: string, value: unknown, prefix: string, override: string | undefined,
+  repository: string): string {
+  filenameOnly(filename);
   const root = evidenceRoot(repository, override);
   // Check every existing/created ancestor before descending, including junctions.
   const realRepository = realpathSync(repository);
@@ -44,11 +45,21 @@ export function writeQueryPlanEvidence(value: unknown, override = process.env.BM
       throw new Error("Symlinked test evidence directories are unsafe.");
     }
   }
-  const run = mkdtempSync(path.join(root, "query-plans-"));
-  const destination = path.join(run, "query-plans.json");
+  const run = mkdtempSync(path.join(root, prefix));
+  const destination = path.join(run, filename);
   beneath(root, destination);
   writeFileSync(destination, JSON.stringify(value, null, 2), { flag: "wx" });
   return destination;
+}
+
+export function writeQueryPlanEvidence(value: unknown, override = process.env.BM_TEST_EVIDENCE_ROOT,
+  repository = process.cwd()): string {
+  return writeEvidence("query-plans.json", value, "query-plans-", override, repository);
+}
+
+export function writeTestEvidence(filename: string, value: unknown, override = process.env.BM_TEST_EVIDENCE_ROOT,
+  repository = process.cwd()): string {
+  return writeEvidence(filename, value, "evidence-", override, repository);
 }
 
 export function screenshotEvidencePath(testInfo: { outputDir: string; outputPath: (...segments: string[]) => string },

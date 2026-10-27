@@ -1,6 +1,7 @@
+import {writeTestEvidence} from '../support/test-evidence.js';
 import {required} from '../support/required-value.js';
 import {randomUUID} from 'node:crypto';
-import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {expect,it} from 'vitest';
 import * as db from '@bm/database';
 import {migrationFixture} from '../support/settings-migration-fixture.js';
@@ -31,7 +32,7 @@ it('MG-07 populated 079 upgrade preserves history, fault rolls back transaction,
  const plan=await f.owner.query(`EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT id FROM bm.notification_inbox WHERE tenant_id=$1 AND recipient_id=$2 AND sequence<=1000000000 ORDER BY sequence DESC LIMIT 21`,[t.tenantId,member]);
  const text=JSON.stringify(plan.rows);expect(text).toMatch(/notification_personal_page|notification_inbox_tenant_id_recipient_id_sequence_key/u);expect(text).not.toContain('Seq Scan');
  const root=plan.rows[0]?.['QUERY PLAN'][0].Plan;expect(root['Node Type']).toBe('Limit');expect(root['Actual Rows']).toBe(21);expect(root.Plans[0]['Actual Rows']).toBe(21);expect(root['Shared Hit Blocks']+root['Shared Read Blocks']).toBeLessThan(100);
- mkdirSync('.local/bm026-evidence',{recursive:true});writeFileSync('.local/bm026-evidence/inbox-plan.json',JSON.stringify(plan.rows,null,2));
+ writeTestEvidence("inbox-plan.json",plan.rows);
  const client=await f.runtime.connect();try{await client.query('BEGIN');await client.query('SET LOCAL ROLE bm_app');await expect(client.query('SELECT * FROM bm.notification_inbox')).rejects.toMatchObject({code:'42501'});}finally{await client.query('ROLLBACK');client.release();}
 },20000);
 it('082 preserves inbox/attempt/accepted/unknown history, suppresses only queued source/channel duplicates, rolls back faults and replays cleanly',async()=>{

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createDatabasePool, createTenantFoundation, executeFoundationCounterCommand,
   processOneEvidenceJobEnqueue, processOneEvidenceNoopJob,
@@ -14,25 +14,33 @@ import { parseWorkerConfig } from "../../apps/worker/src/config.js";
 import { processOneEvidenceVerificationWork } from "../../apps/worker/src/evidence-verification.js";
 import { createWorkerRuntime } from "../../apps/worker/src/runtime.js";
 import { databaseProxy } from "../support/database-proxy.js";
+import { outageDatabase } from "../support/outage-database.mjs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
-const databaseUrl = process.env.TEST_DATABASE_URL;
+// Availability-delayed retries from other files must not enter this worker's
+// readiness assertions. Draining currently claimable work cannot isolate them.
+const isolated = outageDatabase(process.env, createDatabasePool);
+const databaseUrl = isolated.environment.OUTAGE_TEST_DATABASE_URL;
 if (!databaseUrl) throw new Error("TEST_DATABASE_URL is required.");
-const workerDatabaseUrl = process.env.TEST_WORKER_DATABASE_URL;
+const workerDatabaseUrl = isolated.environment.OUTAGE_TEST_WORKER_DATABASE_URL;
 if (!workerDatabaseUrl) throw new Error("TEST_WORKER_DATABASE_URL is required.");
-const migrationDatabaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+const migrationDatabaseUrl = isolated.environment.OUTAGE_TEST_MIGRATION_DATABASE_URL;
 if (!migrationDatabaseUrl) throw new Error("TEST_MIGRATION_DATABASE_URL is required.");
 const pool = createDatabasePool(databaseUrl);
 const workerPool = createDatabasePool(workerDatabaseUrl);
 const inspectorPool = createDatabasePool(migrationDatabaseUrl);
 const privateObjectStorageRoot = process.cwd() + "/.local/bm008-remediation-worker";
 const privateObjectStorage = createLocalPrivateObjectStorage(privateObjectStorageRoot);
+beforeAll(() => isolated.setup());
 beforeEach(async () => {
   for (let index = 0; index < 500; index += 1) {
     if ((await processOneFoundationDelivery(workerPool)).status === "idle") break;
   }
 });
-afterAll(() => Promise.all([pool.end(), workerPool.end(), inspectorPool.end()]));
+afterAll(async () => {
+  try { await Promise.all([pool.end(), workerPool.end(), inspectorPool.end()]); }
+  finally { await isolated.close(); }
+});
 
 async function fixture(locationType: TenantFoundationInput["locationType"] = "gas_station") {
   const input = {
@@ -344,9 +352,8 @@ describe("QA-05 delivery lifecycle", () => {
 
 describe("QA-06 actual worker HTTP readiness", () => {
   beforeEach(async () => {
-    // Other serial integration files intentionally leave synthetic queue cases.
-    // Settle all currently available work through the real handlers so this
-    // readiness fixture cannot inherit an unrelated sticky delivery failure.
+    // Settle this file's currently available synthetic work through real handlers.
+    // The owned database excludes delayed retries belonging to other files.
     for (let index = 0; index < 500; index += 1) {
       const results = [
         await processOneFoundationDelivery(workerPool),

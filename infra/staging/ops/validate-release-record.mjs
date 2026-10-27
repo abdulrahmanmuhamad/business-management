@@ -22,7 +22,7 @@ const legacy052Recovery = options.has("--recovery") &&
 const required = legacy052Recovery ? legacy052Required : currentRequired;
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-const candidateHead = "084_bm026_notification_detail_current_day.sql";
+const candidateHead = "092_bm027_report_location_identity.sql";
 const recoveryHeads = new Set([
   "052_v1_controlled_user_enrollment.sql",
   "053_v1_daily_operations_readiness.sql",
@@ -45,6 +45,11 @@ const recoveryHeads = new Set([
   "075_bm019_pnc_reconciliation.sql", // Previous candidate remains readable; historical restore allowlist is unchanged.
   "076_bm024b_pos_sales_readback.sql",
   "077_bm025_dashboard_settings.sql",
+  "084_bm026_notification_detail_current_day.sql", // Previous candidate record only; restore allowlist unchanged.
+  "085_bm027_operational_reporting.sql", // Earlier BM027 local candidate; restore allowlist unchanged.
+  "086_bm027_pnc_report_freshness.sql", // Earlier BM027 local candidate; restore allowlist unchanged.
+  "087_bm027_report_actor_envelope.sql", // Earlier BM027 local candidate; restore allowlist unchanged.
+  "088_bm027_support_payroll_fields.sql", // Previous candidate record only; historical restore approval is unchanged.
   candidateHead
 ]);
 if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {

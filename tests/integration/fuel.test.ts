@@ -1,5 +1,6 @@
+import {writeTestEvidence} from '../support/test-evidence.js';
 import { randomUUID } from "node:crypto";
-import { existsSync,mkdirSync,writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTenantFoundation, provisionIdentity, provisionTenantPrimaryOwner,
   discoverFuel, mutateFuel, getFuelWorksheet, configureFuel,requestSupportGrant,approveOrExtendSupportGrant,revokeSupportGrant,
@@ -264,7 +265,7 @@ describe("BM-020 PostgreSQL Fuel foundation",()=>{
     ] as const){const plan=(await inspector.query(`EXPLAIN(ANALYZE,BUFFERS,FORMAT JSON) ${sql}`,[...args])).rows[0]?.["QUERY PLAN"] as unknown;
       plans[name]=plan;expect(JSON.stringify(plan)).toMatch(/Index (?:Only )?Scan|Bitmap Index Scan/u);
       if(name==="quantity_aggregate"){expect(JSON.stringify(plan)).toContain("fuel_revisions_pkey");expect(JSON.stringify(plan)).not.toContain('"Node Type":"Seq Scan"');}}
-    mkdirSync(".local/bm020-evidence",{recursive:true});writeFileSync(".local/bm020-evidence/plans.json",JSON.stringify({volume:50500,workloadContributors:100,pages,selectedRows:seen.size,plans},null,2));
+    writeTestEvidence("plans.json",{volume:50500,workloadContributors:100,pages,selectedRows:seen.size,plans});
   });
   it.each(["1e3","+1","-0","1.0000001","1000000000000000000"])("rejects malformed/overflow %s before mutation",async gallons=>{
     const version=Number((await getFuelWorksheet(pool,scope()))?.version);

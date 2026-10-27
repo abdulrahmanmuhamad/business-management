@@ -1,5 +1,6 @@
+import {writeTestEvidence} from '../support/test-evidence.js';
 import {randomUUID} from 'node:crypto';
-import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {afterAll,expect,it} from 'vitest';
 import * as db from '@bm/database';
 import {moneyMinorUnits,displayMoney} from '../../apps/web/app/module-client-utils.js';
@@ -28,7 +29,7 @@ it('R2-01 actual parent USD/0 save interprets parsed 12.34 as 1234 USD while dis
  expect(interpreted.rows[0]?.major).toMatch(/^1234(?:\.0+)?$/);
  const displayed=displayMoney({currency:'USD',minor_units:parsed});expect(displayed).toBe('USD 12.34');
  const before=await f.fingerprint();f.add();const rejected=f.run();expect(rejected.status).not.toBe(0);expect(rejected.stderr).toContain('upgrade blocked');expect(rejected.stderr).toContain('do not relabel');expect(await f.fingerprint()).toEqual(before);
- mkdirSync('.local/bm025-r2',{recursive:true});writeFileSync('.local/bm025-r2/parent-defect.json',JSON.stringify({kind:'parent defect reproduction, not candidate result',typed:'12.34',parsed,settings,read,day,databaseMajor:interpreted.rows[0]?.major,displayed,upgradeExit:rejected.status},null,2));
+ writeTestEvidence("parent-defect.json",{kind:'parent defect reproduction, not candidate result',typed:'12.34',parsed,settings,read,day,databaseMajor:interpreted.rows[0]?.major,displayed,upgradeExit:rejected.status});
 });
 
 it('R2-03 unsafe empty state and reverted current state with unsafe frozen history block atomically',async()=>{

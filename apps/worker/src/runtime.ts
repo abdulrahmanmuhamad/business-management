@@ -12,6 +12,7 @@ import {
   scheduleOneVoidSummary,
   notificationDispatchHealthy,
   processOnePncReconciliation,
+  processOneOperationalReport,
   withWorkerTransaction
 } from "@bm/database";
 import { createLocalPrivateObjectStorage,createCaptureNotificationTransport,createNotificationTransport,createEmailNotificationTransport,createPushNotificationTransport } from "@bm/integrations";
@@ -83,6 +84,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
         : await processOneEvidenceVerificationWork(pool, evidenceStorage);
       const evidence = await processOneEvidenceNoopJob(pool);
       const reconciliation = await processOnePncReconciliation(pool);
+      const reporting = await processOneOperationalReport(pool);
       const pncResults:Awaited<ReturnType<typeof processOnePncIngestionWork>>[]=[];
       const pncStarted=Date.now();
       // Bound cheap backlog draining; each job still claims/settles independently.
@@ -94,12 +96,12 @@ export function createWorkerRuntime(config: WorkerConfig) {
         if(result.status==='idle'||Date.now()-pncStarted>=10000)break;
       }
       recoverDatabase(revision);
-      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...pncResults]
+      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, reconciliation, reporting, ...pncResults]
         .find((result) => result.status === "retryable" || result.status === "quarantined");
       if (failure !== undefined) lastFailure = failure.status;
       else if (foundation.status === "processed" || enqueue.status === "enqueued" ||
           verificationEnqueue.status === "enqueued" || verification.status === "succeeded" ||
-          evidence.status === "succeeded" || reconciliation.status === 'succeeded' || pncResults.some(result=>result.status==='succeeded')) {
+          evidence.status === "succeeded" || reconciliation.status === 'succeeded' || reporting.status === 'succeeded' || pncResults.some(result=>result.status==='succeeded')) {
         lastFailure = undefined;
       }
       // Notification work cannot erase another consumer's retained failure.

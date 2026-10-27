@@ -46,3 +46,4 @@ export * from "./pnc-image.js";
 export * from "./pnc-reconciliation.js";
 export * from "./reporting.js";
 export * from "./notifications.js";
+export * from "./operational-reports.js";

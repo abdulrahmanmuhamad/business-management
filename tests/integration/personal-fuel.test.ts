@@ -1,5 +1,6 @@
+import {writeTestEvidence} from '../support/test-evidence.js';
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabasePool, createTenantFoundation, provisionIdentity, provisionTenantPrimaryOwner,
   addTenantMembership, assignLocation, createScheduleVersion, publishScheduleVersion, revokeShiftAssignment,
@@ -107,7 +108,7 @@ describe("BM-020 R1 personal Fuel authority and privacy",()=>{
         ORDER BY f.id LIMIT 38`,[tenant,employeeId,after??null,membership])).rows[0]?.["QUERY PLAN"];
       expect(JSON.stringify(plan)).toContain("fuel_personal_page");plans.push(plan);
     }
-    mkdirSync(".local/qa",{recursive:true});writeFileSync(".local/qa/personal-fuel-plans.json",JSON.stringify({rows:50601,owned:601,pages,plans},null,2));
+    writeTestEvidence("personal-fuel-plans.json",{rows:50601,owned:601,pages,plans});
   });
   it("cursor expiry, altered authority and invalid bounds reject",async()=>{
     const page=await discoverOwnFuel(pool,{...own("contributions"),limit:1});

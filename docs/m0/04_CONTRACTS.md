@@ -239,3 +239,174 @@ is not implemented by this ticket. Its notification detail has a null destinatio
 POS receipt is never presented as operational report publication. See
 [BM-026 acceptance and matrix](../acceptance/BM-026.md) for transport semantics,
 proposed fallback defaults and actual validation.
+
+## BM-027A operational reporting
+
+BM-027A implements the report producer and authoritative JSON representation.
+BM-027B adds production presentation, PDF/XLSX/CSV/print and private downloads.
+Its explicitly authorized narrow Foundation extension (migration 091) adds
+GET `/reports?location={locationId}` and GET `/reports/{reportId}/history?location={locationId}`.
+Both return the existing closed `ReportRevisionPage`, use UUID keyset order and
+bounded 1–100 pages (default 20), and accept an opaque fifteen-minute cursor bound
+to actor/session/tenant/grant/location/anchor/limit. Catalog lists readable latest
+series revisions; history requires a readable anchor and independently readable
+revisions of that series. Uniform legacy quarantine is applied before paging.
+No raw series identity, hidden count or inaccessible latest revision is exposed.
+The UI sorts loaded history by version; further pages remain explicit.
+Migration 092 supplies only report-authorized location id/name/type to the
+Reports shell, with current report+Operations checks before and after lookup.
+It does not grant About or settings access and adds no public API shape.
+
+GET `/reports/{reportId}/download?format=pdf|xlsx|csv|print` captures that exact
+revision and verifies complete bounded day traversal (at most 2562 day/location
+rows). Presentation has inferred 100000-line and 10000000-text-character bounds; exceeding either
+fails the whole download. No partial success is returned. Every renderer uses
+one shared presentation projection, preserving canonical string values and
+qualifying coverage rather than computing new business totals. Amounts are
+labelled exact currency minor units, quantities exact US gallons. XLSX uses
+typed text and no formulas/links; values over 30000 UTF-16 code units use labelled
+ordered text segments on `Long exact text` (concatenate without separators),
+avoiding Excel's cell-size limit without rounding or truncation. CSV uses UTF-8
+BOM, CRLF and quoted/escaped fields; formula-like/control-prefixed values gain
+one leading apostrophe as their safe representation. Original leading apostrophes
+are also prefixed once, so removing exactly one leading apostrophe is lossless and
+cannot collide with literal business text. CSV cannot control consumer
+numeric type inference; XLSX provides exact typed preservation. Print is a
+self-contained HTML download opened with the browser Print command.
+
+Files live only in request memory and are discarded after private delivery;
+there is no export object store, public URL, server retention job or share link.
+Fixed MIME, generated UUID/revision filenames, attachment (inline for print),
+nosniff, no-referrer and private/no-store headers protect responses. Independent
+current export policy and guarded same-revision reads run before and after
+rendering. More authority never expands the selected frozen projection.
+The legacy internal `financial_reports` permission feature names the reporting
+grant; it does not authorize financial-statement or tax output.
+
+POST `/reports` accepts `format=json` and a closed `ReportRequest`, returning
+`operation_id`. GET `/reports/operations/{reportId}` distinguishes queued,
+processing, available and failed. GET `/reports/{reportId}` returns an immutable
+`ReportRevision` plus current freshness. Its `/rows` and `/inputs` collections
+page the shared `ReportDay` and source references. Page tokens conceal offsets,
+bind actor/session/tenant/grant/report/collection/limit and retain their original
+exclusive fifteen-minute expiry. Every page reauthorizes the whole frozen scope.
+
+Inferred operating bounds: seven locations, 366 inclusive dates, years 2000–2199,
+100 rows or source references per page. Daily has equal endpoints; weekly is
+Monday–Sunday; monthly/yearly cover complete local calendar months/years; custom
+is any permitted ordered inclusive range. These are resource limits, not monetary
+limits. Aggregate money uses signed canonical integer strings with PostgreSQL's
+unconstrained numeric range, matching BM-019 aggregate limits. Fuel uses exact US
+gallon strings; summary sums are not constrained by individual reading limits.
+Additional inferred generation guards cap each location/date at 1000 Fuel
+worksheets, 1000 expected EBT shifts and 1000 PNC windows. Exceeding a guard fails
+the whole generation; it never silently truncates the published representation.
+
+Report view requires current exact-location Operations view/operations.* and
+financial_reports view/reports.* for every location. Employee historical report
+generation is denied; personal pay and schedule capabilities remain separate.
+POS sales and Payroll additionally use their own feature/field chains. Missing
+sales authority conceals sales existence. Restricted payouts are explicitly
+non-payroll subtotals and contain no private payroll counts, refs or derived
+totals. Advances, private reasons/notes and storage details are absent. Approved
+READ_ONLY/FULL support requires reports plus Operations scope, with their current
+fields/window. Support Payroll requires explicit approved `payroll.*`; the public
+literal `*` field alone cannot authorize that projection (migration 088).
+Existing support scope does not confer sales_categories access.
+Any reader with sufficient current report/source rights may retrieve the frozen
+projection; greater rights do not recalculate a restricted snapshot.
+
+Generation claims the existing durable queue with SKIP LOCKED and uses one
+repeatable-read transaction for the entire selected source state. It checks and
+locks current authority before calculation and before publication; time expiry
+still denies. Reporting jobs retain the exact originating session and require it
+to remain current. D-42's durable session-independent capture exception is PNC
+specific and is not inferred for reporting. A failed job exposes a generic failed
+state and publishes no partial snapshot. A new explicit request can recover;
+source-triggered retries resume after a later successful publication.
+
+An affecting committed source event appends a projection-scoped dirty reference.
+The worker publishes a new immutable version and a single reference-only
+`report.revision.published.v1` event. Generation clears only dirt visible in its
+snapshot; a concurrent source commit remains pending for a following revision.
+Old source rows, report rows, calendars and source revision references are retained.
+PNC comparison freshness also follows BM-019's independent location epoch. A
+next-business-date Safe Drop can invalidate a report containing the preceding
+PNC local-start date; additive migration 086 propagates that dependency to stored
+non-stale comparisons without relabeling the ordinary business date.
+Freshness is current, revision_pending or superseded; it does not certify source
+completeness. BM-026 revision notices require the recipient's rights to the entire
+frozen report projection, preventing private-source activity leaking via counts.
+
+Lottery and EBT enablement are live location settings, including for historical
+report dates. A committed boolean transition invalidates every existing report
+series selecting that tenant/location, across all its dates; it has no narrower
+effective-date interval. The existing worker coalesces pending work per series.
+Same-value saves and idempotent replay do not invalidate reports. Disabled Lottery
+is `null` with zero enabled-day coverage and null summary amounts; disabled EBT
+has state `disabled` with null subtotal and coverage. These exclusions never mean
+recorded numeric zero. Re-enabling restores the eligible retained source records
+in a new revision. Old published rows, inputs and settings-derived context stay
+immutable. Internal settings routing carries references only and is not a new
+public event or notification type (additive migration 089).
+
+Daily rows preserve independent POS receipt/review, missing sales/Void, PNC report
+receipt/comparison, Fuel reading/coverage, EBT coverage and three Lottery pairs.
+Current active heads alone contribute economic amounts; historical versions and
+cancelled heads do not add again. An evidenced sale must match the current exact
+received POS report/version/evidence. EBT remains tender; Safe Drops remain cash
+movements; PNC remains an independent half-open local window comparison. Fuel
+expected closing requires confirmed deliveries and readings; missing is null.
+Lottery difference is Actual−Registered for each component.
+
+Period summaries partition location/currency/timezone/cutoff, retain coverage
+counts beside partial source sums, and never add EBT, movements or reconciliation
+to POS gross. Fuel summary totals sold/delivered only per grade/tank, with explicit
+recorded-day counts; it does not sum stock readings. PNC summary groups its own
+timezone/cutoff/currency/safe identity and sums only valid matched/mismatch runs;
+stale/missing comparison coverage remains visible. Frozen business-day settings
+override current settings and are preserved with every row. No absent evidence
+certifies completeness, attendance, profit or audited statements.
+
+BM-027B must render this exact representation, preserving strings, nulls, units,
+partial coverage, revision and provenance rather than recalculating source totals.
+Exports require independent current export permission plus source-field rights,
+private storage and reauthorization on fetch. CSV/XLSX must neutralize formula
+prefixes (`=`, `+`, `-`, `@`, tabs/control characters) in untrusted text; exact
+money/quantity strings must survive spreadsheet precision limits. Use generated
+allowlisted filenames, fixed extensions/media types and attachment headers; no
+source notes or user filenames in paths, links or public metadata. Abort revoked
+or expired access, including continuations. No renderer or public artifact URL is
+implemented in this stage.
+
+
+BM-027A R2 (migration 090) narrows `ReportCalendar.persisted` to **retained
+calendar used by this authorized projection**. With full independent Payroll
+rights, all retained days remain authoritative. Without Payroll detail, a retained
+day is used only when required by an included public day-bound source: active
+Safe Drop/non-Payroll payout, current POS receipt, gas Fuel worksheet, enabled
+frozen EBT day (including its retained roster), or active enabled Lottery. PNC
+alone does not establish a persisted business day. Otherwise the complete calendar comes from public
+location configuration at generation, using the canonical independent local/DST
+endpoint resolver; `persisted=false` describes that derived context. This rule
+applies before amounts, roster completeness and summary partitioning are derived.
+It changes no operational occurrence classification or source day. Authorized
+amounts always retain their own source day and exact currency. Historical report
+context remains frozen; greater read authority never expands the stored projection.
+
+Pre-090 restricted materializations cannot reliably establish this basis. They
+remain byte-preserved but uniformly unavailable through status/detail/row/input
+reads and revision-notification eligibility, regardless of hidden activity or the
+reader's greater current authority. The additive `metadata_policy_version` marks
+existing revisions 1 and future revisions 2; it is internal and immutable. New
+explicit generation produces a safe next version with the same history chain.
+Full Payroll-authorized historical snapshots remain readable unchanged. The
+uniform legacy restriction is deliberate fail-closed remediation, not deletion,
+economic recalculation, permission widening, or a hidden-source-dependent error.
+
+Report operation status reads use one repeatable-read transaction, matching the
+worker's atomic publication. `available` always names the published immutable
+report; an in-flight publication may instead be observed as processing with a
+null report ID. Current authority and wall-clock grant expiry are still checked.
+This prevents combining an older request row with a newer succeeded job row;
+other interactive report read isolation remains unchanged.

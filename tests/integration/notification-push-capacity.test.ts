@@ -1,5 +1,6 @@
+import {writeTestEvidence} from '../support/test-evidence.js';
 import {randomUUID} from 'node:crypto';
-import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {expect,it} from 'vitest';
 import * as db from '@bm/database';
 import {migrationFixture} from '../support/settings-migration-fixture.js';
@@ -8,7 +9,7 @@ import {required} from '../support/required-value.js';
 if(existsSync('.env'))process.loadEnvFile('.env');
 const head='083_bm026_push_binding_capacity.sql';
 const command=(endpoint=`https://push.example.invalid/${randomUUID()}`)=>({endpoint,p256dh:'B'.repeat(87),auth:'a'.repeat(22)});
-const evidence=(name:string,value:unknown)=>{mkdirSync('.local/bm026-r1',{recursive:true});writeFileSync(`.local/bm026-r1/${name}.json`,JSON.stringify(value,null,2));};
+const evidence=(name:string,value:unknown)=>{writeTestEvidence(`${name}.json`,value);};
 async function subscriptions(f:Awaited<ReturnType<typeof migrationFixture>>,tenant:string){return (await f.owner.query('SELECT * FROM bm.notification_subscriptions WHERE tenant_id=$1 ORDER BY id',[tenant])).rows;}
 
 it('BM-026 R1 executable 082 parent reproduction, populated over-limit preservation, fault rollback, clean migration and replay',async()=>{

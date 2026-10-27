@@ -1,6 +1,6 @@
 import {required} from '../support/required-value.js';
 import {randomUUID} from 'node:crypto';
-import {mkdirSync} from 'node:fs';
+import {screenshotEvidencePath} from '../support/test-evidence.js';
 import {expect,test,type BrowserContext} from '@playwright/test';
 import * as db from '../../packages/database/dist/index.js';
 import {actorContext,createHttpTenant,createTenantActor,createSupportActor,grantPermission,inspectionPool,mutationHeaders,runtimePool} from './bm013-http-helpers.js';
@@ -100,7 +100,7 @@ test('BM-026 authenticated HTTP inbox privacy, current-authority detail, read/un
   expect((await employee.request.get(`/api/v1/me/notifications/${id}`,{headers})).status()).toBe(401);
  }finally{await Promise.all(contexts.map(c=>c.close()));await f.close();}
 });
-for(const width of [1280,390])test(`BM-026 inbox/preferences keyboard, push opt-in/denial, recovery and privacy at ${width}px`,async({browser})=>{
+for(const width of [1280,390])test(`BM-026 inbox/preferences keyboard, push opt-in/denial, recovery and privacy at ${width}px`,async({browser},testInfo)=>{
  const f=await setup(`Synthetic BM026 ${width}`,21),context=await actorContext(browser,f.f.owner);
  try{
   await context.addInitScript(()=>{
@@ -126,7 +126,7 @@ for(const width of [1280,390])test(`BM-026 inbox/preferences keyboard, push opt-
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByRole('button',{name:'Retry inbox'})).toBeVisible();await expect(page.getByText('22 unread',{exact:true})).toBeVisible();
   await page.unroute('**/api/v1/me/notifications?*');await page.getByRole('button',{name:'Retry inbox'}).click();await expect(page.getByRole('button',{name:'Retry inbox'})).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
-  mkdirSync('.local/bm026-evidence',{recursive:true});await page.screenshot({path:`.local/bm026-evidence/inbox-${width}.png`,fullPage:true});
+  await page.screenshot({path:screenshotEvidencePath(testInfo,`inbox-${width}.png`),fullPage:true});
   await f.inspect.query('DELETE FROM bm_auth.sessions WHERE id=$1',[f.f.owner.sessionId]);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expect(page.getByText('Access denied or revoked. Protected information has been cleared.').first()).toBeVisible();await expect(page.getByRole('button',{name:'Mark read',exact:true})).toHaveCount(0);
  }finally{await context.close();await f.close();}

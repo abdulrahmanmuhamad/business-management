@@ -1,5 +1,6 @@
+import {writeTestEvidence} from '../support/test-evidence.js';
 import {randomUUID} from 'node:crypto';
-import {existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {afterAll,beforeAll,expect,it} from 'vitest';
 import * as db from '@bm/database';
@@ -109,7 +110,7 @@ it('uses retained local business calendars across DST, partitions locations and 
  let after='0';const seen:Record<string,unknown>[]=[];for(let i=0;i<10;i++){const page=await db.readOperationalReport<{items:Record<string,unknown>[];next_ordinal:string|null}>(runtime,{sessionId:f.owner.sessionId,kind:'rows',id:result.id,limit:1,afterOrdinal:after});seen.push(...page.items);if(page.next_ordinal===null)break;after=page.next_ordinal;}
  expect(seen).toEqual(result.rows);expect(new Set(seen.map(x=>`${x.location_id}:${x.business_date}`)).size).toBe(6);
  const oracle=(await inspect.query('SELECT data FROM bm.reporting_rows WHERE tenant_id=$1 AND report_id=$2 ORDER BY ordinal',[f.tenantId,result.id])).rows.map(x=>x.data);expect(seen).toEqual(oracle);
- mkdirSync('.local/bm027-evidence',{recursive:true});const plan=(await inspect.query('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT data FROM bm.reporting_rows WHERE tenant_id=$1 AND report_id=$2 AND ordinal>1 ORDER BY ordinal LIMIT 2',[f.tenantId,result.id])).rows;writeFileSync('.local/bm027-evidence/initial-page-plan.json',JSON.stringify(plan,null,2));
+ const plan=(await inspect.query('EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) SELECT data FROM bm.reporting_rows WHERE tenant_id=$1 AND report_id=$2 AND ordinal>1 ORDER BY ordinal LIMIT 2',[f.tenantId,result.id])).rows;writeTestEvidence("initial-page-plan.json",plan);
 });
 it('rechecks queued authority, rejects worker forgery and proves genuine concurrent SKIP LOCKED claims',async()=>{
  const partner=await actor('partner');await grants(partner.member);const key=randomUUID();

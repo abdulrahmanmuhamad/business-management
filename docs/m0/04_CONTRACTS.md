@@ -302,6 +302,18 @@ Freshness is current, revision_pending or superseded; it does not certify source
 completeness. BM-026 revision notices require the recipient's rights to the entire
 frozen report projection, preventing private-source activity leaking via counts.
 
+Lottery and EBT enablement are live location settings, including for historical
+report dates. A committed boolean transition invalidates every existing report
+series selecting that tenant/location, across all its dates; it has no narrower
+effective-date interval. The existing worker coalesces pending work per series.
+Same-value saves and idempotent replay do not invalidate reports. Disabled Lottery
+is `null` with zero enabled-day coverage and null summary amounts; disabled EBT
+has state `disabled` with null subtotal and coverage. These exclusions never mean
+recorded numeric zero. Re-enabling restores the eligible retained source records
+in a new revision. Old published rows, inputs and settings-derived context stay
+immutable. Internal settings routing carries references only and is not a new
+public event or notification type (additive migration 089).
+
 Daily rows preserve independent POS receipt/review, missing sales/Void, PNC report
 receipt/comparison, Fuel reading/coverage, EBT coverage and three Lottery pairs.
 Current active heads alone contribute economic amounts; historical versions and

@@ -1,5 +1,6 @@
+import {writeTestEvidence} from '../support/test-evidence.js';
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -379,8 +380,8 @@ describe("P1-GAP-03 R1 focused proof", () => {
       (SELECT count(*)::int FROM bm.unscheduled_work WHERE tenant_id=$1) requests`, [target.tenantId])).rows[0];
     expect(counts).toEqual({ assignments: 5026, logs: 3002, requests: 3001 });
     expect(JSON.stringify(plans)).toContain("weekly");
-    mkdirSync(resolve(process.cwd(), ".local/r1-evidence"), { recursive: true });
-    writeFileSync(resolve(process.cwd(), ".local/r1-evidence/query-plans.json"), JSON.stringify({ counts, selected: { assignments: 26, logs: 2, requests: 1, rows: 28 }, traversal: { first: 25, later: 3, complete: true }, plans }, null, 2));
+
+    writeTestEvidence("query-plans.json",{ counts, selected: { assignments: 26, logs: 2, requests: 1, rows: 28 }, traversal: { first: 25, later: 3, complete: true }, plans });
   });
   it("R1-05 direct linked-log correction invokes exception re-review rather than retaining approval", async () => {
     const target = await fixture("r1-direct-rereview"), subject = await member(target, "r1-direct-employee", "employee");

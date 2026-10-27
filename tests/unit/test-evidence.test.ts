@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, expect, it } from "vitest";
-import { evidenceRoot, screenshotEvidencePath, writeQueryPlanEvidence } from "../support/test-evidence";
+import { evidenceRoot, screenshotEvidencePath, writeQueryPlanEvidence, writeTestEvidence } from "../support/test-evidence";
 
 const owned: string[] = [];
 function fixture(): string {
@@ -15,6 +15,17 @@ function fixture(): string {
   return directory;
 }
 afterEach(() => { for (const directory of owned.splice(0)) rmSync(directory, { recursive: true }); });
+
+it("retains repeated named artifacts in separate ignored directories", () => {
+  const repository = fixture();
+  const first = writeTestEvidence("history.json", { revision: 1 }, undefined, repository);
+  const original = readFileSync(first);
+  const second = writeTestEvidence("history.json", { revision: 2 }, undefined, repository);
+  expect(first).not.toBe(second);
+  expect(readFileSync(first)).toEqual(original);
+  expect(JSON.parse(readFileSync(second, "utf8"))).toEqual({ revision: 2 });
+  expect(() => writeTestEvidence("../history.json", {}, undefined, repository)).toThrow();
+});
 
 it("creates missing default directories and writes beneath the ignored root", () => {
   const repository = fixture();

@@ -6,6 +6,19 @@ export interface OperationalReportRequest {
  readonly from_date:string; readonly through_date:string; readonly format:'json';
 }
 interface ReportSession {readonly sessionId:string;readonly supportGrantId?:string}
+export function getOperationalReportLocation(pool:DatabasePool,input:ReportSession&{locationId:string}){
+ return withApplicationTransaction(pool,async c=>{
+  const r=await c.query<{result:{id:string;name:string;location_type:'gas_station'|'restaurant'}}>('SELECT bm.reporting_location_identity($1,$2,$3) result',[input.sessionId,input.supportGrantId??null,input.locationId]);
+  if(!r.rows[0])throw Error('Report unavailable.');return r.rows[0].result;
+ });
+}
+export function discoverOperationalReports<T=Record<string,unknown>>(pool:DatabasePool,input:ReportSession&{locationId:string;anchorId?:string;afterId?:string;limit?:number}) {
+ return withApplicationTransaction(pool,async c=>{
+  const r=await c.query<{result:{items:T[];next_id:string|null}}>('SELECT bm.reporting_discover($1,$2,$3,$4,$5,$6) result',
+   [input.sessionId,input.supportGrantId??null,input.locationId,input.anchorId??null,input.afterId??null,input.limit??20]);
+  if(!r.rows[0])throw Error('Report unavailable.');return r.rows[0].result;
+ });
+}
 export function requestOperationalReport(pool:DatabasePool,input:ReportSession&{command:OperationalReportRequest;idempotencyKey:string}) {
  return withApplicationTransaction(pool,async c=>{
   const r=await c.query<{result:{operation_id:string}}>('SELECT bm.reporting_request($1,$2,$3::jsonb,$4) result',

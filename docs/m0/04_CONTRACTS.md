@@ -243,7 +243,43 @@ proposed fallback defaults and actual validation.
 ## BM-027A operational reporting
 
 BM-027A implements the report producer and authoritative JSON representation.
-Production report UI, PDF/XLSX/CSV/print renderers and download remain BM-027B.
+BM-027B adds production presentation, PDF/XLSX/CSV/print and private downloads.
+Its explicitly authorized narrow Foundation extension (migration 091) adds
+GET `/reports?location={locationId}` and GET `/reports/{reportId}/history?location={locationId}`.
+Both return the existing closed `ReportRevisionPage`, use UUID keyset order and
+bounded 1–100 pages (default 20), and accept an opaque fifteen-minute cursor bound
+to actor/session/tenant/grant/location/anchor/limit. Catalog lists readable latest
+series revisions; history requires a readable anchor and independently readable
+revisions of that series. Uniform legacy quarantine is applied before paging.
+No raw series identity, hidden count or inaccessible latest revision is exposed.
+The UI sorts loaded history by version; further pages remain explicit.
+Migration 092 supplies only report-authorized location id/name/type to the
+Reports shell, with current report+Operations checks before and after lookup.
+It does not grant About or settings access and adds no public API shape.
+
+GET `/reports/{reportId}/download?format=pdf|xlsx|csv|print` captures that exact
+revision and verifies complete bounded day traversal (at most 2562 day/location
+rows). Presentation has inferred 100000-line and 10000000-text-character bounds; exceeding either
+fails the whole download. No partial success is returned. Every renderer uses
+one shared presentation projection, preserving canonical string values and
+qualifying coverage rather than computing new business totals. Amounts are
+labelled exact currency minor units, quantities exact US gallons. XLSX uses
+typed text and no formulas/links; values over 30000 UTF-16 code units use labelled
+ordered text segments on `Long exact text` (concatenate without separators),
+avoiding Excel's cell-size limit without rounding or truncation. CSV uses UTF-8
+BOM, CRLF and quoted/escaped fields; formula-like/control-prefixed values gain
+one leading apostrophe as their safe representation. Original leading apostrophes
+are also prefixed once, so removing exactly one leading apostrophe is lossless and
+cannot collide with literal business text. CSV cannot control consumer
+numeric type inference; XLSX provides exact typed preservation. Print is a
+self-contained HTML download opened with the browser Print command.
+
+Files live only in request memory and are discarded after private delivery;
+there is no export object store, public URL, server retention job or share link.
+Fixed MIME, generated UUID/revision filenames, attachment (inline for print),
+nosniff, no-referrer and private/no-store headers protect responses. Independent
+current export policy and guarded same-revision reads run before and after
+rendering. More authority never expands the selected frozen projection.
 The legacy internal `financial_reports` permission feature names the reporting
 grant; it does not authorize financial-statement or tax output.
 

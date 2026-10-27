@@ -167,8 +167,8 @@ export async function grantPermission(
   target: HttpTenant,
   actor: HttpActor,
   locationId: string | null,
-  feature: "operations" | "payroll" | "evidence" | "schedules",
-  actions: readonly ("view" | "create" | "edit" | "cancel" | "manage_settings")[],
+  feature: "operations" | "payroll" | "evidence" | "schedules" | "financial_reports",
+  actions: readonly ("view" | "create" | "edit" | "cancel" | "manage_settings" | "export")[],
   fields: readonly string[]
 ): Promise<string> {
   if (actor.membershipId === undefined) throw new Error("Tenant membership required for delegation.");
@@ -259,10 +259,11 @@ export async function createSupportActor(
     readonly mode?: "READ_ONLY" | "FULL";
     readonly status?: "approved" | "revoked";
     readonly expires?: "future" | "past";
+    readonly endsAt?: string;
     readonly locations?: readonly string[];
-    readonly actions?: readonly ("view" | "create" | "settings")[];
+    readonly actions?: readonly ("view" | "create" | "settings" | "export")[];
     readonly fields?: readonly string[];
-    readonly recordTypes?: readonly ("operations" | "payroll" | "evidence" | "scheduling")[];
+    readonly recordTypes?: readonly ("operations" | "payroll" | "evidence" | "scheduling" | "reports")[];
     readonly selected?: boolean;
   }
 ): Promise<HttpActor> {
@@ -291,15 +292,15 @@ export async function createSupportActor(
      VALUES ($1,$2,$3,$4,$5::uuid[],bm.support_internal_features($6::text[]),
        bm.support_internal_actions($7::text[]),bm.support_internal_fields($8::text[]),
        statement_timestamp()-interval '2 minutes',
-       CASE WHEN $9='past' THEN statement_timestamp()-interval '1 minute'
-            ELSE statement_timestamp()+interval '1 hour' END,
+       COALESCE($13::timestamptz,CASE WHEN $9='past' THEN statement_timestamp()-interval '1 minute'
+            ELSE statement_timestamp()+interval '1 hour' END),
        $10,$3,$11,statement_timestamp()-interval '1 minute',$6::text[],$7::text[],$8::text[],1,
        CASE WHEN $10='revoked' THEN statement_timestamp() ELSE NULL END,
        CASE WHEN $10='revoked' THEN $12::uuid ELSE NULL END,
        CASE WHEN $10='revoked' THEN 'owner' ELSE NULL END)`,
     [target.tenantId, grantId, userId, input.mode, [...locations], [...recordTypes],
       [...actions], [...fields], input.expires ?? "future", input.status ?? "approved",
-      target.owner.membershipId, target.owner.userId]
+      target.owner.membershipId, target.owner.userId, input.endsAt ?? null]
   );
   const session = await createSession(runtime, userId,
     selected ? target.tenantId : null, selected ? grantId : null);

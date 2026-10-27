@@ -9,7 +9,8 @@ const nextConfig: NextConfig = {
   agentRules: false,
   output: "standalone",
   outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
-  serverExternalPackages: ["pdfjs-dist"],
+  serverExternalPackages: ["pdfjs-dist", "pdfkit", "exceljs"],
+  outputFileTracingIncludes: { '/api/v1/reports/*/download': ['./assets/report-font/*'] },
   transpilePackages: ["@bm/database", "@bm/ui"]
 };
 

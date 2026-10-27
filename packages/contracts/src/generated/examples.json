@@ -8807,6 +8807,25 @@
         "through_date": "2024-12-31",
         "format": "json"
       }
+    },
+    {
+      "name": "BM-027B authorized empty discovery",
+      "schema": "ReportRevisionPage",
+      "valid": true,
+      "value": {
+        "items": [],
+        "next_cursor": null
+      }
+    },
+    {
+      "name": "BM-027B discovery rejects hidden count",
+      "schema": "ReportRevisionPage",
+      "valid": false,
+      "value": {
+        "items": [],
+        "next_cursor": null,
+        "total": 1
+      }
     }
   ],
   "scenario_index": {

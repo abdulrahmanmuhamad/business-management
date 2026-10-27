@@ -35,9 +35,27 @@ async function actor(role:'partner'|'manager'|'employee',loc=f.locations[0]){
  const sid=randomUUID();await runtime.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '4 hours','passkey',clock_timestamp(),$4)`,[sid,user,randomUUID(),f.tenantId]);
  return {user,member,sid,assignment};
 }
-async function grants(member:string,loc=f.locations[0],sales=false){for(const feature of ['operations','financial_reports',...(sales?['sales_categories']:[])] as const)await db.delegatePermission(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectMembershipId:member,
+async function grants(member:string,loc=f.locations[0],sales=false){for(const feature of ['operations','financial_reports',...(sales?['sales_categories' as const]:[])] as const)await db.delegatePermission(runtime,{tenantId:f.tenantId,actorUserId:f.owner.userId,subjectMembershipId:member,
  grant:{locationId:loc,feature,actions:['view'],fields:[feature==='financial_reports'?'reports.*':'operations.*'],canDelegate:false},idempotencyKey:randomUUID()});}
 async function drop(units:string,date='2026-01-01',loc=f.locations[0]){return db.createSafeDrop(runtime,{sessionId:f.owner.sessionId,locationId:loc,occurredAt:`${date}T12:00:00Z`,category:'Reg Safe',pncMachineId:null,amount:{currency:'USD',minorUnits:units},idempotencyKey:randomUUID()});}
+it('discovers only complete authorized projections and traverses revision history without hidden counts',async()=>{
+ const loc=f.locations[2],manager=await actor('manager',loc),employee=await actor('employee',loc);await grants(manager.member,loc);
+ const cmd={...command(),location_ids:[loc],from_date:'2026-09-01',through_date:'2026-09-01'};
+ const ownerReport=await publish(cmd),first=await publish(cmd,manager.sid),second=await publish(cmd,manager.sid);
+ const scope={sessionId:manager.sid,locationId:loc};
+ const catalog=await db.discoverOperationalReports<{id:string}>(runtime,scope);
+ expect(catalog.items.map(r=>r.id)).toContain(second.id);expect(catalog.items.map(r=>r.id)).not.toContain(ownerReport.id);
+ expect(Object.keys(catalog).sort()).toEqual(['items','next_id']);
+ const history=await db.discoverOperationalReports<{id:string}>(runtime,{...scope,anchorId:first.id,limit:1});
+ expect(history.items).toHaveLength(1);expect(history.next_id).toBeTruthy();
+ const tail=await db.discoverOperationalReports<{id:string}>(runtime,{...scope,anchorId:first.id,limit:1,afterId:required(history.next_id)});
+ expect(new Set([...history.items,...tail.items].map(r=>r.id))).toEqual(new Set([first.id,second.id]));expect(tail.next_id).toBeNull();
+ for(const input of [{...scope,locationId:f.locations[1]},{...scope,anchorId:ownerReport.id},{...scope,anchorId:randomUUID()},{...scope,sessionId:employee.sid}])await expect(db.discoverOperationalReports(runtime,input)).rejects.toMatchObject({code:'BM404'});
+ await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive' WHERE tenant_id=$1 AND id=$2",[f.tenantId,manager.assignment]);
+ await expect(db.discoverOperationalReports(runtime,scope)).rejects.toMatchObject({code:'BM404'});
+ await expect(db.withWorkerTransaction(worker,c=>c.query('SELECT bm.reporting_discover($1,NULL,$2,NULL,NULL,20)',[f.owner.sessionId,loc]))).rejects.toMatchObject({code:'42501'});
+ await expect(db.withApplicationTransaction(runtime,c=>c.query('SELECT bm.reporting_visible_revision($1,NULL,$2)',[f.owner.sessionId,first.id]))).rejects.toMatchObject({code:'42501'});
+});
 it('publishes one exact immutable daily representation through the real worker boundary',async()=>{
  const request=await db.requestOperationalReport(runtime,{sessionId:f.owner.sessionId,command:command(),idempotencyKey:randomUUID()});
  expect(await db.readOperationalReport(runtime,{sessionId:f.owner.sessionId,kind:'status',id:request.operation_id})).toMatchObject({state:'queued',report_id:null});

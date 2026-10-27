@@ -8,6 +8,42 @@
   font-synthesis: none;
 }
 
+.reports-workspace { display: grid; gap: 1rem; min-width: 0; }
+.report-controls, .report-catalog, .report-document { padding: 1.25rem; background: white; border: 1px solid #dce5ec; border-radius: .75rem; min-width: 0; }
+.report-controls form { display:flex; flex-wrap:wrap; align-items:end; gap:1rem; }
+.report-controls label { display:grid; gap:.35rem; }
+.report-controls input, .report-controls select { padding:.65rem; max-width:100%; min-width:0; border:1px solid #b5c7cf; border-radius:.35rem; }
+.report-controls button { margin:.5rem .5rem .5rem 0; padding:.65rem .9rem; border:1px solid #426674; border-radius:.4rem; background:#edf5f7; color:#123a48; cursor:pointer; }
+.report-controls button:disabled { opacity:.55; cursor:default; }
+.report-controls form p { flex-basis:100%; }
+.report-document header p { overflow-wrap:anywhere; }
+.report-table-scroll { overflow-x:auto; }
+.report-table { border-collapse:collapse; width:100%; font-size:.85rem; }
+.report-table th, .report-table td { text-align:left; vertical-align:top; padding:.6rem; border-bottom:1px solid #dce5ec; overflow-wrap:anywhere; white-space:pre-wrap; }
+.report-table th { background:#eaf2f4; }
+.report-table td:nth-child(6) { font-variant-numeric:tabular-nums; min-width:12rem; }
+@media (max-width:600px) {
+ .report-controls form, .report-controls label { display:grid; width:100%; }
+ .report-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+ .report-table tr { display:block; border-bottom:2px solid #a8bdc5; padding:.5rem 0; }
+ .report-table td { display:grid; grid-template-columns:40% minmax(0,1fr); gap:.5rem; }
+ .report-table td::before { content:attr(data-label); font-weight:650; }
+ .report-table td:nth-child(6) { min-width:0; }
+}
+@media print {
+ @page { size:A4 landscape; margin:12mm; }
+ body, html { background:white; min-width:0; }
+ .app-shell { display:block; }
+ .sidebar, .top-bar, .skip-link, .report-controls, .report-catalog, .support-banner, .reports-workspace > .module-hero { display:none !important; }
+ .report-document { border:0; padding:0; }
+ .report-table-scroll { overflow:visible; }
+ .report-table { table-layout:fixed; font-size:8pt; }
+ .report-table thead { position:static; width:auto; height:auto; clip-path:none; display:table-header-group; }
+ .report-table tr { display:table-row; break-inside:avoid; }
+ .report-table td { display:table-cell; min-width:0 !important; }
+ .report-table td::before { content:none; }
+}
+
 * { box-sizing: border-box; }
 html { min-width: 20rem; background: #f4f7fb; }
 body { min-width: 20rem; min-height: 100vh; margin: 0; overflow-x: hidden; background: #f4f7fb; }

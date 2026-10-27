@@ -9,9 +9,11 @@ import {consumeBusinessReadRateLimit,consumeBusinessMutationRateLimit} from './b
 
 const headers={'cache-control':'no-store, private',pragma:'no-cache'};
 const response=(data:unknown,status=200)=>Response.json(data,{status,headers});
-const error=(code:string,status:number)=>response({code,request_id:randomUUID(),message:'The requested report is unavailable.'},status);
-function failure(e:unknown){const c=databaseErrorCode(e);return ['BM404','42501','23503'].includes(c)?error('NOT_FOUND',404):['BM409','23505','40001','40P01'].includes(c)?error('STATE_CONFLICT',409):['BM422','22P02','22003','22007','22008'].includes(c)?error('INVALID_FIELDS',422):error('UNAVAILABLE',503);}
-async function current(request:Request){
+export const reportError=(code:string,status:number)=>response({code,request_id:randomUUID(),message:'The requested report is unavailable.'},status);
+const error=reportError;
+export function reportFailure(e:unknown){const c=databaseErrorCode(e);return ['BM404','42501','23503'].includes(c)?error('NOT_FOUND',404):['BM409','23505','40001','40P01'].includes(c)?error('STATE_CONFLICT',409):['BM422','22P02','22003','22007','22008'].includes(c)?error('INVALID_FIELDS',422):error('UNAVAILABLE',503);}
+const failure=reportFailure;
+export async function reportContext(request:Request){
  if(!(request.method==='GET'?requireSameOriginRead(request):requireSameOrigin(request)))return error('FORBIDDEN',403);
  const c=await authenticatedContext().catch(()=>undefined);
  if(c===undefined)return error('UNAVAILABLE',503);if(c===null)return error('UNAUTHENTICATED',401);
@@ -19,6 +21,7 @@ async function current(request:Request){
  const rate=request.method==='GET'?consumeBusinessReadRateLimit({...scope,sessionId:c.session.session.id,supportGrantId:c.policy.supportGrantId??null,locationId:'reports',operation:'reports.read'}):consumeBusinessMutationRateLimit({...scope,operation:'reports.request'});
  return rate.allowed?c:error('RATE_LIMITED',429);
 }
+const current=reportContext;
 export async function reportPOST(request:Request){
  const c=await current(request);if(c instanceof Response)return c;
  const key=posIdempotencyKey(request);

@@ -94,7 +94,7 @@ describe("BM-023 role labels and navigation", () => {
     expect(navigation.find((item) => item.id === "home")?.href).toBe("/?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "operations")?.href).toBe("/operations?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "workforce")?.href).toBe("/workforce?location=00000000-0000-4000-8000-000000000101");
-    expect(navigation.find((item) => item.id === "reports")?.href).toBeUndefined();
+    expect(navigation.find((item) => item.id === "reports")?.href).toBe("/reports?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "documents")?.href).toBeUndefined();
   });
 });

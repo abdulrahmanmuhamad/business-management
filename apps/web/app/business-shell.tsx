@@ -23,6 +23,7 @@ import {
 import { authorizedShellLocations } from "../lib/ui-shell-server";
 import { LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
 import { activeSupportExpiry } from '../lib/support-ui';
+import { authorize } from '@bm/domain';
 import { SupportBoundary, SupportDetails } from './support-boundary';
 
 export interface BusinessShellState {
@@ -56,7 +57,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const requestedLocation = typeof parameters.location === "string"
     ? parameters.location
     : parameters.location === undefined ? undefined : "invalid-selection";
-  const locations = await authorizedShellLocations(current);
+  const locations = await authorizedShellLocations(current,active==='reports');
   const selection = resolveLocationSelection(locations, requestedLocation);
   if (selection.invalidRequest) redirect(locationHref(selection.value));
 
@@ -69,7 +70,9 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const selectedLabel = selection.kind === "all"
     ? "All Managed Locations"
     : selection.kind === "location" ? selection.location.name : "No active location";
-  const navigation = shellNavigation(role, selection.value);
+  const navigation = shellNavigation(role, selection.value).filter(item=>item.id!=='reports'||locations.some(location=>
+    (selection.kind!=='location'||selection.location.locationId===location.locationId)&&
+    ['financial_reports','operations'].every(feature=>authorize(current.policy,{locationId:location.locationId,feature:feature as 'financial_reports'|'operations',action:'view',fields:[feature==='financial_reports'?'reports.*':'operations.*']}).allowed)));
   const options = [
     ...(canSelectAllManagedLocations(locations)
       ? [{ value: "all", label: "All Managed Locations" }]

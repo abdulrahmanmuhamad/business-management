@@ -17,7 +17,14 @@ session identity and recheck it, membership, all source/report rights and expiry
 before publication. Revocation denies report metadata, rows, inputs, operation
 status and pagination on the next request. Report revision notifications evaluate
 the entire frozen scope, including private field rights, before storage/counts.
-Export renderers remain BM-027B and require independent export authority.
+BM-027B downloads require independent current financial_reports export/reports.*
+at every stored location, in addition to the authoritative report read and all
+frozen source-field rights. The server checks export policy before collecting
+rows and freshly resolves policy after rendering, then rereads the same revision.
+Discovery/history filter every complete projection through the R2 guarded read;
+neither returns hidden counts or bypasses legacy quarantine. READ_ONLY support
+retains approved BM-027A report-output generation semantics and gains no business
+source mutation authority from viewing or exporting.
 
 BM-027A R2 applies this scope before calendar calculation. Restricted reports
 use a retained day only for included authorized day-bound sources; hidden-only

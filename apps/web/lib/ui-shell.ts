@@ -102,7 +102,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       { ...operations, label: "Scoped operations" },
       pos,
       { id: "settings", label: "Scoped settings", href: moduleHref("/settings", selection) },
-      { id: "reports", label: "Scoped reports", supportingText: "Available in a later milestone" }
+      { id: "reports", label: "Scoped reports", href: moduleHref('/reports', selection) }
     ];
   }
   return [
@@ -114,7 +114,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     pos,
     notifications,
     { id: "settings", label: "Settings and About", href: moduleHref("/settings", selection) },
-    { id: "reports", label: "Reports", supportingText: "Available in a later milestone" },
+    { id: "reports", label: "Reports", href: moduleHref('/reports', selection) },
     { id: "documents", label: "Documents", supportingText: "Available in a later milestone" },
     { id: "administration", label: "Administration", href: moduleHref("/administration", selection) }
   ];

@@ -263,7 +263,7 @@ export async function createSupportActor(
     readonly locations?: readonly string[];
     readonly actions?: readonly ("view" | "create" | "settings" | "export")[];
     readonly fields?: readonly string[];
-    readonly recordTypes?: readonly ("operations" | "payroll" | "evidence" | "scheduling" | "reports")[];
+    readonly recordTypes?: readonly ("locations" | "operations" | "payroll" | "evidence" | "scheduling" | "reports")[];
     readonly selected?: boolean;
   }
 ): Promise<HttpActor> {

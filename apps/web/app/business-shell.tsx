@@ -2,6 +2,7 @@ import {
   AccessBadge,
   AppShell,
   NavigationItem,
+  OutlineIcon,
   RoleBadge,
   Sidebar,
   TopBar
@@ -21,9 +22,11 @@ import {
   type ShellRole
 } from "../lib/ui-shell";
 import { authorizedShellLocations } from "../lib/ui-shell-server";
-import { LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
+import { AccountMenu, LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
 import { activeSupportExpiry } from '../lib/support-ui';
-import { authorize } from '@bm/domain';
+import { authorizedNavigation } from '../lib/shell-capabilities';
+import { listAccessibleMemberships } from '@bm/database';
+import { policyPool } from '../lib/server-context';
 import { SupportBoundary, SupportDetails } from './support-boundary';
 
 export interface BusinessShellState {
@@ -70,9 +73,9 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const selectedLabel = selection.kind === "all"
     ? "All Managed Locations"
     : selection.kind === "location" ? selection.location.name : "No active location";
-  const navigation = shellNavigation(role, selection.value).filter(item=>item.id!=='reports'||locations.some(location=>
-    (selection.kind!=='location'||selection.location.locationId===location.locationId)&&
-    ['financial_reports','operations'].every(feature=>authorize(current.policy,{locationId:location.locationId,feature:feature as 'financial_reports'|'operations',action:'view',fields:[feature==='financial_reports'?'reports.*':'operations.*']}).allowed)));
+  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy,
+    locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId));
+  const businesses = supportActive ? [] : await listAccessibleMemberships(policyPool(), current.session.user.id);
   const options = [
     ...(canSelectAllManagedLocations(locations)
       ? [{ value: "all", label: "All Managed Locations" }]
@@ -97,6 +100,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           <NavigationItem
             key={item.id}
             label={item.label}
+            icon={item.id}
             active={item.id === active}
             {...(item.href === undefined ? {} : { href: item.href })}
             {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
@@ -105,7 +109,8 @@ export async function BusinessShell({ active, searchParams, children }: Business
       </nav>
       <nav className="account-navigation" aria-label="Account navigation">
         <p className="navigation-label">Account</p>
-        <NavigationItem label="Account security" href="/account/security" />
+        <NavigationItem label="Account security" icon="account" href="/account/security" />
+        {supportActive ? <NavigationItem label="Technical dashboard" icon="settings" href="/platform" /> : null}
       </nav>
     </Sidebar>
   );
@@ -122,13 +127,12 @@ export async function BusinessShell({ active, searchParams, children }: Business
       }
       context={<LocationSwitcher key={selection.value} options={options} selectedValue={selection.value} />}
       account={
-        <a className="top-bar-profile" href="/account/security" aria-label={`Account security for ${userName}`}>
-          <span className="top-bar-profile__avatar" aria-hidden="true">{initials(userName)}</span>
-          <span className="top-bar-profile__copy">
-            <strong>{userName}</strong>
-            <span>{humanRole}</span>
-          </span>
-        </a>
+        <>
+          {navigation.some(item => item.id === 'notifications') ? <a className="header-notifications" href="/notifications" aria-label="Notifications"><OutlineIcon name="notifications" /></a> : null}
+          <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
+            businesses={businesses.map(business => ({ tenantId: business.tenantId, role: business.role }))}
+            selectedTenant={current.policy.tenantId ?? ''} support={supportActive} />
+        </>
       }
     />
   );

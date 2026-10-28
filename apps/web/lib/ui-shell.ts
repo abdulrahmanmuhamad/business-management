@@ -77,8 +77,8 @@ export function moduleHref(path: string, selection: string): string {
 }
 
 export function shellNavigation(role: ShellRole, selection = ""): readonly ShellNavigationItem[] {
-  const home: ShellNavigationItem = { id: "home", label: "Home", href: locationHref(selection) };
-  const operations: ShellNavigationItem = { id: "operations", label: role === "employee" ? "Live operations" : "Operations", href: moduleHref("/operations", selection) };
+  const home: ShellNavigationItem = { id: "home", label: role === "employee" ? "Home" : role === "support" ? "Scoped overview" : "Overview", href: locationHref(selection) };
+  const operations: ShellNavigationItem = { id: "operations", label: role === "employee" ? "Transactions" : "Operations", href: moduleHref("/operations", selection) };
   const schedule: ShellNavigationItem = { id: "schedule", label: role === "employee" ? "My schedule" : "Schedule", href: moduleHref("/schedule", selection) };
   const pay: ShellNavigationItem = { id: "pay", label: role === "employee" ? "My pay" : "Pay", href: moduleHref("/pay", selection) };
   const pos: ShellNavigationItem = { id: "pos", label: "POS reports", href: moduleHref("/pos", selection) };
@@ -89,11 +89,10 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       operations,
       { id: "my_entries", label: "My entries", href: "/my-entries" },
       schedule,
-      { id: "workforce", label: "My week", href: moduleHref("/workforce", selection) },
+      { id: "workforce", label: "My hours", href: moduleHref("/workforce", selection) },
       pay,
       pos,
-      notifications,
-      { id: "documents", label: "Documents", supportingText: "Available in a later milestone" }
+      notifications
     ];
   }
   if (role === "support") {
@@ -113,9 +112,10 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     pay,
     pos,
     notifications,
-    { id: "settings", label: "Settings and About", href: moduleHref("/settings", selection) },
+    { id: "my_entries", label: "My entries", href: "/my-entries" },
+    { id: "settings", label: "Location settings", href: moduleHref("/settings", selection) },
     { id: "reports", label: "Reports", href: moduleHref('/reports', selection) },
-    { id: "documents", label: "Documents", supportingText: "Available in a later milestone" },
+    { id: "documents", label: "Documents", supportingText: "Coming soon — document library is not available yet" },
     { id: "administration", label: "Administration", href: moduleHref("/administration", selection) }
   ];
 }

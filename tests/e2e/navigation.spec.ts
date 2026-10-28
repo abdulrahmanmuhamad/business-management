@@ -298,17 +298,17 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Manage account security" })).toBeFocused();
 
-  const sidebarHome = page.getByRole("link", { name: "Home" }).first();
+  const sidebarHome = page.getByRole("link", { name: "Overview", exact: true }).first();
   await expectFocusContrast(sidebarHome, page.locator(".sidebar"));
-  expect(await sidebarHome.evaluate((element) => getComputedStyle(element).outlineColor)).toBe("rgb(118, 191, 255)");
+  expect(await sidebarHome.evaluate((element) => getComputedStyle(element).outlineColor)).toBe("rgb(7, 90, 104)");
 
   const location = page.getByLabel("Location", { exact: true });
   await expectFocusContrast(location, page.locator(".top-bar"));
-  expect(await location.evaluate((element) => getComputedStyle(element).outlineColor)).toBe("rgb(20, 120, 204)");
+  expect(await location.evaluate((element) => getComputedStyle(element).outlineColor)).toBe("rgb(7, 90, 104)");
   await location.selectOption(fixture.locationAId);
   await expectFocusContrast(page.getByRole("button", { name: "Apply" }), page.locator(".top-bar"));
   await expectFocusContrast(
-    page.getByRole("link", { name: /Account security for/u }),
+    page.getByRole("button", { name: /Account menu for/u }),
     page.locator(".top-bar")
   );
   await expectFocusContrast(page.getByRole('button', { name: 'Refresh dashboard' }), page.locator('.module-stack').first());
@@ -384,6 +384,9 @@ test("employee shell is reduced and revoked locations disappear on the next requ
   try {
     fixture = await createTwoLocationTenant(pool, "BM-023 Employee");
     employee = await createAssignedUser(pool, fixture, "employee", [fixture.locationAId]);
+    await delegatePermission(pool, { tenantId: fixture.tenantId, actorUserId: fixture.ownerUserId,
+      subjectMembershipId: employee.membershipId, grant: { locationId: fixture.locationAId,
+        feature: 'operations', actions: ['view'], fields: ['operations.*'], canDelegate: false }, idempotencyKey: randomUUID() });
   } finally {
     await pool.end();
   }
@@ -391,7 +394,7 @@ test("employee shell is reduced and revoked locations disappear on the next requ
   await signInWithOtp(page, request, employee.email);
   await expect(page.getByText("Employee", { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Location", { exact: true })).toHaveValue(fixture.locationAId);
-  await expect(page.getByText("Live operations", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Transactions", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("My entries", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("My schedule", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("Administration", { exact: true })).toHaveCount(0);
@@ -455,7 +458,7 @@ test("phone navigation, location selection, focus, and account-security path are
   await expect(backdrop).toBeHidden();
 
   await page.keyboard.press("Enter");
-  const securityLink = page.getByRole("link", { name: "Account security" }).last();
+  const securityLink = page.getByRole('dialog', { name: 'Navigation menu' }).getByRole("link", { name: "Account security", exact: true });
   await expectFocusContrast(securityLink, page.locator(".mobile-navigation__panel"));
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/account\/security$/u);

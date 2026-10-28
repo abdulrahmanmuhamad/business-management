@@ -43,3 +43,38 @@ describe('FE-01 current server capability presentation', () => {
     expect(ids('manager', [evidence])).toContain('pos');
   });
 });
+
+describe('FE-01 R1 role-specific Administration capability', () => {
+  const about: EffectiveGrant = { locationId: null, feature: 'about', actions: ['view'], fields: ['*'], canDelegate: false };
+  const assignment: EffectiveGrant = { locationId: null, feature: 'location_assignments', actions: ['view', 'manage_assignments'], fields: ['*'], canDelegate: false };
+  const operations: EffectiveGrant = { locationId: 'a', feature: 'operations', actions: ['view', 'create', 'edit'], fields: ['operations.*'], canDelegate: true };
+  const schedules: EffectiveGrant = { locationId: 'a', feature: 'schedules', actions: ['view', 'create', 'edit', 'cancel', 'approve'], fields: ['schedule', 'operations.*'], canDelegate: true };
+
+  it('shows the exact QA partner combination without Operations/Schedules or delegation authority', () => {
+    expect(ids('partner', [about, assignment], ['a'])).toContain('administration');
+    expect(ids('partner', [about, assignment], ['b'])).toContain('administration');
+  });
+  it('requires current action and location authority instead of a partner role alone', () => {
+    expect(ids('partner', [about])).not.toContain('administration');
+    expect(ids('partner', [about, { ...assignment, actions: ['view'] }])).not.toContain('administration');
+    expect(ids('partner', [about, { ...assignment, locationId: 'a' }], ['b'])).not.toContain('administration');
+    expect(ids('partner', [about], ['a'])).not.toContain('administration');
+    expect(ids('partner', [about, assignment], [])).not.toContain('administration');
+  });
+  it('retains the manager ceiling including exact scope, delegation, actions and fields', () => {
+    const base = [about, { ...assignment, locationId: 'a', canDelegate: true }];
+    expect(ids('manager', base, ['a'])).not.toContain('administration');
+    expect(ids('manager', [...base, operations, schedules], ['a'])).toContain('administration');
+    expect(ids('manager', [...base, operations, schedules], ['b'])).not.toContain('administration');
+    expect(ids('manager', [...base, { ...operations, canDelegate: false }, schedules], ['a'])).not.toContain('administration');
+    expect(ids('manager', [...base, operations, { ...schedules, actions: ['view', 'create', 'edit', 'cancel'] }], ['a'])).not.toContain('administration');
+    expect(ids('manager', [...base, operations, { ...schedules, fields: ['schedule'] }], ['a'])).not.toContain('administration');
+    expect(ids('manager', [...base, operations, { ...schedules, locationId: 'b' }])).not.toContain('administration');
+  });
+  it('keeps owner reachability and excludes employee/support Administration entries', () => {
+    const owner = authorizedNavigation(shellNavigation('primary_owner'), 'primary_owner', { grants: [assignment] }, ['a']);
+    expect(owner.map(item => item.id)).toContain('administration');
+    expect(ids('employee', [about, assignment])).not.toContain('administration');
+    expect(authorizedNavigation(shellNavigation('support'), 'support', { grants: [assignment] }, ['a']).map(item => item.id)).not.toContain('administration');
+  });
+});

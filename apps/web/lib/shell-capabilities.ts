@@ -20,12 +20,13 @@ export function authorizedNavigation(items: readonly ShellNavigationItem[], role
         case "settings": return allowed(id, "about", "view", ["locations.settings"]);
         case "administration": return allowed(id, "memberships", "manage_assignments") ||
           (allowed(id, "location_assignments", "manage_assignments") &&
-            subject.grants.some(grant => grant.locationId === id && grant.feature === 'operations' && grant.canDelegate &&
+            // resolve_location_access_setup adds this delegation ceiling only for managers.
+            (role !== "manager" || (subject.grants.some(grant => grant.locationId === id && grant.feature === 'operations' && grant.canDelegate &&
               ['view', 'create', 'edit'].every(action => grant.actions.includes(action as PermissionAction)) &&
               (grant.fields.includes('*') || grant.fields.includes('operations.*'))) &&
             subject.grants.some(grant => grant.locationId === id && grant.feature === 'schedules' && grant.canDelegate &&
               ['view', 'create', 'edit', 'cancel', 'approve'].every(action => grant.actions.includes(action as PermissionAction)) &&
-              (grant.fields.includes('*') || ['schedule', 'operations.*'].every(field => grant.fields.includes(field))))) ||
+              (grant.fields.includes('*') || ['schedule', 'operations.*'].every(field => grant.fields.includes(field))))))) ||
           allowed(id, "sales_categories", "edit") || allowed(id, "sales_categories", "create");
         default: return false;
       }

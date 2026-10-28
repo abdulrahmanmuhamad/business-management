@@ -385,9 +385,10 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
 
     await employeePage.setViewportSize({ width: 390, height: 844 });
     await employeePage.goto(`/schedule?location=${locationId}`);
-    const ownCoveragePanel = employeePage.getByRole("heading", { name: "My Temporary Coverage" }).locator("..");
+    const ownCoveragePanel = employeePage.locator("details").filter({ has: employeePage.getByText("My temporary coverage", { exact: true }) });
+    await ownCoveragePanel.locator("summary").click();
     await expect(ownCoveragePanel.getByText("Synthetic BM-010 browser location")).toHaveCount(2);
-    await expect(ownCoveragePanel.getByText("active", { exact: true })).toBeVisible();
+    await expect(ownCoveragePanel.locator("p").filter({ hasText: / · active$/u })).toBeVisible();
 
     await activeCoverageRow.getByRole("button", { name: "Revoke" }).click();
     const revokePanel = ownerPage.getByRole("region", { name: "Confirm coverage revocation" });
@@ -397,8 +398,8 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
       "The selected coverage grant was revoked. Other valid authority may still apply."
     )).toBeVisible();
     await employeePage.reload();
-    await expect(employeePage.getByRole("heading", { name: "My Temporary Coverage" })
-      .locator("..").getByText("revoked", { exact: true }).last()).toBeVisible();
+    await ownCoveragePanel.locator("summary").click();
+    await expect(ownCoveragePanel.locator("p").filter({ hasText: / · revoked$/u }).last()).toBeVisible();
 
     const inspector = createDatabasePool(migrationDatabaseUrl);
     try {

@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   apiGet, apiSend, displayDateTime, idempotencyKey, moneyMinorUnits, sha256Hex,
   uploadEvidenceContent, type ApiRecord, type ApiState
 } from "../module-client-utils";
+
+import { authorityLost } from '../use-authorized-read';
 
 interface EntryPage { readonly items: readonly ApiRecord[]; readonly next_cursor: string | null }
 interface RevisionPage { readonly items: readonly ApiRecord[]; readonly next_cursor: string | null }
@@ -55,38 +57,51 @@ export function MyEntriesClient() {
   const [state, setState] = useState<ApiState>({ tone: "idle", message: "Loading your entries…" });
   const [busy, setBusy] = useState(false);
 
+  const listEpoch = useRef(0), detailEpoch = useRef(0);
+  const detailPanel = useRef<HTMLElement | null>(null), detailTrigger = useRef<HTMLButtonElement | null>(null);
+  function deny(error: unknown) {
+    if (!authorityLost(error)) return;
+    listEpoch.current++; detailEpoch.current++; setItems([]); setNextCursor(null); setSelected(null); setRevisions([]); setRevisionCursor(null); setPendingEvidence(null); setReadyEvidenceIds([]);
+  }
   const load = useCallback(async (append = false, cursor: string | null = null) => {
+    const g = ++listEpoch.current;
     setBusy(true);
     try {
       const query = new URLSearchParams({ status: statusFilter, type: typeFilter, limit: "25" });
       if (cursor !== null) query.set("cursor", cursor);
       const page = await apiGet<EntryPage>(`/api/v1/me/entries?${query.toString()}`);
+      if (g !== listEpoch.current) return;
       setItems((current) => append ? [...current, ...(page.items ?? [])] : page.items ?? []);
       setNextCursor(page.next_cursor ?? null);
-      if (!append) { setSelected(null); setRevisions([]); setRevisionCursor(null); }
+      if (!append) { detailEpoch.current++; setSelected(null); setRevisions([]); setRevisionCursor(null); }
       setState(idle);
     } catch (error) {
-      setState({ tone: "error", message: error instanceof Error ? error.message : "Your entries could not be loaded." });
+      if (g !== listEpoch.current) return;
+      deny(error); setState({ tone: "error", message: error instanceof Error ? error.message : "Your entries could not be loaded." });
     } finally { setBusy(false); }
   }, [statusFilter, typeFilter]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => { void load(); }, 0);
-    return () => window.clearTimeout(handle);
+    const list = listEpoch, detail = detailEpoch;
+    return () => { window.clearTimeout(handle); list.current++; detail.current++; };
   }, [load]);
 
   async function openEntry(id: string) {
+    const g = ++detailEpoch.current;
     setBusy(true);
     try {
       const [detail, history] = await Promise.all([
         apiGet<ApiRecord>(`/api/v1/me/entries/${id}`),
         apiGet<RevisionPage>(`/api/v1/me/entries/${id}/revisions?limit=25`)
       ]);
-      setSelected(detail); setRevisions(history.items ?? []); setRevisionCursor(history.next_cursor ?? null);
+      if (g !== detailEpoch.current) return;
+      setSelected(detail); window.requestAnimationFrame(() => detailPanel.current?.focus()); setRevisions(history.items ?? []); setRevisionCursor(history.next_cursor ?? null);
       setPendingEvidence(null); setReadyEvidenceIds([]);
       setState(idle);
     } catch (error) {
-      setState({ tone: "error", message: error instanceof Error ? error.message : "Entry details could not be loaded." });
+      if (g !== detailEpoch.current) return;
+      deny(error); setState({ tone: "error", message: error instanceof Error ? error.message : "Entry details could not be loaded." });
     } finally { setBusy(false); }
   }
   async function refreshSelected() {
@@ -96,12 +111,16 @@ export function MyEntriesClient() {
   }
   async function moreRevisions() {
     if (selected === null || revisionCursor === null) return;
+    const g = detailEpoch.current;
     setBusy(true);
     try {
       const page = await apiGet<RevisionPage>(`/api/v1/me/entries/${text(selected.id)}/revisions?limit=25&cursor=${encodeURIComponent(revisionCursor)}`);
+      if (g !== detailEpoch.current) return;
       setRevisions((current) => [...current, ...(page.items ?? [])]);
       setRevisionCursor(page.next_cursor ?? null);
     } catch (error) {
+      if (g !== detailEpoch.current) return;
+      deny(error);
       setState({ tone: "error", message: error instanceof Error ? error.message : "More history could not be loaded." });
     } finally { setBusy(false); }
   }
@@ -131,13 +150,20 @@ export function MyEntriesClient() {
         ...(current.check_number ? { check_number: current.check_number } : {}),
         ...(current.pay_subject_id ? { pay_subject_id: current.pay_subject_id } : {}) };
     }
+    const g = detailEpoch.current;
     setBusy(true);
     try {
       const result = await apiSend<{ entry: ApiRecord }>(`/api/v1/me/entries/${text(selected.id)}/corrections`, "POST", body, idempotencyKey("own-entry-correct"));
+      if (g !== detailEpoch.current) return;
       setSelected(result.entry); setPendingEvidence(null); setReadyEvidenceIds([]);
-      await load(); await openEntry(text(selected.id));
+      setItems(previous => previous.map(item => item.id === result.entry.id ? result.entry : item));
+      const history = await apiGet<RevisionPage>(`/api/v1/me/entries/${text(selected.id)}/revisions?limit=25`);
+      if (g !== detailEpoch.current) return;
+      setRevisions(history.items ?? []); setRevisionCursor(history.next_cursor ?? null);
       setState({ tone: "success", message: "Correction saved. The original revision remains in history." });
     } catch (error) {
+      if (g !== detailEpoch.current) return;
+      deny(error);
       const message = error instanceof Error ? error.message : "Correction was not saved.";
       setState({ tone: "error", message: `${message} Your form values are preserved. Refresh and review if the version changed.` });
     } finally { setBusy(false); }
@@ -149,6 +175,7 @@ export function MyEntriesClient() {
     if (!(file instanceof File) || file.size < 1) {
       return setState({ tone: "error", message: "Choose a non-empty PDF, JPEG, PNG or CSV attachment." });
     }
+    const g = detailEpoch.current;
     setBusy(true);
     try {
       const intake = await apiSend<ApiRecord>(`/api/v1/me/entries/${text(selected.id)}/evidence`, "POST", {
@@ -157,18 +184,23 @@ export function MyEntriesClient() {
       }, idempotencyKey("own-entry-evidence"));
       await uploadEvidenceContent(`/api/v1/evidence/${text(intake.id)}/content`, file,
         idempotencyKey("own-entry-evidence-content"));
+      if (g !== detailEpoch.current) return;
       setPendingEvidence({ ...intake, status: "quarantined" });
       setState({ tone: "success", message: "Attachment uploaded for private verification. Check its status before saving the correction." });
     } catch (error) {
+      if (g !== detailEpoch.current) return;
+      deny(error);
       setState({ tone: "error", message: error instanceof Error ? error.message : "Attachment upload failed." });
     } finally { setBusy(false); }
   }
 
   async function checkEvidence() {
     if (pendingEvidence === null) return;
+    const g = detailEpoch.current;
     setBusy(true);
     try {
       const evidence = await apiGet<ApiRecord>(`/api/v1/evidence/${text(pendingEvidence.id)}`);
+      if (g !== detailEpoch.current) return;
       setPendingEvidence(evidence);
       if (evidence.status === "clean") {
         setReadyEvidenceIds((currentIds) => [...new Set([...currentIds, text(evidence.id)])]);
@@ -177,6 +209,8 @@ export function MyEntriesClient() {
         setState({ tone: "success", message: `Attachment status: ${text(evidence.status)}. Check again after verification finishes.` });
       }
     } catch (error) {
+      if (g !== detailEpoch.current) return;
+      deny(error);
       setState({ tone: "error", message: error instanceof Error ? error.message : "Attachment status could not be loaded." });
     } finally { setBusy(false); }
   }
@@ -185,13 +219,20 @@ export function MyEntriesClient() {
     event.preventDefault(); if (selected === null) return;
     const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
     if (reason === "") return setState({ tone: "error", message: "Enter a cancellation reason." });
+    const g = detailEpoch.current;
     setBusy(true);
     try {
       const result = await apiSend<{ entry: ApiRecord }>(`/api/v1/me/entries/${text(selected.id)}/cancellation`, "POST",
         { expected_version: Number(record(selected).version), cancellation_reason: reason }, idempotencyKey("own-entry-cancel"));
-      setSelected(result.entry); await load(); await openEntry(text(selected.id));
+      if (g !== detailEpoch.current) return;
+      setSelected(result.entry); setItems(previous => previous.map(item => item.id === result.entry.id ? result.entry : item));
+      const history = await apiGet<RevisionPage>(`/api/v1/me/entries/${text(selected.id)}/revisions?limit=25`);
+      if (g !== detailEpoch.current) return;
+      setRevisions(history.items ?? []); setRevisionCursor(history.next_cursor ?? null);
       setState({ tone: "success", message: "Entry cancelled. Its revision and evidence links remain in history." });
     } catch (error) {
+      if (g !== detailEpoch.current) return;
+      deny(error);
       const message = error instanceof Error ? error.message : "Cancellation was not saved.";
       setState({ tone: "error", message: `${message} Your reason is preserved. Refresh and review if the version changed.` });
     } finally { setBusy(false); }
@@ -205,15 +246,15 @@ export function MyEntriesClient() {
       <p>Your own saved Safe Drops and payouts remain here when a former location is no longer available in Live operations. New entries still require current live access.</p>
     </section>
     <div className="module-toolbar">
-      <label className="form-field"><span>Status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="all">All</option><option value="active">Active</option><option value="cancelled">Cancelled</option></select></label>
-      <label className="form-field"><span>Entry type</span><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}><option value="all">All</option><option value="safe_drop">Safe Drop</option><option value="payout">Payout</option></select></label>
+      <label className="form-field"><span>Status</span><select value={statusFilter} onChange={(event) => { listEpoch.current++; detailEpoch.current++; setItems([]); setSelected(null); setStatusFilter(event.target.value); }}><option value="all">All</option><option value="active">Active</option><option value="cancelled">Cancelled</option></select></label>
+      <label className="form-field"><span>Entry type</span><select value={typeFilter} onChange={(event) => { listEpoch.current++; detailEpoch.current++; setItems([]); setSelected(null); setTypeFilter(event.target.value); }}><option value="all">All</option><option value="safe_drop">Safe Drop</option><option value="payout">Payout</option></select></label>
       <button className="module-button module-button--secondary" disabled={busy} onClick={() => void load()} type="button">Refresh</button>
     </div>
     <Notice state={state} />
     <section className="module-card">
       <h2>Personal entries</h2>
       {busy && items.length === 0 ? <p className="empty-inline">Loading…</p> : items.length === 0 ? <p className="empty-inline">No personal entries match these filters.</p> : <div className="record-list">
-        {items.map((entry) => <button className="record-row" type="button" key={text(entry.id)} onClick={() => void openEntry(text(entry.id))}>
+        {items.map((entry) => <button className="record-row" type="button" key={text(entry.id)} onClick={event => { detailTrigger.current = event.currentTarget; void openEntry(text(entry.id)); }}>
           <span><strong>{entry.entry_type === "safe_drop" ? "Safe Drop" : "Payout"} · {money(entry)}</strong><small>{text((entry.location as ApiRecord)?.name)} · {text(entry.business_date)}</small></span>
           <span>{text(entry.status)}</span>
         </button>)}
@@ -221,8 +262,8 @@ export function MyEntriesClient() {
       {nextCursor === null ? null : <button className="module-button module-button--secondary" disabled={busy} type="button" onClick={() => void load(true, nextCursor)}>Load more</button>}
     </section>
 
-    {selected === null ? null : <section className="module-card record-detail">
-      <div className="section-heading-row"><div><p className="module-eyebrow">{text((selected.location as ApiRecord)?.name)}</p><h2>{selected.entry_type === "safe_drop" ? "Safe Drop" : "Payout"}</h2></div><div><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => void refreshSelected()}>Refresh current version</button><button className="module-button module-button--secondary" type="button" onClick={() => setSelected(null)}>Close</button></div></div>
+    {selected === null ? null : <section ref={detailPanel} tabIndex={-1} aria-label="Personal entry detail" className="module-card record-detail">
+      <div className="section-heading-row"><div><p className="module-eyebrow">{text((selected.location as ApiRecord)?.name)}</p><h2>{selected.entry_type === "safe_drop" ? "Safe Drop" : "Payout"}</h2></div><div><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => void refreshSelected()}>Refresh current version</button><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); setPendingEvidence(null); setReadyEvidenceIds([]); detailTrigger.current?.focus(); }}>Close</button></div></div>
       <dl className="detail-grid"><div><dt>Amount</dt><dd>{money(selected)}</dd></div><div><dt>Business date</dt><dd>{text(selected.business_date)}</dd></div><div><dt>Status</dt><dd>{text(selected.status)}</dd></div><div><dt>Original save</dt><dd>{displayDateTime(selected.original_saved_at)}</dd></div><div><dt>Correction deadline</dt><dd>{displayDateTime(selected.correction_deadline_at)}</dd></div><div><dt>Version</dt><dd>{String(current.version ?? "")}</dd></div></dl>
       {!capability(selected, "can_correct") && !capability(selected, "can_cancel") ? <p className="field-note">This entry is read-only because it is cancelled, the original 36-hour window expired, its source is not manual, or your current stored permission no longer allows an action.</p> : null}
       <section className="record-panel"><h3>Attachments</h3>

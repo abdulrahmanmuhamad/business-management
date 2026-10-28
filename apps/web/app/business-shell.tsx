@@ -137,6 +137,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
     />
   );
 
+  const content = children({ current, role, roleLabel: humanRole, userName, selection, selectedLabel, locations, supportActive });
   const shell = (
     <>
       <a className="skip-link" href="#main-content">Skip to main content</a>
@@ -152,16 +153,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           </div>
         ) : null}
         {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
-        {children({
-          current,
-          role,
-          roleLabel: humanRole,
-          userName,
-          selection,
-          selectedLabel,
-          locations,
-          supportActive
-        })}
+        {role === 'employee' ? <div className="employee-surface">{content}</div> : content}
       </AppShell>
     </>
   );

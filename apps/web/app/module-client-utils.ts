@@ -47,7 +47,7 @@ export function quantityText(value: string): string | null {
 
 export function displayMoney(value: unknown): string {
   const money = value as { readonly currency?: unknown; readonly minor_units?: unknown } | null;
-  if (money === null || typeof money.currency !== "string" || typeof money.minor_units !== "string") return "Restricted";
+  if (money == null || typeof money.currency !== "string" || typeof money.minor_units !== "string") return "Restricted";
   const sign = money.minor_units.startsWith("-") ? "-" : "";
   const raw = sign === "" ? money.minor_units : money.minor_units.slice(1);
   const padded = raw.padStart(3, "0");

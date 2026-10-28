@@ -2,6 +2,7 @@ import { readAuthorizedLocationAbout } from "@bm/database";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
 import { ScheduleClient } from "./schedule-client";
 import { policyPool } from "../../lib/server-context";
+import { EmployeeSchedule } from '../employee-schedule';
 
 interface SchedulePageProps {
   readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
@@ -10,7 +11,7 @@ interface SchedulePageProps {
 export default async function SchedulePage({ searchParams }: SchedulePageProps) {
   return (
     <BusinessShell active="schedule" searchParams={searchParams}>
-      {({ selection,current }) => selection.kind === "location" ? (
+      {({ selection,current,role }) => role === 'employee' ? <EmployeeSchedule key={`${current.session.user.id}:${current.policy.tenantId}`} preferredLocationId={selection.value} timezone="America/New_York" now={new Date().toISOString()} /> : selection.kind === "location" ? (
         <ScheduleForLocation current={current} locationId={selection.location.locationId} locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>

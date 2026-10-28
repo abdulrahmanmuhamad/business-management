@@ -76,6 +76,6 @@ async function OperationsForLocation({ query, current, locationId, locationName 
       lotterySettingsVersion: lottery?.version ?? 0, canLotterySettings: baseAllows("manage_settings"),
       ebtEnabled: "enabled" in ebt && ebt.enabled, locationId, locationName, defaultBusinessDate: defaultDate,
       canView, timezone: about?.timezone ?? "UTC", businessDayCutoff: about?.business_day_cutoff ?? "00:00:00",
-      evaluatedAt: new Date().toISOString(), canCreate, canEdit, canCancel, canViewEvidence, canUsePayroll,
+      evaluatedAt: new Date().toISOString(), canCreate, canEdit, canCancel, canViewEvidence, canUploadEvidence: evidenceLocationActionAllowed(current.policy, locationId, "create"), canUsePayroll,
       isEmployee: employee, membershipId: current.policy.membership?.membershipId ?? "", accessMessage }} />;
 }

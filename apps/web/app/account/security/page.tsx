@@ -10,6 +10,7 @@ export default async function SecurityPage() {
     <main className="page-card security-shell">
       <p className="eyebrow">Account</p>
       <h1>Security</h1>
+      <p>Manage your profile, passkeys and signed-in session.</p>
       <p>{current.session.user.email}</p>
       <SecurityControls initialName={current.session.user.name||""} />
       <Link className="text-link security-shell__back" href="/">← Back to Business Management</Link>

@@ -127,5 +127,61 @@ in FE-01, secondary to actual workflows.
 5. FE-05: reports/exports, notifications, support and remaining consistency. Reconcile
    every actual route in this inventory; no action may disappear during migration.
 
-Each stage requires independent QA and owner visual review. Subsequent stages are
-documented only. See `docs/acceptance/FE-01.md` for actual evidence, failures and limits.
+Each stage requires independent QA. The current owner direction schedules one
+coordinated walkthrough after the employee, manager and owner stages; individual
+employee pages do not require separate approval. See `docs/acceptance/FE-01.md`
+and `docs/acceptance/FE-02.md` for actual evidence, failures and limits.
+
+## FE-02 — employee page-completion contract
+
+Starting identity `32b68f8ff59be75a0e91112f017d2645edd8716f`, existing branch and
+worktree above. Employee-only CSS composes FE-01 surfaces and tokens. Shared form
+rules apply to management without redesigning their dashboards or administration.
+No SQL, backend calculations, API/event shapes, permissions or workers change.
+
+| Existing route / page | Employee presentation and retained actions | Authoritative availability | Validation / remaining limitations |
+|---|---|---|---|
+| `/` Home | Published shifts across locations, three action slots, Monday–Sunday preview, source-backed tasks, recent own submissions, Hours/Pay links. Original date-filtered operational summaries remain under Operational source details. | `/me/schedule`, `/me/entries`, exact-location dashboard; no invented balance or hours metric. Cash uses current action grants. POS action follows existing evidence/report capabilities. | OTP, four widths, reference comparison and original shell regression. Missing POS upload permission yields a report/availability link, not a working upload claim. |
+| `/operations?module=cash` Transactions | Desktop table/mobile labeled cards, status, author, exact amount or lock + Private, loaded-row search and Only my entries, separate pagination, detail/evidence/revisions, eligible correction and separate cancellation. | Existing location Safe Drop/payout APIs, current row projection, original deadlines and current server authority. | Payload/privacy/lifecycle/recovery tests; search explicitly covers loaded pages only. Author names are not invented when the authorized projection only identifies an ordinary member. |
+| `/operations?module=cash#cash-entry` Safe Drop | Reg Safe / PNC Safe / Liquid Cash, explanation of cash retained outside safes, exact amount, location time, notes, saved row and history. | Server resolves single configured PNC identity. Evidence intake appears only with actual create capability. | All destinations and server readback; no PNC machine selector. Employee general evidence intake is unsupported; record-bound eligible own correction attachment remains available in My Entries. |
+| `/operations?module=cash#new-payout` Payout | Vendor, Owner Expense, Employee payment; Cash/Check and vendor/Other conditional controls, invoice, notes, supported evidence. | Existing command omits inapplicable fields. Check number is optional in the implemented contract (80 chars); required invoice and vendor identity/Other uniqueness stay server-enforced. | Real persisted payloads for employee/manager/owner; zero rejected, huge amounts exact. Employee payment is disabled when authorized subject discovery is unavailable. Creation alone never grants private payroll reads. |
+| `/my-entries` My Entries | Own manual entries first, original deadline/evidence/history, current/former location labels; retained Fuel, EBT and Lottery contributions follow. Record panels preserve separate server capabilities. | Existing `/me/*` self projections. Fuel changes use the existing record-scoped location command and current personal mutation capabilities. | Personal-history and former-location tests; no coworker former-location feed. Universal attachment is not claimed: eligible manual correction intake only. |
+| `/schedule` My Schedule | Desktop time calendar, phone agenda, optional internally scrolling week, location name plus stable color, split/overlapping lanes, overnight continuation, local timezone labels, week navigation, detail disclosure, publication/change and temporary coverage context. | Full cursor traversal of own schedule; no team schedule permission needed. Superseded/revoked assignments are history only. | Calendar/date/DST units, authenticated multi-location widths, transient preservation and stale-success/denial fences. Time columns represent each shift's labeled local timezone. No physical attendance claim. |
+| `/schedule` planned requests | Disabled Vacation (start date/day count) and partial-day coverage (date/start/end) sections, Coming soon and availability explanation. | Backend request/approval flow unavailable; no business records or commands. Existing temporary access grants remain distinct. | Disabled-control no-request proof. No fake saves, local records or approval states. |
+| `/workforce` My Hours | Own planned/recorded comparison, exact durations/breaks/variance/review state; own time and unscheduled-work forms and correction paths retained. Personal relationship selector works after live assignment loss. | Existing weekly self endpoint and independently authorized detail; comparison never supplies private notes. Own shift selector reads full personal published schedule. | Existing workforce/privacy journeys plus employee widths. No new rates, pay calculation or work authorization. |
+| `/pay` My Pay & Advances | Location-specific earned/payment-recorded/due, period/configuration state, payday, recorded payment references, own advances/decisions/repayment history and request/cancel. | Existing own-pay/advance endpoints; management discovery remains independently guarded. | Own-pay/advance journeys, missing configuration and revoked/current authority. Own pay currently supplies the current week and payment references/period total, not per-payment dates/amounts or a historical-period query. UI states this gap. |
+| `/pos`, `/operations?module=pos` | Consistent employee surfaces around existing POS report/version/evidence, required Sales/Void inputs and saved readback. | Existing POS/evidence/sales capabilities; employee standalone evidence-create is denied by current backend. | Existing POS zero/exact/readback/recovery suites plus widths. FE-02 does not bypass the upload blocker or claim a completed employee upload integration. |
+| `/operations?module=fuel` | Existing shared tank/grade worksheet and contribution history styled consistently; personal retained history also reachable in My Entries. | Gas only, live creation and retained-own mutation policies unchanged. | Existing Fuel local PostgreSQL/browser cases and new own-history presentation. No floating-point gallon arithmetic. |
+| `/operations?module=ebt` | Enabled, authorized shift contributions and status; disabled state remains explicit. | Exact published assignment creation, assignment-based shared reads; EBT remains tender breakdown. | Existing enabled-shift, zero, privacy and recovery tests. No added sales. |
+| `/operations?module=lottery` | Enabled authorized cells, per-row Actual−Registered, source/history/review controls retained. | Existing settings/current command capabilities, gas restrictions. | Existing Lottery enabled/zero/race/recovery suites; no fabricated aggregate discrepancy. |
+| `/operations?module=pnc` | Existing upload/status, period and comparison boundaries on employee surfaces. | PNC windows independent of business date; upload follows existing authorized evidence/responsibility path. | Existing PNC suites and viewport entry points. No new review authority or working upload claim where capability is absent. |
+| `/notifications` | Employee surface, real inbox/detail/read state, preferences and push opt-in retained. | Current recipient and preference APIs; no change to private notices or delivery. | Existing notifications/privacy journeys plus all widths. No real delivery in validation. |
+| `/account/security` | FE-01 white/warm account surface, concise profile/passkey/session context. | Original profile/passkey/session controls unchanged. | Existing authentication/security journeys and four-width capture; no new auth contract. |
+
+Conditional inputs unmount when irrelevant. Check and custom-name drafts are
+explicitly cleared on method/vendor changes; payload construction independently
+omits them. Record identity keys prevent another record's editable draft from
+being reused while same-record conflict recovery retains the user's proposal.
+No hidden field may block submission. Permanent vendor creation stays an explicit
+separate command. Existing evidence links on correction remain intentional data.
+
+Reselecting an unchanged payout purpose retains its valid vendor selection;
+actual purpose changes clear inapplicable drafts. Home explicitly states when
+no active location is available while retaining personal history/schedule/pay.
+The personal Hours shift selector follows its own selected work location and
+offers current published assignments only; changing work location resets that
+picker while retaining entered notes/times. Options include the location name
+and timezone. Browser-local entry time is explicitly distinguished from that
+location's displayed shift time. Management form behavior is retained.
+The generic Foundation consumer currently accepts only its internal counter test
+event. Fuel's `operation.changed.v1` delivery to that consumer is quarantined;
+FE-02 preserves this backend boundary and does not claim a completed delivery
+integration. Validation retains/asserts those quarantine rows and proves normal
+worker recovery through the existing canonical test command, without changing
+worker logic or erasing queue history.
+
+Transport errors retain last successful context and recoverable drafts. Confirmed
+denial clears protected content/actions, and request generations fence old schedule,
+entry, advance and workforce reads after changes/close/unmount. Server validation,
+idempotency and stale-head checks remain authoritative. Desktop and phone screenshots
+are synthetic evidence; they are not live business or production integration proof.

@@ -128,7 +128,7 @@ test('BM-025B delegated manager/partner fields stay local; employee has personal
       const denied = await context.request.get(`/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, { headers }); expect(denied.status()).toBe(404); expect(await denied.text()).not.toContain('subtotal');
     }
     const worker = contexts[2]; if (!worker) throw Error('Employee context missing');
-    const page = await worker.newPage(); await page.goto(`/?location=${f.locations[0]}`); await expect(page.getByRole('heading', { name: 'Your daily work' })).toBeVisible();
+    const page = await worker.newPage(); await page.goto(`/?location=${f.locations[0]}`); await page.getByText('Operational source details', { exact: true }).click(); await expect(page.getByRole('heading', { name: 'Your daily work' })).toBeVisible();
     for (const name of ['My entries and corrections', 'My schedule', 'My pay']) await expect(page.getByRole('link', { name, exact: true }).last()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Location settings' })).toHaveCount(0); await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
     await page.goto(`/settings?location=${f.locations[0]}`); await expect(page.locator('p[role=alert]')).toContainText('Access denied or revoked'); await expect(page.getByRole('textbox')).toHaveCount(0);

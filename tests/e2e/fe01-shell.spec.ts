@@ -18,6 +18,7 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`/?location=${locationId}`);
         await expect(page.getByRole('heading', { name: /Welcome back/u })).toBeVisible();
+        if (role === 'employee') await page.getByText('Operational source details', { exact: true }).click();
         await expect(page.getByRole('button', { name: 'Refresh dashboard' })).toBeVisible();
         await expect(page.locator('.dashboard-location, .module-message--error').first()).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -29,18 +30,18 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
           await expect(dialog).toBeVisible();
           const close = dialog.getByRole('button', { name: 'Close navigation menu' });
           await expect(close).toBeFocused();
-          expect(await page.locator('#main-content').evaluate(element => element.inert)).toBe(true);
+          expect(await page.locator('#main-content').evaluate(element => (element as HTMLElement).inert)).toBe(true);
           await page.keyboard.press('Shift+Tab');
           await expect(dialog.getByRole('link').last()).toBeFocused();
           await page.keyboard.press('Tab'); await expect(close).toBeFocused();
           await page.screenshot({ path: info.outputPath(`${role}-menu-${width}.png`), fullPage: true });
           await page.keyboard.press('Escape'); await expect(trigger).toBeFocused();
           await expect(dialog).toBeHidden();
-          expect(await page.locator('#main-content').evaluate(element => element.inert)).toBe(false);
+          expect(await page.locator('#main-content').evaluate(element => (element as HTMLElement).inert)).toBe(false);
           await trigger.click();
           await page.setViewportSize({ width: 1280, height: 900 });
           await expect(dialog).toBeHidden();
-          expect(await page.locator('#main-content').evaluate(element => element.inert)).toBe(false);
+          expect(await page.locator('#main-content').evaluate(element => (element as HTMLElement).inert)).toBe(false);
           await page.setViewportSize({ width, height: 900 });
         } else {
           const sidebar = page.locator('.sidebar');

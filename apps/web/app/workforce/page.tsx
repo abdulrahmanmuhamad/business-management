@@ -3,6 +3,7 @@ import { authorize, type PermissionAction, type PermissionFeature } from "@bm/do
 import { policyPool } from "../../lib/server-context";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
 import { WorkforceClient, type WorkforceCapabilities } from "./workforce-client";
+import { PersonalHours } from './personal-hours';
 
 interface WorkforcePageProps {
   readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
@@ -11,7 +12,7 @@ interface WorkforcePageProps {
 export default async function WorkforcePage({ searchParams }: WorkforcePageProps) {
   return (
     <BusinessShell active="workforce" searchParams={searchParams}>
-      {({ selection,current }) => selection.kind === "location" ? (
+      {({ selection,current,role }) => selection.kind === 'none' && role === 'employee' ? <PersonalHours key={`${current.session.user.id}:${current.policy.tenantId}`} /> : selection.kind === "location" ? (
         <WorkforceForLocation current={current} locationId={selection.location.locationId}
           locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
@@ -32,6 +33,7 @@ async function WorkforceForLocation({ current, locationId, locationName }: {
   });
   return <WorkforceClient key={locationId} locationId={locationId} locationName={locationName}
     timezone={about?.timezone ?? "UTC"}
+    personal={current.policy.membership?.role === 'employee'}
     capabilities={workforceCapabilities(current.policy, locationId)} />;
 }
 

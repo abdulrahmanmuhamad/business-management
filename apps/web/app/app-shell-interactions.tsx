@@ -71,12 +71,14 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
 
 export interface MobileNavigationProps {
   readonly items: readonly ShellNavigationItem[];
-  readonly activeId: ShellNavigationItem["id"];
+  readonly activeId: ShellNavigationItem["id"] | 'account';
   readonly userName: string;
   readonly role: string;
+  readonly employeeTabs?: boolean;
 }
 
-export function MobileNavigation({ items, activeId, userName, role }: MobileNavigationProps) {
+export function MobileNavigation({ items, activeId, userName, role, employeeTabs = false }: MobileNavigationProps) {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -96,7 +98,7 @@ export function MobileNavigation({ items, activeId, userName, role }: MobileNavi
   useEffect(() => {
     if (!open) return undefined;
     const panel = panelRef.current;
-    const targets = Array.from(document.querySelectorAll<HTMLElement>('.sidebar, .app-shell__main, .top-bar__context, .top-bar__account'));
+    const targets = Array.from(document.querySelectorAll<HTMLElement>('.sidebar, .app-shell__main, .top-bar__context, .top-bar__account, .employee-bottom-navigation'));
     const previous = targets.map(target => target.inert);
     targets.forEach(target => { target.inert = true; });
     const overflow = document.body.style.overflow;
@@ -120,8 +122,14 @@ export function MobileNavigation({ items, activeId, userName, role }: MobileNavi
       document.body.style.overflow = overflow;
     };
   }, [closeNavigation, open]);
+  const tabs = [{ id: 'home', label: 'Home' }, { id: 'operations', label: 'Transactions' }, { id: 'schedule', label: 'Schedule' }, { id: 'pay', label: 'My Pay' }] as const;
+  const moreActive = !tabs.some(tab => tab.id === activeId) || pathname === '/account/security';
   return (
-    <div className="mobile-navigation">
+    <div className={employeeTabs ? 'mobile-navigation employee-mobile-navigation' : 'mobile-navigation'}>
+      {employeeTabs ? <nav className="employee-bottom-navigation" aria-label="Employee navigation">
+        {tabs.map(tab => { const item = items.find(item => item.id === tab.id); return item?.href ? <a key={tab.id} href={item.href} aria-current={!moreActive && activeId === tab.id ? 'page' : undefined}><OutlineIcon name={tab.id} /><span>{tab.label}</span></a> : <span key={tab.id} aria-disabled="true"><OutlineIcon name={tab.id} /><span>{tab.label}</span></span>; })}
+        <button type="button" ref={triggerRef} aria-label="Open navigation menu" aria-expanded={open} aria-controls="mobile-navigation-panel" aria-current={moreActive ? 'page' : undefined} onClick={() => setOpen(true)}><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="20" cy="12" r="2"/></svg><span>More</span></button>
+      </nav> :
       <button
         className="mobile-navigation__trigger"
         ref={triggerRef}
@@ -134,7 +142,7 @@ export function MobileNavigation({ items, activeId, userName, role }: MobileNavi
         <span aria-hidden="true" />
         <span aria-hidden="true" />
         <span aria-hidden="true" />
-      </button>
+      </button>}
       <button
         className="mobile-navigation__backdrop"
         type="button"
@@ -168,7 +176,7 @@ export function MobileNavigation({ items, activeId, userName, role }: MobileNavi
           ))}
         </nav>
         <nav className="account-navigation account-navigation--mobile" aria-label="Mobile account navigation">
-          <NavigationItem label="Account security" icon="account" href="/account/security" onNavigate={closeNavigation} />
+          <NavigationItem label="Account security" icon="account" href="/account/security" active={activeId === 'account'} onNavigate={closeNavigation} />
           {role === 'Platform Administrator' ? <NavigationItem label="Technical dashboard" icon="settings" href="/platform" onNavigate={closeNavigation} /> : null}
         </nav>
       </aside>

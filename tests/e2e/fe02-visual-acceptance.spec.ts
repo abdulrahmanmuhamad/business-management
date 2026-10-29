@@ -89,4 +89,3 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
     await info.attach('persisted-vendor-and-authority', { body: JSON.stringify({ email, tenant: target.tenantId, location, date, payload, record, pos: 'server evidence-create policy denies employee; disabled screen emitted zero commands' }), contentType: 'application/json' });
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
-

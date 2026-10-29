@@ -6,7 +6,6 @@ import { ScheduleWeek, usePersonalSchedule } from './employee-schedule';
 import { dashboardModules, summaryLabels, type Dashboard } from './dashboard-model';
 import { displayMoney, type ApiRecord, type PageResult } from './module-client-utils';
 import { localDate, monday, shiftTime } from '../lib/employee-presentation';
-import { DashboardClient } from './dashboard-client';
 
 function Tasks({ locationId, date }: { readonly locationId: string; readonly date: string }) {
   const read = useAuthorizedRead<Dashboard>(`/api/v1/locations/${locationId}/dashboard?business_date=${date}`);
@@ -44,6 +43,5 @@ export function EmployeeHome({ name, now, timezone, locationId, businessDate, ca
         {entries.data?.items?.map((entry: ApiRecord) => <a className="employee-task" key={String(entry.id)} href="/my-entries"><span><strong>{entry.entry_type === 'safe_drop' ? 'Safe Drop' : 'Payout'}</strong><small>{String((entry.location as ApiRecord)?.name ?? '')} · {String(entry.business_date ?? '')} · {String(entry.status ?? '')}</small></span><PrivateAmount amount={entry.amount} restricted={!entry.amount} /></a>)}{entries.data?.items?.length === 0 && <p>No retained entries yet.</p>}
       </section><section className="module-card employee-personal-links"><h2>Hours & pay</h2><p>Review your recorded work, pay periods and private advance requests.</p><a className="button-link button-link--secondary" href="/workforce">My Hours →</a><a className="button-link button-link--secondary" href="/pay">My Pay →</a></section>
     </div>
-    {locationId && canViewOperations && <details className="module-card"><summary>Operational source details</summary><DashboardClient key={locationId} selection={locationId} initialDate={businessDate} employee /></details>}
   </div>;
 }

@@ -50,13 +50,15 @@ for (const kind of ['sales', 'replacement'] as const) {
       const worker = db.createDatabasePool(workerUrl.toString());
       // Bind each normal wrapper to its own prewarmed, restricted service backend.
       f.runtime.options.max = 1; worker.options.max = 1;
-      const a = await f.runtime.connect(), appPid = a.processID; a.release();
-      const w = await worker.connect(), workerPid = w.processID; w.release();
+      const a = await f.runtime.connect();
+      const appPid = required((await a.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]).pid; a.release();
+      const w = await worker.connect();
+      const workerPid = required((await w.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]).pid; w.release();
       const barrier = await f.owner.connect();
-      const barrierPid = barrier.processID;
+      const barrierPid = required((await barrier.query<{ pid: number }>('SELECT pg_backend_pid() pid')).rows[0]).pid;
       const key = 93001;
       const commandKey = randomUUID();
-      const mutate = () => kind === 'sales'
+      const mutate = async () => kind === 'sales'
         ? db.recordEvidencedSales(f.runtime, { sessionId: t.owner.sessionId, locationId: loc,
           business_date: report.business_date, report_id: report.id, report_version: report.version,
           evidence_id: evidence, gross_sales: { currency: 'USD', minor_units: '9223372036854775807' },
@@ -65,7 +67,8 @@ for (const kind of ['sales', 'replacement'] as const) {
           business_date: report.business_date, shift_assignment_id: null, evidence_id: replacementEvidence,
           evidence_version: 1, replaces_report_id: report.id, expected_replaced_version: report.version,
           override_note: 'Synthetic revision lock proof', idempotencyKey: commandKey });
-      let appRun: ReturnType<typeof observe> | undefined, workerRun: ReturnType<typeof observe> | undefined;
+      let appRun: ReturnType<typeof observe<Awaited<ReturnType<typeof mutate>>>> | undefined;
+      let workerRun: ReturnType<typeof observe<Awaited<ReturnType<typeof db.scheduleOneVoidSummary>>>> | undefined;
       try {
         // Fixture-only pause after the real command's report lock, before dirty insertion.
         // The replacement trigger fires alphabetically before notification_void_changed.
@@ -90,7 +93,7 @@ for (const kind of ['sales', 'replacement'] as const) {
           return;
         }
         expect(results.every(r => r.code === null)).toBe(true);
-        const changed = required(results[0].value) as { id: string };
+        const changed = required((await appRun).value);
         // Worker first saw the old committed state; the resumed mutation must re-dirty it.
         expect((await f.owner.query('SELECT * FROM bm.notification_void_dirty WHERE tenant_id=$1', [t.tenantId])).rows).toHaveLength(1);
         expect(await db.scheduleOneVoidSummary(worker)).toMatchObject({ status: 'processed' });
@@ -118,7 +121,7 @@ for (const kind of ['sales', 'replacement'] as const) {
         // Wrong location and cross-tenant session cannot use the locked source or replay key.
         const other = await createPosMigrationTenant(f.runtime, 'Synthetic isolated authority');
         const beforeDenied = await f.fingerprint();
-        for (const [sid, location, code] of [[t.owner.sessionId, t.locations[1], 'BM409'], [other.owner.sessionId, loc, 'BM503']]) {
+        for (const [sid, location, code] of [[t.owner.sessionId, t.locations[1], 'BM409'], [other.owner.sessionId, loc, 'BM503']] as const) {
           await expect(db.recordEvidencedSales(f.runtime, { sessionId: sid, locationId: location,
             business_date: report.business_date, report_id: report.id, report_version: report.version,
             evidence_id: evidence, gross_sales: { currency: 'USD', minor_units: '1' }, void_total: null,

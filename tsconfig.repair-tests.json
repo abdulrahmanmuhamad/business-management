@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "paths": {
+      "@bm/database": ["./packages/database/src/index.ts"],
+      "@bm/domain": ["./packages/domain/src/index.ts"],
+      "@bm/testing": ["./packages/testing/src/index.ts"],
+      "@bm/integrations": ["./packages/integrations/src/index.ts"]
+    }
+  },
+  "files": [
+    "tests/integration/pos-void-lock-compatibility.test.ts",
+    "tests/e2e/fe02-calendar.spec.ts"
+  ]
+}

@@ -36,6 +36,7 @@
     "check": "corepack pnpm env:check && corepack pnpm lint && corepack pnpm typecheck && corepack pnpm contracts:check && corepack pnpm test:unit && corepack pnpm test:integration && corepack pnpm build && corepack pnpm test:e2e"
   },
   "devDependencies": {
+    "@bm/database": "workspace:*",
     "@levischuck/tiny-cbor": "0.2.11",
     "@playwright/test": "1.63.0",
     "@types/node": "24.13.4",

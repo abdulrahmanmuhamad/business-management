@@ -14,7 +14,7 @@ import {
   withTenantTransaction,
   type DatabasePool,
   type TenantClient
-} from "../../packages/database/dist/index.js";
+} from "@bm/database";
 
 export interface HttpActor {
   readonly userId: string;

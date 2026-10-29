@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page, type Locator } from '@playwright/test';
-import { createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
+import { createScheduleVersion, publishScheduleVersion } from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, runtimePool } from './bm013-http-helpers';
 import { monday, moveDate } from '../../apps/web/lib/employee-presentation';
 

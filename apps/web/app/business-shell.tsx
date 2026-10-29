@@ -41,7 +41,7 @@ export interface BusinessShellState {
 }
 
 interface BusinessShellProps {
-  readonly active: ShellNavigationItem["id"];
+  readonly active: ShellNavigationItem["id"] | 'account';
   readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
   readonly children: (state: BusinessShellState) => ReactNode;
 }
@@ -109,7 +109,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
       </nav>
       <nav className="account-navigation" aria-label="Account navigation">
         <p className="navigation-label">Account</p>
-        <NavigationItem label="Account security" icon="account" href="/account/security" />
+        <NavigationItem label="Account security" icon="account" href="/account/security" active={active === 'account'} />
         {supportActive ? <NavigationItem label="Technical dashboard" icon="settings" href="/platform" /> : null}
       </nav>
     </Sidebar>
@@ -117,7 +117,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
 
   const topBar = (
     <TopBar
-      leading={
+      leading={role === 'employee' ? undefined :
         <MobileNavigation
           items={navigation}
           activeId={active}
@@ -141,7 +141,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const shell = (
     <>
       <a className="skip-link" href="#main-content">Skip to main content</a>
-      <AppShell sidebar={sidebar} topBar={topBar}>
+      <div className={role === 'employee' ? 'employee-shell' : undefined}><AppShell sidebar={sidebar} topBar={topBar}>
         {supportActive ? (
           <div className="support-banner" role="status">
             <span className="support-banner__icon" aria-hidden="true">i</span>
@@ -155,6 +155,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
         {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
         {role === 'employee' ? <div className="employee-surface">{content}</div> : content}
       </AppShell>
+      {role === 'employee' ? <MobileNavigation items={navigation} activeId={active} userName={userName} role={humanRole} employeeTabs /> : null}</div>
     </>
   );
   return supportActive && supportExpiry

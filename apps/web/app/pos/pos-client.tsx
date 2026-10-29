@@ -251,6 +251,7 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
         <p>Upload POS evidence, submit a receipt record and enter exact gross and void sales. Report receipt is separate from reconciliation.</p>
       </section>
       <Notice state={status} />
+      {!capabilities.canUploadEvidence && <section id="upload-pos" className="module-card module-form" aria-labelledby="upload-pos-heading"><div className="section-heading-row"><h2 id="upload-pos-heading">Upload POS</h2><span className="status-pill">Not available</span></div><p id="upload-pos-reason">Your current access does not permit creating POS source evidence. Report responsibility alone does not grant evidence upload. This screen cannot upload or submit a report under the current permissions.</p><fieldset disabled aria-describedby="upload-pos-reason" className="employee-pos-unavailable"><Field label="Business date"><input type="date" defaultValue={businessDate ?? today()} /></Field><Field label="Responsible shift"><select><option>Current authorized responsibility required</option></select></Field><Field label="POS report file"><input type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field><p className="field-note">Photos or PDF of the end-of-day report. Receipt and reconciliation are separate.</p><button className="module-button" type="button" disabled>Upload POS · Not available</button></fieldset></section>}
       {!revoked && discoveryUnavailable && <p role="alert">POS discovery is unavailable. Last-known controls and unsaved input are retained; current access has not been reverified. Mutations are paused until discovery succeeds. Retry the affected search.</p>}
       {!revoked && !discoveryUnavailable && (discoveryPending || categoriesPending) && <p role="status">Checking POS discovery preconditions. Mutations are paused.</p>}
       {revoked && <a className="text-link" href={typeof window === "undefined" ? "" : window.location.href}>Reload POS access</a>}
@@ -260,7 +261,7 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
       ) : null}
 
       <div className="module-grid module-grid--two">
-        {capabilities.canUploadEvidence ? <form className="module-card module-form" onSubmit={(event) => void uploadEvidence(event)}>
+        {capabilities.canUploadEvidence ? <form id="upload-pos" className="module-card module-form" onSubmit={(event) => void uploadEvidence(event)}>
           <h2>Evidence Upload</h2>
           <Field label="POS report file"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field>
           <button className="module-button" disabled={busy || mutationsPaused} type="submit">Upload Evidence</button>

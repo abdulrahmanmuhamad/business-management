@@ -185,3 +185,28 @@ denial clears protected content/actions, and request generations fence old sched
 entry, advance and workforce reads after changes/close/unmount. Server validation,
 idempotency and stale-head checks remain authoritative. Desktop and phone screenshots
 are synthetic evidence; they are not live business or production integration proof.
+
+## FE-02 owner visual acceptance corrections
+
+The owner's correction request supersedes the earlier Home POS fallback and
+hamburger-only employee navigation described above. Employee mobile/tablet pages
+now reserve a safe-area-aware fixed Home / Transactions / Schedule / My Pay / More
+bar. More uses the existing focus-contained authorized menu. Account security joins
+the employee shell. Management retains its existing navigation and presentation.
+
+Home features the current/next shift with a link for additional shifts today,
+three icon actions, and a separate compact weekly summary. Narrow summaries show
+occupied days in a horizontal strip; empty weeks have one quiet message. Complete
+week/agenda, exact endpoints, adjacent/overlap lanes and history remain in Schedule.
+Source-backed tasks, own entries and concise Hours/Pay links follow the summary.
+
+Upload POS always opens an explicit upload section. Where current server evidence
+authority denies intake, the date/shift/file layout is shown disabled with a current
+access explanation and zero upload/submit network actions. This does not replace
+the separately authorized existing source upload workflow or grant employees its
+capability. The existing vendor conditional implementation remains: permanent
+vendor hides and clears Other, Other requires a name, and Cash omits Check number.
+Both payload choices are verified against persisted local records without granting
+vendor-directory management. See `docs/acceptance/FE-02-VISUAL.md` for the explicit
+requirement/current/correction/evidence matrix, original preview diagnosis and
+actual validation limits.

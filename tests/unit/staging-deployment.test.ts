@@ -186,11 +186,11 @@ describe("V1 staging deployment package", () => {
 
   it("does not alter the historical migration inventory", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(92);
-    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 92 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations).toHaveLength(93);
+    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 93 }, (_, index) => String(index + 1).padStart(3, "0")));
     expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
     expect(migrations[72]).toBe("073_pnc_genuine_image_adapter.sql");
-    expect(migrations.at(-1)).toBe("092_bm027_report_location_identity.sql");
+    expect(migrations.at(-1)).toBe("093_pos_void_lock_compatibility.sql");
     const original = spawnSync("git", ["cat-file", "--batch"], {
       input: migrations.slice(0, 76).map(name => `c961cd2441f3dd7966911ff70683917b616020b8:packages/database/migrations/${name}`).join("\n") + "\n",
       maxBuffer: 20_000_000
@@ -212,6 +212,7 @@ describe("V1 staging deployment package", () => {
   });
 
   it.each([
+    ['c8a82c979473e1a245fcd36af561d9ef161e17a0', 92],
     ['0d07e5a9b8dc84ffbea782370cb026816eb6c31c', 74],
     ['b67f7e95537a2baeae6f327e7e44cad876c596f2', 72],
     ['b2404d88ec38cb69da481fff7ea31ae18e406fd3', 70],
@@ -226,7 +227,7 @@ describe("V1 staging deployment package", () => {
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "092_bm027_report_location_identity.sql";
+    const head = "093_pos_void_lock_compatibility.sql";
     expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
     expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
     expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
@@ -267,7 +268,7 @@ describe("V1 staging deployment package", () => {
       expect(run().status).toBe(0);
       expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
-      const currentHead = "092_bm027_report_location_identity.sql";
+      const currentHead = "093_pos_void_lock_compatibility.sql";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");

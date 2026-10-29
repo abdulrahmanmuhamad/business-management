@@ -309,6 +309,7 @@ for (const route of ['pay', 'workforce'] as const) test(`FE02 confirmed session 
     const action = route === 'pay' ? 'Request Advance' : 'Submit Own Time';
     const refresh = route === 'pay' ? 'Refresh Payroll Options' : 'Refresh';
     await expect(page.getByRole('button', { name: action, exact: true })).toBeVisible();
+    await page.waitForLoadState('networkidle');
     if (route === 'pay') {
       await expect(form(page, 'Own Advance Request').getByLabel('Work location').locator('option')).toHaveCount(2);
       let delayed = false;

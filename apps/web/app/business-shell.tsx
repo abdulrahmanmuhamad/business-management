@@ -76,6 +76,8 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy,
     locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId));
   const businesses = supportActive ? [] : await listAccessibleMemberships(policyPool(), current.session.user.id);
+  const primaryNavigation = role === 'manager' ? navigation.filter(item => !['workforce', 'pay', 'pos', 'notifications'].includes(item.id)) : navigation;
+  const primaryActive = role === 'manager' && ['workforce', 'pay'].includes(active) ? 'schedule' : active;
   const options = [
     ...(canSelectAllManagedLocations(locations)
       ? [{ value: "all", label: "All Managed Locations" }]
@@ -96,12 +98,12 @@ export async function BusinessShell({ active, searchParams, children }: Business
     }>
       <nav className="primary-navigation" aria-label="Primary navigation">
         <p className="navigation-label">Workspace</p>
-        {navigation.map((item) => (
+        {primaryNavigation.map((item) => (
           <NavigationItem
             key={item.id}
             label={item.label}
             icon={item.id}
-            active={item.id === active}
+            active={item.id === primaryActive}
             {...(item.href === undefined ? {} : { href: item.href })}
             {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
           />
@@ -119,8 +121,8 @@ export async function BusinessShell({ active, searchParams, children }: Business
     <TopBar
       leading={role === 'employee' ? undefined :
         <MobileNavigation
-          items={navigation}
-          activeId={active}
+          items={primaryNavigation}
+          activeId={primaryActive}
           userName={userName}
           role={humanRole}
         />
@@ -153,7 +155,11 @@ export async function BusinessShell({ active, searchParams, children }: Business
           </div>
         ) : null}
         {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
-        {role === 'employee' ? <div className="employee-surface">{content}</div> : content}
+        {role === 'employee' ? <div className="employee-surface">{content}</div> : role === 'manager' ? <div className="manager-surface">
+          {active !== 'home' && <p className="manager-context">{selectedLabel} · Manager workspace</p>}
+          {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team workspace">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
+          {content}
+        </div> : content}
       </AppShell>
       {role === 'employee' ? <MobileNavigation items={navigation} activeId={active} userName={userName} role={humanRole} employeeTabs /> : null}</div>
     </>

@@ -97,4 +97,11 @@ describe("BM-023 role labels and navigation", () => {
     expect(navigation.find((item) => item.id === "reports")?.href).toBe("/reports?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "documents")?.href).toBeUndefined();
   });
+  it('keeps the manager location hierarchy and personal workspace distinct', () => {
+    const navigation = shellNavigation('manager', 'location-a');
+    expect(navigation.slice(0, 6).map(item => item.label)).toEqual(['Overview', 'Operations', 'Team', 'Reports', 'Documents', 'Location Settings']);
+    expect(navigation.find(item => item.id === 'my_entries')?.href).toBe('/workspace?location=location-a');
+    expect(navigation.find(item => item.id === 'documents')?.href).toBeUndefined();
+    expect(shellNavigation('partner').find(item => item.id === 'administration')?.href).toBe('/administration');
+  });
 });

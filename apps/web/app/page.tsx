@@ -6,6 +6,7 @@ import { RoleBadge, WelcomePanel } from '@bm/ui';
 import { EmployeeHome } from './employee-home';
 import { authorize } from '@bm/domain';
 import { posCapabilities } from '../lib/pos-capabilities';
+import { ManagerOverview } from './manager-overview';
 
 async function Overview({ state }: { readonly state: BusinessShellState }) {
   const { selection, current, role } = state;
@@ -15,6 +16,7 @@ async function Overview({ state }: { readonly state: BusinessShellState }) {
     ...(current.policy.supportGrantId ? { supportGrantId: current.policy.supportGrantId } : {})
   }) : null;
   const initialDate = about?.current_business_date ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  if (role === 'manager') return <ManagerOverview key={selection.value} selection={selection.value} initialDate={initialDate} />;
   if (role === 'employee') {
     const locationId = selection.kind === 'location' ? selection.location.locationId : '';
     const allowed = (action: 'view' | 'create') => !!locationId && authorize(current.policy, { locationId, feature: 'operations', action, fields: ['operations.*'], mutation: action === 'create' }).allowed;

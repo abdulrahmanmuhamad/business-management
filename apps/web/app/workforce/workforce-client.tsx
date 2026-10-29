@@ -20,7 +20,7 @@ import { WeeklyWorkforceComparison } from "./weekly-workforce-comparison";
 import { authorityLost } from '../use-authorized-read';
 import { loadAllCursorPages } from '../../lib/schedule-builder';
 
-interface WorkforceClientProps {
+interface WorkforceClientProps { readonly initialDate?: string; readonly teamOnly?: boolean;
   readonly locationId: string;
   readonly locationName: string;
   readonly timezone: string;
@@ -73,7 +73,7 @@ function WorkList({ title, items, kind, onSelect }: { readonly title: string; re
 
 const selfCapabilities: WorkforceCapabilities = { canViewAssignments: false, canViewLocationRecords: false, canViewWeeklyManagement: false, canCreateManagerTime: false, canCreateManagerUnscheduled: false, canCorrectLocationRecords: false, canReviewUnscheduled: false, canManageEmployeeLocations: false, canManageRates: false, canManagePaydays: false, canDiscoverPeople: false, canDiscoverMemberships: false };
 
-export function WorkforceClient({ locationId, locationName, timezone, capabilities: suppliedCapabilities, personal = false }: WorkforceClientProps) {
+export function WorkforceClient({ locationId, locationName, timezone, capabilities: suppliedCapabilities, personal = false, teamOnly = false, initialDate = "" }: WorkforceClientProps) {
   // The personal workspace reads purpose-specific self APIs. A generic Operations
   // grant does not establish management workforce or private detail authority.
   const capabilities = personal ? selfCapabilities : suppliedCapabilities;
@@ -268,7 +268,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     try {
       await apiSend(`${endpoints.employeeLocations}/${String(item.id)}`, "PATCH", { expected_version: Number(item.version), status: String(form.get("status")), payroll_state: String(form.get("payroll_state")), employer_workweek_group_id: null }, idempotencyKey("employee-location-update"));
       await load(); peopleDiscovery.refresh(); setStatus({ tone: "success", message: "Employee work-location settings updated." });
-    } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Employee work-location settings were not updated." }); }
+    } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Employee work-location settings were not updated." }); }
     finally { setBusy(false); }
   }
 
@@ -282,17 +282,17 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   async function correctSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected === null) return; const exception = selected.kind.includes("exception");
     const path = selected.kind === "own-log" ? `/api/v1/me/time-logs/${String(selected.record.id)}/corrections` : selected.kind === "manager-log" ? `${endpoints.timeLogs}/${String(selected.record.id)}/corrections` : selected.kind === "own-exception" ? `/api/v1/me/unscheduled-work/${String(selected.record.id)}/corrections` : `/api/v1/unscheduled-work/${String(selected.record.id)}/corrections`;
-    setBusy(true); try { await apiSend(path, "POST", correctedBody(new FormData(event.currentTarget), selected.record, exception), idempotencyKey("workforce-correction")); await load(); setStatus({ tone: "success", message: "Correction saved with the original record retained." }); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Correction was not saved. Refresh if the record version changed." }); } finally { setBusy(false); }
+    setBusy(true); try { await apiSend(path, "POST", correctedBody(new FormData(event.currentTarget), selected.record, exception), idempotencyKey("workforce-correction")); await load(); setStatus({ tone: "success", message: "Correction saved with the original record retained." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Correction was not saved. Refresh if the record version changed." }); } finally { setBusy(false); }
   }
 
   async function decideSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected?.kind !== "review-exception") return; const form = new FormData(event.currentTarget); setBusy(true);
-    try { await apiSend(`/api/v1/unscheduled-work/${String(selected.record.id)}/decision`, "POST", { expected_version: Number(selected.record.version), decision: String(form.get("decision")), notes: String(form.get("notes") ?? "") }, idempotencyKey("unscheduled-decision")); await load(); setStatus({ tone: "success", message: "Review decision saved. Approval creates a time record but does not prove attendance." }); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Review decision was not saved." }); } finally { setBusy(false); }
+    try { await apiSend(`/api/v1/unscheduled-work/${String(selected.record.id)}/decision`, "POST", { expected_version: Number(selected.record.version), decision: String(form.get("decision")), notes: String(form.get("notes") ?? "") }, idempotencyKey("unscheduled-decision")); await load(); setStatus({ tone: "success", message: "Review decision saved. Approval creates a time record but does not prove attendance." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Review decision was not saved." }); } finally { setBusy(false); }
   }
 
   async function cancelSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected?.kind !== "own-exception" || !window.confirm("Cancel this unscheduled-work request?")) return; setBusy(true);
-    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes: String(new FormData(event.currentTarget).get("notes") ?? "") }, idempotencyKey("unscheduled-cancel")); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { setStatus({ tone: "error", message: error instanceof Error ? error.message : "Request was not cancelled." }); } finally { setBusy(false); }
+    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes: String(new FormData(event.currentTarget).get("notes") ?? "") }, idempotencyKey("unscheduled-cancel")); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Request was not cancelled." }); } finally { setBusy(false); }
   }
 
   const employeeOptions = employeeLocations.length > 0 ? employeeLocations : ownLocations;
@@ -312,18 +312,19 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       <div className="module-toolbar">
         <button className="module-button module-button--secondary" type="button" onClick={() => void load(true)}>Refresh</button>
       </div>
-      <Notice state={status} />
-      <WeeklyWorkforceComparison locationId={locationId} timezone={timezone}
+      <Notice state={status} />{teamOnly && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
+      {(!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
         managementScope={!personal && capabilities.canViewWeeklyManagement}
-        onOpenRecord={(selection) => { void openWeeklyRecord(selection); }} />
+        onOpenRecord={(selection) => { void openWeeklyRecord(selection); }} />}
+      {teamOnly && !capabilities.canViewWeeklyManagement && <p className="field-note">Team comparison requires both Operations and Schedule view at this location.</p>}
       {!capabilities.canCreateManagerTime && !capabilities.canCreateManagerUnscheduled &&
        !capabilities.canManageEmployeeLocations && !capabilities.canManageRates &&
        !capabilities.canManagePaydays && !capabilities.canReviewUnscheduled ? (
-        <section className="module-card"><h2>Personal workforce access</h2><p className="field-note">Management controls are hidden because the current server policy does not authorize them. Your own time logs and unscheduled-work records remain available below.</p></section>
+        <section className="module-card"><h2>{teamOnly ? 'Team workforce access' : 'Personal workforce access'}</h2><p className="field-note">Management controls are hidden because the current server policy does not authorize them. {teamOnly ? 'Your own time logs and unscheduled-work requests remain in My Workspace.' : 'Your own time logs and unscheduled-work records remain available below.'}</p></section>
       ) : null}
 
       <div className="module-grid module-grid--two">
-        <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
+        {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
           <h2>Own Time Log</h2>
           {personal && <p className="field-note">Choose a current published shift for this work location. Shift options show the location timezone; start, end and break inputs use your browser’s local time.</p>}
           <Field label="Work location"><select name="employee_location_id" value={personal ? String(ownTimeLocation?.id ?? '') : undefined} onChange={event => { if (personal) setOwnTimeLocationSelection(event.target.value); }}>{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
@@ -334,7 +335,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">Submit Own Time</button>
-        </form>
+        </form>}
 
         {capabilities.canCreateManagerTime ? <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
           <h2>Manager Time Entry</h2>
@@ -350,7 +351,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       </div>
 
       <div className="module-grid module-grid--two">
-        <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "own")}>
+        {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "own")}>
           <h2>Own Unscheduled Work</h2>
           <Field label="Work location"><select name="employee_location_id">{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
           <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
@@ -358,7 +359,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Reason"><textarea name="reason" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit For Review</button>
-        </form>
+        </form>}
 
         {capabilities.canCreateManagerUnscheduled ? <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "location")}>
           <h2>Manager Unscheduled Entry</h2>
@@ -399,9 +400,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       </div>
 
       <div className="module-grid module-grid--two">
-        <WorkList title="Own Time Logs" items={ownTimeLogs} kind="own-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />
+        {!teamOnly && <WorkList title="Own Time Logs" items={ownTimeLogs} kind="own-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
         {capabilities.canViewLocationRecords ? <WorkList title="Location Time Logs" items={locationTimeLogs} kind="manager-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
-        <WorkList title="Own Unscheduled Work" items={ownExceptions} kind="own-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />
+        {!teamOnly && <WorkList title="Own Unscheduled Work" items={ownExceptions} kind="own-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
         {capabilities.canReviewUnscheduled ? <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
       </div>
       {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); }}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || capabilities.canCorrectLocationRecords) ? <form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><Field label="Start"><input name="starts_at" type="datetime-local" required defaultValue={String(selected.record.starts_at ?? "").slice(0, 16)} /></Field><Field label="End"><input name="ends_at" type="datetime-local" required defaultValue={String(selected.record.ends_at ?? "").slice(0, 16)} /></Field><div className="segmented-fields"><Field label="Break start"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end"><input name="break_ends_at" type="datetime-local" /></Field></div>{selected.kind.includes("exception") ? <Field label="Reason"><textarea name="reason" required defaultValue={valueOf(selected.record, "reason")} /></Field> : <Field label={selected.record.authorization_basis === "approved_exception" ? "Notes / re-review reason" : "Notes"}><textarea name="notes" required={selected.record.authorization_basis === "approved_exception"} defaultValue={valueOf(selected.record, "notes")} /></Field>}<button className="module-button" disabled={busy}>Save Correction</button></form> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}

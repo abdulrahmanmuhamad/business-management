@@ -104,6 +104,18 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       { id: "reports", label: "Scoped reports", href: moduleHref('/reports', selection) }
     ];
   }
+  if (role === 'manager') return [
+    home, operations,
+    { ...schedule, label: 'Team' },
+    { id: 'reports', label: 'Reports', href: moduleHref('/reports', selection) },
+    { id: 'documents', label: 'Documents', supportingText: 'Coming soon — location documents are not available yet' },
+    { id: 'settings', label: 'Location Settings', href: moduleHref('/settings', selection) },
+    { id: 'workforce', label: 'Hours & work review', href: moduleHref('/workforce', selection) },
+    { ...pay, label: 'Team Pay & Advances' },
+    pos, notifications,
+    { id: 'my_entries', label: 'My Workspace', href: moduleHref('/workspace', selection) },
+    { id: 'administration', label: 'Administration', href: moduleHref('/administration', selection) }
+  ];
   return [
     home,
     operations,

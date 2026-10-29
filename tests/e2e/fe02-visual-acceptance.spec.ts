@@ -38,10 +38,15 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
         expect(main.padding).toBeGreaterThanOrEqual(80); expect(main.scroll).toBe(main.client);
       } else await expect(navigation).toBeHidden();
       if (route === '/') {
+        await expect(page.getByText('Operational source details', { exact: true })).toHaveCount(0);
         await expect(page.getByText('Loading your shifts…')).toHaveCount(0); await expect(page.getByRole('link', { name: 'Upload POS', exact: true })).toBeVisible();
         await expect(page.getByLabel('Published weekly summary')).toBeVisible();
         const summary = await page.getByLabel('Published weekly summary').boundingBox(); if (!summary) throw Error('Missing weekly summary'); expect(summary.height).toBeLessThan(230);
         await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
+      }
+      if (route === '/operations') {
+        await expect(page.getByRole('heading', { name: 'New Vendor', exact: true })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Add Vendor', exact: true })).toHaveCount(0);
       }
       if (route === '/schedule') { await expect(page.getByText('Loading published schedule…')).toHaveCount(0); await expect(page.getByRole('button', { name: 'Request time off', exact: true })).toBeDisabled(); }
       await page.screenshot({ path: info.outputPath(`employee-${index}-${width}.png`), fullPage: true });

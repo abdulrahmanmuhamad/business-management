@@ -59,12 +59,21 @@ test('BM-026 manager own advance survives assignment loss through personal APIs 
    await db.processOneNotificationEvent(f.worker);
    if(i===999)throw Error('Manager own advance notification did not converge');
   }
+  const page=await context.newPage();await page.setViewportSize({width:390,height:844});await page.goto('/notifications');
+  await expect(page.getByText('2 unread',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'An entry was corrected — Unread',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Private advance update — Unread',exact:true}).click();
+  await expect(page.getByRole('link',{name:'Open authorized destination'})).toHaveAttribute('href','/workspace?view=pay');
+  await page.getByRole('link',{name:'Open authorized destination'}).click();
+  await expect(page.getByRole('button',{name:/USD 888\.88/u})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Authorized Advance Queue',exact:true})).toHaveCount(0);
   await db.changeLocationAssignment(f.pool,{tenantId:f.f.tenantId,actorUserId:f.f.owner.userId,assignmentId:required(f.manager.employeeLocationIds[0]),role:'manager',status:'inactive',activeFrom:'2020-01-01',expectedVersion:1,idempotencyKey:randomUUID()});
   expect((await context.request.get(`/api/v1/locations/${f.loc}/dashboard?business_date=${new Date().toISOString().slice(0,10)}`,{headers})).status()).toBe(404);
-  const page=await context.newPage();await page.setViewportSize({width:390,height:844});await page.goto('/notifications');
+  await page.goto('/notifications');
   await expect(page.getByText('1 unread',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'An entry was corrected — Unread',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Private advance update — Unread',exact:true}).click();
-  await expect(page.getByRole('link',{name:'Open authorized destination'})).toHaveAttribute('href','/pay');
+  await expect(page.getByRole('link',{name:'Open authorized destination'})).toHaveAttribute('href','/workspace?view=pay');
   await page.getByRole('link',{name:'Open authorized destination'}).click();
   await expect(page.getByRole('button',{name:/USD 888\.88/u})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Authorized Advance Queue',exact:true})).toHaveCount(0);

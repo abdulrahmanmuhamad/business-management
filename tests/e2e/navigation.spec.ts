@@ -350,10 +350,11 @@ test("manager receives per-location context without payroll or permission union"
   await signInWithOtp(page, request, manager.email);
   await expect(page.getByText("Manager", { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Location", { exact: true })).toHaveValue("all");
-  await expect(page.getByRole("link", { name: new RegExp(fixture.locationAName, "u") })).toBeVisible();
-  await expect(page.getByRole("link", { name: new RegExp(fixture.locationBName, "u") })).toBeVisible();
+  await expect(page.getByLabel("Location", { exact: true }).locator(`option[value="${fixture.locationAId}"]`)).toHaveText(fixture.locationAName);
+  await expect(page.getByLabel("Location", { exact: true }).locator(`option[value="${fixture.locationBId}"]`)).toHaveText(fixture.locationBName);
   await expect(page.getByText(/payroll|private advance|employee rate|\$/iu)).toHaveCount(0);
-  await expect(page.getByText("All Managed Locations", { exact: true }).last()).toBeVisible();
+  await expect(page.getByLabel("Location", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Location", { exact: true }).locator("option:checked")).toHaveText("All Managed Locations");
 });
 
 test("partner receives the delegated role label and All Managed location behavior", async ({ page, request }) => {

@@ -17,10 +17,18 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
       for (const width of [390, 768, 1280, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await page.goto(`/?location=${locationId}`);
-        await expect(page.getByRole('heading', { name: /Welcome back/u })).toBeVisible();
-        if (role === 'employee') await page.getByText('Operational source details', { exact: true }).click();
-        await expect(page.getByRole('button', { name: 'Refresh dashboard' })).toBeVisible();
-        await expect(page.locator('.dashboard-location, .module-message--error').first()).toBeVisible();
+        await expect(page.getByRole('heading', { name: role === 'manager' ? 'Your location, at a glance' : /Welcome back/u })).toBeVisible();
+        if (role === 'employee') {
+          await expect(page.getByText('Operational source details', { exact: true })).toHaveCount(0);
+          await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
+          await expect(page.getByRole('button', { name: 'Refresh tasks', exact: true })).toBeVisible();
+        } else if (role === 'manager') {
+          await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeVisible();
+          await expect(page.getByRole('heading', { name: 'Needs your attention', exact: true })).toBeVisible();
+        } else {
+          await expect(page.getByRole('button', { name: 'Refresh dashboard' })).toBeVisible();
+          await expect(page.locator('.dashboard-location, .module-message--error').first()).toBeVisible();
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
         await page.screenshot({ path: info.outputPath(`${role}-${width}.png`), fullPage: true });
         if (width <= 768) {
@@ -80,7 +88,14 @@ test('FE-01 role alone cannot add operational links; location grants do not accu
     await page.goto(`/?location=${fixture.locations[1]}`);
     await expect(navigation.getByRole('link', { name: 'Operations', exact: true })).toHaveCount(0);
     await expect(navigation.getByRole('link', { name: 'Reports', exact: true })).toHaveCount(0);
-    await expect(navigation.getByRole('link', { name: 'My entries', exact: true })).toBeVisible();
+    await expect(navigation.getByRole('link', { name: 'My Workspace', exact: true })).toHaveAttribute('href', `/workspace?location=${fixture.locations[1]}`);
+    await navigation.getByRole('link', { name: 'My Workspace', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'My Workspace', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'My entries', exact: true })).toHaveAttribute('href', '/my-entries');
+    await page.goto(`/schedule?location=${fixture.locations[1]}`);
+    await expect(page.getByText('Team schedule view is not authorized at this location.', { exact: true })).toBeVisible();
+    await expect(page.locator('.team-calendar')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Open my personal schedule →', exact: true })).toBeVisible();
   } finally { await context.close(); await pool.end(); }
 });
 

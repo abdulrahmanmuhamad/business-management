@@ -16,12 +16,16 @@ import {
   type ApiRecord, type ApiState, type PageResult
 } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
+import { TeamCalendar } from './team-calendar';
+import { authorityLost } from '../use-authorized-read';
 import {
   formatInstantForLocationInput,
   locationLocalDateTimeToInstant
 } from "../../lib/location-local-time";
 
 interface ScheduleClientProps {
+  readonly initialDate?: string;
+  readonly managerPresentation?: boolean;
   readonly locationId: string;
   readonly locationName: string;
   readonly timezone: string;
@@ -76,6 +80,7 @@ type AssignmentPage = PageResult & {
 };
 
 type LoadedBaseline = {
+  readonly detailUnavailable?: true;
   readonly assignments: readonly ApiRecord[];
   readonly baseline: ScheduleBaseline;
   readonly rows: readonly SchedulePatternRow[];
@@ -124,10 +129,14 @@ function Notice({ state }: { readonly state: ApiState }) {
 }
 
 export function ScheduleClient({
+  initialDate = "", managerPresentation = false,
   locationId, locationName, timezone, canViewLocation, canBuildSchedule, canPublishSchedule,
   canOverrideAssignment, canGrantCoverage, canViewCoverage, canRevokeCoverage
 }: ScheduleClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
+  const [denied, setDenied] = useState(false);
+  const [detailUnavailable, setDetailUnavailable] = useState(false);
+  const loadEpoch = useRef(0);
   const [personal, setPersonal] = useState<readonly ApiRecord[]>([]);
   const [coverage, setCoverage] = useState<readonly ApiRecord[]>([]);
   const [personalCoverage, setPersonalCoverage] = useState<readonly ApiRecord[]>([]);
@@ -214,7 +223,23 @@ export function ScheduleClient({
         employees: loadedEmployees.items
       };
     }
-    const schedule = await apiGet<ApiRecord>(`${endpoint}/schedules/${scheduleId}`);
+    let schedule: ApiRecord;
+    try {
+      schedule = await apiGet<ApiRecord>(`${endpoint}/schedules/${scheduleId}`);
+    } catch (error) {
+      if (!(error instanceof ApiRequestError) || error.status !== 404) throw error;
+      // Older publications can expose assignments without a builder projection.
+      // Confirm current assignment authority before retaining any readable data.
+      const current = await apiGet<AssignmentPage>(`${endpoint}/assignments?limit=1`);
+      if (JSON.stringify(current.snapshot) !== JSON.stringify(snapshot)) {
+        throw new Error("The published schedule changed. Refresh before editing.");
+      }
+      return {
+        detailUnavailable: true, assignments: loaded.items, baseline: nextBaseline,
+        rows: [], scheduleTemplates: [], employees: loadedEmployees.items,
+        fromDate: snapshotFrom ?? today(), throughDate: snapshotThrough ?? today()
+      };
+    }
     const rawPatterns = Array.isArray(schedule.patterns)
       ? schedule.patterns.filter((item): item is ApiRecord => item !== null && typeof item === "object") : [];
     const scheduleTemplates: TemplateOption[] = [];
@@ -252,6 +277,7 @@ export function ScheduleClient({
   }
 
   async function load() {
+    const epoch = ++loadEpoch.current;
     try {
       const [baselineResult, personalResult, templateResult, coverageResult, personalCoverageResult] = await Promise.allSettled([
         readPublishedBaseline(),
@@ -278,7 +304,13 @@ export function ScheduleClient({
           }
         })
       ]);
+      if (epoch !== loadEpoch.current) return;
+      if ([baselineResult, ...(canBuildSchedule ? [templateResult] : []), ...(canViewCoverage ? [coverageResult] : [])].some(result => result.status === 'rejected' && authorityLost(result.reason))) {
+        setDenied(true); loadEpoch.current++; setAssignments([]); setEmployeeCatalog([]); setPersonal([]); setCoverage([]); setPersonalCoverage([]); setDraft(null); setDraftSummary(null); setPatterns([blankPattern(1)]); setTemplates([]);
+        return;
+      }
       if (baselineResult.status === "fulfilled") {
+        setDetailUnavailable(baselineResult.value.detailUnavailable === true);
         setAssignments(baselineResult.value.assignments);
         setBaseline(baselineResult.value.baseline);
         setBaselinePatterns(baselineResult.value.rows);
@@ -318,13 +350,16 @@ export function ScheduleClient({
           ? { tone: "error", message: "Some schedule data could not be loaded. Refresh to retry." }
           : idleState);
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
+      if (epoch !== loadEpoch.current) return;
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Schedule data could not be loaded." });
     }
   }
 
   useEffect(() => {
     const handle = window.setTimeout(() => { void load(); }, 0);
-    return () => window.clearTimeout(handle);
+    const epoch = loadEpoch;
+    return () => { window.clearTimeout(handle); epoch.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint, coverageFilter]);
 
@@ -435,6 +470,7 @@ export function ScheduleClient({
         ? { ...row, templateId: option.id } : row));
       setStatus({ tone: "success", message: `Shift template accepted. Template ${shortId(result.id)} is ready for a draft.` });
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Template was not saved." });
     } finally {
       setBusy(false);
@@ -509,6 +545,7 @@ export function ScheduleClient({
           : `Schedule draft ${shortId(result.id)} created. Review ${impact.impacts.length} affected dated override${impact.impacts.length === 1 ? "" : "s"} before publication.`
       });
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Draft was not created. Your employee patterns were retained." });
     } finally {
       setBusy(false);
@@ -543,6 +580,7 @@ export function ScheduleClient({
       await load();
       setStatus({ tone: "success", message: "Schedule published. Assignment list refreshed." });
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       setReplacementImpact(null);
       setReplacementImpactAcknowledged(false);
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Schedule was not published." });
@@ -567,6 +605,7 @@ export function ScheduleClient({
           : "Publication review refreshed. Acknowledge the current before/after results before publishing."
       });
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       setReplacementImpact(null);
       setReplacementImpactAcknowledged(false);
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Publication review could not be refreshed." });
@@ -630,6 +669,7 @@ export function ScheduleClient({
       setOverrideReviewed(false);
       setStatus({ tone: "success", message: "This shift changed and the authoritative schedule was reloaded." });
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       const stale = error instanceof ApiRequestError && error.status === 409;
       if (stale) setOverrideRecoveryDate(String(overrideTarget.local_date ?? ""));
       setStatus({
@@ -662,6 +702,7 @@ export function ScheduleClient({
           : "The authoritative schedule was refreshed. Reselect the current assignment on the original date; your proposed employee, interval, and note are retained."
       });
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "The schedule could not be refreshed." });
     } finally {
       setBusy(false);
@@ -691,6 +732,7 @@ export function ScheduleClient({
       await load();
       setStatus({ tone: "success", message: "Temporary coverage was granted and persisted." });
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Temporary coverage was not granted." });
     } finally {
       setBusy(false);
@@ -712,6 +754,7 @@ export function ScheduleClient({
       await load();
       setStatus({ tone: "success", message: "The selected coverage grant was revoked. Other valid authority may still apply." });
     } catch (error) {
+      if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       setStatus({ tone: "error", message: error instanceof Error ? error.message : "Coverage was not revoked." });
     } finally {
       setBusy(false);
@@ -721,6 +764,8 @@ export function ScheduleClient({
   const draftAssignments = Array.isArray(draft?.assignments)
     ? draft.assignments.filter((item): item is ApiRecord => item !== null && typeof item === "object") : [];
 
+  if (denied) return <section className="module-card"><h1>Team schedule</h1><p role="alert">Schedule access denied or revoked. Protected assignments and actions have been cleared.</p><a href={`/schedule?location=${locationId}`}>Reload current schedule access</a></section>;
+  if (managerPresentation && !canViewLocation) return <section className="module-card"><h1>Team schedule</h1><p>Team schedule view is not authorized at this location.</p><a className="text-link" href="/workspace?view=schedule">Open my personal schedule →</a></section>;
   return (
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="schedule-heading">
@@ -729,10 +774,13 @@ export function ScheduleClient({
         <p>Published shifts drive live access windows. These screens show assignments and schedule setup without claiming physical attendance.</p>
       </section>
       <Notice state={status} />
+      {managerPresentation && canViewLocation && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
+      {managerPresentation && <details className="module-card"><summary>Holiday and employee coverage requests · Coming soon</summary><p>Request submission and approval are not supported yet. Management temporary coverage below remains a separate supported action.</p><button className="module-button module-button--secondary" disabled>Review holiday requests · Coming soon</button><button className="module-button module-button--secondary" disabled>Review employee coverage requests · Coming soon</button></details>}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
         : null}
 
+      {detailUnavailable && <p className="module-message" role="status">Published assignments remain readable. Builder details are unavailable for this older publication, so replacement and shift editing are disabled. Separately authorized temporary coverage remains available.</p>}
       {canBuildSchedule ? <div className="module-grid module-grid--two">
         <form className="module-card module-form" onSubmit={(event) => void createTemplate(event)}>
           <h2>Shift Template</h2>
@@ -746,7 +794,7 @@ export function ScheduleClient({
           <p className="field-note">Templates are immutable in the current scheduling backend. Rename, archive, and delete are not available.</p>
         </form>
 
-        <form className="module-card module-form" onSubmit={reviewReplacement}>
+        {!detailUnavailable && <form className="module-card module-form" onSubmit={reviewReplacement}>
           <h2>Schedule Draft</h2>
           {assignmentProgress !== "" ? <p className="field-note" role="status">{assignmentProgress}</p> : null}
           <DiscoveryControls controller={employeeDiscovery} label="Search employees" />
@@ -824,10 +872,10 @@ export function ScheduleClient({
           </section> : null}
           {canPublishSchedule && draft !== null && draft.state !== "published" ? <button className="module-button module-button--secondary" disabled={busy} type="button" onClick={() => void refreshPublicationReview()}>Refresh Publication Review</button> : null}
           {canPublishSchedule ? <button className="module-button module-button--secondary" disabled={busy || draft === null || draft.state === "published" || replacementImpact === null || (replacementImpact.impacts.length > 0 && !replacementImpactAcknowledged)} type="button" onClick={() => void publishDraft()}>{draft?.state === "published" ? "Published" : "Publish Current Draft"}</button> : null}
-        </form>
+        </form>}
       </div> : null}
 
-      {overrideTarget !== null && canOverrideAssignment ? <section className="module-card module-form" aria-label="Change one published shift">
+      {overrideTarget !== null && canOverrideAssignment && !detailUnavailable ? <section className="module-card module-form" aria-label="Change one published shift">
         <h2>Change This Shift</h2>
         <dl className="detail-grid">
           <div><dt>Location</dt><dd>{locationName}</dd></div>
@@ -906,25 +954,25 @@ export function ScheduleClient({
       </section> : null}
 
       <div className="module-grid module-grid--two">
-        <section className="record-panel">
+        {!managerPresentation && <section className="record-panel">
           <h3>Own Schedule</h3>
           {personal.filter((item) => item.state === "published").length === 0 ? <p className="empty-inline">No effective published assignments.</p> : personal.filter((item) => item.state === "published").map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))}</small></span><span>published</span></div>)}
           {personal.some((item) => item.state !== "published") ? <p className="field-note">Superseded and revoked shifts remain in the authorized history API but are not shown as upcoming effective work.</p> : null}
-        </section>
+        </section>}
         <section className="record-panel">
           <h3>Location Assignments</h3>
           {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => {
             const eligibleRecoveryTarget = overrideRecoveryDate === null || String(item.local_date ?? "") === overrideRecoveryDate;
-            return <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment ? <button className="module-button module-button--secondary" type="button" disabled={busy || !eligibleRecoveryTarget} onClick={() => beginOverride(item)}>{overrideRecoveryDate === null ? "Change This Shift" : eligibleRecoveryTarget ? "Reselect This Assignment" : "Different Date"}</button> : <span>{String(item.state ?? "")}</span>}</div>;
+            return <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment && !detailUnavailable ? <button className="module-button module-button--secondary" type="button" disabled={busy || !eligibleRecoveryTarget} onClick={() => beginOverride(item)}>{overrideRecoveryDate === null ? "Change This Shift" : eligibleRecoveryTarget ? "Reselect This Assignment" : "Different Date"}</button> : <span>{String(item.state ?? "")}</span>}</div>;
           })}
         </section>
       </div>
 
       <div className="module-grid module-grid--two">
-        <section className="record-panel">
+        {!managerPresentation && <section className="record-panel">
           <h3>My Temporary Coverage</h3>
           {personalCoverage.length === 0 ? <p className="empty-inline">No temporary coverage records.</p> : personalCoverage.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Coverage")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))} · {Array.isArray(item.actions) ? item.actions.join(", ") : ""}</small></span><span>{String(item.status ?? "")}</span></div>)}
-        </section>
+        </section>}
         {canViewCoverage ? <section className="record-panel">
           <div className="section-heading-row"><div><h3>Coverage Management</h3></div><label className="form-field"><span>Status</span><select value={coverageFilter} onChange={(event) => setCoverageFilter(event.target.value)}><option value="all">All</option><option value="scheduled">Scheduled</option><option value="active">Active</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label></div>
           {coverage.length === 0 ? <p className="empty-inline">No coverage grants match this filter.</p> : coverage.map((item) => <div className="record-row" key={String(item.id)}><span><strong>{String(item.employee_label ?? "Employee")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))} · {Array.isArray(item.actions) ? item.actions.join(", ") : ""} · {Array.isArray(item.fields) ? item.fields.join(", ") : ""}</small></span>{canRevokeCoverage && item.can_revoke === true ? <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setRevokeTarget(item); setRevokeReason(""); }}>Revoke</button> : <span>{String(item.status ?? "")}</span>}</div>)}

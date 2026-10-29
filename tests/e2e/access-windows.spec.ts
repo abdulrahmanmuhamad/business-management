@@ -367,6 +367,10 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     expect(await revokeReplay.json()).toMatchObject({ id: created.id, version: 2, status: "cancelled" });
 
     await ownerPage.goto(`/schedule?location=${locationId}`);
+    await expect(ownerPage.getByText("Builder details are unavailable for this older publication", { exact: false })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: "Location Assignments", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toHaveCount(0);
+    await expect(ownerPage.getByRole('heading', { name: 'Shift Template', exact: true })).toBeVisible();
     const coverageForm = ownerPage.getByRole("region", { name: "Grant temporary coverage" });
     await expect(coverageForm.getByRole("heading", { name: "Temporary Coverage" })).toBeVisible();
     await coverageForm.getByRole("combobox", { name: "Employee", exact: true })

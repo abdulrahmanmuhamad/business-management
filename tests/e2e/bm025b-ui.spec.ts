@@ -83,11 +83,12 @@ test('BM-025B transient reads, date/location/navigation races and authoritative 
   for (const locationId of f.locations.slice(0, 2)) await grantPermission(pool, f, employee, locationId, 'operations', ['view'], ['operations.*']);
   const context = await actorContext(browser, employee), loc = f.locations[0], endpoint = `/api/v1/locations/${loc}/dashboard?business_date=${date()}`;
   try {
-    const page = await context.newPage(); await settled(page, endpoint, () => page.goto(`/?location=${loc}`));
+    const page = await context.newPage();
+    const overviewAlerts = page.locator('main p[role=alert]').filter({ hasText: /^(Temporarily unavailable|Access denied or revoked)/u }); await settled(page, endpoint, () => page.goto(`/?location=${loc}`));
     await page.route(`**${endpoint}`, route => route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } }), { times: 1 });
-    await settled(page, endpoint, () => page.getByRole('button', { name: 'Refresh dashboard' }).click(), 'GET', 503);
-    await expect(page.getByRole('region', { name: /location A overview/u })).toBeVisible(); await expect(page.locator('p[role=alert]')).toContainText('Temporarily unavailable');
-    await settled(page, endpoint, () => page.getByRole('button', { name: 'Retry dashboard' }).click()); await expect(page.locator('p[role=alert]')).toHaveCount(0);
+    await settled(page, endpoint, () => page.getByRole('button', { name: 'Refresh overview' }).click(), 'GET', 503);
+    await expect(page.getByRole('region', { name: /location A overview/u })).toBeVisible(); await expect(overviewAlerts).toContainText('Temporarily unavailable');
+    await settled(page, endpoint, () => page.getByRole('button', { name: 'Refresh overview' }).click()); await expect(overviewAlerts).toHaveCount(0);
     let release: () => void = () => {}; let started: () => void = () => {};
     const blocked = new Promise<void>(resolve => { release = resolve; }), triggered = new Promise<void>(resolve => { started = resolve; });
     await page.route('**/dashboard?business_date=2026-01-02', async route => { const response = await route.fetch(); started(); await blocked; await route.fulfill({ response }); }, { times: 1 });
@@ -103,8 +104,8 @@ test('BM-025B transient reads, date/location/navigation races and authoritative 
     await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Apply', exact: true }).click()); releaseLocation();
     await expect(page.getByRole('region', { name: /location B overview/u })).toBeVisible(); await expect(page.getByRole('region', { name: /location A overview/u })).toHaveCount(0);
     await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive',version=version+1 WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3", [f.tenantId, employee.membershipId, f.locations[1]]);
-    await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Refresh dashboard' }).click(), 'GET', 404);
-    await expect(page.getByRole('region', { name: /location B overview/u })).toHaveCount(0); await expect(page.locator('p[role=alert]')).toContainText('Access denied or revoked');
+    await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Refresh overview' }).click(), 'GET', 404);
+    await expect(page.getByRole('region', { name: /location B overview/u })).toHaveCount(0); await expect(overviewAlerts).toContainText('Access denied or revoked');
     await page.goto(`/settings?location=${loc}`); await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(0);
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
@@ -128,8 +129,10 @@ test('BM-025B delegated manager/partner fields stay local; employee has personal
       const denied = await context.request.get(`/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, { headers }); expect(denied.status()).toBe(404); expect(await denied.text()).not.toContain('subtotal');
     }
     const worker = contexts[2]; if (!worker) throw Error('Employee context missing');
-    const page = await worker.newPage(); await page.goto(`/?location=${f.locations[0]}`); await page.getByText('Operational source details', { exact: true }).click(); await expect(page.getByRole('heading', { name: 'Your daily work' })).toBeVisible();
-    for (const name of ['My entries and corrections', 'My schedule', 'My pay']) await expect(page.getByRole('link', { name, exact: true }).last()).toBeVisible();
+    const page = await worker.newPage(); await page.goto(`/?location=${f.locations[0]}`);
+    await expect(page.getByText('Operational source details', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
+    for (const path of ['/my-entries', '/schedule', '/pay']) await expect(page.locator(`main a[href="${path}"]`).first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Location settings' })).toHaveCount(0); await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
     await page.goto(`/settings?location=${f.locations[0]}`); await expect(page.locator('p[role=alert]')).toContainText('Access denied or revoked'); await expect(page.getByRole('textbox')).toHaveCount(0);
   } finally { await Promise.all(contexts.map(c => c.close())); await pool.end(); await inspect.end(); }

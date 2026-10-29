@@ -210,3 +210,97 @@ Both payload choices are verified against persisted local records without granti
 vendor-directory management. See `docs/acceptance/FE-02-VISUAL.md` for the explicit
 requirement/current/correction/evidence matrix, original preview diagnosis and
 actual validation limits.
+
+## FE-03 — manager workspace contract
+
+Source reconciliation and actual gate evidence are recorded in
+`docs/acceptance/FE-03.md`. FE-03 begins at local reconciliation merge
+`85c57cdc15c5ea1566e2d4e4cd7d02b68416142b`, retaining both reviewed employee
+visual commits and the separate accepted employee-removal commit `4bfb30b`.
+Employee Home no longer includes Operational source details. Employees have no
+permanent-vendor creation control or hint; payout Other still requires a name.
+
+Manager presentation uses a scoped warm-neutral/navy/teal surface. Primary
+navigation is Overview, Operations, Team, Reports (when authorized), Documents
+(disabled Coming soon), Location Settings (when authorized), and My Workspace.
+Authorized Administration remains available; owner/partner administration is
+unchanged. Team provides Schedule, Hours & work review, and Team Pay & Advances
+tabs. POS remains within Operations. Notifications remain in the header and
+personal workspace. Mobile uses the existing focus-contained navigation drawer;
+there is no crowded management bottom bar. This deliberately differs from the
+employee's five-tab phone navigation.
+
+Overview composes the existing dashboard projection: missing/incomplete/stale/
+unavailable modules first; daily source status table; independent PNC comparison;
+published shifts in location time, including overnight continuations. Schedule
+pagination is fully traversed and snapshots must agree. Per-source authority
+failures stay explicit. No inferred submission counts, attendance, profit,
+cash-completeness count or report/drop totals absent from the source are shown.
+Employee names unavailable in the schedule projection use explicit membership
+identifiers; no names or job titles are invented. Operational drill-through links
+retain exact location and business date. PNC keeps its independent window.
+
+Operations reuses the existing exact-value forms, saved POS/Sales/Void readback,
+PNC review/reconciliation, gas/optional modules, evidence and immutable revisions.
+The permanent-vendor directory searches loaded authorized pages, retaining
+pagination. Creation requires current Operations manage_settings with
+operations.vendors at the location; transaction-create authority alone is
+insufficient. Tenant-wide uniqueness and hidden-location visibility remain
+server enforced. Existing-vendor/Other conditional payout fields remain shared.
+
+Team schedule adds a Monday–Sunday employee-row calendar above supported
+draft/publish/override/temporary-coverage controls. Phone layout is a team agenda.
+Each day stacks readable shift disclosures instead of compressing short shifts
+into duration-height boxes. Adjacent, overlapping, split and overnight shifts keep
+their actual endpoints; continued shifts repeat on the next day. This employee-row
+presentation is an inferred manager adaptation of the approved weekly concept,
+not a claimed pixel-identical copy of the employee time-axis calendar. Existing
+draft patterns require replacement drafts; no unsupported in-place save is added.
+Holiday/employee coverage request reviews are secondary disabled Coming soon
+controls, distinct from functional management temporary coverage.
+
+My Workspace uses the existing self-service schedule, hours, Pay/advances, entries,
+notifications and account routes/components. Manager team Hours and Pay suppress
+their own-entry forms/lists and link to that personal destination. Team comparison
+requires both current Operations and Schedule view; failure does not substitute
+personal data into a team panel. Work review, rates and paydays retain their
+separate server-derived capabilities. Actual grant changes remount protected
+schedule/workforce/pay clients; location changes remount their scope. Request
+generations fence delayed reads, transient errors retain recoverable state and
+confirmed denial fences protected content/actions.
+
+Team Pay exposes authorized period discovery, payment allocation targets and
+approved advance/repayment history. Manager capabilities follow existing
+Operations/payroll field authority without broadening the separate report Payroll
+policy. Pending advances are absent from the current manager review projection;
+the UI cannot offer request approval from that queue. There is no management
+earned/paid/due detail endpoint or payment-allocation-history GET route. These
+desired views are explicitly unavailable rather than calculated from discovery
+labels or from another employee's self endpoint. Record payment opens the
+supported payout workflow; no money transfer is implied. Owner/partner decision
+flows remain intact. Reports retain their current authoritative frozen snapshots,
+quarantine, distinct export right and PDF failure recovery. Location settings
+retain editable/read-only transitions, version conflicts and uncertain-save retry.
+
+No schema, migration (001–093), API/event shape, calculation, authorization,
+worker, dependency or lockfile change belongs to FE-03. Independent visual/QA
+acceptance and human production approval remain separate gates.
+
+Final FE03 review verifies selected-date schedule/work-review links, native
+Chrome200% reflow and keyboard focus containment. Manager Payroll payout recipients
+exclude nonemployee location roles. Recorded-payment references enable repayment
+selection; omitted advance balances and stale discovery remaining amounts are
+unavailable rather than inferred. Manager advance Notes are omitted because the
+current handler does not persist them. Exact receipts, legacy management-detail
+and workforce-timezone limitations, commands and QA handoff are in FE-03.md.
+
+Legacy publication recovery rechecks current assignment authority after a missing
+builder detail. Authorized assignments, templates and temporary coverage remain;
+only dependent replacement/override editing is unavailable. Real assignment denial
+still clears protected content. Location overview sections have accessible names.
+The new manager calendar sorts shifts chronologically, including overnight entries.
+
+Manager personal advance and schedule-change notification destinations open the
+matching My Workspace view. Notification API hrefs, kinds, privacy and explicit
+read/unread behavior remain unchanged; other roles and operational destinations
+retain their existing routes.

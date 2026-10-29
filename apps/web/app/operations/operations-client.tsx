@@ -1,4 +1,5 @@
 "use client";
+import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, apiGet, apiSend, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, sha256Hex, today, uploadEvidenceContent, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
@@ -80,7 +81,7 @@ function PayoutInputs({ record, occurrenceValue, vendors, vendorPage, onLoadMore
     {purpose === 'Payroll' && canUsePayroll ? <><DiscoveryControls controller={peopleDiscovery} label="Search payroll employees" />
     <Field label="Payroll employee"><select name="pay_subject_id" required defaultValue={savedPayrollSubject}><option value="">Choose for Payroll</option>{savedPayrollSubject && !payrollPeople.some(person => person.employee_location_id === savedPayrollSubject) && <option value={savedPayrollSubject}>Current saved employee</option>}{payrollPeople.map((person)=><option key={String(person.id)} value={String(person.employee_location_id)}>{asText(person,"label")}</option>)}</select></Field></>:null}
     <Field label="Amount"><input name="amount" inputMode="decimal" required defaultValue={record ? displayMoney(record.amount).replace(/[^0-9.]/gu, "") : ""} /></Field>
-    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" required defaultValue={occurrenceValue} /></Field>
+    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" step="any" required defaultValue={occurrenceValue} /></Field>
     {purpose === 'Vendor' && <><Field label="Permanent vendor"><select name="vendor_id" value={vendor} onChange={event => { setVendor(event.target.value); if (event.target.value) setOther(''); }}><option value="">Other / Vendor not listed</option>{vendor && !vendors.some(item => item.id === vendor) && <option value={vendor}>Current saved vendor</option>}{vendors.map((vendor) => <option key={String(vendor.id)} value={String(vendor.id)}>{asText(vendor, "name")}</option>)}</select></Field>
     <PaginationControls label="vendors" state={vendorPage} onLoadMore={onLoadMoreVendors} onRefresh={onRefreshVendors} />
     {vendor === '' && <Field label="Other vendor name"><input name="other_name" required maxLength={200} value={other} onChange={event => setOther(event.target.value)} /></Field>}
@@ -99,7 +100,7 @@ function SafeDropInputs({ record, occurrenceValue }: {
     <Field label="Category"><select name="category" defaultValue={asText(record ?? {}, "category", "Reg Safe")}><option>Reg Safe</option><option>Liquid Cash</option><option>PNC Safe</option></select></Field>
 
     <Field label="Amount"><input name="amount" inputMode="decimal" required defaultValue={record ? displayMoney(record.amount).replace(/[^0-9.]/gu, "") : ""} /></Field>
-    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" required defaultValue={occurrenceValue} /></Field>
+    <Field label="Occurred at"><input name="occurred_at" type="datetime-local" step="any" required defaultValue={occurrenceValue} /></Field>
     <Field label="Notes"><textarea name="notes" rows={3} defaultValue={asText(record ?? {},"notes","")} /></Field>
   </>;
 }
@@ -167,7 +168,8 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
   const defaultOccurrence=formatInstantForLocationInput(evaluatedAt,timezone);
   const authorLabel=(record:ApiRecord)=>String(record.original_author_id) === membershipId ? "You" : people.find(person=>String(person.membership_id)===String(record.original_author_id))?.label?.toString()??(record.original_author_id?"Authorized member":"Not available");
 
-  function occurrenceInstant(value:string):string {
+  function occurrenceInstant(value:string, record?: ApiRecord):string {
+    if (record) return editedWorkInstant(value, record.occurred_at, timezone);
     const resolved=locationLocalDateTimeToInstant(value,timezone);
     if(resolved.ok){
       if(!businessDateForLocationLocal(value,businessDayCutoff))throw new Error("Enter an occurrence time within the supported date and time bounds.");
@@ -337,7 +339,7 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
     catch (error) { if (g !== generation.current) return; deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Safe Drop was not saved. Your entries remain in the form." }); } finally { commandPending.current = false; setBusy(false); }
   }
   function safeDropBody(form: FormData, record?: ApiRecord) {
-    const amount=moneyMinorUnits(String(form.get("amount")??"")),occurred=occurrenceInstant(String(form.get("occurred_at")??""));
+    const amount=moneyMinorUnits(String(form.get("amount")??"")),occurred=occurrenceInstant(String(form.get("occurred_at")??""), record);
     if(!amount||!occurred)throw new Error("Enter a valid amount and occurrence time.");
     const category=String(form.get("category"));
     return { occurred_at:occurred,category,amount:{currency:"USD",minor_units:amount},
@@ -345,7 +347,7 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
       evidence_ids:attachment?[String(attachment.id)]:attachments(record??{}) };
   }
   function payoutBody(form: FormData, record?: ApiRecord) {
-    const purpose = String(form.get("purpose")), method = String(form.get("method")), amount = moneyMinorUnits(String(form.get("amount") ?? "")), occurred = occurrenceInstant(String(form.get("occurred_at") ?? "")); if (!amount) throw new Error("Enter a valid amount.");
+    const purpose = String(form.get("purpose")), method = String(form.get("method")), amount = moneyMinorUnits(String(form.get("amount") ?? "")), occurred = occurrenceInstant(String(form.get("occurred_at") ?? ""), record); if (!amount) throw new Error("Enter a valid amount.");
     const body: ApiRecord = { occurred_at: occurred, method, purpose, ...applicablePayoutFields(form), amount: { currency: "USD", minor_units: amount }, notes: String(form.get("notes") ?? ""), evidence_ids: attachment ? [String(attachment.id)] : attachments(record ?? {}) }; if (!record) body.shift_assignment_id = null;
     return body;
   }
@@ -378,7 +380,7 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
       canCancel&&(!isEmployee||ownRecord&&stillEditable)&&selected.record.status!=="cancelled";
     const label=selected.kind==="safe-drop"?"Safe Drop":"Payout";
     return <div className="module-grid module-grid--two detail-actions"><div>
-      {mayCorrect?<form key={String(selected.record.id)} className="module-form" onSubmit={(event)=>void correct(event)}><h3>Correct {label}</h3>{selected.kind==="safe-drop"?<SafeDropInputs record={selected.record} occurrenceValue={formatInstantForLocationInput(asText(selected.record,"occurred_at",""),timezone)}/>:<PayoutInputs record={selected.record} occurrenceValue={formatInstantForLocationInput(asText(selected.record,"occurred_at",""),timezone)} vendors={vendors} vendorPage={vendorPage} onLoadMoreVendors={()=>void loadList("vendors","append")} onRefreshVendors={()=>void loadList("vendors","replace")} people={people} peopleDiscovery={peopleDiscovery} canUsePayroll={canUsePayroll}/>}<button className="module-button" disabled={busy||selected.record.status==="cancelled"}>Save Correction</button><p className="field-note">The original author and server save time remain unchanged. The 36-hour deadline never resets.</p></form>:<p className="module-message module-message--idle">Correction is not available under your current authority or for this record state.</p>}
+      {mayCorrect?<form key={String(selected.record.id)} className="module-form" onSubmit={(event)=>void correct(event)}><h3>Correct {label}</h3>{selected.kind==="safe-drop"?<SafeDropInputs record={selected.record} occurrenceValue={workInstantInput(selected.record.occurred_at,timezone)}/>:<PayoutInputs record={selected.record} occurrenceValue={workInstantInput(selected.record.occurred_at,timezone)} vendors={vendors} vendorPage={vendorPage} onLoadMoreVendors={()=>void loadList("vendors","append")} onRefreshVendors={()=>void loadList("vendors","replace")} people={people} peopleDiscovery={peopleDiscovery} canUsePayroll={canUsePayroll}/>}<button className="module-button" disabled={busy||selected.record.status==="cancelled"}>Save Correction</button><p className="field-note">The original author and server save time remain unchanged. The 36-hour deadline never resets.</p></form>:<p className="module-message module-message--idle">Correction is not available under your current authority or for this record state.</p>}
     </div><div>{mayCancel?<form className="module-form" onSubmit={(event)=>void cancel(event)}><h3>Cancel {label}</h3><Field label="Reason"><textarea name="reason" required rows={4}/></Field><button className="module-button module-button--danger" disabled={busy||selected.record.status==="cancelled"}>Cancel {label}</button></form>:<p className="module-message module-message--idle">Cancellation requires separate current permission and an active record.</p>}<div className="revision-list"><h3>Revision History</h3>{revisions.map((item)=><div className="revision-item" key={String(item.revision_id)}><strong>Revision {String(item.revision_number)} · {asText(item,"transition")}</strong><span>{displayDateTime(item.committed_at)}</span></div>)}</div></div></div>;
   };
 

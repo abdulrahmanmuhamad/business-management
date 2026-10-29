@@ -1,4 +1,5 @@
 "use client";
+import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -27,14 +28,8 @@ function money(entry: ApiRecord): string {
   return `${currency} ${padded.slice(0, -2)}.${padded.slice(-2)}`;
 }
 function localInput(instant: unknown): string {
-  const date = new Date(text(instant));
-  if (!Number.isFinite(date.getTime())) return "";
-  const offset = date.getTimezoneOffset() * 60_000;
-  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
-}
-function instant(value: FormDataEntryValue | null): string | null {
-  const date = new Date(String(value ?? ""));
-  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+  try { return workInstantInput(instant, Intl.DateTimeFormat().resolvedOptions().timeZone); }
+  catch { return ''; }
 }
 function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
   return <label className="form-field"><span>{label}</span>{children}</label>;
@@ -128,8 +123,9 @@ export function MyEntriesClient() {
   async function correct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected === null) return;
     const data = new FormData(event.currentTarget), current = record(selected);
-    const occurredAt = instant(data.get("occurred_at"));
-    if (occurredAt === null) return setState({ tone: "error", message: "Enter a valid occurrence time." });
+    let occurredAt: string;
+    try { occurredAt = editedWorkInstant(String(data.get('occurred_at') ?? ''), current.occurred_at, Intl.DateTimeFormat().resolvedOptions().timeZone); }
+    catch (error) { return setState({ tone: 'error', message: error instanceof Error ? error.message : 'Enter a valid occurrence time.' }); }
     const amount = moneyMinorUnits(String(data.get("amount") ?? ""));
     if (amount === null || BigInt(amount) < 1n) {
       return setState({ tone: "error", message: "Enter a positive amount with two decimal places." });
@@ -273,7 +269,7 @@ export function MyEntriesClient() {
       </section>
       <div className="module-grid module-grid--two detail-actions">
         {capability(selected, "can_correct") ? <form className="module-form" onSubmit={(event) => void correct(event)}>
-          <h3>Correct entry</h3><Field label="Occurred at"><input name="occurred_at" type="datetime-local" defaultValue={localInput(current.occurred_at)} required /></Field><Field label="Amount"><input name="amount" inputMode="decimal" defaultValue={money(selected).split(" ")[1]} required /></Field><Field label="Notes"><textarea name="notes" rows={3} defaultValue={text(current.notes)} /></Field><p className="field-note">Existing evidence links are always retained. Only clean uploads bound to this record can be added.</p><button className="module-button" disabled={busy}>Save correction</button>
+          <h3>Correct entry</h3><p className="field-note">Occurrence time uses your browser timezone. Unchanged values preserve the original instant; changed ambiguous or nonexistent times must be replaced.</p><Field label="Occurred at"><input name="occurred_at" type="datetime-local" step="any" defaultValue={localInput(current.occurred_at)} required /></Field><Field label="Amount"><input name="amount" inputMode="decimal" defaultValue={money(selected).split(" ")[1]} required /></Field><Field label="Notes"><textarea name="notes" rows={3} defaultValue={text(current.notes)} /></Field><p className="field-note">Existing evidence links are always retained. Only clean uploads bound to this record can be added.</p><button className="module-button" disabled={busy}>Save correction</button>
         </form> : <div />}
         {capability(selected, "can_cancel") ? <form className="module-form consequential-action" onSubmit={(event) => void cancel(event)}><h3>Cancel entry</h3><Field label="Reason"><textarea name="reason" rows={3} required /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel entry</button></form> : null}
       </div>

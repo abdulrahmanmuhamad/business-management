@@ -1,4 +1,5 @@
 "use client";
+import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -19,7 +20,6 @@ import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { TeamCalendar } from './team-calendar';
 import { authorityLost } from '../use-authorized-read';
 import {
-  formatInstantForLocationInput,
   locationLocalDateTimeToInstant
 } from "../../lib/location-local-time";
 
@@ -623,8 +623,8 @@ export function ScheduleClient({
       return;
     }
     setOverrideEmployee(String(item.subject_membership_id ?? ""));
-    setOverrideStart(formatInstantForLocationInput(String(item.starts_at ?? ""), timezone));
-    setOverrideEnd(formatInstantForLocationInput(String(item.ends_at ?? ""), timezone));
+    setOverrideStart(workInstantInput(item.starts_at, timezone));
+    setOverrideEnd(workInstantInput(item.ends_at, timezone));
     setOverrideNote("");
     setOverrideReviewed(false);
   }
@@ -655,7 +655,9 @@ export function ScheduleClient({
     setBusy(true);
     try {
       if (overrideEmployee === "" || overrideNote.trim() === "") throw new Error("Choose an employee and enter an explanatory note.");
-      const interval = localInterval(overrideStart, overrideEnd);
+      const interval = { start: editedWorkInstant(overrideStart, overrideTarget.starts_at, timezone),
+        end: editedWorkInstant(overrideEnd, overrideTarget.ends_at, timezone) };
+      if (Date.parse(interval.end) <= Date.parse(interval.start)) throw new Error('End must be after start; overnight intervals must use the next local date.');
       await apiSend(`${endpoint}/schedules/${baseline.scheduleId}/overrides`, "POST", {
         expected_version: baseline.version,
         assignment_id: String(overrideTarget.id ?? ""),
@@ -888,8 +890,8 @@ export function ScheduleClient({
           <option value="">Choose an employee</option>
           {employees.map((item) => <option key={String(item.membership_id)} value={String(item.membership_id)}>{employeeDisplayLabel(item)}</option>)}
         </select></Field>
-        <Field label={`Local start · ${timezone}`}><input type="datetime-local" value={overrideStart} onChange={(event) => { setOverrideStart(event.target.value); setOverrideReviewed(false); }} required /></Field>
-        <Field label={`Local end · ${timezone}`}><input type="datetime-local" value={overrideEnd} onChange={(event) => { setOverrideEnd(event.target.value); setOverrideReviewed(false); }} required /></Field>
+        <Field label={`Local start · ${timezone}`}><input type="datetime-local" step="any" value={overrideStart} onChange={(event) => { setOverrideStart(event.target.value); setOverrideReviewed(false); }} required /></Field>
+        <Field label={`Local end · ${timezone}`}><input type="datetime-local" step="any" value={overrideEnd} onChange={(event) => { setOverrideEnd(event.target.value); setOverrideReviewed(false); }} required /></Field>
         <Field label="Explanatory note"><textarea value={overrideNote} maxLength={4000} onChange={(event) => { setOverrideNote(event.target.value); setOverrideReviewed(false); }} required /></Field>
         <button className="module-button module-button--secondary" type="button" disabled={busy || overrideEmployee === "" || overrideNote.trim() === ""} onClick={() => setOverrideReviewed(true)}>Review Shift Change</button>
         <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => void refreshOverrideBaseline()}>Refresh Current Schedule</button>

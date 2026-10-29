@@ -8,12 +8,14 @@ import {
   idleState,
   idempotencyKey,
   today,
-  toInstant,
   valueOf,
   type ApiRecord,
   type ApiState,
   type PageResult
 } from "../module-client-utils";
+import { authorizedWorkBreaks, editedWorkInstant } from '../../lib/work-record-edit';
+import { locationLocalDateTimeToInstant } from '../../lib/location-local-time';
+import { WorkCorrectionFields } from './work-correction-fields';
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { WeeklyWorkforceComparison } from "./weekly-workforce-comparison";
 
@@ -173,16 +175,24 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     } finally { setBusy(false); }
   }
 
+  function toInstant(value: string, zone = timezone): string | null {
+    const result = locationLocalDateTimeToInstant(value, zone);
+    return result.ok ? result.instant : null;
+  }
+
   async function submitTimeLog(event: FormEvent<HTMLFormElement>, scope: "own" | "location") {
     event.preventDefault();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const startsAt = toInstant(String(form.get("starts_at") ?? ""));
-    const endsAt = toInstant(String(form.get("ends_at") ?? ""));
+    const zone = scope === 'own' ? String(ownLocations.find(item => String(item.id) === String(form.get('employee_location_id')))?.timezone ?? '') : timezone;
+    const startsAt = toInstant(String(form.get("starts_at") ?? ""), zone);
+    const endsAt = toInstant(String(form.get("ends_at") ?? ""), zone);
     if (startsAt === null || endsAt === null) return setStatus({ tone: "error", message: "Enter valid start and end times." });
-    const breakStart = toInstant(String(form.get("break_starts_at") ?? ""));
-    const breakEnd = toInstant(String(form.get("break_ends_at") ?? ""));
-    if ((breakStart === null) !== (breakEnd === null)) return setStatus({ tone: "error", message: "Enter both break times or leave both blank." });
+    const breakStart = toInstant(String(form.get("break_starts_at") ?? ""), zone);
+    const breakEnd = toInstant(String(form.get("break_ends_at") ?? ""), zone);
+    if ((breakStart === null) !== (breakEnd === null) ||
+      (String(form.get("break_starts_at") ?? "") !== "" && breakStart === null) ||
+      (String(form.get("break_ends_at") ?? "") !== "" && breakEnd === null)) return setStatus({ tone: "error", message: "Enter both valid, unambiguous location break times or leave both blank." });
     const body = {
       employee_location_id: String(form.get("employee_location_id") ?? ""),
       shift_assignment_id: String(form.get("shift_assignment_id") ?? ""),
@@ -208,12 +218,15 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     event.preventDefault();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
-    const startsAt = toInstant(String(form.get("starts_at") ?? ""));
-    const endsAt = toInstant(String(form.get("ends_at") ?? ""));
+    const zone = scope === 'own' ? String(ownLocations.find(item => String(item.id) === String(form.get('employee_location_id')))?.timezone ?? '') : timezone;
+    const startsAt = toInstant(String(form.get("starts_at") ?? ""), zone);
+    const endsAt = toInstant(String(form.get("ends_at") ?? ""), zone);
     if (startsAt === null || endsAt === null) return setStatus({ tone: "error", message: "Enter valid start and end times." });
-    const breakStart = toInstant(String(form.get("break_starts_at") ?? ""));
-    const breakEnd = toInstant(String(form.get("break_ends_at") ?? ""));
-    if ((breakStart === null) !== (breakEnd === null)) return setStatus({ tone: "error", message: "Enter both break times or leave both blank." });
+    const breakStart = toInstant(String(form.get("break_starts_at") ?? ""), zone);
+    const breakEnd = toInstant(String(form.get("break_ends_at") ?? ""), zone);
+    if ((breakStart === null) !== (breakEnd === null) ||
+      (String(form.get("break_starts_at") ?? "") !== "" && breakStart === null) ||
+      (String(form.get("break_ends_at") ?? "") !== "" && breakEnd === null)) return setStatus({ tone: "error", message: "Enter both valid, unambiguous location break times or leave both blank." });
     const body = {
       employee_location_id: String(form.get("employee_location_id") ?? ""),
       starts_at: startsAt,
@@ -272,11 +285,23 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     finally { setBusy(false); }
   }
 
+  function recordTimezone(record: ApiRecord): string {
+    const ownZone = ownLocations.find(item => item.location_id === record.location_id)?.timezone;
+    return typeof ownZone === 'string' ? ownZone : record.location_id === locationId ? timezone : '';
+  }
+
   function correctedBody(form: FormData, record: ApiRecord, unscheduled: boolean) {
-    const starts = toInstant(String(form.get("starts_at") ?? "")), ends = toInstant(String(form.get("ends_at") ?? ""));
-    const breakStart = toInstant(String(form.get("break_starts_at") ?? "")), breakEnd = toInstant(String(form.get("break_ends_at") ?? ""));
-    if (!starts || !ends || (breakStart === null) !== (breakEnd === null)) throw new Error("Enter a valid work window and complete break interval.");
-    return { expected_version: Number(record.version), starts_at: starts, ends_at: ends, breaks: breakStart && breakEnd ? [{ starts_at: breakStart, ends_at: breakEnd }] : [], ...(unscheduled ? { reason: String(form.get("reason") ?? "").trim() } : { notes: String(form.get("notes") ?? "") }) };
+    if (form.get('complete_work_draft') !== 'yes') throw new Error('Complete work detail is required. Refresh the record.');
+    const zone = recordTimezone(record), original = authorizedWorkBreaks(record.breaks);
+    const starts = editedWorkInstant(String(form.get('starts_at') ?? ''), record.starts_at, zone);
+    const ends = editedWorkInstant(String(form.get('ends_at') ?? ''), record.ends_at, zone);
+    const breaks = form.getAll('break_index').map(value => {
+      const index = Number(value), prior = original[index];
+      return { starts_at: editedWorkInstant(String(form.get('break_start_' + index) ?? ''), prior?.starts_at, zone),
+        ends_at: editedWorkInstant(String(form.get('break_end_' + index) ?? ''), prior?.ends_at, zone) };
+    });
+    return { expected_version: Number(record.version), starts_at: starts, ends_at: ends, breaks,
+      ...(unscheduled ? { reason: String(form.get('reason') ?? '').trim() } : { notes: String(form.get('notes') ?? '') }) };
   }
 
   async function correctSelected(event: FormEvent<HTMLFormElement>) {
@@ -312,7 +337,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       <div className="module-toolbar">
         <button className="module-button module-button--secondary" type="button" onClick={() => void load(true)}>Refresh</button>
       </div>
-      <Notice state={status} />{teamOnly && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
+      <Notice state={status} /><p className="field-note">New work and rate times use the selected work location’s timezone ({timezone} for this location). Ambiguous or nonexistent local times are not accepted.</p>{teamOnly && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
       {(!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
         managementScope={!personal && capabilities.canViewWeeklyManagement}
         onOpenRecord={(selection) => { void openWeeklyRecord(selection); }} />}
@@ -326,7 +351,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       <div className="module-grid module-grid--two">
         {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
           <h2>Own Time Log</h2>
-          {personal && <p className="field-note">Choose a current published shift for this work location. Shift options show the location timezone; start, end and break inputs use your browser’s local time.</p>}
+          {personal && <p className="field-note">Choose a current published shift for this work location. Shift options show the location timezone; start, end and break inputs use that work location’s timezone.</p>}
           <Field label="Work location"><select name="employee_location_id" value={personal ? String(ownTimeLocation?.id ?? '') : undefined} onChange={event => { if (personal) setOwnTimeLocationSelection(event.target.value); }}>{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
           <Field label="Shift assignment"><select name="shift_assignment_id" key={personal ? String(ownTimeLocation?.id ?? '') : 'management-own-time'} required={personal}>{ownTimeAssignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{personal ? `${String(item.location_label ?? ownTimeLocation?.location_name ?? 'Authorized location')} · ${new Date(String(item.starts_at)).toLocaleString('en-US', { timeZone: String(item.timezone ?? timezone) })} · ${String(item.timezone ?? timezone)}` : `${valueOf(item, "local_date")} ${displayDateTime(item.starts_at)}`}</option>)}</select></Field>
           {personal && ownTimeAssignments.length === 0 && <p className="field-note">No current published shift for this work location. Use Own Unscheduled Work below when requesting review of unscheduled work.</p>}
@@ -405,7 +430,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         {!teamOnly && <WorkList title="Own Unscheduled Work" items={ownExceptions} kind="own-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
         {capabilities.canReviewUnscheduled ? <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
       </div>
-      {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); }}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || capabilities.canCorrectLocationRecords) ? <form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><Field label="Start"><input name="starts_at" type="datetime-local" required defaultValue={String(selected.record.starts_at ?? "").slice(0, 16)} /></Field><Field label="End"><input name="ends_at" type="datetime-local" required defaultValue={String(selected.record.ends_at ?? "").slice(0, 16)} /></Field><div className="segmented-fields"><Field label="Break start"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end"><input name="break_ends_at" type="datetime-local" /></Field></div>{selected.kind.includes("exception") ? <Field label="Reason"><textarea name="reason" required defaultValue={valueOf(selected.record, "reason")} /></Field> : <Field label={selected.record.authorization_basis === "approved_exception" ? "Notes / re-review reason" : "Notes"}><textarea name="notes" required={selected.record.authorization_basis === "approved_exception"} defaultValue={valueOf(selected.record, "notes")} /></Field>}<button className="module-button" disabled={busy}>Save Correction</button></form> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}
+      {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); }}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || capabilities.canCorrectLocationRecords) ? <form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><WorkCorrectionFields key={String(selected.record.id) + ':' + String(selected.record.version)} record={selected.record} timezone={recordTimezone(selected.record)} busy={busy} /></form> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}
     </div>
   );
 }

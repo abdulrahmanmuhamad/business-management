@@ -76,16 +76,22 @@
 .employee-requests fieldset { display: grid; gap: .75rem; border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; min-width: 0; }
 .employee-requests > p { color: var(--muted-text); }
 .employee-requests legend { font-weight: 600; padding: .25rem; }
-.employee-calendar-scroll { max-height: 45rem; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: white; }
-.employee-time-calendar { display: grid; grid-template-columns: 4rem repeat(7, minmax(0, 1fr)); min-width: 50rem; }
-.employee-time-axis { position: relative; font-size: .7rem; color: var(--muted-text); }
-.employee-time-axis > span { display: block; padding: .75rem .25rem; }
-.employee-time-axis small { position: absolute; left: .5rem; }
-.employee-time-day { min-width: 0; border-left: 1px solid var(--border); }
-.employee-time-day > h3 { height: 44px; margin: 0; padding: .5rem .25rem; text-align: center; font-size: .8rem; position: sticky; top: 0; z-index: 3; background: #fafaf9; border-bottom: 1px solid var(--border); }
-.employee-time-track { position: relative; height: 960px; background: repeating-linear-gradient(to bottom, transparent 0, transparent 39px, #e9edef 39px, #e9edef 40px); }
-.employee-time-track > .employee-shift { position: absolute; padding: .4rem; margin: 0; font-size: .75rem; }
-.employee-time-track > .employee-shift[open] { z-index: 4; background: white; border-color: var(--accent); box-shadow: 0 4px 16px rgb(16 36 58 / 14%); }
+.employee-calendar-scroll { scroll-padding-block: 4rem; max-height: min(45rem, 60dvh); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: white; }
+.employee-time-calendar { display: grid; min-width: 68.5rem; }
+.employee-time-axis, .employee-time-day, .employee-time-track { display: grid; grid-template-rows: subgrid; min-width: 0; }
+.employee-time-axis { font-size: .7rem; color: var(--muted-text); }
+.employee-time-axis > span, .employee-time-axis small { padding: .5rem .25rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.employee-time-day { border-left: 1px solid var(--border); }
+.employee-time-day > h3 { margin: 0; padding: .75rem .25rem; text-align: center; font-size: .8rem; position: sticky; top: 0; z-index: 3; background: #fafaf9; border-bottom: 1px solid var(--border); }
+.employee-time-track { position: relative; }
+.employee-calendar-shift { min-width: 0; margin: 2px; padding: .5rem; font-size: .8rem; display: flex; flex-direction: column; gap: .35rem; }
+.employee-calendar-shift__location { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.employee-calendar-shift__time { overflow-wrap: anywhere; }
+.employee-calendar-shift__details { scroll-margin-block: 6rem; align-self: start; min-height: 2.75rem; padding: .4rem .2rem; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.employee-calendar-shift__details:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 1px; }
+.employee-shift-dialog { color: var(--text); background: white; border: 1px solid var(--border); border-radius: var(--radius); width: min(32rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: 1.5rem; overflow-wrap: anywhere; }
+.employee-shift-dialog::backdrop { background: rgb(16 36 58 / 40%); }
+.employee-calendar--agenda .employee-calendar-week { display: none; }
 .employee-calendar-agenda { display: none; }
 .employee-calendar--agenda .employee-calendar-scroll { display: none; }
 .employee-calendar--agenda .employee-calendar-agenda { display: block; }
@@ -113,7 +119,7 @@
  .employee-week, .employee-week--compact { display: block; }
  .employee-day { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: .6rem; padding: .75rem; border: 0; border-bottom: 1px solid var(--border); }
  .employee-day h3 { grid-row: span 5; margin: .5rem 0; }
- .employee-calendar--auto .employee-calendar-scroll { display: none; }
+ .employee-calendar--auto .employee-calendar-week { display: none; }
  .employee-calendar--auto .employee-calendar-agenda { display: block; }
  .employee-calendar-toolbar strong { font-size: .85rem; }
  .employee-transactions .record-row { grid-template-columns: minmax(0, 1fr) minmax(6rem, .6fr); }

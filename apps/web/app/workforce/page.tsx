@@ -1,8 +1,8 @@
 import { readAuthorizedLocationAbout } from "@bm/database";
-import { authorize, type PermissionAction, type PermissionFeature } from "@bm/domain";
 import { policyPool } from "../../lib/server-context";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
-import { WorkforceClient, type WorkforceCapabilities } from "./workforce-client";
+import { WorkforceClient } from "./workforce-client";
+import { workforceCapabilities } from "../../lib/workforce-capabilities";
 import { PersonalHours } from './personal-hours';
 
 interface WorkforcePageProps {
@@ -39,30 +39,4 @@ async function WorkforceForLocation({ current, locationId, locationName, initial
     personal={current.policy.membership?.role === 'employee'}
     teamOnly={current.policy.membership?.role === 'manager'}
     capabilities={workforceCapabilities(current.policy, locationId)} />;
-}
-
-function workforceCapabilities(
-  policy: Parameters<typeof authorize>[0] & { readonly support?: Parameters<typeof authorize>[0]["support"] },
-  locationId: string
-): WorkforceCapabilities {
-  const allowed = (feature: PermissionFeature, action: PermissionAction, fields: readonly string[] = ["operations.*"]) =>
-    authorize({ grants: policy.grants, ...(policy.support === undefined ? {} : { support: policy.support }) },
-      { locationId, feature, action, fields, mutation: !["view", "export"].includes(action) }).allowed;
-  const viewOperations = allowed("operations", "view");
-  const viewSchedules = allowed("schedules", "view", ["schedule"]);
-  return {
-    canViewAssignments: viewSchedules,
-    canViewLocationRecords: viewOperations,
-    canViewWeeklyManagement: viewOperations && viewSchedules,
-    canCreateManagerTime: allowed("operations", "create"),
-    canCreateManagerUnscheduled: allowed("operations", "create") && allowed("payroll", "create", ["payroll.*"]),
-    canCorrectLocationRecords: allowed("operations", "edit"),
-    canReviewUnscheduled: allowed("operations", "approve") && allowed("payroll", "approve", ["payroll.*"]),
-    canManageEmployeeLocations: allowed("location_assignments", "manage_assignments", []),
-    canManageRates: allowed("employee_rates", "edit", ["payroll.*"]),
-    canManagePaydays: allowed("payroll", "manage_settings", ["payroll.*"]),
-    canDiscoverPeople: allowed("operations", "view", ["operations.*", "payroll"]),
-    canDiscoverMemberships: allowed("memberships", "view", []) &&
-      allowed("location_assignments", "manage_assignments", [])
-  };
 }

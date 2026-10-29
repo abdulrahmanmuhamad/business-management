@@ -4,7 +4,7 @@ import { useAuthorizedRead } from '../use-authorized-read';
 import type { PageResult } from '../module-client-utils';
 import { WorkforceClient, type WorkforceCapabilities } from './workforce-client';
 
-const personalCapabilities: WorkforceCapabilities = { canViewAssignments: false, canViewLocationRecords: false, canViewWeeklyManagement: false, canCreateManagerTime: false, canCreateManagerUnscheduled: false, canCorrectLocationRecords: false, canReviewUnscheduled: false, canManageEmployeeLocations: false, canManageRates: false, canManagePaydays: false, canDiscoverPeople: false, canDiscoverMemberships: false };
+const personalCapabilities: WorkforceCapabilities = { canViewAssignments: false, canViewLocationRecords: false, canViewWeeklyManagement: false, canCreateManagerTime: false, canCreateManagerUnscheduled: false, canCorrectLocationRecords: false, canReviewUnscheduled: false, canCorrectUnscheduled: false, canManageEmployeeLocations: false, canManageRates: false, canManagePaydays: false, canDiscoverPeople: false, canDiscoverMemberships: false };
 
 export function PersonalHours() {
   const read = useAuthorizedRead<PageResult>('/api/v1/me/employee-locations?limit=100');

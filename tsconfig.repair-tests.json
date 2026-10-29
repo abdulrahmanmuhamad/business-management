@@ -19,6 +19,8 @@
     "tests/e2e/fe02-r3-proof.spec.ts",
     "tests/e2e/fe02-visual-acceptance.spec.ts",
     "tests/e2e/fe03-manager.spec.ts",
-    "tests/e2e/fe03-r1-work-edit.spec.ts"
+    "tests/e2e/fe03-r1-work-edit.spec.ts",
+    "tests/e2e/fe03-r2-work-review.spec.ts",
+    "tests/unit/workforce-capabilities.test.ts"
   ]
 }

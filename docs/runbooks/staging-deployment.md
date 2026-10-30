@@ -5,6 +5,20 @@ real server, DNS, Resend, GitHub, Cloudflare, or any account requires separate
 human authorization. The package does not perform first-business bootstrap as
 part of deployment.
 
+Frontend release preparation (2026-10-30): the current candidate migration head
+is `094_retained_personal_timekeeping.sql`. Migrations 093 and 094 are new relative
+to main at `528ef053c2a835ab942fbc8da2b2fbb26404f7bd`; 001–092 remain immutable.
+The candidate build, backup and migration-status tools enforce this head.
+The historical upgrade examples below describe earlier releases, not the current
+database state. Inspect the live release and ledger before choosing an upgrade
+path. A populated upgrade requires a coordinated DB/object backup and measured
+restore verification; local synthetic checks do not satisfy production recovery.
+The existing rollback wrapper requires equal migration heads and must reject
+an older application record after this schema upgrade. Prepare a compatible
+forward-remediation package before deployment. Production target/access,
+BM-028/029/030 acceptance, recovery evidence and genuine Linux image validation
+remain separate release prerequisites.
+
 ## Fixed topology and trust boundary
 
 The target is Ubuntu 24.04 LTS on the reviewed 4-vCPU/8-GB/154-GB host. Docker
@@ -156,7 +170,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `055_v1_daily_operations_qa_remediation.sql` must be the verified candidate head before
+6. Migration `094_retained_personal_timekeeping.sql` must be the verified candidate head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -285,7 +299,7 @@ warnings at 30/14/7 days. Run status/health at a reviewed cadence and alert on:
 
 - unhealthy/restarting PostgreSQL, web, worker or Caddy;
 - worker `/ready` failure or queue backlog/failure growth;
-- migration head other than candidate `055_v1_daily_operations_qa_remediation.sql` after migration, or any checksum mismatch;
+- migration head other than candidate `094_retained_personal_timekeeping.sql` after migration, or any checksum mismatch;
 - evidence write probe failure or evidence filesystem >80%;
 - backup job failure, missing daily manifest, failed checksum/restore drill, or
   missing off-host receipt;

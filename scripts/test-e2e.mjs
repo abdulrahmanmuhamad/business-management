@@ -12,6 +12,7 @@ import {
 } from "../packages/database/dist/index.js";
 import { loadEnvironment, requireTestReset } from "./environment.mjs";
 import { outageDatabase } from "../tests/support/outage-database.mjs";
+import { assertE2ePortsAvailable, serviceExitFailure } from "./e2e-service-ownership.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 loadEnvironment();
@@ -125,6 +126,7 @@ const errors = [];
 const isolated = outageDatabase(process.env, createDatabasePool);
 let privateObjectStorageRoot;
 try {
+  await assertE2ePortsAvailable();
   privateObjectStorageRoot = await mkdtemp(join(tmpdir(), "bm008-e2e-private-"));
   await prepareFixtures();
   await isolated.setup();
@@ -167,18 +169,19 @@ try {
     stdio: "inherit"
   });
 
-  await Promise.all([
+  const serviceFailure = serviceExitFailure([...children]);
+  await Promise.race([serviceFailure, Promise.all([
     waitFor("http://127.0.0.1:3100/api/ready"),
     waitFor("http://127.0.0.1:3101/ready"),
     waitFor("http://127.0.0.1:3102/health")
-  ]);
+  ])]);
   console.log(`Shared E2E worker PID ${worker.child.pid}; database ${testUrl.hostname}:${testUrl.port}${testUrl.pathname}; poll 250ms`);
   const playwright = launch(
     process.execPath,
     [resolve(root, "node_modules/@playwright/test/cli.js"), "test", ...process.argv.slice(2).filter((arg) => arg !== "--")],
     { cwd: root, env: { ...environment, E2E_SHARED_WORKER_PID: String(worker.child.pid), E2E_SHARED_WORKER_NAME: sharedWorkerName }, stdio: "inherit" }
   );
-  const result = await playwright.completed;
+  const result = await Promise.race([playwright.completed, serviceFailure]);
   if (result.error !== undefined) throw result.error;
   if (result.code !== 0) throw new Error(`Playwright failed (exit ${result.code}, signal ${result.signal}).`);
 } catch (error) {

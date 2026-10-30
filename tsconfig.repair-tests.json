@@ -22,6 +22,7 @@
     "tests/e2e/fe03-r1-work-edit.spec.ts",
     "tests/e2e/fe03-r2-work-review.spec.ts",
     "tests/e2e/fe03-r2-retained-hours.spec.ts",
+    "tests/e2e/fe03-safe-drop-refresh.spec.ts",
     "tests/unit/workforce-capabilities.test.ts"
   ]
 }

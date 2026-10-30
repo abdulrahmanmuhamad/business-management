@@ -127,7 +127,7 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
     if (!(error instanceof ApiRequestError) || ![401,403,404].includes(error.status)) return false;
     generation.current++; detailGeneration.current++;
     for (const kind of ["safe-drops","payouts","vendors"] as const) listGeneration.current[kind]++;
-    setDenied(true);setSelection(null);setAttachment(null);setRevisions([]);setSafeDrops([]);setPayouts([]);setVendors([]);setSafeTotals(null);
+    setDenied(true);setSafeDropRead(null);setSelection(null);setAttachment(null);setRevisions([]);setSafeDrops([]);setPayouts([]);setVendors([]);setSafeTotals(null);
     return true;
   }
   const [lotterySettings,setLotterySettings]=useState({enabled:lotteryEnabled,version:lotterySettingsVersion});
@@ -147,6 +147,7 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
   const [safeDropPage, setSafeDropPage] = useState<PageState>(initialPageState), [payoutPage, setPayoutPage] = useState<PageState>(initialPageState), [vendorPage, setVendorPage] = useState<PageState>(initialPageState);
   const [safeTotals, setSafeTotals] = useState<ApiRecord | null>(null), [selection, setSelection] = useState<Selection | null>(null), [attachment, setAttachment] = useState<ApiRecord | null>(null);
   const [revisions, setRevisions] = useState<readonly ApiRecord[]>([]), [status, setStatus] = useState<ApiState>(idleState), [busy, setBusy] = useState(false);
+  const [safeDropRead, setSafeDropRead] = useState<{ recordId: string; phase: "loading" | "failed" } | null>(null);
   const [clock, setClock] = useState(Date.parse(evaluatedAt));
   const detailPanel = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -219,7 +220,10 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
   }
   async function load(preserveDetail = false) {
     detailGeneration.current++;
-    if (!preserveDetail) { setSelection(null); setRevisions([]); }
+    if (preserveDetail && selection?.kind === "safe-drop" && safeDropRead?.recordId === String(selection.record.id)) {
+      setSafeDropRead({ recordId: safeDropRead.recordId, phase: "failed" });
+    }
+    if (!preserveDetail) { setSafeDropRead(null); setSelection(null); setRevisions([]); }
     if (!canView) {
       setSafeDrops([]); setPayouts([]); setVendors([]); setSafeTotals(null);
       setStatus({ tone: "idle", message: accessMessage });
@@ -353,7 +357,7 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
   }
   async function createPayout(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (commandPending.current) return; const form = event.currentTarget, g = generation.current; commandPending.current = true; setBusy(true); try { await apiSend(`${endpoint}/payouts`, "POST", payoutBody(new FormData(form)), idempotencyKey("payout")); if (g !== generation.current) return; form.reset(); setNewPayoutVersion(value => value + 1); setAttachment(null); await loadList("payouts", "replace"); if (g === generation.current) setStatus({ tone: "success", message: "Payout saved." }); } catch (error) { if (g !== generation.current) return; deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payout was not saved. Your entries remain in the form." }); } finally { commandPending.current = false; setBusy(false); } }
   async function createVendor(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const form = event.currentTarget, name = String(new FormData(form).get("name") ?? "").trim(); if (!name) return setStatus({ tone: "error", message: "Vendor name is required." }); setBusy(true); try { await apiSend(`${endpoint}/vendors`, "POST", { name, location_ids: [locationId] }, idempotencyKey("vendor")); form.reset(); await load(); setStatus({ tone: "success", message: "Vendor saved." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Vendor was not saved." }); } finally { setBusy(false); } }
-  async function open(kind: Selection["kind"], item: ApiRecord) { const g=++detailGeneration.current; setStatus({ tone: "idle", message: "Loading record detail..." }); try { const base = `${endpoint}/${kind === "payout" ? "payouts" : "safe-drops"}/${String(item.id)}`, record = await apiGet<ApiRecord>(base); const history=record.projection !== "restricted" ? (await apiGet<PageResult>(`${base}/revisions?limit=50`)).items ?? [] : []; if(g!==detailGeneration.current)return;setSelection({ kind, record }); window.requestAnimationFrame(() => detailPanel.current?.focus()); setRevisions(history); setStatus(idleState); } catch (error) { if (g !== detailGeneration.current) return; deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Record detail could not be loaded." }); } }
+  async function open(kind: Selection["kind"], item: ApiRecord) { const g=++detailGeneration.current; setSafeDropRead(null); setStatus({ tone: "idle", message: "Loading record detail..." }); try { const base = `${endpoint}/${kind === "payout" ? "payouts" : "safe-drops"}/${String(item.id)}`, record = await apiGet<ApiRecord>(base); const history=record.projection !== "restricted" ? (await apiGet<PageResult>(`${base}/revisions?limit=50`)).items ?? [] : []; if(g!==detailGeneration.current)return;setSelection({ kind, record }); window.requestAnimationFrame(() => detailPanel.current?.focus()); setRevisions(history); setStatus(idleState); } catch (error) { if (g !== detailGeneration.current) return; deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Record detail could not be loaded." }); } }
   async function recoverConflict(error:unknown,selected:Selection,g:number) {
     if(!(error instanceof ApiRequestError)||error.status!==409||g!==detailGeneration.current)return;
     const plural=selected.kind==="payout"?"payouts":"safe-drops";
@@ -364,10 +368,52 @@ export function OperationsClient({ canManageVendors = false, dailyBusinessDate,l
       setStatus({tone:"error",message:"This record changed. Your editable proposal is retained. Review the current details and capabilities before saving again."});
     }catch(failure){if(g!==detailGeneration.current)return;deny(failure);setStatus({tone:"error",message:"Current record access is unavailable. Reload before continuing."});}
   }
-  async function correct(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (!selection||busy||commandPending.current) return; const g=detailGeneration.current,selected=selection; setBusy(true); try { const body:ApiRecord = selected.kind==="payout"?payoutBody(new FormData(event.currentTarget),selected.record):safeDropBody(new FormData(event.currentTarget),selected.record); body.expected_version=asVersion(selected.record); const plural=selected.kind==="payout"?"payouts":"safe-drops",key=selected.kind==="payout"?"payout-correction":"safe-drop-correction"; const result=await apiSend<ApiRecord>(`${endpoint}/${plural}/${String(selected.record.id)}/corrections`,"POST",body,idempotencyKey(key)); if(g!==detailGeneration.current)return;const updated=(selected.kind==="payout"?result.payout:result.safe_drop) as ApiRecord; await loadList(plural,"replace");if(g!==detailGeneration.current)return;setSelection({kind:selected.kind,record:updated});const history=(await apiGet<PageResult>(`${endpoint}/${plural}/${String(selected.record.id)}/revisions?limit=50`)).items??[];if(g!==detailGeneration.current)return;setRevisions(history);setAttachment(null);setStatus({tone:"success",message:`${selected.kind==="payout"?"Payout":"Safe Drop"} correction saved and prior revisions retained.`}); } catch(error){if(g!==detailGeneration.current)return;deny(error);setStatus({tone:"error",message:error instanceof Error?error.message:"Correction was not saved. Refresh if the record changed."});await recoverConflict(error,selected,g);}finally{setBusy(false);} }
+  async function refreshCorrectedSafeDrop(recordId: string, g: number) {
+    if (g !== detailGeneration.current) return;
+    setSafeDropRead({ recordId, phase: "loading" });
+    try {
+      const base = `${endpoint}/safe-drops/${recordId}`;
+      const record = await apiGet<ApiRecord>(base);
+      if (g !== detailGeneration.current) return;
+      const history = record.projection !== "restricted"
+        ? (await apiGet<PageResult>(`${base}/revisions?limit=50`)).items ?? [] : [];
+      if (g !== detailGeneration.current) return;
+      setSelection({ kind: "safe-drop", record });
+      setRevisions(history);
+      setSafeDropRead(null);
+      setStatus({ tone: "success", message: "Safe Drop correction saved and prior revisions retained." });
+    } catch (error) {
+      if (g !== detailGeneration.current) return;
+      if (deny(error)) {
+        setStatus({ tone: "error", message: "Safe Drop correction saved. Current record access is denied or revoked." });
+        return;
+      }
+      setSafeDropRead({ recordId, phase: "failed" });
+      setStatus({ tone: "error", message: "Safe Drop correction saved. Current details and action permissions could not be refreshed. Retry the detail read." });
+    }
+  }
+
+  async function correct(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (!selection||busy||commandPending.current) return; const g=detailGeneration.current,selected=selection; setBusy(true); try { const body:ApiRecord = selected.kind==="payout"?payoutBody(new FormData(event.currentTarget),selected.record):safeDropBody(new FormData(event.currentTarget),selected.record); body.expected_version=asVersion(selected.record); const plural=selected.kind==="payout"?"payouts":"safe-drops",key=selected.kind==="payout"?"payout-correction":"safe-drop-correction"; const result=await apiSend<ApiRecord>(`${endpoint}/${plural}/${String(selected.record.id)}/corrections`,"POST",body,idempotencyKey(key)); if(g!==detailGeneration.current)return;const updated=(selected.kind==="payout"?result.payout:result.safe_drop) as ApiRecord;
+      if (selected.kind === "safe-drop") {
+        const recordId = String(selected.record.id);
+        // The command projection confirms the save; only a fresh read confers actions.
+        setSelection({ kind: "safe-drop", record: updated });
+        setSafeDropRead({ recordId, phase: "loading" });
+        setRevisions([]); setAttachment(null);
+        await loadList("safe-drops", "replace");
+        if (g !== detailGeneration.current) return;
+        await refreshCorrectedSafeDrop(recordId, g);
+        return;
+      }
+      await loadList(plural,"replace");if(g!==detailGeneration.current)return;setSelection({kind:selected.kind,record:updated});const history=(await apiGet<PageResult>(`${endpoint}/${plural}/${String(selected.record.id)}/revisions?limit=50`)).items??[];if(g!==detailGeneration.current)return;setRevisions(history);setAttachment(null);setStatus({tone:"success",message:`${selected.kind==="payout"?"Payout":"Safe Drop"} correction saved and prior revisions retained.`}); } catch(error){if(g!==detailGeneration.current)return;deny(error);setStatus({tone:"error",message:error instanceof Error?error.message:"Correction was not saved. Refresh if the record changed."});await recoverConflict(error,selected,g);}finally{setBusy(false);} }
   async function cancel(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if(!selection||busy)return;const g=detailGeneration.current,selected=selection,label=selected.kind==="payout"?"Payout":"Safe Drop";if(!window.confirm(`Cancel this ${label}? Its history and evidence will be retained.`))return;const reason=String(new FormData(event.currentTarget).get("reason")??"").trim();if(!reason)return setStatus({tone:"error",message:"A cancellation reason is required."});setBusy(true);try{const recordId=String(selected.record.id),plural=selected.kind==="payout"?"payouts":"safe-drops",key=selected.kind==="payout"?"payout-cancellation":"safe-drop-cancellation",result=await apiSend<ApiRecord>(`${endpoint}/${plural}/${recordId}/cancellation`,"POST",{expected_version:asVersion(selected.record),cancellation_reason:reason},idempotencyKey(key));await loadList(plural,"replace");if(g!==detailGeneration.current)return;const updated=(selected.kind==="payout"?result.payout:result.safe_drop) as ApiRecord;setSelection({kind:selected.kind,record:updated});const history=(await apiGet<PageResult>(`${endpoint}/${plural}/${recordId}/revisions?limit=50`)).items??[];if(g!==detailGeneration.current)return;setRevisions(history);setStatus({tone:"success",message:`${label} cancelled and retained in history. Use the Cancelled or All filter to reopen it later.`});}catch(error){if(g!==detailGeneration.current)return;deny(error);setStatus({tone:"error",message:error instanceof Error?error.message:`${label} was not cancelled.`});await recoverConflict(error,selected,g);}finally{setBusy(false);} }
 
   const detailActions = (selected: Selection) => {
+    if (selected.kind === "safe-drop" && safeDropRead?.recordId === String(selected.record.id)) {
+      return safeDropRead.phase === "loading"
+        ? <p role="status">Safe Drop correction saved. Refreshing current details and action permissions…</p>
+        : <div><p role="alert">Safe Drop correction saved. Current details and action permissions are unavailable.</p><button className="module-button module-button--secondary" type="button" onClick={() => void refreshCorrectedSafeDrop(String(selected.record.id), ++detailGeneration.current)}>Retry Safe Drop detail</button></div>;
+    }
     if (selected.kind === "payout" && selected.record.projection === "restricted") {
       return <p className="module-message module-message--idle">Employee payment details are Private for this account.</p>;
     }

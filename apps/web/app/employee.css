@@ -5,7 +5,7 @@
 html:has(.employee-shell), body:has(.employee-shell) { min-width: 0; }
 .employee-pos-unavailable { display: grid; gap: 1rem; min-width: 0; padding: 0; margin: 0; border: 0; }
 .employee-home-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
-.employee-home-week > section { min-width: 0; padding: .5rem; border-left: 1px solid var(--border); }
+.employee-home-week > section { min-width: 0; padding: .35rem; border-left: 1px solid var(--border); }
 .employee-home-week > section:first-child { border-left: 0; }
 .employee-home-week h3 { font-size: .8rem; font-weight: 500; margin: 0 0 .5rem; }
 .employee-home-week p { font-size: .8rem; color: var(--muted-text); }

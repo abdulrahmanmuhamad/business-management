@@ -43,10 +43,12 @@ function rgb(color: string): readonly [number, number, number] {
 }
 
 function relativeLuminance(color: string): number {
-  const [red, green, blue] = rgb(color).map((channel) => {
+  const channels = rgb(color).map((channel) => {
     const value = channel / 255;
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   });
+  const [red, green, blue] = channels;
+  if (channels.length !== 3 || red === undefined || green === undefined || blue === undefined) throw Error('Expected three RGB channels');
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }
 
@@ -182,6 +184,9 @@ async function createAssignedUser(
     idempotencyKey: randomUUID()
   });
   for (const locationId of locations) {
+    // Partner membership already supplies its reviewed business grants. Staff
+    // assignment APIs accept employee/manager roles, not partner memberships.
+    if (role === 'partner') continue;
     await assignLocation(pool, {
       tenantId: fixture.tenantId,
       actorUserId: fixture.ownerUserId,
@@ -243,17 +248,17 @@ test("owner shell switches only among authorized locations and preserves URL his
 
   await page.setViewportSize({ width: 1366, height: 820 });
   await signInWithOtp(page, request, fixture.ownerEmail);
-  await expect(page.getByRole("heading", { name: "Welcome back, BM-023" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The whole business. One clear view." })).toBeVisible();
   await expect(page.getByText("Primary Owner", { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Location", { exact: true })).toHaveValue("all");
-  await expect(page.getByRole("link", { name: new RegExp(fixture.locationAName, "u") })).toBeVisible();
-  await expect(page.getByRole("link", { name: new RegExp(fixture.locationBName, "u") })).toBeVisible();
+  await expect(page.getByRole("option", { name: fixture.locationAName, exact: true })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: fixture.locationBName, exact: true })).toHaveCount(1);
   await expect(page.getByText(foreignLocationName, { exact: true })).toHaveCount(0);
 
   await page.getByLabel("Location", { exact: true }).selectOption(fixture.locationAId);
   await page.getByRole("button", { name: "Apply" }).click();
   await expect(page).toHaveURL(new RegExp(`location=${fixture.locationAId}`, "u"));
-  await expect(page.getByText(fixture.locationAName, { exact: true }).last()).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Location', exact: true }).locator('option:checked')).toHaveText(fixture.locationAName);
 
   await page.getByLabel("Location", { exact: true }).selectOption(fixture.locationBId);
   await page.getByRole("button", { name: "Apply" }).click();
@@ -284,7 +289,7 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
   await page.setViewportSize({ width: 1366, height: 820 });
   await signInWithOtp(page, request, fixture.ownerEmail);
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Welcome back, BM-023" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "The whole business. One clear view." })).toBeVisible();
 
   const skipLink = page.getByRole("link", { name: "Skip to main content" });
   await page.keyboard.press("Tab");
@@ -296,7 +301,7 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
   await expect(page.locator("#main-content")).toBeFocused();
   expect(await page.locator("#main-content").evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "Manage account security" })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Period", exact: true })).toBeFocused();
 
   const sidebarHome = page.getByRole("link", { name: "Overview", exact: true }).first();
   await expectFocusContrast(sidebarHome, page.locator(".sidebar"));
@@ -311,15 +316,15 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
     page.getByRole("button", { name: /Account menu for/u }),
     page.locator(".top-bar")
   );
-  await expectFocusContrast(page.getByRole('button', { name: 'Refresh dashboard' }), page.locator('.module-stack').first());
+  await expectFocusContrast(page.getByRole('link', { name: 'View reports', exact: true }), page.locator('.owner-overview'));
   await expectFocusContrast(
-    page.getByRole("link", { name: "Manage account security" }),
-    page.locator(".welcome-panel")
+    page.getByRole("link", { name: "Invite user", exact: true }),
+    page.locator(".owner-overview")
   );
 
-  await expectTextContrast(page.locator(".section-card__heading p").first(), page.locator(".section-card").first());
-  await expectTextContrast(page.locator('.dashboard-location .field-note').first(), page.locator('.dashboard-location').first());
-  await expectTextContrast(page.locator(".location-card__copy span").first(), page.locator(".location-card").first());
+  await expectTextContrast(page.locator(".owner-heading .field-note").first(), page.locator(".owner-overview"));
+  await expectTextContrast(page.locator('.owner-heading p:not(.field-note)').first(), page.locator('.owner-overview'));
+  await expectTextContrast(page.locator('.sidebar-profile__copy span'), page.locator('.sidebar'));
   await expectTextContrast(page.locator(".top-bar-profile__copy span"), page.locator(".top-bar"));
 });
 
@@ -374,8 +379,8 @@ test("partner receives the delegated role label and All Managed location behavio
   expect(await page.getByRole("option", { name: "All Managed Locations" }).evaluate((option) =>
     (option as HTMLOptionElement).selected
   )).toBe(true);
-  await expect(page.getByRole("link", { name: new RegExp(fixture.locationAName, "u") })).toBeVisible();
-  await expect(page.getByRole("link", { name: new RegExp(fixture.locationBName, "u") })).toBeVisible();
+  await expect(page.getByRole("option", { name: fixture.locationAName, exact: true })).toHaveCount(1);
+  await expect(page.getByRole("option", { name: fixture.locationBName, exact: true })).toHaveCount(1);
 });
 
 test("employee shell is reduced and revoked locations disappear on the next request", async ({ page, request }) => {
@@ -538,7 +543,7 @@ test("implemented module pages render without overflow across release viewports"
   const modules = [
     ["operations", "Daily Operations"], ["schedule", "Schedules And Access Windows"],
     ["workforce", "Schedule And Workforce"], ["pay", "Pay, Advances And Repayments"],
-    ["pos", "POS Reports And Evidenced Sales"], ["administration", "Access And Support Administration"]
+    ["pos", "POS Reports And Evidenced Sales"], ["administration", "Administration"]
   ] as const;
   const viewports = [[320, 568], [390, 844], [768, 1024], [1366, 820]] as const;
 

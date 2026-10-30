@@ -158,7 +158,7 @@ for (const kind of ['owner', 'employee', 'platform', 'READ_ONLY', 'FULL'] as con
           if (kind === 'platform') { await expect(page).toHaveURL(/\/pending$/u); await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0); }
           else {
             const link = (await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true });
-            if (kind === 'owner') { await expect(link).toBeVisible(); await link.click(); await expect(page.getByRole('heading', { name: 'Location Assignment', exact: true })).toBeVisible(); }
+            if (kind === 'owner') { await expect(link).toBeVisible(); await link.click(); await page.getByRole('link', { name: 'People & access', exact: true }).click(); await expect(page.getByRole('heading', { name: 'People', exact: true })).toBeVisible(); await page.getByRole('button', { name: 'Manage access', exact: true }).first().click(); await expect(page.getByRole('heading', { name: 'Location assignments', exact: true })).toBeVisible(); }
             else await expect(link).toHaveCount(0);
           }
         }

@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import * as db from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool } from './bm013-http-helpers';
 
-const origin = 'http://localhost:3104';
+const origin = 'http://localhost:3100';
 const readHeaders = { origin, 'sec-fetch-site': 'same-origin' };
 const pattern = '**/administration/discovery?kind=permission_grant&limit=50';
 const supportGroup = (page: Page) => page.getByRole('dialog', { name: 'Manage access' }).locator('details').filter({ has: page.locator('summary').filter({ hasText: /^Support approval$/u }) });

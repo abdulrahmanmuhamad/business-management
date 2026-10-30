@@ -7,10 +7,18 @@
     "jsx": "react-jsx",
     "allowJs": true,
     "paths": {
-      "@bm/database": ["./packages/database/src/index.ts"],
-      "@bm/domain": ["./packages/domain/src/index.ts"],
-      "@bm/testing": ["./packages/testing/src/index.ts"],
-      "@bm/integrations": ["./packages/integrations/src/index.ts"]
+      "@bm/database": [
+        "./packages/database/src/index.ts"
+      ],
+      "@bm/domain": [
+        "./packages/domain/src/index.ts"
+      ],
+      "@bm/testing": [
+        "./packages/testing/src/index.ts"
+      ],
+      "@bm/integrations": [
+        "./packages/integrations/src/index.ts"
+      ]
     }
   },
   "files": [
@@ -28,6 +36,16 @@
     "tests/e2e/fe03-r2-retained-hours.spec.ts",
     "tests/e2e/fe03-safe-drop-refresh.spec.ts",
     "tests/e2e/fe03-ebt-head-race.spec.ts",
-    "tests/unit/workforce-capabilities.test.ts"
+    "tests/unit/workforce-capabilities.test.ts",
+    "tests/e2e/bm025b-ui.spec.ts",
+    "tests/e2e/controlled-user-enrollment.spec.ts",
+    "tests/e2e/fe01-partner-administration.spec.ts",
+    "tests/e2e/fe01-shell.spec.ts",
+    "tests/e2e/health.spec.ts",
+    "tests/e2e/navigation.spec.ts",
+    "tests/e2e/pnc-image.spec.ts",
+    "tests/e2e/v1-browser-read-workflows.spec.ts",
+    "tests/e2e/v1-configuration-browser.spec.ts",
+    "tests/e2e/v1-operations-admin-ux.spec.ts"
   ]
 }

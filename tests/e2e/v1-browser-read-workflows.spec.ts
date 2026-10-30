@@ -1,3 +1,4 @@
+import { openOwnerPerson, saveOwnerReview } from './owner-access-helpers';
 import { randomUUID } from "node:crypto";
 import { required } from '../support/required-value';
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -540,9 +541,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await ownerPage.screenshot({ path: testInfo.outputPath("v1-pos-persisted-desktop.png"), fullPage: true });
 
     await ownerPage.goto(`/administration?location=${locationId}`);
-    await expect(ownerPage.getByRole("heading", { name: "Update Membership", exact: true })).toBeVisible();
-    await expect(ownerPage.getByRole("heading", { name: "Advanced Individual Delegation", exact: true })).toBeVisible();
-    await expect(ownerPage.getByRole("heading", { name: "Support Grants", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole('heading', { name: 'Administration', exact: true })).toBeVisible();
     const categoryPanel=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Sales Categories",exact:true})});
     const categoryForm=categoryPanel.locator("form").first();
     await categoryForm.getByLabel("New category label").fill("Prepared food");
@@ -552,6 +551,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     const preparedRow=categoryPanel.locator(".record-row").filter({hasText:"Prepared food"});
     await preparedRow.getByRole("button",{name:"Hide Here"}).click();await expect(preparedRow).toContainText("Unavailable here");
     await preparedRow.getByRole("button",{name:"History"}).click();await expect(categoryPanel.getByRole("heading",{name:"Category History",exact:true})).toBeVisible();
+    await ownerPage.goto(`/administration?location=${locationId}&view=support`);
     const invitePanel=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Invite Support Administrator",exact:true})});
     const administratorEmail=String((await inspector.query<{email:string}>("SELECT email FROM bm_auth.users WHERE id=$1",[administratorUserId])).rows[0]?.email);
     await invitePanel.getByLabel("Exact verified administrator email").fill(administratorEmail);await invitePanel.getByRole("button",{name:"Find Administrator"}).click();
@@ -560,33 +560,28 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await invitePanel.getByRole("button",{name:"Create 24-Hour Invitation"}).click();await expect(ownerPage.getByText("Support invitation created. Copy the link below.",{exact:true})).toBeVisible();
     await expect(invitePanel.getByLabel("Private invitation link")).toHaveValue(/#token=/u);
     await invitePanel.getByRole("button",{name:"Revoke"}).first().click();await expect(ownerPage.getByText("Invitation revoked.",{exact:true})).toBeVisible();
-    const findAccount=formWithHeading(ownerPage,"Find Account To Add");
-    await findAccount.getByLabel("Exact account email").fill(invitedEmail);
-    await findAccount.getByRole("button",{name:"Find Account"}).click();
-    await expect(ownerPage.getByText("Exact matching account found.",{exact:true})).toBeVisible();
-    const createMembership=formWithHeading(ownerPage,"Create Membership");
-    await selectFormOption(ownerPage,"Create Membership","user_id",`Browser invited member · ${invitedEmail}`);
-    await createMembership.getByRole("button",{name:"Add Member"}).click();
-    await expect(ownerPage.getByText("Membership created.",{exact:true})).toBeVisible();
-    const updateMembership=formWithHeading(ownerPage,"Update Membership");
-    await searchDiscovery(ownerPage,updateMembership,"Search members","Browser invited member","/api/v1/administration/discovery","membership");
-    await selectFormOption(ownerPage,"Update Membership","membership_id","Browser invited member · employee");
-    await updateMembership.getByLabel("Role").selectOption("manager");
-    await updateMembership.getByRole("button",{name:"Save Membership"}).click();
-    await expect(ownerPage.getByText("Membership updated.",{exact:true})).toBeVisible();
-    const delegateForm=formWithHeading(ownerPage,"Advanced Individual Delegation");
-    await searchDiscovery(ownerPage,delegateForm,"Search members","Browser invited member","/api/v1/administration/discovery","membership");
-    await selectFormOption(ownerPage,"Advanced Individual Delegation","membership_id","Browser invited member");
-    await delegateForm.getByLabel("Feature").selectOption("operations");
-    await delegateForm.getByLabel("Action").selectOption("cancel");
+    await ownerPage.goto(`/administration?location=${locationId}&view=people`);
+    await ownerPage.getByText('Add an existing verified account', { exact: true }).click();
+    await ownerPage.getByLabel('Exact account email', { exact: true }).fill(invitedEmail);
+    await ownerPage.getByRole('button', { name: 'Find account', exact: true }).click();
+    await expect(ownerPage.getByText('Verified account found. Review the business role before adding.', { exact: true })).toBeVisible();
+    await ownerPage.getByRole('combobox', { name: 'Account', exact: true }).selectOption({ label: `Browser invited member · ${invitedEmail}` });
+    await ownerPage.getByRole('button', { name: 'Add reviewed account', exact: true }).click();
+    await expect(ownerPage.getByText('Membership saved. Configure location assignments in Manage access.', { exact: true })).toBeVisible();
+    const accessPanel = await openOwnerPerson(ownerPage, locationId, 'Browser invited member');
+    await accessPanel.getByRole('combobox', { name: 'Business role', exact: true }).selectOption('manager');
+    await saveOwnerReview(ownerPage, 'Review membership change');
+    await accessPanel.getByText('Advanced delegation', { exact: true }).click();
+    await accessPanel.getByRole('combobox', { name: 'Module', exact: true }).selectOption('operations');
+    await accessPanel.getByRole('group', { name: 'Exact actions to grant' }).getByLabel('Cancel', { exact: true }).check();
+    await accessPanel.getByRole('combobox', { name: 'Field scope', exact: true }).selectOption('*');
     const delegatedRequestPromise=ownerPage.waitForRequest(request=>request.method()==="POST"&&
       new URL(request.url()).pathname==="/api/v1/permission-grants");
-    await delegateForm.getByRole("button",{name:"Delegate"}).click();
+    await saveOwnerReview(ownerPage, 'Review grant');
     const delegatedRequest=await delegatedRequestPromise;
     expect(delegatedRequest.postDataJSON()).toEqual({subjectMembershipId:expect.any(String),grant:{
       locationId,feature:"operations",actions:["cancel"],fields:["*"],canDelegate:false
     }});
-    await expect(ownerPage.getByText("Permission delegated.",{exact:true})).toBeVisible();
     const delegatedActions=await inspector.query<{actions:string[]}>(`SELECT grant_row.actions
       FROM bm.permission_grants grant_row JOIN bm.tenant_memberships membership
         ON membership.tenant_id=grant_row.tenant_id AND membership.id=grant_row.membership_id
@@ -595,11 +590,14 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
         AND grant_row.revoked_at IS NULL ORDER BY grant_row.created_at DESC LIMIT 1`,
       [target.tenantId,invitedUserId,locationId]);
     expect(delegatedActions.rows).toEqual([{actions:["cancel"]}]);
-    const permissions=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Current Permissions",exact:true})});
-    await searchDiscovery(ownerPage,permissions,"Search permissions","Browser invited member","/api/v1/administration/discovery","permission_grant");
-    await expect(permissions.getByText("Browser invited member",{exact:true})).toBeVisible();
-    await permissions.getByRole("button",{name:"Revoke"}).click();
-    await expect(ownerPage.getByText("Permission revoked.",{exact:true})).toBeVisible();
+    await accessPanel.locator('details').filter({ has: ownerPage.locator('summary').filter({ hasText: /^Operations$/u }) }).locator('summary').click();
+    const delegatedCard = accessPanel.locator('.owner-grant').filter({ hasText: 'Cancel' });
+    await expect(accessPanel).toContainText('Browser invited member');
+    await delegatedCard.getByRole('button', { name: 'Review revocation' }).click();
+    await expect(accessPanel.getByRole('region', { name: 'Review changes' })).toContainText('Revoke');
+    await accessPanel.getByRole('button', { name: 'Save reviewed change' }).click();
+    await expect(delegatedCard).toContainText('Revoked');
+    await ownerPage.goto(`/administration?location=${locationId}&view=support`);
     const support=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Support Grants",exact:true})});
     await searchDiscovery(ownerPage,support,"Search support grants","Addressed browser administrator","/api/v1/administration/discovery","support_grant");
     await support.getByRole("button",{name:"Approve"}).click();

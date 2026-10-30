@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { actorContext, createHttpTenant, runtimePool } from './bm013-http-helpers';
 import { BUSINESS_READ_WINDOW_MILLISECONDS as windowMs } from '../../apps/web/lib/business-rate-limit';
 
-const origin = 'http://localhost:3106';
+const origin = 'http://localhost:3100';
 const headers = { origin, 'sec-fetch-site': 'same-origin' };
 type ReadEvent = { id: string; url: string; timestamp: number; initiator: unknown; type: string; status?: number; retryAfter?: string | null };
 async function observe(page: Page) {

@@ -18,9 +18,13 @@ for (const width of [1280, 390]) {
       const history = async () => (await inspect.query('SELECT to_jsonb(d) AS snapshot FROM bm.business_days d WHERE tenant_id=$1 AND location_id=$2 ORDER BY id', [f.tenantId, loc])).rows;
       const before = await history(); expect(before.length).toBeGreaterThan(0);
       const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
-      await settled(page, `/api/v1/dashboards/managed?business_date=${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())}&limit=5`, () => page.goto('/?location=all'));
-      await expect(page.getByRole('heading', { name: 'Operational overview' })).toBeVisible();
-      await expect(page.getByRole('region', { name: /location C overview/u }).getByRole('heading', { name: 'Fuel', exact: true })).toHaveCount(0);
+      await page.goto('/?location=all');
+      await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled();
+      await expect(page.getByRole('heading', { name: 'The whole business. One clear view.' })).toBeVisible();
+      const restaurant = page.getByRole('row').filter({ hasText: 'Synthetic BM025B owner location C' });
+      await expect(restaurant).toContainText('Restaurant');
+      const restaurantDay = await (await context.request.get(`/api/v1/locations/${f.locations[2]}/dashboard?business_date=${date()}`, { headers })).json();
+      expect(restaurantDay.fuel.state).toBe('not_applicable');
       await page.screenshot({ path: info.outputPath(`owner-dashboard-${width}.png`), fullPage: true });
       await settled(page, root, () => page.goto(`/settings?location=${loc}`));
       await page.getByLabel('Location name', { exact: true }).fill('Synthetic BM025B renamed');
@@ -206,6 +210,8 @@ test('BM-025B active support expires on the server and its timer removes protect
 test('BM-025B persisted genuine zero is distinct from missing and disabled sources', async ({ browser }) => {
   const pool = runtimePool(), inspect = inspectionPool(), f = await createHttpTenant(pool, 'Synthetic BM025B zero'), loc = f.locations[0];
   const worker = await createTenantActor(pool, f, 'employee', [loc], 'Synthetic BM025B zero employee'), context = await actorContext(browser, f.owner);
+  const supportActor = await createSupportActor(pool, inspect, f, { label: 'Synthetic zero source reviewer', mode: 'READ_ONLY', recordTypes: ['locations', 'operations'], actions: ['view'], fields: ['locations.settings', 'name', 'location_type', 'timezone', 'currency', 'operations.*'] });
+  const supportContext = await actorContext(browser, supportActor);
   try {
     const draft = await db.createScheduleVersion(pool, { sessionId: f.owner.sessionId, locationId: loc, label: 'Synthetic zero shift', idempotencyKey: randomUUID() });
     const published = await db.publishScheduleVersion(pool, { sessionId: f.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, assignments: [{ employeeLocationId: worker.employeeLocationIds[0] ?? '', localDate: date(), localStartAt: `${date()}T00:00:00`, localEndAt: `${date()}T23:59:00`, resolvedStartAt: `${date()}T00:00:00Z`, resolvedEndAt: `${date()}T23:59:00Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false }], idempotencyKey: randomUUID() });
@@ -213,12 +219,14 @@ test('BM-025B persisted genuine zero is distinct from missing and disabled sourc
     const settings = await (await context.request.get(`${root}/settings`, { headers })).json();
     expect((await context.request.post(`${root}/settings`, { headers: mutationHeaders(), data: { expected_version: settings.version, enabled: true } })).status()).toBe(200);
     const created = await context.request.post(`${root}/contributions`, { headers: mutationHeaders(), data: { business_date: date(), shift_assignment_id: published.assignmentIds[0], amount: { currency: 'USD', minor_units: '0' } } }); expect(created.status(), await created.text()).toBe(201);
-    const page = await context.newPage(), url = `/api/v1/locations/${loc}/dashboard?business_date=${date()}`;
+    // Owner still creates/changes and verifies the authoritative source. The
+    // supported source-card renderer now belongs to the scoped support workspace.
+    const page = await supportContext.newPage(), url = `/api/v1/locations/${loc}/dashboard?business_date=${date()}`;
     await settled(page, url, () => page.goto(`/?location=${loc}`));
     const card = page.locator('article').filter({ has: page.getByRole('heading', { name: 'EBT tender', exact: true }) }); await expect(card).toContainText('Complete'); await expect(card).toContainText('Subtotal: USD 0.00');
     const saved = await created.json(); expect((await context.request.post(`${root}/contributions/${saved.id}/cancellation`, { headers: mutationHeaders(), data: { expected_version: saved.version, reason: 'Synthetic coverage check' } })).status()).toBe(200);
     await settled(page, url, () => page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click()); await expect(card).toContainText('Needs attention'); await expect(card).not.toContainText('Complete');
     const latest = await (await context.request.get(`${root}/settings`, { headers })).json(); expect((await context.request.post(`${root}/settings`, { headers: mutationHeaders(), data: { expected_version: latest.version, enabled: false } })).status()).toBe(200);
     await settled(page, url, () => page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click()); await expect(card).toContainText('Disabled'); await expect(card.getByText('Subtotal: USD 0.00', { exact: true })).toHaveCount(0);
-  } finally { await context.close(); await pool.end(); await inspect.end(); }
+  } finally { await supportContext.close(); await context.close(); await pool.end(); await inspect.end(); }
 });

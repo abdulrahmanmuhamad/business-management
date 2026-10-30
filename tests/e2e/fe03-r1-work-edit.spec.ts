@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { createScheduleVersion, delegatePermission, publishScheduleVersion } from '../../packages/database/dist/index.js';
+import { createScheduleVersion, delegatePermission, publishScheduleVersion } from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool } from './bm013-http-helpers.js';
 
 function required<T>(value: T | undefined): T { if (value === undefined) throw new Error('Missing fixture value'); return value; }

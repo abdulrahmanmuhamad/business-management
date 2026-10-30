@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import * as db from '../../packages/database/dist/index.js';
+import * as db from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, createSupportActor, inspectionPool, runtimePool, mutationHeaders, withInspectionTenant } from './bm013-http-helpers';
 
 const readHeaders = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };

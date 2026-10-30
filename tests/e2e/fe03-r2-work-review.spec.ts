@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { delegatePermission } from '../../packages/database/dist/index.js';
+import { delegatePermission } from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool } from './bm013-http-helpers';
 const reads = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };
 const headers = () => ({ ...mutationHeaders(randomUUID()), 'sec-fetch-site': 'same-origin' });

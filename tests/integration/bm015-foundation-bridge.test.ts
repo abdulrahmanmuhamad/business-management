@@ -499,12 +499,25 @@ describe("BM-015 Foundation application bridge", () => {
         WHERE tenant_id=$1 AND membership_id=$2 AND feature='operations' AND revoked_at IS NULL`,
       [target.tenantId,alice.membershipId]
     );
-    await expect(correctOwnTimeLog(runtime(),correction))
+    // Migration 094 retains own correction/replay after Operations grant loss.
+    expect(await correctOwnTimeLog(runtime(),correction)).toEqual(receipt);
+    const retainedCorrection={...generalFirst,expectedVersion:4,idempotencyKey:randomUUID()};
+    const retainedReceipt=await correctOwnTimeLog(runtime(),retainedCorrection);
+    expect(retainedReceipt.version).toBe(5);
+    expect(await correctOwnTimeLog(runtime(),retainedCorrection)).toEqual(retainedReceipt);
+    await migration().query(
+      "UPDATE bm.tenant_memberships SET status='suspended',version=version+1 WHERE tenant_id=$1 AND id=$2",
+      [target.tenantId,alice.membershipId]
+    );
+    await expect(correctOwnTimeLog(runtime(),retainedCorrection))
       .rejects.toMatchObject({code:"FORBIDDEN"});
+    await expect(correctOwnTimeLog(runtime(),{
+      ...retainedCorrection,expectedVersion:5,idempotencyKey:randomUUID()
+    })).rejects.toMatchObject({code:"FORBIDDEN"});
     expect((await migration().query<{count:string}>(
       "SELECT count(*)::text AS count FROM bm.time_log_revisions WHERE tenant_id=$1 AND time_log_id=$2",
       [target.tenantId,log.id]
-    )).rows[0]?.count).toBe("4");
+    )).rows[0]?.count).toBe("5");
   });
 
   it("enforces personal unscheduled submit, correction, cancellation, detail, and replay", async () => {
@@ -861,6 +874,9 @@ describe("BM-015 Foundation application bridge", () => {
     );
     expect(await getOwnUnscheduledWork(runtime(),{
       sessionId:alice.sessionId,exceptionId:beyond.id
+    })).toMatchObject({id:beyond.id,subject_membership_id:alice.membershipId,grants_live_access:false});
+    expect(await getOwnUnscheduledWork(runtime(),{
+      sessionId:bob.sessionId,exceptionId:beyond.id
     })).toBeNull();
     const reviewFirst=await listReviewableUnscheduledWork(runtime(),{
       sessionId:reviewer.sessionId,limit:1
@@ -874,6 +890,13 @@ describe("BM-015 Foundation application bridge", () => {
     await expect(listReviewableUnscheduledWork(runtime(),{
       sessionId:reviewer.sessionId,limit:1,continuation:reviewFirst.continuation
     })).rejects.toMatchObject({code:"BM409",conflictKind:"STATE_CONFLICT"});
+    await migration().query(
+      "UPDATE bm.tenant_memberships SET status='suspended',version=version+1 WHERE tenant_id=$1 AND id=$2",
+      [target.tenantId,alice.membershipId]
+    );
+    await expect(getOwnUnscheduledWork(runtime(),{
+      sessionId:alice.sessionId,exceptionId:beyond.id
+    })).rejects.toMatchObject({code:"FORBIDDEN"});
   });
 
   it("allows exact-scope read-only support detail but never a personal route", async () => {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readAuthorizedLocationAbout } from '@bm/database';
 import { BusinessShell, type BusinessShellState } from './business-shell';
 import { DashboardClient } from './dashboard-client';
@@ -18,7 +19,11 @@ async function Overview({ state }: { readonly state: BusinessShellState }) {
   }) : null;
   const initialDate = about?.current_business_date ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   if (role === 'manager') return <ManagerOverview key={selection.value} selection={selection.value} initialDate={initialDate} />;
-  if (role === 'primary_owner' || role === 'partner') return <OwnerOverview key={selection.value} selection={selection.value} initialDate={initialDate} locationIds={state.locations.map(location => location.locationId)} />;
+  if (role === 'primary_owner' || role === 'partner') {
+    const readScope = createHash('sha256').update(JSON.stringify([current.session.user.id, current.policy.tenantId, current.session.session.id])).digest('hex');
+    const authority = createHash('sha256').update(JSON.stringify(current.policy)).digest('hex');
+    return <OwnerOverview key={`${selection.value}:${authority}`} readScope={readScope} selection={selection.value} initialDate={initialDate} locationIds={state.locations.map(location => location.locationId)} />;
+  }
   if (role === 'employee') {
     const locationId = selection.kind === 'location' ? selection.location.locationId : '';
     const allowed = (action: 'view' | 'create') => !!locationId && authorize(current.policy, { locationId, feature: 'operations', action, fields: ['operations.*'], mutation: action === 'create' }).allowed;

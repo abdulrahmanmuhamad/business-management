@@ -76,8 +76,9 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy,
     locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId));
   const businesses = supportActive ? [] : await listAccessibleMemberships(policyPool(), current.session.user.id);
-  const primaryNavigation = role === 'manager' ? navigation.filter(item => !['workforce', 'pay', 'pos', 'notifications'].includes(item.id)) : navigation;
-  const primaryActive = role === 'manager' && ['workforce', 'pay'].includes(active) ? 'schedule' : active;
+  const owner = role === 'primary_owner' || role === 'partner';
+  const primaryNavigation = role === 'manager' || owner ? navigation.filter(item => !['workforce', 'pay', 'pos', 'notifications', ...(owner ? ['operations', 'settings'] : [])].includes(item.id)) : navigation;
+  const primaryActive = (role === 'manager' || owner) && ['workforce', 'pay'].includes(active) ? 'schedule' : active;
   const options = [
     ...(canSelectAllManagedLocations(locations)
       ? [{ value: "all", label: "All Managed Locations" }]
@@ -158,6 +159,10 @@ export async function BusinessShell({ active, searchParams, children }: Business
         {role === 'employee' ? <div className="employee-surface">{content}</div> : role === 'manager' ? <div className="manager-surface">
           {active !== 'home' && <p className="manager-context">{selectedLabel} · Manager workspace</p>}
           {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team workspace">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
+          {content}
+        </div> : owner ? <div className="owner-surface">
+          {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Workforce & Pay">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
+          {active === 'settings' && <a className="text-link" href={`/administration?location=${selection.value}&view=modules`}>Administration →</a>}
           {content}
         </div> : content}
       </AppShell>

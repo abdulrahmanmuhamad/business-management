@@ -30,6 +30,7 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
       const current = new URLSearchParams(window.location.search);
       for (const field of ["date", "module"]) { const retained = current.get(field); if (retained) query.set(field, retained); }
     }
+    if (pathname === '/administration') { const view = new URLSearchParams(window.location.search).get('view'); if (view) query.set('view', view); }
     router.push(`${pathname}?${query.toString()}`);
   }
 

@@ -2,20 +2,25 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
+import { authorityLost } from '../use-authorized-read';
 
 export function EnrollmentInvitationsClient() {
   const [items, setItems] = useState<readonly ApiRecord[]>([]);
   const [link, setLink] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(1), [filter, setFilter] = useState('all'), [loaded, setLoaded] = useState(false);
+  const alive = useRef(true), generation = useRef(0);
   const pendingRotation = useRef(new Map<string, string>());
   async function load() {
-    const result = await apiGet<{ items: ApiRecord[] }>("/api/v1/enrollment-invitations");
-    setItems(result.items ?? []);
+    const epoch = ++generation.current;
+    try { const result = await apiGet<{ items: ApiRecord[] }>("/api/v1/enrollment-invitations");
+      if (alive.current && epoch === generation.current) { setItems(result.items ?? []); setLoaded(true); }
+    } catch (error) { if (alive.current && epoch === generation.current) { if (authorityLost(error)) { setItems([]); setLoaded(false); setLink(''); } setMessage('Invitations unavailable. Refresh to recheck current access.'); } }
   }
-  useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, []);
+  useEffect(() => { alive.current = true; const epoch = generation; const timer = window.setTimeout(() => void load(), 0); return () => { alive.current = false; epoch.current++; window.clearTimeout(timer); }; }, []);
   async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setLink(""); setMessage("");
+    event.preventDefault(); if (step < 3) { setStep(step + 1); return; } setBusy(true); setLink(""); setMessage("");
     const form = new FormData(event.currentTarget);
     try {
       const result = await apiSend<ApiRecord>("/api/v1/enrollment-invitations", "POST", {
@@ -49,21 +54,26 @@ export function EnrollmentInvitationsClient() {
     }
     finally { setBusy(false); }
   }
-  return <section className="module-card" aria-labelledby="user-enrollment-heading">
-    <p className="module-eyebrow">Controlled enrollment</p><h2 id="user-enrollment-heading">Invite New User</h2>
+  return <details className="module-card" id="invitations">
+    <summary>Invitations — {loaded ? items.length < 50 ? `${items.filter(item => item.state === 'pending').length} pending` : 'pending count unavailable (latest 50)' : 'loading pending count'}</summary>
+    <p className="module-eyebrow">Controlled enrollment</p><h2 id="user-enrollment-heading">Invite user</h2>
     <p>Invite an exact recipient. Membership activates only after that recipient verifies the email and redeems this link.</p>
     <form className="module-form" onSubmit={(event) => void create(event)}>
-      <label className="form-field"><span>Exact recipient email</span><input name="email" type="email" required maxLength={254} autoComplete="off" /></label>
-      <label className="form-field"><span>Intended tenant role</span><select name="role"><option value="employee">Employee</option><option value="manager">Manager</option><option value="partner">Partner</option></select></label>
-      <label className="form-field"><span>Expires after</span><select name="expiry" defaultValue="24"><option value="1">1 hour</option><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></label>
-      <button className="module-button" disabled={busy}>Create Invitation</button>
+      <p>Step {step} of 3 · {step === 1 ? 'Email and role' : step === 2 ? 'Location & access' : 'Review and submit'}</p>
+      <div hidden={step !== 1 && step !== 3}><label className="form-field"><span>Exact recipient email</span><input name="email" type="email" required maxLength={254} autoComplete="off" readOnly={step === 3} /></label>
+      <label className="form-field"><span>Intended tenant role</span><select name="role" aria-readonly={step === 3}><option value="employee">Employee</option><option value="manager">Manager</option><option value="partner">Partner</option></select></label>
+      <label className="form-field"><span>Expires after</span><select name="expiry" defaultValue="24"><option value="1">1 hour</option><option value="24">24 hours</option><option value="72">3 days</option><option value="168">7 days</option></select></label></div>
+      {step === 2 && <section><h3>Location & access</h3><p>The invitation backend creates enrollment only. After the recipient verifies their email and redeems the invitation, open Manage access to assign locations and choose exact permissions.</p><p>No location assignment or permission is submitted with this invitation.</p></section>}
+      {step === 3 && <p>Review the recipient, business role and expiry above. Location access will be configured separately after redemption. This creates a private enrollment link using existing delivery behavior.</p>}
+      <div className="button-cluster">{step > 1 && <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setStep(step - 1)}>Back</button>}<button className="module-button" disabled={busy}>{step < 3 ? 'Continue' : 'Create Invitation'}</button></div>
     </form>
     {link ? <div className="module-form"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}
     {message ? <p className="module-message" role="status">{message}</p> : null}
-    <h3>Pending Invitations</h3>
-    {items.length === 0 ? <p className="empty-inline">No invitations.</p> : <div className="record-list">{items.map((item) =>
+    <h3>Invitation history</h3><label className="form-field">Invitation status<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{['pending','redeemed','expired','revoked'].map(state => <option key={state}>{state}</option>)}</select></label><button className="module-button module-button--secondary" disabled={busy} onClick={() => void load()}>Refresh invitations</button>
+    {items.length === 50 && <p>Only the latest 50 invitations are supplied. A complete pending count and older-history pagination are unavailable.</p>}
+    {loaded && items.length === 0 ? <p className="empty-inline">No invitations.</p> : <div className="record-list">{items.filter(item => filter === 'all' || item.state === filter).map((item) =>
       <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.recipient_label)}</strong><small>{String(item.intended_role)} · {String(item.state)} · expires {String(item.expires_at)}</small></span>
         {item.state === "pending" ? <span className="button-cluster"><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => void action(item, "rotate")}>Rotate Link</button><button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void action(item, "revoke")}>Revoke</button></span> : <span>{String(item.state)}</span>}</div>)}</div>}
     <p className="field-note">Location assignment and delegated permissions are separate owner actions after redemption.</p>
-  </section>;
+  </details>;
 }

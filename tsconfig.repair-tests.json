@@ -14,6 +14,7 @@
     }
   },
   "files": [
+    "tests/e2e/fe04-owner.spec.ts",
     "tests/integration/pos-void-lock-compatibility.test.ts",
     "tests/e2e/fe02-calendar.spec.ts",
     "tests/e2e/fe02-r3-proof.spec.ts",

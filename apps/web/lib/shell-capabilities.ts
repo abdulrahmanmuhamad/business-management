@@ -12,6 +12,8 @@ export function authorizedNavigation(items: readonly ShellNavigationItem[], role
     if (["my_entries", "notifications", "pay", "workforce", "schedule"].includes(item.id) && role !== "support") return true;
     return locationIds.some(id => {
       switch (item.id) {
+        case "locations": return allowed(id, "about", "view", ["locations.settings"]);
+        case "people": return allowed(id, "memberships", "manage_assignments") || allowed(id, "location_assignments", "manage_assignments");
         case "operations": return allowed(id, "operations", "view", ["operations.*"]);
         case "pos": return allowed(id, "operations", "view", ["operations.*"]) ||
           (role !== "employee" && allowed(id, "evidence", "create", ["evidence"]));

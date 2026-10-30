@@ -1,5 +1,8 @@
 # FE-01 — approved frontend foundation
 
+FE-04 working implementation and unresolved focused validation are recorded in
+`docs/acceptance/FE-04.md`. FE-04 is uncommitted and has not passed browser or visual acceptance.
+
 ## Identity and boundary
 
 Implementation branch `codex/frontend-redesign`, worktree `E:/Work/bm-frontend-redesign`.
@@ -304,3 +307,9 @@ Manager personal advance and schedule-change notification destinations open the
 matching My Workspace view. Notification API hrefs, kinds, privacy and explicit
 read/unread behavior remain unchanged; other roles and operational destinations
 retain their existing routes.
+
+## FE-04 owner workspace contract
+
+Owner/partner navigation groups Overview, Locations, People, Workforce & Pay, Reports, Documents (Coming soon), Administration, then My Workspace. Existing deep routes remain. Administration uses section query state with separate entities, location creation, operational setup and owner support commands. People is one membership per row with a native desktop side dialog/mobile full-screen sheet. Each exact command has its own review and authoritative refresh; broad management toggles never infer granular rights.
+
+Overview defaults to Current month/All managed locations. Complete authorized inventory and bounded exact-location reads produce source-check counts, comparison and dated drill-through. Three concurrent reads maximum and the existing30/minute window bound load;31-day months/repeated refresh can wait. No monetary aggregates or fabricated trends. Failed periods never install partial totals; denial clears protected state. Existing report, workforce, pay, settings and support semantics stay authoritative. See FE-04 for exact inventory, preserved failures, fourteen focused owner cases, native200% evidence, screenshots, protected hashes and rollback.

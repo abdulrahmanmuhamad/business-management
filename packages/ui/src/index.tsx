@@ -1,8 +1,10 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 
-export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos";
+export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "locations" | "people";
 
 const iconPaths: Record<IconName, string> = {
+  locations: "M12 21s7-6 7-12a7 7 0 1 0-14 0c0 6 7 12 7 12ZM12 6v6m-3-3h6",
+  people: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M15 3.13a4 4 0 0 1 0 7.75M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   home: "m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9",
   operations: "M3 5h18v14H3zM3 10h18M7 15h3",
   schedule: "M4 5h16v16H4zM8 3v4m8-4v4M4 11h16",

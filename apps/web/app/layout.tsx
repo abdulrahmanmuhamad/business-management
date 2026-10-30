@@ -4,6 +4,7 @@ import "./styles.css";
 import "./design-system.css";
 import "./employee.css";
 import "./manager.css";
+import "./owner.css";
 
 export const metadata: Metadata = {
   title: "Business Management",

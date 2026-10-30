@@ -34,7 +34,7 @@ async function ScheduleForLocation({current,locationId,locationName,initialDate}
       && (current.policy.support.publicFields.includes("*")||fields.every(field=>current.policy.support?.publicFields.includes(field)));
   const canViewLocation=allowed("view");
   return <ScheduleClient initialDate={initialDate} key={`${locationId}:${JSON.stringify(current.policy.grants.filter(grant => grant.locationId === null || grant.locationId === locationId))}`} locationId={locationId} locationName={locationName}
-    managerPresentation={current.policy.membership?.role === 'manager'}
+    managerPresentation={['manager', 'primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')}
     timezone={about?.timezone??"UTC"} canViewLocation={canViewLocation}
     canBuildSchedule={allowed("create")} canPublishSchedule={allowed("approve")}
     canOverrideAssignment={allowed("edit")} canGrantCoverage={allowed("approve",["operations.*"],true)}

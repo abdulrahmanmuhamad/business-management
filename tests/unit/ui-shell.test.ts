@@ -71,6 +71,11 @@ describe("BM-023 shell location selection", () => {
 });
 
 describe("BM-023 role labels and navigation", () => {
+  it('keeps owner destinations unique and personal workspace after administration', () => {
+    const navigation = shellNavigation('primary_owner', 'all');
+    expect(new Set(navigation.map(item => item.id)).size).toBe(navigation.length);
+    expect(navigation.filter(item => ['home', 'locations', 'people', 'schedule', 'reports', 'documents', 'administration', 'my_entries'].includes(item.id)).map(item => item.label)).toEqual(['Overview', 'Locations', 'People', 'Workforce & Pay', 'Reports', 'Documents', 'Administration', 'My Workspace']);
+  });
   it("formats every approved shell role", () => {
     expect(roleLabel("primary_owner")).toBe("Primary Owner");
     expect(roleLabel("partner")).toBe("Partner");

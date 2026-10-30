@@ -7,7 +7,7 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration" | "settings" | "notifications";
+  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
@@ -118,16 +118,18 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   ];
   return [
     home,
+    { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` },
+    { id: 'people', label: 'People', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` },
+    { ...schedule, label: 'Workforce & Pay' },
     operations,
-    schedule,
     { id: "workforce", label: "Workforce", href: moduleHref("/workforce", selection) },
     pay,
     pos,
     notifications,
-    { id: "my_entries", label: "My entries", href: "/my-entries" },
     { id: "settings", label: "Location settings", href: moduleHref("/settings", selection) },
     { id: "reports", label: "Reports", href: moduleHref('/reports', selection) },
     { id: "documents", label: "Documents", supportingText: "Coming soon — document library is not available yet" },
-    { id: "administration", label: "Administration", href: moduleHref("/administration", selection) }
+    { id: "administration", label: "Administration", href: moduleHref("/administration", selection) },
+    { id: "my_entries", label: "My Workspace", href: moduleHref('/workspace', selection) }
   ];
 }

@@ -37,6 +37,6 @@ async function WorkforceForLocation({ current, locationId, locationName, initial
   return <WorkforceClient initialDate={initialDate} key={`${locationId}:${JSON.stringify(current.policy.grants.filter(grant => grant.locationId === null || grant.locationId === locationId))}`} locationId={locationId} locationName={locationName}
     timezone={about?.timezone ?? "UTC"}
     personal={current.policy.membership?.role === 'employee'}
-    teamOnly={current.policy.membership?.role === 'manager'}
+    teamOnly={['manager', 'primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')}
     capabilities={workforceCapabilities(current.policy, locationId)} />;
 }

@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { actorContext, createHttpTenant, runtimePool } from './bm013-http-helpers';
 import { BUSINESS_READ_LIMIT, BUSINESS_READ_WINDOW_MILLISECONDS as windowMs } from '../../apps/web/lib/business-rate-limit';
+import { dashboardModules, summaryLabels, type Dashboard } from '../../apps/web/app/dashboard-model';
 
 const origin = 'http://localhost:3100';
 const headers = { origin, 'sec-fetch-site': 'same-origin' };
@@ -52,6 +53,43 @@ test('FE04-QA-02 exact navigation sequence has bounded reads and correct locatio
     await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toHaveValue('current'); await expect(page.locator('.owner-table tbody tr')).toHaveCount(1); await expect(page.locator('.owner-table')).toContainText('location B');
     expect(network.reads.slice(returnedCount + 1)).toHaveLength(1); expect(network.reads.every(read => read.status === 200)).toBe(true);
     writeFileSync(info.outputPath('navigation-network.json'), JSON.stringify({ ...network, initialRealm, returnRealm, initialCount, previousMonthReads: 1, nextLocationReads: 1, coveredDays: days }, null, 2)); await page.screenshot({ path: info.outputPath('selected-context.png') });
+  } finally { await context.close(); await pool.end(); }
+});
+
+test('Owner attention retains every authorized source check and keyboard drilldown when closed panels render on opening', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Synthetic attention rendering');
+  const context = await actorContext(browser, target.owner), page = await context.newPage();
+  const periods: Promise<{ items: Dashboard[] }>[] = [];
+  page.on('response', response => {
+    if (response.url().includes('/dashboard-period?')) periods.push(response.json());
+  });
+  try {
+    await page.goto('/?location=all'); await ready(page);
+    expect(periods).toHaveLength(3);
+    const items = (await Promise.all(periods)).flatMap(period => period.items);
+    const flagged = items.map(item => ({ item, checks: dashboardModules(item).filter(({ key }) => ['missing', 'incomplete', 'stale', 'unavailable'].includes(item[key].state)) })).filter(row => row.checks.length > 0);
+    expect(flagged.length).toBeGreaterThan(0);
+    const details = page.locator('.owner-attention details'), first = details.first();
+    await expect(details).toHaveCount(flagged.length);
+    await expect(first).not.toHaveAttribute('open');
+    const summary = first.locator('summary'); await summary.focus(); await page.keyboard.press('Enter');
+    await expect(first).toHaveAttribute('open'); await expect(first.getByRole('link').first()).toBeVisible();
+    await expect(first.locator(':scope > small')).toContainText('Checked ');
+    await summary.focus(); await page.keyboard.press('Enter'); await expect(first).not.toHaveAttribute('open');
+    await details.evaluateAll(elements => { for (const element of elements) (element as HTMLDetailsElement).open = true; });
+    const expected = flagged.flatMap(({ item, checks }) => checks.map(({ key, label, module }) => ({
+      href: `/operations?location=${item.location_id}&date=${item.business_date}&module=${module}`,
+      text: `${label} · ${summaryLabels[item[key].state]} →`
+    })));
+    const links = page.locator('.owner-attention details p a');
+    await expect(links).toHaveCount(expected.length);
+    const actual = await links.evaluateAll(elements => elements.map(element => ({ href: element.getAttribute('href'), text: element.textContent })));
+    const key = (link: { href: string | null; text: string | null }) => `${link.href}\n${link.text}`;
+    expect(actual.sort((a,b) => key(a).localeCompare(key(b)))).toEqual(expected.sort((a,b) => key(a).localeCompare(key(b))));
+    await expect(page.locator('.owner-attention details > small')).toHaveCount(flagged.length);
+    expect(periods).toHaveLength(3);
+    await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled();
+    await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toBeEnabled();
   } finally { await context.close(); await pool.end(); }
 });
 

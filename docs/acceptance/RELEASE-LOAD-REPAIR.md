@@ -157,3 +157,36 @@ to require98 with explicit095/096/097/098 entries. No assertion was removed.
 Detailed receipts, failed trials and the prospective final validation remain in
 the ignored `.local/unattended-release-20261031T2000` evidence directory of the
 original review checkout, alongside the earlier source-specific records.
+
+### Closed attention-panel rendering
+
+The retained e949 canonical run completed all24,000 measurement requests with
+zero unexpected results, exact financial writes and20/20 usable mobiles. It
+still failed mobile p953281ms and initial exports65238/65695ms. Migration098
+addresses the separately demonstrated notification fanout/backoff cause of the
+export delay; canonical closure remains to be measured on the final source.
+
+An intermediate checkout-reuse trial14070a1 retained policy equivalence but did
+not demonstrate mobile/load improvement. Commit cfd2422 reverts it without
+rewriting history. Its thirteen integration passes and image digests are trial
+evidence, not final-candidate validation. Pool limits and the original policy
+transaction/checkouts are retained.
+
+Browser profiling of the five-location view finds104–126ms formatting dates
+inside155 closed attention panels, in addition to React work constructing their
+hidden descendants. The bounded rendering change keeps every location/day
+summary, count and complete fetched period. A closed native details panel now
+renders its source links and checked timestamp when opened, using the same
+already-authorized data and current display formatter. Open panels update from
+the current result; authority-loss removal and context fences remain intact.
+No additional request, changed totals, pagination, permission or schema is
+introduced. The initial closed appearance and native keyboard toggle remain.
+
+Three affected real-database browser cases pass: every authorized source check
+and drilldown matches the complete period responses after expansion, keyboard
+open/close works and expansion adds no reads; the populated390px owner view and
+bounded manager/Partner controls also pass. Native build, targeted lint and
+repair-test types pass. Only verified3100 was paused and all four previews were
+ready after restoration. New normal images, representative timing and the
+final canonical workload/combined gate are still required; no latency pass is
+inferred from these functional checks.

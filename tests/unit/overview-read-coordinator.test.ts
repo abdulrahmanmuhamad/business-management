@@ -39,6 +39,28 @@ describe('FE04-QA-02 overview request coordination', () => {
     const request = vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'RATE_LIMITED' }), { status: 429 })); vi.stubGlobal('fetch', request);
     await expect(new OverviewReadCoordinator('headerless', storage()).dashboard('A', '2026-10-01', new AbortController().signal, () => {})).rejects.toEqual(new OverviewRateLimitError(null)); expect(request).toHaveBeenCalledOnce();
   });
+  it('does not overrun a server window when manual headerless429 recovery starts just before the old client deadline', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(100_000);
+    const counts = new Map<number, number>([[1, 30]]), statuses: number[] = [];
+    const request = vi.fn().mockImplementation(async () => {
+      const window = Math.floor(Date.now() / 60_000), count = counts.get(window) ?? 0;
+      const status = count >= 30 ? 429 : 200; statuses.push(status);
+      if (status === 200) counts.set(window, count + 1);
+      return new Response('{}', { status });
+    });
+    vi.stubGlobal('fetch', request);
+    const coordinator = new OverviewReadCoordinator('manual-boundary', storage()), signal = new AbortController().signal;
+    for (let index = 0; index < 2; index++) await expect(coordinator.dashboard('A', '2026-10-01', signal, () => {})).rejects.toEqual(new OverviewRateLimitError(null));
+    vi.setSystemTime(159_999);
+    const errors: unknown[] = []; let complete = false;
+    const recovery = (async () => { for (let day = 1; day <= 31; day++) await coordinator.dashboard('A', `2026-10-${String(day).padStart(2, '0')}`, signal, () => {}); complete = true; })().catch(error => { errors.push(error); });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(errors).toEqual([]); expect(complete).toBe(false);
+    expect(statuses.filter(status => status === 429)).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(60_000); await recovery;
+    expect(errors).toEqual([]); expect(complete).toBe(true);
+    expect(statuses.filter(status => status === 200)).toHaveLength(31);
+  });
   it('honors supported Retry-After seconds/date metadata without automatically retrying', async () => {
     vi.useFakeTimers(); vi.setSystemTime(400_000); const request = vi.fn().mockResolvedValue(new Response('{}', { status: 429, headers: { 'Retry-After': '2' } })); vi.stubGlobal('fetch', request);
     const data = storage(), coordinator = new OverviewReadCoordinator('header', data), signal = new AbortController().signal;

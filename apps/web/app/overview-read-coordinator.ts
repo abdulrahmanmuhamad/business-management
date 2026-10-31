@@ -1,7 +1,7 @@
 import { BUSINESS_READ_LIMIT, BUSINESS_READ_WINDOW_MILLISECONDS } from '../lib/business-rate-limit';
 import { ApiRequestError } from './module-client-utils';
 
-type Budget = { start: number; resetAt: number; count: number; retryAt?: number };
+type Budget = { start: number; resetAt: number; count: number; retryAt?: number; responseWindow?: boolean };
 type Ticket = { start: number; first: boolean };
 export type OverviewBudgetStorage = Pick<Storage, 'getItem' | 'setItem'>;
 const fallback = new Map<string, string>();
@@ -58,16 +58,21 @@ export class OverviewReadCoordinator {
       this.write(locationId, budget); return { start: budget.start, first: budget.count === 1 };
     }
   }
-  private received(locationId: string, ticket: Ticket, retryAt?: number | null) {
+  private received(locationId: string, ticket: Ticket, limited: boolean, retryAt?: number | null) {
     const current = this.read(locationId); if (!current || current.start !== ticket.start) return;
-    this.write(locationId, { ...current, resetAt: ticket.first ? Math.max(current.resetAt, Date.now() + BUSINESS_READ_WINDOW_MILLISECONDS) : current.resetAt, ...(retryAt !== null && retryAt !== undefined ? { retryAt } : {}) });
+    // A headerless429 does not establish the server's successful read window.
+    // Manual recovery may begin just before the old local deadline. Anchor its
+    // first admitted response conservatively, or a premature local reset can
+    // allow more than30 reads in the still-active server window.
+    const anchor = ticket.first || (!limited && !current.responseWindow);
+    this.write(locationId, { ...current, responseWindow: !limited, resetAt: anchor ? Math.max(current.resetAt, Date.now() + BUSINESS_READ_WINDOW_MILLISECONDS) : current.resetAt, ...(retryAt !== null && retryAt !== undefined ? { retryAt } : {}) });
   }
   async dashboard<T>(locationId: string, date: string, signal: AbortSignal, onWait: () => void): Promise<T> {
     const ticket = await this.acquire(locationId, signal, onWait);
     if (signal.aborted) throw new DOMException('Overview context changed.', 'AbortError');
     const response = await fetch(`/api/v1/locations/${locationId}/dashboard?business_date=${date}`, { cache: 'no-store', signal });
     const retryAt = response.status === 429 ? retryAfterTime(response.headers.get('Retry-After'), Date.now()) : null;
-    this.received(locationId, ticket, retryAt);
+    this.received(locationId, ticket, response.status === 429, retryAt);
     if (response.status === 429) throw new OverviewRateLimitError(retryAt);
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new ApiRequestError(typeof payload.message === 'string' ? payload.message : `Request failed with ${response.status}.`, response.status);

@@ -25,7 +25,7 @@ export default async function AdministrationPage({ searchParams }: Administratio
     // used by People. Keep their existing, location-scoped administration path.
     const ownerWorkspace = owner && (role === 'primary_owner' || canManageMembership);
     const section = ownerWorkspace ? view === 'people' ? undefined : view : undefined;
-    const admin = <AdministrationClient key={`${locationId}:${section ?? 'legacy'}`} locationId={locationId} locationName={location.name} role={role} locations={locations} fullAdministration={owner} canManageAccess={canAccess}
+    const admin = <AdministrationClient key={`${locationId}:${section ?? 'legacy'}`} locationId={locationId} locationName={location.name} role={role} locations={locations} fullAdministration={ownerWorkspace} canManageAccess={canAccess}
       canManageCategories={role === 'primary_owner' || current.policy.grants.some(grant => grant.feature === 'sales_categories' && (grant.locationId === null || grant.locationId === locationId) && grant.actions.includes('edit'))}
       canManageDefinitions={role === 'primary_owner' || current.policy.grants.some(grant => grant.feature === 'sales_categories' && grant.locationId === null && (grant.actions.includes('create') || grant.actions.includes('edit')))} {...(section ? { section } : {})} />;
     if (!ownerWorkspace) return <>{canManageEnrollment(current.policy) && <EnrollmentInvitationsClient />}<PncSettingsClient key={`pnc:${locationId}`} locationId={locationId} />{admin}</>;

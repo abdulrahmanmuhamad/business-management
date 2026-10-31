@@ -124,15 +124,33 @@ async function prepareFixtures() {
 const children = [];
 const errors = [];
 const isolated = outageDatabase(process.env, createDatabasePool);
+// Reuse the guarded disposable-database lifecycle for the browser fixtures too.
+// Integration tests intentionally retain invalid/rejected calendar histories;
+// importing those into a newly started polling worker can block unrelated jobs.
+// Never reset the configured database or any existing review data.
+const browserDatabase = outageDatabase(process.env, createDatabasePool);
 let privateObjectStorageRoot;
 try {
   await assertE2ePortsAvailable();
+  await browserDatabase.setup();
+  const fixtureEnvironment = Object.fromEntries(Object.entries(browserDatabase.environment)
+    .map(([key, value]) => [key.replace(/^OUTAGE_/u, ""), value]));
+  if (process.env.TEST_BOOTSTRAP_DATABASE_URL) {
+    const bootstrap = new URL(process.env.TEST_BOOTSTRAP_DATABASE_URL);
+    if (bootstrap.host !== testUrl.host || bootstrap.pathname !== testUrl.pathname) {
+      throw new Error("Browser bootstrap must share the configured loopback test database.");
+    }
+    bootstrap.pathname = `/${browserDatabase.name}`;
+    fixtureEnvironment.TEST_BOOTSTRAP_DATABASE_URL = bootstrap.toString();
+  }
+  testUrl.pathname = `/${browserDatabase.name}`;
   privateObjectStorageRoot = await mkdtemp(join(tmpdir(), "bm008-e2e-private-"));
   await prepareFixtures();
   await isolated.setup();
   const notificationTestKey=createECDH('prime256v1');notificationTestKey.generateKeys();
   const environment = {
     ...process.env,
+    ...fixtureEnvironment,
     ...isolated.environment,
     BM_ENV: "test",
     // Browser notification tests stub PushManager: this key never enrolls a real endpoint.
@@ -140,7 +158,7 @@ try {
     NOTIFICATION_EXTERNAL_ENABLED:'false',
     NOTIFICATION_CAPTURE_ROOT:'',
     DATABASE_URL: testUrl.toString(),
-    WORKER_DATABASE_URL: process.env.TEST_WORKER_DATABASE_URL,
+    WORKER_DATABASE_URL: fixtureEnvironment.TEST_WORKER_DATABASE_URL,
     WORKER_ENABLED: "true",
     PRIVATE_OBJECT_STORAGE_ROOT: privateObjectStorageRoot,
     BETTER_AUTH_URL: "http://localhost:3100",
@@ -153,7 +171,7 @@ try {
     [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3100"],
     { cwd: resolve(root, "apps/web"), env: environment, stdio: "inherit" }
   );
-  const sharedWorkerUrl = new URL(process.env.TEST_WORKER_DATABASE_URL);
+  const sharedWorkerUrl = new URL(fixtureEnvironment.TEST_WORKER_DATABASE_URL);
   const sharedWorkerName = `bm_e2e_shared_${randomUUID()}`;
   sharedWorkerUrl.searchParams.set("application_name", sharedWorkerName);
   const worker = launch(process.execPath, [resolve(root, "apps/worker/dist/server.js")], {
@@ -190,6 +208,7 @@ try {
   const stopped = await Promise.allSettled(children.map(stop));
   for (const result of stopped) if (result.status === "rejected") errors.push(result.reason);
   try { await isolated.close(); } catch (error) { errors.push(error); }
+  try { await browserDatabase.close(); } catch (error) { errors.push(error); }
   if (privateObjectStorageRoot !== undefined) {
     let mayRemove = errors.length === 0;
     if (errors.length > 0) {

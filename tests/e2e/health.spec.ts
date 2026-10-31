@@ -25,7 +25,7 @@ test("web liveness and readiness are observable", async ({ request }) => {
 });
 
 test("worker liveness and readiness are observable", async ({ request }) => {
-  // Negative export/evidence tests deliberately quarantine jobs in the shared
+  // Negative operation-event tests deliberately quarantine jobs in the shared
   // database. Verify clean-worker readiness in the runner's separate database;
   // do not clear or ignore the shared worker's correctly retained failure.
   const database = process.env.OUTAGE_TEST_WORKER_DATABASE_URL;

@@ -44,6 +44,7 @@ for (const width of [1280, 390]) {
       const context = await actorContext(browser, partner);
       try {
         const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
+        const businessWideReads: string[] = []; page.on('request', request => { if (request.url().includes('/administration/discovery')) businessWideReads.push(request.url()); });
         await page.goto(`/?location=${fixture.locations[0]}`);
         const response = await context.request.get(endpoint(fixture.locations[0]), { headers });
         expect(response.status()).toBe(200); const capability = await response.json(); expect(capability.can_manage_assignments).toBe(true);
@@ -58,6 +59,7 @@ for (const width of [1280, 390]) {
         await link.click(); await expect(page).toHaveURL(new RegExp(`/administration\\?location=${fixture.locations[0]}$`, 'u'));
         await expect(page.getByRole('heading', { name: 'Access And Support Administration', exact: true })).toBeVisible();
         await expect(page.getByRole('heading', { name: 'Location Assignment', exact: true })).toBeVisible();
+        expect(businessWideReads).toEqual([]);
         await page.screenshot({ path: info.outputPath('clicked-destination.png'), fullPage: true });
         writeFileSync(info.outputPath('server-to-shell.json'), JSON.stringify({ capability, grants: actual, width }, null, 2));
       } finally { await context.close(); }

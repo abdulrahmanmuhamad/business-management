@@ -16,7 +16,7 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
       const page = await context.newPage();
       for (const width of [390, 768, 1280, 1440]) {
         await page.setViewportSize({ width, height: 900 });
-        if (page.url() === 'about:blank') await page.goto(`/?location=${locationId}`);
+        if (page.url() === 'about:blank') await page.goto(`/?location=${role === 'owner' ? 'all' : locationId}`);
         await expect(page.getByRole('heading', { name: role === 'manager' ? 'Your location, at a glance' : role === 'owner' ? 'The whole business. One clear view.' : /Welcome back/u })).toBeVisible();
         if (role === 'employee') {
           await expect(page.getByText('Operational source details', { exact: true })).toHaveCount(0);

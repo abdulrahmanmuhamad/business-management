@@ -16,20 +16,51 @@ Numbers below refer to that run's numbered failure list, not later diagnostic ru
 
 | Group | Baseline failure numbers | Classification | Demonstrated cause and repair |
 |---|---|---|---|
-| Assignment-only partner routing | 8–11 (4) | Application regression | Authorized access-setup returns 200 and exact assignment capability, but FE04 treats every partner as a full owner workspace and selects the modules section. The retained location-assignment UI never loads. Use that existing scoped UI for partners without membership-management authority; do not grant membership authority. Positive representative passes after repair. |
+| Assignment-only partner routing | 8–11 (4) | Application regression | Authorized access-setup returns 200 and exact assignment capability, but FE04 treats every partner as a full owner workspace and selects the modules section. The retained location-assignment UI never loads. Use that existing scoped UI for partners without membership-management authority; do not grant membership authority. Positive representatives pass after repair. A later full run exposed a second race: the scoped partner still initiated forbidden support discovery, whose 404 cleared otherwise authorized assignment state. Full Administration discovery now uses the same workspace authority gate; both widths assert that no business-wide discovery request is sent. |
 | Approved UI / test-driver mismatch | 1–7, 12–13, 20–28 (18) | Fixture/authentication/environment failure: stale browser driver, **not failed authentication** | Failure snapshots show authenticated owner/partner pages with the new Overview and Administration sections. Drivers await removed managed-summary endpoints, old welcome/administration headings/cards, flat membership/preset controls, or inputs inside closed disclosures. Follow People/Manage access, the invitation wizard, explicit Support/Entities/Locations sections and the PNC disclosure. Keep persisted versions, exact request bodies, negative authority, no-overflow and privacy assertions. Scope the legacy source-card rendering check to an authorized READ_ONLY support view while owner commands still create/change the exact zero/missing/disabled source. Shell viewport checks resize one loaded page rather than repeatedly burning the monthly read budget. |
 | Stale preview origins | 15–18 (4) | Fixture/authentication/environment failure | Traces show Origin `localhost:3106` or `localhost:3104` on requests to `localhost:3100`; server correctly returns 403. Match the runner origin. Keep all 200/429/revocation/race assertions and server origin enforcement. |
 | Desktop weekly-summary size | 14 (1) | Application regression | At 1280px the actual weekly summary is 231.609375px, exceeding the existing <230px requirement. Reduce day-cell padding; preserve information, responsive navigation and the unchanged assertion. |
-| Shared worker negative-job contamination | 19 (1) | Cascading failure from earlier negative jobs | Trace response is database ready, processing unavailable, `lastFailure: quarantined`. Same test passes alone. Worker intentionally retains failures until successful processing. Test clean-worker readiness with a child worker on the runner's separate disposable database and ephemeral port; retain strict ready/lastFailure-null assertions and stop the child in finally. Do not clear shared quarantine, suppress failures or change runtime readiness. |
+| Shared worker negative-operation contamination | 19 (1) | Cascading failure from earlier negative operation events | Trace response is database ready, processing unavailable, `lastFailure: quarantined`. Same test passes alone. Worker intentionally retains failures until successful processing. Test clean-worker readiness with a child worker on the runner's separate disposable database and ephemeral port; retain strict ready/lastFailure-null assertions and stop the child in finally. Do not clear shared quarantine, suppress failures or change runtime readiness. |
 
 All 28 baseline failures are accounted for. No unsupported claim that one test
 failure equals one defect, or that all failures were caused by authentication.
 Raw baseline errors, page snapshots and traces remain under ignored evidence.
 Diagnostic failures introduced while adapting drivers are retained too, including
 an option-label encoding issue and select-label matching; they are not silently
-substituted for the baseline result. No retries, skips or assertion deadline
-increases are part of these repairs. Expanded repair typechecking also exposes
+substituted for the baseline result. No retries, skips or arbitrary timeout increases are part of these repairs.
+The real 30-read/minute policy means a 31-day month requires two windows. The
+headerless429 journey needs one intentional-denial window plus those two read
+windows. Its test/network-wait bounds are derived from that unchanged policy;
+ordinary visibility/assertion deadlines and the server limit remain unchanged. Expanded repair typechecking also exposes
 and corrects previously unchecked fixture types.
+
+## Additional causes established by the first repaired full run
+
+The next full attempt at clean `87949983f80c34bae8d5d6732ac09e567f5608cd`
+reported **284 passed / 26 failed**. Its immutable source manifest, entire log and
+all failures are retained separately; it is not a green result. The optimized
+web build in that attempt preceded the following repairs.
+
+| Failures in that attempt | Established cause | Smallest repair / evidence |
+|---|---|---|
+| 3 (1) | Application regression: unauthorized support discovery races with valid assignment loading | Gate full Administration reads with actual owner-workspace authority. Trace has access-setup200 and support-discovery404; both positive partner widths now require zero discovery requests. |
+| 9 (1) | Application regression: manual headerless429 recovery just before the old client budget deadline can admit a thirty-first read in one server window | Anchor the local successful-response window after denial. A deterministic boundary unit fails before and passes after; no retry, server-limit or financial change. |
+| 1–2,4,8,10–12 (7) | Fixture/driver/environment: extra thirty-first API read; exact UTC location versus all-location New York fallback date; current-month31-day work treated as one window | Reuse the real captured restaurant dashboard response, retain noncurrent historical safe-drop data, use the displayed scope's date, register response observers before actions, and derive real window bounds from the existing policy. The Owner visual shell uses its default all-location scope. Assertions still require exact source counts, no429 on recovery, persisted history, stale-context rejection and full scopes. |
+| 5–7,13–26 (17) | Cascades from retained integration calendar fixtures blocking the shared worker | PostgreSQL identifies `notification_schedule_void` / `operations_business_day_for_date` BM422. Retained `Synthetic DST` snapshots use New York04:00 while the fixture explicitly changes current settings to UTC00:00; UTC midnight makes the adjacent-day conflict eligible. The worker backs off and unrelated evidence/reconciliation/report jobs remain pending or quarantine. Preserve that DB/log/CSV as evidence. Start browser fixtures in a fresh guarded disposable DB, separate from integrations and outage tests, and remove only runner-owned DBs after child shutdown. |
+
+The environment repair belongs in `scripts/test-e2e.mjs`, so future `pnpm check`
+runs do not depend on manually cleaning integration data. It reuses the existing
+ownership-checked database lifecycle and changes no schema/roles/migrations.
+The local diagnostic database and every preview database remain untouched by
+that cleanup. A fresh browser run does not establish production worker resilience
+to calendar conflicts; that populated upgrade/operational behavior remains part
+of the outstanding Foundation/QA rehearsal. There is no demonstrated production
+incident or authorization to change the deployed worker here.
+
+Final command results, exact source/build manifest and preview restoration are
+bound in the ignored `browser-repair-final-receipt.json`. Diagnostic cases which
+fail while establishing a cause remain in the command ledger. Baseline28 and the
+later26 are separate observations, not54 independent defects.
 
 ## Outstanding release-evidence checklist
 

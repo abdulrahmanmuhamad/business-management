@@ -14,16 +14,21 @@ for (const width of [1280, 390]) {
     const pool = runtimePool(), inspect = inspectionPool(), f = await createHttpTenant(pool, 'Synthetic BM025B owner');
     const context = await actorContext(browser, f.owner), loc = f.locations[0], root = `/api/v1/locations/${loc}/settings`;
     try {
-      await db.createSafeDrop(pool, { sessionId: f.owner.sessionId, locationId: loc, occurredAt: `${date()}T12:00:00Z`, category: 'Reg Safe', amount: { currency: 'USD', minorUnits: '1234' }, pncMachineId: null, idempotencyKey: randomUUID() });
+      const historicalDate = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+      await db.createSafeDrop(pool, { sessionId: f.owner.sessionId, locationId: loc, occurredAt: `${historicalDate}T12:00:00Z`, category: 'Reg Safe', amount: { currency: 'USD', minorUnits: '1234' }, pncMachineId: null, idempotencyKey: randomUUID() });
       const history = async () => (await inspect.query('SELECT to_jsonb(d) AS snapshot FROM bm.business_days d WHERE tenant_id=$1 AND location_id=$2 ORDER BY id', [f.tenantId, loc])).rows;
       const before = await history(); expect(before.length).toBeGreaterThan(0);
       const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
+      const restaurantRead = page.waitForResponse(response => response.url().includes(`/locations/${f.locations[2]}/dashboard?business_date=`));
       await page.goto('/?location=all');
       await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled();
       await expect(page.getByRole('heading', { name: 'The whole business. One clear view.' })).toBeVisible();
       const restaurant = page.getByRole('row').filter({ hasText: 'Synthetic BM025B owner location C' });
       await expect(restaurant).toContainText('Restaurant');
-      const restaurantDay = await (await context.request.get(`/api/v1/locations/${f.locations[2]}/dashboard?business_date=${date()}`, { headers })).json();
+      // Assert the real response already read by the month overview; a separate
+      // thirty-first read would correctly exceed the existing server budget.
+      const restaurantResponse = await restaurantRead; expect(restaurantResponse.status()).toBe(200);
+      const restaurantDay = await restaurantResponse.json();
       expect(restaurantDay.fuel.state).toBe('not_applicable');
       await page.screenshot({ path: info.outputPath(`owner-dashboard-${width}.png`), fullPage: true });
       await settled(page, root, () => page.goto(`/settings?location=${loc}`));
@@ -47,7 +52,7 @@ for (const width of [1280, 390]) {
       await expect(page.getByRole('option', { name: 'Synthetic Regular (grade)' })).toHaveCount(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: info.outputPath(`owner-settings-${width}.png`), fullPage: true });
-      await page.goto(`/operations?location=${loc}&date=${date()}&module=cash`); await expect(page.getByText('USD 12.34', { exact: true }).first()).toBeVisible();
+      await page.goto(`/operations?location=${loc}&date=${historicalDate}&module=cash`); await expect(page.getByText('USD 12.34', { exact: true }).first()).toBeVisible();
     } finally { await context.close(); await pool.end(); await inspect.end(); }
   });
 }

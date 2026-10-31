@@ -157,31 +157,3 @@ to require98 with explicit095/096/097/098 entries. No assertion was removed.
 Detailed receipts, failed trials and the prospective final validation remain in
 the ignored `.local/unattended-release-20261031T2000` evidence directory of the
 original review checkout, alongside the earlier source-specific records.
-
-### Repeated policy checkout contention
-
-The retained cold-mobile trace confirms usable complete readiness, rather than
-a driver-only failure: native browser and Node observations differ by at most
-17ms. One slow navigation spends 474ms acquiring business-pool connections,
-with ten checked-out clients and nine to twelve queued requests. CPU profiling
-shows the server mostly waiting. SQL timing sums from the diagnostic callback
-logger are not exact because callback attribution can inherit the releasing
-request; checkout timing captures the requesting context and remains valid.
-
-Policy resolution previously queued four times: identity, platform membership,
-actor-scoped memberships and selected-tenant policy. It now holds one checkout
-across the same reads and two separate transactions. Each transaction still
-sets only local role/context and commits separately; selected membership and
-effective grants are read afresh. Support resolution releases that checkout
-before entering its independent, expiry-rechecked transaction. No permission
-cache, changed SQL predicate, pool-size/idle/deadline increase or page redesign
-is included. Explicit deadline-aware identity reads retain their deadline.
-
-Affected integration checks pass thirteen cases covering lease cleanup,
-distinct transaction IDs, permission revocation between transactions, support
-expiry/revocation, ancestry, server cancellation, exact financial rollback and
-idempotent replay. All one hundred retained canonical synthetic actor contexts
-match the previous implementation exactly in an ABBA comparison. Checkouts
-fall from400 to100. Warm sequential timing is equivalent; this diagnostic does
-not prove the mobile or canonical acceptance threshold. Rebuilt images and a
-representative browser contention check are required before a full workload.

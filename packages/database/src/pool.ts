@@ -22,7 +22,6 @@ export class DatabaseDeadlineExceededError extends Error {
 }
 
 const databaseDeadlineContext = new AsyncLocalStorage<DatabaseDeadline>();
-const deadlineAwarePools = new WeakSet<DatabasePool>();
 // A pg client read timeout does not cancel PostgreSQL's running statement.
 // Bound the server first, within the existing five-second client budget, so
 // abandoned work cannot hold connections/locks until a worker lease expires.
@@ -34,7 +33,7 @@ export function withDatabaseDeadline<T>(deadline: DatabaseDeadline, callback: ()
 }
 
 export function deadlineAwareDatabasePool(pool: DatabasePool): DatabasePool {
-  const bounded = new Proxy(pool, {
+  return new Proxy(pool, {
     get(target, property, receiver) {
       if (property !== "query") return Reflect.get(target, property, receiver) as unknown;
       return <Row extends pg.QueryResultRow = pg.QueryResultRow>(
@@ -50,8 +49,6 @@ export function deadlineAwareDatabasePool(pool: DatabasePool): DatabasePool {
       };
     }
   }) as DatabasePool;
-  deadlineAwarePools.add(bounded);
-  return bounded;
 }
 
 function deadlineNow(deadline: DatabaseDeadline): number {
@@ -389,62 +386,13 @@ export async function withPolicyTransaction<T>(
   context: PolicyTransactionContext,
   callback: (client: TenantClient) => Promise<T>
 ): Promise<T> {
-  return withPolicyConnection(pool, (connection) => connection.transaction(context, callback));
-}
-
-interface PolicyLease {
-  readonly client: TenantClient;
-  discard: boolean;
-}
-
-interface PolicyConnection {
-  readonly query: DeadlineQuery;
-  transaction<T>(context: PolicyTransactionContext, callback: (client: TenantClient) => Promise<T>): Promise<T>;
-}
-
-/** Reuse a checkout, not a transaction or authority snapshot, during policy resolution. */
-export async function withPolicyConnection<T>(
-  pool: DatabasePool,
-  callback: (connection: PolicyConnection) => Promise<T>
-): Promise<T> {
-  const deadline = deadlineAwarePools.has(pool) ? databaseDeadlineContext.getStore() : undefined;
-  const client = deadline === undefined ? await pool.connect() : await acquireDeadlineClient(pool, deadline);
-  const lease: PolicyLease = { client, discard: false };
+  const client = await pool.connect();
+  let discard = false;
   const onError = (error: Error): void => {
-    lease.discard = true;
+    discard = true;
     console.error("BM database policy transaction connection error", { code: databaseErrorCode(error) });
   };
   client.on("error", onError);
-  try {
-    return await callback({
-      query: async <Row extends pg.QueryResultRow>(text: string, values?: readonly unknown[]) => {
-        try {
-          if (deadline !== undefined) {
-            const result = await client.query({ text, values: values === undefined ? undefined : [...values],
-              query_timeout: deadlineRemaining(deadline, "query") } as pg.QueryConfig & { readonly query_timeout: number });
-            return result as pg.QueryResult<Row>;
-          }
-          return await client.query<Row>(text, values === undefined ? undefined : [...values]);
-        } catch (error) {
-          // Match Pool.query: a failed query outside a transaction discards its client.
-          lease.discard = true;
-          throw error;
-        }
-      },
-      transaction: (context, transaction) => policyTransactionOnLease(lease, context, transaction)
-    });
-  } finally {
-    client.off("error", onError);
-    client.release(lease.discard);
-  }
-}
-
-async function policyTransactionOnLease<T>(
-  lease: PolicyLease,
-  context: PolicyTransactionContext,
-  callback: (client: TenantClient) => Promise<T>
-): Promise<T> {
-  const { client } = lease;
   try {
     await client.query("BEGIN");
     await client.query("SET LOCAL ROLE bm_app");
@@ -483,8 +431,11 @@ async function policyTransactionOnLease<T>(
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    if (isUnsafeDeadlineFailure(error)) lease.discard = true;
-    if (!lease.discard) await client.query("ROLLBACK").catch(() => { lease.discard = true; });
+    if (isUnsafeDeadlineFailure(error)) discard = true;
+    if (!discard) await client.query("ROLLBACK").catch(() => { discard = true; });
     throw error;
+  } finally {
+    client.release(discard);
+    client.off("error", onError);
   }
 }

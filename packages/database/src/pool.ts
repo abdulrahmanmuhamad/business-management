@@ -22,6 +22,11 @@ export class DatabaseDeadlineExceededError extends Error {
 }
 
 const databaseDeadlineContext = new AsyncLocalStorage<DatabaseDeadline>();
+// A pg client read timeout does not cancel PostgreSQL's running statement.
+// Bound the server first, within the existing five-second client budget, so
+// abandoned work cannot hold connections/locks until a worker lease expires.
+const defaultQueryTimeoutMilliseconds = 5000;
+const serverQueryTimeoutMilliseconds = defaultQueryTimeoutMilliseconds - 25;
 
 export function withDatabaseDeadline<T>(deadline: DatabaseDeadline, callback: () => Promise<T>): Promise<T> {
   return databaseDeadlineContext.run(deadline, callback);
@@ -139,7 +144,9 @@ export function createDatabasePool(
   connectionString: string, onIdleError?: (error: Error) => void
 ): DatabasePool {
   if (connectionString.length === 0) throw new Error("A database connection string is required.");
-  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 2000, query_timeout: 5000 });
+  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 2000,
+    query_timeout: defaultQueryTimeoutMilliseconds,
+    options: `-c statement_timeout=${serverQueryTimeoutMilliseconds}` });
   // pg removes the failed idle client itself. Never throw/release it again here.
   // Raw messages can contain database/user details; log bounded diagnostic codes.
   pool.on("error", (error) => {
@@ -157,8 +164,8 @@ export function createAuthDatabasePool(
     connectionString,
     max: 10,
     connectionTimeoutMillis: 2000,
-    query_timeout: 5000,
-    options: "-c search_path=bm_auth,public"
+    query_timeout: defaultQueryTimeoutMilliseconds,
+    options: `-c search_path=bm_auth,public -c statement_timeout=${serverQueryTimeoutMilliseconds}`
   });
   pool.on("error", (error) => {
     console.error("BM authentication database idle pool error", { code: databaseErrorCode(error) });
@@ -202,7 +209,8 @@ export async function withTenantTransaction<T>(
     if (connectionFailure !== undefined) throw connectionFailure;
     return result;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => { discard = true; });
+    if (isUnsafeDeadlineFailure(error)) discard = true;
+    if (!discard) await client.query("ROLLBACK").catch(() => { discard = true; });
     throw error;
   } finally {
     client.release(discard);
@@ -269,8 +277,8 @@ export async function withApplicationTransaction<T>(
     await query("COMMIT", "COMMIT");
     return result;
   } catch (error) {
-    if (deadline !== undefined && (isUnsafeDeadlineFailure(error) ||
-        deadlineNow(deadline) >= deadline.absoluteMilliseconds)) discard = true;
+    if (isUnsafeDeadlineFailure(error) ||
+        (deadline !== undefined && deadlineNow(deadline) >= deadline.absoluteMilliseconds)) discard = true;
     if (!discard) await query("ROLLBACK", "ROLLBACK").catch(() => { discard = true; });
     throw error;
   } finally {
@@ -301,7 +309,8 @@ export async function withWorkerTransaction<T>(
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => { discard = true; });
+    if (isUnsafeDeadlineFailure(error)) discard = true;
+    if (!discard) await client.query("ROLLBACK").catch(() => { discard = true; });
     throw error;
   } finally {
     client.release(discard);
@@ -331,7 +340,8 @@ export async function withBootstrapTransaction<T>(
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => { discard = true; });
+    if (isUnsafeDeadlineFailure(error)) discard = true;
+    if (!discard) await client.query("ROLLBACK").catch(() => { discard = true; });
     throw error;
   } finally {
     client.release(discard);
@@ -421,7 +431,8 @@ export async function withPolicyTransaction<T>(
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    await client.query("ROLLBACK").catch(() => { discard = true; });
+    if (isUnsafeDeadlineFailure(error)) discard = true;
+    if (!discard) await client.query("ROLLBACK").catch(() => { discard = true; });
     throw error;
   } finally {
     client.release(discard);

@@ -29,6 +29,16 @@ private helper execution denial and the original dashboard/report privacy tests.
 
 ## Required final proof
 
+Ordinary application/authentication/worker connections now bound server
+statements at 4,975 ms inside their existing 5,000 ms client query timeout.
+Pool maxima (10 each) and acquisition limits (2 seconds) remain unchanged. The
+25 ms cleanup margin follows the existing deadline mechanism. A client read
+timeout alone did not cancel PostgreSQL: a retained isolated probe observed its
+backend still executing after the client had reported failure. Timed-out
+transaction connections are discarded instead of queuing rollback behind
+unknown protocol state. Server cancellation, rollback, same-key commit/replay
+and connection reuse are checked independently of performance acceptance.
+
 The supported application CPU allocation is rebalanced within the same four-CPU
 budget: PostgreSQL 1.5, web 1.0, worker 1.5. Caddy's existing separate 0.5 ceiling
 and all memory limits remain unchanged; no larger host or paid resource is

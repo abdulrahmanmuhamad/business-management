@@ -52,6 +52,7 @@
     "tests/integration/permission-ancestry.test.ts",
     "tests/integration/query-cancellation.test.ts",
     "tests/integration/day-heads.test.ts",
-    "tests/unit/worker-report-fairness.test.ts"
+    "tests/unit/worker-report-fairness.test.ts",
+    "tests/integration/report-notification-target.test.ts"
   ]
 }

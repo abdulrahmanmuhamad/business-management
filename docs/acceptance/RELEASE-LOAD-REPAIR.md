@@ -16,7 +16,7 @@ siblings cannot contribute authority to the subject. There is no policy cache.
 
 The four existing private SQL helpers keep their signatures, ownership,
 security-definer search paths and ACLs. No table, event, public API or financial
-calculation changes. Current packaging requires head 097; previous heads 095–096
+calculation changes. Current packaging requires head 098; previous heads 095–097
 remain readable for recovery records and backups. This does not permit a SQL
 downgrade or bypass equal-head application rollback checks.
 
@@ -108,3 +108,52 @@ combined-gate checks remain required.
 A separate counterbalanced OCR spinning diagnostic did not establish causality:
 the warmed normal worker also met the representative read budget. No spinning
 configuration change was adopted from that experiment.
+
+## Bounded report-notification target
+
+The e949 canonical run passed all API thresholds with zero unexpected responses,
+but mobile p95 was 3,281 ms and the initially queued exports still took about
+65 seconds. Both criteria remain failed; the earlier scheduler probe alone did
+not establish closure. All 109 formal jobs succeeded on first attempts, all five
+genuine samples matched, all four exports had exact totals/90 rows/one publication
+and all 3,040 financial writes reconciled. Those are bounded implementation
+receipts, not a passing release workload or independent QA.
+
+Worker SQLSTATE 57014 errors and backoff align with PostgreSQL stacks through
+notification_process_event, notification_fanout, notification_allowed and
+reporting_feature_allowed. The original report-notice join could evaluate
+expensive recipient predicates for unrelated reporting series before resolving
+the target revision. This depends on planner statistics and is amplified during
+rapid report growth. A rollback-only counterbalanced probe on identical synthetic
+data/statistics measured 2,216 permission-helper calls and 419–482 ms for the old
+path versus 173 calls and 72–76 ms for the target-bound path. Recipient/channel
+hashes matched; the transaction left inbox/dispatch counts unchanged. This does
+not increase a deadline or retry budget.
+
+Additive migration 098 resolves the single immutable target and its series into
+a private record before the existing metadata-quarantine and recipient-authority
+predicates. It retains the function signature, security-definer owner/search
+path/ACL, active-location and membership checks, Payroll/sales scope checks and
+all non-report branches. No persisted facts, public capability, event or financial
+formula changes. A synthetic clone comparison covered 1,836 retained decisions;
+focused migration tests add fault/replay, populated record/reference preservation,
+foreign members, unknown targets, revocation and genuinely pre-090 restricted
+history. Existing migrations 001–097 are unchanged. Packaging records advance
+to 098 while preserving earlier recovery heads and equal-head rollback guards.
+
+The final normal images, complete workload, combined gate and independent QA
+remain pending after this additional source change. A timestamp-cache comparison
+did not show a causal improvement over warmed normal rendering, so it was not
+adopted. Connection-retention measurements remain diagnostic; no pool limit or
+idle policy is changed by this migration.
+
+Affected validation passed 32 integration cases across the new migration,
+operational-reporting and notification suites. The populated-preservation tests
+were then strengthened with an exact Safe Drop and POS evidence reference and
+both cases passed again. Packaging checks passed, including the explicit
+previous-097 recovery record; repair-test typechecking and targeted lint passed.
+The initial inventory test correctly rejected the old count97 and was updated
+to require98 with explicit095/096/097/098 entries. No assertion was removed.
+Detailed receipts, failed trials and the prospective final validation remain in
+the ignored `.local/unattended-release-20261031T2000` evidence directory of the
+original review checkout, alongside the earlier source-specific records.

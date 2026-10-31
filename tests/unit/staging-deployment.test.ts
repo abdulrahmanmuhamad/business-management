@@ -10,6 +10,15 @@ const compose = read("infra/staging/compose.yaml");
 const caddy = read("infra/staging/Caddyfile");
 
 describe("V1 staging deployment package", () => {
+  it("keeps the four-CPU application budget while reserving measured OCR capacity",()=>{
+    const limit=(service:string)=>{
+      const section=compose.split(`  ${service}:`)[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
+      return Number(/cpus: "([\d.]+)"/u.exec(section)?.[1]);
+    };
+    expect(limit('postgres')+limit('web')+limit('worker')).toBe(4);
+    expect(limit('worker')).toBeGreaterThanOrEqual(1.5);
+    expect(limit('web')).toBeGreaterThanOrEqual(1);
+  });
   it("publishes only Caddy HTTP/HTTPS ports and leaves PostgreSQL internal", () => {
     expect(compose).toContain('${BM_HTTP_BIND:?set BM_HTTP_BIND}:${BM_HTTP_PORT:?set BM_HTTP_PORT}:80');
     expect(compose.match(/\$\{BM_HTTPS_BIND:\?set BM_HTTPS_BIND\}:\$\{BM_HTTPS_PORT:\?set BM_HTTPS_PORT\}:443/gu)).toHaveLength(2);

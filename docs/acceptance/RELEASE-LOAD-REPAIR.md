@@ -29,6 +29,16 @@ private helper execution denial and the original dashboard/report privacy tests.
 
 ## Required final proof
 
+The supported application CPU allocation is rebalanced within the same four-CPU
+budget: PostgreSQL 1.5, web 1.0, worker 1.5. Caddy's existing separate 0.5 ceiling
+and all memory limits remain unchanged; no larger host or paid resource is
+assumed. An isolated one-CPU worker still killed one approved genuine image at
+20 seconds despite model readiness. The 1.5-CPU probe completed all five in
+11.3–14.1 seconds with identical extracted fields and unchanged models, thread
+caps and deadline. This is the smallest tested passing allocation, not proof of
+the mathematical minimum or of performance under load. Final supported-capacity
+acceptance still requires the actual worker and complete canonical workload.
+
 Use isolated resources and retain old failed jobs/logs. Validate affected checks
 before the single final canonical workload, then the complete combined gate at
 the final source. Keep all original previews and data. The canonical profile,

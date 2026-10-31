@@ -6,8 +6,8 @@ from pathlib import Path
 import sys
 
 os.umask(0o077)
-# The supported worker has one CPU. Avoid competing native thread pools under
-# that quota; oversubscription can exhaust the fixed extraction deadline.
+# Keep native pools bounded under the worker's CPU quota; oversubscription can
+# exhaust the fixed extraction deadline even when enough memory is available.
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
 if sys.version_info[:2] != (3, 12):

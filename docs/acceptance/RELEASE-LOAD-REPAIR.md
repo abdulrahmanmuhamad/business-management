@@ -16,8 +16,8 @@ siblings cannot contribute authority to the subject. There is no policy cache.
 
 The four existing private SQL helpers keep their signatures, ownership,
 security-definer search paths and ACLs. No table, event, public API or financial
-calculation changes. Current packaging requires head 096; previous head 095
-remains readable for recovery records and backups. This does not permit a SQL
+calculation changes. Current packaging requires head 097; previous heads 095–096
+remain readable for recovery records and backups. This does not permit a SQL
 downgrade or bypass equal-head application rollback checks.
 
 Retained clone probes compared all 100 users' application grants and 4,500 SQL
@@ -28,6 +28,16 @@ exercise a delegating Partner chain, an unrelated branch, parent revocation,
 private helper execution denial and the original dashboard/report privacy tests.
 
 ## Required final proof
+
+Migration 097 indexes operation revisions by business day and adds a private
+day-head projector for the existing Safe Drop list. Current heads can be filtered
+directly. Historical reads first select record IDs that had a revision on the
+requested day, choose their latest globally visible revision, then filter its
+day. Filtering revisions before that last-head decision would resurrect entries
+that moved away. Existing authorization, snapshot/cursor fences, cancellation,
+totals and field projections remain unchanged. Three hundred exact old/new
+comparisons covered 100 users and three dates; regression checks also cover a
+record moving away, returning, cancellation and frozen-page traversal.
 
 Ordinary application/authentication/worker connections now bound server
 statements at 4,975 ms inside their existing 5,000 ms client query timeout.

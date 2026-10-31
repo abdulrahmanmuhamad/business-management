@@ -872,7 +872,8 @@ async function seedRepresentativePlanRows(target: Fixture, templateRecordId: str
     );
     await client.query(
       `CREATE TEMP TABLE mg04_plan_seed ON COMMIT DROP AS
-       SELECT gen_random_uuid() AS record_id,gen_random_uuid() AS revision_id,
+       SELECT row_number() OVER(ORDER BY day.id,ordinal) AS seed_ordinal,
+              gen_random_uuid() AS record_id,gen_random_uuid() AS revision_id,
               gen_random_uuid() AS economic_event_id,day.id AS business_day_id,
               day.starts_at + ((ordinal % 100) * interval '5 minutes') AS occurred_at,
               CASE ordinal % 3 WHEN 0 THEN 'PNC Safe'
@@ -919,7 +920,11 @@ async function seedRepresentativePlanRows(target: Fixture, templateRecordId: str
          ) AS template`,
       [target.tenantId, target.locationId, templateRecordId]
     );
-    await client.query(
+    const seededRows=Number((await client.query('SELECT count(*) AS n FROM mg04_plan_seed')).rows[0]?.n);
+    // Keep the complete representative dataset and transaction. Bound only the
+    // subtype insertion statements to the same runtime query budget; no row,
+    // constraint, index-plan assertion or financial value is removed.
+    for(let start=1;start<=seededRows;start+=500) await client.query(
       `INSERT INTO bm.safe_drop_revisions
          (tenant_id,operation_revision_id,operation_record_id,location_id,business_day_id,
           category,amount_minor_units,currency,occurred_at,pnc_machine_id,pnc_machine_version,
@@ -935,9 +940,11 @@ async function seedRepresentativePlanRows(target: Fixture, templateRecordId: str
               CASE WHEN seed.category='PNC Safe' THEN machine.active_until END
          FROM mg04_plan_seed AS seed
          CROSS JOIN bm.pnc_machines AS machine
-        WHERE machine.tenant_id=$1 AND machine.location_id=$2 AND machine.id=$3`,
-      [target.tenantId, target.locationId, target.machineId]
+        WHERE machine.tenant_id=$1 AND machine.location_id=$2 AND machine.id=$3
+          AND seed.seed_ordinal BETWEEN $4 AND $5`,
+      [target.tenantId, target.locationId, target.machineId,start,start+499]
     );
+    expect(Number((await client.query('SELECT count(*) AS n FROM bm.safe_drop_revisions WHERE tenant_id=$1 AND operation_revision_id IN(SELECT revision_id FROM mg04_plan_seed)',[target.tenantId])).rows[0]?.n)).toBe(seededRows);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

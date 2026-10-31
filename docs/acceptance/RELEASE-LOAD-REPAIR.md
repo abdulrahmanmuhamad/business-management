@@ -210,3 +210,13 @@ all attention contents, held old-context response fencing, populated390px and
 restricted manager/Partner controls. Verified3100 was restored and all four
 previews were ready. Final image/load/gate attribution follows the final source
 receipt; these affected checks alone do not establish canonical acceptance.
+
+The final validation crosses UTC month rollover while the New York fixture
+business date remains October31. The navigation fixture's hard-coded previous
+month day30 is corrected to the actual final calendar date, retaining exact
+response and complete-row assertions. Known September30/October31 and leap-day
+cases plus current-month truncation pass; the affected navigation browser case
+passes and3100/all four previews are restored. Application clocks and dates are
+unchanged. The ignored load harness separately anchors its current-fixture
+month to the declared90-day dataset boundary, preserving the original31-day
+read work rather than constructing an invalid November31 at UTC rollover.

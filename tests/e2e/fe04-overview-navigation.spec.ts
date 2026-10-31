@@ -34,6 +34,7 @@ test('FE04-QA-02 exact navigation sequence has bounded reads and correct locatio
   const allToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
   const allDays = Number(allToday.slice(-2));
   const previous = new Date(`${today.slice(0, 7)}-01T00:00:00Z`); previous.setUTCMonth(previous.getUTCMonth() - 1); const month = previous.toISOString().slice(0, 7);
+  const previousThrough = new Date(Date.UTC(previous.getUTCFullYear(), previous.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
   try {
     await alignReproductionWindow(); await page.goto('/?location=all'); await ready(page);
     await expect(page.locator('.owner-stats article strong').nth(1)).toHaveText(String(allDays * 3));
@@ -44,8 +45,8 @@ test('FE04-QA-02 exact navigation sequence has bounded reads and correct locatio
     await page.goto(`/?location=${target.locations[0]}`); const returnRealm = await realm(page); expect(returnRealm).not.toBe(initialRealm);
     await ready(page); expect(network.reads.slice(initialCount)).toHaveLength(1);
     const returnedCount = network.reads.length;
-    const selectedRead = page.waitForResponse(response => response.url().includes(`/locations/${target.locations[0]}/dashboard-period?from_date=${month}-01&through_date=${month}-30`), { timeout: windowMs * 2 }); await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption(month); await selectedRead; await ready(page);
-    await expect(page.locator('.owner-stats article strong').nth(1)).toHaveText('30'); await expect(page.locator('.owner-heading')).toContainText(`${month}-01`);
+    const selectedRead = page.waitForResponse(response => response.url().includes(`/locations/${target.locations[0]}/dashboard-period?from_date=${month}-01&through_date=${previousThrough}`), { timeout: windowMs * 2 }); await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption(month); await selectedRead; await ready(page);
+    await expect(page.locator('.owner-stats article strong').nth(1)).toHaveText(String(Number(previousThrough.slice(-2)))); await expect(page.locator('.owner-heading')).toContainText(`${month}-01`);
     const changedPeriod = network.reads.slice(returnedCount); expect(changedPeriod).toHaveLength(1); expect(changedPeriod.every(read => read.status === 200 && read.url.includes(`from_date=${month}`))).toBe(true);
     const changedLocation = page.waitForResponse(response => response.url().includes(`/locations/${target.locations[1]}/dashboard-period?from_date=${today.slice(0, 7)}-01&through_date=${today}`), { timeout: Math.ceil(days / BUSINESS_READ_LIMIT) * windowMs });
     await page.getByLabel('Location', { exact: true }).selectOption(target.locations[1]); await page.getByRole('button', { name: 'Apply', exact: true }).click();

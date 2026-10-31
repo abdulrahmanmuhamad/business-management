@@ -1,0 +1,42 @@
+# Release-load repair boundaries
+
+Starting source: `6eee7a84e65551233a5df3bb7248b9e8cacce02e`. This work retains
+the exact-location seven-request overview and migrations 001–095 unchanged.
+It does not authorize production release or close BM-028/029/030.
+
+## Permission graph work
+
+Migration 096 and the application policy resolver restrict candidate grants to
+the subject membership and every possible granting ancestor. They retain the
+existing role, action, fields, delegation, location, active-period and authority
+path predicates. Ancestors are discovered without prematurely excluding revoked
+or expired links; the original predicates still decide whether each path works.
+`UNION` on membership IDs terminates cyclic ancestry. Unrelated descendants and
+siblings cannot contribute authority to the subject. There is no policy cache.
+
+The four existing private SQL helpers keep their signatures, ownership,
+security-definer search paths and ACLs. No table, event, public API or financial
+calculation changes. Current packaging requires head 096; previous head 095
+remains readable for recovery records and backups. This does not permit a SQL
+downgrade or bypass equal-head application rollback checks.
+
+Retained clone probes compared all 100 users' application grants and 4,500 SQL
+authorization results, including exact authority paths and own/foreign/missing
+location scopes. Query plans showed the former policy query taking roughly
+70–170 ms versus approximately 1 ms for bounded ancestry. Regression checks also
+exercise a delegating Partner chain, an unrelated branch, parent revocation,
+private helper execution denial and the original dashboard/report privacy tests.
+
+## Required final proof
+
+Use isolated resources and retain old failed jobs/logs. Validate affected checks
+before the single final canonical workload, then the complete combined gate at
+the final source. Keep all original previews and data. The canonical profile,
+latency/error thresholds, OCR deadline, financial precision, publication/lease
+guards and permission assertions remain mandatory. A faster standalone query
+does not establish load, mobile, OCR or export acceptance.
+
+The source-specific commands, failures, plans, image identities, workload,
+recovery and independent QA handoff are retained under the ignored
+`.local/release-load-repair-20261031` evidence directory in the original review
+checkout. Fixture results are not current-production or off-host recovery proof.

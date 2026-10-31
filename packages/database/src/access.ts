@@ -15,7 +15,7 @@ import {
 } from "@bm/domain";
 import { executeIdempotentCommand } from "./command.js";
 import type { DatabasePool, TenantClient } from "./pool.js";
-import { withApplicationTransaction, withPolicyTransaction } from "./pool.js";
+import { withApplicationTransaction, withPolicyConnection, withPolicyTransaction } from "./pool.js";
 
 export type TenantRole = "primary_owner" | "partner" | "manager" | "employee";
 export type LocationRole = TenantRole;
@@ -67,16 +67,18 @@ export async function listAccessibleMemberships(
   pool: DatabasePool,
   userId: string
 ): Promise<readonly TenantMembershipSummary[]> {
-  return withPolicyTransaction(pool, { actorId: userId }, async (client) => {
-    const result = await client.query<{
-      tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
-    }>(
-      `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
-       WHERE user_id = $1 AND status = 'active' ORDER BY created_at, id`,
-      [userId]
-    );
-    return result.rows.map(mapMembership);
-  });
+  return withPolicyTransaction(pool, { actorId: userId }, (client) => readAccessibleMemberships(client, userId));
+}
+
+async function readAccessibleMemberships(client: TenantClient, userId: string): Promise<readonly TenantMembershipSummary[]> {
+  const result = await client.query<{
+    tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+  }>(
+    `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+     WHERE user_id = $1 AND status = 'active' ORDER BY created_at, id`,
+    [userId]
+  );
+  return result.rows.map(mapMembership);
 }
 
 export async function resolvePolicyContext(
@@ -84,66 +86,71 @@ export async function resolvePolicyContext(
   userId: string,
   options: ResolveOptions = {}
 ): Promise<AuthenticatedPolicyContext> {
-  const identity = await pool.query<{ status: string }>("SELECT status FROM bm_auth.users WHERE id = $1", [userId]);
-  if (identity.rows[0]?.status !== "active") throw new Error("Authenticated identity is not active.");
-  const platform = await pool.query<{ active: boolean }>(
-    "SELECT status = 'active' AS active FROM bm_auth.platform_administrators WHERE user_id = $1",
-    [userId]
-  );
-  const platformAdministrator = platform.rows[0]?.active ?? false;
-
-  if (options.supportGrantId !== undefined) {
-    if (!platformAdministrator || options.selectedTenantId === undefined) throw new Error("Support context is not authorized.");
-    return resolveSupportContext(pool, userId, options.selectedTenantId, options.supportGrantId);
-  }
-
-  const memberships = await listAccessibleMemberships(pool, userId);
-  const selected = options.selectedTenantId === undefined
-    ? (memberships.length === 1 ? memberships[0] : undefined)
-    : memberships.find((item) => item.tenantId === options.selectedTenantId);
-  if (options.selectedTenantId !== undefined && selected === undefined) {
-    throw new Error("Selected tenant is not authorized for this identity.");
-  }
-  if (selected === undefined) {
-    return { userId, platformAdministrator, pending: true, locations: [], grants: [], extensionPoints };
-  }
-
-  return withPolicyTransaction(pool, { actorId: userId, tenantId: selected.tenantId }, async (client) => {
-    const current = await client.query<{
-      tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
-    }>(
-      `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
-       WHERE id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
-      [selected.membershipId, userId]
+  const result = await withPolicyConnection(pool, async (connection): Promise<AuthenticatedPolicyContext | { supportTarget: string; grantId: string }> => {
+    const identity = await connection.query<{ status: string }>("SELECT status FROM bm_auth.users WHERE id = $1", [userId]);
+    if (identity.rows[0]?.status !== "active") throw new Error("Authenticated identity is not active.");
+    const platform = await connection.query<{ active: boolean }>(
+      "SELECT status = 'active' AS active FROM bm_auth.platform_administrators WHERE user_id = $1",
+      [userId]
     );
-    const row = current.rows[0];
-    if (row === undefined) throw new Error("Selected tenant authority is no longer active.");
-    const membership = mapMembership(row);
-    const locations = membership.role === "primary_owner" || membership.role === "partner"
-      ? await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
-        `SELECT id AS location_id, name, $1::text AS location_role FROM bm.locations ORDER BY name, id`,
-        [membership.role]
-      )
-      : await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
-        `SELECT assignment.location_id, location.name, assignment.location_role
-         FROM bm.employee_location_assignments assignment
-         JOIN bm.locations location ON location.tenant_id = assignment.tenant_id AND location.id = assignment.location_id
-         WHERE assignment.employee_membership_id = $1 AND assignment.status = 'active'
-           AND assignment.active_from <= (statement_timestamp() AT TIME ZONE location.timezone)::date
-           AND (assignment.active_until IS NULL OR
-                assignment.active_until >= (statement_timestamp() AT TIME ZONE location.timezone)::date)
-         ORDER BY location.name, location.id`,
-        [membership.membershipId]
+    const platformAdministrator = platform.rows[0]?.active ?? false;
+
+    if (options.supportGrantId !== undefined) {
+      if (!platformAdministrator || options.selectedTenantId === undefined) throw new Error("Support context is not authorized.");
+      return { supportTarget: options.selectedTenantId, grantId: options.supportGrantId };
+    }
+
+    const memberships = await connection.transaction({ actorId: userId }, (client) => readAccessibleMemberships(client, userId));
+    const selected = options.selectedTenantId === undefined
+      ? (memberships.length === 1 ? memberships[0] : undefined)
+      : memberships.find((item) => item.tenantId === options.selectedTenantId);
+    if (options.selectedTenantId !== undefined && selected === undefined) {
+      throw new Error("Selected tenant is not authorized for this identity.");
+    }
+    if (selected === undefined) {
+      return { userId, platformAdministrator, pending: true, locations: [], grants: [], extensionPoints };
+    }
+
+    return connection.transaction({ actorId: userId, tenantId: selected.tenantId }, async (client) => {
+      const current = await client.query<{
+        tenant_id: string; id: string; role: TenantRole; protected_primary: boolean;
+      }>(
+        `SELECT tenant_id, id, role, protected_primary FROM bm.tenant_memberships
+         WHERE id = $1 AND user_id = $2 AND status = 'active' FOR SHARE`,
+        [selected.membershipId, userId]
       );
-    const grants = await loadEffectiveGrants(client, membership.membershipId);
-    return {
-      userId, platformAdministrator, pending: false, tenantId: membership.tenantId, membership,
-      locations: locations.rows.map((item) => ({
-        locationId: item.location_id, name: item.name, role: item.location_role
-      })),
-      grants, extensionPoints
-    };
+      const row = current.rows[0];
+      if (row === undefined) throw new Error("Selected tenant authority is no longer active.");
+      const membership = mapMembership(row);
+      const locations = membership.role === "primary_owner" || membership.role === "partner"
+        ? await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
+          `SELECT id AS location_id, name, $1::text AS location_role FROM bm.locations ORDER BY name, id`,
+          [membership.role]
+        )
+        : await client.query<{ location_id: string; name: string; location_role: LocationRole }>(
+          `SELECT assignment.location_id, location.name, assignment.location_role
+           FROM bm.employee_location_assignments assignment
+           JOIN bm.locations location ON location.tenant_id = assignment.tenant_id AND location.id = assignment.location_id
+           WHERE assignment.employee_membership_id = $1 AND assignment.status = 'active'
+             AND assignment.active_from <= (statement_timestamp() AT TIME ZONE location.timezone)::date
+             AND (assignment.active_until IS NULL OR
+                  assignment.active_until >= (statement_timestamp() AT TIME ZONE location.timezone)::date)
+           ORDER BY location.name, location.id`,
+          [membership.membershipId]
+        );
+      const grants = await loadEffectiveGrants(client, membership.membershipId);
+      return {
+        userId, platformAdministrator, pending: false, tenantId: membership.tenantId, membership,
+        locations: locations.rows.map((item) => ({
+          locationId: item.location_id, name: item.name, role: item.location_role
+        })),
+        grants, extensionPoints
+      };
+    });
   });
+  // Release the identity checkout before the independent support boundary.
+  if ("supportTarget" in result) return resolveSupportContext(pool, userId, result.supportTarget, result.grantId);
+  return result;
 }
 
 function mapMembership(row: {

@@ -46,6 +46,8 @@
     "tests/e2e/pnc-image.spec.ts",
     "tests/e2e/v1-browser-read-workflows.spec.ts",
     "tests/e2e/v1-configuration-browser.spec.ts",
-    "tests/e2e/v1-operations-admin-ux.spec.ts"
+    "tests/e2e/v1-operations-admin-ux.spec.ts",
+    "tests/integration/dashboard-period.test.ts",
+    "tests/unit/dashboard-period.test.ts"
   ]
 }

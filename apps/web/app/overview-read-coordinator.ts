@@ -67,10 +67,16 @@ export class OverviewReadCoordinator {
     const anchor = ticket.first || (!limited && !current.responseWindow);
     this.write(locationId, { ...current, responseWindow: !limited, resetAt: anchor ? Math.max(current.resetAt, Date.now() + BUSINESS_READ_WINDOW_MILLISECONDS) : current.resetAt, ...(retryAt !== null && retryAt !== undefined ? { retryAt } : {}) });
   }
+  async period<T>(locationId:string,fromDate:string,throughDate:string,signal:AbortSignal,onWait:()=>void):Promise<T> {
+    return this.readRequest<T>(locationId,`/api/v1/locations/${locationId}/dashboard-period?${new URLSearchParams({from_date:fromDate,through_date:throughDate})}`,signal,onWait);
+  }
   async dashboard<T>(locationId: string, date: string, signal: AbortSignal, onWait: () => void): Promise<T> {
+    return this.readRequest<T>(locationId,`/api/v1/locations/${locationId}/dashboard?business_date=${date}`,signal,onWait);
+  }
+  private async readRequest<T>(locationId:string,url:string,signal:AbortSignal,onWait:()=>void):Promise<T> {
     const ticket = await this.acquire(locationId, signal, onWait);
     if (signal.aborted) throw new DOMException('Overview context changed.', 'AbortError');
-    const response = await fetch(`/api/v1/locations/${locationId}/dashboard?business_date=${date}`, { cache: 'no-store', signal });
+    const response = await fetch(url, { cache: 'no-store', signal });
     const retryAt = response.status === 429 ? retryAfterTime(response.headers.get('Retry-After'), Date.now()) : null;
     this.received(locationId, ticket, response.status === 429, retryAt);
     if (response.status === 429) throw new OverviewRateLimitError(retryAt);

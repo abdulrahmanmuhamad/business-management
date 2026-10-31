@@ -13057,6 +13057,131 @@
         }
       }
     },
+    "/locations/{locationId}/dashboard-period": {
+      "get": {
+        "operationId": "getLocationDashboardPeriod",
+        "summary": "Bounded exact-location dashboard period",
+        "description": "At most31 inclusive calendar dates for one exact location; canonical daily projections and per-item check times, not a report snapshot. No Payroll or cross-location financial aggregate. Strict query validation, no partial results/cache, shared daily-read quota30/minute and1500ms total database deadline. Existing daily authorization/locks/rechecks apply;32 daily projections maximum including final authority recheck.",
+        "parameters": [
+          {
+            "name": "locationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Date"
+            }
+          },
+          {
+            "name": "through_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationDashboardPeriod"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Version/idempotency/state conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Semantic validation or disabled module",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/locations/{locationId}/dashboard": {
       "get": {
         "operationId": "getLocationDashboard",
@@ -23238,6 +23363,31 @@
           "fuel",
           "ebt",
           "lottery"
+        ]
+      },
+      "LocationDashboardPeriod": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from_date": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "through_date": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 31,
+            "items": {
+              "$ref": "#/components/schemas/LocationDashboard"
+            }
+          }
+        },
+        "required": [
+          "from_date",
+          "through_date",
+          "items"
         ]
       },
       "ManagedDashboard": {

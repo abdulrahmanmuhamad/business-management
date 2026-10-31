@@ -19,17 +19,16 @@ for (const width of [1280, 390]) {
       const history = async () => (await inspect.query('SELECT to_jsonb(d) AS snapshot FROM bm.business_days d WHERE tenant_id=$1 AND location_id=$2 ORDER BY id', [f.tenantId, loc])).rows;
       const before = await history(); expect(before.length).toBeGreaterThan(0);
       const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
-      const restaurantRead = page.waitForResponse(response => response.url().includes(`/locations/${f.locations[2]}/dashboard?business_date=`));
+      const restaurantRead = page.waitForResponse(response => response.url().includes(`/locations/${f.locations[2]}/dashboard-period?from_date=`));
       await page.goto('/?location=all');
       await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled();
       await expect(page.getByRole('heading', { name: 'The whole business. One clear view.' })).toBeVisible();
       const restaurant = page.getByRole('row').filter({ hasText: 'Synthetic BM025B owner location C' });
       await expect(restaurant).toContainText('Restaurant');
-      // Assert the real response already read by the month overview; a separate
-      // thirty-first read would correctly exceed the existing server budget.
+      // Assert every daily item from the real bounded restaurant period response.
       const restaurantResponse = await restaurantRead; expect(restaurantResponse.status()).toBe(200);
       const restaurantDay = await restaurantResponse.json();
-      expect(restaurantDay.fuel.state).toBe('not_applicable');
+      expect(restaurantDay.items.length).toBeGreaterThan(0); expect(restaurantDay.items.every((day: {fuel:{state:string}}) => day.fuel.state === 'not_applicable')).toBe(true);
       await page.screenshot({ path: info.outputPath(`owner-dashboard-${width}.png`), fullPage: true });
       await settled(page, root, () => page.goto(`/settings?location=${loc}`));
       await page.getByLabel('Location name', { exact: true }).fill('Synthetic BM025B renamed');

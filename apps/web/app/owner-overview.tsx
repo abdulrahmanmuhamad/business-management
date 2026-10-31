@@ -28,21 +28,18 @@ export function OwnerOverview({ selection, initialDate, locationIds, readScope }
     const coordinator = new OverviewReadCoordinator(readScope, overviewBudgetStorage());
     try {
       const results: Dashboard[] = [];
-      // The server shell supplies the complete authorized location inventory.
-      // Exact-location reads avoid exhausting the shared managed-list bucket.
-      for (const date of monthDates(month, initialDate)) {
-        if (epoch !== generation.current) return;
-        const ids = selection === 'all' ? JSON.parse(locationKey) as string[] : [selection];
-        for (let offset = 0; offset < ids.length; offset += 3) {
-          const batch = await Promise.all(ids.slice(offset, offset + 3).map(async id => {
-            return coordinator.dashboard<Dashboard>(id, date, controller.signal, () => {
-              if (epoch === generation.current) setProgress('Waiting for the existing read window before continuing. No partial totals are displayed.');
-            });
-          }));
-          if (epoch !== generation.current) return;
-          results.push(...batch.filter((item): item is Dashboard => item !== null));
-        }
-        setProgress(`Checked through ${date}. Loading the complete selected period…`);
+      const days=monthDates(month,initialDate),ids=selection==='all'?JSON.parse(locationKey) as string[]:[selection];
+      const fromDate=days[0],throughDate=days.at(-1);
+      if(!fromDate||!throughDate)throw Error('Invalid selected period.');
+      // Bound concurrency; the server bounds each exact location to31 days.
+      for(let offset=0;offset<ids.length;offset+=3){
+        const batch=await Promise.all(ids.slice(offset,offset+3).map(id=>coordinator.period<{items:Dashboard[]}>(
+          id,fromDate,throughDate,controller.signal,()=>{
+            if(epoch===generation.current)setProgress('Waiting for the existing read window before continuing. No partial totals are displayed.');
+          })));
+        if(epoch!==generation.current)return;
+        results.push(...batch.flatMap(page=>page.items));
+        setProgress(`Checked ${Math.min(offset+3,ids.length)} of ${ids.length} authorized locations. Loading the complete selected period…`);
       }
       if (epoch === generation.current) setItems(results);
     } catch (failure) {
@@ -59,7 +56,7 @@ export function OwnerOverview({ selection, initialDate, locationIds, readScope }
   const attention = items?.filter(item => needsAttention(item).length > 0) ?? [];
   return <div className="module-stack owner-overview">
     <div className="section-heading-row"><label className="form-field">Period<select value={month === initialDate.slice(0, 7) ? 'current' : month} onChange={event => { setItems(null); setMonth(event.target.value === 'current' ? initialDate.slice(0, 7) : event.target.value); }}><option value="current">Current month</option>{Array.from({ length: 5 }, (_, index) => { const date = new Date(`${initialDate.slice(0, 7)}-01T00:00:00Z`); date.setUTCMonth(date.getUTCMonth() - index - 1); const value = date.toISOString().slice(0, 7); return <option key={value}>{value}</option>; })}</select></label><div className="button-cluster"><a className="module-button module-button--secondary" href={`/administration?location=${selection}&view=people#invitations`}>Invite user</a><a className="module-button" href={`/reports?location=${selection}`}>View reports</a></div></div>
-    <header className="owner-heading"><h1>The whole business. One clear view.</h1><p>{dates[0]} – {dates.at(-1)} · Location business dates · {month === initialDate.slice(0, 7) ? 'Current month through today' : 'Completed calendar month'}.</p><p className="field-note">Each location retains its timezone and business-day cutoff. PNC uses its separate local reporting window. Checks are read sequentially and may have different source update times.</p></header>
+    <header className="owner-heading"><h1>The whole business. One clear view.</h1><p>{dates[0]} – {dates.at(-1)} · Location business dates · {month === initialDate.slice(0, 7) ? 'Current month through today' : 'Completed calendar month'}.</p><p className="field-note">Each location retains its timezone and business-day cutoff. PNC uses its separate local reporting window. Each bounded location period reuses authoritative daily source checks. Checks may have different source update times.</p></header>
     {error && <p role="alert">{error}</p>}<button className="module-button module-button--secondary" disabled={loading || retryWaiting} onClick={() => void refresh()}>{loading ? 'Loading complete month context…' : 'Refresh overview'}</button>{loading && <p role="status">{progress || 'Reading authorized source status…'}</p>}
     {items !== null && <><div className="owner-stats">{[['Managed locations', locations.length, 'Returned by authorized dashboard reads'], ['Location-day checks', items.length, 'All location pages loaded for each date'], ['Complete location-days', items.filter(item => item.completeness === 'complete').length, 'Required source status, not financial close'], ['Needs attention', attention.length, 'Location-days with missing, stale or unavailable sources']].map(([label, value, note]) => <article className="module-card" key={label}><h2>{label}</h2><strong className="owner-stat">{value}</strong><p className="field-note">{note}</p></article>)}</div>
     <div className="owner-overview-grid"><section className="module-card"><h2>Location comparison</h2><div className="owner-table-wrap"><table className="owner-table"><thead><tr><th>Location</th><th>Days checked</th><th>Complete</th><th>Needs attention</th><th>Workspace</th></tr></thead><tbody>{locations.map(id => { const rows = items.filter(item => item.location_id === id), latest = rows.at(-1); if (!latest) return null; return <tr key={id}><th scope="row">{latest.name}<small>{latest.type === 'restaurant' ? 'Restaurant' : 'Gas station'}</small></th><td>{rows.length}</td><td>{rows.filter(item => item.completeness === 'complete').length}</td><td>{rows.filter(item => needsAttention(item).length).length}</td><td><a href={`/operations?location=${id}&date=${latest.business_date}`}>Open workspace →</a></td></tr>; })}</tbody></table></div>{locations.length === 0 && <p>No authorized location summaries for this period.</p>}<p className="field-note">These are operational source checks. Missing and unavailable information is never treated as a monetary zero.</p></section>

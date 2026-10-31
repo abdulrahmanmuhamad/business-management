@@ -110,7 +110,7 @@ test('FE04 complete authorized scope covers more than ten locations without firs
   const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Synthetic FE04 pages');
   await withInspectionTenant(inspect, target.tenantId, async client => { for (let index = 0; index < 8; index++) await client.query("INSERT INTO bm.locations(tenant_id,id,legal_entity_id,name,location_type,timezone,currency,currency_precision,pnc_window_cutoff,business_day_cutoff) VALUES($1,$2,$3,$4,'restaurant','UTC','USD',2,'22:00','00:00')", [target.tenantId, randomUUID(), target.legalEntityId, `Synthetic additional location ${index}`]); });
   const context = await actorContext(browser, target.owner), page = await context.newPage();
-  try { const lastRead = page.waitForResponse(response => response.url().includes('/dashboard?business_date=') && response.url().endsWith(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()))); await page.goto('/?location=all'); await lastRead; await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled(); await expect(page.locator('.owner-table tbody tr')).toHaveCount(11); expect(await page.locator('.owner-stats article').first().locator('strong').textContent()).toBe('11'); }
+  try { const lastRead = page.waitForResponse(response => response.url().includes('/dashboard-period?from_date=') && response.url().endsWith(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()))); await page.goto('/?location=all'); await lastRead; await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled(); await expect(page.locator('.owner-table tbody tr')).toHaveCount(11); expect(await page.locator('.owner-stats article').first().locator('strong').textContent()).toBe('11'); }
   finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 
@@ -173,7 +173,7 @@ test('FE04 overview matches authorized source checks and retained drill-through,
   test.setTimeout(60_000);
   const pool=runtimePool(),target=await createHttpTenant(pool,'Synthetic FE04 source');const context=await actorContext(browser,target.owner),page=await context.newPage();
   try{
-    const source:Record<string,unknown>[]=[];page.on('response',async response=>{if(response.ok()&&response.url().includes('/dashboard?business_date='))source.push(await response.json());});
+    const source:Record<string,unknown>[]=[];page.on('response',async response=>{if(response.ok()&&response.url().includes('/dashboard-period?from_date='))source.push(...(await response.json()).items);});
     await page.goto('/?location=all');await expect(page.getByRole('button',{name:'Refresh overview',exact:true})).toBeEnabled();
     const stats=page.locator('.owner-stats article strong');const dates=Number(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()).slice(-2));expect(source.length).toBe(dates*3);await expect(stats.nth(1)).toHaveText(String(source.length));await expect(stats.nth(2)).toHaveText(String(source.filter(item=>item.completeness==='complete').length));
     const needs=source.filter(item=>['pos','pnc','fuel','ebt','lottery'].some(key=>['missing','incomplete','stale','unavailable'].includes(String((item[key] as {state:string}).state))));await expect(stats.nth(3)).toHaveText(String(needs.length));

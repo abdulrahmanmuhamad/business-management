@@ -17,6 +17,13 @@ test('BM-025A real HTTP dashboard/settings contracts, current scope, protected c
    const result=await context.request.get(url,{headers});expect(result.status(),await result.text()).toBe(200);
    expect(result.headers()['cache-control']).toContain('no-store');expect(await result.json()).toMatchObject({location_id:loc,business_date:date,completeness:'incomplete',ebt:{state:'disabled'}});
   }
+  const periodUrl=`/api/v1/locations/${loc}/dashboard-period?from_date=${date}&through_date=${date}`;
+  expect((await request.get(periodUrl,{headers})).status()).toBe(401);
+  expect((await owner.request.get(periodUrl,{headers:{origin:'https://foreign.invalid','sec-fetch-site':'cross-site'}})).status()).toBe(403);
+  const period=await owner.request.get(periodUrl,{headers});expect(period.status()).toBe(200);expect(period.headers()['cache-control']).toContain('no-store');expect((await period.json()).items).toHaveLength(1);
+  for(const query of ['from_date=2026-01-01&through_date=2026-02-01','from_date=2026-02-30&through_date=2026-02-30','from_date=2026-01-02&through_date=2026-01-01','from_date=2026-01-01&through_date=2026-01-02&tenant_id='+f.tenantId,'from_date=2026-01-01&from_date=2026-01-02&through_date=2026-01-02'])expect((await owner.request.get(periodUrl.split('?')[0]+'?'+query,{headers})).status()).toBe(400);
+  expect((await technical.request.get(periodUrl,{headers})).status()).toBe(404);
+  expect((await worker.request.get(periodUrl.replace(loc,f.locations[1]),{headers})).status()).toBe(404);
   expect((await technical.request.get(url,{headers})).status()).toBe(404);
   expect(await (await technical.request.get('/api/v1/platform/health',{headers})).json()).toEqual({status:'ready',database:'available'});
   const expired=await createSupportActor(pool,inspect,f,{label:'Synthetic BM025 expired support',mode:'READ_ONLY',expires:'past'});

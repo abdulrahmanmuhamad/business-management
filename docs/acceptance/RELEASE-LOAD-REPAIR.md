@@ -53,11 +53,22 @@ The supported application CPU allocation is rebalanced within the same four-CPU
 budget: PostgreSQL 1.5, web 1.0, worker 1.5. Caddy's existing separate 0.5 ceiling
 and all memory limits remain unchanged; no larger host or paid resource is
 assumed. An isolated one-CPU worker still killed one approved genuine image at
-20 seconds despite model readiness. The 1.5-CPU probe completed all five in
-11.3–14.1 seconds with identical extracted fields and unchanged models, thread
-caps and deadline. This is the smallest tested passing allocation, not proof of
-the mathematical minimum or of performance under load. Final supported-capacity
-acceptance still requires the actual worker and complete canonical workload.
+20 seconds despite model readiness. An earlier 1.5-CPU diagnostic completed all
+five in 11.3–14.1 seconds, but a later normal-worker first attempt still reached
+the 20-second abort and required a second attempt. That failure remains recorded;
+the earlier diagnostic alone does not establish closure.
+
+A controlled current-image probe measured one-thread inference at 16.4 seconds
+and 17.0 CPU seconds, using about one core of the existing 1.5-CPU allocation.
+Two bounded intra-op threads used that allocation in 9.9–13.7 seconds across all
+five approved genuine images, with every extracted field and exact total equal
+to the retained oracle and no memory-limit failures. The runtime now uses two
+intra-op threads; inter-op, BLAS and OpenCV remain serial. Model/version/hash,
+detector dimensions, recognition batch, memory/CPU ceilings and the 20-second
+dispatch deadline remain unchanged. This adds no schema, API or dependencies.
+Actual normal-worker first-attempt, restart/replay and canonical contention
+checks are still required; five diagnostic samples do not establish global OCR
+accuracy or a mathematical minimum host configuration.
 
 Use isolated resources and retain old failed jobs/logs. Validate affected checks
 before the single final canonical workload, then the complete combined gate at

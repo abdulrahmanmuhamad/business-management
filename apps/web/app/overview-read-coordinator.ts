@@ -3,6 +3,32 @@ import { ApiRequestError } from './module-client-utils';
 
 type Budget = { start: number; resetAt: number; count: number; retryAt?: number; responseWindow?: boolean };
 type Ticket = { start: number; first: boolean };
+
+/** Keep the existing three-request bound without a slowest-in-batch barrier. */
+export async function readOverviewPeriods<T>(
+  locations: readonly string[],
+  read: (location: string) => Promise<T>,
+  isCurrent: () => boolean,
+  progress: (completed: number) => void
+): Promise<readonly T[] | undefined> {
+  let next = 0, failed = false;
+  const results: { index: number; value: T }[] = [];
+  await Promise.all(Array.from({ length: Math.min(3, locations.length) }, async () => {
+    while (!failed && isCurrent()) {
+      const index = next++, location = locations[index];
+      if (location === undefined) return;
+      try {
+        const value = await read(location);
+        if (failed || !isCurrent()) return;
+        results.push({ index, value });
+        progress(results.length);
+      } catch (error) { failed = true; throw error; }
+    }
+  }));
+  if (!isCurrent()) return undefined;
+  return results.sort((a,b) => a.index - b.index).map(result => result.value);
+}
+
 export type OverviewBudgetStorage = Pick<Storage, 'getItem' | 'setItem'>;
 const fallback = new Map<string, string>();
 export function overviewBudgetStorage(): OverviewBudgetStorage {

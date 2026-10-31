@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { displayDateTime } from './module-client-utils';
-import { OverviewReadCoordinator, OverviewRateLimitError, overviewBudgetStorage } from './overview-read-coordinator';
+import { OverviewReadCoordinator, OverviewRateLimitError, overviewBudgetStorage, readOverviewPeriods } from './overview-read-coordinator';
 import { authorityLost } from './use-authorized-read';
 import { dashboardModules, summaryLabels, type Dashboard } from './dashboard-model';
 
@@ -36,21 +36,15 @@ export function OwnerOverview({ selection, initialDate, locationIds, readScope }
     const epoch = ++generation.current; setLoading(true); setError(''); setProgress(''); setRetryAt(null); setRetryWaiting(false);
     const coordinator = new OverviewReadCoordinator(readScope, overviewBudgetStorage());
     try {
-      const results: Dashboard[] = [];
       const days=monthDates(month,initialDate),ids=selection==='all'?JSON.parse(locationKey) as string[]:[selection];
       const fromDate=days[0],throughDate=days.at(-1);
       if(!fromDate||!throughDate)throw Error('Invalid selected period.');
-      // Bound concurrency; the server bounds each exact location to31 days.
-      for(let offset=0;offset<ids.length;offset+=3){
-        const batch=await Promise.all(ids.slice(offset,offset+3).map(id=>coordinator.period<{items:Dashboard[]}>(
-          id,fromDate,throughDate,controller.signal,()=>{
-            if(epoch===generation.current)setProgress('Waiting for the existing read window before continuing. No partial totals are displayed.');
-          })));
-        if(epoch!==generation.current)return;
-        results.push(...batch.flatMap(page=>page.items));
-        setProgress(`Checked ${Math.min(offset+3,ids.length)} of ${ids.length} authorized locations. Loading the complete selected period…`);
-      }
-      if (epoch === generation.current) setItems(results);
+      const pages = await readOverviewPeriods(ids, id => coordinator.period<{items:Dashboard[]}>(
+        id,fromDate,throughDate,controller.signal,()=>{
+          if(epoch===generation.current)setProgress('Waiting for the existing read window before continuing. No partial totals are displayed.');
+        }), () => epoch === generation.current && !controller.signal.aborted,
+      completed => setProgress(`Checked ${completed} of ${ids.length} authorized locations. Loading the complete selected period…`));
+      if (pages !== undefined && epoch === generation.current) setItems(pages.flatMap(page => page.items));
     } catch (failure) {
       if (epoch !== generation.current) return;
       if (authorityLost(failure)) setItems(null);

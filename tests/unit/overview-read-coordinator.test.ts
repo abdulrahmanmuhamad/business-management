@@ -1,10 +1,33 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OverviewReadCoordinator, OverviewRateLimitError, retryAfterTime, type OverviewBudgetStorage } from '../../apps/web/app/overview-read-coordinator';
+import { OverviewReadCoordinator, OverviewRateLimitError, retryAfterTime, readOverviewPeriods, type OverviewBudgetStorage } from '../../apps/web/app/overview-read-coordinator';
 
 function storage(): OverviewBudgetStorage {
   const data = new Map<string, string>(); return { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value); } };
 }
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it('starts the next period when a slot finishes while a different location remains held, with at most three reads and stable result order', async () => {
+  const ids = ['A','B','C','D','E'], pending = new Map<string,(value:string)=>void>(), started: string[] = [];
+  let active = 0, maximum = 0;
+  const result = readOverviewPeriods(ids, id => { started.push(id); active++; maximum = Math.max(maximum,active); return new Promise<string>(resolve => pending.set(id,value => { active--; resolve(value); })); }, () => true, () => {});
+  expect(started).toEqual(['A','B','C']);
+  pending.get('B')?.('B'); await Promise.resolve();
+  expect(started).toEqual(['A','B','C','D']);
+  pending.get('C')?.('C'); await Promise.resolve();
+  expect(started).toEqual(['A','B','C','D','E']);
+  pending.get('E')?.('E'); pending.get('D')?.('D'); pending.get('A')?.('A');
+  expect(await result).toEqual(ids); expect(maximum).toBe(3); expect(active).toBe(0);
+});
+
+it('does not schedule queued periods after a failure or publish stale context results', async () => {
+  const failed = new Error('authorization revoked'), started: string[] = [];
+  await expect(readOverviewPeriods(['A','B','C','D'], async id => { started.push(id); if(id==='A')throw failed; return id; }, () => true, () => {})).rejects.toBe(failed);
+  expect(started).toEqual(['A','B','C']);
+  let current = true;
+  const progress = vi.fn(), staleStarted: string[] = [];
+  const stale = await readOverviewPeriods(['A','B','C','D'], async id => { staleStarted.push(id); current=false; return id; }, () => current, progress);
+  expect(stale).toBeUndefined(); expect(staleStarted).toEqual(['A']); expect(progress).not.toHaveBeenCalled();
+});
 
 describe('FE04-QA-02 overview request coordination', () => {
   it('retains consumed capacity across coordinator/document recreation without retaining payloads', async () => {

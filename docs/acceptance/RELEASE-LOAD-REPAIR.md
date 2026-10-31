@@ -190,3 +190,23 @@ repair-test types pass. Only verified3100 was paused and all four previews were
 ready after restoration. New normal images, representative timing and the
 final canonical workload/combined gate are still required; no latency pass is
 inferred from these functional checks.
+
+### Period-read batch barrier
+
+The retained five-location OCR-overlap trace has first-wave responses of about
+160/153/576ms, followed by two responses of642/636ms. The old fixed batches wait
+for the576ms response before starting either queued location, leaving two of
+the existing three slots idle. The period reader now starts the next exact
+location when a slot completes, retaining a maximum of three active requests.
+It retains input result order, existing per-location read budgets, cancellation
+and context-generation fences, stops queued work on failure and publishes only
+the complete period. No endpoint, quota, retry or pool limit changes.
+
+Nine affected coordination unit cases pass, including a held slow location
+while subsequent locations start in freed slots, the three-request maximum,
+stable complete ordering, error/stale-context rejection and existing429/window
+behavior. Five real-database browser cases pass: exact navigation/read counts,
+all attention contents, held old-context response fencing, populated390px and
+restricted manager/Partner controls. Verified3100 was restored and all four
+previews were ready. Final image/load/gate attribution follows the final source
+receipt; these affected checks alone do not establish canonical acceptance.

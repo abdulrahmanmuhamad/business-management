@@ -84,24 +84,33 @@ export function createWorkerRuntime(config: WorkerConfig) {
         : await processOneEvidenceVerificationWork(pool, evidenceStorage);
       const evidence = await processOneEvidenceNoopJob(pool);
       const reconciliation = await processOnePncReconciliation(pool);
-      const reporting = await processOneOperationalReport(pool);
+      const reportingResults: Awaited<ReturnType<typeof processOneOperationalReport>>[] = [];
+      const reportingStarted = performance.now();
+      // Drain cheap reports without adding a poll delay after every claim.
+      // Each job keeps its existing independent transaction/lease. Yield after
+      // eight jobs or one second between jobs so other consumers remain fair.
+      for (let count = 0; count < 8 && !stopped; count++) {
+        const result = await processOneOperationalReport(pool);
+        reportingResults.push(result);
+        if (result.status !== 'succeeded' || performance.now() - reportingStarted >= 1000) break;
+      }
       const pncResults:Awaited<ReturnType<typeof processOnePncIngestionWork>>[]=[];
       const pncStarted=Date.now();
       // Bound cheap backlog draining; each job still claims/settles independently.
       // Stop between jobs after ten seconds; a single image retains its 20s bound.
-      for(let count=0;count<8;count++){
+      for(let count=0;count<8&&!stopped;count++){
         const result=await processOnePncIngestionWork(pool,pncAdapter,evidenceStorage);
         pncResults.push(result);
         if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
         if(result.status==='idle'||Date.now()-pncStarted>=10000)break;
       }
       recoverDatabase(revision);
-      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, reconciliation, reporting, ...pncResults]
+      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...reportingResults, ...pncResults]
         .find((result) => result.status === "retryable" || result.status === "quarantined");
       if (failure !== undefined) lastFailure = failure.status;
       else if (foundation.status === "processed" || enqueue.status === "enqueued" ||
           verificationEnqueue.status === "enqueued" || verification.status === "succeeded" ||
-          evidence.status === "succeeded" || reconciliation.status === 'succeeded' || reporting.status === 'succeeded' || pncResults.some(result=>result.status==='succeeded')) {
+          evidence.status === "succeeded" || reconciliation.status === 'succeeded' || reportingResults.some(result=>result.status==='succeeded') || pncResults.some(result=>result.status==='succeeded')) {
         lastFailure = undefined;
       }
       // Notification work cannot erase another consumer's retained failure.

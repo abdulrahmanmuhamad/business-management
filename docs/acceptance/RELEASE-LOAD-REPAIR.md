@@ -81,3 +81,30 @@ The source-specific commands, failures, plans, image identities, workload,
 recovery and independent QA handoff are retained under the ignored
 `.local/release-load-repair-20261031` evidence directory in the original review
 checkout. Fixture results are not current-production or off-host recovery proof.
+
+## Bounded report backlog draining
+
+The retained canonical run completed the initially queued 90-day exports in
+66/67 seconds, with about 65 seconds spent waiting for claims and about half a
+second generating each export. The worker previously processed one report per
+poll cycle even when a cheap backlog remained. A separate 24-daily-report plus
+one-90-day-report probe reproduced that scheduling delay: maximum completion
+was 11,610 ms. A precommit compiled-runtime overlay with bounded draining reduced
+it to 3,498 ms on the same isolated resources. All 25 reports published exactly
+once, on their first attempts, and the 90-day report retained all 90 rows and its
+exact authoritative total. This is affected implementation evidence, not a
+canonical workload or final normal-image pass.
+
+The worker now drains at most eight independently claimed/settled reports,
+yielding between jobs after one monotonic second or any non-success result.
+Other consumers still get their turn; a running job keeps its existing deadline
+and lease. Shutdown prevents additional report/OCR claims between jobs. Retained
+failure/readiness semantics, permissions, data and all migrations are unchanged.
+The new scheduler tests failed four cases before repair and pass afterward;
+affected worker/OCR configuration tests total 27 passing cases. Persisted restart,
+exclusive-ownership/replay, final normal Linux images, canonical load and final
+combined-gate checks remain required.
+
+A separate counterbalanced OCR spinning diagnostic did not establish causality:
+the warmed normal worker also met the representative read budget. No spinning
+configuration change was adopted from that experiment.

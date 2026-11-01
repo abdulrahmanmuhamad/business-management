@@ -25,8 +25,26 @@ function localArtifact(path) {
   assert.ok(child && !isAbsolute(child) && !child.startsWith(`..${sep}`) && child !== "..", "Artifact must be inside this worktree's .local directory");
   return absolute;
 }
+function acceptedLoad(directory) {
+  const supervisor = json(resolve(directory, "canonical-supervisor-result.json"));
+  assert.equal(supervisor.completed, true, "Canonical workload must finish");
+  assert.equal(supervisor.apiPass, true, "Canonical API acceptance failed");
+  assert.equal(supervisor.mobilePass, true, "Canonical mobile acceptance failed");
+  assert.equal(json(resolve(directory, "verified-load-result.json")).pass, true, "Canonical export/OCR/financial acceptance failed");
+  assert.equal(json(resolve(directory, "post-verification-receipt.json")).completed, true, "Post-load checks must pass");
+}
 try {
   if (mode === "load") {
+    if (args.includes("--mode")) {
+      assert.equal(option("--mode"), "verify-retained", "Unknown load mode");
+      const directory = localArtifact(option("--run-directory"));
+      const expected = option("--sha256");
+      assert.equal(args.length, 0, "Unknown arguments");
+      assert.match(expected, /^[a-f0-9]{64}$/);
+      assert.equal(hash(resolve(directory, "verified-load-result.json")), expected, "Reviewed completed workload receipt SHA256");
+      acceptedLoad(directory);
+      console.log(JSON.stringify({ mode: "verify-retained", passed: true, newWorkloadExecuted: false }));
+    } else {
     const harness = localArtifact(option("--harness"));
     const expected = option("--sha256");
     assert.equal(args.length, 0, "Unknown arguments");
@@ -52,6 +70,10 @@ try {
     const result = spawnSync(process.execPath, [harness], { cwd: root, stdio: "inherit", windowsHide: true });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
+    // A supervisor may report failed thresholds without setting its exit code.
+    // Never promote process completion to acceptance or round a failed limit.
+    if (process.exitCode === 0) acceptedLoad(directory);
+    }
   } else if (mode === "restore") {
     assert.equal(option("--mode"), "verify-retained", "Only retained-evidence verification is supported; secured restoration uses the approved Foundation procedure");
     const indexPath = localArtifact(option("--evidence-index"));

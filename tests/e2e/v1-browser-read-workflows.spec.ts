@@ -12,7 +12,7 @@ import {
   requestSupportGrant,
   submitOwnUnscheduledWork,
   withTenantTransaction
-} from "../../packages/database/dist/index.js";
+} from "@bm/database";
 import {
   actorContext,
   createHttpTenant,

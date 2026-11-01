@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { assignLocation, consumeOtpPrincipalRateLimit } from "../../packages/database/dist/index.js";
+import { assignLocation, consumeOtpPrincipalRateLimit } from "@bm/database";
 import { actorContext, inspectionPool, runtimePool } from "./bm013-http-helpers.js";
 
 const ownerId = "00000000-0000-4000-8000-000000000778";

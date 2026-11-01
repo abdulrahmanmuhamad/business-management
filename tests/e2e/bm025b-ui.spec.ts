@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import * as db from '../../packages/database/dist/index.js';
+import * as db from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, createSupportActor, grantPermission, inspectionPool, mutationHeaders, runtimePool } from './bm013-http-helpers.js';
 
 async function settled(page: Page, url: string, action: () => Promise<unknown>, method = 'GET', status = 200) {

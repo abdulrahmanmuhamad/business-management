@@ -11,7 +11,7 @@ import {
   revokeSupportGrant,
   withTenantTransaction,
   type DatabasePool
-} from "../../packages/database/dist/index.js";
+} from "@bm/database";
 
 async function signInWithOtp(page: Page, request: APIRequestContext, email: string): Promise<void> {
   await page.goto("/sign-in");

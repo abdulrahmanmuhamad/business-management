@@ -1,4 +1,4 @@
-import * as db from '../../packages/database/dist/index.js';
+import * as db from '@bm/database';
 import {readFile} from 'node:fs/promises';
 import {test,expect} from '@playwright/test';
 import {pncFixture} from '../support/pnc-ingestion-fixture.js';

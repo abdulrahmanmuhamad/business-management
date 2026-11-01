@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect,test,type APIRequestContext,type Page } from "@playwright/test";
-import { provisionIdentity } from "../../packages/database/dist/index.js";
+import { provisionIdentity } from "@bm/database";
 import { actorContext,createHttpTenant,inspectionPool,runtimePool } from "./bm013-http-helpers.js";
 
 async function signIn(page:Page,request:APIRequestContext,email:string){await page.goto("/sign-in");await page.getByLabel("Email address").fill(email);await page.getByRole("button",{name:"Send one-time code"}).click();await expect(page.getByText("A one-time code was sent")).toBeVisible();const captured=await request.get(`/api/test/otp?email=${encodeURIComponent(email)}`,{headers:{authorization:`Bearer ${process.env.AUTH_TEST_CAPTURE_TOKEN}`}});expect(captured.status()).toBe(200);const body=await captured.json() as {otp:string};await page.getByLabel("One-time code").fill(body.otp);await page.getByRole("button",{name:"Verify and sign in"}).click();await expect(page).not.toHaveURL(/\/sign-in$/u)}

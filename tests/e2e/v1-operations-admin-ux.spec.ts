@@ -1,7 +1,7 @@
 import { openOwnerPerson, saveOwnerReview } from './owner-access-helpers';
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { changeLocationAssignment, revokePermission } from "../../packages/database/dist/index.js";
+import { changeLocationAssignment, revokePermission } from "@bm/database";
 import {
   actorContext,
   createHttpTenant,

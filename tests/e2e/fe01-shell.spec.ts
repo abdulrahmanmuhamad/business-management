@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { addTenantMembership, assignLocation } from '../../packages/database/dist/index.js';
+import { addTenantMembership, assignLocation } from '@bm/database';
 import { actorContext, createHttpTenant, createSupportActor, createTenantActor, grantPermission, inspectionPool, runtimePool } from './bm013-http-helpers.js';
 
 for (const role of ['employee', 'manager', 'owner', 'support'] as const) {

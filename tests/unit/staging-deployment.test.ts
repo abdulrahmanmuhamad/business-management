@@ -193,16 +193,17 @@ describe("V1 staging deployment package", () => {
     }
   });
 
-  it("preserves the historical inventory and appends bounded report notification work", () => {
+  it("preserves the historical inventory and appends scoped support schedule reads", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(98);
-    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 98 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations).toHaveLength(99);
+    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 99 }, (_, index) => String(index + 1).padStart(3, "0")));
     expect(migrations[94]).toBe("095_bounded_dashboard_period.sql");
     expect(migrations[95]).toBe("096_bounded_permission_ancestry.sql");
     expect(migrations[96]).toBe("097_day_scoped_operation_heads.sql");
+    expect(migrations[97]).toBe("098_bounded_report_notification_target.sql");
     expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
     expect(migrations[72]).toBe("073_pnc_genuine_image_adapter.sql");
-    expect(migrations.at(-1)).toBe("098_bounded_report_notification_target.sql");
+    expect(migrations.at(-1)).toBe("099_scoped_support_schedule_reads.sql");
     const original = spawnSync("git", ["cat-file", "--batch"], {
       input: migrations.slice(0, 76).map(name => `c961cd2441f3dd7966911ff70683917b616020b8:packages/database/migrations/${name}`).join("\n") + "\n",
       maxBuffer: 20_000_000
@@ -241,7 +242,7 @@ describe("V1 staging deployment package", () => {
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "098_bounded_report_notification_target.sql";
+    const head = "099_scoped_support_schedule_reads.sql";
     expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
     expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
     expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
@@ -284,7 +285,7 @@ describe("V1 staging deployment package", () => {
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "093_pos_void_lock_compatibility.sql" }));
       expect(run("093_pos_void_lock_compatibility.sql").status).toBe(0);
-      const currentHead = "098_bounded_report_notification_target.sql";
+      const currentHead = "099_scoped_support_schedule_reads.sql";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");

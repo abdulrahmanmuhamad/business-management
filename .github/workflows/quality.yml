@@ -117,7 +117,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Online backup file-integrity checks
         id: online_backup
-        run: node --test tests/recovery/online-backup-boundary.test.mjs
+        run: node --test tests/recovery/*.test.mjs
       - name: Complete quality gate
         id: check
         # Includes env, lint, types, all frozen contracts, all units, all real DB

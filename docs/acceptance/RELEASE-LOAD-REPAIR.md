@@ -217,6 +217,41 @@ month day30 is corrected to the actual final calendar date, retaining exact
 response and complete-row assertions. Known September30/October31 and leap-day
 cases plus current-month truncation pass; the affected navigation browser case
 passes and3100/all four previews are restored. Application clocks and dates are
-unchanged. The ignored load harness separately anchors its current-fixture
-month to the declared90-day dataset boundary, preserving the original31-day
+unchanged. The ignored load harness separately anchors its current-All month
+to the existing New York calendar, independently of the90-day historical end,
+preserving the original31-day
 read work rather than constructing an invalid November31 at UTC rollover.
+
+### Final de93 validation and Sunday walkthrough fixture
+
+The complete canonical run at de93a59 finished on the E-drive runtime with
+24,000 measured requests, zero unexpected measured results, read p9565.28ms,
+fresh-commit p9545.12ms and20/20 complete mobile samples, p952991.04ms.
+Five genuine OCR samples, exact financial reconciliation, four complete90-row
+exports and privacy checks passed. Overall load acceptance still FAILED:
+the initial exports took70.278/72.411seconds including69.459/71.412seconds
+of queue wait; four daily-report jobs recovered after six expired attempts.
+Warm-up153unexpected results and93missed arrivals remain retained. Startup
+calendar-context statement timeouts require a targeted cause/recovery proof;
+successful sustained measurement does not erase them.
+
+The complete combined gate at de93a59 passed environment/lint/types/contracts,
+992unit tests,975integration tests and build. Browsers reported307passed and
+four failures, all at the same Employee schedule assertion across four widths.
+At UTC Sunday November1, the fixture put LocationB's overnight shift on Monday
+November2 while asserting it appeared in October26–November1. Retained browser
+artifacts showed the correct calendar week, not an application filtering defect.
+
+The test fixture now keeps its second overnight shift in the displayed week:
+tomorrow normally, Friday's overnight shift on Sunday. The current live shift,
+cross-browser timezone, all visibility/keyboard/privacy/persistence assertions
+and real overnight duration remain unchanged. Seven independent date cases
+including Sunday/month/year/leap/DST boundaries pass, with no overlap against
+the live-location fixture at any of24UTC hours. Repair-test types, affected-file
+lint and all14Employee browser cases pass. Every verified3100 pause was restored;
+all four previews return ready. No application, contract or migration change.
+
+The de93 gate/load receipts remain attributed to de93. Final-candidate Linux
+image identity and required final validation must be recorded separately;
+neither this fixture repair nor a passing gate establishes load/recovery or
+BM-028/029/030 acceptance.

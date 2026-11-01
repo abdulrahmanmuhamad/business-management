@@ -2,15 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion, changeLocationAssignment, createPayout, createSafeDrop, executeFoundationCounterCommand, withTenantTransaction } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, grantOperations, inspectionPool, mutationHeaders, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
-import { moveDate } from '../../apps/web/lib/employee-presentation';
+import { monday, moveDate } from '../../apps/web/lib/employee-presentation';
 
 const headers = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };
 const form = (page: Page, name: string) => page.locator('form').filter({ has: page.getByRole('heading', { name, exact: true }) });
 async function published(pool: ReturnType<typeof runtimePool>, target: HttpTenant, actor: HttpActor) {
   for (const [index, locationId] of target.locations.slice(0, 2).entries()) {
     const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId, label: 'Synthetic FE02 published shifts', idempotencyKey: randomUUID() });
-    const now = Math.floor(Date.now() / 1000) * 1000, date = new Date(now).toISOString().slice(0, 10), tomorrow = moveDate(date, 1), following = moveDate(date, 2);
-    const start = index === 0 ? new Date(now - 3600_000).toISOString() : `${tomorrow}T22:00:00.000Z`;
+    const now = Math.floor(Date.now() / 1000) * 1000, date = new Date(now).toISOString().slice(0, 10), tomorrow = moveDate(date, 1);
+    // Both locations must have shifts in the week this walkthrough opens.
+    // On Sunday, use Friday's overnight shift instead of next week's Monday.
+    const overnightDate = monday(tomorrow) === monday(date) ? tomorrow : moveDate(date, -2), following = moveDate(overnightDate, 1);
+    const start = index === 0 ? new Date(now - 3600_000).toISOString() : `${overnightDate}T22:00:00.000Z`;
     const end = index === 0 ? new Date(now + 3600_000).toISOString() : `${following}T02:00:00.000Z`;
     await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, assignments: [{ employeeLocationId: actor.employeeLocationIds[index] ?? '', localDate: start.slice(0, 10), localStartAt: start.slice(0, 19), localEndAt: end.slice(0, 19), resolvedStartAt: start, resolvedEndAt: end, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false }], idempotencyKey: randomUUID() });
   }

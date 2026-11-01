@@ -1,0 +1,58 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "paths": {
+      "@bm/database": [
+        "./packages/database/src/index.ts"
+      ],
+      "@bm/domain": [
+        "./packages/domain/src/index.ts"
+      ],
+      "@bm/testing": [
+        "./packages/testing/src/index.ts"
+      ],
+      "@bm/integrations": [
+        "./packages/integrations/src/index.ts"
+      ]
+    }
+  },
+  "files": [
+    "tests/e2e/fe04-overview-navigation.spec.ts",
+    "tests/unit/overview-read-coordinator.test.ts",
+    "tests/e2e/fe04-support-approval.spec.ts",
+    "tests/e2e/fe04-owner.spec.ts",
+    "tests/integration/pos-void-lock-compatibility.test.ts",
+    "tests/e2e/fe02-calendar.spec.ts",
+    "tests/e2e/fe02-r3-proof.spec.ts",
+    "tests/e2e/fe02-visual-acceptance.spec.ts",
+    "tests/e2e/fe03-manager.spec.ts",
+    "tests/e2e/fe03-r1-work-edit.spec.ts",
+    "tests/e2e/fe03-r2-work-review.spec.ts",
+    "tests/e2e/fe03-r2-retained-hours.spec.ts",
+    "tests/e2e/fe03-safe-drop-refresh.spec.ts",
+    "tests/e2e/fe03-ebt-head-race.spec.ts",
+    "tests/unit/workforce-capabilities.test.ts",
+    "tests/e2e/bm025b-ui.spec.ts",
+    "tests/e2e/controlled-user-enrollment.spec.ts",
+    "tests/e2e/fe01-partner-administration.spec.ts",
+    "tests/e2e/fe01-shell.spec.ts",
+    "tests/e2e/health.spec.ts",
+    "tests/e2e/navigation.spec.ts",
+    "tests/e2e/pnc-image.spec.ts",
+    "tests/e2e/v1-browser-read-workflows.spec.ts",
+    "tests/e2e/v1-configuration-browser.spec.ts",
+    "tests/e2e/v1-operations-admin-ux.spec.ts",
+    "tests/integration/dashboard-period.test.ts",
+    "tests/unit/dashboard-period.test.ts",
+    "tests/integration/permission-ancestry.test.ts",
+    "tests/integration/query-cancellation.test.ts",
+    "tests/integration/day-heads.test.ts",
+    "tests/unit/worker-report-fairness.test.ts",
+    "tests/integration/report-notification-target.test.ts"
+  ]
+}

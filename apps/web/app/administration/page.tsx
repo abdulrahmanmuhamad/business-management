@@ -1,38 +1,39 @@
-import { BusinessShell, RequireLocation } from "../business-shell";
-import { AdministrationClient } from "./administration-client";
-import { EnrollmentInvitationsClient } from "./enrollment-invitations-client";
-import { canManageEnrollment } from "../../lib/enrollment-authority";
-import { canUseLocationAccessSetup } from "../../lib/operations-admin";
+import { BusinessShell, RequireLocation } from '../business-shell';
+import { AdministrationClient } from './administration-client';
+import { EnrollmentInvitationsClient } from './enrollment-invitations-client';
+import { canManageEnrollment } from '../../lib/enrollment-authority';
+import { canUseLocationAccessSetup } from '../../lib/operations-admin';
 import { PncSettingsClient } from './pnc-settings-client';
+import { OwnerPeople } from './owner-people';
+import { OwnerLocations } from './owner-locations';
+import { authorize } from '@bm/domain';
 
-interface AdministrationPageProps {
-  readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
-}
-
+interface AdministrationPageProps { readonly searchParams: Promise<{ readonly location?: string | readonly string[]; readonly view?: string }> }
 export default async function AdministrationPage({ searchParams }: AdministrationPageProps) {
-  return (
-    <BusinessShell active="administration" searchParams={searchParams}>
-      {({ selection,role,current,locations }) => selection.kind === "location" && (
-        role === "primary_owner" || role === "partner" || current.policy.grants.some(grant=>
-          (grant.feature==="sales_categories" && (grant.locationId===null||grant.locationId===selection.location.locationId)) ||
-          (grant.feature==="memberships" && grant.locationId===null && grant.actions.includes("manage_assignments"))) ||
-          canUseLocationAccessSetup(current.policy,selection.location.locationId)
-      ) ? (<>
-        {canManageEnrollment(current.policy)?<EnrollmentInvitationsClient/>:null}
-        <PncSettingsClient key={'pnc:'+selection.location.locationId} locationId={selection.location.locationId}/>
-        <AdministrationClient key={selection.location.locationId} locationId={selection.location.locationId}
-          locationName={selection.location.name} role={role} locations={locations}
-          fullAdministration={role === "primary_owner" || role === "partner"}
-          canManageAccess={canUseLocationAccessSetup(current.policy,selection.location.locationId)}
-          canManageCategories={role==="primary_owner"||current.policy.grants.some(grant=>grant.feature==="sales_categories"&&(grant.locationId===null||grant.locationId===selection.location.locationId)&&grant.actions.includes("edit"))}
-          canManageDefinitions={role==="primary_owner"||current.policy.grants.some(grant=>grant.feature==="sales_categories"&&grant.locationId===null&&(grant.actions.includes("create")||grant.actions.includes("edit")))} />
-      </>) : selection.kind !== "location" ? <RequireLocation selection={selection} /> : (
-        <section className="module-hero module-hero--warning">
-          <p className="module-eyebrow">Administration unavailable</p>
-          <h1>Owner authority required</h1>
-          <p>No delegated administration capability is available to this account.</p>
-        </section>
-      )}
-    </BusinessShell>
-  );
+  const query = await searchParams;
+  const view = ['people', 'locations', 'entities', 'modules', 'support'].includes(query.view ?? '') ? query.view as 'people' | 'locations' | 'entities' | 'modules' | 'support' : 'modules';
+  return <BusinessShell active={query.view === 'people' ? 'people' : query.view === 'locations' ? 'locations' : 'administration'} searchParams={searchParams}>{({ selection, role, current, locations }) => {
+    const owner = role === 'primary_owner' || role === 'partner';
+    const location = selection.kind === 'location' ? selection.location : owner ? locations[0] : undefined;
+    if (!location) return <RequireLocation selection={selection} />;
+    const locationId = location.locationId;
+    const canManageMembership = authorize(current.policy, { feature: 'memberships', action: 'manage_assignments', mutation: true }).allowed;
+    const canAccess = role === 'partner' ? authorize(current.policy, { locationId, feature: 'location_assignments', action: 'manage_assignments', mutation: true }).allowed : canUseLocationAccessSetup(current.policy, locationId);
+    const permitted = role === 'primary_owner' || current.policy.grants.some(grant => grant.feature === 'sales_categories' && (grant.locationId === null || grant.locationId === locationId)) || canManageMembership || canAccess;
+    if (!permitted) return <section className="module-hero module-hero--warning"><h1>Owner authority required</h1><p>No delegated administration capability is available to this account.</p></section>;
+    // Assignment-only partners cannot read the business-wide membership discovery
+    // used by People. Keep their existing, location-scoped administration path.
+    const ownerWorkspace = owner && (role === 'primary_owner' || canManageMembership);
+    const section = ownerWorkspace ? view === 'people' ? undefined : view : undefined;
+    const admin = <AdministrationClient key={`${locationId}:${section ?? 'legacy'}`} locationId={locationId} locationName={location.name} role={role} locations={locations} fullAdministration={ownerWorkspace} canManageAccess={canAccess}
+      canManageCategories={role === 'primary_owner' || current.policy.grants.some(grant => grant.feature === 'sales_categories' && (grant.locationId === null || grant.locationId === locationId) && grant.actions.includes('edit'))}
+      canManageDefinitions={role === 'primary_owner' || current.policy.grants.some(grant => grant.feature === 'sales_categories' && grant.locationId === null && (grant.actions.includes('create') || grant.actions.includes('edit')))} {...(section ? { section } : {})} />;
+    if (!ownerWorkspace) return <>{canManageEnrollment(current.policy) && <EnrollmentInvitationsClient />}<PncSettingsClient key={`pnc:${locationId}`} locationId={locationId} />{admin}</>;
+    return <div className="module-stack"><nav className="daily-navigation" aria-label="Administration sections">{[['locations', 'Locations'], ['people', 'People & access'], ['entities', 'Legal entities'], ['modules', 'Operational setup'], ['support', 'Support access']].map(([id, label]) => <a key={id} className="module-button module-button--secondary" aria-current={view === id ? 'page' : undefined} href={`/administration?location=${selection.value}&view=${id}`}>{label}</a>)}</nav>
+      {view === 'people' ? <OwnerPeople key={`${locationId}:${current.policy.tenantId}`} locationId={locationId} locations={locations} canInvite={canManageEnrollment(current.policy)} canManageMembership={canManageMembership} /> : <><header className="owner-heading"><h1>{view === 'locations' ? 'Locations' : view === 'entities' ? 'Legal entities' : view === 'support' ? 'Support access' : 'Administration'}</h1><p>{view === 'support' ? 'Owner-approved, time-bounded access. Platform membership never grants business access.' : view === 'modules' ? 'Configure operational categories, modules and source mappings by location.' : 'Keep your business structure clear and your locations connected.'}</p></header>
+        {view === 'locations' && <OwnerLocations locations={locations} primaryOwner={role === 'primary_owner'} />}
+        {view === 'modules' && <><p className="owner-scope">Selected configuration: <strong>{location.name}</strong>{selection.kind === 'all' ? ' · Choose an exact location in the top bar to change this scope.' : ''}</p><a className="module-card owner-location-row" href={`/settings?location=${locationId}`}><strong>Location settings & operational modules</strong><span>About, calendar, Fuel, EBT, Lottery and other supported configuration →</span></a><details className="module-card"><summary>PNC Site Name & source mapping</summary><PncSettingsClient key={`pnc:${locationId}`} locationId={locationId} /></details><section className="module-card"><h2>Documents <span className="owner-coming">Coming soon</span></h2><p>A future home for location licenses, permits and supporting documents.</p><button className="module-button module-button--secondary" disabled>Upload document · Coming soon</button></section></>}
+        {view === 'support' && <section className="module-card"><h2>Support boundaries</h2><p>READ_ONLY permits approved reads. FULL permits only approved actions. Both require the exact location, record, field and time scope. Private Payroll and advances require their own sensitive scope. Genuine passkey verification remains required for privileged approvals.</p></section>}{admin}</>}
+    </div>;
+  }}</BusinessShell>;
 }

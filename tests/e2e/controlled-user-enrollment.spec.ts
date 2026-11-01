@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { assignLocation, consumeOtpPrincipalRateLimit } from "../../packages/database/dist/index.js";
+import { assignLocation, consumeOtpPrincipalRateLimit } from "@bm/database";
 import { actorContext, inspectionPool, runtimePool } from "./bm013-http-helpers.js";
 
 const ownerId = "00000000-0000-4000-8000-000000000778";
@@ -28,16 +28,20 @@ for (const [width, height] of releaseViewports) {
       VALUES($1,$2,$3,transaction_timestamp()+interval '4 hours','passkey',transaction_timestamp(),$4)`,
     [sessionId,ownerId,sessionToken,tenantId]);
     const owner=await actorContext(browser,{userId:ownerId,sessionId,sessionToken,employeeLocationIds:[]});
-    const page=await owner.newPage({ viewport: { width, height } });
+    const page=await owner.newPage();
+    await page.setViewportSize({ width, height });
     const recipientEmail=`e2e-${width}-${randomUUID()}@example.invalid`;
     const requestUrls:string[]=[]; const consoleMessages:string[]=[];
     page.on("request", value=>requestUrls.push(value.url()));
     page.on("console", value=>consoleMessages.push(value.text()));
     try {
-      await page.goto("/administration?location=00000000-0000-4000-8000-000000000803");
-      await expect(page.getByRole("heading", { name: "Invite New User" })).toBeVisible();
+      await page.goto("/administration?view=people&location=00000000-0000-4000-8000-000000000803");
+      await page.locator("#invitations > summary").click();
+      await expect(page.getByRole("heading", { name: "Invite user" })).toBeVisible();
       await page.getByLabel("Exact recipient email").fill(recipientEmail.toUpperCase());
       await page.getByLabel("Intended tenant role").selectOption("manager");
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
+      await page.getByRole("button", { name: "Continue", exact: true }).click();
       await page.getByRole("button", { name: "Create Invitation" }).click();
       await expect(page.getByText("Invitation created. This private link is shown once.")).toBeVisible();
       const invitationUrl = await page.getByLabel("Private invitation link — copy now").inputValue();
@@ -175,7 +179,7 @@ test("rotation, revocation, and redemption replay converge without exposing secr
   const rotatedEmail=`rotated-${randomUUID()}@example.invalid`,revokedEmail=`revoked-${randomUUID()}@example.invalid`;
   const replacementSecret=randomBytes(32).toString("base64url");
   try {
-    await page.goto("/administration?location=00000000-0000-4000-8000-000000000803");
+    await page.goto("/administration?view=people&location=00000000-0000-4000-8000-000000000803");
     async function create(email:string,key:string){const response=await owner.request.post("/api/v1/enrollment-invitations",{headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin","idempotency-key":key},data:{email,role:"employee",expiresInHours:24}});const text=await response.text();expect(response.status(),text).toBe(201);return JSON.parse(text) as {id:string;version:number;redeem_url:string};}
     const created={rotated:await create(rotatedEmail,`browser-rotate-${randomUUID()}`),revoked:await create(revokedEmail,`browser-revoke-${randomUUID()}`)};
     const oldSecret=new URL(created.rotated.redeem_url,"http://localhost:3100").hash.slice("#token=".length);
@@ -216,7 +220,7 @@ test("a wrong signed-in account is denied and can recover through exact-recipien
   const ownerPage=await owner.newPage(); const recipientEmail=`recover-${randomUUID()}@example.invalid`;
   let wrongContext:Awaited<ReturnType<typeof actorContext>>|undefined;
   try{
-    await ownerPage.goto("/administration?location=00000000-0000-4000-8000-000000000803");
+    await ownerPage.goto("/administration?view=people&location=00000000-0000-4000-8000-000000000803");
     const invitationResponse=await owner.request.post("/api/v1/enrollment-invitations",{headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin","idempotency-key":`wrong-account-${randomUUID()}`},data:{email:recipientEmail,role:"employee",expiresInHours:24}});
     const invitationText=await invitationResponse.text();expect(invitationResponse.status(),invitationText).toBe(201); const invitation=JSON.parse(invitationText) as {redeem_url:string};
     const wrongUser=randomUUID(),wrongSession=randomUUID(),wrongToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");
@@ -268,18 +272,21 @@ test("redeem requires authentication and unrelated membership fields hide and de
   const context=await actorContext(browser,{userId,membershipId,sessionId,sessionToken,employeeLocationIds:[assignmentId]});
   try {
     const page=await context.newPage();
-    await page.goto("/administration?location=00000000-0000-4000-8000-000000000803");
-    await expect(page.getByRole("heading",{name:"Invite New User"})).toHaveCount(0);
+    await page.goto("/administration?view=people&location=00000000-0000-4000-8000-000000000803");
+    await expect(page.locator("#invitations")).toHaveCount(0);
+    await expect(page.getByRole("heading",{name:"Invite user"})).toHaveCount(0);
     const denied=await page.evaluate(async()=>{ const response=await fetch("/api/v1/enrollment-invitations",{
       method:"POST",headers:{"content-type":"application/json","idempotency-key":"wrong-field-denied"},
       body:JSON.stringify({email:"denied@example.invalid",role:"employee",expiresInHours:1})});
       return {status:response.status,body:await response.json()}; });
     expect(denied).toEqual({status:403,body:{error:"forbidden"}});
     await inspector.query("UPDATE bm.permission_grants SET fields=ARRAY['*'] WHERE tenant_id=$1 AND id=$2",[tenantId,grantId]);
-    await page.goto(`/administration?location=00000000-0000-4000-8000-000000000803&refresh=${randomUUID()}`);
-    await expect(page.getByRole("heading",{name:"Invite New User"})).toBeVisible();
+    await page.goto(`/administration?view=people&location=00000000-0000-4000-8000-000000000803&refresh=${randomUUID()}`);
+    await page.locator("#invitations > summary").click();
+    await expect(page.getByRole("heading",{name:"Invite user"})).toBeVisible();
     await inspector.query("UPDATE bm.permission_grants SET revoked_at=transaction_timestamp(),version=version+1 WHERE tenant_id=$1 AND id=$2",[tenantId,grantId]);
-    await page.goto(`/administration?location=00000000-0000-4000-8000-000000000803&refresh=${randomUUID()}`);
-    await expect(page.getByRole("heading",{name:"Invite New User"})).toHaveCount(0);
+    await page.goto(`/administration?view=people&location=00000000-0000-4000-8000-000000000803&refresh=${randomUUID()}`);
+    await expect(page.locator("#invitations")).toHaveCount(0);
+    await expect(page.getByRole("heading",{name:"Invite user"})).toHaveCount(0);
   } finally { await Promise.all([context.close(),inspector.end(),runtime.end()]); }
 });

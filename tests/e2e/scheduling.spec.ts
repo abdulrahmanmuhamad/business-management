@@ -116,6 +116,7 @@ test("READ_ONLY support renders no schedule mutations while scoped FULL support 
 
   const readOnlyContext = await browser.newContext();
   const fullContext = await browser.newContext();
+  const noNamesContext = await browser.newContext();
   try {
     const readOnlyPage = await readOnlyContext.newPage();
     await signInWithOtp(readOnlyPage, request, emails.readOnly);
@@ -128,6 +129,36 @@ test("READ_ONLY support renders no schedule mutations while scoped FULL support 
     await expect(readOnlyPage.getByRole("heading", { name: "Shift Template" })).toHaveCount(0);
     await expect(readOnlyPage.getByRole("heading", { name: "Schedule Draft" })).toHaveCount(0);
     await expect(readOnlyPage.getByRole("heading", { name: "Temporary Coverage", exact: true })).toHaveCount(0);
+    const readHeaders = { origin: "http://localhost:3100" };
+    const readOnlyPeople = await readOnlyPage.request.get(`/api/v1/locations/${locationId}/discovery?kind=schedule_person&limit=25`, { headers: readHeaders });
+    expect(readOnlyPeople.status()).toBe(200);
+    expect((await readOnlyPeople.json()).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ membership_id: subjectMembershipId })
+    ]));
+    expect((await readOnlyPage.request.get(`/api/v1/locations/${locationId}/shift-templates?limit=100`, { headers: readHeaders })).status()).toBe(200);
+    for (const collection of ["shift-templates?limit=100", "discovery?kind=schedule_person&limit=25"]) {
+      expect((await readOnlyPage.request.get(`/api/v1/locations/${foreignLocationId}/${collection}`,
+        { headers: readHeaders })).status()).toBe(404);
+    }
+    const noNamesGrantId = randomUUID();
+    await inspector.query(
+      `INSERT INTO bm.support_grants
+         (tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,
+          starts_at,ends_at,status,requested_by_user_id,approved_by_membership_id,approved_at,
+          record_types,public_actions,public_fields,scope_contract_version)
+       SELECT tenant_id,$3,administrator_user_id,mode,locations,features,actions,
+         bm.support_internal_fields(array_remove(public_fields,'name')),
+         starts_at,ends_at,status,requested_by_user_id,approved_by_membership_id,approved_at,
+         record_types,public_actions,array_remove(public_fields,'name'),scope_contract_version
+       FROM bm.support_grants WHERE tenant_id=$1 AND id=$2`, [tenantId, grants.readOnly, noNamesGrantId]
+    );
+    const noNamesPage = await noNamesContext.newPage();
+    await signInWithOtp(noNamesPage, request, emails.readOnly);
+    expect((await noNamesPage.request.post("/api/v1/session/support-grant", {
+      headers: { ...readHeaders, "content-type": "application/json" }, data: { grantId: noNamesGrantId }
+    })).status()).toBe(200);
+    expect((await noNamesPage.request.get(`/api/v1/locations/${locationId}/discovery?kind=schedule_person&limit=25`,
+      { headers: readHeaders })).status()).toBe(404);
     const date = new Date().toISOString().slice(0, 10);
     const deniedDraft = await readOnlyPage.request.post(`/api/v1/locations/${locationId}/schedules`, {
       headers: mutationHeaders(`read-only-draft-${randomUUID()}`),
@@ -154,7 +185,14 @@ test("READ_ONLY support renders no schedule mutations while scoped FULL support 
       headers: { origin: "http://localhost:3100", "content-type": "application/json" },
       data: { grantId: grants.full }
     })).status()).toBe(200);
+    const fullReads = Promise.all([
+      fullPage.waitForResponse(response => response.url().includes(`/api/v1/locations/${locationId}/shift-templates?`)),
+      fullPage.waitForResponse(response => response.url().includes(`/api/v1/locations/${locationId}/discovery?kind=schedule_person`))
+    ]);
     await fullPage.goto(`/schedule?location=${locationId}`);
+    for (const response of await fullReads) {
+      expect(response.status(), response.url()).toBe(200);
+    }
     await expect(fullPage.getByRole("heading", { name: "Shift Template" })).toBeVisible();
     await expect(fullPage.getByRole("heading", { name: "Schedule Draft" })).toBeVisible();
     await expect(fullPage.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
@@ -177,10 +215,12 @@ test("READ_ONLY support renders no schedule mutations while scoped FULL support 
         end_day_offset: 0, grace_before_minutes: 30, grace_after_minutes: 60 }
     });
     expect(deniedAfterRevocation.status()).toBe(401);
+    expect((await fullPage.request.get(`/api/v1/locations/${locationId}/shift-templates?limit=100`, { headers: readHeaders })).status()).toBe(401);
+    expect((await fullPage.request.get(`/api/v1/locations/${locationId}/discovery?kind=schedule_person&limit=25`, { headers: readHeaders })).status()).toBe(401);
     await fullPage.reload();
     await expect(fullPage).toHaveURL(/\/sign-in$/u);
   } finally {
-    await Promise.all([readOnlyContext.close(), fullContext.close()]);
+    await Promise.all([readOnlyContext.close(), fullContext.close(), noNamesContext.close()]);
     await inspector.end();
   }
 });

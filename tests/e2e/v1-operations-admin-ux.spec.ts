@@ -1,6 +1,7 @@
+import { openOwnerPerson, saveOwnerReview } from './owner-access-helpers';
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { changeLocationAssignment, revokePermission } from "../../packages/database/dist/index.js";
+import { changeLocationAssignment, revokePermission } from "@bm/database";
 import {
   actorContext,
   createHttpTenant,
@@ -101,39 +102,23 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await expect(ownerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toBeVisible();
 
     await ownerPage.setViewportSize({ width: 1366, height: 820 });
-    await ownerPage.goto(`/administration?location=${locationId}`);
-    await expect(ownerPage.getByLabel("Employee or manager").locator("option").filter({ hasText: "ux-location-b-only" })).toHaveCount(1);
-    const assignmentForm = ownerPage.locator("section.module-card").filter({
-      has: ownerPage.getByRole("heading", { name: "Location Assignment", exact: true })
-    });
-    await selectRemountingOption(
-      ownerPage.getByLabel("Employee or manager"),
-      "ux-owner-employee employee · employee"
-    );
-    await expect(assignmentForm.getByRole("definition").filter({ hasText: "inactive" })).toBeVisible();
-    await expect(assignmentForm.getByRole("definition").filter({ hasText: /^2$/u })).toBeVisible();
-    await assignmentForm.getByLabel("Status").selectOption("active");
-    await assignmentForm.getByLabel("Active until (optional)").fill(dateAtOffset(30));
-    await assignmentForm.getByRole("button", { name: "Save Assignment Changes" }).click();
-    await expect(ownerPage.getByText("Location assignment updated.", { exact: true })).toBeVisible();
-
-    const employeePreset = formWithHeading(ownerPage, "Restore Employee Defaults");
-    await employeePreset.getByLabel("Active employee assignment").selectOption({
-      label: "ux-owner-employee employee"
-    });
-    await employeePreset.getByRole("button", { name: "Restore Employee Defaults" }).click();
-    await expect(ownerPage.getByText(
-      "Employee Operations defaults restored atomically.", { exact: true }
-    )).toBeVisible();
-
-    const managerPreset = formWithHeading(ownerPage, "Authorized Manager Setup");
-    await managerPreset.getByLabel("Active manager assignment").selectOption({
-      label: "ux-bounded-manager manager"
-    });
-    await managerPreset.getByRole("button", { name: "Authorize Manager" }).click();
-    await expect(ownerPage.getByText(
-      "Authorized Manager Setup applied atomically without cancellation.", { exact: true }
-    )).toBeVisible();
+    await ownerPage.goto(`/administration?location=${locationId}&view=people`);
+    await expect(ownerPage.getByRole('row').filter({ hasText: 'ux-location-b-only' })).toHaveCount(1);
+    let ownerPanel = await openOwnerPerson(ownerPage, locationId, 'ux-owner-employee');
+    await expect(ownerPanel.getByRole('combobox', { name: 'Assignment state', exact: true })).toHaveValue('inactive');
+    expect((await inspector.query('SELECT version FROM bm.employee_location_assignments WHERE id=$1', [ownerEmployeeAssignment])).rows).toEqual([{ version: 2 }]);
+    await ownerPanel.getByRole('combobox', { name: 'Assignment state', exact: true }).selectOption('active');
+    await ownerPanel.getByLabel('Active until (optional)', { exact: true }).fill(dateAtOffset(30));
+    await saveOwnerReview(ownerPage, 'Review assignment');
+    await expect(ownerPanel.getByRole('combobox', { name: 'Assignment state', exact: true })).toHaveValue('active');
+    await ownerPanel.getByText('Advanced delegation', { exact: true }).click();
+    await expect(ownerPanel.getByRole('heading', { name: 'Restore Employee Defaults', exact: true })).toBeVisible();
+    await saveOwnerReview(ownerPage, 'Review preset');
+    ownerPanel = await openOwnerPerson(ownerPage, locationId, 'ux-bounded-manager');
+    await ownerPanel.getByText('Advanced delegation', { exact: true }).click();
+    await expect(ownerPanel.getByRole('heading', { name: 'Authorized Manager Setup', exact: true })).toBeVisible();
+    await expect(ownerPanel.getByLabel('Include cancellation use and delegation')).not.toBeChecked();
+    await saveOwnerReview(ownerPage, 'Review preset');
     await ownerPage.setViewportSize({ width: 320, height: 568 });
     expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await ownerPage.setViewportSize({ width: 1366, height: 820 });
@@ -316,17 +301,17 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await confirmation.getByText(/I deliberately remove:/u).click();
     await expect(confirmation.getByRole("button", { name: "Confirm And Create Draft" })).toBeEnabled();
 
-    await ownerPage.goto(`/administration?location=${locationId}`);
-    const managerOperationsRow = ownerPage.locator(".record-row--static").filter({
-      hasText: "ux-bounded-manager manager · operations"
-    });
-    await managerOperationsRow.getByRole("button", { name: "Revoke" }).click();
-    await expect(ownerPage.getByText("Permission revoked.", { exact: true })).toBeVisible();
-    const managerScheduleRow = ownerPage.locator(".record-row--static").filter({
-      hasText: "ux-bounded-manager manager · schedules"
-    }).filter({ hasText: "approve" });
-    await managerScheduleRow.getByRole("button", { name: "Revoke" }).click();
-    await expect(ownerPage.getByText("Permission revoked.", { exact: true })).toBeVisible();
+    ownerPanel = await openOwnerPerson(ownerPage, locationId, 'ux-bounded-manager');
+    for (const label of ['Operations', 'Scheduling']) {
+      const group = ownerPanel.locator('details').filter({ has: ownerPage.locator('summary').filter({ hasText: new RegExp(`^${label}$`, 'u') }) });
+      await group.locator('summary').click();
+      const grant = label === 'Scheduling' ? group.locator('.owner-grant').filter({ hasText: 'Approve' }) : group.locator('.owner-grant');
+      await grant.getByRole('button', { name: 'Review revocation' }).click();
+      await expect(ownerPanel.getByRole('region', { name: 'Review changes' })).toContainText(label);
+      await ownerPanel.getByRole('button', { name: 'Save reviewed change' }).click();
+      await expect(grant).toContainText('Revoked');
+      await expect(ownerPanel.getByRole('button', { name: 'Review assignment', exact: true })).toBeEnabled();
+    }
     await managerPage.goto(`/administration?location=${locationId}`);
     await expect(managerPage.getByRole("heading", { name: "Owner authority required", exact: true })).toBeVisible();
     expect(await managerPage.evaluate(async (url) => (await fetch(url)).status,

@@ -1,0 +1,95 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdir, open, realpath, lstat } from "node:fs/promises";
+import { resolve, dirname, relative, sep } from "node:path";
+
+const keyPattern = /^tenants\/[0-9a-f-]{36}\/evidence\/[0-9a-f-]{36}\/versions\/[1-9][0-9]*\/original$/u;
+const beneath = (root, path) => { const child = relative(root, path); return child !== "" && child !== ".." && !child.startsWith(`..${sep}`) && !child.startsWith(sep); };
+
+/** Capture primitive only: no timer, production credentials, stop-writer or deletion operation.
+ * The caller must encrypt all output, bind globals/config/images and verify off-host
+ * publication before advancing freshness. Application files must remain immutable;
+ * file GC and control-plane/config changes must be excluded by the approved operator policy.
+ */
+export async function captureOnlineBoundary({ client, dumpSnapshot, copyObject, maximumReferences = 100_000 }) {
+  if (!Number.isSafeInteger(maximumReferences) || maximumReferences < 1 || maximumReferences > 100_000) throw new Error("REFERENCE_LIMIT_INVALID");
+  let started = false;
+  try {
+    // Read the database clock BEFORE BEGIN so the boundary is a conservative lower bound.
+    const boundary = (await client.query("SELECT clock_timestamp()::text AS boundary")).rows[0].boundary;
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"); started = true;
+    // PostgreSQL raises rather than silently filtering rows for a non-bypass backup role.
+    await client.query("SET LOCAL row_security = off");
+    const snapshot = (await client.query("SELECT pg_export_snapshot() AS snapshot")).rows[0].snapshot;
+    if (!/^[0-9A-F]+-[0-9A-F]+-[0-9]+$/u.test(snapshot)) throw new Error("SNAPSHOT_INVALID");
+    const result = await client.query(`SELECT storage_provider AS provider, storage_key AS key,
+      byte_size::text AS bytes, checksum_sha256 AS sha256
+      FROM bm.evidence_object_versions ORDER BY storage_provider, storage_key LIMIT $1`, [maximumReferences + 1]);
+    if (result.rows.length > maximumReferences) throw new Error("REFERENCE_LIMIT_EXCEEDED");
+    const keys = new Set();
+    for (const item of result.rows) {
+      validateReference(item);
+      if (keys.has(item.key)) throw new Error("DUPLICATE_REFERENCE"); keys.add(item.key);
+    }
+    // The exported snapshot remains alive until BOTH dump and all referenced files finish.
+    // Sequential execution also avoids orphan child jobs on an early reference-copy failure.
+    const database = await dumpSnapshot(snapshot);
+    if (!Number.isSafeInteger(database?.bytes) || database.bytes < 1 || !/^[a-f0-9]{64}$/u.test(database.sha256)) throw new Error("DUMP_RECEIPT_INVALID");
+    const files = [];
+    for (const item of result.rows) {
+      const copied = await copyObject(item);
+      if (!copied || Object.keys(item).some(key => copied[key] !== item[key])) throw new Error("COPY_RECEIPT_INVALID");
+      files.push(copied);
+    }
+    await client.query("COMMIT"); started = false;
+    return { format: "bm-online-boundary-v1", boundary, writersPaused: false, database, files,
+      snapshotReferenceCount: files.length, freshnessEstablished: false };
+  } finally {
+    if (started) await client.query("ROLLBACK");
+  }
+}
+
+function validateReference(item) {
+  if (item.provider !== "local-private" || !keyPattern.test(item.key) ||
+      !/^[1-9][0-9]*$/u.test(item.bytes) || BigInt(item.bytes) > 20_971_520n ||
+      !/^[a-f0-9]{64}$/u.test(item.sha256)) throw new Error("UNSUPPORTED_OR_INVALID_REFERENCE");
+}
+
+/** Copy only snapshot-referenced immutable objects, never an arbitrary live directory tar.
+ * Destination is caller-owned private scratch (tmpfs for any real data), then encrypted.
+ * On failure a partial scratch object may remain for diagnosis, but is never published.
+ */
+export async function copySnapshotObject(sourceRoot, destinationRoot, item) {
+  validateReference(item);
+  const source = await realpath(sourceRoot), destination = await realpath(destinationRoot);
+  const input = resolve(source, item.key), output = resolve(destination, item.key);
+  if (!beneath(source, input) || !beneath(destination, output)) throw new Error("PATH_OUTSIDE_ROOT");
+  // Application-owned canonical directories must not contain symlinks. Check every ancestor.
+  let current = source;
+  for (const component of item.key.split("/").slice(0, -1)) {
+    current = resolve(current, component);
+    if (!(await lstat(current)).isDirectory() || (await lstat(current)).isSymbolicLink()) throw new Error("UNSAFE_SOURCE_DIRECTORY");
+  }
+  await mkdir(dirname(output), { recursive: true, mode: 0o700 });
+  if (!(await realpath(dirname(output))).startsWith(destination + sep)) throw new Error("UNSAFE_DESTINATION_DIRECTORY");
+  if (!(await lstat(input)).isFile() || (await lstat(input)).isSymbolicLink()) throw new Error("UNSAFE_SOURCE_OBJECT");
+  const inputHandle = await open(input, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let outputHandle;
+  try {
+    const before = await inputHandle.stat();
+    if (!before.isFile() || BigInt(before.size) !== BigInt(item.bytes)) throw new Error("OBJECT_SIZE_MISMATCH");
+    outputHandle = await open(output, "wx", 0o600);
+    const hash = createHash("sha256"); let bytes = 0n;
+    for await (const chunk of inputHandle.createReadStream({ autoClose: false })) {
+      bytes += BigInt(chunk.length); if (bytes > BigInt(item.bytes)) throw new Error("OBJECT_CHANGED");
+      hash.update(chunk); let offset = 0;
+      while (offset < chunk.length) { const { bytesWritten } = await outputHandle.write(chunk, offset); if (bytesWritten < 1) throw new Error("WRITE_STALLED"); offset += bytesWritten; }
+    }
+    const after = await inputHandle.stat();
+    if (bytes !== BigInt(item.bytes) || hash.digest("hex") !== item.sha256 || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino) throw new Error("OBJECT_INTEGRITY_MISMATCH");
+    await outputHandle.sync();
+    return { ...item };
+  } finally {
+    await outputHandle?.close(); await inputHandle.close();
+  }
+}

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import * as db from '../../packages/database/dist/index.js';
+import * as db from '@bm/database';
 import { actorContext, createHttpTenant, createTenantActor, createSupportActor, grantPermission, inspectionPool, mutationHeaders, runtimePool } from './bm013-http-helpers.js';
 
 async function settled(page: Page, url: string, action: () => Promise<unknown>, method = 'GET', status = 200) {
@@ -14,13 +14,21 @@ for (const width of [1280, 390]) {
     const pool = runtimePool(), inspect = inspectionPool(), f = await createHttpTenant(pool, 'Synthetic BM025B owner');
     const context = await actorContext(browser, f.owner), loc = f.locations[0], root = `/api/v1/locations/${loc}/settings`;
     try {
-      await db.createSafeDrop(pool, { sessionId: f.owner.sessionId, locationId: loc, occurredAt: `${date()}T12:00:00Z`, category: 'Reg Safe', amount: { currency: 'USD', minorUnits: '1234' }, pncMachineId: null, idempotencyKey: randomUUID() });
+      const historicalDate = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+      await db.createSafeDrop(pool, { sessionId: f.owner.sessionId, locationId: loc, occurredAt: `${historicalDate}T12:00:00Z`, category: 'Reg Safe', amount: { currency: 'USD', minorUnits: '1234' }, pncMachineId: null, idempotencyKey: randomUUID() });
       const history = async () => (await inspect.query('SELECT to_jsonb(d) AS snapshot FROM bm.business_days d WHERE tenant_id=$1 AND location_id=$2 ORDER BY id', [f.tenantId, loc])).rows;
       const before = await history(); expect(before.length).toBeGreaterThan(0);
       const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
-      await settled(page, `/api/v1/dashboards/managed?business_date=${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())}&limit=5`, () => page.goto('/?location=all'));
-      await expect(page.getByRole('heading', { name: 'Operational overview' })).toBeVisible();
-      await expect(page.getByRole('region', { name: /location C overview/u }).getByRole('heading', { name: 'Fuel', exact: true })).toHaveCount(0);
+      const restaurantRead = page.waitForResponse(response => response.url().includes(`/locations/${f.locations[2]}/dashboard-period?from_date=`));
+      await page.goto('/?location=all');
+      await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled();
+      await expect(page.getByRole('heading', { name: 'The whole business. One clear view.' })).toBeVisible();
+      const restaurant = page.getByRole('row').filter({ hasText: 'Synthetic BM025B owner location C' });
+      await expect(restaurant).toContainText('Restaurant');
+      // Assert every daily item from the real bounded restaurant period response.
+      const restaurantResponse = await restaurantRead; expect(restaurantResponse.status()).toBe(200);
+      const restaurantDay = await restaurantResponse.json();
+      expect(restaurantDay.items.length).toBeGreaterThan(0); expect(restaurantDay.items.every((day: {fuel:{state:string}}) => day.fuel.state === 'not_applicable')).toBe(true);
       await page.screenshot({ path: info.outputPath(`owner-dashboard-${width}.png`), fullPage: true });
       await settled(page, root, () => page.goto(`/settings?location=${loc}`));
       await page.getByLabel('Location name', { exact: true }).fill('Synthetic BM025B renamed');
@@ -43,7 +51,7 @@ for (const width of [1280, 390]) {
       await expect(page.getByRole('option', { name: 'Synthetic Regular (grade)' })).toHaveCount(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: info.outputPath(`owner-settings-${width}.png`), fullPage: true });
-      await page.goto(`/operations?location=${loc}&date=${date()}&module=cash`); await expect(page.getByText('USD 12.34', { exact: true }).first()).toBeVisible();
+      await page.goto(`/operations?location=${loc}&date=${historicalDate}&module=cash`); await expect(page.getByText('USD 12.34', { exact: true }).first()).toBeVisible();
     } finally { await context.close(); await pool.end(); await inspect.end(); }
   });
 }
@@ -83,11 +91,12 @@ test('BM-025B transient reads, date/location/navigation races and authoritative 
   for (const locationId of f.locations.slice(0, 2)) await grantPermission(pool, f, employee, locationId, 'operations', ['view'], ['operations.*']);
   const context = await actorContext(browser, employee), loc = f.locations[0], endpoint = `/api/v1/locations/${loc}/dashboard?business_date=${date()}`;
   try {
-    const page = await context.newPage(); await settled(page, endpoint, () => page.goto(`/?location=${loc}`));
+    const page = await context.newPage();
+    const overviewAlerts = page.locator('main p[role=alert]').filter({ hasText: /^(Temporarily unavailable|Access denied or revoked)/u }); await settled(page, endpoint, () => page.goto(`/?location=${loc}`));
     await page.route(`**${endpoint}`, route => route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } }), { times: 1 });
-    await settled(page, endpoint, () => page.getByRole('button', { name: 'Refresh dashboard' }).click(), 'GET', 503);
-    await expect(page.getByRole('region', { name: /location A overview/u })).toBeVisible(); await expect(page.locator('p[role=alert]')).toContainText('Temporarily unavailable');
-    await settled(page, endpoint, () => page.getByRole('button', { name: 'Retry dashboard' }).click()); await expect(page.locator('p[role=alert]')).toHaveCount(0);
+    await settled(page, endpoint, () => page.getByRole('button', { name: 'Refresh overview' }).click(), 'GET', 503);
+    await expect(page.getByRole('region', { name: /location A overview/u })).toBeVisible(); await expect(overviewAlerts).toContainText('Temporarily unavailable');
+    await settled(page, endpoint, () => page.getByRole('button', { name: 'Refresh overview' }).click()); await expect(overviewAlerts).toHaveCount(0);
     let release: () => void = () => {}; let started: () => void = () => {};
     const blocked = new Promise<void>(resolve => { release = resolve; }), triggered = new Promise<void>(resolve => { started = resolve; });
     await page.route('**/dashboard?business_date=2026-01-02', async route => { const response = await route.fetch(); started(); await blocked; await route.fulfill({ response }); }, { times: 1 });
@@ -103,8 +112,8 @@ test('BM-025B transient reads, date/location/navigation races and authoritative 
     await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Apply', exact: true }).click()); releaseLocation();
     await expect(page.getByRole('region', { name: /location B overview/u })).toBeVisible(); await expect(page.getByRole('region', { name: /location A overview/u })).toHaveCount(0);
     await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive',version=version+1 WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3", [f.tenantId, employee.membershipId, f.locations[1]]);
-    await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Refresh dashboard' }).click(), 'GET', 404);
-    await expect(page.getByRole('region', { name: /location B overview/u })).toHaveCount(0); await expect(page.locator('p[role=alert]')).toContainText('Access denied or revoked');
+    await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Refresh overview' }).click(), 'GET', 404);
+    await expect(page.getByRole('region', { name: /location B overview/u })).toHaveCount(0); await expect(overviewAlerts).toContainText('Access denied or revoked');
     await page.goto(`/settings?location=${loc}`); await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(0);
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
@@ -128,9 +137,11 @@ test('BM-025B delegated manager/partner fields stay local; employee has personal
       const denied = await context.request.get(`/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, { headers }); expect(denied.status()).toBe(404); expect(await denied.text()).not.toContain('subtotal');
     }
     const worker = contexts[2]; if (!worker) throw Error('Employee context missing');
-    const page = await worker.newPage(); await page.goto(`/?location=${f.locations[0]}`); await expect(page.getByRole('heading', { name: 'Your daily work' })).toBeVisible();
-    for (const name of ['My entries and corrections', 'My schedule', 'My pay']) await expect(page.getByRole('link', { name, exact: true }).last()).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Settings and About' })).toHaveCount(0); await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+    const page = await worker.newPage(); await page.goto(`/?location=${f.locations[0]}`);
+    await expect(page.getByText('Operational source details', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
+    for (const path of ['/my-entries', '/schedule', '/pay']) await expect(page.locator(`main a[href="${path}"]`).first()).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Location settings' })).toHaveCount(0); await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
     await page.goto(`/settings?location=${f.locations[0]}`); await expect(page.locator('p[role=alert]')).toContainText('Access denied or revoked'); await expect(page.getByRole('textbox')).toHaveCount(0);
   } finally { await Promise.all(contexts.map(c => c.close())); await pool.end(); await inspect.end(); }
 });
@@ -203,6 +214,8 @@ test('BM-025B active support expires on the server and its timer removes protect
 test('BM-025B persisted genuine zero is distinct from missing and disabled sources', async ({ browser }) => {
   const pool = runtimePool(), inspect = inspectionPool(), f = await createHttpTenant(pool, 'Synthetic BM025B zero'), loc = f.locations[0];
   const worker = await createTenantActor(pool, f, 'employee', [loc], 'Synthetic BM025B zero employee'), context = await actorContext(browser, f.owner);
+  const supportActor = await createSupportActor(pool, inspect, f, { label: 'Synthetic zero source reviewer', mode: 'READ_ONLY', recordTypes: ['locations', 'operations'], actions: ['view'], fields: ['locations.settings', 'name', 'location_type', 'timezone', 'currency', 'operations.*'] });
+  const supportContext = await actorContext(browser, supportActor);
   try {
     const draft = await db.createScheduleVersion(pool, { sessionId: f.owner.sessionId, locationId: loc, label: 'Synthetic zero shift', idempotencyKey: randomUUID() });
     const published = await db.publishScheduleVersion(pool, { sessionId: f.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, assignments: [{ employeeLocationId: worker.employeeLocationIds[0] ?? '', localDate: date(), localStartAt: `${date()}T00:00:00`, localEndAt: `${date()}T23:59:00`, resolvedStartAt: `${date()}T00:00:00Z`, resolvedEndAt: `${date()}T23:59:00Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false }], idempotencyKey: randomUUID() });
@@ -210,12 +223,14 @@ test('BM-025B persisted genuine zero is distinct from missing and disabled sourc
     const settings = await (await context.request.get(`${root}/settings`, { headers })).json();
     expect((await context.request.post(`${root}/settings`, { headers: mutationHeaders(), data: { expected_version: settings.version, enabled: true } })).status()).toBe(200);
     const created = await context.request.post(`${root}/contributions`, { headers: mutationHeaders(), data: { business_date: date(), shift_assignment_id: published.assignmentIds[0], amount: { currency: 'USD', minor_units: '0' } } }); expect(created.status(), await created.text()).toBe(201);
-    const page = await context.newPage(), url = `/api/v1/locations/${loc}/dashboard?business_date=${date()}`;
+    // Owner still creates/changes and verifies the authoritative source. The
+    // supported source-card renderer now belongs to the scoped support workspace.
+    const page = await supportContext.newPage(), url = `/api/v1/locations/${loc}/dashboard?business_date=${date()}`;
     await settled(page, url, () => page.goto(`/?location=${loc}`));
     const card = page.locator('article').filter({ has: page.getByRole('heading', { name: 'EBT tender', exact: true }) }); await expect(card).toContainText('Complete'); await expect(card).toContainText('Subtotal: USD 0.00');
     const saved = await created.json(); expect((await context.request.post(`${root}/contributions/${saved.id}/cancellation`, { headers: mutationHeaders(), data: { expected_version: saved.version, reason: 'Synthetic coverage check' } })).status()).toBe(200);
     await settled(page, url, () => page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click()); await expect(card).toContainText('Needs attention'); await expect(card).not.toContainText('Complete');
     const latest = await (await context.request.get(`${root}/settings`, { headers })).json(); expect((await context.request.post(`${root}/settings`, { headers: mutationHeaders(), data: { expected_version: latest.version, enabled: false } })).status()).toBe(200);
     await settled(page, url, () => page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click()); await expect(card).toContainText('Disabled'); await expect(card.getByText('Subtotal: USD 0.00', { exact: true })).toHaveCount(0);
-  } finally { await context.close(); await pool.end(); await inspect.end(); }
+  } finally { await supportContext.close(); await context.close(); await pool.end(); await inspect.end(); }
 });

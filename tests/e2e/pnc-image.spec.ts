@@ -1,4 +1,4 @@
-import * as db from '../../packages/database/dist/index.js';
+import * as db from '@bm/database';
 import {readFile} from 'node:fs/promises';
 import {test,expect} from '@playwright/test';
 import {pncFixture} from '../support/pnc-ingestion-fixture.js';
@@ -15,6 +15,7 @@ for(const width of [1280,390])test(`PNC photo settings, extraction and persisted
   const client=await inspector.connect();try{await client.query('BEGIN');await client.query("SELECT set_config('app.tenant_id',$1,true)",[f.tenant]);await client.query("UPDATE bm.locations SET timezone='America/New_York' WHERE tenant_id=$1 AND id=$2",[f.tenant,f.location]);await client.query('COMMIT');}finally{client.release();}
   const page=await context.newPage();await page.setViewportSize({width,height:900});
   await page.goto('/administration?location='+f.location);const settings=page.locator('section').filter({has:page.getByRole('heading',{name:'PNC location settings',exact:true})});
+  await page.getByText('PNC Site Name & source mapping', { exact: true }).click();
   await settings.getByLabel('PNC Site Name',{exact:true}).fill(expected.site.toLowerCase());
   await settings.getByText('Use an existing verified mapping original',{exact:true}).click();
   await settings.getByLabel('Mapping evidence ID',{exact:true}).fill(await f.evidence());

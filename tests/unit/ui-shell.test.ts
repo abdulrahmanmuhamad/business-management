@@ -71,6 +71,11 @@ describe("BM-023 shell location selection", () => {
 });
 
 describe("BM-023 role labels and navigation", () => {
+  it('keeps owner destinations unique and personal workspace after administration', () => {
+    const navigation = shellNavigation('primary_owner', 'all');
+    expect(new Set(navigation.map(item => item.id)).size).toBe(navigation.length);
+    expect(navigation.filter(item => ['home', 'locations', 'people', 'schedule', 'reports', 'documents', 'administration', 'my_entries'].includes(item.id)).map(item => item.label)).toEqual(['Overview', 'Locations', 'People', 'Workforce & Pay', 'Reports', 'Documents', 'Administration', 'My Workspace']);
+  });
   it("formats every approved shell role", () => {
     expect(roleLabel("primary_owner")).toBe("Primary Owner");
     expect(roleLabel("partner")).toBe("Partner");
@@ -82,7 +87,7 @@ describe("BM-023 role labels and navigation", () => {
   it("keeps employee navigation reduced and excludes administration", () => {
     const labels = shellNavigation("employee").map((item) => item.label);
     expect(labels).toEqual([
-      "Home", "Live operations", "My entries", "My schedule", "My week", "My pay", "POS reports", "Notifications", "Documents"
+      "Home", "Transactions", "My entries", "My schedule", "My hours", "My pay", "POS reports", "Notifications"
     ]);
     expect(shellNavigation("employee").find((item) => item.id === "my_entries")?.href).toBe("/my-entries");
     expect(labels).not.toContain("Administration");
@@ -96,5 +101,12 @@ describe("BM-023 role labels and navigation", () => {
     expect(navigation.find((item) => item.id === "workforce")?.href).toBe("/workforce?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "reports")?.href).toBe("/reports?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "documents")?.href).toBeUndefined();
+  });
+  it('keeps the manager location hierarchy and personal workspace distinct', () => {
+    const navigation = shellNavigation('manager', 'location-a');
+    expect(navigation.slice(0, 6).map(item => item.label)).toEqual(['Overview', 'Operations', 'Team', 'Reports', 'Documents', 'Location Settings']);
+    expect(navigation.find(item => item.id === 'my_entries')?.href).toBe('/workspace?location=location-a');
+    expect(navigation.find(item => item.id === 'documents')?.href).toBeUndefined();
+    expect(shellNavigation('partner').find(item => item.id === 'administration')?.href).toBe('/administration');
   });
 });

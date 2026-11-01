@@ -2,6 +2,7 @@ import {
   AccessBadge,
   AppShell,
   NavigationItem,
+  OutlineIcon,
   RoleBadge,
   Sidebar,
   TopBar
@@ -21,9 +22,11 @@ import {
   type ShellRole
 } from "../lib/ui-shell";
 import { authorizedShellLocations } from "../lib/ui-shell-server";
-import { LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
+import { AccountMenu, LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
 import { activeSupportExpiry } from '../lib/support-ui';
-import { authorize } from '@bm/domain';
+import { authorizedNavigation } from '../lib/shell-capabilities';
+import { listAccessibleMemberships } from '@bm/database';
+import { policyPool } from '../lib/server-context';
 import { SupportBoundary, SupportDetails } from './support-boundary';
 
 export interface BusinessShellState {
@@ -38,7 +41,7 @@ export interface BusinessShellState {
 }
 
 interface BusinessShellProps {
-  readonly active: ShellNavigationItem["id"];
+  readonly active: ShellNavigationItem["id"] | 'account';
   readonly searchParams: Promise<{ readonly location?: string | readonly string[] }>;
   readonly children: (state: BusinessShellState) => ReactNode;
 }
@@ -70,9 +73,12 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const selectedLabel = selection.kind === "all"
     ? "All Managed Locations"
     : selection.kind === "location" ? selection.location.name : "No active location";
-  const navigation = shellNavigation(role, selection.value).filter(item=>item.id!=='reports'||locations.some(location=>
-    (selection.kind!=='location'||selection.location.locationId===location.locationId)&&
-    ['financial_reports','operations'].every(feature=>authorize(current.policy,{locationId:location.locationId,feature:feature as 'financial_reports'|'operations',action:'view',fields:[feature==='financial_reports'?'reports.*':'operations.*']}).allowed)));
+  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy,
+    locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId));
+  const businesses = supportActive ? [] : await listAccessibleMemberships(policyPool(), current.session.user.id);
+  const owner = role === 'primary_owner' || role === 'partner';
+  const primaryNavigation = role === 'manager' || owner ? navigation.filter(item => !['workforce', 'pay', 'pos', 'notifications', ...(owner ? ['operations', 'settings'] : [])].includes(item.id)) : navigation;
+  const primaryActive = (role === 'manager' || owner) && ['workforce', 'pay'].includes(active) ? 'schedule' : active;
   const options = [
     ...(canSelectAllManagedLocations(locations)
       ? [{ value: "all", label: "All Managed Locations" }]
@@ -93,11 +99,12 @@ export async function BusinessShell({ active, searchParams, children }: Business
     }>
       <nav className="primary-navigation" aria-label="Primary navigation">
         <p className="navigation-label">Workspace</p>
-        {navigation.map((item) => (
+        {primaryNavigation.map((item) => (
           <NavigationItem
             key={item.id}
             label={item.label}
-            active={item.id === active}
+            icon={item.id}
+            active={item.id === primaryActive}
             {...(item.href === undefined ? {} : { href: item.href })}
             {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
           />
@@ -105,38 +112,39 @@ export async function BusinessShell({ active, searchParams, children }: Business
       </nav>
       <nav className="account-navigation" aria-label="Account navigation">
         <p className="navigation-label">Account</p>
-        <NavigationItem label="Account security" href="/account/security" />
+        <NavigationItem label="Account security" icon="account" href="/account/security" active={active === 'account'} />
+        {supportActive ? <NavigationItem label="Technical dashboard" icon="settings" href="/platform" /> : null}
       </nav>
     </Sidebar>
   );
 
   const topBar = (
     <TopBar
-      leading={
+      leading={role === 'employee' ? undefined :
         <MobileNavigation
-          items={navigation}
-          activeId={active}
+          items={primaryNavigation}
+          activeId={primaryActive}
           userName={userName}
           role={humanRole}
         />
       }
       context={<LocationSwitcher key={selection.value} options={options} selectedValue={selection.value} />}
       account={
-        <a className="top-bar-profile" href="/account/security" aria-label={`Account security for ${userName}`}>
-          <span className="top-bar-profile__avatar" aria-hidden="true">{initials(userName)}</span>
-          <span className="top-bar-profile__copy">
-            <strong>{userName}</strong>
-            <span>{humanRole}</span>
-          </span>
-        </a>
+        <>
+          {navigation.some(item => item.id === 'notifications') ? <a className="header-notifications" href="/notifications" aria-label="Notifications"><OutlineIcon name="notifications" /></a> : null}
+          <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
+            businesses={businesses.map(business => ({ tenantId: business.tenantId, role: business.role }))}
+            selectedTenant={current.policy.tenantId ?? ''} support={supportActive} />
+        </>
       }
     />
   );
 
+  const content = children({ current, role, roleLabel: humanRole, userName, selection, selectedLabel, locations, supportActive });
   const shell = (
     <>
       <a className="skip-link" href="#main-content">Skip to main content</a>
-      <AppShell sidebar={sidebar} topBar={topBar}>
+      <div className={role === 'employee' ? 'employee-shell' : undefined}><AppShell sidebar={sidebar} topBar={topBar}>
         {supportActive ? (
           <div className="support-banner" role="status">
             <span className="support-banner__icon" aria-hidden="true">i</span>
@@ -148,17 +156,17 @@ export async function BusinessShell({ active, searchParams, children }: Business
           </div>
         ) : null}
         {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
-        {children({
-          current,
-          role,
-          roleLabel: humanRole,
-          userName,
-          selection,
-          selectedLabel,
-          locations,
-          supportActive
-        })}
+        {role === 'employee' ? <div className="employee-surface">{content}</div> : role === 'manager' ? <div className="manager-surface">
+          {active !== 'home' && <p className="manager-context">{selectedLabel} · Manager workspace</p>}
+          {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team workspace">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
+          {content}
+        </div> : owner ? <div className="owner-surface">
+          {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Workforce & Pay">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
+          {active === 'settings' && <a className="text-link" href={`/administration?location=${selection.value}&view=modules`}>Administration →</a>}
+          {content}
+        </div> : content}
       </AppShell>
+      {role === 'employee' ? <MobileNavigation items={navigation} activeId={active} userName={userName} role={humanRole} employeeTabs /> : null}</div>
     </>
   );
   return supportActive && supportExpiry

@@ -6,8 +6,8 @@ from pathlib import Path
 import sys
 
 os.umask(0o077)
-# The supported worker has one CPU. Avoid competing native thread pools under
-# that quota; oversubscription can exhaust the fixed extraction deadline.
+# Keep native pools bounded under the worker's CPU quota; oversubscription can
+# exhaust the fixed extraction deadline even when enough memory is available.
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
 if sys.version_info[:2] != (3, 12):
@@ -36,7 +36,9 @@ cv2.setNumThreads(1)
 if version("rapidocr-onnxruntime") != "1.4.4" or version("onnxruntime") != "1.31.0":
     raise RuntimeError("PNC OCR runtime version mismatch")
 model_root = packages / "rapidocr_onnxruntime" / "models"
-engine = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1, det_limit_side_len=1200, max_side_len=5000, rec_batch_num=6,
+# Two bounded intra-op workers use the service's existing 1.5-CPU allocation.
+# Keep inter-op/BLAS/OpenCV serial; the cgroup ceiling still bounds total CPU.
+engine = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1, det_limit_side_len=1200, max_side_len=5000, rec_batch_num=6,
                   det_model_path=str(model_root / "ch_PP-OCRv4_det_infer.onnx"),
                   rec_model_path=str(model_root / "ch_PP-OCRv4_rec_infer.onnx"),
                   cls_model_path=str(model_root / "ch_ppocr_mobile_v2.0_cls_infer.onnx"))

@@ -10,6 +10,15 @@ const compose = read("infra/staging/compose.yaml");
 const caddy = read("infra/staging/Caddyfile");
 
 describe("V1 staging deployment package", () => {
+  it("keeps the four-CPU application budget while reserving measured OCR capacity",()=>{
+    const limit=(service:string)=>{
+      const section=compose.split(`  ${service}:`)[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
+      return Number(/cpus: "([\d.]+)"/u.exec(section)?.[1]);
+    };
+    expect(limit('postgres')+limit('web')+limit('worker')).toBe(4);
+    expect(limit('worker')).toBeGreaterThanOrEqual(1.5);
+    expect(limit('web')).toBeGreaterThanOrEqual(1);
+  });
   it("publishes only Caddy HTTP/HTTPS ports and leaves PostgreSQL internal", () => {
     expect(compose).toContain('${BM_HTTP_BIND:?set BM_HTTP_BIND}:${BM_HTTP_PORT:?set BM_HTTP_PORT}:80');
     expect(compose.match(/\$\{BM_HTTPS_BIND:\?set BM_HTTPS_BIND\}:\$\{BM_HTTPS_PORT:\?set BM_HTTPS_PORT\}:443/gu)).toHaveLength(2);
@@ -184,13 +193,17 @@ describe("V1 staging deployment package", () => {
     }
   });
 
-  it("does not alter the historical migration inventory", () => {
+  it("preserves the historical inventory and appends scoped support schedule reads", () => {
     const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(92);
-    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 92 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations).toHaveLength(99);
+    expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 99 }, (_, index) => String(index + 1).padStart(3, "0")));
+    expect(migrations[94]).toBe("095_bounded_dashboard_period.sql");
+    expect(migrations[95]).toBe("096_bounded_permission_ancestry.sql");
+    expect(migrations[96]).toBe("097_day_scoped_operation_heads.sql");
+    expect(migrations[97]).toBe("098_bounded_report_notification_target.sql");
     expect(migrations[71]).toBe("072_mg05_capture_security_invalidation.sql");
     expect(migrations[72]).toBe("073_pnc_genuine_image_adapter.sql");
-    expect(migrations.at(-1)).toBe("092_bm027_report_location_identity.sql");
+    expect(migrations.at(-1)).toBe("099_scoped_support_schedule_reads.sql");
     const original = spawnSync("git", ["cat-file", "--batch"], {
       input: migrations.slice(0, 76).map(name => `c961cd2441f3dd7966911ff70683917b616020b8:packages/database/migrations/${name}`).join("\n") + "\n",
       maxBuffer: 20_000_000
@@ -212,6 +225,9 @@ describe("V1 staging deployment package", () => {
   });
 
   it.each([
+    ['6eee7a84e65551233a5df3bb7248b9e8cacce02e', 95],
+    ['5781efb9a33f63cb8065f3cea890897a45f51ec1', 94],
+    ['c8a82c979473e1a245fcd36af561d9ef161e17a0', 92],
     ['0d07e5a9b8dc84ffbea782370cb026816eb6c31c', 74],
     ['b67f7e95537a2baeae6f327e7e44cad876c596f2', 72],
     ['b2404d88ec38cb69da481fff7ea31ae18e406fd3', 70],
@@ -226,7 +242,7 @@ describe("V1 staging deployment package", () => {
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "092_bm027_report_location_identity.sql";
+    const head = "099_scoped_support_schedule_reads.sql";
     expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
     expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
     expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
@@ -267,7 +283,9 @@ describe("V1 staging deployment package", () => {
       expect(run().status).toBe(0);
       expect(run("052_v1_controlled_user_enrollment.sql").status).toBe(0);
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
-      const currentHead = "092_bm027_report_location_identity.sql";
+      writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "093_pos_void_lock_compatibility.sql" }));
+      expect(run("093_pos_void_lock_compatibility.sql").status).toBe(0);
+      const currentHead = "099_scoped_support_schedule_reads.sql";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");

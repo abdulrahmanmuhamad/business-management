@@ -143,17 +143,24 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("fc143d23c6142e5bac93f90044e127e5f7845661c95ba763e2b8c39d9dd7cb76");
+      .toBe("cfc2a045316ff52a6815780945a246fe0e32f55f62028b4d3651b41d6a28adf1");
+    const periodParent=execFileSync('git',['show','267d9d8b6598e7e11987d0d4b8143a543878d52e:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(periodParent).digest('hex')).toBe('fc143d23c6142e5bac93f90044e127e5f7845661c95ba763e2b8c39d9dd7cb76');
+    const withoutPeriod=JSON.parse(canonical.toString('utf8'));
+    expect(withoutPeriod.paths['/locations/{locationId}/dashboard-period'].get.responses['200'].content['application/json'].schema).toEqual({$ref:'#/components/schemas/LocationDashboardPeriod'});
+    Reflect.deleteProperty(withoutPeriod.paths,'/locations/{locationId}/dashboard-period');
+    Reflect.deleteProperty(withoutPeriod.components.schemas,'LocationDashboardPeriod');
+    expect(withoutPeriod).toEqual(JSON.parse(periodParent.toString('utf8')));
     const bm027BParent=execFileSync('git',['show','aa52b48c896c5626ab0d106db93fb19d20558948:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(bm027BParent).digest('hex')).toBe('74187e691820e770f3c4e306cef7111728facc0131386e2d2cff9788ac268006');
-    const presentationDelta=JSON.parse(canonical.toString('utf8')),beforePresentation=JSON.parse(bm027BParent.toString('utf8'));
+    const presentationDelta=JSON.parse(JSON.stringify(withoutPeriod)),beforePresentation=JSON.parse(bm027BParent.toString('utf8'));
     Reflect.deleteProperty(presentationDelta.paths['/reports'],'get');
     Reflect.deleteProperty(presentationDelta.paths,'/reports/{reportId}/history');
     presentationDelta.paths['/reports/{reportId}/download']=beforePresentation.paths['/reports/{reportId}/download'];
     expect(presentationDelta).toEqual(beforePresentation);
     const bm027Parent=execFileSync('git',['show','41ca8957731c8c424db39cdb85f256b15bc9dcd8:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(bm027Parent).digest('hex')).toBe('e352ce7f5773c4414cafdc124511a32bd9fe05ca5235adda2561fcab4aa4d9d0');
-    const reportingDelta=JSON.parse(canonical.toString('utf8')),beforeReporting=JSON.parse(bm027Parent.toString('utf8'));
+    const reportingDelta=JSON.parse(JSON.stringify(withoutPeriod)),beforeReporting=JSON.parse(bm027Parent.toString('utf8'));
     for(const path of Object.keys(reportingDelta.paths).filter(path=>path.startsWith('/reports'))){
       if(path in beforeReporting.paths)reportingDelta.paths[path]=beforeReporting.paths[path];else Reflect.deleteProperty(reportingDelta.paths,path);
     }

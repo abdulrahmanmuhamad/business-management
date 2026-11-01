@@ -113,6 +113,9 @@ importers:
 
   .:
     devDependencies:
+      '@bm/database':
+        specifier: workspace:*
+        version: link:packages/database
       '@levischuck/tiny-cbor':
         specifier: 0.2.11
         version: 0.2.11

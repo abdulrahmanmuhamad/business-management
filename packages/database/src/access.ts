@@ -208,12 +208,21 @@ export async function loadEffectiveGrants(
     location_id: string | null; feature: PermissionFeature; actions: PermissionAction[];
     fields: string[]; can_delegate: boolean;
   }>(
-    `WITH RECURSIVE candidate AS (
+    `WITH RECURSIVE relevant_membership(id) AS (
+       SELECT $1::uuid
+       UNION
+       SELECT grant_row.granted_by_membership_id
+       FROM bm.permission_grants grant_row
+       JOIN relevant_membership child ON child.id = grant_row.membership_id
+       WHERE grant_row.tenant_id = bm.current_tenant_id()
+         AND grant_row.granted_by_membership_id IS NOT NULL
+     ), candidate AS (
        SELECT grant_row.*, membership.role AS membership_role, membership.protected_primary
        FROM bm.permission_grants grant_row
        JOIN bm.tenant_memberships membership
          ON membership.tenant_id = grant_row.tenant_id AND membership.id = grant_row.membership_id
-       WHERE membership.status = 'active' AND grant_row.revoked_at IS NULL
+       WHERE grant_row.membership_id IN (SELECT id FROM relevant_membership)
+         AND membership.status = 'active' AND grant_row.revoked_at IS NULL
          AND grant_row.starts_at <= statement_timestamp()
          AND (grant_row.ends_at IS NULL OR statement_timestamp() < grant_row.ends_at)
      ), role_valid AS (

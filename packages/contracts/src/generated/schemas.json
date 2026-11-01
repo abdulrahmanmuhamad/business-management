@@ -13412,6 +13412,31 @@
         "lottery"
       ]
     },
+    "LocationDashboardPeriod": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "through_date": {
+          "$ref": "#/$defs/Date"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 31,
+          "items": {
+            "$ref": "#/$defs/LocationDashboard"
+          }
+        }
+      },
+      "required": [
+        "from_date",
+        "through_date",
+        "items"
+      ]
+    },
     "ManagedDashboard": {
       "type": "object",
       "additionalProperties": false,

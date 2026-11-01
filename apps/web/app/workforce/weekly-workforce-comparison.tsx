@@ -55,6 +55,7 @@ interface WeeklyItem extends ApiRecord {
 }
 
 interface Props {
+  readonly initialDate?: string;
   readonly locationId: string;
   readonly timezone: string;
   readonly managementScope: boolean;
@@ -139,9 +140,9 @@ function queryFor(
   return `${base}?${query.toString()}`;
 }
 
-export function WeeklyWorkforceComparison({ locationId, timezone, managementScope, onOpenRecord }: Props) {
+export function WeeklyWorkforceComparison({ locationId, timezone, managementScope, onOpenRecord, initialDate = "" }: Props) {
   const currentMonday = mondayFor(dateInTimezone(new Date(), timezone));
-  const [week, setWeek] = useState(currentMonday);
+  const [week, setWeek] = useState(() => initialDate ? mondayFor(initialDate) : currentMonday);
   const [employee, setEmployee] = useState("");
   const [status, setStatus] = useState("");
   const [data, setData] = useState<WeeklyResponse | null>(null);

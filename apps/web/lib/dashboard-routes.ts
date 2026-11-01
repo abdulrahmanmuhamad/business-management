@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { databaseErrorCode, getLocationDashboard, getManagedDashboard, getLocationSettings, updateLocationSettings, getTechnicalDashboard } from "@bm/database";
+import { databaseErrorCode, dashboardPeriodDates, getLocationDashboardPeriod, getLocationDashboard, getManagedDashboard, getLocationSettings, updateLocationSettings, getTechnicalDashboard } from "@bm/database";
 import { requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import { authenticatedContext, policyPool } from "./server-context";
 import { fuelDate } from "./fuel-api";
@@ -29,7 +29,7 @@ async function current(request:Request) {
   if(value===undefined)return error("UNAVAILABLE",503);
   if(value===null)return error("UNAUTHENTICATED",401);
   const limited=request.method==="GET"?consumeBusinessReadRateLimit({actorUserId:value.session.user.id,tenantId:value.policy.tenantId??"platform",
-    sessionId:value.session.session.id,supportGrantId:value.policy.supportGrantId??null,locationId:new URL(request.url).pathname,operation:"dashboard.read"}):
+    sessionId:value.session.session.id,supportGrantId:value.policy.supportGrantId??null,locationId:new URL(request.url).pathname.replace(/\/dashboard-period$/u,"/dashboard"),operation:"dashboard.read"}):
     consumeBusinessMutationRateLimit({actorUserId:value.session.user.id,tenantId:value.policy.tenantId??"platform",operation:"location.settings"});
   return limited.allowed?value:error("RATE_LIMITED",429);
 }
@@ -39,6 +39,17 @@ export async function locationDashboardGET(request:Request,context:Params) {
   if(uuidString(locationId)===null)return error("NOT_FOUND",404);
   if(query.size!==1||!fuelDate(date))return error("INVALID_REQUEST",400);
   try{return response(await getLocationDashboard(policyPool(),{...posSession(value),locationId,businessDate:date}));}catch(e){return failure(e);}
+}
+export async function locationDashboardPeriodGET(request:Request,context:Params) {
+  const value=await current(request);if(value instanceof Response)return value;
+  const {locationId}=await context.params,query=new URL(request.url).searchParams;
+  if(uuidString(locationId)===null)return error("NOT_FOUND",404);
+  const fromDate=query.get("from_date"),throughDate=query.get("through_date");
+  if(query.size!==2||query.getAll("from_date").length!==1||query.getAll("through_date").length!==1||
+    !fromDate||!throughDate)return error("INVALID_REQUEST",400);
+  try{dashboardPeriodDates(fromDate,throughDate);}catch{return error("INVALID_REQUEST",400);}
+  try{return response(await getLocationDashboardPeriod(policyPool(),{...posSession(value),locationId,fromDate,throughDate}));}
+  catch(e){return failure(e);}
 }
 export async function managedDashboardGET(request:Request) {
   const value=await current(request);if(value instanceof Response)return value;

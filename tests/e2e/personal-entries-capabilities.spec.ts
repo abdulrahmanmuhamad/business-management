@@ -104,7 +104,8 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await employeePage.setViewportSize({ width: 1366, height: 820 });
     await employeePage.goto("/my-entries");
     await expect(employeePage.getByRole("heading", { name: "My Entries", exact: true })).toBeVisible();
-    await expect(employeePage.getByRole("link", { name: "Live operations", exact: true })).toBeVisible();
+    // The fixture has lost its location assignment; only its personal history is authorized.
+    await expect(employeePage.getByRole("link", { name: "Transactions", exact: true })).toHaveCount(0);
     await expect(employeePage.getByRole("link", { name: "My entries", exact: true })).toBeVisible();
     await expect(employeePage.getByText("personal-entry-browser location A", { exact: false }).first()).toBeVisible();
     const readHeaders={origin:"http://localhost:3100","sec-fetch-site":"same-origin"};

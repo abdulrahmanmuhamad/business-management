@@ -255,3 +255,24 @@ The de93 gate/load receipts remain attributed to de93. Final-candidate Linux
 image identity and required final validation must be recorded separately;
 neither this fixture repair nor a passing gate establishes load/recovery or
 BM-028/029/030 acceptance.
+
+The retained startup failure was reproduced in one fresh isolated restoration
+of the same frozen dump and packaged098 migration. With no table analysis yet,
+the private non-Payroll `reporting_calendar_context` read hit the unchanged
+five-second client budget twice; PostgreSQL logged matching4975ms statement
+cancellations in that function. The fully authorized calendar read succeeded.
+After explicit `ANALYZE`, the restricted read took8.79/3.79ms and the full read
+2.16ms. Successful calendar rows agree, and every business-table count, financial
+sum, durable-job digest and function definition remained identical. The source
+dump's raw-byte hash matches the original frozen boundary; an initial diagnostic
+field hashing Buffer JSON is separately corrected in a retained byte receipt.
+
+The ignored isolated fixture preparation omitted post-restore statistics;
+automatic analysis during the failed startup explains the later transition to
+fast reads but is not sufficient preparation for users. The recovery runbook now
+requires explicit statistics preparation before restored application/worker
+traffic, following PostgreSQL18 documentation. No application/schema/permission,
+financial arithmetic, CPU allocation, pool/query/OCR/lease or workload threshold
+change is adopted. A representative normal-worker startup queue check and then
+the full canonical workload remain required; the diagnostic alone does not
+close startup/export performance acceptance.

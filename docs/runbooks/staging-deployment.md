@@ -255,6 +255,18 @@ Mount the offline-held age identity only for verification and run:
   and SHA against the restored tree, and strictly drop only that disposable
   database plus all plaintext on EXIT/INT/TERM. Cleanup failure fails the drill.
 
+Before a restored database serves application traffic or a representative load,
+prepare its optimizer statistics in the secured recovery environment. Default
+PostgreSQL dumps omit those statistics. After restore and the approved forward
+migrations, run `ANALYZE` against the exact restored database with the existing
+protected administrative connection, then verify table statistics and unchanged
+business counts, migration identity and financial reconciliation. Record this
+step and its duration as part of recovery; do not wait for automatic analysis
+while users or workers encounter avoidable timeouts. This does not authorize
+maintenance on the live database or change application query/lease budgets.
+See [PostgreSQL18 pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html)
+and [pg_dump statistics options](https://www.postgresql.org/docs/18/app-pgdump.html).
+
 Retain 14 daily, 8 weekly and 12 monthly verified backup sets unless the data owner
 approves a stricter policy. Do not automate deletion until an off-host copy and a
 newer verified restore both exist. The staging assumption is RPO <=24 hours and

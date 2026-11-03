@@ -507,16 +507,16 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       await client.query("SET LOCAL ROLE bm_queue_executor");
       await client.query("SELECT set_config('app.actor_id',$1,true)", [manager.userId]);
       await client.query(
-        "SELECT bm.queue_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
+        "SELECT bm.record_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
         [target.tenantId, target.locationA, queued]);
       await client.query("SELECT set_config('app.actor_id',$1,true)", [target.owner.userId]);
       await client.query(
-        "SELECT bm.queue_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
+        "SELECT bm.record_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
         [target.tenantId, target.locationA, ownerOwn]);
       // A self-only kind is not queued when someone else's subject is acted on.
       await client.query("SELECT set_config('app.actor_id',$1,true)", [manager.userId]);
       await client.query(
-        "SELECT bm.queue_owner_confirmation($1,$2,'own_pay_rate','employee_rate',$3,$4,true)",
+        "SELECT bm.record_owner_confirmation($1,$2,'own_pay_rate','employee_rate',$3,$4,true)",
         [target.tenantId, target.locationA, randomUUID(), target.owner.membershipId]);
       await client.query("COMMIT");
     } finally { client.release(); }

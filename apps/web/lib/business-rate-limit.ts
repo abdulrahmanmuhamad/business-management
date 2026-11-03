@@ -10,6 +10,7 @@ const MAXIMUM_RATE_LIMIT_ENTRIES = 10_000;
 export type BusinessMutationOperation =
   | "reports.request"
   | "notifications.write"
+  | "owner_confirmations.write"
   | "location.settings"
   | "pnc.reconciliation.mutate"
   | "operations.lottery.mutate"
@@ -57,6 +58,7 @@ export type BusinessMutationOperation =
 export type BusinessReadOperation =
   | "reports.read"
   | "notifications.read"
+  | "owner_confirmations.read"
   | "dashboard.read"
   | "pnc.reconciliation.read"
   | "operations.lottery.read"

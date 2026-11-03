@@ -497,6 +497,45 @@ afterAll(async () => {
 });
 
 describe("MG-04 Payout Foundation persistence and policy", () => {
+  it("queues non-owner work for the primary owner, who confirms it once", async () => {
+    const target = await fixture("owner-queue");
+    const manager = await actorAt(target, "manager", [target.locationA]);
+    const queued = randomUUID(), ownerOwn = randomUUID();
+    const client = await inspector.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE bm_queue_executor");
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [manager.userId]);
+      await client.query(
+        "SELECT bm.queue_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
+        [target.tenantId, target.locationA, queued]);
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [target.owner.userId]);
+      await client.query(
+        "SELECT bm.queue_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
+        [target.tenantId, target.locationA, ownerOwn]);
+      // A self-only kind is not queued when someone else's subject is acted on.
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [manager.userId]);
+      await client.query(
+        "SELECT bm.queue_owner_confirmation($1,$2,'own_pay_rate','employee_rate',$3,$4,true)",
+        [target.tenantId, target.locationA, randomUUID(), target.owner.membershipId]);
+      await client.query("COMMIT");
+    } finally { client.release(); }
+    const rows = await inspector.query<{ target_id: string }>(
+      "SELECT target_id FROM bm.owner_confirmations WHERE tenant_id=$1", [target.tenantId]);
+    expect(rows.rows.map((row) => row.target_id)).toEqual([queued]);
+    const appQuery = <T extends object>(text: string, values: unknown[]) =>
+      withApplicationTransaction(pool, (app) => app.query<T>(text, values));
+    const asApp = await appQuery<{ result: { id: string }[] }>(
+      "SELECT bm.list_owner_confirmations($1,50) AS result", [target.owner.sessionId]);
+    expect(asApp.rows[0]?.result).toHaveLength(1);
+    await expect(appQuery("SELECT bm.list_owner_confirmations($1,50)", [manager.sessionId]))
+      .rejects.toMatchObject({ code: "42501" });
+    const id = asApp.rows[0]?.result[0]?.id as string;
+    await appQuery("SELECT bm.resolve_owner_confirmation($1,$2,'confirmed')", [target.owner.sessionId, id]);
+    await expect(appQuery("SELECT bm.resolve_owner_confirmation($1,$2,'confirmed')",
+      [target.owner.sessionId, id])).rejects.toMatchObject({ code: "BM404" });
+  });
+
   it("refuses payouts above the $2,000 location cap unless a manager or owner confirms", async () => {
     const target = await fixture("large-cap");
     const at = (minorUnits: string, confirmed = false) => payoutInput(target, {

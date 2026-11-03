@@ -1,5 +1,6 @@
 "use client";
 
+import { AwaitingOwnerApproval } from '../owner-confirmation-queue';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ShellRole } from "../../lib/ui-shell";
 import { apiGet, apiSend, displayDateTime, displayMoney, idleState, idempotencyKey, moneyMinorUnits, today, toInstant, valueOf, type ApiRecord, type ApiState, type PageResult } from "../module-client-utils";
@@ -269,6 +270,7 @@ export function PayClient({ locationId, locationName, role, personalOnly = false
   if (denied) return <section className="module-card"><h1>{role === 'employee' ? 'My Pay & Advances' : 'Pay, Advances And Repayments'}</h1><p role="alert">Access denied or revoked. Protected pay information and submission controls have been cleared.</p><a className="text-link" href="/pay">Reload current pay access</a></section>;
   return (
     <div className="module-stack">
+      <AwaitingOwnerApproval />
       <section className="module-hero" aria-labelledby="pay-heading">
         <p className="module-eyebrow">{locationName}</p>
         <h1 id="pay-heading">{personal ? "My Pay & Advances" : managerAuthority ? "Team Pay & Advances" : "Pay, Advances And Repayments"}</h1>

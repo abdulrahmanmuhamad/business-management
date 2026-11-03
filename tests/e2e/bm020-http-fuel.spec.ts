@@ -14,7 +14,7 @@ test("BM-020 authenticated HTTP oracle, strict decimal contracts, coverage and c
     const config=await configs.json() as {items:{id:string;kind:string;label:string;grade_id:string|null}[]};
     const grade=config.items.find(i=>i.kind==="grade"&&i.label==="Regular");expect(grade).toBeDefined();
     const gradeId=grade?.id??"",tankId=config.items.find(i=>i.kind==="tank"&&i.grade_id===gradeId)?.id??"";
-    const date=new Date().toISOString().slice(0,10),occurred_at=`${date}T12:00:00Z`;
+    const date=new Date().toISOString().slice(0,10),occurred_at=`${date}T${new Date().getUTCHours()>=13?"12:00":"00:00"}:00Z`;
     const worksheetQuery=`business_date=${date}&grade_id=${gradeId}&tank_id=${tankId}`;
     const contributed:string[]=[];
     for(const [index,[kind,gallons]] of [["opening","8500"],["delivery","3000"],["delivery","2000"],["sold","4200"]].entries()){

@@ -1,6 +1,6 @@
 import { withApplicationTransaction, type DatabasePool } from './pool.js';
 
-export type OwnerConfirmationKind = 'own_unscheduled_hours' | 'own_pay_rate' | 'own_advance' | 'payroll_payout';
+export type OwnerConfirmationKind = 'own_unscheduled_hours' | 'own_pay_rate' | 'own_advance' | 'payroll_payout' | 'payroll_allocation';
 export interface OwnerConfirmation {
   readonly id: string; readonly kind: OwnerConfirmationKind; readonly target_type: string;
   readonly target_id: string; readonly created_at: string;
@@ -17,8 +17,12 @@ async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown
 export function listOwnerConfirmations(pool: DatabasePool, input: { sessionId: string; limit?: number }) {
   return call<readonly OwnerConfirmation[]>(pool, 'SELECT bm.list_owner_confirmations($1,$2) AS result', [input.sessionId, input.limit ?? 50]);
 }
-export function resolveOwnerConfirmation(pool: DatabasePool, input: { sessionId: string; id: string; decision: 'confirmed' | 'reversed' }) {
+export function resolveOwnerConfirmation(pool: DatabasePool, input: { sessionId: string; id: string; decision: 'confirmed' }) {
   return call<{ id: string; status: string }>(pool, 'SELECT bm.resolve_owner_confirmation($1,$2,$3) AS result', [input.sessionId, input.id, input.decision]);
+}
+/** Runs the existing undo path for the item and marks it reversed, in one transaction. A reason is required. */
+export function reverseOwnerConfirmation(pool: DatabasePool, input: { sessionId: string; id: string; reason: string }) {
+  return call<{ id: string; status: string }>(pool, 'SELECT bm.reverse_owner_confirmation($1,$2,$3) AS result', [input.sessionId, input.id, input.reason]);
 }
 export function myPendingOwnerConfirmations(pool: DatabasePool, input: { sessionId: string }) {
   return call<readonly OwnerConfirmation[]>(pool, 'SELECT bm.my_pending_owner_confirmations($1) AS result', [input.sessionId]);

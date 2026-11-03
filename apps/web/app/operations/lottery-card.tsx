@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { apiGet, apiSend, idempotencyKey, ApiRequestError, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
 import { lotteryMinorUnits } from "../../lib/lottery-api";
 
 const components = [["lottery_sales","Lottery Sales"],["lottery_payouts","Lottery Payouts"],["scratch_off_sales","Scratch-Off Sales"]] as const;
@@ -13,7 +13,7 @@ export function lotteryDisplay(units:string,precision:number,signed=false):strin
   const value=BigInt(units),digits=(value<0n?-value:value).toString().padStart(precision+1,"0");
   return `${value<0n?"-":signed&&value>0n?"+":""}${precision===0?digits:`${digits.slice(0,-precision)}.${digits.slice(-precision)}`}`;
 }
-export function LotteryCard({locationId,businessDate,enabled,settingsVersion,canSettings,onSettings}:{readonly locationId:string;readonly businessDate:string;readonly enabled:boolean;readonly settingsVersion:number;readonly canSettings:boolean;readonly onSettings:(settings:{enabled:boolean;version:number})=>void}) {
+export function LotteryCard({locationId,businessDate,enabled,settingsVersion,canSettings,onSettings,canConfirmLarge=false}:{readonly canConfirmLarge?:boolean;readonly locationId:string;readonly businessDate:string;readonly enabled:boolean;readonly settingsVersion:number;readonly canSettings:boolean;readonly onSettings:(settings:{enabled:boolean;version:number})=>void}) {
   const root=`/api/v1/locations/${locationId}/lottery`;
   const [on,setOn]=useState(enabled),[version,setVersion]=useState(settingsVersion),[day,setDay]=useState<Day|null>(null);
   const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[selected,setSelected]=useState<ApiRecord|null>(null);
@@ -71,6 +71,7 @@ export function LotteryCard({locationId,businessDate,enabled,settingsVersion,can
     const cellKey=`${component}:${field}`;
     const units=action==="cancel"?null:lotteryMinorUnits(action==="create"?(drafts[cellKey]??""):amount,day.currency_precision);
     if(action!=="cancel"&&units===null){setMessage("Enter an exact nonnegative amount using the location currency precision.");return;}
+    if(units!==null){const large=confirmLargeAmount(units,canConfirmLarge,await loadLargeLimit(locationId));if(!large.ok){setMessage(large.message);return;}}
     const body=action==="create"?{business_date:businessDate,component,field,amount:{currency:day.currency,minor_units:units}}:
       {expected_version:selected?.version,reason,...(action==="correct"?{amount:{currency:day.currency,minor_units:units}}:{})};
     const g=++generation.current;setBusy(true);setViewing(false);

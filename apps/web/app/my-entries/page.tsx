@@ -11,7 +11,7 @@ interface MyEntriesPageProps {
 export default async function MyEntriesPage({ searchParams }: MyEntriesPageProps) {
   return (
     <BusinessShell active="my_entries" searchParams={searchParams}>
-      {({ current }) => <div key={`${current.session.user.id}:${current.policy.tenantId ?? "none"}`}><MyEntriesClient /><FuelHistory/><EbtHistory/><LotteryHistory/></div>}
+      {({ current, role }) => <div key={`${current.session.user.id}:${current.policy.tenantId ?? "none"}`}><MyEntriesClient /><FuelHistory/><EbtHistory canConfirmLarge={["manager","partner","primary_owner"].includes(role)}/><LotteryHistory canConfirmLarge={["manager","partner","primary_owner"].includes(role)}/></div>}
     </BusinessShell>
   );
 }

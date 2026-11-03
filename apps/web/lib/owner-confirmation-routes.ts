@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { databaseErrorCode, getLocationAmountLimit, setLocationAmountLimit, listOwnerConfirmations, myPendingOwnerConfirmations, resolveOwnerConfirmation } from '@bm/database';
+import { databaseErrorCode, getLocationAmountLimit, setLocationAmountLimit, listOwnerConfirmations, myPendingOwnerConfirmations, resolveOwnerConfirmation, reverseOwnerConfirmation } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
 import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
@@ -40,11 +40,18 @@ export async function ownerConfirmationPOST(request: Request, context: { params:
   const { confirmationId } = await context.params;
   if (uuidString(confirmationId) === null) return error('NOT_FOUND', 404);
   if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
-  const body = await readPosJson(request).catch(() => null) as { decision?: unknown } | null;
-  if (body === null || typeof body !== 'object' || Object.keys(body).length !== 1 ||
-      (body.decision !== 'confirmed' && body.decision !== 'reversed')) return error('INVALID_REQUEST', 400);
-  try { return response(await resolveOwnerConfirmation(policyPool(), { sessionId: c.session.session.id, id: confirmationId, decision: body.decision })); }
-  catch (e) { return failure(e); }
+  const body = await readPosJson(request).catch(() => null) as { decision?: unknown; reason?: unknown } | null;
+  if (body === null || typeof body !== 'object') return error('INVALID_REQUEST', 400);
+  const keys = Object.keys(body).sort().join(',');
+  const sessionId = c.session.session.id;
+  try {
+    if (body.decision === 'confirmed' && keys === 'decision')
+      return response(await resolveOwnerConfirmation(policyPool(), { sessionId, id: confirmationId, decision: 'confirmed' }));
+    if (body.decision === 'reversed' && keys === 'decision,reason' && typeof body.reason === 'string' &&
+        body.reason.trim().length >= 1 && body.reason.length <= 500)
+      return response(await reverseOwnerConfirmation(policyPool(), { sessionId, id: confirmationId, reason: body.reason.trim() }));
+    return error('INVALID_REQUEST', 400);
+  } catch (e) { return failure(e); }
 }
 /** Anyone: their own items still awaiting owner approval. */
 export async function myOwnerConfirmationsGET(request: Request) {

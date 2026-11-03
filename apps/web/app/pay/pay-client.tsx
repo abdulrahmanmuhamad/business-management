@@ -12,6 +12,7 @@ interface PayClientProps {
   readonly locationId: string;
   readonly locationName: string;
   readonly role: ShellRole;
+  readonly timezone?: string;
   readonly personalOnly?: boolean; readonly managerAuthority?: { readonly view: boolean; readonly create: boolean; readonly approve: boolean; readonly discoverPeople: boolean; readonly recordPayment: boolean };
 }
 
@@ -49,7 +50,7 @@ function hasRecordedAdvancePayment(item: ApiRecord): boolean {
   return Array.isArray(item.payment_event_ids) && item.payment_event_ids.length > 0 || typeof item.payment_event_id === 'string' && item.payment_event_id.length > 0;
 }
 
-export function PayClient({ locationId, locationName, role, personalOnly = false, managerAuthority }: PayClientProps) {
+export function PayClient({ locationId, locationName, role, timezone, personalOnly = false, managerAuthority }: PayClientProps) {
   const personal = personalOnly || role === "employee";
   const [ownPay, setOwnPay] = useState<readonly ApiRecord[]>([]);
   const [ownAdvances, setOwnAdvances] = useState<readonly ApiRecord[]>([]);
@@ -134,7 +135,7 @@ export function PayClient({ locationId, locationName, role, personalOnly = false
       await apiSend("/api/v1/me/advances", "POST", {
         employee_location_id: String(form.get("employee_location_id") ?? ""),
         requested_amount: { currency: "USD", minor_units: amount },
-        requested_date: String(form.get("requested_date") ?? today()),
+        requested_date: String(form.get("requested_date") ?? today(timezone)),
         ...(role === 'manager' ? {} : { notes: String(form.get("notes") ?? "") })
       }, idempotencyKey("own-advance"));
       setStatus({ tone: "success", message: "Advance request submitted. Approval is not a paid status." });
@@ -291,7 +292,7 @@ export function PayClient({ locationId, locationName, role, personalOnly = false
           <h2>Own Advance Request</h2>
           <Field label="Work location"><select name="employee_location_id">{ownEmployeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized work assignment ${index + 1}`}</option>)}</select></Field>
           <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="200.00" /></Field>
-          <Field label="Requested date"><input name="requested_date" type="date" defaultValue={today()} /></Field>
+          <Field label="Requested date"><input name="requested_date" type="date" defaultValue={today(timezone)} /></Field>
           {role !== 'manager' && <Field label="Notes"><textarea name="notes" rows={3} /></Field>}
           <button className="module-button" disabled={busy} type="submit">Request Advance</button>
         </form>}

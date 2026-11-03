@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { apiGet, apiSend, idempotencyKey, ApiRequestError, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
 import { ebtMinorUnits } from "../../lib/ebt-api";
 
 interface Day { business_date:string; currency_precision:number; timezone:string; subtotal:{currency:string;minor_units:string};
@@ -9,11 +9,11 @@ function money(units:string,precision:number):string {
   if(precision===0)return units;
   const digits=units.padStart(precision+1,"0");return `${digits.slice(0,-precision)}.${digits.slice(-precision)}`;
 }
-interface EbtCardProps { readonly locationId: string; readonly businessDate: string }
+interface EbtCardProps { readonly locationId: string; readonly businessDate: string; readonly canConfirmLarge?: boolean }
 export function EbtCard(props: EbtCardProps) {
   return <EbtDayCard key={props.locationId+":"+props.businessDate} {...props}/>;
 }
-function EbtDayCard({locationId,businessDate}: EbtCardProps) {
+function EbtDayCard({locationId,businessDate,canConfirmLarge=false}: EbtCardProps) {
   const [day,setDay]=useState<Day|null>(null),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
   const [selected,setSelected]=useState<ApiRecord|null>(null),[history,setHistory]=useState<ApiRecord[]>([]),[next,setNext]=useState<string|null>(null);
   const [draft,setDraft]=useState<{amount:string;reason:string;recordId:string|null}|null>(null);
@@ -82,6 +82,7 @@ function EbtDayCard({locationId,businessDate}: EbtCardProps) {
     const units=action==="cancel"?null:ebtMinorUnits(String(data.get("amount")??""),day.currency_precision);
     if(action!=="cancel"&&units===null){setMessage("Enter a nonnegative amount using the location currency precision.");return;}
     const amount={currency:day.subtotal.currency,minor_units:units};
+    if(units!==null){const large=confirmLargeAmount(units,canConfirmLarge,await loadLargeLimit(locationId));if(!large.ok){setMessage(large.message);return;}}
     const body=action==="create"?{business_date:businessDate,shift_assignment_id:shift,amount}:
       {expected_version:selected?.version,...(action==="correct"?{amount}:{}),reason:String(data.get("reason")??"")};
     const url=action==="create"?`${root}/contributions`:`${root}/contributions/${recordId}/${action==="correct"?"corrections":"cancellation"}`;

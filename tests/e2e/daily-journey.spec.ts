@@ -19,7 +19,7 @@ for (const width of [1280, 390]) test(`BM-024B persisted Fuel, date context and 
     for (const [kind, gallons] of [["opening", "8500"], ["delivery", "3000"], ["delivery", "2000"], ["sold", "4200"], ["closing", "9250"]]) {
       await form.getByLabel("Reading type").selectOption(kind ?? "");
       await form.getByLabel("Gallons", { exact: true }).fill(gallons ?? "");
-      await form.getByLabel("Fuel occurred at").fill(`${date}T12:00`);
+      await form.getByLabel("Fuel occurred at").fill(`${date}T${new Date().getUTCHours()>=13?"12:00":"00:00"}`);
       await form.getByRole("button", { name: "Save Fuel contribution", exact: true }).click();
       await expect(card.getByRole("status")).toHaveText("Fuel contribution saved. History retained.");
     }

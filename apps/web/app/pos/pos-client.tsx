@@ -30,6 +30,7 @@ interface PosClientProps {
 
 export interface PosCapabilities {
   readonly canUploadEvidence: boolean;
+  readonly canUploadPnc: boolean;
   readonly canSubmitResponsible: boolean;
   readonly canOverrideReport: boolean;
   readonly canReplaceReport: boolean;

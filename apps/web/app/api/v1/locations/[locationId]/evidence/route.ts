@@ -16,8 +16,13 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   const current = await authenticatedContext();
   if (current === null) return evidenceError("UNAUTHENTICATED", 401, "Authentication is required.");
   const { locationId } = await context.params;
-  if (uuidString(locationId) === null || current.policy.tenantId === undefined ||
-      !evidenceLocationActionAllowed(current.policy, locationId, "create")) {
+  if (uuidString(locationId) === null || current.policy.tenantId === undefined) {
+    return evidenceError("NOT_FOUND", 404, "Location was not found.");
+  }
+  const generalAllowed = evidenceLocationActionAllowed(current.policy, locationId, "create");
+  const employeeCandidate = current.policy.membership?.role === "employee" &&
+    current.policy.support === undefined;
+  if (!generalAllowed && !employeeCandidate) {
     return evidenceError("NOT_FOUND", 404, "Location was not found.");
   }
   const idempotencyKey = evidenceIdempotencyKey(request);
@@ -29,6 +34,11 @@ export async function POST(request: Request, context: { params: Promise<{ locati
     intake = parseEvidenceIntake(await readBoundedEvidenceJson(request));
   } catch {
     return evidenceError("INVALID_REQUEST", 400, "Evidence intake is invalid.");
+  }
+  // An employee may start only a report upload; the database also requires that their
+  // shift is live and carries the matching duty.
+  if (!generalAllowed && intake.purpose !== "pos_report" && intake.purpose !== "pnc_report") {
+    return evidenceError("NOT_FOUND", 404, "Location was not found.");
   }
   try {
     const result = await startEvidenceIntake(policyPool(), {

@@ -112,6 +112,28 @@ export function listOwnEntries(pool: DatabasePool, input: {
   ));
 }
 
+export interface MyReportDuty { readonly pos_report: boolean; readonly pnc_report: boolean }
+
+/** Which report uploads the signed-in employee may make at this location right now. */
+export function getMyReportDuty(pool: DatabasePool, input: {
+  readonly sessionId: string; readonly locationId: string;
+}): Promise<MyReportDuty> {
+  id(input.sessionId, "sessionId"); id(input.locationId, "locationId");
+  return withApplicationTransaction(pool, (client) => json<MyReportDuty>(client,
+    "SELECT bm.get_my_report_duty($1,$2) AS result", [input.sessionId, input.locationId]
+  ));
+}
+
+/** Status of a report upload the signed-in employee started (no file name or storage location). */
+export function getMyReportEvidenceRecord(pool: DatabasePool, input: {
+  readonly sessionId: string; readonly evidenceId: string;
+}): Promise<AuthorizedEvidenceRecord | null> {
+  id(input.sessionId, "sessionId"); id(input.evidenceId, "evidenceId");
+  return withApplicationTransaction(pool, (client) => json<AuthorizedEvidenceRecord | null>(client,
+    "SELECT bm.get_my_report_evidence_record($1,$2) AS result", [input.sessionId, input.evidenceId]
+  )).then((record) => record === null ? null : { ...record, createdAt: new Date(String(record.createdAt)) });
+}
+
 export function getOwnEntry(pool: DatabasePool, input: {
   readonly sessionId: string; readonly recordId: string;
 }): Promise<OwnEntryProjection | null> {

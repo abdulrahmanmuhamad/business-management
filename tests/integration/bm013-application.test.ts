@@ -52,7 +52,7 @@ describe("BM-013 six-operation application layer", () => {
     expect(await getPermanentVendorApplication(pool, { sessionId: target.sessionId,
       pathLocationId: target.locationId, vendorId: randomUUID() })).toBeNull();
 
-    const created = await createPayoutApplication(pool, { sessionId: target.sessionId,
+    const created = await createPayoutApplication(pool, { sessionId: target.sessionId, largeAmountConfirmed: true,
       locationId: target.locationId, idempotencyKey: randomUUID(), body: {
         occurredAt: new Date().toISOString(), shiftAssignmentId: null, method: "Check", purpose: "Vendor",
         amount: { currency: "USD", minorUnits: "9007199254740993" },
@@ -101,7 +101,7 @@ describe("BM-013 six-operation application layer", () => {
     const body = (occurredAt: string, minorUnits = "9007199254740993") => ({ occurredAt,
       shiftAssignmentId: null, method: "Cash" as const, purpose: "Owner Expense" as const,
       amount: { currency: "USD", minorUnits } });
-    const command = { sessionId: target.sessionId, locationId: target.locationId,
+    const command = { sessionId: target.sessionId, largeAmountConfirmed: true, locationId: target.locationId,
       idempotencyKey: key, body: body("2026-09-18T12:00:00-04:00") };
     const first = await createPayoutApplication(pool, command);
     await expect(createPayoutApplication(pool, command)).resolves.toEqual(first);

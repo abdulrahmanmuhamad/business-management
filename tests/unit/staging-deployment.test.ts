@@ -194,8 +194,10 @@ describe("V1 staging deployment package", () => {
   });
 
   it("preserves the historical inventory and appends scoped support schedule reads", () => {
-    const migrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
-    expect(migrations).toHaveLength(99);
+    // Migrations 001-099 are the immutable staging inventory; later migrations are appended after it.
+    const allMigrations = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
+    const migrations = allMigrations.slice(0, 99);
+    expect(allMigrations.length).toBeGreaterThanOrEqual(99);
     expect(migrations.map(name => name.slice(0, 3))).toEqual(Array.from({ length: 99 }, (_, index) => String(index + 1).padStart(3, "0")));
     expect(migrations[94]).toBe("095_bounded_dashboard_period.sql");
     expect(migrations[95]).toBe("096_bounded_permission_ancestry.sql");

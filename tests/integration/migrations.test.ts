@@ -4659,7 +4659,7 @@ describe("R2-01 clean checkout migration integrity", () => {
         const week=(await migrator.query<{
           local_date:string; period_end:string; pay_date:string;
           shift_start:string; shift_end:string; log_start:string; log_end:string;
-          break_start:string; break_end:string; rate_start:string;
+          break_start:string; break_end:string; rate_start:string; start_offset:number; end_offset:number;
         }>(`WITH basis AS (SELECT ((statement_timestamp() AT TIME ZONE 'America/New_York')::date -
                 (EXTRACT(ISODOW FROM (statement_timestamp() AT TIME ZONE 'America/New_York')::date)::integer-1))::date AS monday)
             SELECT to_char(monday,'YYYY-MM-DD') AS local_date,
@@ -4671,7 +4671,10 @@ describe("R2-01 clean checkout migration integrity", () => {
                    bm.operations_utc_text((monday::timestamp+time '13:00') AT TIME ZONE 'America/New_York') AS log_end,
                    bm.operations_utc_text((monday::timestamp+time '10:00') AT TIME ZONE 'America/New_York') AS break_start,
                    bm.operations_utc_text((monday::timestamp+time '10:15') AT TIME ZONE 'America/New_York') AS break_end,
-                   bm.operations_utc_text(monday::timestamp AT TIME ZONE 'America/New_York') AS rate_start
+                   bm.operations_utc_text(monday::timestamp AT TIME ZONE 'America/New_York') AS rate_start,
+                   -- Real UTC offsets (they change with daylight saving), not a fixed -4h.
+                   EXTRACT(EPOCH FROM ((monday::timestamp+time '06:00') - ((monday::timestamp+time '06:00') AT TIME ZONE 'America/New_York' AT TIME ZONE 'UTC')))::integer AS start_offset,
+                   EXTRACT(EPOCH FROM ((monday::timestamp+time '18:00') - ((monday::timestamp+time '18:00') AT TIME ZONE 'America/New_York' AT TIME ZONE 'UTC')))::integer AS end_offset
               FROM basis`)).rows[0];
         if (!week) throw new Error("Upgrade week unavailable.");
         const draft=await createScheduleVersion(runtime,{
@@ -4683,7 +4686,7 @@ describe("R2-01 clean checkout migration integrity", () => {
           assignments:[{employeeLocationId,localDate:week.local_date,
             localStartAt:`${week.local_date}T06:00:00`,localEndAt:`${week.local_date}T18:00:00`,
             resolvedStartAt:week.shift_start,resolvedEndAt:week.shift_end,
-            startUtcOffsetSeconds:-14400,endUtcOffsetSeconds:-14400,
+            startUtcOffsetSeconds:Number(week.start_offset),endUtcOffsetSeconds:Number(week.end_offset),
             responsibilities:["operations"],overlapApproved:false}]
         });
         const shiftAssignmentId=published.assignmentIds[0];

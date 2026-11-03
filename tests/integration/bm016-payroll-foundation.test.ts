@@ -28,6 +28,7 @@ import {
   setEffectiveRate,
   setPayday,
   submitUnscheduledWork,
+  withApplicationTransaction,
   type DatabasePool
 } from "@bm/database";
 
@@ -898,5 +899,67 @@ describe("BM-016 payroll Foundation", () => {
       payment_event_ids: []
     });
     expectSchema(publicAdvance(replayed as unknown as Record<string, unknown>), validateAdvance, "pre-043 replay Advance response");
+  });
+
+  it("Phase 1c: the owner's Reverse cancels an approved advance; a pay rate has no undo path", async () => {
+    const target = await fixture("bm016-owner-reverse");
+    const subject = await employee(target, "bm016-owner-reverse-employee");
+    const employeeLocationId = requireEmployeeLocationId(subject);
+    const advance = await createManagerAdvance(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId, employeeLocationId,
+      amount: { currency: "USD", minorUnits: "7500" }, idempotencyKey: randomUUID()
+    });
+    const rate = await setEffectiveRate(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId, employeeLocationId, hourlyRate: "15",
+      currency: "USD", effectiveFrom: "2026-01-01T00:00:00Z", effectiveUntil: null, idempotencyKey: randomUUID()
+    });
+    await inspector.query(
+      `INSERT INTO bm.owner_confirmations (tenant_id, location_id, kind, target_type, target_id, actor_membership_id)
+       VALUES ($1,$2,'own_advance','payroll_advance',$3,$4), ($1,$2,'own_pay_rate','employee_rate',$5,$4)`,
+      [target.tenantId, target.locationId, advance.id, subject.membershipId, rate.id]);
+    const queued = await inspector.query<{ id: string; kind: string }>(
+      "SELECT id::text, kind FROM bm.owner_confirmations WHERE tenant_id=$1", [target.tenantId]);
+    const idOf = (kind: string) => String(queued.rows.find((row) => row.kind === kind)?.id);
+    const reverse = (id: string) => withApplicationTransaction(pool, (app) =>
+      app.query("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, id, "Undo for test"]));
+
+    await expect(reverse(idOf("own_pay_rate"))).rejects.toMatchObject({ code: "BM409" });
+    await reverse(idOf("own_advance"));
+    await inspector.query("BEGIN");
+    try {
+      await inspector.query("SET LOCAL ROLE bm_queue_executor");
+      await inspector.query("SELECT set_config('app.tenant_id',$1,true)", [target.tenantId]);
+      const advanceState = await inspector.query<{ state: string; approved: string | null }>(
+        "SELECT state, approved_amount_minor_units::text AS approved FROM bm.payroll_advances WHERE tenant_id=$1 AND id=$2", [target.tenantId, advance.id]);
+      expect(advanceState.rows[0]).toEqual({ state: "cancelled", approved: null });
+    } finally { await inspector.query("ROLLBACK"); }
+    const week = await currentWeekTimes(inspector);
+    const hours = await submitUnscheduledWork(pool, {
+      sessionId: subject.sessionId, employeeLocationId, startsAt: week.oneSecondStart, endsAt: week.oneSecondEnd,
+      breaks: [], reason: "Forgot to record shift", idempotencyKey: randomUUID()
+    });
+    await reviewUnscheduledWork(pool, {
+      sessionId: target.owner.sessionId, exceptionId: hours.id, expectedVersion: hours.version,
+      decision: "approve", idempotencyKey: randomUUID()
+    });
+    await inspector.query(
+      `INSERT INTO bm.owner_confirmations (tenant_id, location_id, kind, target_type, target_id, actor_membership_id)
+       VALUES ($1,$2,'own_unscheduled_hours','unscheduled_work',$3,$4)`,
+      [target.tenantId, target.locationId, hours.id, subject.membershipId]);
+    const hoursItem = (await inspector.query<{ id: string }>(
+      "SELECT id::text FROM bm.owner_confirmations WHERE tenant_id=$1 AND kind='own_unscheduled_hours'", [target.tenantId])).rows[0]?.id as string;
+    await reverse(hoursItem);
+    await inspector.query("BEGIN");
+    try {
+      await inspector.query("SET LOCAL ROLE bm_queue_executor");
+      await inspector.query("SELECT set_config('app.tenant_id',$1,true)", [target.tenantId]);
+      const work = await inspector.query<{ current_state: string }>(
+        "SELECT current_state FROM bm.unscheduled_work WHERE tenant_id=$1 AND id=$2", [target.tenantId, hours.id]);
+      expect(work.rows[0]?.current_state).toBe("cancelled");
+    } finally { await inspector.query("ROLLBACK"); }
+    const done = await inspector.query<{ kind: string; status: string }>(
+      "SELECT kind, status FROM bm.owner_confirmations WHERE tenant_id=$1 ORDER BY kind", [target.tenantId]);
+    expect(done.rows).toEqual([{ kind: "own_advance", status: "reversed" }, { kind: "own_pay_rate", status: "pending" },
+      { kind: "own_unscheduled_hours", status: "reversed" }]);
   });
 });

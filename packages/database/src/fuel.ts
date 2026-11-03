@@ -1,4 +1,5 @@
 import { withApplicationTransaction, type DatabasePool } from "./pool.js";
+import { applyLargeAmountConfirmation } from "./operations.js";
 
 export interface FuelSession { readonly sessionId: string; readonly supportGrantId?: string; readonly locationId: string }
 export type FuelAction = "create" | "correct" | "cancel" | "confirm";
@@ -19,8 +20,9 @@ export function discoverOwnFuel(pool: DatabasePool, input: {
     [input.sessionId,input.collection,input.contributionId??null,input.limit??25,input.afterId??null,
       input.afterVersion??null,input.asOf??null,input.authority??null,input.headVersion??null]);
 }
-async function capability<T>(pool: DatabasePool, statement: string, values: readonly unknown[]): Promise<T> {
+async function capability<T>(pool: DatabasePool, statement: string, values: readonly unknown[], flags: { readonly largeAmountConfirmed?: boolean; readonly enforceLargeAmountCap?: boolean } = {}): Promise<T> {
   return withApplicationTransaction(pool, async (client) => {
+    await applyLargeAmountConfirmation(client, flags);
     const result = await client.query<{ result: T }>(statement, [...values]);
     if (result.rows[0] === undefined) throw new Error("Fuel capability returned no result.");
     return result.rows[0].result;
@@ -28,9 +30,10 @@ async function capability<T>(pool: DatabasePool, statement: string, values: read
 }
 export function mutateFuel(pool: DatabasePool, input: FuelSession & {
   readonly action: FuelAction; readonly recordId?: string; readonly payload: Readonly<Record<string, unknown>>; readonly idempotencyKey: string;
+  readonly largeAmountConfirmed?: boolean; readonly enforceLargeAmountCap?: boolean;
 }): Promise<Record<string, unknown>> {
   return capability(pool, "SELECT bm.fuel_mutate($1,$2,$3,$4,$5,$6::jsonb,$7) AS result",
-    [input.sessionId,input.supportGrantId??null,input.locationId,input.action,input.recordId??null,JSON.stringify(input.payload),input.idempotencyKey]);
+    [input.sessionId,input.supportGrantId??null,input.locationId,input.action,input.recordId??null,JSON.stringify(input.payload),input.idempotencyKey],{...(input.largeAmountConfirmed===undefined?{}:{largeAmountConfirmed:input.largeAmountConfirmed}),...(input.enforceLargeAmountCap===undefined?{}:{enforceLargeAmountCap:input.enforceLargeAmountCap})});
 }
 export function configureFuel(pool: DatabasePool, input: FuelSession & {
   readonly kind: "grade" | "tank"; readonly recordId?: string; readonly gradeId?: string;

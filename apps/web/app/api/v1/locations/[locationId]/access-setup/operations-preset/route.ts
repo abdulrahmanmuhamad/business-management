@@ -32,7 +32,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   ]);
   const membershipId = uuidString(body?.membership_id);
   if (uuidString(locationId) === null || key === null || body === null || membershipId === null ||
-      !["employee", "manager"].includes(String(body.kind)) || typeof body.include_cancel !== "boolean" ||
+      !["employee", "manager", "manager_no_payroll"].includes(String(body.kind)) || typeof body.include_cancel !== "boolean" ||
       !Number.isSafeInteger(body.expected_assignment_version) || Number(body.expected_assignment_version) < 1) {
     return Response.json({ error: "invalid_request" }, { status: 400, headers: privateHeaders });
   }
@@ -52,7 +52,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
       sessionId: current.session.session.id,
       locationId,
       membershipId,
-      kind: body.kind as "employee" | "manager",
+      kind: body.kind as "employee" | "manager" | "manager_no_payroll",
       includeCancel: body.kind === "employee" ? true : body.include_cancel,
       expectedAssignmentVersion: Number(body.expected_assignment_version),
       idempotencyKey: key

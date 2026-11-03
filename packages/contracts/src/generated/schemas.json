@@ -2913,7 +2913,7 @@
       "additionalProperties": false,
       "properties": {
         "membership_id": { "$ref": "#/$defs/Id" },
-        "kind": { "type": "string", "enum": ["employee", "manager"] },
+        "kind": { "type": "string", "enum": ["employee", "manager", "manager_no_payroll"] },
         "include_cancel": { "type": "boolean", "description": "Explicit cancellation opt-in; false never adds cancellation to the Operations grant." },
         "expected_assignment_version": { "$ref": "#/$defs/Version" }
       },
@@ -2928,11 +2928,11 @@
         "membership_id": { "$ref": "#/$defs/Id" },
         "assignment_id": { "$ref": "#/$defs/Id" },
         "assignment_version": { "$ref": "#/$defs/Version" },
-        "kind": { "type": "string", "enum": ["employee", "manager"] },
+        "kind": { "type": "string", "enum": ["employee", "manager", "manager_no_payroll"] },
         "include_cancel": { "type": "boolean" },
         "operations_grant_id": { "$ref": "#/$defs/Id" },
         "schedules_grant_id": { "$ref": "#/$defs/Id" },
-        "created_grant_ids": { "type": "array", "items": { "$ref": "#/$defs/Id" }, "maxItems": 2, "uniqueItems": true }
+        "created_grant_ids": { "type": "array", "items": { "$ref": "#/$defs/Id" }, "maxItems": 5, "uniqueItems": true }
       },
       "required": ["status", "location_id", "membership_id", "assignment_id", "assignment_version", "kind", "include_cancel", "operations_grant_id", "schedules_grant_id", "created_grant_ids"]
     },
@@ -6637,7 +6637,8 @@
             "void_summary",
             "source_failure",
             "schedule_change",
-            "import"
+            "import",
+            "owner_confirmation"
           ]
         },
         "title": {
@@ -13626,7 +13627,8 @@
             "void_summary",
             "source_failure",
             "schedule_change",
-            "import"
+            "import",
+            "owner_confirmation"
           ]
         },
         "title": {

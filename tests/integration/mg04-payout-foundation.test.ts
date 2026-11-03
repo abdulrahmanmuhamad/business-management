@@ -497,6 +497,86 @@ afterAll(async () => {
 });
 
 describe("MG-04 Payout Foundation persistence and policy", () => {
+  it("lets only the owner change a location limit, with versioning, and the new limit is enforced", async () => {
+    const target = await fixture("limit-editor");
+    const manager = await actorAt(target, "manager", [target.locationA]);
+    const call = <T extends object>(text: string, values: unknown[]) =>
+      withApplicationTransaction(pool, (app) => app.query<T>(text, values));
+    const read = async (sessionId: string) => (await call<{ result: { large_amount_minor_units: string; version: number; can_edit: boolean } }>(
+      "SELECT bm.get_location_amount_limit($1,$2) AS result", [sessionId, target.locationA])).rows[0]?.result;
+    expect(await read(manager.sessionId)).toMatchObject({ large_amount_minor_units: "200000", version: 0, can_edit: false });
+    await expect(call("SELECT bm.set_location_amount_limit($1,$2,50000,0)", [manager.sessionId, target.locationA]))
+      .rejects.toMatchObject({ code: "42501" });
+    await call("SELECT bm.set_location_amount_limit($1,$2,50000,0)", [target.owner.sessionId, target.locationA]);
+    expect(await read(target.owner.sessionId)).toMatchObject({ large_amount_minor_units: "50000", version: 1, can_edit: true });
+    await expect(call("SELECT bm.set_location_amount_limit($1,$2,60000,0)", [target.owner.sessionId, target.locationA]))
+      .rejects.toMatchObject({ code: "BM409" });
+    await expect(call("SELECT bm.set_location_amount_limit($1,$2,50,1)", [target.owner.sessionId, target.locationA]))
+      .rejects.toMatchObject({ code: "BM422" });
+    await expect(createPayout(pool, payoutInput(target, {
+      amount: { currency: "USD", minorUnits: "50001" }, enforceLargeAmountCap: true
+    }))).rejects.toMatchObject({ constraint: "large_amount_confirmation_required" });
+    await expect(createPayout(pool, payoutInput(target, {
+      amount: { currency: "USD", minorUnits: "50000" }, enforceLargeAmountCap: true
+    }))).resolves.toMatchObject({ projection: "authorized" });
+  });
+
+  it("queues non-owner work for the primary owner, who confirms it once", async () => {
+    const target = await fixture("owner-queue");
+    const manager = await actorAt(target, "manager", [target.locationA]);
+    const queued = randomUUID(), ownerOwn = randomUUID();
+    const client = await inspector.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE bm_queue_executor");
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [manager.userId]);
+      await client.query(
+        "SELECT bm.record_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
+        [target.tenantId, target.locationA, queued]);
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [target.owner.userId]);
+      await client.query(
+        "SELECT bm.record_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
+        [target.tenantId, target.locationA, ownerOwn]);
+      // A self-only kind is not queued when someone else's subject is acted on.
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [manager.userId]);
+      await client.query(
+        "SELECT bm.record_owner_confirmation($1,$2,'own_pay_rate','employee_rate',$3,$4,true)",
+        [target.tenantId, target.locationA, randomUUID(), target.owner.membershipId]);
+      await client.query("COMMIT");
+    } finally { client.release(); }
+    const rows = await inspector.query<{ target_id: string }>(
+      "SELECT target_id FROM bm.owner_confirmations WHERE tenant_id=$1", [target.tenantId]);
+    // The owner (only) also gets an in-app inbox notice for the queued item.
+    const notices = await inspector.query<{ recipient_id: string; kind: string }>(
+      "SELECT recipient_id, kind FROM bm.notification_inbox WHERE tenant_id=$1 AND kind='owner_confirmation'", [target.tenantId]);
+    expect(notices.rows).toEqual([{ recipient_id: target.owner.membershipId, kind: "owner_confirmation" }]);
+    expect(rows.rows.map((row) => row.target_id)).toEqual([queued]);
+    const appQuery = <T extends object>(text: string, values: unknown[]) =>
+      withApplicationTransaction(pool, (app) => app.query<T>(text, values));
+    const asApp = await appQuery<{ result: { id: string }[] }>(
+      "SELECT bm.list_owner_confirmations($1,50) AS result", [target.owner.sessionId]);
+    expect(asApp.rows[0]?.result).toHaveLength(1);
+    await expect(appQuery("SELECT bm.list_owner_confirmations($1,50)", [manager.sessionId]))
+      .rejects.toMatchObject({ code: "42501" });
+    const id = asApp.rows[0]?.result[0]?.id as string;
+    await appQuery("SELECT bm.resolve_owner_confirmation($1,$2,'confirmed')", [target.owner.sessionId, id]);
+    await expect(appQuery("SELECT bm.resolve_owner_confirmation($1,$2,'confirmed')",
+      [target.owner.sessionId, id])).rejects.toMatchObject({ code: "BM404" });
+  });
+
+  it("refuses payouts above the $2,000 location cap unless a manager or owner confirms", async () => {
+    const target = await fixture("large-cap");
+    const at = (minorUnits: string, confirmed = false) => payoutInput(target, {
+      amount: { currency: "USD", minorUnits }, enforceLargeAmountCap: true,
+      ...(confirmed ? { largeAmountConfirmed: true } : {})
+    });
+    await expect(createPayout(pool, at("200000"))).resolves.toMatchObject({ projection: "authorized" });
+    await expect(createPayout(pool, at("200001"))).rejects.toMatchObject({
+      constraint: "large_amount_confirmation_required"
+    });
+    await expect(createPayout(pool, at("200001", true))).resolves.toMatchObject({ projection: "authorized" });
+  });
+
   it("creates scoped permanent/Other vendors and exact Vendor payouts", async () => {
     const target = await fixture("vendor");
     const vendor = await createPermanentVendor(pool, {
@@ -2244,5 +2324,50 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       locationId: target.locationA,
       recordId: created.id
     })).toBeNull();
+  });
+
+  it("Phase 1c: Reverse needs a reason and cancels the payout through the existing undo path", async () => {
+    const target = await fixture("owner-reverse");
+    const manager = await actorAt(target, "manager", [target.locationA]);
+    const payout = await createPayout(pool, payoutInput(target));
+    const recordId = String((payout as unknown as { id: string }).id);
+    const allocation = randomUUID();
+    const client = await inspector.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE bm_queue_executor");
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [manager.userId]);
+      await client.query("SELECT bm.record_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
+        [target.tenantId, target.locationA, recordId]);
+      await client.query("SELECT bm.record_owner_confirmation($1,$2,'payroll_allocation','payroll_allocation',$3,NULL,false)",
+        [target.tenantId, target.locationA, allocation]);
+      await client.query("COMMIT");
+    } finally { client.release(); }
+    const appQuery = <T extends object>(text: string, values: unknown[]) =>
+      withApplicationTransaction(pool, (app) => app.query<T>(text, values));
+    const list = await appQuery<{ result: { id: string; kind: string }[] }>(
+      "SELECT bm.list_owner_confirmations($1,50) AS result", [target.owner.sessionId]);
+    const idOf = (kind: string) => String(list.rows[0]?.result.find((item) => item.kind === kind)?.id);
+    const payoutItem = idOf("payroll_payout"), allocationItem = idOf("payroll_allocation");
+
+    await expect(appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, payoutItem, "  "]))
+      .rejects.toMatchObject({ code: "BM422" });
+    await expect(appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [manager.sessionId, payoutItem, "Not mine"]))
+      .rejects.toMatchObject({ code: "42501" });
+    await expect(appQuery("SELECT bm.resolve_owner_confirmation($1,$2,'reversed')", [target.owner.sessionId, payoutItem]))
+      .rejects.toMatchObject({ code: "BM422" });
+    // No undo path exists for an allocation: it can only be confirmed.
+    await expect(appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, allocationItem, "Wrong employee"]))
+      .rejects.toMatchObject({ code: "BM409" });
+
+    await appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, payoutItem, "Recorded against the wrong week"]);
+    const state = await inspector.query<{ current_state: string }>(
+      "SELECT current_state FROM bm.operation_records WHERE tenant_id=$1 AND id=$2", [target.tenantId, recordId]);
+    expect(state.rows[0]?.current_state).toBe("cancelled");
+    const saved = await inspector.query<{ status: string; resolution_reason: string }>(
+      "SELECT status, resolution_reason FROM bm.owner_confirmations WHERE tenant_id=$1 AND id=$2", [target.tenantId, payoutItem]);
+    expect(saved.rows[0]).toEqual({ status: "reversed", resolution_reason: "Recorded against the wrong week" });
+    await expect(appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, payoutItem, "Again"]))
+      .rejects.toMatchObject({ code: "BM404" });
   });
 });

@@ -60,6 +60,10 @@ export function parseEvidenceIntake(value: unknown): EvidenceIntakeDeclaration {
       !evidencePurposes.includes(value.purpose as EvidencePurpose)) {
     throw new TypeError("Evidence purpose is not supported.");
   }
+  // The PNC reader works on JPEG photographs only.
+  if (value.purpose === "pnc_report" && value.media_type !== "image/jpeg") {
+    throw new TypeError("A PNC original must be a JPEG image.");
+  }
 
   return {
     filename,

@@ -1,3 +1,4 @@
+import { largeAmountConfirmed } from "./operations-api";
 import { randomUUID } from "node:crypto";
 import { configureFuel, databaseErrorCode,databaseErrorConstraint, discoverFuel, getFuelWorksheet, mutateFuel, type FuelAction, type FuelCollection } from "@bm/database";
 import { requireSameOrigin,requireSameOriginRead,uuidString } from "./api-security";
@@ -39,7 +40,7 @@ export function fuelMutation(action:FuelAction){return async(request:Request,con
   if(new URL(request.url).searchParams.size!==0||!posJsonRequest(request))return error("INVALID_REQUEST",400);
   const key=posIdempotencyKey(request),payload=parseFuelCommand(await readPosJson(request).catch(()=>null),action);
   if(key===null||payload===null)return error("INVALID_REQUEST",400);
-  try{return success(await mutateFuel(policyPool(),{...posSession(value),locationId,action,payload,idempotencyKey:key,
+  try{return success(await mutateFuel(policyPool(),{...posSession(value),enforceLargeAmountCap:true,...(largeAmountConfirmed(request,value.policy.membership?.role)?{largeAmountConfirmed:true}:{}),locationId,action,payload,idempotencyKey:key,
     ...(contributionId===undefined?{}:{recordId:contributionId})}),action==="create"?201:200);}catch(e){return failure(e);}
 };}
 export function fuelConfig(kind:"grade"|"tank"){return async(request:Request,context:Params)=>{

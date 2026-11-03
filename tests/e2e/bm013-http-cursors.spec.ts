@@ -75,7 +75,8 @@ test.describe("BM-013 route-level cursor security", () => {
       const foreignContext = await actorContext(browser, foreign.owner);
       contexts.push(ownerContext, foreignContext);
       const payoutUrl = `/api/v1/locations/${target.locations[0]}/payouts`;
-      const date = new Date().toISOString().slice(0, 10);
+      // Yesterday keeps every fixed hour in the past whatever time the suite runs (future times are refused).
+      const date = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
       const createdIds: string[] = [];
       for (let index = 0; index < 4; index += 1) {
         const response = await ownerContext.request.post(payoutUrl, {

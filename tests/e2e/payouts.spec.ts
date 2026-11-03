@@ -19,7 +19,7 @@ async function signIn(page: Page, request: APIRequestContext, email: string) {
 }
 
 const headers = (key = randomUUID()) => ({ origin: "http://localhost:3100",
-  "content-type": "application/json", "idempotency-key": key });
+  "content-type": "application/json", "idempotency-key": key, "x-bm-confirm-large-amount": "yes" });
 
 test("BM-013 payout and permanent-vendor six-route API journey", async ({ page, request }) => {
   const databaseUrl = process.env.TEST_DATABASE_URL;

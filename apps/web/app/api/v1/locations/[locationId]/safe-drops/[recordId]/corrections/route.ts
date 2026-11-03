@@ -2,7 +2,8 @@ import { parseSafeDropCorrection } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../../../lib/business-rate-limit";
 import { correctSafeDropApplication, operationsSession } from "../../../../../../../../lib/operations";
-import { isOperationsJsonRequest, operationsDatabaseError, operationsError,
+import { isOperationsJsonRequest, operationsDatabaseError, largeAmountConfirmed,
+  operationsError,
   operationsIdempotencyKey, operationsRateLimitError,
   readOperationsJson } from "../../../../../../../../lib/operations-api";
 import { authenticatedContext, policyPool } from "../../../../../../../../lib/server-context";
@@ -32,8 +33,12 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   if (body === null) return operationsError("INVALID_FIELDS", 422, "Safe Drop fields are not valid.");
   try {
     const result = await correctSafeDropApplication(policyPool(), {
-      ...operationsSession(current), locationId, recordId, body, idempotencyKey: key
+      ...operationsSession(current), locationId, recordId, body, idempotencyKey: key, ...largeAmountFlag(request, current)
     });
     return Response.json(result, { headers: PRIVATE_HEADERS });
   } catch (error) { return operationsDatabaseError(error, "correct"); }
+}
+
+function largeAmountFlag(request: Request, current: { policy: { membership?: { role?: string } } }) {
+  return largeAmountConfirmed(request, current.policy.membership?.role) ? { largeAmountConfirmed: true as const } : {};
 }

@@ -355,7 +355,9 @@ export function mutationHeaders(key = randomUUID()): Record<string, string> {
   return {
     origin: "http://localhost:3100",
     "content-type": "application/json",
-    "idempotency-key": key
+    "idempotency-key": key,
+    // Managers, partners and owners may confirm amounts above the location cap; employees cannot.
+    "x-bm-confirm-large-amount": "yes"
   };
 }
 

@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { apiGet, apiSend, idempotencyKey, ApiRequestError, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
 import { ebtMinorUnits } from "../../lib/ebt-api";
 interface Page {items:ApiRecord[];next_cursor:string|null}
-export function EbtHistory() {
+export function EbtHistory({ canConfirmLarge = false }: { readonly canConfirmLarge?: boolean }) {
   const [items,setItems]=useState<ApiRecord[]>([]),[next,setNext]=useState<string|null>(null),[revisions,setRevisions]=useState<ApiRecord[]>([]);
   const [historyNext,setHistoryNext]=useState<string|null>(null),[selected,setSelected]=useState(""),[message,setMessage]=useState("");
   const [detail,setDetail]=useState<ApiRecord|null>(null),[busy,setBusy]=useState(false);
@@ -32,6 +32,7 @@ export function EbtHistory() {
     event.preventDefault();if(detail===null)return;const form=event.currentTarget,data=new FormData(form);
     const units=ebtMinorUnits(String(data.get("amount")??""),Number(detail.currency_precision));
     if(action==="correct"&&units===null){setMessage("Enter an exact nonnegative EBT amount.");return;}
+    if(units!==null){const large=confirmLargeAmount(units,canConfirmLarge,await loadLargeLimit(String((detail.location as ApiRecord).id)));if(!large.ok){setMessage(large.message);return;}}
     setBusy(true);
     try{await apiSend(`/api/v1/locations/${String((detail.location as ApiRecord).id)}/ebt/contributions/${String(detail.id)}/${action==="correct"?"corrections":"cancellation"}`,
       "POST",{expected_version:detail.version,reason:String(data.get("reason")??""),...(action==="correct"?{amount:{currency:(detail.amount as ApiRecord).currency,minor_units:units}}:{})},idempotencyKey("my-ebt"));

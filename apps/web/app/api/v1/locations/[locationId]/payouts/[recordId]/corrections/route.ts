@@ -4,6 +4,7 @@ import { consumeBusinessMutationRateLimit } from "../../../../../../../../lib/bu
 import { correctPayoutApplication, operationsSession } from "../../../../../../../../lib/operations";
 import {
   isOperationsJsonRequest,
+  largeAmountConfirmed,
   operationsError,
   operationsIdempotencyKey,
   operationsRateLimitError,
@@ -41,6 +42,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   try {
     const result = await correctPayoutApplication(policyPool(), {
       ...operationsSession(current),
+      ...largeAmountFlag(request, current),
       locationId,
       recordId,
       body,
@@ -48,4 +50,8 @@ export async function POST(request: Request, context: { params: Promise<{ locati
     });
     return Response.json(result, { headers: PRIVATE_HEADERS });
   } catch (error) { return payoutDatabaseError(error, "correct"); }
+}
+
+function largeAmountFlag(request: Request, current: { policy: { membership?: { role?: string } } }) {
+  return largeAmountConfirmed(request, current.policy.membership?.role) ? { largeAmountConfirmed: true as const } : {};
 }

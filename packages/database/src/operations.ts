@@ -86,6 +86,10 @@ export interface SafeDropPage {
 }
 
 export interface OperationsSessionContext {
+  /** Set only by the web layer for managers, partners and owners who confirmed an amount above the location cap. */
+  readonly largeAmountConfirmed?: boolean;
+  /** The web layer always sets this so requests arriving through the application are capped. */
+  readonly enforceLargeAmountCap?: boolean;
   readonly sessionId: string;
   readonly supportGrantId?: string;
 }
@@ -267,6 +271,25 @@ async function selectJson<T>(
   }
 }
 
+
+export async function applyLargeAmountConfirmation(
+  client: { query: (sql: string, values?: unknown[]) => Promise<unknown> },
+  input: { readonly largeAmountConfirmed?: boolean; readonly enforceLargeAmountCap?: boolean }
+): Promise<void> {
+  if (input.enforceLargeAmountCap !== true) return;
+  await client.query("SELECT set_config('bm.large_amount_mode',$1,true)", [input.largeAmountConfirmed === true ? "confirmed" : "enforce"]);
+}
+
+export class LargeAmountConfirmationRequiredError extends Error {
+  readonly code = "BM_LARGE_AMOUNT";
+  constructor() { super("This amount is above the location limit and needs manager or owner confirmation."); this.name = "LargeAmountConfirmationRequiredError"; }
+}
+
+export function isLargeAmountConfirmationRequired(error: unknown): boolean {
+  return error !== null && typeof error === "object" && "constraint" in error &&
+    (error as { constraint?: unknown }).constraint === "large_amount_confirmation_required";
+}
+
 export type OperationsConflictKind = "STATE_CONFLICT" | "IDEMPOTENCY_CONFLICT";
 
 export class OperationsConflictError extends Error {
@@ -302,7 +325,9 @@ export function createSafeDrop(
   input: CreateSafeDropInput
 ): Promise<SafeDropCreateResult> {
   const validated = validateSafeDropCreateInput(input);
-  return withApplicationTransaction(pool, (client) => selectJson(client,
+  return withApplicationTransaction(pool, async (client) => {
+    await applyLargeAmountConfirmation(client, input);
+    return selectJson(client,
     `SELECT bm.create_safe_drop(
        $1,$2,$3,$4::timestamptz,$5::smallint,$6,$7,$8::uuid[],$9,$10,$11,$12,$13
      ) AS result`,
@@ -310,7 +335,8 @@ export function createSafeDrop(
       validated.sourceUtcOffsetMinutes, input.shiftAssignmentId ?? null, validated.notes,
       [...validated.evidenceIds], input.category, input.amount.currency,
       input.amount.minorUnits, input.pncMachineId, input.idempotencyKey]
-  ));
+  );
+  });
 }
 
 function assertSafeDropExpectedCurrent(input: SafeDropExpectedCurrent): void {
@@ -333,7 +359,9 @@ export function correctSafeDrop(
   assertUuid(input.recordId, "recordId");
   assertSafeDropExpectedCurrent(input);
   const validated = validateSafeDropCreateInput(input);
-  return withApplicationTransaction(pool, (client) => selectJson(client,
+  return withApplicationTransaction(pool, async (client) => {
+    await applyLargeAmountConfirmation(client, input);
+    return selectJson(client,
     `SELECT bm.correct_safe_drop(
        $1,$2,$3,$4,$5,$6,$7::timestamptz,$8::smallint,$9,$10::uuid[],$11,$12,$13,$14,$15
      ) AS result`,
@@ -342,7 +370,8 @@ export function correctSafeDrop(
       validated.sourceUtcOffsetMinutes, validated.notes, [...validated.evidenceIds],
       input.category, input.amount.currency, input.amount.minorUnits, input.pncMachineId,
       input.idempotencyKey]
-  ));
+  );
+  });
 }
 
 export function cancelSafeDrop(
@@ -727,7 +756,9 @@ export function createPayout(
   input: CreatePayoutInput
 ): Promise<PayoutProjection> {
   const validated = validatePayoutCreateInput(input);
-  return withApplicationTransaction(pool, (client) => selectJson(client,
+  return withApplicationTransaction(pool, async (client) => {
+    await applyLargeAmountConfirmation(client, input);
+    return selectJson(client,
     `SELECT bm.create_payout(
        $1,$2,$3,$4::timestamptz,$5::smallint,$6,$7,$8::uuid[],$9,$10,$11,$12,
        $13,$14,$15,$16,$17,$18
@@ -738,7 +769,8 @@ export function createPayout(
       input.amount.minorUnits, validated.vendorId, validated.otherVendorName,
       validated.invoiceNumber, validated.checkNumber, validated.paySubjectId,
       input.idempotencyKey]
-  ));
+  );
+  });
 }
 
 export function correctPayout(
@@ -753,6 +785,7 @@ export function correctPayout(
     }
   }
   return withApplicationTransaction(pool, async (client) => {
+    await applyLargeAmountConfirmation(client, input);
     if (input.personalEvidenceRecordId !== undefined) {
       await client.query("SELECT set_config('app.personal_entry_record_id',$1,true)", [
         input.personalEvidenceRecordId

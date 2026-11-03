@@ -99,6 +99,8 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     return [
       home,
       { ...operations, label: "Scoped operations" },
+      { ...schedule, label: "Scoped schedule" },
+      { id: "workforce", label: "Scoped hours", href: moduleHref("/workforce", selection) },
       pos,
       { id: "settings", label: "Scoped settings", href: moduleHref("/settings", selection) },
       { id: "reports", label: "Scoped reports", href: moduleHref('/reports', selection) }

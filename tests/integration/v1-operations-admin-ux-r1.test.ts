@@ -272,6 +272,35 @@ describe("R1 atomic Operations preset", () => {
     expect(preserved.rows.every((row) => row.revoked_at === null)).toBe(true);
   });
 
+  it("gives managers Reports, Evidence, Payroll and rates by default and lets the owner leave Payroll and rates out", async () => {
+    const manager = await addPerson("1b manager preset", "manager", locationA);
+    const active = async () => (await inspector.query<{ feature: string; actions: string[]; fields: string[] }>(
+      `SELECT feature,actions,fields FROM bm.permission_grants
+        WHERE tenant_id=$1 AND membership_id=$2 AND location_id=$3
+          AND operations_preset AND revoked_at IS NULL ORDER BY feature`,
+      [tenantId, manager.membershipId, locationA]
+    )).rows;
+    const apply = (kind: "manager" | "manager_no_payroll") => applyLocationOperationsPreset(runtime, {
+      sessionId: ownerSession, locationId: locationA, membershipId: manager.membershipId,
+      kind, includeCancel: false, expectedAssignmentVersion: 1, idempotencyKey: randomUUID()
+    });
+    await apply("manager");
+    const full = await active();
+    expect(full.map((row) => row.feature)).toEqual(["employee_rates", "evidence", "financial_reports", "operations", "schedules"]);
+    expect(full.find((row) => row.feature === "operations")).toMatchObject({
+      actions: ["view", "create", "edit", "approve"], fields: ["operations.*", "payroll"]
+    });
+    expect(full.find((row) => row.feature === "financial_reports")).toMatchObject({
+      actions: ["view", "export"], fields: ["reports.*"]
+    });
+    await apply("manager_no_payroll");
+    const reduced = await active();
+    expect(reduced.map((row) => row.feature)).toEqual(["evidence", "financial_reports", "operations", "schedules"]);
+    expect(reduced.find((row) => row.feature === "operations")?.fields).toEqual(["operations.*"]);
+    await apply("manager");
+    expect((await active()).map((row) => row.feature)).toEqual(["employee_rates", "evidence", "financial_reports", "operations", "schedules"]);
+  });
+
   it("rolls back invalid, stale, injected-failure, and genuine concurrent commands without partial grants", async () => {
     const target = await addPerson("R1 rollback target", "employee", locationA);
     const count = async () => Number(required((await inspector.query<{ count: string }>(

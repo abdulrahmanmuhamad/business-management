@@ -202,4 +202,14 @@ describe("BM-022 exact comparisons and secure manual commands",()=>{
     const changed=await command(id,"correct",1);expect(changed.created_at).toBe(detail.created_at);expect(changed.editable_until).toBe(detail.editable_until);expect(changed.author_id).toBe(detail.author_id);
     expect((await discoverLottery(pool,{...base(),personal:false,collection:"revisions",contributionId:id})).items.map(r=>(r.amount as Record<string,unknown>).minor_units)).toEqual(["90000","142000"]);
   });
+  it("Phase 1c: application requests above the location limit need a manager or owner confirmation", async () => {
+    const active = (await inspect.query("SELECT id::text, version FROM bm.lottery_contributions WHERE tenant_id=$1 AND status='active' ORDER BY id LIMIT 1", [tenant])).rows[0];
+    expect(active).toBeDefined();
+    const correction = { sessionId: owner, locationId: location, action: "correct" as const, recordId: String(active.id), enforceLargeAmountCap: true,
+      payload: { expected_version: active.version, reason: "Synthetic large amount", amount: { currency: "USD", minor_units: "300000" } } };
+    await expect(mutateLottery(pool, { ...correction, idempotencyKey: randomUUID() }))
+      .rejects.toMatchObject({ constraint: "large_amount_confirmation_required" });
+    const saved = await mutateLottery(pool, { ...correction, largeAmountConfirmed: true, idempotencyKey: randomUUID() });
+    expect((saved.amount as Record<string, unknown>).minor_units).toBe("300000");
+  });
 });

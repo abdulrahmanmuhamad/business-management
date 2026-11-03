@@ -74,6 +74,11 @@ export function operationsDatabaseError(
   if (error instanceof TypeError) {
     return operationsError("INVALID_REQUEST", 400, "Safe Drop request is malformed.");
   }
+  if (error !== null && typeof error === "object" && "constraint" in error &&
+      (error as { constraint?: unknown }).constraint === "large_amount_confirmation_required") {
+    return operationsError("INVALID_FIELDS", 422,
+      "This amount is above the location limit. A manager or owner must confirm it.");
+  }
   switch (databaseErrorCode(error)) {
     case "42501":
       return operationsError("FORBIDDEN", 403, "Safe Drop access is not authorized.");
@@ -143,4 +148,10 @@ export function permanentVendorDatabaseError(error: unknown): Response {
       return operationsError("NOT_FOUND", 404, "The requested vendor was not found.");
     default: return operationsError("UNAVAILABLE", 503, "Vendors are temporarily unavailable.");
   }
+}
+
+/** Only a manager, partner or owner may confirm an amount above the location cap, and only by asking explicitly. */
+export function largeAmountConfirmed(request: Request, role: string | undefined): boolean {
+  return request.headers.get("x-bm-confirm-large-amount") === "yes" &&
+    (role === "manager" || role === "partner" || role === "primary_owner");
 }

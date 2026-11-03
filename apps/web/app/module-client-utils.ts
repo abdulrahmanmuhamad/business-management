@@ -1,4 +1,5 @@
 "use client";
+import { useEffect, useState } from "react";
 import type { SupportAuthority } from './support-authority';
 
 export type ApiState = { readonly tone: "idle" | "success" | "error"; readonly message: string };
@@ -26,8 +27,31 @@ export function toInstant(value: string): string | null {
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+/** Calendar date "now" in the given IANA timezone (the location's), else the device's local date. Never UTC. */
+export function today(timezone?: string, now: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      ...(timezone === undefined || timezone === "" ? {} : { timeZone: timezone }),
+      calendar: "gregory", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(now);
+  } catch {
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
+}
+
+/** The location's IANA time zone once loaded (undefined until then, or when unreadable). */
+export function useLocationTimezone(locationId: string): string | undefined {
+  const [loaded, setLoaded] = useState<{ readonly id: string; readonly zone: string } | null>(null);
+  useEffect(() => {
+    if (locationId === "") return;
+    let live = true;
+    void apiGet<{ timezone?: unknown }>(`/api/v1/locations/${locationId}/about`).then(
+      about => { if (live && typeof about.timezone === "string") setLoaded({ id: locationId, zone: about.timezone }); },
+      () => undefined);
+    return () => { live = false; };
+  }, [locationId]);
+  return loaded?.id === locationId ? loaded.zone : undefined;
 }
 
 export function moneyMinorUnits(decimal: string): string | null {
@@ -85,6 +109,33 @@ export async function apiGet<T = unknown>(path: string, authority?: SupportAutho
   return payload as T;
 }
 
+export const LARGE_AMOUNT_MINOR_UNITS = 200000n;
+const limitText = (minor: bigint) => `$${(Number(minor) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+let largeAmountConfirmationPending = false;
+
+/**
+ * Amounts above $2,000 need a manager, partner or owner to confirm. Returns false (with a message) when this
+ * person cannot confirm or declines; otherwise arms the next apiSend with the confirmation header.
+ */
+export function confirmLargeAmount(minorUnits: string, canConfirm: boolean, limitMinorUnits: bigint = LARGE_AMOUNT_MINOR_UNITS): { ok: true } | { ok: false; message: string } {
+  if (!/^[1-9][0-9]{0,18}$/u.test(minorUnits) || BigInt(minorUnits) <= limitMinorUnits) return { ok: true };
+  if (!canConfirm) return { ok: false, message: `This amount is above ${limitText(limitMinorUnits)}. Ask a manager or the owner to enter or confirm it.` };
+  const proceed = typeof globalThis.confirm === "function"
+    ? globalThis.confirm(`This amount is above ${limitText(limitMinorUnits)}. Confirm that it is correct and save it?`) : false;
+  if (!proceed) return { ok: false, message: "Large amount not saved. Check the amount, then confirm to save." };
+  largeAmountConfirmationPending = true;
+  return { ok: true };
+}
+
+/** The location's saved large-amount limit in minor units (the default when it cannot be read). */
+export async function loadLargeLimit(locationId: string): Promise<bigint> {
+  try {
+    const value = await apiGet<{ large_amount_minor_units?: unknown }>(`/api/v1/locations/${locationId}/amount-limit`);
+    return typeof value.large_amount_minor_units === "string" && /^[1-9][0-9]{0,15}$/u.test(value.large_amount_minor_units)
+      ? BigInt(value.large_amount_minor_units) : LARGE_AMOUNT_MINOR_UNITS;
+  } catch { return LARGE_AMOUNT_MINOR_UNITS; }
+}
+
 export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string): Promise<T> {
   authority?.assertActive();
   const serialized = JSON.stringify(body);
@@ -95,10 +146,12 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   const retryKey = commands.get(command) ?? key;
   commands.set(command, retryKey);
   let response: Response;
+  const sendLargeConfirmation = largeAmountConfirmationPending;
+  largeAmountConfirmationPending = false;
   try {
     response = await fetch(path, {
       method,
-      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}) },
+      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}), ...(sendLargeConfirmation?{'x-bm-confirm-large-amount':'yes'}:{}) },
       body: serialized,
       ...(authority ? { signal: authority.signal } : {})
     });

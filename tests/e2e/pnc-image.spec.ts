@@ -24,7 +24,7 @@ for(const width of [1280,390])test(`PNC photo settings, extraction and persisted
   const endpoint='/api/v1/locations/'+f.location;
   expect((await(await context.request.get(endpoint+'/pnc-settings',{headers})).json()).site_name).toBe(expected.site);
   await page.goto('/operations?module=pnc&location='+f.location);const panel=page.getByRole('region',{name:'PNC reports'});
-  await panel.getByLabel('PNC original',{exact:true}).setInputFiles({name:'authorized-source.'+(genuine?'jpeg':'png'),mimeType:genuine?'image/jpeg':'image/png',buffer:genuine?await readFile(genuine.path):await syntheticPncImage()});
+  await panel.getByLabel('PNC original',{exact:true}).setInputFiles({name:'authorized-source.jpeg',mimeType:'image/jpeg',buffer:genuine?await readFile(genuine.path):await syntheticPncImage('TEST_SITE','D000012','1234.56','jpeg')});
   const intake=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===endpoint+'/evidence');
   await panel.getByRole('button',{name:'Upload private PNC original'}).click();const evidence=await(await intake).json();
   await expect(panel.getByText('Original uploaded privately. Check verification before submitting for processing.')).toBeVisible();

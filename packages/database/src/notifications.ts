@@ -1,6 +1,6 @@
 import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } from './pool.js';
 
-export type NotificationKind = 'correction'|'report_revision'|'pnc_issue'|'fuel_issue'|'advance'|'void_summary'|'source_failure'|'schedule_change'|'import';
+export type NotificationKind = 'correction'|'report_revision'|'pnc_issue'|'fuel_issue'|'advance'|'void_summary'|'source_failure'|'schedule_change'|'import'|'owner_confirmation';
 export interface PersonalNotification {
   readonly id:string; readonly created_at:string; readonly kind:NotificationKind;
   readonly title:string; readonly read:boolean; readonly target_id:string;

@@ -146,8 +146,8 @@ export function ScheduleClient({
   const [draftSummary, setDraftSummary] = useState<DraftSummary | null>(null);
   const [baseline, setBaseline] = useState<ScheduleBaseline>({ scheduleId: null, version: null, fromDate: null, throughDate: null });
   const [baselinePatterns, setBaselinePatterns] = useState<readonly SchedulePatternRow[]>([]);
-  const [fromDate, setFromDate] = useState(today());
-  const [throughDate, setThroughDate] = useState(today());
+  const [fromDate, setFromDate] = useState(today(timezone));
+  const [throughDate, setThroughDate] = useState(today(timezone));
   const [replacementReview, setReplacementReview] = useState<ReturnType<typeof scheduleReplacementCounts> | null>(null);
   const [removalsConfirmed, setRemovalsConfirmed] = useState(false);
   const [assignmentProgress, setAssignmentProgress] = useState("");
@@ -219,7 +219,7 @@ export function ScheduleClient({
     if (!canBuildSchedule || scheduleId === null) {
       return {
         assignments: loaded.items, baseline: nextBaseline, rows: [], scheduleTemplates: [],
-        fromDate: snapshotFrom ?? today(), throughDate: snapshotThrough ?? today(),
+        fromDate: snapshotFrom ?? today(timezone), throughDate: snapshotThrough ?? today(timezone),
         employees: loadedEmployees.items
       };
     }
@@ -237,7 +237,7 @@ export function ScheduleClient({
       return {
         detailUnavailable: true, assignments: loaded.items, baseline: nextBaseline,
         rows: [], scheduleTemplates: [], employees: loadedEmployees.items,
-        fromDate: snapshotFrom ?? today(), throughDate: snapshotThrough ?? today()
+        fromDate: snapshotFrom ?? today(timezone), throughDate: snapshotThrough ?? today(timezone)
       };
     }
     const rawPatterns = Array.isArray(schedule.patterns)
@@ -270,8 +270,8 @@ export function ScheduleClient({
     return {
       assignments: loaded.items, baseline: nextBaseline, rows,
       scheduleTemplates: [...new Map(scheduleTemplates.map((item) => [item.id, item])).values()],
-      fromDate: String(schedule.from_date ?? snapshotFrom ?? today()),
-      throughDate: String(schedule.through_date ?? snapshotThrough ?? today()),
+      fromDate: String(schedule.from_date ?? snapshotFrom ?? today(timezone)),
+      throughDate: String(schedule.through_date ?? snapshotThrough ?? today(timezone)),
       employees: loadedEmployees.items
     };
   }

@@ -55,13 +55,13 @@ it('calendar snapshots use local cutoff, retain versioned context, cover DST 23/
  const t=await createPosMigrationTenant(runtime,'Synthetic DST'),loc=t.locations[0];
  const settings=await db.getLocationSettings(runtime,{sessionId:t.owner.sessionId,locationId:loc});
  const changed=await db.updateLocationSettings(runtime,{sessionId:t.owner.sessionId,locationId:loc,command:{expected_version:settings.version,timezone:'America/New_York',business_day_cutoff:'00:00'},idempotencyKey:randomUUID()});
- for(const [date,hours] of [['2026-03-08',23],['2026-11-01',25]] as const){
+ for(const [date,hours] of [['2026-03-08',23],['2027-11-07',25]] as const){
   const c=await owner.connect();try{
    await c.query('BEGIN');await c.query("SELECT set_config('app.tenant_id',$1,true)",[t.tenantId]);
    const d=required((await c.query('SELECT *,extract(epoch FROM ends_at-starts_at)/3600 hours FROM bm.operations_business_day_for_date($1,$2,$3,true)',[t.tenantId,loc,date])).rows[0]);
    expect(Number(d.hours)).toBe(hours);expect(d.timezone_snapshot).toBe('America/New_York');expect(d.location_configuration_version).toBe(changed.version);expect(d.business_day_cutoff_snapshot).toBe('00:00:00');
    await c.query('INSERT INTO bm.notification_void_dirty VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[t.tenantId,d.id,d.ends_at]);await c.query('COMMIT');
-   if(date==='2026-11-01'){
+   if(date==='2027-11-07'){
     await db.scheduleOneVoidSummary(worker);
     expect((await owner.query('SELECT count(*)::integer n FROM bm.notification_void_summaries WHERE tenant_id=$1 AND business_day_id=$2',[t.tenantId,d.id])).rows[0]?.n).toBe(0);
    }else await scheduleUntil(owner,worker,t.tenantId,d.id as string,1);

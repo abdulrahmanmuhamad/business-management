@@ -109,8 +109,9 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
   const nextEmployeeBusinessDate=new Date(`${employeeBusinessDate}T00:00:00Z`);
   nextEmployeeBusinessDate.setUTCDate(nextEmployeeBusinessDate.getUTCDate()+1);
   const employeeNextDate=nextEmployeeBusinessDate.toISOString().slice(0,10);
-  const employeeOccurredAt=`${employeeBusinessDate}T12:00`;
-  const employeeWeekday=new Date(`${employeeBusinessDate}T12:00:00Z`).getUTCDay()||7;
+  // Noon when it has already passed; otherwise the start of the day, so the entry is never in the future.
+  const employeeOccurredAt=`${employeeBusinessDate}T${new Date().getUTCHours()>=13?"12:00":"00:00"}`;
+  const employeeWeekday=new Date(`${employeeOccurredAt}:00Z`).getUTCDay()||7;
   await inspector.query(
     `UPDATE bm.tenant_memberships
         SET activated_at='2020-01-01T00:00:00Z',updated_at=statement_timestamp()
@@ -346,7 +347,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     const employeePayout=formWithHeading(workerPage,"New Payout");
     await employeePayout.getByLabel("Purpose").selectOption({label:"Owner Expense"});await employeePayout.getByLabel("Method").selectOption({label:"Cash"});await employeePayout.getByLabel("Amount").fill("6.54");await employeePayout.getByLabel("Occurred at").fill(employeeOccurredAt);await employeePayout.getByLabel("Notes").fill("Employee default-authority payout");const employeePayoutResponsePromise=workerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/payouts`);await employeePayout.getByRole("button",{name:"Save Payout"}).click();
     const employeePayoutResponse=await employeePayoutResponsePromise,employeePayoutBody=await employeePayoutResponse.json() as {id:string};expect(employeePayoutResponse.status(),JSON.stringify(employeePayoutBody)).toBe(201);const employeePayoutId=employeePayoutBody.id;expect(employeePayoutId).toMatch(/^[0-9a-f-]{36}$/u);await expect(workerPage.getByText("Payout saved.",{exact:true})).toBeVisible();
-    const wrongLocation=await worker.request.post(`/api/v1/locations/${target.locations[1]}/payouts`,{headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin","idempotency-key":randomUUID()},data:{occurred_at:`${employeeBusinessDate}T12:00:00Z`,shift_assignment_id:null,method:"Cash",purpose:"Owner Expense",amount:{currency:"USD",minor_units:"654"},notes:"Wrong location must fail",evidence_ids:[]}});expect(wrongLocation.status()).toBe(403);
+    const wrongLocation=await worker.request.post(`/api/v1/locations/${target.locations[1]}/payouts`,{headers:{origin:"http://localhost:3100","sec-fetch-site":"same-origin","idempotency-key":randomUUID()},data:{occurred_at:`${employeeOccurredAt}:00Z`,shift_assignment_id:null,method:"Cash",purpose:"Owner Expense",amount:{currency:"USD",minor_units:"654"},notes:"Wrong location must fail",evidence_ids:[]}});expect(wrongLocation.status()).toBe(403);
     const employeePayoutPanel=workerPage.locator("section.record-panel").filter({has:workerPage.getByRole("heading",{name:"Payouts",exact:true})});
     await employeePayoutPanel.getByRole("row").filter({hasText:"USD 6.54"}).getByRole("button").click();
     const correction=formWithHeading(workerPage,"Correct Payout");await correction.getByLabel("Purpose").selectOption({label:"Owner Expense"});await correction.getByLabel("Method").selectOption({label:"Cash"});await correction.getByLabel("Amount").fill("6.55");await correction.getByLabel("Occurred at").fill(employeeOccurredAt);await correction.getByLabel("Notes").fill("Employee corrected own payout");await correction.getByRole("button",{name:"Save Correction"}).click();

@@ -546,6 +546,10 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     } finally { client.release(); }
     const rows = await inspector.query<{ target_id: string }>(
       "SELECT target_id FROM bm.owner_confirmations WHERE tenant_id=$1", [target.tenantId]);
+    // The owner (only) also gets an in-app inbox notice for the queued item.
+    const notices = await inspector.query<{ recipient_id: string; kind: string }>(
+      "SELECT recipient_id, kind FROM bm.notification_inbox WHERE tenant_id=$1 AND kind='owner_confirmation'", [target.tenantId]);
+    expect(notices.rows).toEqual([{ recipient_id: target.owner.membershipId, kind: "owner_confirmation" }]);
     expect(rows.rows.map((row) => row.target_id)).toEqual([queued]);
     const appQuery = <T extends object>(text: string, values: unknown[]) =>
       withApplicationTransaction(pool, (app) => app.query<T>(text, values));

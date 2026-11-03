@@ -756,7 +756,7 @@ export interface ApplyLocationOperationsPresetInput {
   readonly sessionId: string;
   readonly locationId: string;
   readonly membershipId: string;
-  readonly kind: "employee" | "manager";
+  readonly kind: "employee" | "manager" | "manager_no_payroll";
   readonly includeCancel: boolean;
   readonly expectedAssignmentVersion: number;
   readonly idempotencyKey: string;
@@ -767,7 +767,7 @@ export interface LocationOperationsPresetResult {
   readonly membershipId: string;
   readonly assignmentId: string;
   readonly assignmentVersion: number;
-  readonly kind: "employee" | "manager";
+  readonly kind: "employee" | "manager" | "manager_no_payroll";
   readonly includeCancel: boolean;
   readonly operationsGrantId: string;
   readonly schedulesGrantId: string;

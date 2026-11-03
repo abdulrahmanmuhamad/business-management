@@ -8,19 +8,19 @@ export interface OperationsAccessPresetGrant {
   readonly canDelegate: boolean;
 }
 
-export function operationsAccessPreset(locationId: string, kind: "employee" | "manager", includeCancel: boolean): readonly OperationsAccessPresetGrant[] {
+export function operationsAccessPreset(locationId: string, kind: "employee" | "manager" | "manager_no_payroll", includeCancel: boolean): readonly OperationsAccessPresetGrant[] {
   return [{
     locationId,
     feature: "operations",
     actions: ["view", "create", "edit", ...(includeCancel ? ["cancel"] : [])],
     fields: ["operations.*"],
-    canDelegate: kind === "manager"
+    canDelegate: kind !== "employee"
   }, {
     locationId,
     feature: "schedules",
-    actions: ["view", "create", "edit", "cancel", ...(kind === "manager" ? ["approve"] : [])],
-    fields: kind === "manager" ? ["schedule", "operations.*"] : ["operations.*"],
-    canDelegate: kind === "manager"
+    actions: ["view", "create", "edit", "cancel", ...(kind !== "employee" ? ["approve"] : [])],
+    fields: kind !== "employee" ? ["schedule", "operations.*"] : ["operations.*"],
+    canDelegate: kind !== "employee"
   }];
 }
 

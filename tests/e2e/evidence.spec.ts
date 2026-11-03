@@ -30,6 +30,8 @@ const unauthorizedEmail = "e2e-user@example.invalid";
 const foreignOwnerEmail = "e2e-cross-tenant@example.invalid";
 const bytes = Buffer.from(validPdfBytes);
 const sha256 = createHash("sha256").update(bytes).digest("hex");
+const jpegBytes = Buffer.from(validJpegBytes);
+const jpegSha256 = createHash("sha256").update(jpegBytes).digest("hex");
 
 async function signInWithOtp(
   page: Page,
@@ -62,10 +64,10 @@ test("owner ingests, verifies, reads, and downloads private evidence while anoth
   await signInWithOtp(page, request, ownerEmail);
   const intakeKey = `e2e-intake-${randomUUID()}`;
   const intakeRequest = {
-    filename: "synthetic-browser.pdf",
-    media_type: "application/pdf",
-    byte_size: bytes.byteLength,
-    sha256,
+    filename: "synthetic-browser.jpg",
+    media_type: "image/jpeg",
+    byte_size: jpegBytes.byteLength,
+    sha256: jpegSha256,
     purpose: "pnc_report"
   };
   const intake = await page.request.post(`/api/v1/locations/${locationId}/evidence`, {
@@ -96,7 +98,7 @@ test("owner ingests, verifies, reads, and downloads private evidence while anoth
       "content-type": "application/octet-stream",
       "idempotency-key": contentKey
     },
-    data: bytes
+    data: jpegBytes
   });
   expect(content.status()).toBe(202);
   const receipt = await content.json() as { operation_id: string; state: string; request_id: string };
@@ -108,7 +110,7 @@ test("owner ingests, verifies, reads, and downloads private evidence while anoth
       "content-type": "application/octet-stream",
       "idempotency-key": contentKey
     },
-    data: bytes
+    data: jpegBytes
   });
   expect(replay.status()).toBe(202);
   expect((await replay.json() as { operation_id: string }).operation_id).toBe(receipt.operation_id);
@@ -118,7 +120,7 @@ test("owner ingests, verifies, reads, and downloads private evidence while anoth
       "content-type": "application/octet-stream",
       "idempotency-key": contentKey
     },
-    data: Buffer.concat([bytes, Buffer.from("\n")])
+    data: Buffer.concat([jpegBytes, Buffer.from("\n")])
   });
   expect(changedReplay.status()).toBe(409);
   expect(await changedReplay.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
@@ -143,9 +145,9 @@ test("owner ingests, verifies, reads, and downloads private evidence while anoth
     version: 3,
     location_id: locationId,
     created_by: "00000000-0000-4000-8000-000000000778",
-    sha256,
-    media_type: "application/pdf",
-    byte_size: bytes.byteLength,
+    sha256: jpegSha256,
+    media_type: "image/jpeg",
+    byte_size: jpegBytes.byteLength,
     status: "clean",
     sensitivity: "operational",
     source_kind: "manual_upload"
@@ -155,7 +157,7 @@ test("owner ingests, verifies, reads, and downloads private evidence while anoth
 
   const download = await page.request.get(`/api/v1/evidence/${slot.id}/download`);
   expect(download.status()).toBe(200);
-  expect(Buffer.from(await download.body())).toEqual(bytes);
+  expect(Buffer.from(await download.body())).toEqual(jpegBytes);
   expect(download.headers()["cache-control"]).toContain("no-store");
   expect(download.headers()["content-disposition"]).toMatch(/^attachment;/u);
   expect(download.headers()["x-content-type-options"]).toBe("nosniff");
@@ -324,7 +326,7 @@ test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean
           media_type: sample.mediaType,
           byte_size: sample.bytes.byteLength,
           sha256: sampleHash,
-          purpose: "pnc_report"
+          purpose: sample.mediaType === "image/jpeg" ? "pnc_report" : "entry_attachment"
         }
       });
       expect(intake.status()).toBe(200);
@@ -339,21 +341,25 @@ test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean
       });
       expect(content.status()).toBe(202);
 
+      // Only PNC originals (JPEG) are readable through the metadata route; other
+      // formats are entry attachments of unknown sensitivity, so read the state directly.
       for (let attempt = 0; attempt < 500; attempt += 1) {
         await processOneEvidenceVerificationJobEnqueue(workerPool);
         await processOneEvidenceVerificationWork(workerPool, storage);
-        const metadata = await page.request.get(`/api/v1/evidence/${slot.id}`);
-        if (metadata.status() === 200 && (await metadata.json() as { status: string }).status === "clean") break;
+        const state = await inspectorPool.query<{ status: string }>(
+          "SELECT status FROM bm.evidence_objects WHERE tenant_id=$1 AND id=$2", [tenantId, slot.id]);
+        if (state.rows[0]?.status === "clean") break;
       }
-      const metadata = await page.request.get(`/api/v1/evidence/${slot.id}`);
-      expect(metadata.status()).toBe(200);
-      expect(await metadata.json()).toMatchObject({
-        id: slot.id,
-        media_type: sample.mediaType,
-        byte_size: sample.bytes.byteLength,
-        sha256: sampleHash,
-        status: "clean"
-      });
+      const finalState = await inspectorPool.query<{ status: string; media_type: string; byte_size: string }>(
+        `SELECT evidence.status, version.media_type, version.byte_size::text
+           FROM bm.evidence_objects evidence
+           JOIN bm.evidence_object_versions version
+             ON version.tenant_id=evidence.tenant_id AND version.evidence_id=evidence.id
+            AND version.object_version=evidence.current_object_version
+          WHERE evidence.tenant_id=$1 AND evidence.id=$2`,
+        [tenantId, slot.id]);
+      expect(finalState.rows[0]).toMatchObject({
+        status: "clean", media_type: sample.mediaType, byte_size: String(sample.bytes.byteLength) });
     }
 
     const malformedSamples = [
@@ -375,7 +381,7 @@ test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean
           media_type: sample.mediaType,
           byte_size: sample.bytes.byteLength,
           sha256: createHash("sha256").update(sample.bytes).digest("hex"),
-          purpose: "pnc_report"
+          purpose: sample.mediaType === "image/jpeg" ? "pnc_report" : "entry_attachment"
         }
       });
       expect(intake.status()).toBe(200);

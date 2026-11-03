@@ -3,7 +3,7 @@ import{test,expect}from'@playwright/test';
 import{createDatabasePool}from'../../packages/database/dist/index.js';
 import{pncFixture,pncSyntheticFields,pncSyntheticRefs}from'../support/pnc-ingestion-fixture.js';
 import{actorContext,mutationHeaders}from'./bm013-http-helpers.js';
-import{validPdfBytes}from'../fixtures/evidence-formats.js';
+import{validJpegBytes}from'../fixtures/evidence-formats.js';
 const readHeaders={origin:'http://localhost:3100','sec-fetch-site':'same-origin'};
 for(const width of [1280,390])test(`BM-018 persisted synthetic PNC review and HTTP isolation at ${width}px`,async({browser},info)=>{
  const runtime=createDatabasePool(process.env.TEST_DATABASE_URL??''),inspector=createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL??'');
@@ -26,7 +26,7 @@ for(const width of [1280,390])test(`BM-018 persisted synthetic PNC review and HT
  await page.reload();await panel.getByRole('button',{name:'Refresh PNC candidates'}).click();await panel.getByRole('button',{name:/^Candidate 1 /}).click();await expect(panel.getByText(/Status: posted/)).toBeVisible();
  const posted=await(await context.request.get(endpoint+'/candidates/'+c.id,{headers:readHeaders})).json();const report=await context.request.get(endpoint+'/pnc-reports/'+posted.matched_report_id,{headers:readHeaders});expect(report.status()).toBe(200);expect((await report.json()).machine_total.minor_units).toBe('9223372036854775807');
  // Real private upload through the desktop/mobile flow; bytes are explicitly synthetic.
- await panel.getByLabel('PNC original',{exact:true}).setInputFiles({name:'synthetic-bm018.pdf',mimeType:'application/pdf',buffer:Buffer.from(validPdfBytes)});await panel.getByRole('button',{name:'Upload private PNC original'}).click();await expect(panel.getByText('Original uploaded privately. Check verification before submitting for processing.')).toBeVisible();
+ await panel.getByLabel('PNC original',{exact:true}).setInputFiles({name:'synthetic-bm018.jpg',mimeType:'image/jpeg',buffer:Buffer.from(validJpegBytes)});await panel.getByRole('button',{name:'Upload private PNC original'}).click();await expect(panel.getByText('Original uploaded privately. Check verification before submitting for processing.')).toBeVisible();
  await page.screenshot({path:info.outputPath('pnc-review.png'),fullPage:true});
  // UI-only denial/race proof: a delayed candidate status must not restore a selection after upload denial.
  let releaseStatus:()=>void=()=>{};let statusStarted:()=>void=()=>{};

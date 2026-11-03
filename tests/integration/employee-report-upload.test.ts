@@ -10,7 +10,10 @@ import {
   createScheduleVersion,
   createTenantFoundation,
   getAuthorizedEvidenceRecord,
+  getEvidenceUploadContext,
+  getMyReportContentReplay,
   getMyReportDuty,
+  recordEvidenceReconciliationMarker,
   getMyReportEvidenceRecord,
   provisionIdentity,
   provisionTenantPrimaryOwner,
@@ -169,6 +172,43 @@ describe("employee report upload (Phase 2a, D-44)", () => {
     await expect(live(121)).resolves.toBe(false);
     await expect(live(-89)).resolves.toBe(true);      // started 60 min ago + 30 min grace
     await expect(live(-91)).resolves.toBe(false);
+  });
+
+  it("runs the whole upload in the order the web route does, for the uploader only", async () => {
+    const pos = p("pos"), both = p("both");
+    // `pos` was a fresh on-duty employee at the start of the file; use `both` for the full run.
+    const started = await intake(both, "pos_report");
+    const context = await getEvidenceUploadContext(pool, { sessionId: both.session, evidenceId: started.id });
+    expect(context).not.toBeNull();
+    // Another employee on duty, an employee with the other duty, an off-duty one and a manager learn nothing.
+    await expect(getEvidenceUploadContext(pool, { sessionId: pos.session, evidenceId: started.id })).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, { sessionId: p("pnc").session, evidenceId: started.id })).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, { sessionId: p("plain").session, evidenceId: started.id })).resolves.toBeNull();
+    await expect(getEvidenceUploadContext(pool, { sessionId: p("manager").session, evidenceId: started.id })).resolves.toBeNull();
+    // Commit, then replay the identical command.
+    const key = randomUUID();
+    await commitEvidenceContent(pool, {
+      tenantId: tenant, actorId: both.user, evidenceId: started.id, expectedEvidenceVersion: 1, objectVersion: 1,
+      actualMediaType: "application/pdf", actualByteSize: 8, actualChecksumSha256: sha, storageProvider: "local-test",
+      storageKey: `tenants/${tenant}/evidence/${started.id}/versions/1/original`, idempotencyKey: key });
+    await expect(getMyReportContentReplay(pool, { sessionId: both.session, evidenceId: started.id, idempotencyKey: key }))
+      .resolves.toMatchObject({ status: "replay", objectVersion: 1, actualByteSize: 8, actualChecksumSha256: sha, storageProvider: "local-test" });
+    await expect(getMyReportContentReplay(pool, { sessionId: both.session, evidenceId: started.id, idempotencyKey: randomUUID() }))
+      .resolves.toEqual({ status: "none" });
+    // Someone else cannot read the stored result of that command.
+    await expect(getMyReportContentReplay(pool, { sessionId: pos.session, evidenceId: started.id, idempotencyKey: key }))
+      .resolves.toEqual({ status: "conflict" });
+  });
+
+  it("limits the reconciliation marker to the employee's own report upload", async () => {
+    const started = await intake(p("both"), "pos_report");
+    await commit(p("both"), started.id);
+    const marker = (who: Person) => recordEvidenceReconciliationMarker(pool, {
+      tenantId: tenant, actorId: who.user, evidenceId: started.id, objectVersion: 1, storageProvider: "local-test",
+      storageKey: `tenants/${tenant}/evidence/${started.id}/versions/1/original`, observedByteSize: 8,
+      observedChecksumSha256: sha, idempotencyKey: randomUUID() });
+    await expect(marker(p("pos"))).rejects.toMatchObject({ code: "42501" });
+    await expect(marker(p("both"))).resolves.toMatchObject({ evidence_id: started.id });
   });
 
   it("reports the live duties for the screens", async () => {

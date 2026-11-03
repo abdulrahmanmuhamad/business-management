@@ -134,6 +134,37 @@ export function getMyReportEvidenceRecord(pool: DatabasePool, input: {
   )).then((record) => record === null ? null : { ...record, createdAt: new Date(String(record.createdAt)) });
 }
 
+/** Stored result of an upload-content command the employee made for their own report upload. */
+export async function getMyReportContentReplay(pool: DatabasePool, input: {
+  readonly sessionId: string; readonly evidenceId: string; readonly idempotencyKey: string;
+}): Promise<EvidenceContentReplay> {
+  id(input.sessionId, "sessionId"); id(input.evidenceId, "evidenceId");
+  const row = await withApplicationTransaction(pool, (client) => json<{
+    status: "none" | "conflict" | "replay"; response?: Record<string, unknown>;
+    objectVersion?: number; mediaType?: string; byteSize?: string; checksumSha256?: string;
+    storageProvider?: string; storageKey?: string; providerObjectVersion?: string | null;
+  } | null>(client, "SELECT bm.get_my_report_content_replay($1,$2,$3) AS result",
+    [input.sessionId, input.evidenceId, input.idempotencyKey]));
+  if (row === null || row.status === "conflict") return { status: "conflict" };
+  if (row.status === "none") return { status: "none" };
+  const response = row.response ?? {};
+  const evidenceVersion = Number(response.evidence_version);
+  const actualByteSize = Number(row.byteSize);
+  if (!Number.isSafeInteger(evidenceVersion) || evidenceVersion < 2 ||
+      !Number.isSafeInteger(actualByteSize) || row.objectVersion !== response.object_version ||
+      !["application/pdf", "image/jpeg", "image/png", "text/csv"].includes(String(row.mediaType)) ||
+      row.checksumSha256 === undefined || row.storageProvider === undefined ||
+      row.storageKey === undefined) return { status: "conflict" };
+  return {
+    status: "replay", expectedEvidenceVersion: evidenceVersion - 1,
+    objectVersion: Number(row.objectVersion),
+    actualMediaType: row.mediaType as "application/pdf" | "image/jpeg" | "image/png" | "text/csv",
+    actualByteSize, actualChecksumSha256: row.checksumSha256,
+    storageProvider: row.storageProvider, storageKey: row.storageKey,
+    providerObjectVersion: row.providerObjectVersion ?? null
+  };
+}
+
 export function getOwnEntry(pool: DatabasePool, input: {
   readonly sessionId: string; readonly recordId: string;
 }): Promise<OwnEntryProjection | null> {

@@ -73,13 +73,13 @@ async function session(actor: string, tenant: string): Promise<string> {
   await runtime.query("INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '4 hours','passkey',clock_timestamp(),$4)", [id, actor, randomUUID(), tenant]);
   return id;
 }
-async function employeeCapture() {
+async function employeeCapture(window: { readonly startMs: number; readonly endMs: number } = { startMs: -3600000, endMs: 3600000 }) {
   const t = await fixture(); await configure(t);
   const employee = await provisionIdentity(runtime, { email: `r1-${randomUUID()}@example.test`, name: "Synthetic R1 employee", emailVerified: true });
   const membership = await addTenantMembership(runtime, { tenantId: t.tenant, actorUserId: t.actor, subjectUserId: employee, role: "employee", idempotencyKey: randomUUID() });
   const relation = await assignLocation(runtime, { tenantId: t.tenant, actorUserId: t.actor, membershipId: membership, locationId: t.location, role: "employee", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
   const now = Math.floor(Date.now() / 1000) * 1000;
-  const start = new Date(now - 3600000), end = new Date(now + 3600000);
+  const start = new Date(now + window.startMs), end = new Date(now + window.endMs);
   const draft = await createScheduleVersion(runtime, { sessionId: t.sessionId, locationId: t.location, label: "Synthetic R1 responsible shift", idempotencyKey: randomUUID() });
   const schedule = await publishScheduleVersion(runtime, { sessionId: t.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
     assignments: [{ employeeLocationId: relation, localDate: start.toISOString().slice(0, 10), localStartAt: start.toISOString().slice(0, 19), localEndAt: end.toISOString().slice(0, 19),
@@ -191,6 +191,17 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded" });
     expect(await effects(t)).toBe(committed);
     await expect(getPncOperationStatus(runtime, { sessionId: employeeSession, locationId: t.location, candidateId: candidate.id })).rejects.toMatchObject({ code: "BM404" });
+  });
+  it("accepts a capture inside the responsible shift's grace and refuses one outside it", async () => {
+    const minute = 60_000;
+    // Shift ended 30 minutes ago: inside the 60-minute grace after.
+    await expect(employeeCapture({ startMs: -240 * minute, endMs: -30 * minute })).resolves.toMatchObject({ candidate: { id: expect.any(String) } });
+    // Shift ended 90 minutes ago: outside it.
+    await expect(employeeCapture({ startMs: -240 * minute, endMs: -90 * minute })).rejects.toMatchObject({ code: "BM404" });
+    // Shift starts in 20 minutes: inside the 30-minute grace before (60 once the location setting lands).
+    await expect(employeeCapture({ startMs: 20 * minute, endMs: 240 * minute })).resolves.toMatchObject({ candidate: { id: expect.any(String) } });
+    // Shift starts in 45 minutes: outside it.
+    await expect(employeeCapture({ startMs: 45 * minute, endMs: 240 * minute })).rejects.toMatchObject({ code: "BM404" });
   });
   it("D-42 actual Better Auth sign-out deletes the login but preserves accepted capture and attribution", async () => {
     const { t, employee, employeeSession, candidate, op } = await employeeCapture();

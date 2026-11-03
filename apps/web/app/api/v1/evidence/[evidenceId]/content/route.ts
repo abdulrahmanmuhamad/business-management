@@ -3,6 +3,7 @@ import {
   commitPersonalEntryEvidenceContent,
   getEvidenceContentReplay,
   getEvidenceUploadContext,
+  getMyReportContentReplay,
   getPersonalEntryEvidenceContentReplay,
   getPersonalEntryEvidenceUploadContext,
   recordEvidenceReconciliationMarker,
@@ -73,11 +74,18 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
   };
   let replay;
   try {
+    // An employee's own report upload keeps its stored result in rows they cannot read directly.
+    const employeeReport = !personal && current.policy.membership?.role === "employee" &&
+      current.policy.supportGrantId === undefined;
     replay = personal
       ? await getPersonalEntryEvidenceContentReplay(policyPool(), {
         sessionId: current.session.session.id, evidenceId, idempotencyKey
       })
-      : await getEvidenceContentReplay(policyPool(), { ...actor, evidenceId, idempotencyKey });
+      : employeeReport
+        ? await getMyReportContentReplay(policyPool(), {
+          sessionId: current.session.session.id, evidenceId, idempotencyKey
+        })
+        : await getEvidenceContentReplay(policyPool(), { ...actor, evidenceId, idempotencyKey });
   } catch (error) {
     return evidenceDatabaseError(error, "Evidence upload replay status is temporarily unavailable.");
   }

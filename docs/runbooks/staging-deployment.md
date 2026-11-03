@@ -177,7 +177,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `094_retained_personal_timekeeping.sql` must be the verified candidate head before
+6. Migration `109_owner_confirmation_reversal.sql` must be the verified candidate head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -318,7 +318,7 @@ warnings at 30/14/7 days. Run status/health at a reviewed cadence and alert on:
 
 - unhealthy/restarting PostgreSQL, web, worker or Caddy;
 - worker `/ready` failure or queue backlog/failure growth;
-- migration head other than candidate `094_retained_personal_timekeeping.sql` after migration, or any checksum mismatch;
+- migration head other than candidate `109_owner_confirmation_reversal.sql` after migration, or any checksum mismatch;
 - evidence write probe failure or evidence filesystem >80%;
 - backup job failure, missing daily manifest, failed checksum/restore drill, or
   missing off-host receipt;

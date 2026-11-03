@@ -65,10 +65,9 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
       const dialog = page.getByRole('dialog', { name: 'Navigation menu', exact: true }); await expect(dialog).toBeVisible(); await expect(dialog.getByRole('link', { name: 'My hours', exact: true })).toBeVisible(); await page.keyboard.press('Escape'); await expect(trigger).toBeFocused();
     }
     await page.goto(`/operations?location=${location}&date=${date}&module=pos#upload-pos`);
-    const unavailable = page.locator('#upload-pos'); await expect(unavailable.getByRole('heading', { name: 'Upload POS', exact: true })).toBeVisible(); await expect(unavailable.getByLabel('POS report file')).toBeDisabled();
-    let writes = 0; const count = (r: { method(): string; url(): string }) => { if (r.method() === 'POST' && r.url().includes('/api/v1/')) writes++; }; page.on('request', count);
-    await unavailable.getByRole('button', { name: 'Upload POS · Not available', exact: true }).evaluate((el: HTMLButtonElement) => el.click()); page.off('request', count); expect(writes).toBe(0);
-    await page.screenshot({ path: info.outputPath(`pos-unavailable-${width}.png`), fullPage: true });
+    // This employee is on a live shift that carries the POS duty, so the upload form is available.
+    const upload = page.locator('#upload-pos'); await expect(upload.getByRole('heading', { name: 'Evidence Upload', exact: true })).toBeVisible(); await expect(upload.getByLabel('POS report file')).toBeEnabled();
+    await page.screenshot({ path: info.outputPath(`pos-upload-${width}.png`), fullPage: true });
     await page.goto(`/operations?location=${location}&date=${date}&module=cash#new-payout`);
     const payout = page.locator('form#new-payout'), choice = payout.getByRole('combobox', { name: 'Permanent vendor', exact: true });
     await expect(choice.locator('option', { hasText: 'Synthetic existing supplier' })).toHaveCount(1);
@@ -91,6 +90,6 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
     const otherSaved = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/v1/locations/${location}/payouts`); await payout.getByRole('button', { name: 'Save Payout', exact: true }).click(); const otherResponse = await otherSaved; expect(otherResponse.status()).toBe(201);
     const otherPayload = otherResponse.request().postDataJSON() as Record<string, unknown>; expect(otherPayload).toMatchObject({ method: 'Check', other_name: 'Synthetic Other supplier', check_number: 'SYN-OTHER-01' }); expect(otherPayload).not.toHaveProperty('vendor_id');
     const otherRecord = await otherResponse.json() as { id: string }; const otherRead = await page.request.get(`/api/v1/locations/${location}/payouts/${otherRecord.id}`); expect(otherRead.status()).toBe(200); expect(await otherRead.json()).toMatchObject({ other_name: 'Synthetic Other supplier', amount: { currency: 'USD', minor_units: '456' } });
-    await info.attach('persisted-vendor-and-authority', { body: JSON.stringify({ email, tenant: target.tenantId, location, date, payload, record, pos: 'server evidence-create policy denies employee; disabled screen emitted zero commands' }), contentType: 'application/json' });
+    await info.attach('persisted-vendor-and-authority', { body: JSON.stringify({ email, tenant: target.tenantId, location, date, payload, record, pos: 'employee on a live shift with the POS duty sees the upload form' }), contentType: 'application/json' });
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });

@@ -48,11 +48,11 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
           await page.screenshot({ path: info.outputPath(`${role}-menu-${width}.png`), fullPage: true });
           await page.keyboard.press('Escape'); await expect(trigger).toBeFocused();
           await expect(dialog).toBeHidden();
-          expect(await page.locator('#main-content').evaluate(element => (element as HTMLElement).inert)).toBe(false);
+          await expect.poll(() => page.locator('#main-content').evaluate(element => (element as HTMLElement).inert)).toBe(false);
           await trigger.click();
           await page.setViewportSize({ width: 1280, height: 900 });
           await expect(dialog).toBeHidden();
-          expect(await page.locator('#main-content').evaluate(element => (element as HTMLElement).inert)).toBe(false);
+          await expect.poll(() => page.locator('#main-content').evaluate(element => (element as HTMLElement).inert)).toBe(false);
           await page.setViewportSize({ width, height: 900 });
         } else {
           const sidebar = page.locator('.sidebar');

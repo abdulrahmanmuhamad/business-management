@@ -5,6 +5,13 @@ real server, DNS, Resend, GitHub, Cloudflare, or any account requires separate
 human authorization. The package does not perform first-business bootstrap as
 part of deployment.
 
+Phase 1/1b/1c release preparation (2026-11-03): the candidate migration head is
+now `109_owner_confirmation_reversal.sql` (migrations 100–109 are new; 001–099 remain
+immutable). `build.sh`, `verify-migrations.mjs`, `backup.sh`, the backup manifest and
+release-record validators were advanced to this head; `099_scoped_support_schedule_reads.sql`
+is retained as a readable previous candidate. Take the coordinated database/object
+backup before migrating; the migrations are forward-only.
+
 Frontend release preparation (2026-10-30): the current candidate migration head
 is `094_retained_personal_timekeeping.sql`. Migrations 093 and 094 are new relative
 to main at `528ef053c2a835ab942fbc8da2b2fbb26404f7bd`; 001–092 remain immutable.

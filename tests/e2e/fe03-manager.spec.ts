@@ -130,7 +130,9 @@ test('FE03 manager Pay retains drafts on transient discovery and clears revoked 
     await expect(page.getByText('No eligible employee assignment is available through your current access.', { exact: false })).toBeVisible();
     await page.goto(`/pay?location=${location}`); await expect(form).toBeVisible();
     await revokePermission(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, grantId: privateGrant, expectedVersion: 1, idempotencyKey: randomUUID() });
-    await page.getByRole('button', { name: 'Refresh Payroll Options', exact: true }).click();
+    // The page may notice the revocation by itself and remove the button before this click lands;
+    // either way the assertions below require the protected controls to be gone.
+    await page.getByRole('button', { name: 'Refresh Payroll Options', exact: true }).click({ timeout: 3000 }).catch(() => undefined);
     await expect(page.getByRole('alert').filter({ hasText: 'Protected pay information' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Manager-Recorded Advance', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Team pay periods', exact: true })).toHaveCount(0);

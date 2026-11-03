@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   databaseErrorCode,
   getAuthorizedEvidenceRecord,
+  getMyReportEvidenceRecord,
   getPersonalEntryEvidenceRecord,
   resolvePolicyContext,
   type AuthorizedEvidenceRecord,
@@ -84,6 +85,13 @@ export async function loadAuthorizedEvidenceRecord(
       sessionId: current.session.session.id, evidenceId
     });
     if (personal !== null) return personal;
+    // An employee can see the status of a report upload they started themselves, nothing else.
+    if (current.policy.membership?.role === "employee") {
+      const mine = await getMyReportEvidenceRecord(policyPool(), {
+        sessionId: current.session.session.id, evidenceId
+      });
+      if (mine !== null) return mine;
+    }
   }
   const record = await getAuthorizedEvidenceRecord(policyPool(), {
     tenantId, actorId: current.session.user.id, evidenceId,

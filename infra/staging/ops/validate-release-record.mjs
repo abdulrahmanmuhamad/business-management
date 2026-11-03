@@ -22,7 +22,7 @@ const legacy052Recovery = options.has("--recovery") &&
 const required = legacy052Recovery ? legacy052Required : currentRequired;
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-const candidateHead = "109_owner_confirmation_reversal.sql";
+const candidateHead = "110_employee_report_upload_on_duty.sql";
 const recoveryHeads = new Set([
   "052_v1_controlled_user_enrollment.sql",
   "053_v1_daily_operations_readiness.sql",
@@ -57,6 +57,7 @@ const recoveryHeads = new Set([
   "097_day_scoped_operation_heads.sql", // Previous candidate remains readable; no SQL downgrade.
   "098_bounded_report_notification_target.sql", // Retain the previous candidate for recovery.
   "099_scoped_support_schedule_reads.sql", // Previous candidate remains readable; no SQL downgrade is authorized.
+  "109_owner_confirmation_reversal.sql",
   candidateHead
 ]);
 if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {

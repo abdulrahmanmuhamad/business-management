@@ -52,7 +52,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       {selected === "ebt" && <EbtCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} />}
       {selected === "lottery" && <LotteryCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
       {selected === "pnc" && <div className="module-stack"><p role="note">PNC periods follow the report’s authoritative endpoints. The selected daily business date does not filter or change period membership. Reg Safe is separate.</p>
-        <PncClient locationId={operations.locationId} canCreate={pos.canSubmitResponsible || pos.canOverrideReport} canReview={canApprove} membershipId={operations.isEmployee ? operations.membershipId : undefined} />
+        <PncClient locationId={operations.locationId} canCreate={pos.canUploadPnc} canReview={canApprove} membershipId={operations.isEmployee ? operations.membershipId : undefined} />
         <PncReconciliationClient locationId={operations.locationId} /></div>}
     </div>}
   </div>;

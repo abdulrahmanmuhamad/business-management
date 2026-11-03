@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { databaseErrorCode, listOwnerConfirmations, myPendingOwnerConfirmations, resolveOwnerConfirmation } from '@bm/database';
+import { databaseErrorCode, getLocationAmountLimit, setLocationAmountLimit, listOwnerConfirmations, myPendingOwnerConfirmations, resolveOwnerConfirmation } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
 import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
@@ -52,4 +52,25 @@ export async function myOwnerConfirmationsGET(request: Request) {
   if (new URL(request.url).searchParams.size) return error('INVALID_REQUEST', 400);
   try { return response({ items: await myPendingOwnerConfirmations(policyPool(), { sessionId: c.session.session.id }) }); }
   catch (e) { return failure(e); }
+}
+
+/** Large-amount limit for one location. Any member reads it; only the owner or a partner changes it. */
+export async function amountLimitRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const c = await current(request); if (c instanceof Response) return c;
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  try {
+    if (request.method === 'GET') {
+      if (new URL(request.url).searchParams.size) return error('INVALID_REQUEST', 400);
+      return response(await getLocationAmountLimit(policyPool(), { sessionId: c.session.session.id, locationId }));
+    }
+    if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+    const body = await readPosJson(request).catch(() => null) as { large_amount_minor_units?: unknown; expected_version?: unknown } | null;
+    if (body === null || typeof body !== 'object' || Object.keys(body).length !== 2 ||
+        typeof body.large_amount_minor_units !== 'string' || !/^[1-9][0-9]{2,11}$/u.test(body.large_amount_minor_units) ||
+        !Number.isSafeInteger(body.expected_version) || Number(body.expected_version) < 0) return error('INVALID_REQUEST', 400);
+    return response(await setLocationAmountLimit(policyPool(), {
+      sessionId: c.session.session.id, locationId, minorUnits: body.large_amount_minor_units, expectedVersion: Number(body.expected_version)
+    }));
+  } catch (e) { return failure(e); }
 }

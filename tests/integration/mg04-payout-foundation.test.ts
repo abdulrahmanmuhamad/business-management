@@ -497,6 +497,30 @@ afterAll(async () => {
 });
 
 describe("MG-04 Payout Foundation persistence and policy", () => {
+  it("lets only the owner change a location limit, with versioning, and the new limit is enforced", async () => {
+    const target = await fixture("limit-editor");
+    const manager = await actorAt(target, "manager", [target.locationA]);
+    const call = <T extends object>(text: string, values: unknown[]) =>
+      withApplicationTransaction(pool, (app) => app.query<T>(text, values));
+    const read = async (sessionId: string) => (await call<{ result: { large_amount_minor_units: string; version: number; can_edit: boolean } }>(
+      "SELECT bm.get_location_amount_limit($1,$2) AS result", [sessionId, target.locationA])).rows[0]?.result;
+    expect(await read(manager.sessionId)).toMatchObject({ large_amount_minor_units: "200000", version: 0, can_edit: false });
+    await expect(call("SELECT bm.set_location_amount_limit($1,$2,50000,0)", [manager.sessionId, target.locationA]))
+      .rejects.toMatchObject({ code: "42501" });
+    await call("SELECT bm.set_location_amount_limit($1,$2,50000,0)", [target.owner.sessionId, target.locationA]);
+    expect(await read(target.owner.sessionId)).toMatchObject({ large_amount_minor_units: "50000", version: 1, can_edit: true });
+    await expect(call("SELECT bm.set_location_amount_limit($1,$2,60000,0)", [target.owner.sessionId, target.locationA]))
+      .rejects.toMatchObject({ code: "BM409" });
+    await expect(call("SELECT bm.set_location_amount_limit($1,$2,50,1)", [target.owner.sessionId, target.locationA]))
+      .rejects.toMatchObject({ code: "BM422" });
+    await expect(createPayout(pool, payoutInput(target, {
+      amount: { currency: "USD", minorUnits: "50001" }, enforceLargeAmountCap: true
+    }))).rejects.toMatchObject({ constraint: "large_amount_confirmation_required" });
+    await expect(createPayout(pool, payoutInput(target, {
+      amount: { currency: "USD", minorUnits: "50000" }, enforceLargeAmountCap: true
+    }))).resolves.toMatchObject({ projection: "authorized" });
+  });
+
   it("queues non-owner work for the primary owner, who confirms it once", async () => {
     const target = await fixture("owner-queue");
     const manager = await actorAt(target, "manager", [target.locationA]);

@@ -95,17 +95,18 @@ export async function apiGet<T = unknown>(path: string, authority?: SupportAutho
 }
 
 export const LARGE_AMOUNT_MINOR_UNITS = 200000n;
+const limitText = (minor: bigint) => `$${(Number(minor) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 let largeAmountConfirmationPending = false;
 
 /**
  * Amounts above $2,000 need a manager, partner or owner to confirm. Returns false (with a message) when this
  * person cannot confirm or declines; otherwise arms the next apiSend with the confirmation header.
  */
-export function confirmLargeAmount(minorUnits: string, canConfirm: boolean): { ok: true } | { ok: false; message: string } {
-  if (!/^[1-9][0-9]{0,18}$/u.test(minorUnits) || BigInt(minorUnits) <= LARGE_AMOUNT_MINOR_UNITS) return { ok: true };
-  if (!canConfirm) return { ok: false, message: "This amount is above $2,000. Ask a manager or the owner to enter or confirm it." };
+export function confirmLargeAmount(minorUnits: string, canConfirm: boolean, limitMinorUnits: bigint = LARGE_AMOUNT_MINOR_UNITS): { ok: true } | { ok: false; message: string } {
+  if (!/^[1-9][0-9]{0,18}$/u.test(minorUnits) || BigInt(minorUnits) <= limitMinorUnits) return { ok: true };
+  if (!canConfirm) return { ok: false, message: `This amount is above ${limitText(limitMinorUnits)}. Ask a manager or the owner to enter or confirm it.` };
   const proceed = typeof globalThis.confirm === "function"
-    ? globalThis.confirm("This amount is above $2,000. Confirm that it is correct and save it?") : false;
+    ? globalThis.confirm(`This amount is above ${limitText(limitMinorUnits)}. Confirm that it is correct and save it?`) : false;
   if (!proceed) return { ok: false, message: "Large amount not saved. Check the amount, then confirm to save." };
   largeAmountConfirmationPending = true;
   return { ok: true };

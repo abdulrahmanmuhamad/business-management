@@ -497,6 +497,18 @@ afterAll(async () => {
 });
 
 describe("MG-04 Payout Foundation persistence and policy", () => {
+  it("refuses payouts above the $2,000 location cap unless a manager or owner confirms", async () => {
+    const target = await fixture("large-cap");
+    const at = (minorUnits: string, confirmed = false) => payoutInput(target, {
+      amount: { currency: "USD", minorUnits }, ...(confirmed ? { largeAmountConfirmed: true } : {})
+    });
+    await expect(createPayout(pool, at("200000"))).resolves.toMatchObject({ projection: "authorized" });
+    await expect(createPayout(pool, at("200001"))).rejects.toMatchObject({
+      constraint: "large_amount_confirmation_required"
+    });
+    await expect(createPayout(pool, at("200001", true))).resolves.toMatchObject({ projection: "authorized" });
+  });
+
   it("creates scoped permanent/Other vendors and exact Vendor payouts", async () => {
     const target = await fixture("vendor");
     const vendor = await createPermanentVendor(pool, {
@@ -517,7 +529,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       purpose: "Vendor",
       vendor: { kind: "permanent", vendorId: vendor.id },
       invoiceNumber: "INV-42",
-      amount: { currency: "USD", minorUnits: "9223372036854775807" },
+      amount: { currency: "USD", minorUnits: "9223372036854775807" }, largeAmountConfirmed: true,
       evidenceIds: [evidenceId, evidenceId]
     }));
     expect(cash).toMatchObject({
@@ -531,7 +543,7 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
     });
     await expect(createPayout(pool, payoutInput(target, {
       purpose: "Owner Expense",
-      amount: { currency: "USD", minorUnits: "9223372036854775807" },
+      amount: { currency: "USD", minorUnits: "9223372036854775807" }, largeAmountConfirmed: true,
       evidenceIds: []
     }))).resolves.toMatchObject({
       projection: "authorized",

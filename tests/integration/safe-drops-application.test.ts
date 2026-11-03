@@ -274,7 +274,8 @@ function create(
     ...(actor.supportGrantId === undefined ? {} : { supportGrantId: actor.supportGrantId }),
     locationId: target.locationId,
     body: body(target, overrides),
-    idempotencyKey
+    idempotencyKey,
+    ...(BigInt(overrides.amount?.minorUnits ?? "0") > 200000n ? { largeAmountConfirmed: true } : {})
   });
 }
 

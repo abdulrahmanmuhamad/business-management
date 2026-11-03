@@ -94,6 +94,23 @@ export async function apiGet<T = unknown>(path: string, authority?: SupportAutho
   return payload as T;
 }
 
+export const LARGE_AMOUNT_MINOR_UNITS = 200000n;
+let largeAmountConfirmationPending = false;
+
+/**
+ * Amounts above $2,000 need a manager, partner or owner to confirm. Returns false (with a message) when this
+ * person cannot confirm or declines; otherwise arms the next apiSend with the confirmation header.
+ */
+export function confirmLargeAmount(minorUnits: string, canConfirm: boolean): { ok: true } | { ok: false; message: string } {
+  if (!/^[1-9][0-9]{0,18}$/u.test(minorUnits) || BigInt(minorUnits) <= LARGE_AMOUNT_MINOR_UNITS) return { ok: true };
+  if (!canConfirm) return { ok: false, message: "This amount is above $2,000. Ask a manager or the owner to enter or confirm it." };
+  const proceed = typeof globalThis.confirm === "function"
+    ? globalThis.confirm("This amount is above $2,000. Confirm that it is correct and save it?") : false;
+  if (!proceed) return { ok: false, message: "Large amount not saved. Check the amount, then confirm to save." };
+  largeAmountConfirmationPending = true;
+  return { ok: true };
+}
+
 export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string): Promise<T> {
   authority?.assertActive();
   const serialized = JSON.stringify(body);
@@ -104,10 +121,12 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   const retryKey = commands.get(command) ?? key;
   commands.set(command, retryKey);
   let response: Response;
+  const sendLargeConfirmation = largeAmountConfirmationPending;
+  largeAmountConfirmationPending = false;
   try {
     response = await fetch(path, {
       method,
-      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}) },
+      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}), ...(sendLargeConfirmation?{'x-bm-confirm-large-amount':'yes'}:{}) },
       body: serialized,
       ...(authority ? { signal: authority.signal } : {})
     });

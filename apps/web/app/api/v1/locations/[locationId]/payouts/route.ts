@@ -2,7 +2,8 @@ import { isSafeDropBusinessDate, parsePayoutCreate } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
 import { createPayoutApplication, listPayoutsApplication, operationsSession } from "../../../../../../lib/operations";
-import { isOperationsJsonRequest, operationsAuthorityVersion, operationsError, operationsIdempotencyKey,
+import { isOperationsJsonRequest, operationsAuthorityVersion, largeAmountConfirmed,
+  operationsError, operationsIdempotencyKey,
   operationsRateLimitError, parseOperationStatus, parseOperationsLimit, payoutDatabaseError,
   readOperationsJson } from "../../../../../../lib/operations-api";
 import { encodePayoutCursor, parsePayoutCursor, payoutCursorSecret, type PayoutCursorScope } from "../../../../../../lib/payout-cursor";
@@ -30,7 +31,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   const body = parsePayoutCreate(json);
   if (body === null) return operationsError("INVALID_FIELDS", 422, "Payout fields are not valid.");
   try {
-    const result = await createPayoutApplication(policyPool(), { ...operationsSession(current), locationId,
+    const result = await createPayoutApplication(policyPool(), { ...operationsSession(current), ...largeAmountFlag(request, current), locationId,
       body, idempotencyKey: key });
     return Response.json(result, { status: 201, headers: PRIVATE_HEADERS });
   } catch (error) { return payoutDatabaseError(error, "create"); }
@@ -75,4 +76,8 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
       snapshotId: result.foundation.snapshotId, asOf: result.foundation.asOf, limit, after: result.foundation.nextKey });
     return Response.json(result.project(nextCursor), { headers: PRIVATE_HEADERS });
   } catch (error) { return payoutDatabaseError(error, "list"); }
+}
+
+function largeAmountFlag(request: Request, current: { policy: { membership?: { role?: string } } }) {
+  return largeAmountConfirmed(request, current.policy.membership?.role) ? { largeAmountConfirmed: true as const } : {};
 }

@@ -9,6 +9,7 @@ import {
 import {
   isOperationsJsonRequest,
   operationsDatabaseError,
+  largeAmountConfirmed,
   operationsError,
   operationsRateLimitError,
   parseOperationStatus,
@@ -54,7 +55,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   if (body === null) return operationsError("INVALID_REQUEST", 400, "Safe Drop input is invalid.");
   try {
     const result = await createSafeDropApplication(policyPool(), {
-      ...operationsSession(current), locationId, body, idempotencyKey: key
+      ...operationsSession(current), ...largeAmountFlag(request, current), locationId, body, idempotencyKey: key
     });
     return Response.json(result, { status: 201, headers: PRIVATE_HEADERS });
   } catch (error) {
@@ -125,4 +126,8 @@ export async function GET(request: Request, context: { params: Promise<{ locatio
   } catch (error) {
     return operationsDatabaseError(error, "list");
   }
+}
+
+function largeAmountFlag(request: Request, current: { policy: { membership?: { role?: string } } }) {
+  return largeAmountConfirmed(request, current.policy.membership?.role) ? { largeAmountConfirmed: true as const } : {};
 }

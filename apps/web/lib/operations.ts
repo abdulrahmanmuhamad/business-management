@@ -73,6 +73,7 @@ export function createSafeDropApplication(
   const body = input.body;
   return createSafeDrop(pool, {
     sessionId: input.sessionId,
+    ...(input.largeAmountConfirmed === true ? { largeAmountConfirmed: true } : {}),
     ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
     locationId: input.locationId,
     occurredAt: body.occurredAt,
@@ -93,6 +94,7 @@ export function correctSafeDropApplication(pool: DatabasePool, input: Operations
   const body = input.body;
   return correctSafeDrop(pool, {
     sessionId: input.sessionId,
+    ...(input.largeAmountConfirmed === true ? { largeAmountConfirmed: true } : {}),
     ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
     locationId: input.locationId, recordId: input.recordId,
     ...(body.expectedVersion === undefined ? {} : { expectedVersion: body.expectedVersion }),
@@ -208,6 +210,7 @@ export function createPayoutApplication(pool: DatabasePool, input: OperationsSes
 }): Promise<Record<string, unknown>> {
   return createPayout(pool, {
     sessionId: input.sessionId,
+    ...(input.largeAmountConfirmed === true ? { largeAmountConfirmed: true } : {}),
     ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
     locationId: input.locationId,
     ...input.body,
@@ -223,6 +226,7 @@ export function correctPayoutApplication(pool: DatabasePool, input: OperationsSe
 }): Promise<Record<string, unknown>> {
   return correctPayout(pool, {
     sessionId: input.sessionId,
+    ...(input.largeAmountConfirmed === true ? { largeAmountConfirmed: true } : {}),
     ...(input.supportGrantId === undefined ? {} : { supportGrantId: input.supportGrantId }),
     locationId: input.locationId,
     recordId: input.recordId,

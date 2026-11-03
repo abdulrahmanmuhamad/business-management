@@ -1,0 +1,22 @@
+import { describe, expect, it } from "vitest";
+import { isNotFutureInstant } from "@bm/domain";
+import { confirmLargeAmount, today } from "../../apps/web/app/module-client-utils";
+
+describe("Phase 1 correctness", () => {
+  it("uses the location calendar date, not UTC", () => {
+    const instant = new Date("2026-11-03T02:30:00Z"); // 9:30 PM on Nov 2 in New York
+    expect(today("America/New_York", instant)).toBe("2026-11-02");
+    expect(today("Asia/Tokyo", instant)).toBe("2026-11-03");
+  });
+
+  it("refuses occurrence times more than 15 minutes in the future", () => {
+    const now = Date.parse("2026-11-02T12:00:00Z");
+    expect(isNotFutureInstant("2026-11-02T12:14:00Z", now)).toBe(true);
+    expect(isNotFutureInstant("2026-11-02T12:16:00Z", now)).toBe(false);
+  });
+
+  it("only lets managers and owners confirm amounts above $2,000", () => {
+    expect(confirmLargeAmount("200000", false)).toEqual({ ok: true });
+    expect(confirmLargeAmount("200001", false)).toMatchObject({ ok: false });
+  });
+});

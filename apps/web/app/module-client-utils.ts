@@ -26,8 +26,17 @@ export function toInstant(value: string): string | null {
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
-export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+/** Calendar date "now" in the given IANA timezone (the location's), else the device's local date. Never UTC. */
+export function today(timezone?: string, now: Date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      ...(timezone === undefined || timezone === "" ? {} : { timeZone: timezone }),
+      calendar: "gregory", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit"
+    }).format(now);
+  } catch {
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  }
 }
 
 export function moneyMinorUnits(decimal: string): string | null {

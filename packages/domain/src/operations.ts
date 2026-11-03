@@ -181,6 +181,13 @@ export function isSafeDropBusinessDate(value: unknown): value is string {
     parsed.getUTCDate() === day;
 }
 
+const FUTURE_TOLERANCE_MS = 15 * 60 * 1000;
+/** Occurrence times may not be more than 15 minutes in the future (clock-skew tolerance). */
+export function isNotFutureInstant(value: string, now: number = Date.now()): boolean {
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && parsed <= now + FUTURE_TOLERANCE_MS;
+}
+
 export function isSafeDropInstant(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const match = RFC3339_INSTANT.exec(value);
@@ -209,7 +216,7 @@ export function parseSafeDropCreate(value: unknown): SafeDropCreateCommand | nul
     "occurred_at", "shift_assignment_id", "notes", "evidence_ids", "category", "amount",
     "pnc_machine_id"
   ]);
-  if (body === null || !isSafeDropInstant(body.occurred_at) ||
+  if (body === null || !isSafeDropInstant(body.occurred_at) || !isNotFutureInstant(body.occurred_at) ||
       (body.shift_assignment_id !== null && !uuid(body.shift_assignment_id)) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000)) ||
       !safeDropCategoryValues.includes(body.category as SafeDropCategoryValue) ||
@@ -514,7 +521,7 @@ export function parsePayoutCreate(value: unknown): PayoutCreateCommand | null {
     "occurred_at", "shift_assignment_id", "notes", "evidence_ids", "method", "purpose", "amount",
     "invoice_number", "check_number", "pay_subject_id", "vendor_id", "other_name"
   ]);
-  if (body === null || !isSafeDropInstant(body.occurred_at) ||
+  if (body === null || !isSafeDropInstant(body.occurred_at) || !isNotFutureInstant(body.occurred_at) ||
       !Object.hasOwn(body, "shift_assignment_id") ||
       (body.shift_assignment_id !== null && !uuid(body.shift_assignment_id)) ||
       !["Cash", "Check"].includes(body.method as string) ||

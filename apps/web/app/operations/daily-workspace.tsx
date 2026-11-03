@@ -46,7 +46,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     {!ebtAvailable && <p role="alert">EBT configuration is unavailable. Reload to retry.</p>}
     {!operations.lotteryAvailable && <p role="alert">Lottery configuration is unavailable. Reload to retry.</p>}
     {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>
-      {selected === "cash" && <OperationsClient {...operations} dailyBusinessDate={date} />}
+      {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} />}
       {selected === "pos" && <PosClient authorityContext={posAuthorityContext} locationId={operations.locationId} locationName={operations.locationName} capabilities={pos} businessDate={date} />}
       {selected === "fuel" && <FuelCard locationId={operations.locationId} businessDate={date} timezone={operations.timezone} canCreate={fuelCreate} shiftId={fuelShift} canEdit={operations.canEdit} canCancel={operations.canCancel} actorId={actorId} employee={operations.isEmployee} lateCorrection={fuelLateCorrection} evaluatedAt={operations.evaluatedAt} />}
       {selected === "ebt" && <EbtCard locationId={operations.locationId} businessDate={date} />}

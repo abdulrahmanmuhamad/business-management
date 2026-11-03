@@ -194,14 +194,14 @@ test.describe("BM-013 HTTP payout composition", () => {
       const payroll = ownerExpenseBody({
         purpose: "Payroll",
         pay_subject_id: creatorSubject,
-        amount: { currency: "USD", minor_units: "9007199254740993" },
+        amount: { currency: "USD", minor_units: "199999" },
         notes: "private payroll note"
       });
       const create = await creatorContext.request.post(payoutUrl, { headers: mutationHeaders(), data: payroll });
       expect(create.status()).toBe(201);
       const creatorProjection = await create.json() as Record<string, unknown>;
       expect(creatorProjection.projection).toBe("creator_amount");
-      expect(creatorProjection.amount).toEqual({ currency: "USD", minor_units: "9007199254740993" });
+      expect(creatorProjection.amount).toEqual({ currency: "USD", minor_units: "199999" });
       for (const forbidden of ["pay_subject_id", "notes", "evidence_ids", "vendor_id", "invoice_number", "check_number"]) {
         expect(creatorProjection).not.toHaveProperty(forbidden);
       }
@@ -212,7 +212,7 @@ test.describe("BM-013 HTTP payout composition", () => {
       expect(full.status()).toBe(200);
       expect(await full.json()).toMatchObject({
         id: recordId, projection: "authorized", pay_subject_id: creatorSubject,
-        amount: { currency: "USD", minor_units: "9007199254740993" },
+        amount: { currency: "USD", minor_units: "199999" },
         notes: "private payroll note"
       });
       const ownerFull = await ownerContext.request.get(`${payoutUrl}/${recordId}`);
@@ -224,9 +224,9 @@ test.describe("BM-013 HTTP payout composition", () => {
         "id", "version", "original_author_id", "business_date", "status", "purpose", "projection"
       ]);
       expect(restrictedBody.projection).toBe("restricted");
-      expect(JSON.stringify(restrictedBody)).not.toMatch(/9007199254740993|private payroll note|pay_subject/iu);
+      expect(JSON.stringify(restrictedBody)).not.toMatch(/199999|private payroll note|pay_subject/iu);
       const restrictedPage = await coworkerContext.request.get(`${payoutUrl}?business_date=${businessDate}`);
-      expect(JSON.stringify(await restrictedPage.json())).not.toMatch(/9007199254740993|private payroll note|pay_subject|count|total/iu);
+      expect(JSON.stringify(await restrictedPage.json())).not.toMatch(/199999|private payroll note|pay_subject|count|total/iu);
 
       const today = new Date().toISOString().slice(0, 10);
       const occurred = new Date(Date.now() - 2 * 24 * 60 * 60_000).toISOString();

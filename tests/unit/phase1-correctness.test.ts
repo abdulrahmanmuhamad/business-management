@@ -20,3 +20,16 @@ describe("Phase 1 correctness", () => {
     expect(confirmLargeAmount("200001", false)).toMatchObject({ ok: false });
   });
 });
+
+describe("Phase 1b PNC original type", () => {
+  const declaration = (media_type: string, purpose: string) => ({
+    filename: "pnc.jpg", media_type, byte_size: 1000, sha256: "a".repeat(64), purpose
+  });
+  it("accepts only JPEG for PNC reports, but keeps other purposes unchanged", async () => {
+    const { parseEvidenceIntake } = await import("@bm/domain");
+    expect(parseEvidenceIntake(declaration("image/jpeg", "pnc_report")).mediaType).toBe("image/jpeg");
+    expect(() => parseEvidenceIntake(declaration("image/png", "pnc_report"))).toThrow(/JPEG/u);
+    expect(() => parseEvidenceIntake(declaration("application/pdf", "pnc_report"))).toThrow(/JPEG/u);
+    expect(parseEvidenceIntake(declaration("image/png", "entry_attachment")).mediaType).toBe("image/png");
+  });
+});

@@ -25,6 +25,7 @@ interface PosClientProps {
   readonly locationName: string;
   readonly capabilities: PosCapabilities;
   readonly authorityContext: string;
+  readonly timezone?: string;
 }
 
 export interface PosCapabilities {
@@ -51,7 +52,7 @@ export function PosClient(props: PosClientProps) {
   return <PosWorkspace key={`${props.authorityContext}:${props.locationId}:${props.businessDate ?? "all"}:${Object.values(props.capabilities).join(":")}`} {...props} />;
 }
 
-function PosWorkspace({ businessDate, locationId, locationName, capabilities: initialCapabilities }: PosClientProps) {
+function PosWorkspace({ businessDate, locationId, locationName, timezone, capabilities: initialCapabilities }: PosClientProps) {
   const [revoked, setRevoked] = useState(false);
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [evidence, setEvidence] = useState<ApiRecord | null>(null);
@@ -190,7 +191,7 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
     setBusy(true);
     try {
       const result = await apiSend<ApiRecord>(`${endpoint}/pos-reports`, "POST", {
-        business_date: String(form.get("business_date") ?? today()),
+        business_date: String(form.get("business_date") ?? today(timezone)),
         shift_assignment_id: assignmentId,
         evidence_id: String(evidence?.id || ""),
         evidence_version: Number(evidence?.object_version || 0),
@@ -222,7 +223,7 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
     setBusy(true);
     try {
       await apiSend(`${endpoint}/sales`, "POST", {
-        business_date: String(form.get("business_date") ?? today()),
+        business_date: String(form.get("business_date") ?? today(timezone)),
         report_id: String(report?.id || ""),
         report_version: Number(report?.version || 0),
         gross_sales: { currency: "USD", minor_units: gross },
@@ -251,7 +252,7 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
         <p>Upload POS evidence, submit a receipt record and enter exact gross and void sales. Report receipt is separate from reconciliation.</p>
       </section>
       <Notice state={status} />
-      {!capabilities.canUploadEvidence && <section id="upload-pos" className="module-card module-form" aria-labelledby="upload-pos-heading"><div className="section-heading-row"><h2 id="upload-pos-heading">Upload POS</h2><span className="status-pill">Not available</span></div><p id="upload-pos-reason">Your current access does not permit creating POS source evidence. Report responsibility alone does not grant evidence upload. This screen cannot upload or submit a report under the current permissions.</p><fieldset disabled aria-describedby="upload-pos-reason" className="employee-pos-unavailable"><Field label="Business date"><input type="date" defaultValue={businessDate ?? today()} /></Field><Field label="Responsible shift"><select><option>Current authorized responsibility required</option></select></Field><Field label="POS report file"><input type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field><p className="field-note">Photos or PDF of the end-of-day report. Receipt and reconciliation are separate.</p><button className="module-button" type="button" disabled>Upload POS · Not available</button></fieldset></section>}
+      {!capabilities.canUploadEvidence && <section id="upload-pos" className="module-card module-form" aria-labelledby="upload-pos-heading"><div className="section-heading-row"><h2 id="upload-pos-heading">Upload POS</h2><span className="status-pill">Not available</span></div><p id="upload-pos-reason">Your current access does not permit creating POS source evidence. Report responsibility alone does not grant evidence upload. This screen cannot upload or submit a report under the current permissions.</p><fieldset disabled aria-describedby="upload-pos-reason" className="employee-pos-unavailable"><Field label="Business date"><input type="date" defaultValue={businessDate ?? today(timezone)} /></Field><Field label="Responsible shift"><select><option>Current authorized responsibility required</option></select></Field><Field label="POS report file"><input type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field><p className="field-note">Photos or PDF of the end-of-day report. Receipt and reconciliation are separate.</p><button className="module-button" type="button" disabled>Upload POS · Not available</button></fieldset></section>}
       {!revoked && discoveryUnavailable && <p role="alert">POS discovery is unavailable. Last-known controls and unsaved input are retained; current access has not been reverified. Mutations are paused until discovery succeeds. Retry the affected search.</p>}
       {!revoked && !discoveryUnavailable && (discoveryPending || categoriesPending) && <p role="status">Checking POS discovery preconditions. Mutations are paused.</p>}
       {revoked && <a className="text-link" href={typeof window === "undefined" ? "" : window.location.href}>Reload POS access</a>}
@@ -271,7 +272,7 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
 
         {capabilities.canUploadEvidence && (capabilities.canSubmitResponsible || capabilities.canOverrideReport) ? <form className="module-card module-form" onSubmit={(event) => void submitReport(event)}>
           <h2>Submit POS Report</h2>
-          <Field label="Business date"><input name="business_date" type="date" defaultValue={businessDate ?? today()} readOnly={businessDate !== undefined} /></Field>
+          <Field label="Business date"><input name="business_date" type="date" defaultValue={businessDate ?? today(timezone)} readOnly={businessDate !== undefined} /></Field>
           {capabilities.canSubmitResponsible ? <Field label="Responsible assignment"><select name="shift_assignment_id"><option value="">{capabilities.canOverrideReport ? "Authorized override" : "Choose your responsible assignment"}</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field> : <input name="shift_assignment_id" type="hidden" value="" />}
           <p className="field-note">{evidence === null ? "Upload and verify POS evidence first." : `Uploaded evidence version ${String(evidence.version ?? 1)} is selected.`}</p>
           {report === null || !capabilities.canReplaceReport ? null : <label className="toggle-field"><input name="replace_current" type="checkbox" /> <span>Replace the currently open report</span></label>}
@@ -286,7 +287,7 @@ function PosWorkspace({ businessDate, locationId, locationName, capabilities: in
         {capabilities.canRecordSales ? <form key={String(report?.id ?? "new")} className="module-card module-form" onSubmit={(event) => void recordSales(event)}>
           <h2>Evidenced Sales</h2>
           <DiscoveryControls controller={categoryDiscovery} label="Search sales categories" />
-          <Field label="Business date"><input name="business_date" type="date" defaultValue={businessDate ?? today()} readOnly={businessDate !== undefined} /></Field>
+          <Field label="Business date"><input name="business_date" type="date" defaultValue={businessDate ?? today(timezone)} readOnly={businessDate !== undefined} /></Field>
           <p className="field-note">{report === null ? "Submit or replace a POS report first." : `Current report version ${String(report.version ?? 1)} is selected.`}</p>
           <Field label="Gross sales"><input name="gross_sales" inputMode="decimal" placeholder="1500.00" /></Field>
           <Field label="Void total"><input name="void_total" inputMode="decimal" placeholder="0.00" /></Field>

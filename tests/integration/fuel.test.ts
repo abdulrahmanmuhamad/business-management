@@ -272,4 +272,13 @@ describe("BM-020 PostgreSQL Fuel foundation",()=>{
     await expect(create("delivery",gallons,version)).rejects.toMatchObject({code:"BM422"});
     expect((await getFuelWorksheet(pool,scope()))?.version).toBe(version);
   });
+  it("Phase 1c: application requests with a time more than 15 minutes ahead are refused", async () => {
+    const tomorrow = new Date(Date.now() + 30 * 3600000).toISOString().slice(0, 10);
+    const soon = `${tomorrow}T12:00:00Z`;
+    const today = tomorrow;
+    const future = (extra: Record<string, unknown>) => mutateFuel(pool, { ...base(), action: "create", idempotencyKey: randomUUID(), enforceLargeAmountCap: true,
+      payload: { business_date: today, grade_id: gradeId, tank_id: tankId, shift_assignment_id: null, kind: "opening", gallons: "10",
+        occurred_at: soon, expected_worksheet_version: 0, ...extra } });
+    await expect(future({})).rejects.toMatchObject({ constraint: "entry_time_in_future" });
+  });
 });

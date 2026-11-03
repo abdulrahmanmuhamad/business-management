@@ -2325,4 +2325,49 @@ describe("MG-04 Payout Foundation persistence and policy", () => {
       recordId: created.id
     })).toBeNull();
   });
+
+  it("Phase 1c: Reverse needs a reason and cancels the payout through the existing undo path", async () => {
+    const target = await fixture("owner-reverse");
+    const manager = await actorAt(target, "manager", [target.locationA]);
+    const payout = await createPayout(pool, payoutInput(target));
+    const recordId = String((payout as unknown as { id: string }).id);
+    const allocation = randomUUID();
+    const client = await inspector.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE bm_queue_executor");
+      await client.query("SELECT set_config('app.actor_id',$1,true)", [manager.userId]);
+      await client.query("SELECT bm.record_owner_confirmation($1,$2,'payroll_payout','payout',$3,NULL,false)",
+        [target.tenantId, target.locationA, recordId]);
+      await client.query("SELECT bm.record_owner_confirmation($1,$2,'payroll_allocation','payroll_allocation',$3,NULL,false)",
+        [target.tenantId, target.locationA, allocation]);
+      await client.query("COMMIT");
+    } finally { client.release(); }
+    const appQuery = <T extends object>(text: string, values: unknown[]) =>
+      withApplicationTransaction(pool, (app) => app.query<T>(text, values));
+    const list = await appQuery<{ result: { id: string; kind: string }[] }>(
+      "SELECT bm.list_owner_confirmations($1,50) AS result", [target.owner.sessionId]);
+    const idOf = (kind: string) => String(list.rows[0]?.result.find((item) => item.kind === kind)?.id);
+    const payoutItem = idOf("payroll_payout"), allocationItem = idOf("payroll_allocation");
+
+    await expect(appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, payoutItem, "  "]))
+      .rejects.toMatchObject({ code: "BM422" });
+    await expect(appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [manager.sessionId, payoutItem, "Not mine"]))
+      .rejects.toMatchObject({ code: "42501" });
+    await expect(appQuery("SELECT bm.resolve_owner_confirmation($1,$2,'reversed')", [target.owner.sessionId, payoutItem]))
+      .rejects.toMatchObject({ code: "BM422" });
+    // No undo path exists for an allocation: it can only be confirmed.
+    await expect(appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, allocationItem, "Wrong employee"]))
+      .rejects.toMatchObject({ code: "BM409" });
+
+    await appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, payoutItem, "Recorded against the wrong week"]);
+    const state = await inspector.query<{ current_state: string }>(
+      "SELECT current_state FROM bm.operation_records WHERE tenant_id=$1 AND id=$2", [target.tenantId, recordId]);
+    expect(state.rows[0]?.current_state).toBe("cancelled");
+    const saved = await inspector.query<{ status: string; resolution_reason: string }>(
+      "SELECT status, resolution_reason FROM bm.owner_confirmations WHERE tenant_id=$1 AND id=$2", [target.tenantId, payoutItem]);
+    expect(saved.rows[0]).toEqual({ status: "reversed", resolution_reason: "Recorded against the wrong week" });
+    await expect(appQuery("SELECT bm.reverse_owner_confirmation($1,$2,$3)", [target.owner.sessionId, payoutItem, "Again"]))
+      .rejects.toMatchObject({ code: "BM404" });
+  });
 });

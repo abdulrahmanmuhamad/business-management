@@ -49,8 +49,8 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} />}
       {selected === "pos" && <PosClient authorityContext={posAuthorityContext} locationId={operations.locationId} locationName={operations.locationName} capabilities={pos} businessDate={date} />}
       {selected === "fuel" && <FuelCard locationId={operations.locationId} businessDate={date} timezone={operations.timezone} canCreate={fuelCreate} shiftId={fuelShift} canEdit={operations.canEdit} canCancel={operations.canCancel} actorId={actorId} employee={operations.isEmployee} lateCorrection={fuelLateCorrection} evaluatedAt={operations.evaluatedAt} />}
-      {selected === "ebt" && <EbtCard locationId={operations.locationId} businessDate={date} />}
-      {selected === "lottery" && <LotteryCard locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
+      {selected === "ebt" && <EbtCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} />}
+      {selected === "lottery" && <LotteryCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
       {selected === "pnc" && <div className="module-stack"><p role="note">PNC periods follow the report’s authoritative endpoints. The selected daily business date does not filter or change period membership. Reg Safe is separate.</p>
         <PncClient locationId={operations.locationId} canCreate={pos.canSubmitResponsible || pos.canOverrideReport} canReview={canApprove} membershipId={operations.isEmployee ? operations.membershipId : undefined} />
         <PncReconciliationClient locationId={operations.locationId} /></div>}

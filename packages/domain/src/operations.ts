@@ -587,7 +587,7 @@ function parseExpectedCurrent(body: Record<string, unknown>): PayoutExpectedCurr
 }
 
 function parsePayoutEconomicFields(body: Record<string, unknown>): Omit<PayoutCreateCommand, "shiftAssignmentId"> | null {
-  if (!isSafeDropInstant(body.occurred_at) ||
+  if (!isSafeDropInstant(body.occurred_at) || !isNotFutureInstant(body.occurred_at) ||
       !["Cash", "Check"].includes(body.method as string) ||
       !["Vendor", "Payroll", "Owner Expense"].includes(body.purpose as string) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 4000))) return null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isNotFutureInstant } from "@bm/domain";
+import { isNotFutureInstant, parsePayoutCorrection } from "@bm/domain";
 import { confirmLargeAmount, today } from "../../apps/web/app/module-client-utils";
 
 describe("Phase 1 correctness", () => {
@@ -31,5 +31,14 @@ describe("Phase 1b PNC original type", () => {
     expect(() => parseEvidenceIntake(declaration("image/png", "pnc_report"))).toThrow(/JPEG/u);
     expect(() => parseEvidenceIntake(declaration("application/pdf", "pnc_report"))).toThrow(/JPEG/u);
     expect(parseEvidenceIntake(declaration("image/png", "entry_attachment")).mediaType).toBe("image/png");
+  });
+
+  it("refuses a Payout correction stamped in the future", () => {
+    const body = (occurred_at: string) => ({
+      occurred_at, method: "Check", purpose: "Vendor", amount: { currency: "USD", minor_units: "5000" },
+      vendor_id: "11111111-1111-4111-8111-111111111111", invoice_number: "INV-1", expected_version: 1
+    });
+    expect(parsePayoutCorrection(body(new Date(Date.now() + 3600000).toISOString()))).toBeNull();
+    expect(parsePayoutCorrection(body(new Date(Date.now() - 3600000).toISOString()))).not.toBeNull();
   });
 });

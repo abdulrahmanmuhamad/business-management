@@ -329,4 +329,14 @@ describe("BM-021 AT-20 persisted EBT and authority", () => {
       expect(facts).toEqual({original_author_kind:"support_user",original_membership_id:null});
       for(const collection of ["detail","revisions"]as const)await expect(discoverEbt(pool,{sessionId:employee.session,personal:true,collection,contributionId:String(saved.id)})).rejects.toMatchObject({code:"BM404"});
     });
+    it("Phase 1c: application requests above the location limit need a manager or owner confirmation", async () => {
+        const active = (await inspect.query("SELECT id::text, version FROM bm.ebt_contributions WHERE tenant_id=$1 AND status='active' ORDER BY id LIMIT 1", [tenant])).rows[0];
+        expect(active).toBeDefined();
+        const correction = { ...base(), action: "correct" as const, recordId: String(active.id), enforceLargeAmountCap: true,
+            payload: { expected_version: active.version, reason: "Synthetic large amount", amount: { currency: "USD", minor_units: "300000" } } };
+        await expect(mutateEbt(pool, { ...correction, idempotencyKey: randomUUID() }))
+            .rejects.toMatchObject({ constraint: "large_amount_confirmation_required" });
+        const saved = await mutateEbt(pool, { ...correction, largeAmountConfirmed: true, idempotencyKey: randomUUID() });
+        expect((saved.amount as Record<string, unknown>).minor_units).toBe("300000");
+    });
 });

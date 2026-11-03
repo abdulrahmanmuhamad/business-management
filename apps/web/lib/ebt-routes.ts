@@ -1,3 +1,4 @@
+import { largeAmountConfirmed } from "./operations-api";
 import { randomUUID } from "node:crypto";
 import { configureEbt, databaseErrorCode, databaseErrorConstraint, discoverEbt, getEbtDay, mutateEbt, type EbtAction } from "@bm/database";
 import { requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
@@ -39,7 +40,7 @@ export function ebtMutation(action:EbtAction) {return async(request:Request,cont
   if(new URL(request.url).searchParams.size!==0||!posJsonRequest(request))return error("INVALID_REQUEST",400);
   const key=posIdempotencyKey(request),payload=parseEbtCommand(await readPosJson(request).catch(()=>null),action);
   if(key===null||payload===null)return error("INVALID_REQUEST",400);
-  try{return response(await mutateEbt(policyPool(),{...posSession(value),locationId:(locationId??""),action,payload,idempotencyKey:key,
+  try{return response(await mutateEbt(policyPool(),{...posSession(value),enforceLargeAmountCap:true,...(largeAmountConfirmed(request,value.policy.membership?.role)?{largeAmountConfirmed:true}:{}),locationId:(locationId??""),action,payload,idempotencyKey:key,
     ...(contributionId===undefined?{}:{recordId:contributionId})}),action==="create"?201:200);}catch(e){return failure(e);}
 };}
 export async function ebtDayGET(request:Request,context:Params) {

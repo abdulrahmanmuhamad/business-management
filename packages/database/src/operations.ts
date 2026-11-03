@@ -272,7 +272,7 @@ async function selectJson<T>(
 }
 
 
-async function applyLargeAmountConfirmation(
+export async function applyLargeAmountConfirmation(
   client: { query: (sql: string, values?: unknown[]) => Promise<unknown> },
   input: { readonly largeAmountConfirmed?: boolean; readonly enforceLargeAmountCap?: boolean }
 ): Promise<void> {

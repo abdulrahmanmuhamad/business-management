@@ -1,4 +1,5 @@
 "use client";
+import { useEffect, useState } from "react";
 import type { SupportAuthority } from './support-authority';
 
 export type ApiState = { readonly tone: "idle" | "success" | "error"; readonly message: string };
@@ -37,6 +38,20 @@ export function today(timezone?: string, now: Date = new Date()): string {
     const pad = (value: number) => String(value).padStart(2, "0");
     return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   }
+}
+
+/** The location's IANA time zone once loaded (undefined until then, or when unreadable). */
+export function useLocationTimezone(locationId: string): string | undefined {
+  const [loaded, setLoaded] = useState<{ readonly id: string; readonly zone: string } | null>(null);
+  useEffect(() => {
+    if (locationId === "") return;
+    let live = true;
+    void apiGet<{ timezone?: unknown }>(`/api/v1/locations/${locationId}/about`).then(
+      about => { if (live && typeof about.timezone === "string") setLoaded({ id: locationId, zone: about.timezone }); },
+      () => undefined);
+    return () => { live = false; };
+  }, [locationId]);
+  return loaded?.id === locationId ? loaded.zone : undefined;
 }
 
 export function moneyMinorUnits(decimal: string): string | null {
@@ -110,6 +125,15 @@ export function confirmLargeAmount(minorUnits: string, canConfirm: boolean, limi
   if (!proceed) return { ok: false, message: "Large amount not saved. Check the amount, then confirm to save." };
   largeAmountConfirmationPending = true;
   return { ok: true };
+}
+
+/** The location's saved large-amount limit in minor units (the default when it cannot be read). */
+export async function loadLargeLimit(locationId: string): Promise<bigint> {
+  try {
+    const value = await apiGet<{ large_amount_minor_units?: unknown }>(`/api/v1/locations/${locationId}/amount-limit`);
+    return typeof value.large_amount_minor_units === "string" && /^[1-9][0-9]{0,15}$/u.test(value.large_amount_minor_units)
+      ? BigInt(value.large_amount_minor_units) : LARGE_AMOUNT_MINOR_UNITS;
+  } catch { return LARGE_AMOUNT_MINOR_UNITS; }
 }
 
 export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string): Promise<T> {

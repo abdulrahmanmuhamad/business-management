@@ -219,3 +219,29 @@ export function recordEvidencedSales(
       input.evidence_id, input.idempotencyKey]
   ));
 }
+
+export interface PosReportVersion {
+  readonly id: string;
+  readonly version: number;
+  readonly is_current: boolean;
+  readonly submitted_at: string;
+  readonly submitted_by: { readonly id: string; readonly name: string };
+  readonly replaces_version: number | null;
+  readonly review: string;
+  readonly sales_recorded: boolean;
+}
+
+/** Every version of the POS report for a business date, newest first, with who submitted each. */
+export function listPosReportVersions(
+  pool: DatabasePool,
+  input: { readonly sessionId: string; readonly locationId: string; readonly businessDate: string }
+): Promise<readonly PosReportVersion[] | null> {
+  assertUuid(input.sessionId, "sessionId");
+  assertUuid(input.locationId, "locationId");
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: PosReportVersion[] | null }>(
+      "SELECT bm.list_pos_report_versions($1,$2,$3::date) AS result",
+      [input.sessionId, input.locationId, input.businessDate]);
+    return result.rows[0]?.result ?? null;
+  });
+}

@@ -9,7 +9,7 @@ const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" 
 const posixPath = (path: string) => path.replace(/^([A-Za-z]):\\/u, (_match, drive: string) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
 const candidateSha = "b".repeat(40);
 const historicalSha = "d037c71d97e959bf47c278d582495aaac2f94b06";
-const candidateHead = "117_pnc_auto_post.sql";
+const candidateHead = "118_calendar_shift_pattern.sql";
 const historicalHead = "055_v1_daily_operations_qa_remediation.sql";
 const backupSet = `20260930T172652Z-${historicalSha.slice(0, 12)}`;
 

@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { databaseErrorCode, getCalendarPattern, setCalendarDayNeed, setCalendarPattern, type CalendarShiftInput } from '@bm/database';
+import {
+  databaseErrorCode, discardCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, saveCalendarDraft,
+  setCalendarDayNeed, setCalendarPattern, type CalendarShiftInput
+} from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
-import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
+import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
 import { posJsonRequest, readPosJson } from './pos-api';
 
@@ -79,6 +82,79 @@ export async function calendarDayNeedRoute(request: Request, context: { params: 
     return response(await setCalendarDayNeed(policyPool(), {
       sessionId: c.session.session.id, locationId, date: body.date, position: Number(body.position),
       staffNeeded: body.staff_needed === null ? null : Number(body.staff_needed), reason: body.reason as string | null
+    }));
+  } catch (e) { return failure(e); }
+}
+
+/** GET ?from=&through= (at most 93 days): each day's shifts with every spot's published person and pending draft. */
+export async function calendarListGET(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  const query = new URL(request.url).searchParams;
+  const from = query.get('from'), through = query.get('through');
+  if ([...query.keys()].some(key => key !== 'from' && key !== 'through') || from === null || through === null ||
+      !isoDate.test(from) || !isoDate.test(through)) return error('INVALID_REQUEST', 400);
+  try { return response(await listCalendar(policyPool(), { sessionId: c.session.session.id, locationId, fromDate: from, throughDate: through })); }
+  catch (e) { return failure(e); }
+}
+
+/** PUT puts a person in a spot as a draft (employee_location_assignment_id null empties the spot). */
+export async function calendarDraftRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'date,employee_location_assignment_id,position,spot') || typeof body.date !== 'string' ||
+      !isoDate.test(body.date) || !Number.isSafeInteger(body.position) || !Number.isSafeInteger(body.spot) ||
+      (body.employee_location_assignment_id !== null && uuidString(body.employee_location_assignment_id) === null)) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await saveCalendarDraft(policyPool(), {
+      sessionId: c.session.session.id, locationId, date: body.date, position: Number(body.position), spot: Number(body.spot),
+      employeeLocationAssignmentId: body.employee_location_assignment_id as string | null
+    }));
+  } catch (e) { return failure(e); }
+}
+
+/** POST throws away one spot's draft (position and spot given) or every draft from `from` to `through`. */
+export async function calendarDiscardRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'from,position,spot,through') || typeof body.from !== 'string' || typeof body.through !== 'string' ||
+      !isoDate.test(body.from) || !isoDate.test(body.through) ||
+      (body.position !== null && !Number.isSafeInteger(body.position)) || (body.spot !== null && !Number.isSafeInteger(body.spot))) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await discardCalendarDrafts(policyPool(), {
+      sessionId: c.session.session.id, locationId, fromDate: body.from, throughDate: body.through,
+      position: body.position === null ? null : Number(body.position), spot: body.spot === null ? null : Number(body.spot)
+    }));
+  } catch (e) { return failure(e); }
+}
+
+/**
+ * POST publishes drafts (items null = all). A double-booking comes back as status "review_required" with
+ * HTTP 200 and nothing written; send it again with acknowledge_overlaps true (and a new idempotency key).
+ */
+export async function calendarPublishRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  const key = idempotencyKey(request);
+  if (key === null || !posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  const items = record(body) ? body.items : undefined;
+  if (!record(body) || !keysAre(body, 'acknowledge_overlaps,items') || typeof body.acknowledge_overlaps !== 'boolean' ||
+      !(items === null || (Array.isArray(items) && items.length >= 1 && items.length <= 1000 &&
+        items.every(i => record(i) && keysAre(i, 'date,position,spot') && typeof i.date === 'string' && isoDate.test(i.date) &&
+          Number.isSafeInteger(i.position) && Number.isSafeInteger(i.spot))))) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await publishCalendar(policyPool(), {
+      sessionId: c.session.session.id, locationId, idempotencyKey: key, acknowledgeOverlaps: body.acknowledge_overlaps,
+      items: items === null ? null : (items as { date: string; position: number; spot: number }[])
     }));
   } catch (e) { return failure(e); }
 }

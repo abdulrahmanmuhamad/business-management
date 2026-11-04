@@ -434,9 +434,9 @@ async function submitSql(
   expectedVersion: number | null = null
 ) {
   return (await client.query<{ result: PosReport }>(
-    "SELECT bm.submit_pos_report($1,NULL,$2,$3::date,$4,$5,$6,$7,NULL,$8,$9) AS result",
-    [target.employee.sessionId, target.locationId, "2026-09-14", target.assignmentId,
-      clean.id, clean.version, replacesReportId, expectedVersion, key]
+    "SELECT bm.submit_pos_report($1,NULL,$2,$3::date,$4,$5,$6,$7,$10,$8,$9) AS result",
+    [replacesReportId === null ? target.employee.sessionId : target.owner.sessionId, target.locationId, "2026-09-14", replacesReportId === null ? target.assignmentId : null,
+      clean.id, clean.version, replacesReportId, expectedVersion, key, replacesReportId === null ? null : "Owner replacement"]
   )).rows[0]?.result;
 }
 
@@ -518,11 +518,13 @@ describe("BM-017 POS report Foundation behavior", () => {
     })).toEqual({ ...first, saved_sales: { state: "not_recorded" } });
 
     const replacementEvidence = await evidence(target);
+    // Employees replace only while on duty (D-44); this fixture is not a live shift, so the owner replaces.
     const replacement = await submitPosReport(pool, {
-      sessionId: target.employee.sessionId,
+      sessionId: target.owner.sessionId,
       locationId: target.locationId,
       business_date: "2026-09-14",
-      shift_assignment_id: target.assignmentId,
+      shift_assignment_id: null,
+      override_note: "Owner replacement",
       evidence_id: replacementEvidence.id,
       evidence_version: replacementEvidence.version,
       replaces_report_id: first.id,

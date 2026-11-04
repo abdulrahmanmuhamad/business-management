@@ -56,7 +56,7 @@ async function person(label: string, role: "employee" | "manager", at = location
 
 // The location sits in a fixed-offset zone where it is about midday right now, so shifts around "now"
 // never cross a local midnight whatever time of day the suite runs.
-const zoneHours = (() => { const h = (12 - new Date().getUTCHours() + 36) % 24; return h > 12 ? h - 24 : h; })();
+const zoneHours = (() => { const h = (12 - new Date().getUTCHours() + 24) % 24; return h > 12 ? h - 24 : h; })();
 const zoneName = zoneHours === 0 ? "UTC" : `Etc/GMT${zoneHours > 0 ? "-" : "+"}${Math.abs(zoneHours)}`;
 const localIso = (ms: number): string => new Date(ms + zoneHours * 3_600_000).toISOString().slice(0, 19);
 

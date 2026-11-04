@@ -34,7 +34,7 @@ export function PncClient({locationId,canCreate,canReview,membershipId}:{locatio
  const replacement=String(f.get('replacement')??'').trim(),shift=String(f.get('shift')??'').trim();
  const body={evidence_id:evidence.id,evidence_version:1,shift_assignment_id:shift||null,...(!shift?{override_note:String(f.get('override'))}:{}),...(replacement?{replaces_report_id:replacement,expected_replaced_version:Number(f.get('replacementVersion'))}:{})};
  const receipt=await apiSend<ApiRecord>(endpoint+'/pnc-reports','POST',body,idempotencyKey('pnc-capture'));
- if(g!==generation.current)return;setOperation(receipt);setMessage('Accepted for processing. A report has not been posted.');setEvidence(null);pending.current=null;await load(false,true);
+ if(g!==generation.current)return;setOperation(receipt);setMessage(replacement?'Replacement waiting for review. The current report stays in force until the replacement is posted; the person who uploaded the current report and the managers have been told.':'Accepted for processing. A report has not been posted.');setEvidence(null);pending.current=null;await load(false,true);
  }catch(e){if(g===generation.current)fail(e);}finally{if(g===generation.current)setBusy(false);}}
  async function status(){if(!operation)return;const g=recordGeneration.current;try{const value=await apiGet<ApiRecord>('/api/v1/operations/'+String(operation.operation_id)+'?location_id='+locationId);if(g===recordGeneration.current)setOperation(value);}catch(e){if(g===recordGeneration.current)fail(e);}}
  async function review(event:FormEvent<HTMLFormElement>){event.preventDefault();if(!selected)return;const f=new FormData(event.currentTarget),g=recordGeneration.current;setBusy(true);try{

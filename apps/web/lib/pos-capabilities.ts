@@ -30,7 +30,9 @@ export function posCapabilities(policy: Parameters<typeof evidenceLocationAction
   const sales = authorize(subject, { locationId, feature: "sales_categories", action: "create",
     fields: ["operations.*"], mutation: true }).allowed;
   return { canUploadEvidence: evidence, canUploadPnc: pncEvidence && (operations("create") || operations("approve")), canSubmitResponsible: evidence && operations("create"),
-    canOverrideReport: evidence && operations("approve"), canReplaceReport: evidence && operations("edit"),
+    canOverrideReport: evidence && operations("approve"), canReplaceReport: evidence && (operations("edit") || employee),
+    // Employees on duty get the one-step flow: upload, wait for the file check, submit, replacing the current report.
+    canQuickSubmit: employee && evidence && operations("create"),
     canDiscoverReports: operations("view"), canRecordSales: operations("create") && sales,
     canDiscoverCategories: operations("view") && sales };
 }

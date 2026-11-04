@@ -54,19 +54,24 @@ async function person(label: string, role: "employee" | "manager", at = location
   return { user, member, relation, session: await session(user) };
 }
 
-/** Publishes shifts around "now" (UTC location) for the given people, each with its own duties. */
+// The location sits in a fixed-offset zone where it is about midday right now, so shifts around "now"
+// never cross a local midnight whatever time of day the suite runs.
+const zoneHours = (() => { const h = (12 - new Date().getUTCHours() + 36) % 24; return h > 12 ? h - 24 : h; })();
+const zoneName = zoneHours === 0 ? "UTC" : `Etc/GMT${zoneHours > 0 ? "-" : "+"}${Math.abs(zoneHours)}`;
+const localIso = (ms: number): string => new Date(ms + zoneHours * 3_600_000).toISOString().slice(0, 19);
+
+/** Publishes shifts around "now"  for the given people, each with its own duties. */
 async function publish(shifts: readonly { readonly who: Person; readonly duties: readonly string[]; readonly startOffsetMs: number; readonly endOffsetMs: number; readonly at?: string }[]): Promise<void> {
   const now = Math.floor(Date.now() / 1000) * 1000;
   const at = shifts[0]?.at ?? location;
   const draft = await createScheduleVersion(pool, { sessionId: owner.session, locationId: at, label: `Report duty ${randomUUID().slice(0, 6)}`, idempotencyKey: randomUUID() });
   const assignments = shifts.map((shift) => {
-    const start = new Date(Math.max(now + shift.startOffsetMs, Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00Z")));
-    const end = new Date(now + shift.endOffsetMs);
+    const start = now + shift.startOffsetMs, end = now + shift.endOffsetMs;
     return {
-      employeeLocationId: shift.who.relation, localDate: start.toISOString().slice(0, 10),
-      localStartAt: start.toISOString().slice(0, 19), localEndAt: end.toISOString().slice(0, 19),
-      resolvedStartAt: start.toISOString(), resolvedEndAt: end.toISOString(),
-      startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: [...shift.duties], overlapApproved: false
+      employeeLocationId: shift.who.relation, localDate: localIso(start).slice(0, 10),
+      localStartAt: localIso(start), localEndAt: localIso(end),
+      resolvedStartAt: new Date(start).toISOString(), resolvedEndAt: new Date(end).toISOString(),
+      startUtcOffsetSeconds: zoneHours * 3600, endUtcOffsetSeconds: zoneHours * 3600, responsibilities: [...shift.duties], overlapApproved: false
     };
   });
   await publishScheduleVersion(pool, { sessionId: owner.session, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, assignments, idempotencyKey: randomUUID() });
@@ -80,7 +85,7 @@ const minute = 60_000;
 
 beforeAll(async () => {
   await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: randomUUID(), locationId: location, tenantName: "Synthetic shift access", legalEntityName: "Synthetic entity",
-    locationName: "Synthetic shift station", locationType: "gas_station", timezone: "UTC", currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
+    locationName: "Synthetic shift station", locationType: "gas_station", timezone: zoneName, currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
   const ownerUser = await provisionIdentity(pool, { email: `access-owner-${randomUUID()}@example.test`, name: "Synthetic owner", emailVerified: true });
   const ownerMember = await provisionTenantPrimaryOwner(pool, tenant, ownerUser);
   owner = { user: ownerUser, member: ownerMember, relation: "", session: await session(ownerUser) };

@@ -203,6 +203,15 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     // Shift starts in 45 minutes: outside it.
     await expect(employeeCapture({ startMs: 45 * minute, endMs: 240 * minute })).rejects.toMatchObject({ code: "BM404" });
   });
+  it("settles a queued employee capture after the responsible shift has ended, keeping the employee's attribution", async () => {
+    const minute = 60_000;
+    // Captured 30 minutes after the shift ended (inside the grace); the worker settles it later, off shift.
+    const { t, employee, candidate, op } = await employeeCapture({ startMs: -240 * minute, endMs: -30 * minute });
+    const claim = await claimOperation(op.operation_id);
+    expect(await settlePncFoundationJob(worker, claim, "synthetic_attention")).toMatchObject({ status: "succeeded", synthetic: true });
+    expect(await discoverPnc(runtime, { sessionId: t.sessionId, locationId: t.location, collection: "candidate", recordId: candidate.id }))
+      .toMatchObject({ submitted_by: employee, submitted_by_name: "Synthetic R1 employee", status: "needs_attention", processor_actor: { kind: "service" } });
+  });
   it("D-42 actual Better Auth sign-out deletes the login but preserves accepted capture and attribution", async () => {
     const { t, employee, employeeSession, candidate, op } = await employeeCapture();
     const token = await originToken(employeeSession), secret = process.env.BETTER_AUTH_SECRET;
@@ -640,9 +649,10 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
   });
   it("enforces installed forced RLS, immutable history, narrow ACLs, executor ownership and search paths", async () => {
     const tables = await inspector.query("SELECT relname,relrowsecurity,relforcerowsecurity,has_table_privilege('bm_app',oid,'SELECT,INSERT,UPDATE,DELETE') app,has_table_privilege('bm_worker',oid,'SELECT,INSERT,UPDATE,DELETE') worker FROM pg_class WHERE relnamespace='bm'::regnamespace AND relkind='r' AND relname LIKE 'pnc_%' AND relname<>'pnc_machines'");
-    expect(tables.rows.map(row=>row.relname).sort()).toEqual(["pnc_comparison_epochs","pnc_comparison_requests","pnc_comparison_runs","pnc_comparison_heads","pnc_candidates","pnc_candidate_revisions","pnc_capture_authorities","pnc_image_extractions","pnc_report_heads","pnc_reports","pnc_site_settings","pnc_source_revisions","pnc_windows"].sort()); for (const row of tables.rows) { expect(row.relrowsecurity).toBe(true); expect(row.relforcerowsecurity).toBe(true); expect(row.app).toBe(false); expect(row.worker).toBe(false); }
+    expect(tables.rows.map(row=>row.relname).sort()).toEqual(["pnc_comparison_epochs","pnc_comparison_requests","pnc_comparison_runs","pnc_comparison_heads","pnc_candidates","pnc_candidate_revisions","pnc_capture_authorities","pnc_image_extractions","pnc_report_heads","pnc_reports","pnc_site_settings","pnc_source_revisions","pnc_windows","pnc_auto_post_settings","pnc_auto_posts"].sort()); for (const row of tables.rows) { expect(row.relrowsecurity).toBe(true); expect(row.relforcerowsecurity).toBe(true); expect(row.app).toBe(false); expect(row.worker).toBe(false); }
     const functions = await inspector.query("SELECT proname,proowner::regrole::text owner,proconfig,has_function_privilege('bm_app',oid,'EXECUTE') app,has_function_privilege('bm_worker',oid,'EXECUTE') worker,EXISTS(SELECT 1 FROM aclexplode(proacl) a WHERE grantee=0) public FROM pg_proc WHERE pronamespace='bm'::regnamespace AND proname LIKE 'pnc_%'");
-    expect(functions.rows).toHaveLength(34);
+    // 34 before D-47; migration 117 adds the six executor-only pnc_auto_post_* functions.
+    expect(functions.rows).toHaveLength(40);
     for (const row of functions.rows) { expect(row.owner).toBe("bm_queue_executor"); expect(row.proconfig).toContain("search_path=pg_catalog"); expect(row.worker).toBe(["pnc_comparison_claim","pnc_comparison_settle","pnc_claim_next_job","pnc_settle_job","pnc_image_source","pnc_settle_image"].includes(row.proname)); expect(row.public).toBe(false); expect(row.app).toBe(["pnc_comparison_enqueue", "pnc_comparison_read", "pnc_configure", "pnc_capture", "pnc_resolve_candidate", "pnc_post_report", "pnc_discover", "pnc_operation_status", "pnc_candidate_operation", "pnc_site_settings"].includes(row.proname)); }
     await expect(runtime.query("SELECT bm.pnc_single_safe($1,$2,clock_timestamp())", [f.tenant, f.location])).rejects.toMatchObject({ code: "42501" });
     await expect(runtime.query("SELECT bm.pnc_worker_context($1)", [randomUUID()])).rejects.toMatchObject({ code: "42501" });

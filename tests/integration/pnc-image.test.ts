@@ -47,6 +47,18 @@ describe('BM-018 image worker and settings with genuine local OCR runtime',()=>{
   expect(original.rows[0]?.extraction.fields.coverage_evidence.claim).toBe('UNRESOLVED');
   await expect(worker.query('SELECT * FROM bm.pnc_image_extractions')).rejects.toBeDefined();
  });
+ it('posts a genuine photo reading automatically when the location allows it and the PNC Safe Drops match (D-47)',async()=>{
+  const f=await pncFixture(runtime,inspector,db,{timezone:'America/New_York'});await configureImageFixture(f);
+  await db.setPncAutoPost(runtime,{sessionId:f.sessionId,locationId:f.location,enabled:true,expectedVersion:0});
+  await db.createSafeDrop(runtime,{...f.base,occurredAt:'2026-10-14T15:00:00Z',category:'PNC Safe',pncMachineId:null,amount:{currency:'USD',minorUnits:'123456'},idempotencyKey:randomUUID()});
+  const evidence=await imageEvidence(f,await syntheticPncImage());
+  const receipt=await db.capturePncOperation(runtime,{...f.base,evidenceId:evidence,evidenceVersion:1,shiftAssignmentId:null,overrideNote:'Synthetic image source',idempotencyKey:randomUUID()});
+  expect(await processOnePncIngestionWork(worker,localPncImageAdapter({pythonExecutable:process.env.PNC_OCR_PYTHON??'',packagesDirectory:process.env.PNC_OCR_PACKAGES??''}),storage)).toMatchObject({status:'succeeded',synthetic:false});
+  const status=await db.getPncOperationStatus(runtime,{...f.base,operationId:receipt.operation_id});
+  const candidate=await db.discoverPnc(runtime,{...f.base,collection:'candidate',recordId:status.result?.resource_id??randomUUID()}) as db.PncCandidate;
+  expect(candidate).toMatchObject({status:'posted',posted_automatically:true,fields:{report_identifier:'D000012',total:{minor_units:'123456'}}});
+  expect((await db.discoverPnc(runtime,{...f.base,collection:'reports'}) as db.PncPage).items).toHaveLength(1);
+ });
  it('keeps a confidently read identifier mismatch review-required and cannot silently post it',async()=>{
   const f=await pncFixture(runtime,inspector,db,{timezone:'America/New_York'});await configureImageFixture(f,'TEST_SITE');
   const evidence=await imageEvidence(f,await syntheticPncImage('TESTSITE'));

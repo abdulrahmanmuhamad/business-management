@@ -5822,6 +5822,34 @@
               "type": "null"
             }
           ]
+        },
+        "submitted_by_name": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "submitted_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "replaces_report_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "posted_automatically": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -5932,6 +5960,9 @@
         },
         "location_id": {
           "$ref": "#/$defs/Id"
+        },
+        "posted_automatically": {
+          "type": "boolean"
         }
       },
       "required": [

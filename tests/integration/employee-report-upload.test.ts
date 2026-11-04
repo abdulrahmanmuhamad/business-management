@@ -59,19 +59,24 @@ async function person(label: string, role: "employee" | "manager", at = location
   return { user, member, relation, session: await session(user) };
 }
 
-/** Publishes shifts around "now" (UTC location) for the given people, each with its own duties. */
+// The location sits in a fixed-offset zone where it is about midday right now, so shifts around "now"
+// never cross a local midnight whatever time of day the suite runs.
+const zoneHours = (() => { const h = (12 - new Date().getUTCHours() + 36) % 24; return h > 12 ? h - 24 : h; })();
+const zoneName = zoneHours === 0 ? "UTC" : `Etc/GMT${zoneHours > 0 ? "-" : "+"}${Math.abs(zoneHours)}`;
+const localIso = (ms: number): string => new Date(ms + zoneHours * 3_600_000).toISOString().slice(0, 19);
+
+/** Publishes shifts around "now"  for the given people, each with its own duties. */
 async function publish(shifts: readonly { readonly who: Person; readonly duties: readonly string[]; readonly startOffsetMs: number; readonly endOffsetMs: number; readonly at?: string }[]): Promise<void> {
   const now = Math.floor(Date.now() / 1000) * 1000;
   const at = shifts[0]?.at ?? location;
   const draft = await createScheduleVersion(pool, { sessionId: owner.session, locationId: at, label: `Report duty ${randomUUID().slice(0, 6)}`, idempotencyKey: randomUUID() });
   const assignments = shifts.map((shift) => {
-    const start = new Date(Math.max(now + shift.startOffsetMs, Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00Z")));
-    const end = new Date(now + shift.endOffsetMs);
+    const start = now + shift.startOffsetMs, end = now + shift.endOffsetMs;
     return {
-      employeeLocationId: shift.who.relation, localDate: start.toISOString().slice(0, 10),
-      localStartAt: start.toISOString().slice(0, 19), localEndAt: end.toISOString().slice(0, 19),
-      resolvedStartAt: start.toISOString(), resolvedEndAt: end.toISOString(),
-      startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: [...shift.duties], overlapApproved: false
+      employeeLocationId: shift.who.relation, localDate: localIso(start).slice(0, 10),
+      localStartAt: localIso(start), localEndAt: localIso(end),
+      resolvedStartAt: new Date(start).toISOString(), resolvedEndAt: new Date(end).toISOString(),
+      startUtcOffsetSeconds: zoneHours * 3600, endUtcOffsetSeconds: zoneHours * 3600, responsibilities: [...shift.duties], overlapApproved: false
     };
   });
   await publishScheduleVersion(pool, { sessionId: owner.session, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, assignments, idempotencyKey: randomUUID() });
@@ -90,14 +95,14 @@ const commit = (who: Person, evidenceId: string) => commitEvidenceContent(pool, 
 
 beforeAll(async () => {
   await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: randomUUID(), locationId: location, tenantName: "Synthetic report duty", legalEntityName: "Synthetic entity",
-    locationName: "Synthetic duty station", locationType: "gas_station", timezone: "UTC", currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
+    locationName: "Synthetic duty station", locationType: "gas_station", timezone: zoneName, currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
   const ownerUser = await provisionIdentity(pool, { email: `duty-owner-${randomUUID()}@example.test`, name: "Synthetic owner", emailVerified: true });
   const ownerMember = await provisionTenantPrimaryOwner(pool, tenant, ownerUser);
   owner = { user: ownerUser, member: ownerMember, relation: "", session: await session(ownerUser) };
   const legalEntity = (await inspect.query<{ id: string }>("SELECT legal_entity_id AS id FROM bm.locations WHERE tenant_id=$1 AND id=$2", [tenant, location])).rows[0]?.id;
   await inspect.query(
     `INSERT INTO bm.locations (tenant_id,id,legal_entity_id,name,location_type,timezone,currency,currency_precision,pnc_window_cutoff,business_day_cutoff)
-     VALUES ($1,$2,$3,'Synthetic other station','gas_station','UTC','USD',2,'22:00','00:00')`, [tenant, otherLocation, legalEntity]);
+     VALUES ($1,$2,$3,'Synthetic other station','gas_station',$4,'USD',2,'22:00','00:00')`, [tenant, otherLocation, legalEntity, zoneName]);
   people.pos = await person("pos", "employee");
   people.pnc = await person("pnc", "employee");
   people.both = await person("both", "employee");

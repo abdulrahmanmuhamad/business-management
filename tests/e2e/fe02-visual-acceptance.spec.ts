@@ -15,7 +15,7 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
       await grantOperations(pool, target, employee, locationId, ['view', 'create', 'edit', 'cancel']);
       const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId, label: 'Synthetic visual review shifts', idempotencyKey: randomUUID() });
       const relation = employee.employeeLocationIds[index]; if (!relation) throw Error('Missing fixture employee location');
-      const dates = index === 0 ? [...new Set([date, week])] : [moveDate(week, 2), moveDate(week, 4)];
+      const dates = index === 0 ? [...new Set([date, week])] : [1, 2, 3, 4, 5, 6].map(offset => moveDate(week, offset)).filter(day => day !== date).slice(0, 2);
       await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
         assignments: dates.map(day => { const start = day === date && index === 0 ? day + 'T00:00:00' : day + 'T08:00:00'; const end = day === date && index === 0 ? moveDate(day, 1) + 'T00:00:00' : day + 'T16:00:00'; return { employeeLocationId: relation, localDate: day, localStartAt: start, localEndAt: end, resolvedStartAt: start + 'Z', resolvedEndAt: end + 'Z', startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations', 'pos_report'], overlapApproved: false }; }), idempotencyKey: randomUUID() });
     }

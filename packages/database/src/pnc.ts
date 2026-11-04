@@ -25,6 +25,10 @@ export interface PncCandidate extends Record<string, unknown> {
   readonly status: "queued" | "needs_attention" | "validated" | "posted";
   readonly fields: PncFields;
   readonly validation_reasons: readonly string[];
+  readonly submitted_by_name?: string | null;
+  readonly submitted_at?: string;
+  readonly replaces_report_id?: string | null;
+  readonly posted_automatically?: boolean;
 }
 export interface PncReport extends Record<string, unknown> {
   readonly id: string;
@@ -33,6 +37,7 @@ export interface PncReport extends Record<string, unknown> {
   readonly window_id: string;
   readonly supersedes_id: string | null;
   readonly machine_total: { readonly currency: string; readonly minor_units: string };
+  readonly posted_automatically?: boolean;
 }
 export interface PncPage extends Record<string, unknown> {
   readonly items: readonly Record<string, unknown>[];

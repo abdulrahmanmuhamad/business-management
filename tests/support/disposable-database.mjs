@@ -53,7 +53,15 @@ export async function cleanupDisposableDatabase({ admin, name, owned, closeClien
         // backend_type can be NULL for another login without pg_read_all_stats.
         // Public login attribution still identifies its user-owned session;
         // autovacuum has no login. Never grant stats/signal privileges here.
-        const sessions = await admin.query("SELECT pid, usename, application_name, backend_type, state, wait_event_type, wait_event FROM pg_stat_activity WHERE datname = $1 AND (backend_type = 'client backend' OR usename IS NOT NULL)", [name]);
+        // A client that has just closed its socket can still be listed for a moment while the
+        // server ends its backend, so wait briefly (at most 5 s) for closing sessions to go; a
+        // session that is really still connected is still reported.
+        const listSessions = () => admin.query("SELECT pid, usename, application_name, backend_type, state, wait_event_type, wait_event FROM pg_stat_activity WHERE datname = $1 AND (backend_type = 'client backend' OR usename IS NOT NULL)", [name]);
+        let sessions = await listSessions();
+        for (let waited = 0; sessions.rowCount > 0 && waited < 5000; waited += 100) {
+          await new Promise((done) => setTimeout(done, 100));
+          sessions = await listSessions();
+        }
         if (sessions.rowCount > 0) throw new Error(`Disposable database still has client sessions: ${JSON.stringify(sessions.rows)}`);
         clientsDisconnected = true;
       });

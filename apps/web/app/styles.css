@@ -467,3 +467,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 600px) { .dashboard-location .section-heading-row { align-items: flex-start; flex-direction: column; gap: 12px; } }
 
 .module-form fieldset { min-width: 0; margin: 0; padding: 16px; border: 1px solid #d9e1eb; border-radius: 12px; display: grid; gap: 16px; }
+
+/* Shift-only entry: locked Operations page (D-44). */
+.shift-lock { position: relative; display: grid; min-height: 22rem; place-items: start center; padding: 1rem 0; }
+.shift-lock__veil { position: absolute; inset: 0; display: grid; gap: .75rem; align-content: start; padding: 1rem; filter: blur(6px); opacity: .55; pointer-events: none; }
+.shift-lock__veil span { display: block; height: 3.25rem; border-radius: .5rem; background: #dfe6ef; }
+.shift-lock__panel { position: relative; width: min(36rem, 100%); display: grid; gap: .75rem; }
+.shift-lock__panel h1, .shift-lock__panel h3 { margin: 0; color: #182942; }
+.shift-lock__panel h1 { font-size: 1.1rem; font-weight: 650; }
+.shift-lock__countdown strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.shift-lock__previous { display: grid; gap: .35rem; border-top: 1px solid #e3e9f1; padding-top: .75rem; }
+.shift-window-notice { margin: 0 0 .75rem; color: #607188; font-size: .85rem; }
+@media (prefers-reduced-motion: no-preference) { .shift-lock__veil { transition: opacity .2s ease; } }

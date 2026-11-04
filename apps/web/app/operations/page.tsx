@@ -3,7 +3,8 @@ import { dailyDate, dailyModule } from "../../lib/daily-context";
 import { loadReportDuty, posCapabilities } from "../../lib/pos-capabilities";
 import { evidenceLocationActionAllowed } from "../../lib/evidence-security";
 
-import { configureLottery, configureEbt, evaluateLiveLocationAccess, readAuthorizedLocationAbout } from "@bm/database";
+import { configureLottery, configureEbt, evaluateLiveLocationAccess, getMyShiftStatus, readAuthorizedLocationAbout } from "@bm/database";
+import { ShiftLocked, ShiftWindowNotice } from "./shift-lock";
 import { authorize, type PermissionAction } from "@bm/domain";
 import { BusinessShell, RequireLocation, type BusinessShellState } from "../business-shell";
 
@@ -66,8 +67,14 @@ async function OperationsForLocation({ query, current, locationId, locationName 
     sessionId: current.session.session.id, locationId, action: "create", fields: ["operations.*"]
   }).catch(() => null) : null;
   const defaultDate = about?.current_business_date ?? "";
+  const timezone = about?.timezone ?? "UTC";
+  // Shift-only entry (D-44): an employee off shift at a location with the switch on sees the locked page.
+  // The database refuses the entries either way; this only keeps the screen honest.
+  const shift = employee && current.policy.supportGrantId === undefined
+    ? await getMyShiftStatus(policyPool(), { sessionId: current.session.session.id, locationId }).catch(() => null) : null;
+  if (shift?.locked === true) return <ShiftLocked status={shift} locationName={locationName} timezone={timezone} />;
   const reportDuty = await loadReportDuty(current, locationId);
-  return <DailyWorkspace key={locationId} initialDate={dailyDate(query.date, defaultDate)} initialModule={dailyModule(query.module)}
+  return <>{shift?.shift_only === true && <ShiftWindowNotice status={shift} timezone={timezone} />}<DailyWorkspace key={locationId} initialDate={dailyDate(query.date, defaultDate)} initialModule={dailyModule(query.module)}
     posAuthorityContext={`${current.session.user.id}:${current.session.session.id}:${current.policy.supportGrantId ?? "member"}`}
     restaurant={about?.location_type === "restaurant"} pos={posCapabilities(current.policy, locationId, reportDuty)}
     actorId={current.session.user.id} fuelLateCorrection={current.policy.membership?.role === "primary_owner" || current.policy.membership?.role === "partner" || current.policy.support?.mode === "FULL"}
@@ -77,7 +84,7 @@ async function OperationsForLocation({ query, current, locationId, locationName 
       lotterySettingsVersion: lottery?.version ?? 0, canLotterySettings: baseAllows("manage_settings"),
       canManageVendors: !employee && authorize(current.policy, { locationId, feature: 'operations', action: 'manage_settings', fields: ['operations.vendors'], mutation: true }).allowed,
       ebtEnabled: "enabled" in ebt && ebt.enabled, locationId, locationName, defaultBusinessDate: defaultDate,
-      canView, timezone: about?.timezone ?? "UTC", businessDayCutoff: about?.business_day_cutoff ?? "00:00:00",
+      canView, timezone, businessDayCutoff: about?.business_day_cutoff ?? "00:00:00",
       evaluatedAt: new Date().toISOString(), canCreate, canEdit, canCancel, canViewEvidence, canUploadEvidence: evidenceLocationActionAllowed(current.policy, locationId, "create"), canUsePayroll,
-      isEmployee: employee, membershipId: current.policy.membership?.membershipId ?? "", accessMessage }} />;
+      isEmployee: employee, membershipId: current.policy.membership?.membershipId ?? "", accessMessage }} /></>;
 }

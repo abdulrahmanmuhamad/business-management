@@ -13,6 +13,7 @@ import {
   createPayout,
   createSafeDrop,
   createTimeLog,
+  getMyShiftStatus,
   getOwnPay,
   mutateLottery,
   setLocationShiftAccess,
@@ -176,6 +177,47 @@ describe("shift-only entry gate (Phase 2c part 1, D-44)", () => {
       breaks: [], idempotencyKey: randomUUID() });
     expect(log).toBeDefined();
     await expect(getOwnPay(pool, { sessionId: p("pastShift").session })).resolves.toBeDefined();
+  });
+
+  it("reports each person's shift status for the locked page and the previous-shift view", async () => {
+    const off = await getMyShiftStatus(pool, { sessionId: p("pastShift").session, locationId: location });
+    expect(off).toMatchObject({ shift_only: true, grace_minutes: 60, applies_to_me: true, live: false, locked: true, current_shift: null, next_shift: null });
+    // The previous shift and the totals of the person's own entries since it started (the safe drop refused above left nothing).
+    expect(off.previous_shift?.id).toBe(pastShiftId);
+    expect(off.previous_totals).toMatchObject({ currency: "USD", since: off.previous_shift?.starts_at,
+      safe_drops: { count: 0, total_minor_units: "0" }, payouts: { count: 0, total_minor_units: "0" } });
+    const on = await getMyShiftStatus(pool, { sessionId: p("onShift").session, locationId: location });
+    expect(on).toMatchObject({ live: true, locked: false, current_shift: { id: expect.any(String) } });
+    // Not live yet, but its window opens 60 minutes before the start, so it counts as live already.
+    const soon = await getMyShiftStatus(pool, { sessionId: p("startsSoon").session, locationId: location });
+    expect(soon).toMatchObject({ live: true, locked: false, current_shift: { id: expect.any(String) } });
+    // An employee with no shift at all: locked, nothing to count down to.
+    await expect(getMyShiftStatus(pool, { sessionId: p("offShift").session, locationId: location }))
+      .resolves.toMatchObject({ locked: true, next_shift: null, previous_shift: null, previous_totals: null });
+    // The owner is never locked.
+    await expect(getMyShiftStatus(pool, { sessionId: owner.session, locationId: location }))
+      .resolves.toMatchObject({ shift_only: true, applies_to_me: false, locked: false });
+  });
+
+  it("counts the person's own entries since the previous shift started and points at the next shift", async () => {
+    const minuteMs = 60_000;
+    const later = await person("later-shift", "employee");
+    people.laterShift = later;
+    // Ended 2 hours ago, then the next one starts in 3 hours.
+    const [previousId, nextId] = await publish([
+      { who: later, duties: ["operations"], startOffsetMs: -240 * minuteMs, endOffsetMs: -120 * minuteMs },
+      { who: later, duties: ["operations"], startOffsetMs: 180 * minuteMs, endOffsetMs: 300 * minuteMs }
+    ]);
+    // Entries made during the previous shift: inserted with the switch off, then the switch back on.
+    await gate(false, version); version += 1;
+    await safeDrop(later, "2500"); await safeDrop(later, "1500"); await payout(later);
+    await gate(true, version); version += 1;
+    const status = await getMyShiftStatus(pool, { sessionId: later.session, locationId: location });
+    expect(status).toMatchObject({ locked: true, previous_shift: { id: previousId }, next_shift: { id: nextId },
+      previous_totals: { safe_drops: { count: 2, total_minor_units: "4000" }, payouts: { count: 1, total_minor_units: "500" } } });
+    // The next shift opens one grace (60 minutes) before it starts.
+    const next = status.next_shift;
+    expect(next === null ? 0 : Date.parse(next.starts_at) - Date.parse(next.opens_at)).toBe(60 * minuteMs);
   });
 
   it("unlocks again when the switch goes off", async () => {

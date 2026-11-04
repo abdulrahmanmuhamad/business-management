@@ -67,8 +67,10 @@ const localIso = (ms: number): string => new Date(ms + zoneHours * 3_600_000).to
 const localDateNow = (): string => localIso(Date.now()).slice(0, 10);
 
 /** Publishes shifts around "now" for the given people, each with its own duties. */
+let publishedAt = 0;
 async function publish(shifts: readonly { readonly who: Person; readonly duties: readonly string[]; readonly startOffsetMs: number; readonly endOffsetMs: number }[]): Promise<readonly string[]> {
   const now = Math.floor(Date.now() / 1000) * 1000;
+  publishedAt = now;
   const draft = await createScheduleVersion(pool, { sessionId: owner.session, locationId: location, label: `Entry gate ${randomUUID().slice(0, 6)}`, idempotencyKey: randomUUID() });
   const assignments = shifts.map((shift) => {
     const start = now + shift.startOffsetMs, end = now + shift.endOffsetMs;
@@ -170,7 +172,7 @@ describe("shift-only entry gate (Phase 2c part 1, D-44)", () => {
   it("leaves hours and pay alone: an off-shift employee can record hours for a past shift and see their own pay", async () => {
     const log = await createTimeLog(pool, {
       sessionId: p("pastShift").session, locationId: location, employeeLocationId: p("pastShift").relation, shiftAssignmentId: pastShiftId,
-      startsAt: new Date(Date.now() - 300 * minute).toISOString().slice(0, 19) + "Z", endsAt: new Date(Date.now() - 180 * minute).toISOString().slice(0, 19) + "Z",
+      startsAt: new Date(publishedAt - 300 * minute).toISOString().slice(0, 19) + "Z", endsAt: new Date(publishedAt - 180 * minute).toISOString().slice(0, 19) + "Z",
       breaks: [], idempotencyKey: randomUUID() });
     expect(log).toBeDefined();
     await expect(getOwnPay(pool, { sessionId: p("pastShift").session })).resolves.toBeDefined();

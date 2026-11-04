@@ -12,16 +12,9 @@ import {
   createDatabasePool,
   createScheduleVersion,
   createTenantFoundation,
-  getAuthorizedEvidenceRecord,
-  getEvidenceUploadContext,
-  getMyReportContentReplay,
-  getMyReportDuty,
-  recordEvidenceReconciliationMarker,
-  getMyReportEvidenceRecord,
   provisionIdentity,
   provisionTenantPrimaryOwner,
   publishScheduleVersion,
-  startEvidenceIntake
 } from "@bm/database";
 
 const envFile = resolve(process.cwd(), ".env");
@@ -36,10 +29,9 @@ const inspect = createDatabasePool(migrationUrl);
 
 interface Person { readonly user: string; readonly member: string; readonly relation: string; readonly session: string }
 
-const tenant = randomUUID(), location = randomUUID(), otherLocation = randomUUID();
+const tenant = randomUUID(), location = randomUUID();
 let owner: Person;
 const people: Record<string, Person> = {};
-const sha = "a".repeat(64);
 function p(name: string): Person {
   const found = people[name];
   if (found === undefined) throw new Error(`Missing fixture person ${name}.`);

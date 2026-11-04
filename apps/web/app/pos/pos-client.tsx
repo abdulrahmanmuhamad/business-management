@@ -34,6 +34,7 @@ export interface PosCapabilities {
   readonly canSubmitResponsible: boolean;
   readonly canOverrideReport: boolean;
   readonly canReplaceReport: boolean;
+  readonly canQuickSubmit: boolean;
   readonly canDiscoverReports: boolean;
   readonly canRecordSales: boolean;
   readonly canDiscoverCategories: boolean;
@@ -60,6 +61,9 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
   const [report, setReport] = useState<ApiRecord | null>(null);
   const [status, setStatus] = useState<ApiState>(idleState);
   const [busy, setBusy] = useState(false);
+  const [versions, setVersions] = useState<readonly ApiRecord[]>([]);
+  const [checking, setChecking] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const capabilities = revoked ? Object.fromEntries(Object.keys(initialCapabilities).map(key => [key, false])) as unknown as PosCapabilities : initialCapabilities;
   const generation = useRef(0);
   const active = useRef(true);
@@ -130,6 +134,27 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     finally { if (active.current && g === generation.current) { opening.current = false; setBusy(false); } }
   }
 
+  const dayOfInterest = businessDate ?? today(timezone);
+  async function loadVersions() {
+    const g = generation.current;
+    try {
+      const page = await apiGet<PageResult>(`${endpoint}/pos-reports/versions/${dayOfInterest}`);
+      if (active.current && !denied.current && g === generation.current) setVersions(page.items ?? []);
+    } catch (error) {
+      if (error instanceof ApiRequestError && [401, 403].includes(error.status)) fail(error, "Report history could not be loaded.", g);
+      else if (active.current && g === generation.current) setVersions([]);
+    }
+  }
+  useEffect(() => {
+    const handle = window.setTimeout(() => { void loadVersions(); }, 0);
+    return () => window.clearTimeout(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [endpoint, dayOfInterest]);
+  const currentVersion = versions.find((item) => item.is_current === true) ?? null;
+  // The shift to preselect for someone submitting as the responsible employee: today's, otherwise the first listed.
+  // People who can override keep the blank choice, since the list is not limited to their own shifts.
+  const preselectedAssignment = capabilities.canOverrideReport ? "" : String((assignments.find((item) => String(item.local_date ?? "") === dayOfInterest) ?? assignments[0])?.id ?? "");
+
   useEffect(() => {
     const handle = window.setTimeout(() => { void loadAssignments(); }, 0);
     return () => window.clearTimeout(handle);
@@ -139,7 +164,8 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
   async function uploadEvidence(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const file = form.get("file");
+    const picked = form.get("file"), photo = form.get("photo");
+    const file = picked instanceof File && picked.size > 0 ? picked : photo;
     if (!(file instanceof File) || file.size < 1) return setStatus({ tone: "error", message: "Choose a POS evidence file." });
     if (busy || denied.current || mutationsPaused) return;
     const g = generation.current;
@@ -156,7 +182,10 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
       await uploadEvidenceContent(`/api/v1/evidence/${String(intake.id)}/content`, file, idempotencyKey("pos-evidence-content"));
       if (!active.current || denied.current || g !== generation.current) return;
       setEvidence({ ...intake, object_version: 1 });
-      setStatus({ tone: "success", message: "Evidence content uploaded and queued for verification. Submit only after it is clean." });
+      setStatus({ tone: "success", message: capabilities.canQuickSubmit
+        ? "File uploaded. Checking it now; the report is submitted automatically when the check passes."
+        : "Evidence content uploaded and queued for verification. Submit only after it is clean." });
+      setChecking(true);
     } catch (error) {
       fail(error, "Evidence upload failed.", g, "evidence");
     } finally {
@@ -177,9 +206,43 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     }
   }
 
+  // After an upload, check the file by itself every couple of seconds instead of asking for a refresh.
+  useEffect(() => {
+    if (!checking || evidence === null || revoked) return;
+    let attempts = 0;
+    const handle = window.setInterval(() => {
+      attempts++;
+      if (attempts > 45) { window.clearInterval(handle); setChecking(false); setStatus({ tone: "error", message: "The file check is taking longer than expected. Use Refresh Evidence Status in a moment." }); return; }
+      void (async () => {
+        const g = generation.current;
+        try {
+          const metadata = await apiGet<ApiRecord>(`/api/v1/evidence/${String(evidence.id)}`);
+          if (!active.current || denied.current || g !== generation.current) return;
+          const state = String(metadata.status ?? "");
+          if (["clean", "linked"].includes(state)) {
+            window.clearInterval(handle); setChecking(false);
+            setEvidence({ ...metadata, object_version: evidence.object_version });
+            if (capabilities.canQuickSubmit && formRef.current !== null) formRef.current.requestSubmit();
+            else setStatus({ tone: "success", message: "The file check passed. You can submit the report." });
+          } else if (["rejected", "infected", "quarantined", "failed"].includes(state)) {
+            window.clearInterval(handle); setChecking(false);
+            setEvidence({ ...metadata, object_version: evidence.object_version });
+            setStatus({ tone: "error", message: "The file did not pass the check. Upload a different file." });
+          }
+        } catch { /* keep trying until the attempt limit */ }
+      })();
+    }, 2000);
+    return () => window.clearInterval(handle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checking, evidence?.id, revoked]);
+
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const replacing = currentVersion !== null && capabilities.canReplaceReport &&
+      (capabilities.canQuickSubmit || form.get("replace_current") === "on");
+    const replacedId = replacing ? String(currentVersion?.id ?? report?.id ?? "") : (capabilities.canReplaceReport && form.get("replace_current") === "on" ? String(report?.id ?? "") : null);
+    const replacedVersion = replacing ? Number(currentVersion?.version ?? report?.version ?? 0) : Number(report?.version ?? 0);
     const assignmentId = String(form.get("shift_assignment_id") || "") || null;
     if (assignmentId === null && !capabilities.canOverrideReport) {
       return setStatus({ tone: "error", message: "Choose a responsible assignment. The current policy does not authorize a POS override." });
@@ -196,14 +259,17 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
         shift_assignment_id: assignmentId,
         evidence_id: String(evidence?.id || ""),
         evidence_version: Number(evidence?.object_version || 0),
-        replaces_report_id: capabilities.canReplaceReport && form.get("replace_current") === "on" ? String(report?.id ?? "") : null,
+        replaces_report_id: replacedId,
         override_note: String(form.get("override_note") || "") || undefined,
-        ...(capabilities.canReplaceReport && form.get("replace_current") === "on" ? { expected_replaced_version: Number(report?.version ?? 0) } : {})
+        ...(replacedId !== null ? { expected_replaced_version: replacedVersion } : {})
       }, idempotencyKey("pos-report"));
       if (!active.current || denied.current || g !== generation.current) return;
       setReport(result);
       reportDiscovery.refresh();
-      setStatus({ tone: "success", message: "POS report receipt received. This is not reconciliation or operational completion." });
+      void loadVersions();
+      setStatus({ tone: "success", message: replacedId !== null
+        ? "POS report replaced. The person who uploaded the earlier one and your manager have been told."
+        : "POS report receipt received. This is not reconciliation or operational completion." });
     } catch (error) {
       fail(error, "POS report was not submitted.", g);
     } finally {
@@ -266,15 +332,17 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
         {capabilities.canUploadEvidence ? <form id="upload-pos" className="module-card module-form" onSubmit={(event) => void uploadEvidence(event)}>
           <h2>Evidence Upload</h2>
           <Field label="POS report file"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field>
+          <Field label="Or take a photo"><input name="photo" type="file" accept="image/*" capture="environment" /></Field>
           <button className="module-button" disabled={busy || mutationsPaused} type="submit">Upload Evidence</button>
           <button className="module-button module-button--secondary" disabled={busy || mutationsPaused || evidence === null} type="button" onClick={() => void refreshEvidence()}>Refresh Evidence Status</button>
-          {evidence === null ? null : <p className="field-note">Evidence version {String(evidence.version ?? "")} · {String(evidence.status ?? evidence.state ?? "queued")}</p>}
+          {evidence === null ? null : <p className="field-note">Evidence version {String(evidence.version ?? "")} · {String(evidence.status ?? evidence.state ?? "queued")}{checking ? " · checking the file…" : ""}</p>}
         </form> : null}
 
-        {capabilities.canUploadEvidence && (capabilities.canSubmitResponsible || capabilities.canOverrideReport) ? <form className="module-card module-form" onSubmit={(event) => void submitReport(event)}>
+        {capabilities.canUploadEvidence && (capabilities.canSubmitResponsible || capabilities.canOverrideReport) ? <form ref={formRef} className="module-card module-form" onSubmit={(event) => void submitReport(event)}>
           <h2>Submit POS Report</h2>
+          {currentVersion === null ? null : <p className="field-note" data-testid="pos-current-version">The current report for this day is version {String(currentVersion.version)}, uploaded by {String((currentVersion.submitted_by as ApiRecord | undefined)?.name ?? "someone")} at {displayDateTime(currentVersion.submitted_at)}.{capabilities.canQuickSubmit && capabilities.canReplaceReport ? " Submitting a new file replaces it." : ""}</p>}
           <Field label="Business date"><input name="business_date" type="date" defaultValue={businessDate ?? today(timezone)} readOnly={businessDate !== undefined} /></Field>
-          {capabilities.canSubmitResponsible ? <Field label="Responsible assignment"><select name="shift_assignment_id"><option value="">{capabilities.canOverrideReport ? "Authorized override" : "Choose your responsible assignment"}</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field> : <input name="shift_assignment_id" type="hidden" value="" />}
+          {capabilities.canSubmitResponsible ? <Field label="Responsible assignment"><select key={preselectedAssignment} name="shift_assignment_id" defaultValue={preselectedAssignment}><option value="">{capabilities.canOverrideReport ? "Authorized override" : "Choose your responsible assignment"}</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field> : <input name="shift_assignment_id" type="hidden" value="" />}
           <p className="field-note">{evidence === null ? "Upload and verify POS evidence first." : `Uploaded evidence version ${String(evidence.version ?? 1)} is selected.`}</p>
           {report === null || !capabilities.canReplaceReport ? null : <label className="toggle-field"><input name="replace_current" type="checkbox" /> <span>Replace the currently open report</span></label>}
           {capabilities.canOverrideReport ? <Field label="Override note"><textarea name="override_note" rows={3} /></Field> : null}
@@ -297,6 +365,11 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
           <button className="module-button" disabled={busy || mutationsPaused || report === null || businessDate !== undefined && report.business_date !== businessDate} type="submit">Record Sales</button>
         </form> : null}
       </div>
+
+      {versions.length === 0 ? null : <section className="module-card" aria-labelledby="pos-versions-heading">
+        <h2 id="pos-versions-heading">Reports for {dayOfInterest}</h2>
+        <div className="record-list">{versions.map((item) => <div className="record-row" key={String(item.id)}><span><strong>Version {String(item.version)}{item.is_current === true ? " · current" : " · replaced"}</strong><small>{String((item.submitted_by as ApiRecord | undefined)?.name ?? "Unknown")} · {displayDateTime(item.submitted_at)}{item.replaces_version == null ? "" : ` · replaced version ${String(item.replaces_version)}`}{item.sales_recorded === true ? " · sales recorded" : ""}</small></span></div>)}</div>
+      </section>}
 
       {report === null ? null : (
         <section className="module-card record-detail">

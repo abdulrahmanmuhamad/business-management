@@ -1,4 +1,4 @@
-import { getPosReport, recordEvidencedSales, submitPosReport } from "@bm/database";
+import { getPosReport, listPosReportVersions, recordEvidencedSales, submitPosReport } from "@bm/database";
 import { authorize } from "@bm/domain";
 import { requireSameOrigin, requireSameOriginRead } from "./api-security";
 import {
@@ -90,6 +90,19 @@ export async function posReportGET(request: Request, context: Params<{ locationI
     const result = await getPosReport(policyPool(), { ...posSession(value), locationId, reportId });
     return result === null ? posError("NOT_FOUND", 404, "The requested POS report was not found.")
       : posSuccess(projectPosReport(result));
+  } catch (error) { return posDatabaseError(error, true); }
+}
+
+/** Every version of the POS report for one business date, with who submitted each and when. */
+export async function posReportVersionsGET(request: Request, context: Params<{ locationId: string; businessDate: string }>) {
+  const value = await current(request); if (isResponse(value)) return value; const { locationId, businessDate } = await context.params;
+  if (posPathId(locationId) === null || !/^\d{4}-\d{2}-\d{2}$/u.test(businessDate)) {
+    return posError("NOT_FOUND", 404, "The requested POS report was not found.");
+  }
+  const limited = readLimit(value, "ingestion.pos_report.read", locationId); if (limited) return limited;
+  try {
+    const result = await listPosReportVersions(policyPool(), { sessionId: value.session.session.id, locationId, businessDate });
+    return result === null ? posError("NOT_FOUND", 404, "The requested POS report was not found.") : posSuccess({ items: result });
   } catch (error) { return posDatabaseError(error, true); }
 }
 

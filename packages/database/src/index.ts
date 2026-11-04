@@ -45,6 +45,7 @@ export * from "./pnc-worker.js";
 export * from "./pnc-image.js";
 export * from "./pnc-reconciliation.js";
 export * from "./pnc-auto-post.js";
+export * from "./calendar.js";
 export * from "./reporting.js";
 export * from "./notifications.js";
 export * from "./owner-confirmations.js";

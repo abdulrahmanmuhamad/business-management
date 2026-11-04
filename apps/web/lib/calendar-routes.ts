@@ -1,0 +1,84 @@
+import { randomUUID } from 'node:crypto';
+import { databaseErrorCode, getCalendarPattern, setCalendarDayNeed, setCalendarPattern, type CalendarShiftInput } from '@bm/database';
+import { authenticatedContext, policyPool } from './server-context';
+import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
+import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
+import { posJsonRequest, readPosJson } from './pos-api';
+
+// D-45: the shift pattern behind the calendar (read, save a pattern) and one-day staffing changes.
+const headers = { 'cache-control': 'no-store, private', pragma: 'no-cache' };
+const response = (value: unknown, status = 200) => Response.json(value, { status, headers });
+const error = (code: string, status: number, message = 'The calendar is unavailable. Please retry.') =>
+  response({ code, request_id: randomUUID(), message }, status);
+function failure(e: unknown) {
+  const code = databaseErrorCode(e);
+  if (['BM404', '42501', '23503'].includes(code)) return error('NOT_FOUND', 404);
+  if (['BM409', '23505', '40001', '40P01'].includes(code)) {
+    return error('STATE_CONFLICT', 409, 'The shift pattern changed since you opened it. Reload and try again.');
+  }
+  if (['BM422', '22P02', '22007', '22008', '23514'].includes(code)) {
+    const detail = e instanceof Error && code === 'BM422' ? e.message : 'Check the shifts and try again.';
+    return error('INVALID_FIELDS', 422, detail);
+  }
+  return error('UNAVAILABLE', 503);
+}
+async function current(request: Request, locationId: string) {
+  if (!(request.method === 'GET' ? requireSameOriginRead(request) : requireSameOrigin(request))) return error('FORBIDDEN', 403);
+  const c = await authenticatedContext().catch(() => undefined);
+  if (c === undefined) return error('UNAVAILABLE', 503);
+  if (c === null) return error('UNAUTHENTICATED', 401);
+  if (c.policy.supportGrantId || !c.policy.tenantId) return error('NOT_FOUND', 404);
+  const limited = request.method === 'GET'
+    ? consumeBusinessReadRateLimit({ actorUserId: c.session.user.id, tenantId: c.policy.tenantId, sessionId: c.session.session.id,
+        supportGrantId: null, locationId, operation: 'schedule.calendar.read' })
+    : consumeBusinessMutationRateLimit({ actorUserId: c.session.user.id, tenantId: c.policy.tenantId, operation: 'schedule.calendar.write' });
+  return limited.allowed ? c : error('RATE_LIMITED', 429);
+}
+
+const isoDate = /^\d{4}-\d{2}-\d{2}$/u;
+const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const keysAre = (value: Record<string, unknown>, expected: string) => Object.keys(value).sort().join(',') === expected;
+
+/** GET ?from=&through= reads the pattern and each day's shifts; PUT saves the pattern that starts on a date. */
+export async function calendarPatternRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  try {
+    if (request.method === 'GET') {
+      const query = new URL(request.url).searchParams;
+      const from = query.get('from'), through = query.get('through');
+      if ([...query.keys()].some(key => key !== 'from' && key !== 'through') || from === null || through === null ||
+          !isoDate.test(from) || !isoDate.test(through)) return error('INVALID_REQUEST', 400);
+      return response(await getCalendarPattern(policyPool(), { sessionId: c.session.session.id, locationId, fromDate: from, throughDate: through }));
+    }
+    if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+    const body = await readPosJson(request).catch(() => null);
+    if (!record(body) || !keysAre(body, 'effective_from,expected_version,shifts') || typeof body.effective_from !== 'string' ||
+        !isoDate.test(body.effective_from) || !Number.isSafeInteger(body.expected_version) || Number(body.expected_version) < 0 ||
+        !Array.isArray(body.shifts) || body.shifts.length > 6 ||
+        !body.shifts.every(s => record(s) && keysAre(s, 'duties,end,label,staff_needed,start'))) return error('INVALID_REQUEST', 400);
+    return response(await setCalendarPattern(policyPool(), {
+      sessionId: c.session.session.id, locationId, effectiveFrom: body.effective_from,
+      shifts: body.shifts as readonly CalendarShiftInput[], expectedVersion: Number(body.expected_version)
+    }));
+  } catch (e) { return failure(e); }
+}
+
+/** PUT changes the people needed for one shift on one day (staff_needed null puts the pattern value back). */
+export async function calendarDayNeedRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'date,position,reason,staff_needed') || typeof body.date !== 'string' || !isoDate.test(body.date) ||
+      !Number.isSafeInteger(body.position) || (body.staff_needed !== null && !Number.isSafeInteger(body.staff_needed)) ||
+      (body.reason !== null && typeof body.reason !== 'string')) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await setCalendarDayNeed(policyPool(), {
+      sessionId: c.session.session.id, locationId, date: body.date, position: Number(body.position),
+      staffNeeded: body.staff_needed === null ? null : Number(body.staff_needed), reason: body.reason as string | null
+    }));
+  } catch (e) { return failure(e); }
+}

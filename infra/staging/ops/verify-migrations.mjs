@@ -7,7 +7,7 @@ const url = process.env.OBSERVABILITY_DATABASE_URL ?? process.env.MIGRATION_DATA
 if (!url) throw new Error("OBSERVABILITY_DATABASE_URL is required.");
 const directory = resolve("/opt/bm/packages/database/migrations");
 const files = (await readdir(directory)).filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/u.test(name)).sort();
-const declaredHead = process.env.BM_MIGRATION_HEAD ?? "117_pnc_auto_post.sql";
+const declaredHead = process.env.BM_MIGRATION_HEAD ?? "118_calendar_shift_pattern.sql";
 if (files.at(-1) !== declaredHead) throw new Error("Declared migration head is not present.");
 const expected = new Map();
 for (const file of files) expected.set(file, migrationChecksums(await readFile(resolve(directory, file))));

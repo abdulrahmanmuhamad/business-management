@@ -93,3 +93,109 @@ export function setCalendarDayNeed(pool: DatabasePool, input: {
   return call<CalendarDay>(pool, "SELECT bm.set_calendar_day_need($1,$2,$3::date,$4::smallint,$5,$6) AS result",
     [input.sessionId, input.locationId, input.date, input.position, input.staffNeeded, input.reason]);
 }
+
+/** D-45 step 2: drafts and publishing. */
+export interface CalendarSpotPublished {
+  readonly assignment_id: string;
+  readonly employee_location_assignment_id: string;
+  readonly overlap_approved: boolean;
+}
+
+export interface CalendarSpotDraft {
+  readonly action: "assign" | "clear";
+  readonly employee_location_assignment_id: string | null;
+}
+
+export interface CalendarSpot {
+  readonly spot: number;
+  /** True when the spot is above the people the shift needs that day (an extra, already-published person). */
+  readonly beyond_needed: boolean;
+  readonly published: CalendarSpotPublished | null;
+  readonly draft: CalendarSpotDraft | null;
+}
+
+export interface CalendarListShift extends CalendarDayShift {
+  /** The shift has started; it can no longer be drafted or published (use an override or cover). */
+  readonly locked: boolean;
+  readonly spots: readonly CalendarSpot[];
+}
+
+export interface CalendarUnmanagedAssignment {
+  readonly assignment_id: string;
+  readonly employee_location_assignment_id: string;
+  readonly local_start: string;
+  readonly local_end: string;
+}
+
+export interface CalendarListDay {
+  readonly local_date: string;
+  readonly shifts: readonly CalendarListShift[];
+  /** Published assignments that day that the calendar did not create (old builder, overrides). */
+  readonly unmanaged: readonly CalendarUnmanagedAssignment[];
+}
+
+export interface CalendarList {
+  readonly location_id: string;
+  readonly timezone: string;
+  readonly today: string;
+  readonly draft_count: number;
+  readonly can_edit: boolean;
+  readonly can_publish: boolean;
+  readonly days: readonly CalendarListDay[];
+}
+
+export interface CalendarConflict {
+  readonly local_date: string;
+  readonly position: number;
+  readonly spot: number;
+  readonly employee_location_assignment_id: string;
+  readonly kind: "other_shift" | "other_location" | "coverage" | "same_publication";
+  readonly other_start?: string;
+  readonly other_end?: string;
+}
+
+export type PublishCalendarResult =
+  | { readonly status: "review_required"; readonly conflicts: readonly CalendarConflict[] }
+  | {
+      readonly status: "published"; readonly schedule_version_id: string; readonly version: number;
+      readonly assigned: number; readonly cleared: number; readonly carried: number; readonly assignment_ids: readonly string[];
+    };
+
+/** Every day's shifts with each spot's published person and pending draft (at most 93 days). */
+export function listCalendar(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; fromDate: string; throughDate: string;
+}) {
+  return call<CalendarList>(pool, "SELECT bm.list_calendar($1,$2,$3::date,$4::date) AS result",
+    [input.sessionId, input.locationId, input.fromDate, input.throughDate]);
+}
+
+/** Puts a person in a spot (employeeLocationAssignmentId) or empties it (null), as a draft. */
+export function saveCalendarDraft(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; date: string; position: number; spot: number; employeeLocationAssignmentId: string | null;
+}) {
+  return call<{ readonly local_date: string; readonly position: number; readonly spot: number; readonly draft: CalendarSpotDraft | null }>(
+    pool, "SELECT bm.save_calendar_draft($1,$2,$3::date,$4::smallint,$5::smallint,$6::uuid) AS result",
+    [input.sessionId, input.locationId, input.date, input.position, input.spot, input.employeeLocationAssignmentId]);
+}
+
+/** Throws away one spot's draft (position and spot given) or every draft from `fromDate` to `throughDate`. */
+export function discardCalendarDrafts(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; fromDate: string; throughDate: string; position: number | null; spot: number | null;
+}) {
+  return call<{ readonly discarded: number }>(pool,
+    "SELECT bm.discard_calendar_drafts($1,$2,$3::date,$4::date,$5::smallint,$6::smallint) AS result",
+    [input.sessionId, input.locationId, input.fromDate, input.throughDate, input.position, input.spot]);
+}
+
+/**
+ * Publishes drafts (`items` null = all of the location's drafts). When a person would be double-booked and
+ * `acknowledgeOverlaps` is false nothing is written and the overlaps come back for review; send the same
+ * publish again, with a new idempotency key, after the overlaps are acknowledged.
+ */
+export function publishCalendar(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; items: readonly { date: string; position: number; spot: number }[] | null;
+  acknowledgeOverlaps: boolean; idempotencyKey: string;
+}) {
+  return call<PublishCalendarResult>(pool, "SELECT bm.publish_calendar($1,$2,$3::jsonb,$4,$5) AS result",
+    [input.sessionId, input.locationId, input.items === null ? null : JSON.stringify(input.items), input.acknowledgeOverlaps, input.idempotencyKey]);
+}

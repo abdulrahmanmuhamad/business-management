@@ -56,6 +56,6 @@ describe('publish day and duties', () => {
   });
   it('words report duties plainly', () => {
     expect(dutiesText([])).toBe('none');
-    expect(dutiesText(['pos_report', 'pnc_report'])).toBe('POS report, PNC report');
+    expect(dutiesText(['pos_report', 'pnc_report'])).toBe('PNC report, POS report');
   });
 });

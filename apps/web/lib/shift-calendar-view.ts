@@ -63,5 +63,5 @@ export const dutyLabel: Record<string, string> = { pos_report: 'POS report', pnc
 
 /** "POS report, PNC report", or "none" for a shift with no report duty. */
 export function dutiesText(duties: readonly string[]): string {
-  return duties.length === 0 ? 'none' : duties.map((duty) => dutyLabel[duty] ?? duty).join(', ');
+  return duties.length === 0 ? 'none' : [...duties].sort().map((duty) => dutyLabel[duty] ?? duty).join(', ');
 }

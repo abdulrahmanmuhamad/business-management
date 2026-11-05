@@ -54,7 +54,7 @@ test('D-45 owner plans a shift on the calendar: need, draft, publish day, month 
     expect((await inspect.query("SELECT 1 FROM bm.shift_assignments WHERE employee_location_assignment_id=$1 AND state='published'", [relation])).rowCount).toBe(1);
 
     // the evening shift shows its report duties
-    await expect(week.getByText('POS report, PNC report').first()).toBeVisible();
+    await expect(week.getByText('PNC report, POS report').first()).toBeVisible();
 
     await page.getByRole('button', { name: 'Month view' }).click();
     await expect(page.getByRole('region', { name: 'Monthly shift calendar' })).toBeVisible();

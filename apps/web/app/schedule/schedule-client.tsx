@@ -18,6 +18,8 @@ import {
 } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { TeamCalendar } from './team-calendar';
+import { ShiftCalendar } from './shift-calendar';
+import { localDate } from '../../lib/employee-presentation';
 import { authorityLost } from '../use-authorized-read';
 import {
   locationLocalDateTimeToInstant
@@ -776,6 +778,7 @@ export function ScheduleClient({
         <p>Published shifts drive live access windows. These screens show assignments and schedule setup without claiming physical attendance.</p>
       </section>
       <Notice state={status} />
+      {managerPresentation && canViewLocation && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName} />}
       {managerPresentation && canViewLocation && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
       {managerPresentation && <details className="module-card"><summary>Holiday and employee coverage requests · Coming soon</summary><p>Request submission and approval are not supported yet. Management temporary coverage below remains a separate supported action.</p><button className="module-button module-button--secondary" disabled>Review holiday requests · Coming soon</button><button className="module-button module-button--secondary" disabled>Review employee coverage requests · Coming soon</button></details>}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage

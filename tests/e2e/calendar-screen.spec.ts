@@ -28,6 +28,9 @@ test('D-45 owner plans a shift on the calendar: need, draft, publish day, month 
     await expect(page.getByRole('heading', { name: 'Shift calendar', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Next', exact: true }).click();
     const week = page.getByRole('region', { name: 'Weekly shift calendar' });
+    // wait until next week has loaded: it has no "today" and no past days (this week always has today)
+    await expect(week.locator('.shift-day--today')).toHaveCount(0);
+    await expect(week.locator('.shift-day--past')).toHaveCount(0);
     await expect(week.locator('.shift-badge--missing').first()).toBeVisible();
     const panel = page.getByRole('complementary', { name: 'Selected spot' });
 

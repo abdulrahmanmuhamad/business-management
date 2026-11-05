@@ -6,6 +6,9 @@
 --  * The retired template builder cannot create or publish a schedule version at a location that plans
 --    shifts on the calendar (has a shift pattern): a builder publish would supersede every calendar shift.
 --    The calendar's own publish runs under the calendar's location lock and is not affected.
+--  * A calendar publish wrote its schedule.published.v1 event without an actor and under an audit action the
+--    notification router does not look for, so the router quarantined it and nobody got the schedule-change
+--    notice. Events written during a calendar publish now carry the publishing user as their actor.
 -- Append-only: earlier migrations are untouched.
 GRANT CREATE ON SCHEMA bm TO bm_queue_executor;
 
@@ -60,6 +63,24 @@ FOR EACH ROW
 WHEN (NEW.status = 'published' AND OLD.status IS DISTINCT FROM 'published')
 EXECUTE FUNCTION bm.refuse_builder_on_calendar_location();
 
+CREATE FUNCTION bm.calendar_publish_event_actor() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $function$
+DECLARE v_actor uuid;
+BEGIN
+  IF bm.calendar_lock_held(NEW.tenant_id, NEW.location_id) THEN
+    SELECT v.published_by_actor_id INTO v_actor FROM bm.schedule_versions v
+     WHERE v.tenant_id = NEW.tenant_id AND v.id = NEW.aggregate_id AND v.status = 'published';
+    IF v_actor IS NOT NULL THEN NEW.actor := jsonb_build_object('id', v_actor, 'kind', 'user'); END IF;
+  END IF;
+  RETURN NEW;
+END $function$;
+
+CREATE TRIGGER outbox_events_calendar_publish_actor
+BEFORE INSERT ON bm.outbox_events
+FOR EACH ROW
+WHEN (NEW.event_type = 'schedule.published.v1' AND NEW.actor IS NULL)
+EXECUTE FUNCTION bm.calendar_publish_event_actor();
+
 -- Link overrides that already happened on calendar shifts (follow each chain to its end).
 SET LOCAL ROLE bm_queue_executor;
 WITH RECURSIVE chain AS (
@@ -81,8 +102,10 @@ RESET ROLE;
 ALTER FUNCTION bm.calendar_follow_override() OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.calendar_lock_held(uuid,uuid) OWNER TO bm_queue_executor;
 ALTER FUNCTION bm.refuse_builder_on_calendar_location() OWNER TO bm_queue_executor;
+ALTER FUNCTION bm.calendar_publish_event_actor() OWNER TO bm_queue_executor;
 REVOKE ALL ON FUNCTION bm.calendar_follow_override() FROM PUBLIC, bm_worker, bm_app;
 REVOKE ALL ON FUNCTION bm.calendar_lock_held(uuid,uuid) FROM PUBLIC, bm_worker, bm_app;
 REVOKE ALL ON FUNCTION bm.refuse_builder_on_calendar_location() FROM PUBLIC, bm_worker, bm_app;
+REVOKE ALL ON FUNCTION bm.calendar_publish_event_actor() FROM PUBLIC, bm_worker, bm_app;
 
 REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor;

@@ -129,4 +129,11 @@ describe("D-45 calendar shifts drive the Phase 2 live rules", () => {
     await draft(addDays(d, 2), 1, 1, rel("bob"));
     expect(await publish()).toMatchObject({ status: "published" });
   });
+
+  it("a calendar publish names the publisher on its schedule event, so the change notice can be routed", async () => {
+    const rows = (await inspect.query<{ actor: { id: string; kind: string } | null }>(
+      "SELECT actor FROM bm.outbox_events WHERE location_id=$1 AND event_type='schedule.published.v1'", [location])).rows;
+    // three calendar publishes in this file; the override's own event keeps its existing (audit-based) attribution
+    expect(rows.filter((row) => row.actor?.id === ownerUser && row.actor.kind === "user").length).toBe(3);
+  });
 });

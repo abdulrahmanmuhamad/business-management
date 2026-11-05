@@ -1,0 +1,149 @@
+name: Staging deploy (manual, one step per run)
+
+# Runs ONE runbook step on the staging server per run (docs/runbooks/staging-deployment.md).
+# Every run waits for approval on the "staging" environment before it touches the server.
+# Secrets (repository or environment "staging"):
+#   STAGING_SSH_KEY      private deploy key (deploy-only key, server entry uses "restrict")
+#   STAGING_KNOWN_HOSTS  the server's pinned host key line(s), e.g. output of `ssh-keyscan -t ed25519 <ip>` checked by hand
+#   STAGING_HOST         e.g. 167.172.30.42
+#   STAGING_USER         e.g. deploy
+# Variable (optional): STAGING_REPO_DIR, the release checkout on the server. "probe" finds it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: Runbook step to run
+        required: true
+        type: choice
+        options: [probe, status, checkout, backup, verify-backup, build, preflight, deploy, health]
+      sha:
+        description: Approved commit (required for checkout, build, preflight, deploy)
+        required: false
+        type: string
+      backup_set:
+        description: Backup set name (verify-backup only)
+        required: false
+        type: string
+      confirm:
+        description: For deploy only, type exactly "DEPLOY <sha>"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-deploy
+  cancel-in-progress: false
+
+jobs:
+  step:
+    name: ${{ inputs.step }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: staging
+    env:
+      STEP: ${{ inputs.step }}
+      SHA: ${{ inputs.sha }}
+      BACKUP_SET: ${{ inputs.backup_set }}
+      CONFIRM: ${{ inputs.confirm }}
+      REPO_DIR: ${{ vars.STAGING_REPO_DIR }}
+    steps:
+      - name: Check inputs
+        run: |
+          set -euo pipefail
+          case "$STEP" in
+            checkout|build|preflight|deploy)
+              [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be the full 40-character approved commit"; exit 1; } ;;
+          esac
+          if [ "$STEP" = deploy ] && [ "$CONFIRM" != "DEPLOY $SHA" ]; then echo "confirm must be exactly: DEPLOY $SHA"; exit 1; fi
+          if [ "$STEP" = verify-backup ] && ! [[ "$BACKUP_SET" =~ ^[A-Za-z0-9._-]+$ ]]; then echo "backup_set is required"; exit 1; fi
+          if [ "$STEP" != probe ] && [ -z "$REPO_DIR" ]; then echo "Set the STAGING_REPO_DIR variable first (run probe to find it)"; exit 1; fi
+
+      - name: Set up pinned SSH
+        env:
+          KEY: ${{ secrets.STAGING_SSH_KEY }}
+          KNOWN: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEY" ] && [ -n "$KNOWN" ] || { echo "STAGING_SSH_KEY and STAGING_KNOWN_HOSTS are required"; exit 1; }
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/staging && chmod 600 ~/.ssh/staging
+          printf '%s\n' "$KNOWN" > ~/.ssh/known_hosts && chmod 600 ~/.ssh/known_hosts
+
+      - name: Run on the server
+        env:
+          HOST: ${{ secrets.STAGING_HOST }}
+          USER_NAME: ${{ secrets.STAGING_USER }}
+        run: |
+          set -euo pipefail
+          remote() {
+            ssh -i ~/.ssh/staging -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
+              -o ServerAliveInterval=30 "$USER_NAME@$HOST" "bash -s" -- "$@"
+          }
+          case "$STEP" in
+            probe)
+              remote <<'EOF'
+          set -u
+          echo "host: $(hostname)  user: $(whoami)"
+          if sudo -n true 2>/dev/null; then echo "sudo: passwordless OK"; else echo "sudo: NOT passwordless (preflight/deploy need sudo)"; fi
+          echo "docker: $(command -v docker || echo missing)"; docker ps --format '{{.Names}}  {{.Status}}' 2>/dev/null || sudo -n docker ps --format '{{.Names}}  {{.Status}}' 2>/dev/null || echo "cannot list containers"
+          echo "candidate release checkouts:"
+          for d in /opt/laila26/*/ /opt/laila26/*/*/ "$HOME"/*/; do
+            [ -d "$d/.git" ] && [ -f "$d/infra/staging/bin/status.sh" ] && echo "  $d  HEAD=$(git -C "$d" rev-parse HEAD 2>/dev/null)  dirty=$(git -C "$d" status --porcelain 2>/dev/null | wc -l)"
+          done
+          ls -d /opt/laila26/secrets /opt/laila26/config /opt/laila26/backups 2>/dev/null
+          EOF
+              ;;
+            status)
+              remote "$REPO_DIR" <<'EOF'
+          set -euo pipefail; cd "$1"; echo "HEAD $(git rev-parse HEAD)"; bash infra/staging/bin/status.sh
+          EOF
+              ;;
+            checkout)
+              remote "$REPO_DIR" "$SHA" <<'EOF'
+          set -euo pipefail; cd "$1"
+          [ -z "$(git status --porcelain)" ] || { echo "checkout is not clean; stopping"; git status --short; exit 1; }
+          git fetch --quiet origin && git checkout --quiet "$2"
+          [ "$(git rev-parse HEAD)" = "$2" ] && echo "HEAD is $2" && ls packages/database/migrations | tail -1
+          EOF
+              ;;
+            backup)
+              remote "$REPO_DIR" <<'EOF'
+          set -euo pipefail; cd "$1"; bash infra/staging/bin/backup.sh; ls -1t /opt/laila26/backups | head -3
+          EOF
+              ;;
+            verify-backup)
+              remote "$REPO_DIR" "$BACKUP_SET" <<'EOF'
+          set -euo pipefail; cd "$1"; bash infra/staging/bin/backup-verify.sh "$2"; bash infra/staging/bin/restore-verify.sh "$2"
+          EOF
+              ;;
+            build)
+              remote "$REPO_DIR" "$SHA" <<'EOF'
+          set -euo pipefail; cd "$1"; [ "$(git rev-parse HEAD)" = "$2" ] || { echo "HEAD is not $2; run checkout"; exit 1; }
+          bash infra/staging/bin/build.sh
+          EOF
+              ;;
+            preflight)
+              remote "$REPO_DIR" "$SHA" <<'EOF'
+          set -euo pipefail; cd "$1"; [ "$(git rev-parse HEAD)" = "$2" ] || { echo "HEAD is not $2"; exit 1; }
+          sudo -n BM_STAGING_SECRETS_FILE=/opt/laila26/secrets/staging.env bash infra/staging/bin/preflight.sh
+          EOF
+              ;;
+            deploy)
+              remote "$REPO_DIR" "$SHA" <<'EOF'
+          set -euo pipefail; cd "$1"; [ "$(git rev-parse HEAD)" = "$2" ] || { echo "HEAD is not $2"; exit 1; }
+          sudo -n bash infra/staging/bin/deploy.sh
+          EOF
+              ;;
+            health)
+              remote "$REPO_DIR" <<'EOF'
+          set -euo pipefail; cd "$1"; bash infra/staging/bin/health-check.sh; bash infra/staging/bin/smoke-test.sh; bash infra/staging/bin/status.sh
+          EOF
+              ;;
+          esac
+
+      - name: Remove key
+        if: always()
+        run: rm -f ~/.ssh/staging

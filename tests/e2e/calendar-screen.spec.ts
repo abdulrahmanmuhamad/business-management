@@ -5,8 +5,8 @@ import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runt
 const overflows = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 
-test.setTimeout(120_000);
 test('D-45 owner plans a shift on the calendar: need, draft, publish day, month view, phone layout', async ({ browser }, info) => {
+  test.setTimeout(120_000);
   const pool = runtimePool(), inspect = inspectionPool();
   const target = await createHttpTenant(pool, 'Synthetic calendar screen');
   const location = target.locations[0];
@@ -40,7 +40,7 @@ test('D-45 owner plans a shift on the calendar: need, draft, publish day, month 
     await expect(panel.getByText('Changed from 1')).toBeVisible();
 
     // draft a person into spot 1 and see it as a draft that is not live yet
-    await panel.getByLabel('Employee', { exact: true }).selectOption({ label: 'calendar-worker employee' });
+    await panel.getByRole('combobox', { name: 'Employee', exact: true }).selectOption({ label: 'calendar-worker employee' });
     await panel.getByRole('button', { name: 'Save draft' }).click();
     await expect(week.locator('.shift-spot--draft').first()).toContainText('calendar-worker employee');
     await expect(page.getByRole('button', { name: 'Publish all (1)' })).toBeEnabled();

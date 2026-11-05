@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
   applyScheduleOverride,
+  createScheduleVersion,
   listCalendar,
   assignLocation,
   createDatabasePool,
@@ -119,5 +120,13 @@ describe("D-45 calendar shifts drive the Phase 2 live rules", () => {
     expect(spotAfter?.published?.assignment_id).toBe(result.resultingAssignmentId);
     expect(spotAfter?.published?.employee_location_assignment_id).toBe(rel("ann"));
     expect(after?.unmanaged).toEqual([]);
+  });
+
+  it("the retired template builder cannot start a schedule at a location that uses the calendar", async () => {
+    await expect(createScheduleVersion(pool, { sessionId: ownerSession, locationId: location, label: "Old builder draft", idempotencyKey: randomUUID() }))
+      .rejects.toMatchObject({ code: "BM422", message: expect.stringContaining("shift calendar") });
+    // the calendar itself still publishes
+    await draft(addDays(d, 2), 1, 1, rel("bob"));
+    expect(await publish()).toMatchObject({ status: "published" });
   });
 });

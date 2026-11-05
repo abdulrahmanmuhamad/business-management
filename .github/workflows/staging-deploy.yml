@@ -7,7 +7,9 @@ name: Staging deploy (manual, one step per run)
 #   STAGING_KNOWN_HOSTS  the server's pinned host key line(s), e.g. output of `ssh-keyscan -t ed25519 <ip>` checked by hand
 #   STAGING_HOST         e.g. 167.172.30.42
 #   STAGING_USER         e.g. deploy
-# Variable (optional): STAGING_REPO_DIR, the release checkout on the server. "probe" finds it.
+# Server side: root-owned /usr/local/sbin/laila26-release (infra/staging/bin/laila26-release) and the sudoers rule
+#   deploy ALL=(root) NOPASSWD: /usr/local/sbin/laila26-release
+# Releases are sent as a git archive of the approved commit (runbook archive mode); no GitHub credentials on the server.
 
 on:
   workflow_dispatch:
@@ -16,9 +18,9 @@ on:
         description: Runbook step to run
         required: true
         type: choice
-        options: [probe, status, checkout, backup, verify-backup, build, preflight, deploy, health]
+        options: [probe, stage-helper, receive, status, backup, verify-backup, build, preflight, deploy, health]
       sha:
-        description: Approved commit (required for checkout, build, preflight, deploy)
+        description: Approved commit (full 40-character SHA; required for every step except probe and stage-helper)
         required: false
         type: string
       backup_set:
@@ -48,18 +50,23 @@ jobs:
       SHA: ${{ inputs.sha }}
       BACKUP_SET: ${{ inputs.backup_set }}
       CONFIRM: ${{ inputs.confirm }}
-      REPO_DIR: ${{ vars.STAGING_REPO_DIR }}
     steps:
       - name: Check inputs
         run: |
           set -euo pipefail
           case "$STEP" in
-            checkout|build|preflight|deploy)
-              [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be the full 40-character approved commit"; exit 1; } ;;
+            probe|stage-helper) ;;
+            *) [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be the full 40-character approved commit"; exit 1; } ;;
           esac
           if [ "$STEP" = deploy ] && [ "$CONFIRM" != "DEPLOY $SHA" ]; then echo "confirm must be exactly: DEPLOY $SHA"; exit 1; fi
           if [ "$STEP" = verify-backup ] && ! [[ "$BACKUP_SET" =~ ^[A-Za-z0-9._-]+$ ]]; then echo "backup_set is required"; exit 1; fi
-          if [ "$STEP" != probe ] && [ -z "$REPO_DIR" ]; then echo "Set the STAGING_REPO_DIR variable first (run probe to find it)"; exit 1; fi
+
+      - name: Check out the approved commit
+        if: inputs.step == 'receive' || inputs.step == 'stage-helper'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          fetch-depth: 1
 
       - name: Set up pinned SSH
         env:
@@ -96,50 +103,24 @@ jobs:
           ls -d /opt/laila26/secrets /opt/laila26/config /opt/laila26/backups 2>/dev/null
           EOF
               ;;
-            status)
-              remote "$REPO_DIR" <<'EOF'
-          set -euo pipefail; cd "$1"; echo "HEAD $(git rev-parse HEAD)"; bash infra/staging/bin/status.sh
-          EOF
+            stage-helper)
+              ssh -i ~/.ssh/staging -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "$USER_NAME@$HOST" \
+                "cat > laila26-release.new && chmod 0644 laila26-release.new && sha256sum laila26-release.new" < infra/staging/bin/laila26-release
+              echo "expected sha256: $(sha256sum infra/staging/bin/laila26-release | cut -d' ' -f1)"
               ;;
-            checkout)
-              remote "$REPO_DIR" "$SHA" <<'EOF'
-          set -euo pipefail; cd "$1"
-          [ -z "$(git status --porcelain)" ] || { echo "checkout is not clean; stopping"; git status --short; exit 1; }
-          git fetch --quiet origin && git checkout --quiet "$2"
-          [ "$(git rev-parse HEAD)" = "$2" ] && echo "HEAD is $2" && ls packages/database/migrations | tail -1
-          EOF
-              ;;
-            backup)
-              remote "$REPO_DIR" <<'EOF'
-          set -euo pipefail; cd "$1"; bash infra/staging/bin/backup.sh; ls -1t /opt/laila26/backups | head -3
-          EOF
+            receive)
+              [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "checkout is not $SHA"; exit 1; }
+              git archive --format=tar.gz "$SHA" | ssh -i ~/.ssh/staging -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
+                "$USER_NAME@$HOST" "sudo -n /usr/local/sbin/laila26-release receive $SHA"
               ;;
             verify-backup)
-              remote "$REPO_DIR" "$BACKUP_SET" <<'EOF'
-          set -euo pipefail; cd "$1"; bash infra/staging/bin/backup-verify.sh "$2"; bash infra/staging/bin/restore-verify.sh "$2"
+              remote <<EOF
+          sudo -n /usr/local/sbin/laila26-release verify-backup $SHA $BACKUP_SET
           EOF
               ;;
-            build)
-              remote "$REPO_DIR" "$SHA" <<'EOF'
-          set -euo pipefail; cd "$1"; [ "$(git rev-parse HEAD)" = "$2" ] || { echo "HEAD is not $2; run checkout"; exit 1; }
-          bash infra/staging/bin/build.sh
-          EOF
-              ;;
-            preflight)
-              remote "$REPO_DIR" "$SHA" <<'EOF'
-          set -euo pipefail; cd "$1"; [ "$(git rev-parse HEAD)" = "$2" ] || { echo "HEAD is not $2"; exit 1; }
-          sudo -n BM_STAGING_SECRETS_FILE=/opt/laila26/secrets/staging.env bash infra/staging/bin/preflight.sh
-          EOF
-              ;;
-            deploy)
-              remote "$REPO_DIR" "$SHA" <<'EOF'
-          set -euo pipefail; cd "$1"; [ "$(git rev-parse HEAD)" = "$2" ] || { echo "HEAD is not $2"; exit 1; }
-          sudo -n bash infra/staging/bin/deploy.sh
-          EOF
-              ;;
-            health)
-              remote "$REPO_DIR" <<'EOF'
-          set -euo pipefail; cd "$1"; bash infra/staging/bin/health-check.sh; bash infra/staging/bin/smoke-test.sh; bash infra/staging/bin/status.sh
+            *)
+              remote <<EOF
+          sudo -n /usr/local/sbin/laila26-release $STEP $SHA
           EOF
               ;;
           esac

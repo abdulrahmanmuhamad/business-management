@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Root-owned release helper for the GitHub staging deploy workflow.
+# Install (as root):   install -o root -g root -m 0755 laila26-release /usr/local/sbin/laila26-release
+# Sudoers (visudo -f /etc/sudoers.d/laila26-deploy):
+#   deploy ALL=(root) NOPASSWD: /usr/local/sbin/laila26-release
+# Only the fixed commands below are accepted; every argument is checked.
+set -Eeuo pipefail
+umask 022
+SRC_ROOT=/opt/laila26/releases/src
+SECRETS=/opt/laila26/secrets/staging.env
+
+die() { echo "laila26-release: $*" >&2; exit 2; }
+sha_ok() { [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || die "expected a full 40-character commit"; }
+src_dir() { echo "$SRC_ROOT/$1"; }
+archive() { echo "$SRC_ROOT/$1.tar.gz"; }
+in_release() {
+  local sha="$1"; shift
+  local dir; dir="$(src_dir "$sha")"
+  test -d "$dir" && test -f "$(archive "$sha")" || die "release $sha has not been received"
+  cd "$dir"
+  export BM_SOURCE_ARCHIVE="$(archive "$sha")"
+  export BM_SOURCE_ARCHIVE_SHA256="$(sha256sum "$BM_SOURCE_ARCHIVE" | cut -d' ' -f1)"
+  export BM_SOURCE_COMMIT="$sha"
+  "$@"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  receive)
+    sha="${1:-}"; sha_ok "$sha"
+    install -d -m 0755 "$SRC_ROOT"
+    tmp="$(mktemp "$SRC_ROOT/.incoming.XXXXXX")"
+    trap 'rm -f -- "$tmp"' EXIT
+    head -c 200000000 >"$tmp"
+    gzip -t "$tmp" || die "upload is not a gzip archive"
+    tar --list --gzip --file "$tmp" | grep -Eq '(^|/)\.\.(/|$)|^/' && die "archive has unsafe paths"
+    rm -rf -- "$(src_dir "$sha")"
+    install -d -m 0755 "$(src_dir "$sha")"
+    tar --extract --gzip --file "$tmp" --directory "$(src_dir "$sha")" --no-same-owner --no-same-permissions
+    mv -f -- "$tmp" "$(archive "$sha")"; chmod 0644 "$(archive "$sha")"
+    trap - EXIT
+    echo "received $sha  sha256 $(sha256sum "$(archive "$sha")" | cut -d' ' -f1)"
+    echo "migration head: $(ls "$(src_dir "$sha")/packages/database/migrations" | grep -E '^[0-9]{3}_' | sort | tail -1)"
+    ;;
+  status)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/status.sh ;;
+  backup)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/backup.sh; ls -1t /opt/laila26/backups | head -3 ;;
+  verify-backup)
+    sha="${1:-}"; sha_ok "$sha"; set_name="${2:-}"
+    [[ "$set_name" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid backup set name"
+    in_release "$sha" bash -c 'bash infra/staging/bin/backup-verify.sh "$1" && bash infra/staging/bin/restore-verify.sh "$1"' _ "$set_name" ;;
+  build)        sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/build.sh ;;
+  preflight)    sha="${1:-}"; sha_ok "$sha"; in_release "$sha" env BM_STAGING_SECRETS_FILE="$SECRETS" bash infra/staging/bin/preflight.sh ;;
+  deploy)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/deploy.sh ;;
+  health)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash -c 'bash infra/staging/bin/health-check.sh && bash infra/staging/bin/smoke-test.sh && bash infra/staging/bin/status.sh' ;;
+  *) die "usage: laila26-release {receive|status|backup|verify-backup|build|preflight|deploy|health} <sha> [backup-set]" ;;
+esac

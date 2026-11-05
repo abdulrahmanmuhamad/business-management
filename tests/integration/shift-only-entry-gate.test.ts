@@ -8,7 +8,11 @@ import {
   createDatabasePool,
   createScheduleVersion,
   createTenantFoundation,
+  configureEbt,
   configureLottery,
+  discoverFuel,
+  mutateEbt,
+  mutateFuel,
   correctSafeDrop,
   createPayout,
   createSafeDrop,
@@ -99,7 +103,7 @@ const lottery = (who: Person, component = "Lottery Sales", field = "Actual") => 
   payload: { business_date: localDateNow(), component, field, amount: { currency: "USD", minor_units: "14200" } } });
 const gate = (shiftOnly: boolean, version: number) =>
   setLocationShiftAccess(pool, { sessionId: owner.session, locationId: location, shiftOnly, graceMinutes: 60, expectedVersion: version });
-let pastShiftId = "";
+let pastShiftId = "", onShiftId = "";
 
 beforeAll(async () => {
   await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: randomUUID(), locationId: location, tenantName: "Synthetic entry gate", legalEntityName: "Synthetic entity",
@@ -123,6 +127,7 @@ beforeAll(async () => {
     { who: p("startsSoon"), duties: ["operations"], startOffsetMs: 45 * minute, endOffsetMs: 105 * minute }
   ]);
   pastShiftId = ids[1] ?? "";
+  onShiftId = ids[0] ?? "";
 });
 
 afterAll(async () => { await Promise.all([pool.end(), inspect.end()]); });
@@ -136,6 +141,23 @@ describe("shift-only entry gate (Phase 2c part 1, D-44)", () => {
     offShiftDrop = drop.id;
     await expect(payout(p("offShift"))).resolves.toBeDefined();
     await expect(lottery(p("offShift"), "Scratch-Off Sales")).resolves.toBeDefined();
+  });
+
+  it("Fuel and EBT already need a live shift for an employee, even with the switch off", async () => {
+    await configureEbt(pool, { sessionId: owner.session, locationId: location, enabled: true, expectedVersion: 0, idempotencyKey: randomUUID() });
+    const configs = await discoverFuel(pool, { sessionId: owner.session, locationId: location, collection: "configuration" });
+    const gradeId = String(configs.items.find((i) => i.kind === "grade")?.id);
+    const tankId = String(configs.items.find((i) => i.kind === "tank" && i.grade_id === gradeId)?.id);
+    const fuel = (who: Person, shift: string | null) => mutateFuel(pool, { sessionId: who.session, locationId: location, action: "create", idempotencyKey: randomUUID(),
+      payload: { business_date: localDateNow(), grade_id: gradeId, tank_id: tankId, shift_assignment_id: shift, kind: "delivery", gallons: "10",
+        occurred_at: new Date().toISOString(), expected_worksheet_version: 0 } });
+    const ebt = (who: Person, shift: string) => mutateEbt(pool, { sessionId: who.session, locationId: location, action: "create", idempotencyKey: randomUUID(),
+      payload: { business_date: localDateNow(), shift_assignment_id: shift, amount: { currency: "USD", minor_units: "100" } } });
+    await expect(fuel(p("offShift"), null)).rejects.toMatchObject({ code: "BM404" });
+    await expect(fuel(p("pastShift"), pastShiftId)).rejects.toMatchObject({ code: "BM404" });
+    await expect(ebt(p("offShift"), onShiftId)).rejects.toMatchObject({ code: "BM404" });
+    await expect(ebt(p("pastShift"), pastShiftId)).rejects.toMatchObject({ code: "BM404" });
+    await expect(ebt(p("onShift"), onShiftId)).resolves.toBeDefined();
   });
 
   it("with the switch on, refuses Safe Drops, Payouts and Lottery for an employee who is not on a live shift", async () => {

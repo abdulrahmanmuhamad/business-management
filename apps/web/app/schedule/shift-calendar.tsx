@@ -1,0 +1,214 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { CalendarConflict, CalendarList, CalendarListDay, CalendarListShift, CalendarSpot, PublishCalendarResult } from '@bm/database';
+import { apiGet, apiSend, idempotencyKey, type ApiRecord } from '../module-client-utils';
+import { useDiscovery } from '../discovery-client';
+import { calendarLabel, moveDate } from '../../lib/employee-presentation';
+import { isMissing, missingCount, shiftMonth, shiftSpan, visibleRange, type CalendarViewMode } from '../../lib/shift-calendar-view';
+
+type View = CalendarViewMode;
+interface Selection { readonly date: string; readonly position: number; readonly spot: number }
+type Notice = { readonly tone: 'idle' | 'success' | 'error'; readonly message: string };
+
+const conflictText: Record<CalendarConflict['kind'], string> = {
+  other_shift: 'already works another shift that overlaps',
+  other_location: 'already works at another location at the same time',
+  coverage: 'is already covering this time',
+  same_publication: 'is placed twice in this publication'
+};
+
+export function ShiftCalendar({ locationId, timezone, initialDate, locationName }: {
+  readonly locationId: string; readonly timezone: string; readonly initialDate: string; readonly locationName: string;
+}) {
+  const endpoint = `/api/v1/locations/${locationId}`;
+  const [view, setView] = useState<View>('week');
+  const [anchor, setAnchor] = useState(initialDate);
+  const [data, setData] = useState<CalendarList | null>(null);
+  const [notice, setNotice] = useState<Notice>({ tone: 'idle', message: '' });
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<Selection | null>(null);
+  const [choice, setChoice] = useState('');
+  const [review, setReview] = useState<{ readonly conflicts: readonly CalendarConflict[]; readonly items: readonly Selection[] | null } | null>(null);
+  const people = useDiscovery(`${endpoint}/discovery`, 'schedule_person', 50);
+  const range = useMemo(() => visibleRange(view, anchor), [view, anchor]);
+
+  const [tick, setTick] = useState(0);
+  const load = useCallback(async () => { setTick((value) => value + 1); }, []);
+  useEffect(() => {
+    let current = true;
+    apiGet<CalendarList>(`${endpoint}/calendar?from=${range.from}&through=${range.through}`)
+      .then((result) => { if (current) setData(result); })
+      .catch((error: unknown) => {
+        if (!current) return;
+        setData(null);
+        setNotice({ tone: 'error', message: error instanceof Error ? error.message : 'The calendar could not be loaded.' });
+      });
+    return () => { current = false; };
+  }, [endpoint, range.from, range.through, tick]);
+
+  const label = useCallback((assignmentId: string | null | undefined) => {
+    if (!assignmentId) return '';
+    const person = people.items.find((item: ApiRecord) => item.employee_location_id === assignmentId);
+    return typeof person?.label === 'string' ? person.label : `Employee ${assignmentId.slice(0, 8)}`;
+  }, [people.items]);
+
+  const canEdit = data?.can_edit === true;
+  const canPublish = data?.can_publish === true;
+  const today = data?.today ?? '';
+  const slot = useMemo(() => {
+    if (!data || !selected) return null;
+    const day = data.days.find((item) => item.local_date === selected.date);
+    const shift = day?.shifts.find((item) => item.position === selected.position);
+    const spot = shift?.spots.find((item) => item.spot === selected.spot);
+    return day && shift && spot ? { day, shift, spot } : null;
+  }, [data, selected]);
+  const readOnly = !canEdit || slot === null || slot.shift.locked || slot.day.local_date < today;
+
+  function choose(next: Selection) {
+    setSelected(next);
+    const spot = data?.days.find((d) => d.local_date === next.date)?.shifts.find((s) => s.position === next.position)?.spots.find((s) => s.spot === next.spot);
+    setChoice(spot?.draft?.employee_location_assignment_id ?? spot?.published?.employee_location_assignment_id ?? '');
+    setNotice({ tone: 'idle', message: '' });
+  }
+
+  async function run(action: () => Promise<string>) {
+    setBusy(true);
+    try { const message = await action(); if (message !== '') setNotice({ tone: 'success', message }); await load(); }
+    catch (error) { setNotice({ tone: 'error', message: error instanceof Error ? error.message : 'That did not work.' }); }
+    finally { setBusy(false); }
+  }
+
+  const draftBody = (assignmentId: string | null) => selected && ({ date: selected.date, position: selected.position, spot: selected.spot, employee_location_assignment_id: assignmentId });
+
+  const saveDraft = (assignmentId: string | null) => run(async () => {
+    await apiSend(`${endpoint}/calendar-drafts`, 'PUT', draftBody(assignmentId), idempotencyKey('calendar-draft'));
+    return assignmentId === null ? 'Spot cleared as a draft. Publish to make it live.' : 'Draft saved. Publish to make it live.';
+  });
+
+  const discardSpot = () => selected && run(async () => {
+    await apiSend(`${endpoint}/calendar-drafts-discard`, 'POST', { from: selected.date, through: selected.date, position: selected.position, spot: selected.spot }, idempotencyKey('calendar-discard'));
+    setChoice('');
+    return 'Draft removed.';
+  });
+
+  async function publish(items: readonly Selection[] | null, acknowledge: boolean) {
+    setBusy(true);
+    try {
+      const body = { items: items === null ? null : items.map(({ date, position, spot }) => ({ date, position, spot })), acknowledge_overlaps: acknowledge };
+      const result = await apiSend<PublishCalendarResult>(`${endpoint}/calendar-publish`, 'POST', body, idempotencyKey('calendar-publish'));
+      if (result.status === 'review_required') { setReview({ conflicts: result.conflicts, items }); return; }
+      setReview(null);
+      setNotice({ tone: 'success', message: `Published: ${result.assigned} placed, ${result.cleared} removed, ${result.carried} unchanged.` });
+      await load();
+    } catch (error) {
+      setNotice({ tone: 'error', message: error instanceof Error ? error.message : 'Publishing failed.' });
+    } finally { setBusy(false); }
+  }
+
+  async function publishSpot() {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await apiSend(`${endpoint}/calendar-drafts`, 'PUT', draftBody(choice), idempotencyKey('calendar-draft'));
+    } catch (error) {
+      setNotice({ tone: 'error', message: error instanceof Error ? error.message : 'The draft could not be saved.' });
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    await publish([selected], false);
+  }
+
+  const title = view === 'week'
+    ? `${calendarLabel(range.from)} – ${calendarLabel(range.through)}`
+    : new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(`${anchor.slice(0, 7)}-01T00:00:00Z`));
+  const move = (delta: number) => setAnchor(view === 'week' ? moveDate(anchor, 7 * delta) : shiftMonth(anchor, delta));
+  const draftCount = data?.draft_count ?? 0;
+
+  function spotButton(day: CalendarListDay, shift: CalendarListShift, spot: CalendarSpot) {
+    const name = spot.draft?.action === 'assign' ? label(spot.draft.employee_location_assignment_id) : spot.draft?.action === 'clear' ? '' : label(spot.published?.employee_location_assignment_id);
+    const active = selected?.date === day.local_date && selected.position === shift.position && selected.spot === spot.spot;
+    const classes = ['shift-spot', spot.draft ? 'shift-spot--draft' : '', isMissing(spot) ? 'shift-spot--missing' : '', active ? 'shift-spot--active' : ''].filter(Boolean).join(' ');
+    return <button key={spot.spot} type="button" className={classes} aria-pressed={active}
+      aria-label={`${calendarLabel(day.local_date, true)}, ${shift.label}, spot ${spot.spot}: ${name || 'missing'}${spot.draft ? ', draft' : ''}`}
+      onClick={() => choose({ date: day.local_date, position: shift.position, spot: spot.spot })}>
+      {name !== '' ? <span>{name}</span> : <span className="shift-badge shift-badge--missing">{spot.draft?.action === 'clear' ? 'Removing' : 'Missing'}</span>}
+      {spot.draft ? <span className="shift-badge">Draft</span> : null}
+    </button>;
+  }
+
+  return <section className="module-card shift-calendar" aria-labelledby="shift-calendar-heading">
+    <div className="section-heading-row">
+      <div><h2 id="shift-calendar-heading">Shift calendar</h2><p>{locationName} · {timezone}</p></div>
+      <div className="button-cluster">
+        <button type="button" className="module-button module-button--secondary" onClick={() => setView(view === 'week' ? 'month' : 'week')}>{view === 'week' ? 'Month view' : 'Week view'}</button>
+        <button type="button" className="module-button module-button--secondary" aria-label="Previous" onClick={() => move(-1)}>‹</button>
+        <strong aria-live="polite">{title}</strong>
+        <button type="button" className="module-button module-button--secondary" aria-label="Next" onClick={() => move(1)}>›</button>
+        <button type="button" className="module-button module-button--secondary" onClick={() => setAnchor(today || initialDate)}>Today</button>
+        {canPublish ? <button type="button" className="module-button" disabled={busy || draftCount === 0} onClick={() => void publish(null, false)}>Publish all{draftCount > 0 ? ` (${draftCount})` : ''}</button> : null}
+      </div>
+    </div>
+    {notice.message !== '' ? <p className={`module-message module-message--${notice.tone}`} role="status">{notice.message}</p> : null}
+    {data === null ? <p>Loading the calendar…</p> : data.days.every((day) => day.shifts.length === 0)
+      ? <p>No shifts are set up for this range. Set the shift pattern in Administration first.</p>
+      : <div className="shift-calendar-layout">
+        <div className={`shift-calendar-grid shift-calendar-grid--${view}`} role="region" aria-label={`${view === 'week' ? 'Weekly' : 'Monthly'} shift calendar`}>
+          {data.days.map((day) => {
+            const missing = missingCount(day);
+            const past = day.local_date < today;
+            return <section key={day.local_date} className={`shift-day${past ? ' shift-day--past' : ''}${day.local_date === today ? ' shift-day--today' : ''}${view === 'month' && day.local_date.slice(0, 7) !== anchor.slice(0, 7) ? ' shift-day--outside' : ''}`} aria-label={calendarLabel(day.local_date, true)}>
+              <header><h3>{calendarLabel(day.local_date, true)}</h3>{missing > 0 && !past ? <span className="shift-badge shift-badge--missing">{missing} missing</span> : null}</header>
+              {view === 'month'
+                ? <button type="button" className="shift-day-open" onClick={() => { setAnchor(day.local_date); setView('week'); }}>
+                  {day.shifts.map((shift) => <span key={shift.position}>{shift.label} {shift.spots.filter((s) => !isMissing(s) && !s.beyond_needed).length}/{shift.staff_needed}</span>)}
+                  <span className="field-note">Open week</span>
+                </button>
+                : <>
+                  {day.shifts.map((shift) => <div key={shift.position} className="shift-block">
+                    <h4>{shift.label} <small>{shiftSpan(shift)}{shift.end_day_offset === 1 ? ' (+1)' : ''}</small></h4>
+                    {shift.spots.map((spot) => spotButton(day, shift, spot))}
+                  </div>)}
+                  {day.unmanaged.length > 0 ? <p className="field-note">{day.unmanaged.length} other published shift{day.unmanaged.length === 1 ? '' : 's'} (outside the calendar)</p> : null}
+                </>}
+            </section>;
+          })}
+        </div>
+        <aside className="shift-panel" aria-label="Selected spot">
+          {slot === null ? <p>Select a spot to put someone on a shift.</p> : <>
+            <h3>{slot.shift.label} · {calendarLabel(slot.day.local_date, true)}</h3>
+            <p>{shiftSpan(slot.shift)} · spot {slot.spot.spot}</p>
+            <p>Live: {slot.spot.published ? label(slot.spot.published.employee_location_assignment_id) : 'nobody'}</p>
+            {slot.spot.draft ? <p>Draft: {slot.spot.draft.action === 'clear' ? 'remove this person' : label(slot.spot.draft.employee_location_assignment_id)}</p> : null}
+            {readOnly
+              ? <p className="field-note">{!canEdit ? 'You can view this calendar but not change it.' : 'This shift has started or passed, so it can no longer be changed here.'}</p>
+              : <>
+                <label className="field"><span>Employee</span>
+                  <select value={choice} onChange={(event) => setChoice(event.target.value)}>
+                    <option value="">Choose someone…</option>
+                    {people.items.map((item: ApiRecord) => <option key={String(item.id)} value={String(item.employee_location_id)}>{String(item.label ?? 'Employee')}</option>)}
+                  </select>
+                </label>
+                {people.hasMore ? <button type="button" className="text-link" onClick={people.loadMore}>Load more people</button> : null}
+                <div className="button-cluster">
+                  <button type="button" className="module-button" disabled={busy || choice === ''} onClick={() => void saveDraft(choice)}>Save draft</button>
+                  {canPublish ? <button type="button" className="module-button" disabled={busy || choice === ''} onClick={() => void publishSpot()}>Publish</button> : null}
+                  {(slot.spot.published || slot.spot.draft?.action === 'assign') ? <button type="button" className="module-button module-button--danger" disabled={busy} onClick={() => void saveDraft(null)}>Remove</button> : null}
+                  {slot.spot.draft ? <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void discardSpot()}>Discard draft</button> : null}
+                </div>
+                <p className="field-note">Drafts are private until published. Published shifts show planned hours and do not verify attendance.</p>
+              </>}
+          </>}
+        </aside>
+      </div>}
+    {review !== null ? <div className="shift-review" role="dialog" aria-modal="true" aria-labelledby="shift-review-heading">
+      <h3 id="shift-review-heading">Double-booking found</h3>
+      <p>Nothing has been published yet. Review these overlaps:</p>
+      <ul>{review.conflicts.map((conflict, index) => <li key={index}>{label(conflict.employee_location_assignment_id)} {conflictText[conflict.kind]} on {calendarLabel(conflict.local_date, true)} (shift {conflict.position}, spot {conflict.spot}).</li>)}</ul>
+      <div className="button-cluster">
+        <button type="button" className="module-button module-button--secondary" onClick={() => setReview(null)}>Go back</button>
+        <button type="button" className="module-button" disabled={busy} onClick={() => void publish(review.items, true)}>Publish anyway</button>
+      </div>
+    </div> : null}
+  </section>;
+}

@@ -36,3 +36,31 @@
 @media (max-width: 767px) { .team-calendar-grid { display: block; } .team-calendar-heading { display: none; } .team-calendar-row { display: block; margin-bottom: 20px; } .team-calendar-row > strong { display: block; } .team-calendar-row > section { padding: 10px 0; } .team-calendar-row > section:has(.team-calendar-shift) > h3 { display: block; margin: 0 0 8px; font-size: .875rem; } .team-calendar-row > section:not(:has(.team-calendar-shift)) { display: none; } }
 @media (max-width: 900px) { .manager-overview-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) { .manager-surface { gap: 16px; } .manager-attention-row { flex-wrap: wrap; gap: 10px; } .manager-attention-row .button-link { width: 100%; } .manager-source-table th, .manager-source-table td { padding: 12px 6px; } }
+
+/* D-45 shift calendar */
+.shift-calendar-layout { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: 1rem; align-items: start; }
+.shift-calendar-grid { display: grid; gap: .5rem; }
+.shift-calendar-grid--week { grid-template-columns: repeat(7, minmax(9rem, 1fr)); overflow-x: auto; }
+.shift-calendar-grid--month { grid-template-columns: repeat(7, minmax(5.5rem, 1fr)); }
+.shift-day { border: 1px solid var(--border, #d0d5dd); border-radius: .5rem; padding: .5rem; min-width: 0; }
+.shift-day header { display: flex; justify-content: space-between; align-items: center; gap: .25rem; flex-wrap: wrap; }
+.shift-day h3 { font-size: .85rem; margin: 0; }
+.shift-day--today { outline: 2px solid var(--accent, #2563eb); }
+.shift-day--past { opacity: .65; }
+.shift-day--outside { opacity: .4; }
+.shift-block h4 { font-size: .8rem; margin: .5rem 0 .25rem; }
+.shift-block h4 small { display: block; font-weight: 400; opacity: .75; }
+.shift-spot { display: flex; justify-content: space-between; gap: .25rem; width: 100%; text-align: left; margin-bottom: .25rem; padding: .35rem .5rem; border: 1px solid var(--border, #d0d5dd); border-radius: .35rem; background: transparent; color: inherit; cursor: pointer; min-height: 2.5rem; }
+.shift-spot--draft { border-style: dashed; }
+.shift-spot--active { outline: 2px solid var(--accent, #2563eb); }
+.shift-badge { font-size: .7rem; border-radius: 999px; padding: .1rem .45rem; border: 1px solid currentColor; white-space: nowrap; }
+.shift-badge--missing { color: #b42318; }
+.shift-day-open { display: flex; flex-direction: column; gap: .15rem; width: 100%; text-align: left; background: transparent; border: 0; color: inherit; cursor: pointer; font-size: .75rem; padding: 0; }
+.shift-panel { border: 1px solid var(--border, #d0d5dd); border-radius: .5rem; padding: .75rem; position: sticky; top: 1rem; }
+.shift-review { position: fixed; inset: 0; margin: auto; max-width: 32rem; max-height: 80vh; overflow: auto; height: fit-content; padding: 1.25rem; border-radius: .75rem; background: var(--surface, #fff); color: inherit; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .45); z-index: 50; }
+@media (max-width: 760px) {
+  .shift-calendar-layout { grid-template-columns: minmax(0, 1fr); }
+  .shift-calendar-grid--week { grid-template-columns: minmax(0, 1fr); overflow-x: visible; }
+  .shift-calendar-grid--month { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shift-panel { position: static; }
+}

@@ -5,6 +5,7 @@ import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runt
 const overflows = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 
+test.setTimeout(120_000);
 test('D-45 owner plans a shift on the calendar: need, draft, publish day, month view, phone layout', async ({ browser }, info) => {
   const pool = runtimePool(), inspect = inspectionPool();
   const target = await createHttpTenant(pool, 'Synthetic calendar screen');

@@ -4,7 +4,7 @@ import type { CalendarConflict, CalendarList, CalendarListDay, CalendarListShift
 import { apiGet, apiSend, idempotencyKey, type ApiRecord } from '../module-client-utils';
 import { useDiscovery } from '../discovery-client';
 import { calendarLabel, moveDate } from '../../lib/employee-presentation';
-import { copyPlan, isMissing, missingCount, shiftMonth, shiftSpan, visibleRange, type CalendarViewMode } from '../../lib/shift-calendar-view';
+import { copyPlan, draftSpots, dutiesText, isMissing, missingCount, shiftMonth, shiftSpan, visibleRange, type CalendarViewMode } from '../../lib/shift-calendar-view';
 
 type View = CalendarViewMode;
 interface Selection { readonly date: string; readonly position: number; readonly spot: number }
@@ -30,6 +30,8 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [choice, setChoice] = useState('');
+  const [needed, setNeeded] = useState('');
+  const [needReason, setNeedReason] = useState('');
   const [review, setReview] = useState<{ readonly conflicts: readonly CalendarConflict[]; readonly items: readonly Selection[] | null } | null>(null);
   const people = useDiscovery(`${endpoint}/discovery`, 'schedule_person', 50);
   const range = useMemo(() => visibleRange(view, anchor), [view, anchor]);
@@ -70,6 +72,9 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
     setSelected(next);
     const spot = data?.days.find((d) => d.local_date === next.date)?.shifts.find((s) => s.position === next.position)?.spots.find((s) => s.spot === next.spot);
     setChoice(spot?.draft?.employee_location_assignment_id ?? spot?.published?.employee_location_assignment_id ?? '');
+    const shift = data?.days.find((d) => d.local_date === next.date)?.shifts.find((s) => s.position === next.position);
+    setNeeded(String(shift?.staff_needed ?? ''));
+    setNeedReason(shift?.override_reason ?? '');
     setNotice({ tone: 'idle', message: '' });
   }
 
@@ -122,6 +127,11 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
   const clearDrafts = () => run(async () => {
     const result = await apiSend<{ discarded: number }>(`${endpoint}/calendar-drafts-discard`, 'POST', { from: range.from, through: range.through, position: null, spot: null }, idempotencyKey('calendar-discard'));
     return result.discarded === 0 ? 'There were no drafts to clear in this view.' : `${result.discarded} draft${result.discarded === 1 ? '' : 's'} cleared.`;
+  });
+
+  const changeNeed = (staffNeeded: number | null) => selected && run(async () => {
+    await apiSend(`${endpoint}/calendar-day-needs`, 'PUT', { date: selected.date, position: selected.position, staff_needed: staffNeeded, reason: staffNeeded === null || needReason.trim() === '' ? null : needReason.trim() }, idempotencyKey('calendar-need'));
+    return staffNeeded === null ? 'Back to the usual number of people for this shift.' : `This shift needs ${staffNeeded} ${staffNeeded === 1 ? 'person' : 'people'} on that day.`;
   });
 
   async function publishSpot() {
@@ -182,7 +192,8 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
             const missing = missingCount(day);
             const past = day.local_date < today;
             return <section key={day.local_date} className={`shift-day${past ? ' shift-day--past' : ''}${day.local_date === today ? ' shift-day--today' : ''}${view === 'month' && day.local_date.slice(0, 7) !== anchor.slice(0, 7) ? ' shift-day--outside' : ''}`} aria-label={calendarLabel(day.local_date, true)}>
-              <header><h3>{calendarLabel(day.local_date, true)}</h3>{missing > 0 && !past ? <span className="shift-badge shift-badge--missing">{missing} missing</span> : null}</header>
+              <header><h3>{calendarLabel(day.local_date, true)}</h3>{missing > 0 && !past ? <span className="shift-badge shift-badge--missing">{missing} missing</span> : null}
+                {view === 'week' && canPublish && draftSpots(day).length > 0 ? <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void publish(draftSpots(day), false)}>Publish day</button> : null}</header>
               {view === 'month'
                 ? <button type="button" className="shift-day-open" onClick={() => { setAnchor(day.local_date); setView('week'); }}>
                   {day.shifts.map((shift) => <span key={shift.position}>{shift.label} {shift.spots.filter((s) => !isMissing(s) && !s.beyond_needed).length}/{shift.staff_needed}</span>)}
@@ -190,7 +201,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
                 </button>
                 : <>
                   {day.shifts.map((shift) => <div key={shift.position} className="shift-block">
-                    <h4>{shift.label} <small>{shiftSpan(shift)}{shift.end_day_offset === 1 ? ' (+1)' : ''}</small></h4>
+                    <h4>{shift.label} <small>{shiftSpan(shift)}{shift.end_day_offset === 1 ? ' (+1)' : ''}</small>{shift.duties.length > 0 ? <small>{dutiesText(shift.duties)}</small> : null}</h4>
                     {shift.spots.map((spot) => spotButton(day, shift, spot))}
                   </div>)}
                   {day.unmanaged.length > 0 ? <p className="field-note">{day.unmanaged.length} other published shift{day.unmanaged.length === 1 ? '' : 's'} (outside the calendar)</p> : null}
@@ -202,6 +213,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
           {slot === null ? <p>Select a spot to put someone on a shift.</p> : <>
             <h3>{slot.shift.label} · {calendarLabel(slot.day.local_date, true)}</h3>
             <p>{shiftSpan(slot.shift)} · spot {slot.spot.spot}</p>
+            <p>Report duties: {dutiesText(slot.shift.duties)}</p>
             <p>Live: {slot.spot.published ? label(slot.spot.published.employee_location_assignment_id) : 'nobody'}</p>
             {slot.spot.draft ? <p>Draft: {slot.spot.draft.action === 'clear' ? 'remove this person' : label(slot.spot.draft.employee_location_assignment_id)}</p> : null}
             {onCoverShift ? <button type="button" className="module-button module-button--secondary" onClick={() => onCoverShift({
@@ -223,6 +235,16 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
                   {(slot.spot.published || slot.spot.draft?.action === 'assign') ? <button type="button" className="module-button module-button--danger" disabled={busy} onClick={() => void saveDraft(null)}>Remove</button> : null}
                   {slot.spot.draft ? <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void discardSpot()}>Discard draft</button> : null}
                 </div>
+                <fieldset className="shift-need">
+                  <legend>People needed this day</legend>
+                  {slot.shift.overridden ? <p className="field-note">Changed from {slot.shift.default_staff_needed}{slot.shift.override_reason ? ` · ${slot.shift.override_reason}` : ''}.</p> : null}
+                  <label className="field"><span>People needed</span><input type="number" min={0} max={20} inputMode="numeric" value={needed} onChange={(event) => setNeeded(event.target.value)} /></label>
+                  <label className="field"><span>Reason (optional)</span><input type="text" maxLength={200} value={needReason} onChange={(event) => setNeedReason(event.target.value)} /></label>
+                  <div className="button-cluster">
+                    <button type="button" className="module-button module-button--secondary" disabled={busy || !/^\d{1,2}$/u.test(needed) || Number(needed) > 20 || Number(needed) === slot.shift.staff_needed} onClick={() => void changeNeed(Number(needed))}>Change for this day</button>
+                    {slot.shift.overridden ? <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void changeNeed(null)}>Use the usual number</button> : null}
+                  </div>
+                </fieldset>
                 <p className="field-note">Drafts are private until published. Published shifts show planned hours and do not verify attendance.</p>
               </>}
           </>}

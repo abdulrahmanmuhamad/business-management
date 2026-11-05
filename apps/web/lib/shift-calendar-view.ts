@@ -52,3 +52,16 @@ export function copyPlan(kind: 'week' | 'month', anchor: string): { source_from:
   for (let start = target; start <= lastOfMonth; start = moveDate(start, 7)) repeat += 1;
   return { source_from: week, source_days: 7, target_from: target, repeat };
 }
+
+/** Every spot on the day that has a pending draft, as the items a "Publish day" sends. */
+export function draftSpots(day: CalendarListDay): { date: string; position: number; spot: number }[] {
+  return day.shifts.flatMap((shift) => shift.spots.filter((spot) => spot.draft !== null)
+    .map((spot) => ({ date: day.local_date, position: shift.position, spot: spot.spot })));
+}
+
+export const dutyLabel: Record<string, string> = { pos_report: 'POS report', pnc_report: 'PNC report' };
+
+/** "POS report, PNC report", or "none" for a shift with no report duty. */
+export function dutiesText(duties: readonly string[]): string {
+  return duties.length === 0 ? 'none' : duties.map((duty) => dutyLabel[duty] ?? duty).join(', ');
+}

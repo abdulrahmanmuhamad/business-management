@@ -64,3 +64,4 @@
   .shift-calendar-grid--month { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .shift-panel { position: static; }
 }
+.shift-bulk { margin-bottom: .75rem; }

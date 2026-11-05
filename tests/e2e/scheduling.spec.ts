@@ -189,7 +189,7 @@ test("READ_ONLY support renders no schedule mutations while scoped FULL support 
       fullPage.waitForResponse(response => response.url().includes(`/api/v1/locations/${locationId}/shift-templates?`)),
       fullPage.waitForResponse(response => response.url().includes(`/api/v1/locations/${locationId}/discovery?kind=schedule_person`))
     ]);
-    await fullPage.goto(`/schedule?location=${locationId}`);
+    await fullPage.goto(`/schedule?location=${locationId}&builder=legacy`);
     for (const response of await fullReads) {
       expect(response.status(), response.url()).toBe(200);
     }

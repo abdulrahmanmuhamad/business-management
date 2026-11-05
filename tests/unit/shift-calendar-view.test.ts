@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CalendarListDay, CalendarSpot } from '@bm/database';
-import { isMissing, missingCount, shiftMonth, shiftSpan, visibleRange } from '../../apps/web/lib/shift-calendar-view';
+import { copyPlan, isMissing, missingCount, shiftMonth, shiftSpan, visibleRange } from '../../apps/web/lib/shift-calendar-view';
 
 const spot = (extra: Partial<CalendarSpot> = {}): CalendarSpot => ({ spot: 1, beyond_needed: false, published: null, draft: null, ...extra });
 const person = { assignment_id: 'a', employee_location_assignment_id: 'e', overlap_approved: false };
@@ -33,5 +33,15 @@ describe('shift calendar view helpers', () => {
   it('moves between months from any day', () => {
     expect(shiftMonth('2026-11-30', 1)).toBe('2026-12-01');
     expect(shiftMonth('2026-01-15', -1)).toBe('2025-12-01');
+  });
+});
+
+describe('bulk copy plans', () => {
+  it('copy last week copies the previous week onto the week in view', () => {
+    expect(copyPlan('week', '2026-11-04')).toEqual({ source_from: '2026-10-26', source_days: 7, target_from: '2026-11-02', repeat: 1 });
+  });
+  it('fill month repeats the week in view over the following weeks that start in the month', () => {
+    expect(copyPlan('month', '2026-11-04')).toEqual({ source_from: '2026-11-02', source_days: 7, target_from: '2026-11-09', repeat: 4 });
+    expect(copyPlan('month', '2026-11-30')).toBeNull();
   });
 });

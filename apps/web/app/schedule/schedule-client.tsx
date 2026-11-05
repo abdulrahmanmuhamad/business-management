@@ -28,6 +28,8 @@ import {
 interface ScheduleClientProps {
   readonly initialDate?: string;
   readonly managerPresentation?: boolean;
+  /** The retired weekday-pattern template builder; reachable only with ?builder=legacy. */
+  readonly showLegacyBuilder?: boolean;
   readonly locationId: string;
   readonly locationName: string;
   readonly timezone: string;
@@ -131,7 +133,7 @@ function Notice({ state }: { readonly state: ApiState }) {
 }
 
 export function ScheduleClient({
-  initialDate = "", managerPresentation = false,
+  initialDate = "", managerPresentation = false, showLegacyBuilder = false,
   locationId, locationName, timezone, canViewLocation, canBuildSchedule, canPublishSchedule,
   canOverrideAssignment, canGrantCoverage, canViewCoverage, canRevokeCoverage
 }: ScheduleClientProps) {
@@ -778,7 +780,11 @@ export function ScheduleClient({
         <p>Published shifts drive live access windows. These screens show assignments and schedule setup without claiming physical attendance.</p>
       </section>
       <Notice state={status} />
-      {managerPresentation && canViewLocation && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName} />}
+      {managerPresentation && canViewLocation && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
+        {...(canGrantCoverage ? { onCoverShift: (interval: { readonly start: string; readonly end: string }) => {
+          setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false);
+          document.getElementById('temporary-coverage')?.scrollIntoView?.({ behavior: 'smooth' });
+        } } : {})} />}
       {managerPresentation && canViewLocation && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
       {managerPresentation && <details className="module-card"><summary>Holiday and employee coverage requests · Coming soon</summary><p>Request submission and approval are not supported yet. Management temporary coverage below remains a separate supported action.</p><button className="module-button module-button--secondary" disabled>Review holiday requests · Coming soon</button><button className="module-button module-button--secondary" disabled>Review employee coverage requests · Coming soon</button></details>}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
@@ -786,7 +792,8 @@ export function ScheduleClient({
         : null}
 
       {detailUnavailable && <p className="module-message" role="status">Published assignments remain readable. Builder details are unavailable for this older publication, so replacement and shift editing are disabled. Separately authorized temporary coverage remains available.</p>}
-      {canBuildSchedule ? <div className="module-grid module-grid--two">
+      {canBuildSchedule && !showLegacyBuilder && managerPresentation ? <p className="field-note">Shifts are now planned on the calendar above. <a className="text-link" href={`/schedule?location=${locationId}&builder=legacy`}>Open the retired template builder</a> only to maintain older schedules.</p> : null}
+      {canBuildSchedule && showLegacyBuilder ? <div className="module-grid module-grid--two">
         <form className="module-card module-form" onSubmit={(event) => void createTemplate(event)}>
           <h2>Shift Template</h2>
           <Field label="Name"><input name="name" placeholder="Opening" required /></Field>
@@ -915,7 +922,7 @@ export function ScheduleClient({
         <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setOverrideRecoveryDate(null)}>Cancel Recovery</button>
       </section> : null}
 
-      {canGrantCoverage ? <section className="module-card module-form" aria-label="Grant temporary coverage">
+      {canGrantCoverage ? <section id="temporary-coverage" className="module-card module-form" aria-label="Grant temporary coverage">
         <h2>Temporary Coverage</h2>
         <p className="field-note">Coverage is one separate, time-bounded authority record. Overlapping grants do not combine into broader permission, and responsibilities remain descriptive.</p>
         <DiscoveryControls controller={employeeDiscovery} label="Search authorized employees" />

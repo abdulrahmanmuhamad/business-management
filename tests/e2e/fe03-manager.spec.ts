@@ -154,7 +154,7 @@ test('FE03 legacy builder gap preserves authorized assignments and rechecks revo
   await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, idempotencyKey: randomUUID(), assignments: [{ employeeLocationId: relation, localDate: date, localStartAt: `${date}T08:00:00`, localEndAt: `${date}T09:00:00`, resolvedStartAt: `${date}T08:00:00Z`, resolvedEndAt: `${date}T09:00:00Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: [], overlapApproved: false }] });
   const context = await actorContext(browser, manager), page = await context.newPage();
   try {
-    await page.goto(`/schedule?location=${location}`);
+    await page.goto(`/schedule?location=${location}&builder=legacy`);
     await expect(page.getByText('Builder details are unavailable for this older publication', { exact: false })).toBeVisible();
     await expect(page.locator('.team-calendar-shift')).toHaveCount(1);
     await expect(page.getByRole('heading', { name: 'Schedule Draft', exact: true })).toHaveCount(0);

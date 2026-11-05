@@ -5,7 +5,7 @@ import { policyPool } from "../../lib/server-context";
 import { EmployeeSchedule } from '../employee-schedule';
 
 interface SchedulePageProps {
-  readonly searchParams: Promise<{ readonly location?: string | readonly string[]; readonly date?: string }>;
+  readonly searchParams: Promise<{ readonly location?: string | readonly string[]; readonly date?: string; readonly builder?: string }>;
 }
 
 export default async function SchedulePage({ searchParams }: SchedulePageProps) {
@@ -14,13 +14,13 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
   return (
     <BusinessShell active="schedule" searchParams={searchParams}>
       {({ selection,current,role }) => role === 'employee' ? <EmployeeSchedule key={`${current.session.user.id}:${current.policy.tenantId}`} preferredLocationId={selection.value} timezone="America/New_York" now={new Date().toISOString()} /> : selection.kind === "location" ? (
-        <ScheduleForLocation initialDate={date} current={current} locationId={selection.location.locationId} locationName={selection.location.name} />
+        <ScheduleForLocation showLegacyBuilder={query.builder === "legacy"} initialDate={date} current={current} locationId={selection.location.locationId} locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>
   );
 }
 
-async function ScheduleForLocation({current,locationId,locationName,initialDate}:{readonly current:BusinessShellState["current"];readonly locationId:string;readonly locationName:string;readonly initialDate:string}) {
+async function ScheduleForLocation({current,locationId,locationName,initialDate,showLegacyBuilder}:{readonly showLegacyBuilder:boolean;readonly current:BusinessShellState["current"];readonly locationId:string;readonly locationName:string;readonly initialDate:string}) {
   const about=await readAuthorizedLocationAbout(policyPool(),{tenantId:current.policy.tenantId as string,
     actorUserId:current.session.user.id,locationId,
     ...(current.policy.supportGrantId===undefined?{}:{supportGrantId:current.policy.supportGrantId})});
@@ -33,7 +33,7 @@ async function ScheduleForLocation({current,locationId,locationName,initialDate}
       && current.policy.support.publicActions.includes(action)
       && (current.policy.support.publicFields.includes("*")||fields.every(field=>current.policy.support?.publicFields.includes(field)));
   const canViewLocation=allowed("view");
-  return <ScheduleClient initialDate={initialDate} key={`${locationId}:${JSON.stringify(current.policy.grants.filter(grant => grant.locationId === null || grant.locationId === locationId))}`} locationId={locationId} locationName={locationName}
+  return <ScheduleClient showLegacyBuilder={showLegacyBuilder} initialDate={initialDate} key={`${locationId}:${JSON.stringify(current.policy.grants.filter(grant => grant.locationId === null || grant.locationId === locationId))}`} locationId={locationId} locationName={locationName}
     managerPresentation={['manager', 'primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')}
     timezone={about?.timezone??"UTC"} canViewLocation={canViewLocation}
     canBuildSchedule={allowed("create")} canPublishSchedule={allowed("approve")}

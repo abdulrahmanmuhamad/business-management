@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CalendarListDay, CalendarSpot } from '@bm/database';
-import { copyPlan, isMissing, missingCount, shiftMonth, shiftSpan, visibleRange } from '../../apps/web/lib/shift-calendar-view';
+import { copyPlan, draftSpots, dutiesText, isMissing, missingCount, shiftMonth, shiftSpan, visibleRange } from '../../apps/web/lib/shift-calendar-view';
 
 const spot = (extra: Partial<CalendarSpot> = {}): CalendarSpot => ({ spot: 1, beyond_needed: false, published: null, draft: null, ...extra });
 const person = { assignment_id: 'a', employee_location_assignment_id: 'e', overlap_approved: false };
@@ -43,5 +43,19 @@ describe('bulk copy plans', () => {
   it('fill month repeats the week in view over the following weeks that start in the month', () => {
     expect(copyPlan('month', '2026-11-04')).toEqual({ source_from: '2026-11-02', source_days: 7, target_from: '2026-11-09', repeat: 4 });
     expect(copyPlan('month', '2026-11-30')).toBeNull();
+  });
+});
+
+describe('publish day and duties', () => {
+  it('lists only the spots with drafts on a day', () => {
+    const day = { local_date: '2026-11-09', unmanaged: [], shifts: [
+      { position: 1, spots: [spot(), spot({ spot: 2, draft: { action: 'assign', employee_location_assignment_id: 'e' } })] },
+      { position: 2, spots: [spot({ draft: { action: 'clear', employee_location_assignment_id: null } })] }
+    ] } as unknown as CalendarListDay;
+    expect(draftSpots(day)).toEqual([{ date: '2026-11-09', position: 1, spot: 2 }, { date: '2026-11-09', position: 2, spot: 1 }]);
+  });
+  it('words report duties plainly', () => {
+    expect(dutiesText([])).toBe('none');
+    expect(dutiesText(['pos_report', 'pnc_report'])).toBe('PNC report, POS report');
   });
 });

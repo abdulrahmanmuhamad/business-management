@@ -65,3 +65,5 @@
   .shift-panel { position: static; }
 }
 .shift-bulk { margin-bottom: .75rem; }
+.shift-need { border: 1px solid var(--border, #d0d5dd); border-radius: .5rem; margin: .75rem 0; padding: .5rem .75rem; }
+.shift-need legend { font-size: .85rem; padding: 0 .25rem; }

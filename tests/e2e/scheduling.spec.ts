@@ -189,7 +189,7 @@ test("READ_ONLY support renders no schedule mutations while scoped FULL support 
       fullPage.waitForResponse(response => response.url().includes(`/api/v1/locations/${locationId}/shift-templates?`)),
       fullPage.waitForResponse(response => response.url().includes(`/api/v1/locations/${locationId}/discovery?kind=schedule_person`))
     ]);
-    await fullPage.goto(`/schedule?location=${locationId}`);
+    await fullPage.goto(`/schedule?location=${locationId}&builder=legacy`);
     for (const response of await fullReads) {
       expect(response.status(), response.url()).toBe(200);
     }
@@ -560,7 +560,7 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   expect(foreignBody).not.toContain(foreignLocationId);
   expect(foreignBody).not.toContain(targetTenantId);
 
-  await page.goto(`/schedule?location=${locationId}`);
+  await page.goto(`/schedule?location=${locationId}&builder=legacy`);
   await expect(page.getByRole("heading", { name: "Schedules And Access Windows" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Change This Shift" }).first()).toBeVisible();

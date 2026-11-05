@@ -366,7 +366,7 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     expect(revokeReplay.status()).toBe(200);
     expect(await revokeReplay.json()).toMatchObject({ id: created.id, version: 2, status: "cancelled" });
 
-    await ownerPage.goto(`/schedule?location=${locationId}`);
+    await ownerPage.goto(`/schedule?location=${locationId}&builder=legacy`);
     await expect(ownerPage.getByText("Builder details are unavailable for this older publication", { exact: false })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Location Assignments", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toHaveCount(0);

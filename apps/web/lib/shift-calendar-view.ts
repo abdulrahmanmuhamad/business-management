@@ -36,3 +36,19 @@ export function shiftMonth(anchor: string, delta: number): string {
   return new Date(Date.UTC(Number(anchor.slice(0, 4)), Number(anchor.slice(5, 7)) - 1 + delta, 1)).toISOString().slice(0, 10);
 }
 
+
+/**
+ * What "Copy last week" and "Fill month from this week" send. Copy last week copies the week before the one
+ * in view onto it. Fill month copies the week in view onto every following week that starts in the same month
+ * (null when there is none).
+ */
+export function copyPlan(kind: 'week' | 'month', anchor: string): { source_from: string; source_days: 7; target_from: string; repeat: number } | null {
+  const week = monday(anchor);
+  if (kind === 'week') return { source_from: moveDate(week, -7), source_days: 7, target_from: week, repeat: 1 };
+  const lastOfMonth = moveDate(shiftMonth(anchor, 1), -1);
+  const target = moveDate(week, 7);
+  if (target > lastOfMonth) return null;
+  let repeat = 0;
+  for (let start = target; start <= lastOfMonth; start = moveDate(start, 7)) repeat += 1;
+  return { source_from: week, source_days: 7, target_from: target, repeat };
+}

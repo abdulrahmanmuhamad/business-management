@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  databaseErrorCode, discardCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, saveCalendarDraft,
+  databaseErrorCode, discardCalendarDrafts, copyCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, saveCalendarDraft,
   setCalendarDayNeed, setCalendarPattern, type CalendarShiftInput
 } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
@@ -155,6 +155,24 @@ export async function calendarPublishRoute(request: Request, context: { params: 
     return response(await publishCalendar(policyPool(), {
       sessionId: c.session.session.id, locationId, idempotencyKey: key, acknowledgeOverlaps: body.acknowledge_overlaps,
       items: items === null ? null : (items as { date: string; position: number; spot: number }[])
+    }));
+  } catch (e) { return failure(e); }
+}
+
+/** POST copies a source range (up to 14 days) into drafts on later dates, repeated up to 13 times. */
+export async function calendarCopyRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'repeat,source_days,source_from,target_from') || typeof body.source_from !== 'string' ||
+      typeof body.target_from !== 'string' || !isoDate.test(body.source_from) || !isoDate.test(body.target_from) ||
+      !Number.isSafeInteger(body.source_days) || !Number.isSafeInteger(body.repeat)) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await copyCalendarDrafts(policyPool(), {
+      sessionId: c.session.session.id, locationId, sourceFrom: body.source_from, sourceDays: Number(body.source_days),
+      targetFrom: body.target_from, repeat: Number(body.repeat)
     }));
   } catch (e) { return failure(e); }
 }

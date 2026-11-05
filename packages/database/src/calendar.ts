@@ -199,3 +199,22 @@ export function publishCalendar(pool: DatabasePool, input: {
   return call<PublishCalendarResult>(pool, "SELECT bm.publish_calendar($1,$2,$3::jsonb,$4,$5) AS result",
     [input.sessionId, input.locationId, input.items === null ? null : JSON.stringify(input.items), input.acknowledgeOverlaps, input.idempotencyKey]);
 }
+
+export interface CopyCalendarResult {
+  readonly copied: number;
+  /** Target spots left alone because someone is already published or drafted there. */
+  readonly kept_existing: number;
+  /** Spots that could not be drafted (no such shift that day, shift started, above the people needed, person not at the location). */
+  readonly skipped: number;
+}
+
+/**
+ * Copies who works each spot in `sourceDays` days from `sourceFrom` into drafts on later dates, `repeat` times in a row
+ * ("Copy last week": 7 days once; "Fill month": 7 days repeated). Never overwrites; nothing is live until published.
+ */
+export function copyCalendarDrafts(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; sourceFrom: string; sourceDays: number; targetFrom: string; repeat: number;
+}) {
+  return call<CopyCalendarResult>(pool, "SELECT bm.copy_calendar_drafts($1,$2,$3::date,$4::integer,$5::date,$6::integer) AS result",
+    [input.sessionId, input.locationId, input.sourceFrom, input.sourceDays, input.targetFrom, input.repeat]);
+}

@@ -98,7 +98,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await managerPage.goto(`/schedule?location=${locationId}`);
     await expect(managerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toHaveCount(0);
 
-    await ownerPage.goto(`/schedule?location=${locationId}`);
+    await ownerPage.goto(`/schedule?location=${locationId}&builder=legacy`);
     await expect(ownerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toBeVisible();
 
     await ownerPage.setViewportSize({ width: 1366, height: 820 });
@@ -154,7 +154,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
       runtime, target, "employee", [locationId], "ux-owner-employee"
     );
     if (!sameNameEmployee.membershipId) throw new Error("Same-name schedule fixture is incomplete.");
-    await managerPage.goto(`/schedule?location=${locationId}`);
+    await managerPage.goto(`/schedule?location=${locationId}&builder=legacy`);
     const templateForm = formWithHeading(managerPage, "Shift Template");
     await templateForm.getByLabel("Name").fill("Overnight every day");
     await templateForm.getByLabel("Local start").fill("18:00");
@@ -316,7 +316,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
     await expect(managerPage.getByRole("heading", { name: "Owner authority required", exact: true })).toBeVisible();
     expect(await managerPage.evaluate(async (url) => (await fetch(url)).status,
       `/api/v1/locations/${locationId}/access-setup`)).toBe(404);
-    await managerPage.goto(`/schedule?location=${locationId}`);
+    await managerPage.goto(`/schedule?location=${locationId}&builder=legacy`);
     await expect(managerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toHaveCount(0);
   } finally {
     await Promise.all([ownerContext.close(), managerContext.close(), employeeContext.close()]);

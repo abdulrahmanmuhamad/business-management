@@ -4,7 +4,7 @@ import type { CalendarConflict, CalendarList, CalendarListDay, CalendarListShift
 import { apiGet, apiSend, idempotencyKey, type ApiRecord } from '../module-client-utils';
 import { useDiscovery } from '../discovery-client';
 import { calendarLabel, moveDate } from '../../lib/employee-presentation';
-import { isMissing, missingCount, shiftMonth, shiftSpan, visibleRange, type CalendarViewMode } from '../../lib/shift-calendar-view';
+import { copyPlan, isMissing, missingCount, shiftMonth, shiftSpan, visibleRange, type CalendarViewMode } from '../../lib/shift-calendar-view';
 
 type View = CalendarViewMode;
 interface Selection { readonly date: string; readonly position: number; readonly spot: number }
@@ -17,8 +17,10 @@ const conflictText: Record<CalendarConflict['kind'], string> = {
   same_publication: 'is placed twice in this publication'
 };
 
-export function ShiftCalendar({ locationId, timezone, initialDate, locationName }: {
+export function ShiftCalendar({ locationId, timezone, initialDate, locationName, onCoverShift }: {
   readonly locationId: string; readonly timezone: string; readonly initialDate: string; readonly locationName: string;
+  /** Opens the temporary coverage form for a shift's exact local interval ("YYYY-MM-DDTHH:mm"). */
+  readonly onCoverShift?: (interval: { readonly start: string; readonly end: string }) => void;
 }) {
   const endpoint = `/api/v1/locations/${locationId}`;
   const [view, setView] = useState<View>('week');
@@ -105,6 +107,23 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName 
     } finally { setBusy(false); }
   }
 
+  const copySummary = (result: { readonly copied: number; readonly kept_existing: number; readonly skipped: number }) =>
+    `${result.copied} spot${result.copied === 1 ? '' : 's'} copied as drafts` +
+    `${result.kept_existing > 0 ? `, ${result.kept_existing} already filled` : ''}` +
+    `${result.skipped > 0 ? `, ${result.skipped} could not be copied (no such shift, already started, or person not available)` : ''}. Publish to make them live.`;
+
+  const bulkCopy = (kind: 'week' | 'month') => run(async () => {
+    const plan = copyPlan(kind, anchor);
+    if (plan === null) return 'Nothing to fill: this is the last week of the month.';
+    const result = await apiSend<{ copied: number; kept_existing: number; skipped: number }>(`${endpoint}/calendar-copy`, 'POST', plan, idempotencyKey('calendar-copy'));
+    return copySummary(result);
+  });
+
+  const clearDrafts = () => run(async () => {
+    const result = await apiSend<{ discarded: number }>(`${endpoint}/calendar-drafts-discard`, 'POST', { from: range.from, through: range.through, position: null, spot: null }, idempotencyKey('calendar-discard'));
+    return result.discarded === 0 ? 'There were no drafts to clear in this view.' : `${result.discarded} draft${result.discarded === 1 ? '' : 's'} cleared.`;
+  });
+
   async function publishSpot() {
     if (!selected) return;
     setBusy(true);
@@ -149,6 +168,11 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName 
         {canPublish ? <button type="button" className="module-button" disabled={busy || draftCount === 0} onClick={() => void publish(null, false)}>Publish all{draftCount > 0 ? ` (${draftCount})` : ''}</button> : null}
       </div>
     </div>
+    {canEdit ? <div className="button-cluster shift-bulk" role="group" aria-label="Bulk tools">
+      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void bulkCopy('week')}>Copy last week</button>
+      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void bulkCopy('month')}>Fill month from this week</button>
+      <button type="button" className="module-button module-button--secondary" disabled={busy || draftCount === 0} onClick={() => void clearDrafts()}>Clear drafts in view</button>
+    </div> : null}
     {notice.message !== '' ? <p className={`module-message module-message--${notice.tone}`} role="status">{notice.message}</p> : null}
     {data === null ? <p>Loading the calendar…</p> : data.days.every((day) => day.shifts.length === 0)
       ? <p>No shifts are set up for this range. Set the shift pattern in Administration first.</p>
@@ -180,6 +204,9 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName 
             <p>{shiftSpan(slot.shift)} · spot {slot.spot.spot}</p>
             <p>Live: {slot.spot.published ? label(slot.spot.published.employee_location_assignment_id) : 'nobody'}</p>
             {slot.spot.draft ? <p>Draft: {slot.spot.draft.action === 'clear' ? 'remove this person' : label(slot.spot.draft.employee_location_assignment_id)}</p> : null}
+            {onCoverShift ? <button type="button" className="module-button module-button--secondary" onClick={() => onCoverShift({
+              start: `${slot.day.local_date}T${slot.shift.start}`, end: `${moveDate(slot.day.local_date, slot.shift.end_day_offset)}T${slot.shift.end}`
+            })}>Cover this shift</button> : null}
             {readOnly
               ? <p className="field-note">{!canEdit ? 'You can view this calendar but not change it.' : 'This shift has started or passed, so it can no longer be changed here.'}</p>
               : <>

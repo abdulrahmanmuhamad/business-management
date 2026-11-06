@@ -64,8 +64,8 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
     await expect(page.getByRole('heading', { name: 'Schedule Draft', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Shift Template', exact: true })).toHaveCount(0);
     let writes = 0; page.on('request', request => { if (request.method() === 'POST' && request.url().includes('/api/v1/')) writes++; });
-    await page.getByText('Holiday and employee coverage requests · Coming soon', { exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Review holiday requests · Coming soon' })).toBeDisabled();
+    // Phase 4: unfinished features are not shown at all
+    await expect(page.getByText(/Coming soon/u)).toHaveCount(0);
     expect(writes).toBe(0);
     await context.storageState({ path: info.outputPath('manager-storage.json') });
     await writeFile(info.outputPath('manager-scope.json'), JSON.stringify({ a, b, c, date }));

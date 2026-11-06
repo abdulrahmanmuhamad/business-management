@@ -57,10 +57,9 @@ for (const width of [390, 768, 1280, 1440]) test(`FE02 genuine employee OTP, all
           await page.getByRole('button', { name: 'Next week', exact: true }).click();
           await page.getByRole('button', { name: 'Previous week', exact: true }).click();
           await page.getByRole('button', { name: 'Today', exact: true }).click();
-          await expect(page.getByRole('button', { name: 'Request time off', exact: true })).toBeDisabled();
-          await expect(page.getByRole('button', { name: 'Request coverage', exact: true })).toBeDisabled();
-          let commands = 0; const count = (request: { method(): string; url(): string }) => { if (request.method() === 'POST' && request.url().includes('/api/v1/')) commands++; };
-          page.on('request', count); await page.getByRole('button', { name: 'Request time off' }).evaluate((element: HTMLButtonElement) => element.click()); await page.getByRole('button', { name: 'Request coverage' }).evaluate((element: HTMLButtonElement) => element.click()); page.off('request', count); expect(commands).toBe(0);
+          // Phase 4: unfinished leave and coverage requests are not shown at all
+          await expect(page.getByText(/Coming soon/u)).toHaveCount(0);
+          await expect(page.getByRole('button', { name: 'Request time off', exact: true })).toHaveCount(0);
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
         await page.screenshot({ path: info.outputPath(`${route.replaceAll('/', '-') || 'home'}-${width}.png`), fullPage: true });

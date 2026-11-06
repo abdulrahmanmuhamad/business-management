@@ -175,6 +175,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const zone = scope === 'own' ? String(ownLocations.find(item => String(item.id) === String(form.get('employee_location_id')))?.timezone ?? '') : timezone;
+    if (zone === '') return setStatus({ tone: "error", message: "Your work locations are still loading. Try again in a moment." });
     const startsAt = toInstant(String(form.get("starts_at") ?? ""), zone);
     const endsAt = toInstant(String(form.get("ends_at") ?? ""), zone);
     if (startsAt === null || endsAt === null) return setStatus({ tone: "error", message: "Enter valid start and end times." });
@@ -209,6 +210,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const zone = scope === 'own' ? String(ownLocations.find(item => String(item.id) === String(form.get('employee_location_id')))?.timezone ?? '') : timezone;
+    if (zone === '') return setStatus({ tone: "error", message: "Your work locations are still loading. Try again in a moment." });
     const startsAt = toInstant(String(form.get("starts_at") ?? ""), zone);
     const endsAt = toInstant(String(form.get("ends_at") ?? ""), zone);
     if (startsAt === null || endsAt === null) return setStatus({ tone: "error", message: "Enter valid start and end times." });

@@ -57,7 +57,7 @@ test('D-44 shift-only entry: the owner turns the switch on and sets the grace fr
   const location = target.locations[0];
   const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
   try {
-    await page.goto(`/administration?location=${location}&view=locations`);
+    await page.goto(`/administration?location=${location}&view=modules`);
     const card = page.getByRole('form', { name: /^Shift-only entry/u });
     await expect(card).toBeVisible();
     await expect(card.getByLabel('Employees enter only during their shift')).not.toBeChecked();

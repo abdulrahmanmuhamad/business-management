@@ -48,7 +48,7 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
         await expect(page.getByRole('heading', { name: 'New Vendor', exact: true })).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Add Vendor', exact: true })).toHaveCount(0);
       }
-      if (route === '/schedule') { await expect(page.getByText('Loading published schedule…')).toHaveCount(0); await expect(page.getByRole('button', { name: 'Request time off', exact: true })).toBeDisabled(); }
+      if (route === '/schedule') { await expect(page.getByText('Loading published schedule…')).toHaveCount(0); await expect(page.getByText(/Coming soon/u)).toHaveCount(0); }
       await page.screenshot({ path: info.outputPath(`employee-${index}-${width}.png`), fullPage: true });
       if (width <= 1024) {
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

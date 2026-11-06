@@ -786,7 +786,6 @@ export function ScheduleClient({
           document.getElementById('temporary-coverage')?.scrollIntoView?.({ behavior: 'smooth' });
         } } : {})} />}
       {managerPresentation && canViewLocation && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
-      {managerPresentation && <details className="module-card"><summary>Holiday and employee coverage requests · Coming soon</summary><p>Request submission and approval are not supported yet. Management temporary coverage below remains a separate supported action.</p><button className="module-button module-button--secondary" disabled>Review holiday requests · Coming soon</button><button className="module-button module-button--secondary" disabled>Review employee coverage requests · Coming soon</button></details>}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
         : null}

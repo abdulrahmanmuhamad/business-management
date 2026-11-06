@@ -54,14 +54,6 @@ export function ScheduleWeek({ shifts, week, compact = false }: { readonly shift
   })}</div>;
 }
 
-export function ComingSoonRequests() {
-  return <section className="module-card employee-requests" aria-labelledby="employee-requests-heading"><div className="section-heading-row"><h2 id="employee-requests-heading">Leave & coverage requests</h2><span className="status-pill">Coming soon</span></div>
-    <p>Employee vacation and partial-day coverage requests will be available here after request and approval support is added. These controls cannot submit or save a request.</p>
-    <div className="module-grid module-grid--two"><fieldset disabled><legend>Vacation request · Coming soon</legend><label className="form-field">Starting date<input type="date" /></label><label className="form-field">Number of days<input type="number" min="1" /></label><button className="module-button" disabled>Request time off</button></fieldset>
-      <fieldset disabled><legend>Partial-day coverage · Coming soon</legend><label className="form-field">Date<input type="date" /></label><div className="segmented-fields"><label className="form-field">Start time<input type="time" /></label><label className="form-field">End time<input type="time" /></label></div><button className="module-button" disabled>Request coverage</button></fieldset></div>
-  </section>;
-}
-
 export function EmployeeSchedule({ timezone, now, preferredLocationId }: { readonly timezone: string; readonly now: string; readonly preferredLocationId: string }) {
   const schedule = usePersonalSchedule();
   const [coverageCursor, setCoverageCursor] = useState('');
@@ -85,7 +77,6 @@ export function EmployeeSchedule({ timezone, now, preferredLocationId }: { reado
     <div className="employee-location-legend">{[...new Map(schedule.items.filter(item => item.state === 'published').map(item => [item.location_id, item])).values()].map(item => <span key={item.location_id} className={`employee-location--${locationColor(item.location_id)}`}>{item.location_label} · {item.timezone}</span>)}</div>
     <details className="module-card"><summary>Publication and change history</summary><p>Superseded and revoked assignments remain historical context and do not authorize work.</p>{schedule.items.filter(item => item.state !== 'published').map(item => <p key={item.id}>{item.location_label} · {shiftTime(item)} · {item.state} · revision {item.version}</p>)}</details>
     <details className="module-card"><summary>My temporary coverage</summary>{coverage.error && <p role="alert">{coverage.error}</p>}{coverage.data?.items?.map(item => <p key={String(item.id)}>{String(item.location_label ?? 'Authorized location')} · {String(item.starts_at)} – {String(item.ends_at)} · {String(item.status)}</p>)}{coverage.data?.items?.length === 0 && <p>No temporary coverage records.</p>}<div className="button-cluster"><button className="module-button module-button--secondary" disabled={coverage.loading} onClick={() => void coverage.refresh()}>Refresh coverage context</button>{coverageCursor && <button className="module-button module-button--secondary" onClick={() => setCoverageCursor('')}>First coverage records</button>}{coverage.data?.next_cursor && <button className="module-button module-button--secondary" onClick={() => setCoverageCursor(coverage.data?.next_cursor ?? '')}>Next coverage records</button>}</div></details>
-    <ComingSoonRequests />
   </div>;
 }
 

@@ -110,7 +110,6 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     home, operations,
     { ...schedule, label: 'Team' },
     { id: 'reports', label: 'Reports', href: moduleHref('/reports', selection) },
-    { id: 'documents', label: 'Documents', supportingText: 'Coming soon — location documents are not available yet' },
     { id: 'settings', label: 'Location Settings', href: moduleHref('/settings', selection) },
     { id: 'workforce', label: 'Hours & work review', href: moduleHref('/workforce', selection) },
     { ...pay, label: 'Team Pay & Advances' },
@@ -130,7 +129,6 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     notifications,
     { id: "settings", label: "Location settings", href: moduleHref("/settings", selection) },
     { id: "reports", label: "Reports", href: moduleHref('/reports', selection) },
-    { id: "documents", label: "Documents", supportingText: "Coming soon — document library is not available yet" },
     { id: "administration", label: "Administration", href: moduleHref("/administration", selection) },
     { id: "my_entries", label: "My Workspace", href: moduleHref('/workspace', selection) }
   ];

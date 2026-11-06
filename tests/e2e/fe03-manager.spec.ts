@@ -29,7 +29,7 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
     await createSafeDrop(pool, { sessionId: target.owner.sessionId, locationId: a, category: 'Reg Safe', occurredAt: new Date().toISOString(), pncMachineId: null, amount: { currency: 'USD', minorUnits: '12345' }, idempotencyKey: randomUUID() });
     await page.goto(`/?location=${a}`);
     await expect(page.getByRole('heading', { name: 'Your location, at a glance' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Needs your attention' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Daily submissions' })).toBeVisible();
     await expect(page.getByText('Loading operational sources…')).toHaveCount(0);
     for (const [index, route] of ['/', '/operations', '/schedule', '/workforce', '/pay', '/settings', '/reports', '/workspace'].entries()) {
@@ -79,11 +79,11 @@ test('FE03 overview preserves transient data, fences location races and clears a
   const [a, b] = target.locations;
   try {
     await grantOperations(pool, target, manager, a, ['view']); await grantOperations(pool, target, manager, b, ['view']);
-    await page.goto(`/?location=${a}`); await expect(page.getByRole('heading', { name: 'Needs your attention' })).toBeVisible();
+    await page.goto(`/?location=${a}`); await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toBeVisible();
     await page.route(`**/locations/${a}/dashboard?*`, route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'UNAVAILABLE' } }) }), { times: 1 });
     await page.getByRole('button', { name: 'Refresh overview', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'Temporarily unavailable' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Needs your attention' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toBeVisible();
     await page.getByRole('button', { name: 'Refresh overview', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'Temporarily unavailable' })).toHaveCount(0);
     let release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
@@ -99,7 +99,7 @@ test('FE03 overview preserves transient data, fences location races and clears a
     for (const grant of grants.rows) await revokePermission(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, grantId: grant.id, expectedVersion: grant.version, idempotencyKey: randomUUID() });
     await page.getByRole('button', { name: 'Refresh overview', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'Protected information has been cleared.' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Needs your attention' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toHaveCount(0);
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 

@@ -193,3 +193,17 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 /* Phase 4: grouped sidebar */
 .navigation-group + .navigation-group { margin-top: .75rem; }
 .navigation-group .navigation-label { margin-bottom: .25rem; }
+
+/* Phase 4: status badges and today's checklist */
+.status-badge { display: inline-block; font-size: .75rem; font-weight: 600; border-radius: 999px; padding: .1rem .55rem; border: 1px solid currentColor; white-space: nowrap; }
+.status-badge--done { color: #067647; background: #ecfdf3; }
+.status-badge--attention { color: #b42318; background: #fef3f2; }
+.status-badge--off { color: #667085; background: #f2f4f7; }
+.checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.checklist-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .75rem; align-items: center; padding: .5rem 0; border-bottom: 1px solid var(--border, #eaecf0); }
+.checklist-item:last-child { border-bottom: 0; }
+@media (prefers-color-scheme: dark) {
+  .status-badge--done { background: transparent; color: #47cd89; }
+  .status-badge--attention { background: transparent; color: #f97066; }
+  .status-badge--off { background: transparent; color: #98a2b3; }
+}

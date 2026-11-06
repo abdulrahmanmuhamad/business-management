@@ -24,7 +24,7 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
           await expect(page.getByRole('button', { name: 'Refresh tasks', exact: true })).toBeVisible();
         } else if (role === 'manager') {
           await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeVisible();
-          await expect(page.getByRole('heading', { name: 'Needs your attention', exact: true })).toBeVisible();
+          await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toBeVisible();
         } else if (role === 'owner') {
           await expect(page.getByRole('button', { name: 'Refresh overview' })).toBeVisible();
           await expect(page.getByRole('heading', { name: 'Location comparison' })).toBeVisible();

@@ -185,7 +185,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
     </div> : null}
     {notice.message !== '' ? <p className={`module-message module-message--${notice.tone}`} role="status">{notice.message}</p> : null}
     {data === null ? <p>Loading the calendar…</p> : data.days.every((day) => day.shifts.length === 0)
-      ? <p>No shifts are set up for this range. Set the shift pattern in Administration first.</p>
+      ? <p>No shifts are set up for this range. <a className="text-link" href={`/administration?location=${locationId}&view=modules`}>Set the shift pattern in Administration →</a></p>
       : <div className="shift-calendar-layout">
         <div className={`shift-calendar-grid shift-calendar-grid--${view}`} role="region" aria-label={`${view === 'week' ? 'Weekly' : 'Monthly'} shift calendar`}>
           {data.days.map((day) => {

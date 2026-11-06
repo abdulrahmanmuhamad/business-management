@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardModules, summaryLabels, type Dashboard } from './dashboard-model';
+import { StatusBadge, TodayChecklist } from './today-checklist';
+import { useDiscovery } from './discovery-client';
 import { apiGet, displayDateTime, displayMoney, type ApiRecord, type PageResult } from './module-client-utils';
 import { authorityLost, useAuthorizedRead } from './use-authorized-read';
 import { loadAllCursorPages } from '../lib/schedule-builder';
@@ -41,23 +43,24 @@ function useTeamPublished(locationId: string) {
 
 function PublishedToday({ locationId, date }: { readonly locationId: string; readonly date: string }) {
   const read = useTeamPublished(locationId);
+  const people = useDiscovery(`/api/v1/locations/${locationId}/discovery`, 'schedule_person', 50);
+  const name = (item: ApiRecord) => { const person = people.items.find(p => String(p.membership_id) === String(item.subject_membership_id)); return typeof person?.label === 'string' ? person.label : `Employee ${String(item.subject_membership_id).slice(0, 8)}`; };
   const assignments = read.items.filter(item => item.state === 'published' && localDate(String(item.starts_at), String(item.timezone)) <= date && localDate(new Date(Date.parse(String(item.ends_at)) - 1), String(item.timezone)) >= date).toSorted((a, b) => Date.parse(String(a.starts_at)) - Date.parse(String(b.starts_at)));
   const time = (item: ApiRecord) => new Intl.DateTimeFormat('en-US', { timeZone: String(item.timezone), month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).formatRange(new Date(String(item.starts_at)), new Date(String(item.ends_at)));
   return <section className="module-card"><div className="section-heading-row"><h2>Published team schedule</h2><a className="text-link" href={`/schedule?location=${locationId}&date=${date}`}>View schedule →</a></div><p className="field-note">{date} · Published hours, including overnight continuations.</p>
     {read.loading && <p role="status">Loading published shifts…</p>}{read.error && <p role="alert">{read.error}</p>}
-    {assignments.map(item => <article className="manager-attention-row" key={String(item.id)}><div><strong>Employee {String(item.subject_membership_id).slice(0, 8)}</strong><p>{time(item)}</p><small>{String(item.timezone)} · Published · Revision {String(item.version)}</small></div></article>)}
-    {!read.loading && !read.error && assignments.length === 0 && <p>No published shifts on this date.</p>}
+    {assignments.map(item => <article className="manager-attention-row" key={String(item.id)}><div><strong>{name(item)}</strong><p>{time(item)}</p><small>{String(item.timezone)} · Published · Revision {String(item.version)}</small></div></article>)}
+    {!read.loading && !read.error && assignments.length === 0 && <p>No published shifts on this date. <a className="text-link" href={`/schedule?location=${locationId}`}>Plan shifts on the calendar →</a></p>}
     <button className="module-button module-button--secondary" disabled={read.loading} onClick={() => void read.refresh()}>Refresh schedule</button>
   </section>;
 }
 function LocationOverview({ item }: { readonly item: Dashboard }) {
   const modules = dashboardModules(item);
-  const attention = modules.filter(({ key }) => ['missing', 'incomplete', 'stale', 'unavailable'].includes(item[key].state));
   const href = (module: string) => `/operations?location=${item.location_id}&date=${item.business_date}&module=${module}`;
   return <section className="module-stack" aria-label={`${item.name} overview`}><div className="section-heading-row manager-overview-scope"><h2>{item.name}</h2><small>Checked {displayDateTime(item.as_of)}</small></div><div className="manager-overview-grid">
-    <section className="module-card"><h2>Needs your attention</h2>{attention.length === 0 ? <p>No missing work or exceptions reported by these sources.</p> : attention.map(({ key, label, module }) => <article className="manager-attention-row" key={key}><div><strong>{label}</strong><p>{summaryLabels[item[key].state]}</p></div><a className="button-link" href={href(module)}>Review</a></article>)}<p className="field-note">Source status is separate from work review. <a href={`/workforce?location=${item.location_id}&date=${item.business_date}`}>Open hours & work review →</a></p></section>
+    <TodayChecklist item={item} />
     <PublishedToday key={`${item.location_id}:${item.business_date}`} locationId={item.location_id} date={item.business_date} />
-    <section className="module-card"><h2>Daily submissions</h2><table className="manager-source-table"><thead><tr><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Review</th></tr></thead><tbody>{modules.map(({ key, label, module }) => <tr key={key}><th scope="row">{label}</th><td>{summaryLabels[item[key].state]}</td><td>{!['disabled', 'not_applicable'].includes(item[key].state) && <a href={href(module)}>Open →</a>}</td></tr>)}</tbody></table><p className="field-note">Receipt, completeness, review and reconciliation remain separate.</p></section>
+    <section className="module-card"><h2>Daily submissions</h2><table className="manager-source-table"><thead><tr><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Review</th></tr></thead><tbody>{modules.map(({ key, label, module }) => <tr key={key}><th scope="row">{label}</th><td><StatusBadge state={item[key].state} /> <small>{summaryLabels[item[key].state]}</small></td><td>{!['disabled', 'not_applicable'].includes(item[key].state) && <a href={href(module)}>Open →</a>}</td></tr>)}</tbody></table><p className="field-note">Receipt, completeness, review and reconciliation remain separate.</p></section>
     {item.type !== 'restaurant' && <section className="module-card"><h2>PNC comparison</h2><p>{summaryLabels[item.pnc.state]}</p><p>Local start date: {item.pnc_local_start_date}. This window is separate from the business day.</p>{item.pnc.starts_at && <p>{windowEndpoint(item.pnc.starts_at)} – {windowEndpoint(item.pnc.ends_at)}</p>}{item.pnc.difference && <dl className="metric-list"><div><dt>Report − recorded drops</dt><dd>{displayMoney(item.pnc.difference)}</dd></div></dl>}<a className="text-link" href={href('pnc')}>Review sources and totals →</a></section>}
   </div></section>;
 }

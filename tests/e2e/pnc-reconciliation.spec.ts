@@ -32,12 +32,12 @@ for(const width of [1280,390])test(`BM-019 R1 exact aggregate HTTP, display and 
   const page=await ctx.newPage();await page.setViewportSize({width,height:900});await page.goto('/operations?module=pnc&location='+f.location);
   const panel=page.getByRole('region',{name:'PNC reconciliation'});
   await panel.getByRole('button',{name:'Browse PNC windows'}).click();await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();
-  await expect(panel.getByText('USD 27670116110564327421 minor units',{exact:true})).toBeVisible();
-  await expect(panel.getByText('USD -18446744073709551614 minor units',{exact:true})).toBeVisible();
+  await expect(panel.getByText('USD 276,701,161,105,643,274.21',{exact:true})).toBeVisible();
+  await expect(panel.getByText('-USD 184,467,440,737,095,516.14',{exact:true})).toBeVisible();
   await page.reload();await panel.getByRole('button',{name:'Browse PNC windows'}).click();await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();
   await panel.getByRole('button',{name:'Run 1 — stale'}).click();
-  await expect(panel.getByText('USD 18446744073709551614 minor units',{exact:true})).toBeVisible();
-  await expect(panel.getByText('USD -9223372036854775807 minor units',{exact:true})).toBeVisible();
+  await expect(panel.getByText('USD 184,467,440,737,095,516.14',{exact:true})).toBeVisible();
+  await expect(panel.getByText('-USD 92,233,720,368,547,758.07',{exact:true})).toBeVisible();
   const oldResponse=await ctx.request.get(endpoint+'/pnc-reconciliations/'+first.id,{headers});expect(oldResponse.status()).toBe(200);
   const old=await oldResponse.json();expect(validateRun(old),JSON.stringify(validateRun.errors)).toBe(true);expect(old).toEqual({...first,status:'stale'});
   const historyResponse=await ctx.request.get(windowPath+'/reconciliation-history',{headers});expect(historyResponse.status()).toBe(200);
@@ -63,7 +63,7 @@ for(const width of [1280,390])test(`BM-019 comparison, queued rerun, stale input
   const current=await db.readPncComparison<Record<string,unknown>>(runtime,{...f.base,kind:'current',recordId:f.report.window_id});
   await f.drop('1');await panel.getByRole('button',{name:'Refresh comparison'}).click();await expect(panel.getByText('stale',{exact:true})).toBeVisible();
   const acceptedAgain=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/reconciliations'));await panel.getByRole('button',{name:'Run reconciliation',exact:true}).click();const secondReceipt=await(await acceptedAgain).json();await expect.poll(async()=>{const r=await ctx.request.get('/api/v1/locations/'+f.location+'/pnc-reconciliation-operations/'+secondReceipt.operation_id,{headers});return(await r.json()).state;}).toBe('succeeded');await panel.getByRole('button',{name:'Check reconciliation processing'}).click();await expect(panel.getByText('Run version 2',{exact:true})).toBeVisible();
-  await expect(panel.getByText('mismatch',{exact:true})).toBeVisible();await panel.getByRole('button',{name:'Run 1 — stale'}).click();await expect(panel.getByText('Run version 1',{exact:true})).toBeVisible();await expect(panel.getByText('USD 260000 minor units',{exact:true})).toHaveCount(2);
+  await expect(panel.getByText('mismatch',{exact:true})).toBeVisible();await panel.getByRole('button',{name:'Run 1 — stale'}).click();await expect(panel.getByText('Run version 1',{exact:true})).toBeVisible();await expect(panel.getByText('USD 2,600.00',{exact:true})).toHaveCount(2);
   const endpoint='/api/v1/locations/'+f.location;
   expect((await ctx.request.get(endpoint+'/pnc-reconciliations/'+String(current.id),{headers})).status()).toBe(200);
   expect((await ctx.request.post(endpoint+'/pnc-windows/'+f.report.window_id+'/reconciliations',{headers:mutationHeaders(),data:{...f.command(),tenant_id:randomUUID()}})).status()).toBe(400);

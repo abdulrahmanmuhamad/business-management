@@ -1,10 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from 'react';
-import { apiGet, apiSend, ApiRequestError, idempotencyKey, type ApiRecord } from '../module-client-utils';
+import { apiGet, apiSend, ApiRequestError, displayMoney, idempotencyKey, type ApiRecord } from '../module-client-utils';
 function money(value:unknown) {
  if(!value||typeof value!=='object')return 'Unavailable';
- const v=value as ApiRecord;
- return `${String(v.currency)} ${String(v.minor_units)} minor units`;
+ return displayMoney(value);
 }
 function local(instant:unknown,timezone:string){return new Intl.DateTimeFormat('en-US',{timeZone:timezone,dateStyle:'medium',timeStyle:'long',hour12:false}).format(new Date(String(instant)));}
 export function PncReconciliationClient({locationId}:{locationId:string}){

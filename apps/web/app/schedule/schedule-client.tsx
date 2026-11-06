@@ -673,7 +673,7 @@ export function ScheduleClient({
       await load();
       setOverrideTarget(null);
       setOverrideReviewed(false);
-      setStatus({ tone: "success", message: "This shift changed and the authoritative schedule was reloaded." });
+      setStatus({ tone: "success", message: "This shift was changed by someone else, so the schedule was reloaded." });
     } catch (error) {
       if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
       const stale = error instanceof ApiRequestError && error.status === 409;
@@ -705,7 +705,7 @@ export function ScheduleClient({
         tone: eligible.length === 0 ? "error" : "idle",
         message: eligible.length === 0
           ? "The original date no longer has an eligible current assignment. The proposal was not applied; choose another date by starting a new change."
-          : "The authoritative schedule was refreshed. Reselect the current assignment on the original date; your proposed employee, interval, and note are retained."
+          : "The schedule was reloaded. Reselect the current assignment on the original date; your proposed employee, interval, and note are retained."
       });
     } catch (error) {
       if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }

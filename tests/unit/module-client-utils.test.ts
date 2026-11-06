@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiSend, displayMoney, moneyMinorUnits } from "../../apps/web/app/module-client-utils";
+import { apiSend, displayMoney, dollarsToMinorUnits, groupThousands, minorUnitsToDollars, moneyMinorUnits } from "../../apps/web/app/module-client-utils";
 
 describe("module client utilities", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -27,5 +27,28 @@ describe("module client utilities", () => {
     expect(requestKey(0)["idempotency-key"]).toBe("first-key");
     expect(requestKey(1)["idempotency-key"]).toBe("first-key");
     expect(requestKey(2)["idempotency-key"]).toBe("third-key");
+  });
+});
+
+describe("Phase 4 dollars on screen", () => {
+  it("groups thousands without losing precision", () => {
+    expect(groupThousands("27670116110564327421")).toBe("27,670,116,110,564,327,421");
+    expect(displayMoney({ currency: "USD", minor_units: "123456789" })).toBe("USD 1,234,567.89");
+    expect(displayMoney({ currency: "USD", minor_units: "-100051" })).toBe("-USD 1,000.51");
+    expect(displayMoney({ currency: "USD", minor_units: "1234" })).toBe("USD 12.34");
+  });
+  it("reads dollars typed by a person, including zero and negatives", () => {
+    expect(dollarsToMinorUnits("$1,234.5")).toBe("123450");
+    expect(dollarsToMinorUnits("0")).toBe("0");
+    expect(dollarsToMinorUnits("0.00")).toBe("0");
+    expect(dollarsToMinorUnits("-$20")).toBe("-2000");
+    expect(dollarsToMinorUnits("92233720368547758.07")).toBe("9223372036854775807");
+    expect(dollarsToMinorUnits("12.345")).toBeNull();
+    expect(dollarsToMinorUnits("abc")).toBeNull();
+  });
+  it("shows stored cents as dollars in an input", () => {
+    expect(minorUnitsToDollars("9223372036854775807")).toBe("92233720368547758.07");
+    expect(minorUnitsToDollars("5")).toBe("0.05");
+    expect(minorUnitsToDollars("-2000")).toBe("-20.00");
   });
 });

@@ -194,6 +194,8 @@ for (const sample of [
       const before = await read();
       const page = await context.newPage();
       await page.goto(`/workforce?location=${locationId}`);
+      // the form needs the employee's work locations (for the time zone); wait for the records to load
+      await expect(page.getByText('Loading workforce records...')).toHaveCount(0);
       const creationForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Own Unscheduled Work', exact: true, level: 2 }) });
       await creationForm.getByLabel('Start', { exact: true }).fill(sample.date + (sample.error === 'nonexistent' ? 'T01:30' : 'T00:30'));
       await creationForm.getByLabel('End', { exact: true }).fill(sample.date + (sample.error === 'nonexistent' ? 'T03:30' : 'T02:30'));

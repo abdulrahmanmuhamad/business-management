@@ -140,7 +140,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await expect(employeePage.getByLabel("Amount")).toHaveValue("88.88");
     await expect(employeePage.getByLabel("Notes")).toHaveValue("These stale values must survive");
     await employeePage.getByRole("button",{name:"Close",exact:true}).click();
-    await employeePage.getByRole("button", { name: /Safe Drop · USD 1234\.56/u }).click();
+    await employeePage.getByRole("button", { name: /Safe Drop · USD 1,234\.56/u }).click();
     await expect(employeePage.getByRole("heading", { name: "Revision history", exact: true })).toBeVisible();
     await expect(employeePage.getByText("Revision 1", { exact: false })).toBeVisible();
     await employeePage.getByLabel("Add attachment").setInputFiles({
@@ -179,7 +179,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await employeePage.setViewportSize({ width: 390, height: 844 });
     await employeePage.reload();
     await expect(employeePage.getByRole("heading", { name: "My Entries", exact: true })).toBeVisible();
-    await expect(employeePage.getByRole("button", { name: /Safe Drop · USD 1234\.57/u })).toBeVisible();
+    await expect(employeePage.getByRole("button", { name: /Safe Drop · USD 1,234\.57/u })).toBeVisible();
     await employeePage.getByRole("button", { name: /Safe Drop · USD 87\.70/u }).click();
     await expect(employeePage.locator('select[name="pnc_machine_id"]')).toHaveCount(0);
     await employeePage.getByLabel("Amount").fill("88.88");
@@ -191,7 +191,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
 
     await ownerPage.goto(`/operations?location=${locationId}`);
     await expect(ownerPage.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
-    await expect(ownerPage.getByRole("button", { name: /Reg Safe.*USD 1234\.57/u })).toBeVisible();
+    await expect(ownerPage.getByRole("button", { name: /Reg Safe.*USD 1,234\.57/u })).toBeVisible();
     await ownerPage.getByLabel("Payouts status").selectOption("all");
     await expect(ownerPage.getByRole("button", { name: /Owner Expense.*cancelled.*USD 42\.50/u })).toBeVisible();
 

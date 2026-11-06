@@ -3,7 +3,7 @@ import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit"
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  apiGet, apiSend, displayDateTime, idempotencyKey, moneyMinorUnits, sha256Hex,
+  apiGet, apiSend, displayDateTime, groupThousands, idempotencyKey, moneyMinorUnits, sha256Hex,
   uploadEvidenceContent, type ApiRecord, type ApiState
 } from "../module-client-utils";
 
@@ -25,7 +25,7 @@ function money(entry: ApiRecord): string {
   const currency = text(amount?.currency);
   if (!/^\d+$/u.test(units)) return "Amount unavailable";
   const padded = units.padStart(3, "0");
-  return `${currency} ${padded.slice(0, -2)}.${padded.slice(-2)}`;
+  return `${currency} ${groupThousands(padded.slice(0, -2))}.${padded.slice(-2)}`;
 }
 function localInput(instant: unknown): string {
   try { return workInstantInput(instant, Intl.DateTimeFormat().resolvedOptions().timeZone); }

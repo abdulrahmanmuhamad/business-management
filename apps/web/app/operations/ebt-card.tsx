@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { apiGet, apiSend, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, groupThousands, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
 import { ebtMinorUnits } from "../../lib/ebt-api";
 
 interface Day { business_date:string; currency_precision:number; timezone:string; subtotal:{currency:string;minor_units:string};
   missing_shift_ids:string[]; contributions:ApiRecord[]; shifts:ApiRecord[] }
 function money(units:string,precision:number):string {
   if(precision===0)return units;
-  const digits=units.padStart(precision+1,"0");return `${digits.slice(0,-precision)}.${digits.slice(-precision)}`;
+  const digits=units.padStart(precision+1,"0");return `${groupThousands(digits.slice(0,-precision))}.${digits.slice(-precision)}`;
 }
 interface EbtCardProps { readonly locationId: string; readonly businessDate: string; readonly canConfirmLarge?: boolean }
 export function EbtCard(props: EbtCardProps) {

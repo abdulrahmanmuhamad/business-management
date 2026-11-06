@@ -52,3 +52,11 @@ describe("Phase 4 dollars on screen", () => {
     expect(minorUnitsToDollars("-2000")).toBe("-20.00");
   });
 });
+
+describe("Phase 4 amounts typed with $ and commas", () => {
+  it("accepts a dollar sign and thousands commas", () => {
+    expect(moneyMinorUnits("$1,250.00")).toBe("125000");
+    expect(moneyMinorUnits("1,250")).toBe("125000");
+    expect(moneyMinorUnits("12,50")).toBeNull();
+  });
+});

@@ -21,3 +21,11 @@ describe("BM-021 strict exact EBT commands", () => {
     expect(parseEbtCommand({...payload, reason:" "}, "correct")).toBeNull();
   });
 });
+
+describe("Phase 4 EBT amounts typed with $ and commas", () => {
+  it("accepts a dollar sign and thousands commas", () => {
+    expect(ebtMinorUnits("$1,250.00", 2)).toBe("125000");
+    expect(ebtMinorUnits("1,250.5", 2)).toBe("125050");
+    expect(ebtMinorUnits("12,50", 2)).toBeNull();
+  });
+});

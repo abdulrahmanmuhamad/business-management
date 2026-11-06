@@ -3,7 +3,8 @@ import { fuelDate } from "./fuel-api";
 
 export function ebtMinorUnits(value: string, precision: number): string | null {
   if (!Number.isInteger(precision) || precision < 0 || precision > 9) return null;
-  const match = /^(0|[1-9][0-9]{0,18})(?:\.([0-9]+))?$/u.exec(value);
+  // Accept "$1,250.00" as typed by people.
+  const match = /^(0|[1-9][0-9]{0,18})(?:\.([0-9]+))?$/u.exec(value.trim().replace(/^\$\s*/u, "").replace(/,(?=\d{3}(?:\D|$))/gu, ""));
   if (match === null || (match[2]?.length ?? 0) > precision) return null;
   const units = BigInt(match[1] ?? "0") * 10n ** BigInt(precision) + BigInt((match[2] ?? "").padEnd(precision,"0") || "0");
   return units > 9223372036854775807n ? null : units.toString();

@@ -55,7 +55,8 @@ export function useLocationTimezone(locationId: string): string | undefined {
 }
 
 export function moneyMinorUnits(decimal: string): string | null {
-  const trimmed = decimal.trim();
+  // People type "$1,250.00"; accept a leading dollar sign and thousands commas.
+  const trimmed = decimal.trim().replace(/^\$\s*/u, "").replace(/,(?=\d{3}(?:\D|$))/gu, "");
   const match = /^(0|[1-9]\d{0,15})(?:\.(\d{0,2}))?$/u.exec(trimmed);
   if (match === null) return null;
   const dollars = match[1] ?? "0";

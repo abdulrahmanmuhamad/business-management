@@ -189,3 +189,7 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
   .app-shell__main { padding: 0; }
   .report-table th, .report-table td { padding: .6rem; }
 }
+
+/* Phase 4: grouped sidebar */
+.navigation-group + .navigation-group { margin-top: .75rem; }
+.navigation-group .navigation-label { margin-bottom: .25rem; }

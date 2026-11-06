@@ -16,6 +16,7 @@ import {
   resolveLocationSelection,
   roleLabel,
   shellNavigation,
+  navigationGroups,
   type LocationSelection,
   type ShellNavigationItem,
   type ShellLocation,
@@ -77,8 +78,9 @@ export async function BusinessShell({ active, searchParams, children }: Business
     locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId));
   const businesses = supportActive ? [] : await listAccessibleMemberships(policyPool(), current.session.user.id);
   const owner = role === 'primary_owner' || role === 'partner';
-  const primaryNavigation = role === 'manager' || owner ? navigation.filter(item => !['workforce', 'pay', 'pos', 'notifications', ...(owner ? ['operations', 'settings'] : [])].includes(item.id)) : navigation;
-  const primaryActive = (role === 'manager' || owner) && ['workforce', 'pay'].includes(active) ? 'schedule' : active;
+  // Owners and managers: every destination in the sidebar, grouped; notifications live in the top bar.
+  const primaryNavigation = role === 'manager' || owner ? navigation.filter(item => item.id !== 'notifications') : navigation;
+  const primaryActive = active;
   const options = [
     ...(canSelectAllManagedLocations(locations)
       ? [{ value: "all", label: "All Managed Locations" }]
@@ -98,17 +100,19 @@ export async function BusinessShell({ active, searchParams, children }: Business
       </div>
     }>
       <nav className="primary-navigation" aria-label="Primary navigation">
-        <p className="navigation-label">Workspace</p>
-        {primaryNavigation.map((item) => (
-          <NavigationItem
-            key={item.id}
-            label={item.label}
-            icon={item.id}
-            active={item.id === primaryActive}
-            {...(item.href === undefined ? {} : { href: item.href })}
-            {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
-          />
-        ))}
+        {navigationGroups(primaryNavigation).map(([group, items]) => <div className="navigation-group" key={group || 'workspace'}>
+          <p className="navigation-label">{group || 'Workspace'}</p>
+          {items.map((item) => (
+            <NavigationItem
+              key={item.id}
+              label={item.label}
+              icon={item.id}
+              active={item.id === primaryActive}
+              {...(item.href === undefined ? {} : { href: item.href })}
+              {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
+            />
+          ))}
+        </div>)}
       </nav>
       <nav className="account-navigation" aria-label="Account navigation">
         <p className="navigation-label">Account</p>

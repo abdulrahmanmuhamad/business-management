@@ -3,7 +3,7 @@
 import { Button, NavigationItem, OutlineIcon, RoleBadge, Select } from "@bm/ui";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import type { ShellNavigationItem } from "../lib/ui-shell";
+import { navigationGroups, type ShellNavigationItem } from "../lib/ui-shell";
 
 export interface LocationOption {
   readonly value: string;
@@ -164,17 +164,20 @@ export function MobileNavigation({ items, activeId, userName, role, employeeTabs
         </div>
         <RoleBadge>{role}</RoleBadge>
         <nav className="primary-navigation primary-navigation--mobile" aria-label="Mobile primary navigation">
-          {items.map((item) => (
-            <NavigationItem
-              key={item.id}
-              label={item.label}
-              icon={item.id}
-              {...(item.href === undefined ? {} : { href: item.href })}
-              active={item.id === activeId}
-              {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
-              onNavigate={closeNavigation}
-            />
-          ))}
+          {navigationGroups(items).map(([group, groupItems]) => <div className="navigation-group" key={group || "workspace"}>
+            {group ? <p className="navigation-label">{group}</p> : null}
+          {groupItems.map((item) => (
+              <NavigationItem
+                key={item.id}
+                label={item.label}
+                icon={item.id}
+                {...(item.href === undefined ? {} : { href: item.href })}
+                active={item.id === activeId}
+                {...(item.supportingText === undefined ? {} : { supportingText: item.supportingText })}
+                onNavigate={closeNavigation}
+              />
+            ))}
+          </div>)}
         </nav>
         <nav className="account-navigation account-navigation--mobile" aria-label="Mobile account navigation">
           <NavigationItem label="Account security" icon="account" href="/account/security" active={activeId === 'account'} onNavigate={closeNavigation} />

@@ -11,6 +11,8 @@ export interface ShellNavigationItem {
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
+  /** Sidebar group heading for owners and managers (Phase 4 navigation). */
+  readonly group?: "Today" | "Team" | "Business" | "Setup" | "Me";
 }
 
 export type LocationSelection =
@@ -106,30 +108,39 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       { id: "reports", label: "Scoped reports", href: moduleHref('/reports', selection) }
     ];
   }
+  const grouped = (group: NonNullable<ShellNavigationItem['group']>, item: ShellNavigationItem): ShellNavigationItem => ({ ...item, group });
+  const hours: ShellNavigationItem = { id: 'workforce', label: 'Hours', href: moduleHref('/workforce', selection) };
+  const settings: ShellNavigationItem = { id: 'settings', label: 'Location settings', href: moduleHref('/settings', selection) };
+  const reports: ShellNavigationItem = { id: 'reports', label: 'Reports', href: moduleHref('/reports', selection) };
+  const administration: ShellNavigationItem = { id: 'administration', label: 'Administration', href: moduleHref('/administration', selection) };
+  const workspace: ShellNavigationItem = { id: 'my_entries', label: 'My Workspace', href: moduleHref('/workspace', selection) };
   if (role === 'manager') return [
-    home, operations,
-    { ...schedule, label: 'Team' },
-    { id: 'reports', label: 'Reports', href: moduleHref('/reports', selection) },
-    { id: 'settings', label: 'Location Settings', href: moduleHref('/settings', selection) },
-    { id: 'workforce', label: 'Hours & work review', href: moduleHref('/workforce', selection) },
-    { ...pay, label: 'Team Pay & Advances' },
-    pos, notifications,
-    { id: 'my_entries', label: 'My Workspace', href: moduleHref('/workspace', selection) },
-    { id: 'administration', label: 'Administration', href: moduleHref('/administration', selection) }
+    grouped('Today', home), grouped('Today', operations), grouped('Today', pos),
+    grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay),
+    grouped('Business', reports),
+    grouped('Setup', settings), grouped('Setup', administration),
+    grouped('Me', workspace),
+    notifications
   ];
   return [
-    home,
-    { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` },
-    { id: 'people', label: 'People', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` },
-    { ...schedule, label: 'Workforce & Pay' },
-    operations,
-    { id: "workforce", label: "Workforce", href: moduleHref("/workforce", selection) },
-    pay,
-    pos,
-    notifications,
-    { id: "settings", label: "Location settings", href: moduleHref("/settings", selection) },
-    { id: "reports", label: "Reports", href: moduleHref('/reports', selection) },
-    { id: "administration", label: "Administration", href: moduleHref("/administration", selection) },
-    { id: "my_entries", label: "My Workspace", href: moduleHref('/workspace', selection) }
+    grouped('Today', home), grouped('Today', operations), grouped('Today', pos),
+    grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay),
+    grouped('Business', reports),
+    grouped('Business', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` }),
+    grouped('Business', { id: 'people', label: 'People', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
+    grouped('Setup', settings), grouped('Setup', administration),
+    grouped('Me', workspace),
+    notifications
   ];
+}
+
+/** Items in sidebar order, split by their group heading (ungrouped items share one "" group). */
+export function navigationGroups(items: readonly ShellNavigationItem[]): readonly (readonly [string, readonly ShellNavigationItem[]])[] {
+  const groups: [string, ShellNavigationItem[]][] = [];
+  for (const item of items) {
+    const name = item.group ?? '';
+    const last = groups.at(-1);
+    if (last && last[0] === name) last[1].push(item); else groups.push([name, [item]]);
+  }
+  return groups;
 }

@@ -606,7 +606,7 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   await recovered.getByRole("button", { name: "Review Shift Change" }).click();
   await expect(page.getByRole("heading", { name: "Confirm One-Shift Change" })).toBeVisible();
   await recovered.getByRole("button", { name: "Confirm Shift Change" }).click();
-  await expect(page.getByText("This shift changed and the authoritative schedule was reloaded.")).toBeVisible();
+  await expect(page.getByText("This shift was changed by someone else, so the schedule was reloaded.")).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Review Replacement" }).click();

@@ -207,7 +207,7 @@ test('R1 browser restarts rejected pagination without stale controls or appended
     await panel.getByRole('button', { name: 'Refresh PNC candidates' }).click();
     await expect(candidates).toHaveCount(25);
     await candidates.first().click();
-    await expect(panel.getByRole('heading', { name: 'Candidate provenance' })).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Where this report came from' })).toBeVisible();
     await page.route('**/candidates?*', async route => {
       const url = new URL(route.request().url());
       if (url.searchParams.has('cursor')) url.searchParams.set('cursor', 'unsigned-legacy-token');
@@ -216,7 +216,7 @@ test('R1 browser restarts rejected pagination without stale controls or appended
     const rejected = page.waitForResponse(r => r.url().includes('cursor=') && r.status() === 400);
     await panel.getByRole('button', { name: 'Load more PNC candidates' }).click();
     await rejected;
-    await expect(panel.getByRole('heading', { name: 'Candidate provenance' })).toHaveCount(0);
+    await expect(panel.getByRole('heading', { name: 'Where this report came from' })).toHaveCount(0);
     await expect(candidates).toHaveCount(25);
     await expect(panel.getByRole('button', { name: 'Load more PNC candidates' })).toBeEnabled();
     await page.unroute('**/candidates?*');

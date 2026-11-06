@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { apiGet, apiSend, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, groupThousands, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
 import { lotteryMinorUnits } from "../../lib/lottery-api";
 interface Page {items:ApiRecord[];next_cursor:string|null}
 export function LotteryHistory({ canConfirmLarge = false }: { readonly canConfirmLarge?: boolean }) {
@@ -48,7 +48,7 @@ export function LotteryHistory({ canConfirmLarge = false }: { readonly canConfir
       <button className="module-button module-button--secondary" onClick={()=>void open(String(item.id))}>View my Lottery history</button></div>)}
     {next?<button className="module-button" onClick={()=>void load(next)}>Load more of my Lottery contributions</button>:null}
     {revisions.map(r=>{const precision=Number(r.currency_precision),units=String((r.amount as ApiRecord).minor_units).padStart(precision+1,"0");
-      return <p key={String(r.version)}>Lottery revision {String(r.version)} · {String((r.amount as ApiRecord).currency)} {precision===0?units:`${units.slice(0,-precision)}.${units.slice(-precision)}`} · {String(r.status)}</p>;})}
+      return <p key={String(r.version)}>Lottery revision {String(r.version)} · {String((r.amount as ApiRecord).currency)} {precision===0?groupThousands(units):`${groupThousands(units.slice(0,-precision))}.${units.slice(-precision)}`} · {String(r.status)}</p>;})}
     {historyNext?<button className="module-button" onClick={()=>void history(selected,historyNext)}>Load more of my Lottery revisions</button>:null}
     {detail?<p>Selected Lottery contribution: {String((detail.location as ApiRecord).name)} · {String(detail.business_date)}</p>:null}
     {detail&&(detail.capabilities as ApiRecord)?.can_correct===true?<form key={String(detail.id)+":correct"} className="module-form" onSubmit={event=>void mutate(event,"correct")}>

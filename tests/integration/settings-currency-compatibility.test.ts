@@ -103,7 +103,7 @@ it('R2-02/05 all partial settings and creation paths reject unsupported pairs wi
  const empty=await db.listSafeDrops(runtime,{...scope,businessDate:'2026-02-01'});expect(empty.totals.total).toEqual({currency:'USD',minorUnits:'0'});expect(displayMoney({currency:'USD',minor_units:'0'})).toBe('USD 0.00');expect(moneyMinorUnits('0.00')).toBeNull();
  for(const [typed,units] of [['12.34','1234'],['0.01','1'],['9999999999999999.99','999999999999999999']] as const){
   expect(moneyMinorUnits(typed)).toBe(units);const saved=await db.createSafeDrop(runtime,{...scope,occurredAt:'2026-02-01T12:00:00Z',category:'Reg Safe',pncMachineId:null,amount:{currency:'USD',minorUnits:units},idempotencyKey:randomUUID()});
-  expect((await db.getSafeDrop(runtime,{...scope,recordId:saved.id})).amount).toEqual({currency:'USD',minorUnits:units});expect(displayMoney({currency:'USD',minor_units:units})).toBe('USD '+typed);
+  expect((await db.getSafeDrop(runtime,{...scope,recordId:saved.id})).amount).toEqual({currency:'USD',minorUnits:units});expect(displayMoney({currency:'USD',minor_units:units})).toBe('USD '+typed.replace(/\B(?=(\d{3})+(?!\d)(?=\.))/gu,','));
  }
  expect((await inspect.query('SELECT currency_snapshot,currency_precision_snapshot FROM bm.business_days WHERE tenant_id=$1 AND location_id=$2 AND business_date=$3',[t.tenantId,scope.locationId,'2026-02-01'])).rows[0]).toEqual({currency_snapshot:'USD',currency_precision_snapshot:2});
 });

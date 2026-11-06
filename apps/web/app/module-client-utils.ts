@@ -55,7 +55,8 @@ export function useLocationTimezone(locationId: string): string | undefined {
 }
 
 export function moneyMinorUnits(decimal: string): string | null {
-  const trimmed = decimal.trim();
+  // People type "$1,250.00"; accept a leading dollar sign and thousands commas.
+  const trimmed = decimal.trim().replace(/^\$\s*/u, "").replace(/,(?=\d{3}(?:\D|$))/gu, "");
   const match = /^(0|[1-9]\d{0,15})(?:\.(\d{0,2}))?$/u.exec(trimmed);
   if (match === null) return null;
   const dollars = match[1] ?? "0";
@@ -75,7 +76,31 @@ export function displayMoney(value: unknown): string {
   const sign = money.minor_units.startsWith("-") ? "-" : "";
   const raw = sign === "" ? money.minor_units : money.minor_units.slice(1);
   const padded = raw.padStart(3, "0");
-  return `${sign}${money.currency} ${padded.slice(0, -2)}.${padded.slice(-2)}`;
+  return `${sign}${money.currency} ${groupThousands(padded.slice(0, -2))}.${padded.slice(-2)}`;
+}
+
+/** "1234567" -> "1,234,567" without converting to a number (amounts can exceed 2^53). */
+export function groupThousands(digits: string): string {
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/gu, ",");
+}
+
+/**
+ * Dollars typed by a person ("$1,234.5", "-20", "0") to exact cents as a string, or null when it is not an amount.
+ * Unlike moneyMinorUnits it allows zero and negative values, for totals copied from a printed report.
+ */
+export function dollarsToMinorUnits(text: string): string | null {
+  const cleaned = text.trim().replace(/^\$/u, "").replace(/^(-)\$/u, "$1").replace(/,/gu, "");
+  const match = /^(-)?(\d+)(?:\.(\d{1,2}))?$/u.exec(cleaned);
+  if (match === null) return null;
+  const digits = `${match[2]}${(match[3] ?? "").padEnd(2, "0")}`.replace(/^0+(?=\d)/u, "");
+  return digits === "0" ? "0" : `${match[1] ?? ""}${digits}`;
+}
+
+/** Exact cents to the plain dollars text used in an input ("-123456" -> "-1234.56"). */
+export function minorUnitsToDollars(minor: string): string {
+  const sign = minor.startsWith("-") ? "-" : "";
+  const padded = (sign ? minor.slice(1) : minor).padStart(3, "0");
+  return `${sign}${padded.slice(0, -2)}.${padded.slice(-2)}`;
 }
 
 export function shortId(value: unknown): string {

@@ -43,7 +43,7 @@ export function SecurityControls({initialName}:{readonly initialName:string}) {
   return (
     <section className="security-card">
       <h2>Profile</h2>
-      <p>Your display name is separate from your authoritative business membership and role.</p>
+      <p>Your display name does not change your role in the business.</p>
       <form className="module-form" onSubmit={(event)=>void updateProfile(event)}><label className="form-field"><span>Display name</span><input value={name} onChange={(event)=>setName(event.target.value)} required maxLength={100} autoComplete="name"/></label><button type="submit" className="primary">Update display name</button></form>
       <h2>Passkeys</h2>
       <p>Passkeys are the preferred authentication and recovery-resistant factor.</p>

@@ -11,8 +11,8 @@ describe("Daily Operations URL and exact display", () => {
     expect(dailyModule("payroll")).toBe("cash");
   });
   it("formats signed PNC aggregate values beyond bigint exactly", () => {
-    expect(displayMoney({ currency: "USD", minor_units: "27670116110564327421" })).toBe("USD 276701161105643274.21");
-    expect(displayMoney({ currency: "USD", minor_units: "-18446744073709551614" })).toBe("-USD 184467440737095516.14");
+    expect(displayMoney({ currency: "USD", minor_units: "27670116110564327421" })).toBe("USD 276,701,161,105,643,274.21");
+    expect(displayMoney({ currency: "USD", minor_units: "-18446744073709551614" })).toBe("-USD 184,467,440,737,095,516.14");
     expect(displayMoney(null)).toBe("Restricted");
   });
 });

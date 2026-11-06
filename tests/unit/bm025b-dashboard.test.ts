@@ -11,7 +11,7 @@ describe('BM-025B operational presentation', () => {
   });
   it('preserves seven distinct operational states and exact signed values beyond Number precision', () => {
     expect(new Set(Object.values(summaryLabels)).size).toBe(7);
-    expect(displayMoney({ currency: 'USD', minor_units: '-9007199254740993' })).toBe('-USD 90071992547409.93');
+    expect(displayMoney({ currency: 'USD', minor_units: '-9007199254740993' })).toBe('-USD 90,071,992,547,409.93');
     expect(displayMoney({ currency: 'USD', minor_units: '0' })).toBe('USD 0.00');
   });
 });

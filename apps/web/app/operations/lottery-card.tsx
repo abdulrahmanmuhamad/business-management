@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { apiGet, apiSend, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, groupThousands, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
 import { lotteryMinorUnits } from "../../lib/lottery-api";
 
 const components = [["lottery_sales","Lottery Sales"],["lottery_payouts","Lottery Payouts"],["scratch_off_sales","Scratch-Off Sales"]] as const;
@@ -11,7 +11,7 @@ export function lotteryAccessDenied(error:unknown):boolean {
 }
 export function lotteryDisplay(units:string,precision:number,signed=false):string {
   const value=BigInt(units),digits=(value<0n?-value:value).toString().padStart(precision+1,"0");
-  return `${value<0n?"-":signed&&value>0n?"+":""}${precision===0?digits:`${digits.slice(0,-precision)}.${digits.slice(-precision)}`}`;
+  return `${value<0n?"-":signed&&value>0n?"+":""}${precision===0?digits:`${groupThousands(digits.slice(0,-precision))}.${digits.slice(-precision)}`}`;
 }
 export function LotteryCard({locationId,businessDate,enabled,settingsVersion,canSettings,onSettings,canConfirmLarge=false}:{readonly canConfirmLarge?:boolean;readonly locationId:string;readonly businessDate:string;readonly enabled:boolean;readonly settingsVersion:number;readonly canSettings:boolean;readonly onSettings:(settings:{enabled:boolean;version:number})=>void}) {
   const root=`/api/v1/locations/${locationId}/lottery`;

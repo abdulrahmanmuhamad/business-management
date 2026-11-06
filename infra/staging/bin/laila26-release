@@ -21,6 +21,12 @@ in_release() {
   export BM_SOURCE_ARCHIVE="$(archive "$sha")"
   export BM_SOURCE_ARCHIVE_SHA256="$(sha256sum "$BM_SOURCE_ARCHIVE" | cut -d' ' -f1)"
   export BM_SOURCE_COMMIT="$sha"
+  # Keep the release record outside the source tree, or archive verification sees an extra file.
+  export BM_RELEASE_FILE="/opt/laila26/releases/candidate-$sha.env"
+  if test -f "$dir/infra/staging/.release.env"; then
+    test -e "$BM_RELEASE_FILE" || install -m 0600 -- "$dir/infra/staging/.release.env" "$BM_RELEASE_FILE"
+    rm -f -- "$dir/infra/staging/.release.env"
+  fi
   "$@"
 }
 

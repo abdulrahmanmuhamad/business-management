@@ -119,7 +119,8 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       setOwnExceptions(ownExceptionPage.items ?? []);
       // The server list spans authorized locations; this workspace acts only at the selected location.
       setReviewExceptions((reviewPage.items ?? []).filter(item => item.location_id === locationId));
-      setStatus(idleState);
+      // Keep a message the person caused while the records were loading (for example a form error).
+      setStatus(current => current.message === "Loading workforce records..." ? idleState : current);
     } catch (error) {
       if (g !== listEpoch.current) return;
       deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Workforce records could not be loaded." });

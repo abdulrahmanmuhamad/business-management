@@ -200,6 +200,8 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
       const metadata = await apiGet<ApiRecord>(`/api/v1/evidence/${String(evidence.id)}`);
       if (!active.current || denied.current || g !== generation.current) return;
       setEvidence({ ...metadata, object_version: evidence.object_version });
+      // A manual check that finds a final state ends the automatic check, so it cannot act later.
+      if (["clean", "linked", "rejected", "infected", "quarantined", "failed"].includes(String(metadata.status ?? ""))) setChecking(false);
       setStatus({ tone: "success", message: `Evidence status is ${String(metadata.status ?? "available")}.` });
     } catch (error) {
       fail(error, "Evidence status is not available yet.", g, "evidence");
@@ -219,7 +221,11 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
           const metadata = await apiGet<ApiRecord>(`/api/v1/evidence/${String(evidence.id)}`);
           if (!active.current || denied.current || g !== generation.current) return;
           const state = String(metadata.status ?? "");
-          if (["clean", "linked"].includes(state)) {
+          if (state === "linked") {
+            // Already used by a submitted report: stop quietly, never submit again.
+            window.clearInterval(handle); setChecking(false);
+            setEvidence({ ...metadata, object_version: evidence.object_version });
+          } else if (state === "clean") {
             window.clearInterval(handle); setChecking(false);
             setEvidence({ ...metadata, object_version: evidence.object_version });
             if (capabilities.canQuickSubmit && formRef.current !== null) formRef.current.requestSubmit();
@@ -238,6 +244,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
 
   async function submitReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setChecking(false);
     const form = new FormData(event.currentTarget);
     const replacing = currentVersion !== null && capabilities.canReplaceReport &&
       (capabilities.canQuickSubmit || form.get("replace_current") === "on");

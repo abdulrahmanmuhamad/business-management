@@ -17,6 +17,7 @@ import { authorizedWorkBreaks, editedWorkInstant } from '../../lib/work-record-e
 import { locationLocalDateTimeToInstant } from '../../lib/location-local-time';
 import { WorkCorrectionFields } from './work-correction-fields';
 import { ClockCard } from "./clock-card";
+import { useConfirm } from "../confirm-dialog";
 import { Field, focusFirstInvalid } from "../form-field";
 import { readWorkTimes, type WorkTimeErrors } from "../../lib/work-times-form";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
@@ -64,6 +65,7 @@ function WorkList({ title, items, kind, onSelect }: { readonly title: string; re
 const selfCapabilities: WorkforceCapabilities = { canViewAssignments: false, canViewLocationRecords: false, canViewWeeklyManagement: false, canCreateManagerTime: false, canCreateManagerUnscheduled: false, canCorrectLocationRecords: false, canReviewUnscheduled: false, canCorrectUnscheduled: false, canManageEmployeeLocations: false, canManageRates: false, canManagePaydays: false, canDiscoverPeople: false, canDiscoverMemberships: false };
 
 export function WorkforceClient({ locationId, locationName, timezone, capabilities: suppliedCapabilities, personal = false, teamOnly = false, initialDate = "" }: WorkforceClientProps) {
+  const confirm = useConfirm();
   // The personal workspace reads purpose-specific self APIs. A generic Operations
   // grant does not establish management workforce or private detail authority.
   const capabilities = personal ? selfCapabilities : suppliedCapabilities;
@@ -262,7 +264,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
 
   async function createEmployeeLocation(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement);setBusy(true);try{await apiSend(endpoints.employeeLocations,"POST",{subject_membership_id:String(form.get("membership_id")??""),effective_from:String(form.get("effective_from")??today(timezone))},idempotencyKey("employee-location-create"));formElement.reset();await load();peopleDiscovery.refresh();setStatus({tone:"success",message:"Employee work-location relationship created."});}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Employee relationship was not created."});}finally{setBusy(false);}}
 
-  async function configureRate(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement),effective=toInstant(String(form.get("effective_from")??""));if(!effective)return setStatus({tone:"error",message:"Enter a valid rate effective time."});const enteredRate=Number(String(form.get("hourly_rate")??""));if(Number.isFinite(enteredRate)&&enteredRate>100&&!(typeof globalThis.confirm==="function"&&globalThis.confirm(`$${enteredRate.toFixed(2)} per hour is unusually high. Confirm that this rate is correct?`)))return setStatus({tone:"error",message:"High hourly rate not saved. Check the amount, then confirm to save."});setBusy(true);try{await apiSend(endpoints.rates,"POST",{employee_location_id:String(form.get("employee_location_id")??""),hourly_rate:String(form.get("hourly_rate")??""),currency:"USD",effective_from:effective,effective_until:null},idempotencyKey("employee-rate"));setStatus({tone:"success",message:"Effective rate configuration saved."});formElement.reset();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Rate configuration was not saved."});}finally{setBusy(false);}}
+  async function configureRate(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement),effective=toInstant(String(form.get("effective_from")??""));if(!effective)return setStatus({tone:"error",message:"Enter a valid rate effective time."});const enteredRate=Number(String(form.get("hourly_rate")??""));if(Number.isFinite(enteredRate)&&enteredRate>100&&!(await confirm({title:"Unusually high hourly rate",message:`$${enteredRate.toFixed(2)} per hour is unusually high. Confirm that this rate is correct?`,confirmLabel:"Yes, save it",cancelLabel:"Check the rate"})).confirmed)return setStatus({tone:"error",message:"High hourly rate not saved. Check the amount, then confirm to save."});setBusy(true);try{await apiSend(endpoints.rates,"POST",{employee_location_id:String(form.get("employee_location_id")??""),hourly_rate:String(form.get("hourly_rate")??""),currency:"USD",effective_from:effective,effective_until:null},idempotencyKey("employee-rate"));setStatus({tone:"success",message:"Effective rate configuration saved."});formElement.reset();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Rate configuration was not saved."});}finally{setBusy(false);}}
 
   async function updateEmployeeLocation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
@@ -306,8 +308,11 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   }
 
   async function cancelSelected(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (selected?.kind !== "own-exception" || !window.confirm("Cancel this unscheduled-work request?")) return; setBusy(true);
-    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes: String(new FormData(event.currentTarget).get("notes") ?? "") }, idempotencyKey("unscheduled-cancel")); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Request was not cancelled." }); } finally { setBusy(false); }
+    event.preventDefault(); if (selected?.kind !== "own-exception") return;
+    const notes = String(new FormData(event.currentTarget).get("notes") ?? "");
+    if (!(await confirm({ title: "Cancel this unscheduled-work request?", message: "It stays in your history as cancelled.", confirmLabel: "Cancel request", cancelLabel: "Keep it", tone: "danger" })).confirmed) return;
+    setBusy(true);
+    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes }, idempotencyKey("unscheduled-cancel")); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Request was not cancelled." }); } finally { setBusy(false); }
   }
 
   const employeeOptions = employeeLocations.length > 0 ? employeeLocations : ownLocations;

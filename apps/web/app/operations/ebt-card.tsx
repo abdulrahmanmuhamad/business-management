@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { apiGet, apiSend, groupThousands, idempotencyKey, ApiRequestError, confirmLargeAmount, loadLargeLimit, type ApiRecord } from "../module-client-utils";
+import { useConfirmLarge } from "../use-confirm-large";
+import { apiGet, apiSend, groupThousands, idempotencyKey, ApiRequestError, loadLargeLimit, type ApiRecord } from "../module-client-utils";
 import { ebtMinorUnits } from "../../lib/ebt-api";
 
 interface Day { business_date:string; currency_precision:number; timezone:string; subtotal:{currency:string;minor_units:string};
@@ -14,6 +15,7 @@ export function EbtCard(props: EbtCardProps) {
   return <EbtDayCard key={props.locationId+":"+props.businessDate} {...props}/>;
 }
 function EbtDayCard({locationId,businessDate,canConfirmLarge=false}: EbtCardProps) {
+  const confirmLarge = useConfirmLarge();
   const [day,setDay]=useState<Day|null>(null),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
   const [selected,setSelected]=useState<ApiRecord|null>(null),[history,setHistory]=useState<ApiRecord[]>([]),[next,setNext]=useState<string|null>(null);
   const [draft,setDraft]=useState<{amount:string;reason:string;recordId:string|null}|null>(null);
@@ -82,7 +84,7 @@ function EbtDayCard({locationId,businessDate,canConfirmLarge=false}: EbtCardProp
     const units=action==="cancel"?null:ebtMinorUnits(String(data.get("amount")??""),day.currency_precision);
     if(action!=="cancel"&&units===null){setMessage("Enter a nonnegative amount using the location currency precision.");return;}
     const amount={currency:day.subtotal.currency,minor_units:units};
-    if(units!==null){const large=confirmLargeAmount(units,canConfirmLarge,await loadLargeLimit(locationId));if(!large.ok){setMessage(large.message);return;}}
+    if(units!==null){const large=await confirmLarge(units,canConfirmLarge,await loadLargeLimit(locationId));if(!large.ok){setMessage(large.message);return;}}
     const body=action==="create"?{business_date:businessDate,shift_assignment_id:shift,amount}:
       {expected_version:selected?.version,...(action==="correct"?{amount}:{}),reason:String(data.get("reason")??"")};
     const url=action==="create"?`${root}/contributions`:`${root}/contributions/${recordId}/${action==="correct"?"corrections":"cancellation"}`;

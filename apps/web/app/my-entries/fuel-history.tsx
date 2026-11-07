@@ -1,9 +1,11 @@
 'use client';
+import { useConfirm } from "../confirm-dialog";
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiRequestError, apiGet, apiSend, displayDateTime, idempotencyKey, quantityText, type ApiRecord, type PageResult } from '../module-client-utils';
 import { authorityLost } from '../use-authorized-read';
 
 export function FuelHistory() {
+  const confirm = useConfirm();
   const [items, setItems] = useState<readonly ApiRecord[]>([]), [cursor, setCursor] = useState<string | null>(null);
   const [detail, setDetail] = useState<ApiRecord | null>(null), [history, setHistory] = useState<readonly ApiRecord[]>([]);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
@@ -34,7 +36,7 @@ export function FuelHistory() {
     event.preventDefault(); if (!detail || pending.current) return;
     const form = new FormData(event.currentTarget), gallons = quantityText(String(form.get('gallons') ?? ''));
     if (!cancel && gallons === null) return setMessage('Enter an exact nonnegative gallon quantity, up to six decimal places.');
-    if (cancel && !window.confirm('Cancel this Fuel contribution? Its history will be retained.')) return;
+    if (cancel && !(await confirm({ title: 'Cancel this Fuel contribution?', message: 'Its history will be retained.', confirmLabel: 'Cancel contribution', cancelLabel: 'Keep it', tone: 'danger' })).confirmed) return;
     const g = detailEpoch.current, id = String(detail.id), location = detail.location as ApiRecord;
     pending.current = true; setBusy(true);
     try { await apiSend(`/api/v1/locations/${String(location.id)}/fuel/contributions/${id}/${cancel ? 'cancellation' : 'corrections'}`, 'POST', { expected_version: detail.version, reason: String(form.get('reason') ?? ''), ...(!cancel ? { gallons, occurred_at: detail.occurred_at } : {}) }, idempotencyKey('own-fuel'));

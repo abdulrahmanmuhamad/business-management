@@ -93,7 +93,8 @@ for (const role of ['employee', 'manager', 'owner'] as const) test(`FE02 ${role}
   const context = await actorContext(browser, actor), page = await context.newPage(), owner = await actorContext(browser, target.owner);
   // Employees cannot confirm amounts above the $2,000 location cap, so they exercise exact money below it.
   const exactAmount = role === 'employee' ? '1234.56' : '90071992547409.93', exactMinor = role === 'employee' ? '123456' : '9007199254740993';
-  page.on('dialog', dialog => void dialog.accept());
+  // Amounts above the location cap ask the owner or manager to confirm in a dialog.
+  const confirmLarge = async () => { if (role !== 'employee') await page.getByRole('dialog').getByRole('button', { name: 'Yes, save it', exact: true }).click(); };
   try {
     const vendorResponse = await owner.request.post(`/api/v1/locations/${loc}/vendors`, { headers: { ...headers, ...mutationHeaders() }, data: { name: 'Synthetic existing vendor', location_ids: [loc] } });
     expect(vendorResponse.status()).toBe(201); const vendor = await vendorResponse.json() as { id: string };
@@ -110,11 +111,11 @@ for (const role of ['employee', 'manager', 'owner'] as const) test(`FE02 ${role}
     const path = `/api/v1/locations/${loc}/payouts`;
     const failed = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST');
     await page.route(url => url.pathname === path, async route => { if (route.request().method() === 'POST') await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic transient failure' }) }); else await route.continue(); });
-    await payout.getByRole('button', { name: 'Save Payout' }).click(); const failedResponse = await failed; expect(failedResponse.status()).toBe(503); await expect(page.getByRole('alert').filter({ hasText: 'Synthetic transient failure' })).toBeVisible();
+    await payout.getByRole('button', { name: 'Save Payout' }).click(); await confirmLarge(); const failedResponse = await failed; expect(failedResponse.status()).toBe(503); await expect(page.getByRole('alert').filter({ hasText: 'Synthetic transient failure' })).toBeVisible();
     await expect(payout.getByLabel('Amount', { exact: true })).toHaveValue(exactAmount); await expect(payout.getByLabel('Permanent vendor')).toHaveValue(vendor.id);
     await page.unrouteAll({ behavior: 'wait' });
     const saved = page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === 'POST');
-    await payout.getByRole('button', { name: 'Save Payout' }).click(); const response = await saved; expect(response.status()).toBe(201);
+    await payout.getByRole('button', { name: 'Save Payout' }).click(); await confirmLarge(); const response = await saved; expect(response.status()).toBe(201);
     expect(response.request().headers()['idempotency-key']).toBe(failedResponse.request().headers()['idempotency-key']);
     expect(response.request().postDataJSON()).toMatchObject({ method: 'Cash', purpose: 'Vendor', vendor_id: vendor.id, invoice_number: 'INV-FE02', amount: { currency: 'USD', minor_units: exactMinor } });
     expect(response.request().postDataJSON()).not.toHaveProperty('check_number'); expect(response.request().postDataJSON()).not.toHaveProperty('other_name');
@@ -355,7 +356,7 @@ test('FE02 5c clock in and out keeps breaks inside the running shift', async ({ 
     const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/time-logs' && response.request().method() === 'POST');
     await clock.getByRole('button', { name: 'Clock out', exact: true }).click();
     expect((await saved).status()).toBe(201);
-    await expect(clock.getByText('Clocked out. Your time is saved.')).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Clocked out. Your time is saved.' })).toBeVisible();
     await expect(clock.getByRole('button', { name: 'Clock in', exact: true })).toBeVisible();
     const logs = await (await context.request.get('/api/v1/me/time-logs', { headers })).json() as { items: unknown[] };
     expect(logs.items.length).toBeGreaterThan(0);

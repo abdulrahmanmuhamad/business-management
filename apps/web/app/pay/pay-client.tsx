@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "../confirm-dialog";
 import { Field, focusFirstInvalid } from "../form-field";
 import { AwaitingOwnerApproval } from '../owner-confirmation-queue';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -48,6 +49,7 @@ function hasRecordedAdvancePayment(item: ApiRecord): boolean {
 }
 
 export function PayClient({ locationId, locationName, role, timezone, personalOnly = false, managerAuthority }: PayClientProps) {
+  const confirm = useConfirm();
   const personal = personalOnly || role === "employee";
   const [ownPay, setOwnPay] = useState<readonly ApiRecord[]>([]);
   const [ownAdvances, setOwnAdvances] = useState<readonly ApiRecord[]>([]);
@@ -231,21 +233,24 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
   }
 
   async function cancelOwn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (selected === null || !selectedIsOwn || !window.confirm("Cancel this advance request?")) return;
+    event.preventDefault(); if (selected === null || !selectedIsOwn) return;
+    const notes = String(new FormData(event.currentTarget).get("notes") ?? "");
+    if (!(await confirm({ title: "Cancel this advance request?", message: "The request stays in your history as cancelled.", confirmLabel: "Cancel request", cancelLabel: "Keep it", tone: "danger" })).confirmed) return;
     setBusy(true);
     try {
-      await apiSend(`/api/v1/me/advances/${String(selected.id)}/cancellation`, "POST", { expected_version: Number(selected.version), notes: String(new FormData(event.currentTarget).get("notes") ?? "") }, idempotencyKey("advance-cancellation"));
+      await apiSend(`/api/v1/me/advances/${String(selected.id)}/cancellation`, "POST", { expected_version: Number(selected.version), notes }, idempotencyKey("advance-cancellation"));
       await load(); setStatus({ tone: "success", message: "Advance request cancelled." });
     } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Advance request was not cancelled." }); }
     finally { setBusy(false); }
   }
 
   async function reverseRepayment(repayment: ApiRecord) {
-    const reason = window.prompt("Reason for reversing this repayment:");
-    if (reason === null || reason.trim() === "") return;
+    const answer = await confirm({ title: "Reverse this repayment?", message: "The original record stays in history.", confirmLabel: "Reverse repayment", cancelLabel: "Keep it", tone: "danger", reason: { label: "Reason for reversing this repayment", required: true } });
+    if (!answer.confirmed) return;
+    const reason = answer.reason;
     setBusy(true);
     try {
-      await apiSend(`/api/v1/repayments/${String(repayment.id)}/reversal`, "POST", { reason: reason.trim() }, idempotencyKey("repayment-reversal"));
+      await apiSend(`/api/v1/repayments/${String(repayment.id)}/reversal`, "POST", { reason }, idempotencyKey("repayment-reversal"));
       setStatus({ tone: "success", message: "Repayment reversed once. The original record remains in history." });
       if (selected) await openAdvance(selected, selectedIsOwn);
     } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Repayment was not reversed." }); }

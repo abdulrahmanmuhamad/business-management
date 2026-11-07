@@ -1,4 +1,5 @@
 'use client';
+import { Skeleton } from "../skeleton";
 import {useCallback,useEffect,useRef,useState} from 'react';
 import type {PersonalNotification,NotificationDetail,NotificationPreferences} from '@bm/database';
 import {useAuthorizedRead,authorityLost} from '../use-authorized-read';
@@ -84,7 +85,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
     <p>{visible?`${visible.unread_count}${visible.unread_capped?'+':''} unread`:'Unread count unavailable'}</p><p>Only notifications you can currently access appear here.</p><a className="text-link" href="#notification-preferences">Notification preferences</a></section>
     <p role="status" aria-live="polite">{message}</p>
     {uncertain&&!busy&&!lost?<button className="module-button module-button--secondary" type="button" onClick={()=>void mutate()}>Retry same change</button>:null}
-    {list.loading?<p role="status">Loading notifications…</p>:null}
+    {list.loading?<><p role="status">Loading notifications…</p><Skeleton lines={4}/></>:null}
     {list.error?<div role="alert"><p>{list.error}</p><button className="module-button module-button--secondary" type="button" onClick={()=>void list.refresh()}>Retry inbox</button></div>:null}
     {visible?.items.length===0?<p>No notifications to show.</p>:null}
     {visible?<ul className="module-stack notification-list" aria-label="Your notifications">{visible.items.map(n=><li key={n.id} className="module-card"><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy} onClick={event=>void open(n.id,event.currentTarget)}>{n.title}{n.read?'':' — Unread'}</button><p><time dateTime={n.created_at}>{new Date(n.created_at).toLocaleString()}</time></p>

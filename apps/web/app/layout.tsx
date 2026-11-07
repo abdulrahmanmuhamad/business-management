@@ -1,3 +1,5 @@
+import { ConfirmProvider } from "./confirm-dialog";
+import { ToastProvider } from "./toast";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./styles.css";
@@ -20,7 +22,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
   return (
     <html lang="en" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
-      <body>{children}</body>
+      <body><ConfirmProvider><ToastProvider>{children}</ToastProvider></ConfirmProvider></body>
     </html>
   );
 }

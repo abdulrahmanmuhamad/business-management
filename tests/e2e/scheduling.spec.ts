@@ -125,7 +125,7 @@ test("READ_ONLY support renders no schedule mutations while scoped FULL support 
       data: { grantId: grants.readOnly }
     })).status()).toBe(200);
     await readOnlyPage.goto(`/schedule?location=${locationId}`);
-    await expect(readOnlyPage.getByRole("heading", { name: "Schedules And Access Windows" })).toBeVisible();
+    await expect(readOnlyPage.getByRole("heading", { name: "Schedule", exact: true })).toBeVisible();
     await expect(readOnlyPage.getByRole("heading", { name: "Shift Template" })).toHaveCount(0);
     await expect(readOnlyPage.getByRole("heading", { name: "Schedule Draft" })).toHaveCount(0);
     await expect(readOnlyPage.getByRole("heading", { name: "Temporary Coverage", exact: true })).toHaveCount(0);
@@ -561,7 +561,7 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   expect(foreignBody).not.toContain(targetTenantId);
 
   await page.goto(`/schedule?location=${locationId}&builder=legacy`);
-  await expect(page.getByRole("heading", { name: "Schedules And Access Windows" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Schedule", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Change This Shift" }).first()).toBeVisible();
   const conflictBaselineResponse = await page.request.get(`/api/v1/locations/${locationId}/assignments?limit=100`);

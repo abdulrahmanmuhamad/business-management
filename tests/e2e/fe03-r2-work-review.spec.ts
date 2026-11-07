@@ -42,7 +42,7 @@ test('FE03 R2 manager executes server-authorized review and persists original wo
     await page.getByLabel('Location', { exact: true }).selectOption(b);
     await page.getByRole('button', { name: 'Apply', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`location=${b}`));
-    await expect(page.getByRole('heading', { name: 'Schedule And Workforce', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Hours', exact: true })).toBeVisible();
     await expect(queue(page)).toHaveCount(0);
     await page.getByLabel('Location', { exact: true }).selectOption(a);
     await page.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -116,7 +116,7 @@ test('FE03 R2 review denial clears actions and fences delayed authority across l
     await expect(page.getByRole('alert').filter({ hasText: 'Access denied or revoked' })).toBeVisible();
     release(); await page.waitForLoadState('networkidle'); await expect(queue(page)).toHaveCount(0); await expect(decision(page)).toHaveCount(0);
     await page.unroute('**/api/v1/unscheduled-work?*');
-    await page.reload(); await expect(page.getByRole('heading', { name: 'Schedule And Workforce', exact: true })).toBeVisible(); await expect(queue(page)).toHaveCount(0);
+    await page.reload(); await expect(page.getByRole('heading', { name: 'Hours', exact: true })).toBeVisible(); await expect(queue(page)).toHaveCount(0);
     // Hold B's authorized response, then navigate to revoked A before releasing it.
     let releaseB!: () => void, capturedB!: () => void;
     const heldB = new Promise<void>(resolve => { releaseB = resolve; }), readyB = new Promise<void>(resolve => { capturedB = resolve; });

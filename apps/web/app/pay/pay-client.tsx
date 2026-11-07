@@ -268,13 +268,13 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
     finally { setBusy(false); }
   }
 
-  if (denied) return <section className="module-card"><h1>{role === 'employee' ? 'My Pay & Advances' : 'Pay, Advances And Repayments'}</h1><p role="alert">Access denied or revoked. Protected pay information and submission controls have been cleared.</p><a className="text-link" href="/pay">Reload current pay access</a></section>;
+  if (denied) return <section className="module-card"><h1>{role === 'employee' ? 'My Pay & Advances' : 'Pay & advances'}</h1><p role="alert">Access denied or revoked. Protected pay information and submission controls have been cleared.</p><a className="text-link" href="/pay">Reload current pay access</a></section>;
   return (
     <div className="module-stack">
       <AwaitingOwnerApproval />
       <section className="module-hero" aria-labelledby="pay-heading">
         <p className="module-eyebrow">{locationName}</p>
-        <h1 id="pay-heading">{personal ? "My Pay & Advances" : managerAuthority ? "Team Pay & Advances" : "Pay, Advances And Repayments"}</h1>
+        <h1 id="pay-heading">{personal ? "My Pay & Advances" : managerAuthority ? "Pay & advances" : "Pay & advances"}</h1>
         <p>{personal ? "Your pay periods, recorded payments and private advance requests." : managerAuthority ? "Review authorized team pay periods, recorded payment allocations and approved advances." : "Review own pay, request advances, make authorized decisions and record manual repayments."} Payment recorded means an entry was saved. The app does not transfer money or initiate paycheck deductions.</p>
       </section>
       <div className="module-toolbar"><button className="module-button module-button--secondary" type="button" onClick={() => { if (managerDiscovery) { if (canDiscoverPeople) peopleDiscovery.refresh(); payoutDiscovery.refresh(); periodDiscovery.refresh(); } void load(); }}>Refresh Payroll Options</button></div>
@@ -311,7 +311,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         <h2>Allocate Recorded Payroll Payment</h2>
         <p className="field-note">{managerMode ? 'Choose an authorized recorded payroll payment and a target for the same employee.' : "Uses the selected day’s authorized payroll payout and current pay/advance projections."} A payout record is not itself proof that an employee was paid.</p>
         <DiscoveryControls controller={payoutDiscovery} label="Search payroll payouts" />
-        <Field label="Payroll payout"><select name="payout_id" required value={managerMode ? allocationPayment : undefined} onChange={event => { if (managerMode) setAllocationPayment(event.target.value); }}><option value="">Choose a payout</option>{payrollPayouts.map((item) => <option key={String(item.id)} value={String(item.payment_event_id)}>{managerMode ? `${valueOf(item, 'employee_label')} · ${displayMoney(item.amount)} · ${String(item.payment_event_id).slice(0, 8)}` : `${valueOf(item,"label")} · ${displayMoney(item.remaining_amount)} remaining`}</option>)}</select></Field>
+        <Field label="Payroll payout"><select name="payout_id" required value={managerMode ? allocationPayment : undefined} onChange={event => { if (managerMode) setAllocationPayment(event.target.value); }}><option value="">Choose a payout</option>{payrollPayouts.map((item) => <option key={String(item.id)} value={String(item.payment_event_id)}>{managerMode ? `${valueOf(item, 'employee_label')} · ${displayMoney(item.amount)} · ${String(item.payment_event_id).slice(0, 8)}` : `${valueOf(item,"employee_label")} · ${displayMoney(item.amount)} · ${displayMoney(item.remaining_amount)} remaining`}</option>)}</select></Field>
         <DiscoveryControls controller={periodDiscovery} label="Search pay periods" />
         <Field label="Allocation target"><select name="target" key={managerMode ? allocationPayment : 'all-payments'} required><option value="">Choose a target</option>{allocationPeriods.map((item) => <option key={`period:${String(item.id)}`} value={`period:${String(item.id)}`}>{valueOf(item,"label")}</option>)}{allocationAdvances.map((item) => <option key={`advance:${String(item.id)}`} value={`advance:${String(item.id)}`}>{managerMode ? `${advanceLabel(item)} · ` : ''}Advance {displayMoney(item.amount)} · {valueOf(item, "payment_status")}</option>)}</select></Field>
         {managerMode && <p className="field-note">Choose a recorded payment first. Targets belong to that payment&apos;s employee. This list does not verify remaining allocation amounts; the server checks limits when you save.</p>}

@@ -1,0 +1,41 @@
+import { test, expect } from '@playwright/test';
+import { actorContext, createHttpTenant, createTenantActor, runtimePool } from './bm013-http-helpers';
+
+const pages = (location: string) => [['home', '/'], ['hours', `/workforce?location=${location}`], ['operations', `/operations?location=${location}`], ['pay', `/pay?location=${location}`]] as const;
+
+for (const scheme of ['light', 'dark'] as const) test(`V1 theme ${scheme}: pages are readable and the choice is kept`, async ({ browser }, info) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, `v1-theme-${scheme}`), location = target.locations[0];
+  const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), `v1-theme-${scheme}-worker`);
+  try {
+    for (const [role, actor] of [['owner', target.owner], ['employee', employee]] as const) {
+      const context = await actorContext(browser, actor, 'UTC'), page = await context.newPage();
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.addInitScript((value) => { try { window.localStorage.setItem('bm.theme', value); } catch { /* ignore */ } }, scheme);
+      try {
+        for (const [name, path] of pages(location)) {
+          await page.goto(path); await page.waitForLoadState('networkidle');
+          await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
+          const body = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+          const [r = 0, g = 0, b = 0] = (body.match(/\d+(\.\d+)?/gu) ?? []).map(Number);
+          if (scheme === 'dark') expect(r + g + b).toBeLessThan(200); else expect(r + g + b).toBeGreaterThan(600);
+          await page.screenshot({ path: info.outputPath(`${role}-${name}-${scheme}.png`), fullPage: true });
+        }
+      } finally { await context.close(); }
+    }
+  } finally { await pool.end(); }
+});
+
+test('V1 theme switch changes and keeps the appearance', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'v1-theme-switch');
+  const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+  try {
+    await page.goto('/');
+    await page.getByLabel('Appearance').selectOption('dark');
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(page.getByLabel('Appearance')).toHaveValue('dark');
+    await page.getByLabel('Appearance').selectOption('auto');
+    await expect(page.locator('html')).not.toHaveAttribute('data-theme', /.+/u);
+  } finally { await context.close(); await pool.end(); }
+});

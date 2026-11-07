@@ -1,3 +1,4 @@
+import { ThemeSwitch } from "./theme-switch";
 import {
   AccessBadge,
   AppShell,
@@ -91,13 +92,16 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const supportExpiry = supportActive ? await activeSupportExpiry(current) : undefined;
   const sidebar = (
     <Sidebar footer={
-      <div className="sidebar-profile">
-        <span className="sidebar-profile__avatar" aria-hidden="true">{initials(userName)}</span>
-        <span className="sidebar-profile__copy">
-          <strong>{userName}</strong>
-          <span>{humanRole}</span>
-        </span>
-      </div>
+      <>
+        <div className="sidebar-profile">
+          <span className="sidebar-profile__avatar" aria-hidden="true">{initials(userName)}</span>
+          <span className="sidebar-profile__copy">
+            <strong>{userName}</strong>
+            <span>{humanRole}</span>
+          </span>
+        </div>
+        <ThemeSwitch />
+      </>
     }>
       <nav className="primary-navigation" aria-label="Primary navigation">
         {navigationGroups(primaryNavigation).map(([group, items]) => <div className="navigation-group" key={group || 'workspace'}>

@@ -18,7 +18,7 @@ else
 fi
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
 migration_head="$(find "$REPO_ROOT/packages/database/migrations" -maxdepth 1 -type f -name '[0-9][0-9][0-9]_*.sql' -printf '%f\n' | sort | tail -n 1)"
-test "$migration_head" = "121_calendar_overrides_and_builder_guard.sql" || { echo "Migration head is invalid." >&2; exit 1; }
+test "$migration_head" = "122_pos_report_reminders.sql" || { echo "Migration head is invalid." >&2; exit 1; }
 work="$(mktemp -d)"
 cleanup() { rm -rf -- "$work"; test -z "$archive_verify" || rm -rf -- "$archive_verify"; }
 trap cleanup EXIT INT TERM

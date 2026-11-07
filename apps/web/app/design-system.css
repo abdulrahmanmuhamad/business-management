@@ -207,3 +207,6 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
   .status-badge--attention { background: transparent; color: #f97066; }
   .status-badge--off { background: transparent; color: #98a2b3; }
 }
+/* Field-level errors (Phase 4 step 5): shown beside the field they belong to. */
+.field-error { display: block; margin-top: .2rem; color: #85342e; font-size: .85rem; font-weight: 600; }
+.form-field :is(input, select, textarea)[aria-invalid="true"] { border-color: #9c302b; outline-color: #9c302b; }

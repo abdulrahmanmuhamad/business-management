@@ -46,9 +46,9 @@ for(const width of [1280,390])test(`PNC photo settings, extraction and persisted
   await expect(panel.getByText(/Parser: pnc-day-report-rapidocr-v1/)).toBeVisible();
   expect((await context.request.get('/api/v1/evidence/'+evidence.id+'/download',{headers})).status()).toBe(200);
   await panel.getByLabel('Printed report identifier').fill(expected.report);await panel.getByLabel('Printed safe identifier').fill(expected.site);
-  await panel.getByLabel('Source interval start (UTC)').fill('2026-10-14T02:00:00.000Z');await panel.getByLabel('Source interval end (UTC)').fill('2026-10-15T02:00:00.000Z');
-  await panel.getByLabel('Currency',{exact:true}).fill('USD');await panel.getByLabel('Report total ($)').fill(`${expected.minor.slice(0,-2)||'0'}.${expected.minor.slice(-2).padStart(2,'0')}`);
-  await panel.getByRole('combobox',{name:'Source coverage',exact:true}).selectOption('ONE_MACHINE');await panel.getByLabel('Source coverage statement').fill('Verified closing report for one configured safe and complete printed interval');await panel.getByLabel('Source page for entered fields').fill('1');
+  await panel.getByLabel('Report start (store time)').fill('2026-10-13T22:00');await panel.getByLabel('Report end (store time)').fill('2026-10-14T22:00');
+  await panel.getByLabel('Report total ($)').fill(`${expected.minor.slice(0,-2)||'0'}.${expected.minor.slice(-2).padStart(2,'0')}`);
+  await panel.getByRole('combobox',{name:'What the report covers',exact:true}).selectOption('ONE_MACHINE');await panel.getByLabel('Notes on what it covers (optional)').fill('Verified closing report for one configured safe and complete printed interval');
   await panel.getByRole('button',{name:'Validate source and post if valid'}).click();await expect(panel.getByText('Report posted; history retained. Reconciliation is separate.')).toBeVisible();
   await page.reload();await panel.getByRole('button',{name:'Refresh PNC candidates'}).click();await panel.getByRole('button',{name:/^Candidate 1 /}).click();await expect(panel.getByText(/Status: posted/)).toBeVisible();
   const persisted=await(await context.request.get(endpoint+'/candidates/'+candidate.id,{headers})).json();

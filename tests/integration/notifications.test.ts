@@ -24,6 +24,8 @@ async function event(type='candidate.attention.v1',target=randomUUID(),loc=f.loc
    VALUES($1,$2,$3,'candidate',$4,1,$5,1,jsonb_build_object('id',$6::text,'kind','user'),'{}')`,[f.tenantId,id,loc,target,type,actor]);return id;
 }
 async function drain(){for(let i=0;i<1000;i++){const result=await db.processOneNotificationEvent(worker);if(result.status==='idle')return;expect(result.status).toBe('processed');}throw Error('Backlog exceeded test bound');}
+// Ids and timestamps are random, so leak checks look only at the other fields.
+function visibleText(item: Record<string, unknown>) { return Object.fromEntries(Object.entries(item).filter(([key]) => !['id', 'target_id', 'created_at'].includes(key))); }
 async function list(sessionId=f.owner.sessionId){return db.listPersonalNotifications(runtime,{sessionId});}
 beforeAll(async()=>{
  await isolated.setup();
@@ -100,7 +102,7 @@ it('advance request and manager-created/decision events use real source actor wi
  const a=await db.requestOwnAdvance(runtime,input);await drain();
  const privateItems=(await list(p.sessionId)).items.filter(n=>n.kind==='advance');expect(privateItems).toHaveLength(1);
  expect((await list(required(people.manager).sessionId)).items.filter(n=>n.kind==='advance')).toHaveLength(0);
- expect(JSON.stringify(privateItems)).not.toMatch(/12345|reason|requested_amount|employee_location/);
+ expect(JSON.stringify(privateItems.map(visibleText))).not.toMatch(/12345|reason|requested_amount|employee_location/);
  const row=(await owner.query('SELECT actor FROM bm.notification_inbox WHERE tenant_id=$1 AND id=$2',[f.tenantId,required(privateItems[0]).id])).rows[0];expect(row?.actor.id).toBe(p.user);
  expect(a.id).toBe(required(privateItems[0]).target_id);
  const payload=required((await owner.query("SELECT payload FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2 AND event_type='advance.changed.v1' AND aggregate_version=1",[f.tenantId,a.id])).rows[0]).payload;
@@ -110,7 +112,8 @@ it('advance request and manager-created/decision events use real source actor wi
  expect((await list()).items.filter(n=>n.kind==='advance').some(n=>n.target_id===created.id)).toBe(true);
  expect((await list(p.sessionId)).items.filter(n=>n.kind==='advance')).toHaveLength(3);
  expect((await list(required(people.manager).sessionId)).items.filter(n=>n.kind==='advance')).toHaveLength(0);
- expect(JSON.stringify((await list(p.sessionId)).items)).not.toMatch(/6789|PRIVATE-DECISION/);
+ // Ids and timestamps are random; only the text fields can leak an amount or a reason.
+ expect(JSON.stringify((await list(p.sessionId)).items.map(visibleText))).not.toMatch(/6789|PRIVATE-DECISION/);
 });
 it('Payroll hidden-value invariance and exact-location permissions do not create manager/other employee notification counts',async()=>{
  const manager=required(people.manager),employee=required(people.employee);

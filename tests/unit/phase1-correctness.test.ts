@@ -15,9 +15,14 @@ describe("Phase 1 correctness", () => {
     expect(isNotFutureInstant("2026-11-02T12:16:00Z", now)).toBe(false);
   });
 
-  it("only lets managers and owners confirm amounts above $2,000", () => {
-    expect(confirmLargeAmount("200000", false)).toEqual({ ok: true });
-    expect(confirmLargeAmount("200001", false)).toMatchObject({ ok: false });
+  it("only lets managers and owners confirm amounts above $2,000", async () => {
+    expect(await confirmLargeAmount("200000", false)).toEqual({ ok: true });
+    expect(await confirmLargeAmount("200001", false)).toMatchObject({ ok: false });
+    const asked: string[] = [];
+    expect(await confirmLargeAmount("200001", true, undefined, async (message) => { asked.push(message); return true; })).toEqual({ ok: true });
+    expect(asked).toHaveLength(1);
+    expect(await confirmLargeAmount("200001", true, undefined, async () => false)).toMatchObject({ ok: false });
+    expect(await confirmLargeAmount("200001", true)).toMatchObject({ ok: false });
   });
 });
 

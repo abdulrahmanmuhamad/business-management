@@ -6669,7 +6669,10 @@
             "source_failure",
             "schedule_change",
             "import",
-            "owner_confirmation"
+            "owner_confirmation",
+            "report_replaced",
+            "pos_report_due",
+            "pos_report_missing"
           ]
         },
         "title": {
@@ -13659,7 +13662,10 @@
             "source_failure",
             "schedule_change",
             "import",
-            "owner_confirmation"
+            "owner_confirmation",
+            "report_replaced",
+            "pos_report_due",
+            "pos_report_missing"
           ]
         },
         "title": {

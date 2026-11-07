@@ -1,6 +1,6 @@
 import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } from './pool.js';
 
-export type NotificationKind = 'correction'|'report_revision'|'pnc_issue'|'fuel_issue'|'advance'|'void_summary'|'source_failure'|'schedule_change'|'import'|'owner_confirmation'|'report_replaced';
+export type NotificationKind = 'correction'|'report_revision'|'pnc_issue'|'fuel_issue'|'advance'|'void_summary'|'source_failure'|'schedule_change'|'import'|'owner_confirmation'|'report_replaced'|'pos_report_due'|'pos_report_missing';
 export interface PersonalNotification {
   readonly id:string; readonly created_at:string; readonly kind:NotificationKind;
   readonly title:string; readonly read:boolean; readonly target_id:string;
@@ -39,6 +39,10 @@ export async function processOneNotificationEvent(pool:DatabasePool) {
 }
 export async function scheduleOneVoidSummary(pool:DatabasePool) {
   return withWorkerTransaction(pool,async c=>notificationValue((await c.query<{result:{status:'idle'|'processed'}}>('SELECT bm.notification_schedule_void() AS result')).rows[0]?.result));
+}
+/** One bounded step: a POS report due reminder and/or a next-morning missing-report notice. */
+export async function scheduleOnePosReportReminder(pool:DatabasePool) {
+  return withWorkerTransaction(pool,async c=>notificationValue((await c.query<{result:{status:'idle'|'processed'}}>('SELECT bm.notification_schedule_pos_reminders() AS result')).rows[0]?.result));
 }
 export interface NotificationDispatch {
   readonly status:'claimed';readonly id:string;readonly token:string;readonly channel:'push'|'email';readonly email:string|null;

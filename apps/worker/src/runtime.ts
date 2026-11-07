@@ -10,6 +10,7 @@ import {
   processOneFoundationDelivery,
   processOneNotificationEvent,
   scheduleOneVoidSummary,
+  scheduleOnePosReportReminder,
   notificationDispatchHealthy,
   processOnePncReconciliation,
   processOneOperationalReport,
@@ -74,6 +75,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
       const foundation = await processOneFoundationDelivery(pool);
       const notification = await processOneNotificationEvent(pool);
       await scheduleOneVoidSummary(pool);
+      await scheduleOnePosReportReminder(pool);
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await processOneNotificationDispatch(pool,notificationTransport):{status:'idle'};
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);

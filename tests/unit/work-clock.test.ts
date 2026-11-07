@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { type ClockState, clockIn, clockOut, clockShifts, endBreak, loadClock, nextShift, runningShift, saveClock, startBreak } from "../../apps/web/lib/work-clock";
+
+const shift = { id: "s1", locationId: "L", startsAt: "2026-11-07T11:00:00Z", endsAt: "2026-11-07T23:00:00Z" };
+const at = (iso: string) => Date.parse(iso);
+function started(iso: string): ClockState {
+  const state = clockIn(shift, "E", at(iso));
+  if (state === null) throw new Error("clock in refused");
+  return state;
+}
+
+describe("work clock", () => {
+  it("keeps only published shifts of the location", () => {
+    const items = [
+      { id: "a", state: "published", location_id: "L", starts_at: shift.startsAt, ends_at: shift.endsAt },
+      { id: "b", state: "draft", location_id: "L", starts_at: shift.startsAt, ends_at: shift.endsAt },
+      { id: "c", state: "published", location_id: "M", starts_at: shift.startsAt, ends_at: shift.endsAt },
+      { id: "d", state: "published", location_id: "L", starts_at: "nope", ends_at: shift.endsAt }
+    ];
+    expect(clockShifts(items, "L").map((item) => item.id)).toEqual(["a"]);
+  });
+
+  it("runs only from shift start up to its end", () => {
+    expect(runningShift([shift], at("2026-11-07T10:59:59Z"))).toBeNull();
+    expect(runningShift([shift], at("2026-11-07T11:00:00Z"))?.id).toBe("s1");
+    expect(runningShift([shift], at("2026-11-07T23:00:00Z"))).toBeNull();
+    expect(nextShift([shift], at("2026-11-07T10:00:00Z"))?.id).toBe("s1");
+    expect(nextShift([shift], at("2026-11-07T12:00:00Z"))).toBeNull();
+  });
+
+  it("refuses to clock in outside the shift", () => {
+    expect(clockIn(shift, "E", at("2026-11-07T10:00:00Z"))).toBeNull();
+    expect(clockIn(shift, "E", at("2026-11-07T23:30:00Z"))).toBeNull();
+    expect(clockIn(shift, "E", at("2026-11-07T11:05:00Z"))?.startedAt).toBe("2026-11-07T11:05:00Z");
+  });
+
+  it("records breaks and closes an open break at clock out", () => {
+    let state = started("2026-11-07T11:00:00Z");
+    state = startBreak(state, at("2026-11-07T14:00:00Z"));
+    state = endBreak(state, at("2026-11-07T14:30:00Z"));
+    state = startBreak(state, at("2026-11-07T17:00:00Z"));
+    const result = clockOut(state, shift, at("2026-11-07T17:20:00Z"));
+    expect(result).toMatchObject({ ok: true, startsAt: "2026-11-07T11:00:00Z", endsAt: "2026-11-07T17:20:00Z", endedAtShiftEnd: false });
+    if (result.ok) expect(result.breaks).toEqual([
+      { startsAt: "2026-11-07T14:00:00Z", endsAt: "2026-11-07T14:30:00Z" },
+      { startsAt: "2026-11-07T17:00:00Z", endsAt: "2026-11-07T17:20:00Z" }
+    ]);
+  });
+
+  it("stops the record at the shift end", () => {
+    const state = started("2026-11-07T11:00:00Z");
+    const result = clockOut(state, shift, at("2026-11-08T01:00:00Z"));
+    expect(result).toMatchObject({ ok: true, endsAt: "2026-11-07T23:00:00Z", endedAtShiftEnd: true });
+  });
+
+  it("rejects a zero-length shift record and a missing shift", () => {
+    const state = started("2026-11-07T11:00:00Z");
+    expect(clockOut(state, shift, at("2026-11-07T11:00:00Z"))).toEqual({ ok: false, reason: "too_short" });
+    expect(clockOut(state, null, at("2026-11-07T12:00:00Z"))).toEqual({ ok: false, reason: "shift_missing" });
+    expect(clockOut(state, { ...shift, id: "other" }, at("2026-11-07T12:00:00Z"))).toEqual({ ok: false, reason: "shift_missing" });
+  });
+
+  it("saves, reloads and clears the running clock for one work location", () => {
+    const data = new Map<string, string>();
+    const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => void data.set(key, value), removeItem: (key: string) => void data.delete(key) };
+    const state = started("2026-11-07T11:00:00Z");
+    saveClock(storage, state, "E");
+    expect(loadClock(storage, "E")).toEqual(state);
+    expect(loadClock(storage, "OTHER")).toBeNull();
+    data.set("bm.clock.E", "{not json");
+    expect(loadClock(storage, "E")).toBeNull();
+    saveClock(storage, null, "E");
+    expect(data.size).toBe(0);
+  });
+});

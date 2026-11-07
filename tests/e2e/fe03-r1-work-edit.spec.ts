@@ -205,7 +205,8 @@ for (const sample of [
       let creations = 0;
       page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/me/unscheduled-work')) creations++; });
       await creationForm.getByRole('button', { name: 'Submit For Review' }).click();
-      await expect(page.locator('p[role=alert]')).toContainText('valid, unambiguous location break times');
+      await expect(creationForm.getByLabel('Break start (optional)', { exact: true })).toHaveAttribute('aria-invalid', 'true');
+      await expect(creationForm.locator('.field-error').first()).toContainText(sample.error === 'nonexistent' ? 'does not exist' : 'twice');
       expect(creations).toBe(0);
       const open = async () => { await page.getByRole('heading', { name: 'Own Unscheduled Work', exact: true }).locator('..').getByRole('button', { name: /Unscheduled work/ }).click(); };
       await open();

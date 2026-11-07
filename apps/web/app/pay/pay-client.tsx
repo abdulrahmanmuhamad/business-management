@@ -1,5 +1,6 @@
 "use client";
 
+import { Field, focusFirstInvalid } from "../form-field";
 import { AwaitingOwnerApproval } from '../owner-confirmation-queue';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { ShellRole } from "../../lib/ui-shell";
@@ -14,10 +15,6 @@ interface PayClientProps {
   readonly role: ShellRole;
   readonly timezone?: string;
   readonly personalOnly?: boolean; readonly managerAuthority?: { readonly view: boolean; readonly create: boolean; readonly approve: boolean; readonly discoverPeople: boolean; readonly recordPayment: boolean };
-}
-
-function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
-  return <label className="form-field"><span>{label}</span>{children}</label>;
 }
 
 function Notice({ state }: { readonly state: ApiState }) {
@@ -124,12 +121,14 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint, role, personal]);
 
+  const [advanceErrors, setAdvanceErrors] = useState<Record<string, { amount?: string }>>({});
   async function requestAdvance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const amount = moneyMinorUnits(String(form.get("amount") ?? ""));
-    if (amount === null) return setStatus({ tone: "error", message: "Enter a valid advance amount." });
+    setAdvanceErrors((current) => ({ ...current, own: amount === null ? { amount: "Enter a valid advance amount, like 200.00." } : {} }));
+    if (amount === null) return focusFirstInvalid(formElement, { amount: "x" });
     setBusy(true);
     try {
       await apiSend("/api/v1/me/advances", "POST", {
@@ -153,7 +152,8 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
     const formElement = event.currentTarget;
     const form = new FormData(formElement);
     const amount = moneyMinorUnits(String(form.get("amount") ?? ""));
-    if (amount === null) return setStatus({ tone: "error", message: "Enter a valid advance amount." });
+    setAdvanceErrors((current) => ({ ...current, manager: amount === null ? { amount: "Enter a valid advance amount, like 200.00." } : {} }));
+    if (amount === null) return focusFirstInvalid(formElement, { amount: "x" });
     setBusy(true);
     try {
       await apiSend(`${endpoint}/manager-advances`, "POST", {
@@ -291,7 +291,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
         {!managerAuthority && <form className="module-card module-form" onSubmit={(event) => void requestAdvance(event)}>
           <h2>Own Advance Request</h2>
           <Field label="Work location"><select name="employee_location_id">{ownEmployeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized work assignment ${index + 1}`}</option>)}</select></Field>
-          <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="200.00" /></Field>
+          <Field label="Amount" error={advanceErrors.own?.amount}><input name="amount" inputMode="decimal" placeholder="200.00" /></Field>
           <Field label="Requested date"><input name="requested_date" type="date" defaultValue={today(timezone)} /></Field>
           {role !== 'manager' && <Field label="Notes"><textarea name="notes" rows={3} /></Field>}
           <button className="module-button" disabled={busy} type="submit">Request Advance</button>
@@ -301,7 +301,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
           <h2>Manager-Recorded Advance</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
-          <Field label="Amount"><input name="amount" inputMode="decimal" placeholder="50.00" /></Field>
+          <Field label="Amount" error={advanceErrors.manager?.amount}><input name="amount" inputMode="decimal" placeholder="50.00" /></Field>
           {!managerMode && <Field label="Notes"><textarea name="notes" rows={3} /></Field>}
           <button className="module-button" disabled={busy} type="submit">Record Advance</button>
         </form>}

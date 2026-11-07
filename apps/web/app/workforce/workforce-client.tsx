@@ -17,6 +17,8 @@ import { authorizedWorkBreaks, editedWorkInstant } from '../../lib/work-record-e
 import { locationLocalDateTimeToInstant } from '../../lib/location-local-time';
 import { WorkCorrectionFields } from './work-correction-fields';
 import { ClockCard } from "./clock-card";
+import { Field, focusFirstInvalid } from "../form-field";
+import { readWorkTimes, type WorkTimeErrors } from "../../lib/work-times-form";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { WeeklyWorkforceComparison } from "./weekly-workforce-comparison";
 
@@ -34,9 +36,6 @@ interface WorkforceClientProps { readonly initialDate?: string; readonly teamOnl
 export type { WorkforceCapabilities } from "../../lib/workforce-capabilities";
 import type { WorkforceCapabilities } from "../../lib/workforce-capabilities";
 
-function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
-  return <label className="form-field"><span>{label}</span>{children}</label>;
-}
 
 function Notice({ state }: { readonly state: ApiState }) {
   if (state.message === "") return null;
@@ -166,6 +165,16 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     } finally { setBusy(false); }
   }
 
+  const [timeErrors, setTimeErrors] = useState<Record<string, WorkTimeErrors>>({});
+  /** Reads the start, end and break fields; on a problem shows it beside the field and returns null. */
+  function readTimes(form: FormData, zone: string, key: string, element: HTMLFormElement) {
+    const result = readWorkTimes({ starts_at: String(form.get("starts_at") ?? ""), ends_at: String(form.get("ends_at") ?? ""),
+      break_starts_at: String(form.get("break_starts_at") ?? ""), break_ends_at: String(form.get("break_ends_at") ?? "") }, zone);
+    setTimeErrors((current) => ({ ...current, [key]: result.ok ? {} : result.errors }));
+    if (result.ok) return result;
+    focusFirstInvalid(element, result.errors);
+    return null;
+  }
   function toInstant(value: string, zone = timezone): string | null {
     const result = locationLocalDateTimeToInstant(value, zone);
     return result.ok ? result.instant : null;
@@ -177,20 +186,14 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     const form = new FormData(formElement);
     const zone = scope === 'own' ? String(ownLocations.find(item => String(item.id) === String(form.get('employee_location_id')))?.timezone ?? '') : timezone;
     if (zone === '') return setStatus({ tone: "error", message: "Your work locations are still loading. Try again in a moment." });
-    const startsAt = toInstant(String(form.get("starts_at") ?? ""), zone);
-    const endsAt = toInstant(String(form.get("ends_at") ?? ""), zone);
-    if (startsAt === null || endsAt === null) return setStatus({ tone: "error", message: "Enter valid start and end times." });
-    const breakStart = toInstant(String(form.get("break_starts_at") ?? ""), zone);
-    const breakEnd = toInstant(String(form.get("break_ends_at") ?? ""), zone);
-    if ((breakStart === null) !== (breakEnd === null) ||
-      (String(form.get("break_starts_at") ?? "") !== "" && breakStart === null) ||
-      (String(form.get("break_ends_at") ?? "") !== "" && breakEnd === null)) return setStatus({ tone: "error", message: "Enter both valid, unambiguous location break times or leave both blank." });
+    const times = readTimes(form, zone, `time-${scope}`, formElement);
+    if (times === null) return;
     const body = {
       employee_location_id: String(form.get("employee_location_id") ?? ""),
       shift_assignment_id: String(form.get("shift_assignment_id") ?? ""),
-      starts_at: startsAt,
-      ends_at: endsAt,
-      breaks: breakStart && breakEnd ? [{ starts_at: breakStart, ends_at: breakEnd }] : [],
+      starts_at: times.startsAt,
+      ends_at: times.endsAt,
+      breaks: times.breaks,
       notes: String(form.get("notes") ?? "")
     };
     setBusy(true);
@@ -212,19 +215,13 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     const form = new FormData(formElement);
     const zone = scope === 'own' ? String(ownLocations.find(item => String(item.id) === String(form.get('employee_location_id')))?.timezone ?? '') : timezone;
     if (zone === '') return setStatus({ tone: "error", message: "Your work locations are still loading. Try again in a moment." });
-    const startsAt = toInstant(String(form.get("starts_at") ?? ""), zone);
-    const endsAt = toInstant(String(form.get("ends_at") ?? ""), zone);
-    if (startsAt === null || endsAt === null) return setStatus({ tone: "error", message: "Enter valid start and end times." });
-    const breakStart = toInstant(String(form.get("break_starts_at") ?? ""), zone);
-    const breakEnd = toInstant(String(form.get("break_ends_at") ?? ""), zone);
-    if ((breakStart === null) !== (breakEnd === null) ||
-      (String(form.get("break_starts_at") ?? "") !== "" && breakStart === null) ||
-      (String(form.get("break_ends_at") ?? "") !== "" && breakEnd === null)) return setStatus({ tone: "error", message: "Enter both valid, unambiguous location break times or leave both blank." });
+    const times = readTimes(form, zone, `unscheduled-${scope}`, formElement);
+    if (times === null) return;
     const body = {
       employee_location_id: String(form.get("employee_location_id") ?? ""),
-      starts_at: startsAt,
-      ends_at: endsAt,
-      breaks: breakStart && breakEnd ? [{ starts_at: breakStart, ends_at: breakEnd }] : [],
+      starts_at: times.startsAt,
+      ends_at: times.endsAt,
+      breaks: times.breaks,
       reason: String(form.get("reason") ?? "").trim()
     };
     setBusy(true);
@@ -351,9 +348,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <Field label="Work location"><select name="employee_location_id" value={personal ? String(ownTimeLocation?.id ?? '') : undefined} onChange={event => { if (personal) setOwnTimeLocationSelection(event.target.value); }}>{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
           <Field label="Shift assignment"><select name="shift_assignment_id" key={personal ? String(ownTimeLocation?.id ?? '') : 'management-own-time'} required={personal}>{ownTimeAssignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{personal ? `${String(item.location_label ?? ownTimeLocation?.location_name ?? 'Authorized location')} · ${new Date(String(item.starts_at)).toLocaleString('en-US', { timeZone: String(item.timezone ?? timezone) })} · ${String(item.timezone ?? timezone)}` : `${valueOf(item, "local_date")} ${displayDateTime(item.starts_at)}`}</option>)}</select></Field>
           {personal && ownTimeAssignments.length === 0 && <p className="field-note">No current published shift for this work location. Use Own Unscheduled Work below when requesting review of unscheduled work.</p>}
-          <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End"><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
+          <Field label="Start" error={timeErrors["time-own"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
+          <Field label="End" error={timeErrors["time-own"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">Submit Own Time</button>
         </form>}
@@ -363,9 +360,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
           <Field label="Shift assignment"><select name="shift_assignment_id">{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "local_date")} {displayDateTime(item.starts_at)}</option>)}</select></Field>
-          <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End"><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
+          <Field label="Start" error={timeErrors["time-location"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
+          <Field label="End" error={timeErrors["time-location"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-location"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-location"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Notes"><textarea name="notes" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit Selected Employee Time</button>
         </form> : null}
@@ -375,9 +372,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "own")}>
           <h2>Own Unscheduled Work</h2>
           <Field label="Work location"><select name="employee_location_id">{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
-          <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End"><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
+          <Field label="Start" error={timeErrors["unscheduled-own"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
+          <Field label="End" error={timeErrors["unscheduled-own"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["unscheduled-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["unscheduled-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Reason"><textarea name="reason" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit For Review</button>
         </form>}
@@ -386,9 +383,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <h2>Manager Unscheduled Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeOptions.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")||`Own work location ${index+1}`}</option>)}</select></Field>
-          <Field label="Start"><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End"><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)"><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)"><input name="break_ends_at" type="datetime-local" /></Field></div>
+          <Field label="Start" error={timeErrors["unscheduled-location"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
+          <Field label="End" error={timeErrors["unscheduled-location"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["unscheduled-location"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["unscheduled-location"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
           <Field label="Reason"><textarea name="reason" rows={3} /></Field>
           <button className="module-button" disabled={busy} type="submit">Submit Manager Entry</button>
         </form> : null}

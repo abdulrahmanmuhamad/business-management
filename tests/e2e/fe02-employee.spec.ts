@@ -361,3 +361,22 @@ test('FE02 5c clock in and out keeps breaks inside the running shift', async ({ 
     expect(logs.items.length).toBeGreaterThan(0);
   } finally { await context.close(); await pool.end(); }
 });
+
+test('FE02 5d hours form shows the problem beside the field', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'fe02-field-errors'), loc = target.locations[0];
+  const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'fe02-field-errors-worker'); await published(pool, target, employee);
+  const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
+  try {
+    await page.goto(`/workforce?location=${loc}`); const time = form(page, 'Own Time Log');
+    await time.getByLabel('Start', { exact: true }).fill('2026-11-07T09:00'); await time.getByLabel('End', { exact: true }).fill('2026-11-07T08:00');
+    await time.getByRole('button', { name: 'Submit Own Time' }).click();
+    const end = time.getByLabel('End', { exact: true });
+    await expect(end).toHaveAttribute('aria-invalid', 'true');
+    await expect(time.locator('.field-error')).toHaveText('The end must be after the start.');
+    await expect(end).toBeFocused();
+    await time.getByLabel('End', { exact: true }).fill('2026-11-07T10:00'); await time.getByLabel('Break start (optional)').fill('2026-11-07T09:30');
+    await time.getByRole('button', { name: 'Submit Own Time' }).click();
+    await expect(time.getByLabel('Break end (optional)')).toHaveAttribute('aria-invalid', 'true');
+    await expect(time.locator('.field-error')).toHaveCount(1);
+  } finally { await context.close(); await pool.end(); }
+});

@@ -43,7 +43,7 @@ for (const width of [1280, 390]) test(`BM-024B persisted Fuel, date context and 
     await page.getByRole("link", { name: "POS & Sales", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`date=${date}.*module=pos`));
     await page.reload();
-    await expect(page.getByRole("heading", { name: "POS Reports And Evidenced Sales" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "POS reports", exact: true })).toBeVisible();
     for (const input of await page.getByLabel("Business date", { exact: true }).all()) await expect(input).toHaveValue(date);
     await page.getByRole("link", { name: "PNC Reports & Comparison", exact: true }).click();
     await expect(page.getByRole("note")).toContainText("does not filter or change period membership");
@@ -75,7 +75,7 @@ test("BM-024B delayed persisted Fuel response cannot restore a closed module", a
     });
     await page.goto(`/operations?location=${location}&module=fuel`); await requested;
     await page.getByRole("link", { name: "POS & Sales", exact: true }).click(); release();
-    await expect(page.getByRole("heading", { name: "POS Reports And Evidenced Sales" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "POS reports", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Fuel worksheet" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Save Fuel contribution" })).toHaveCount(0);
   } finally { release(); await context.close(); await pool.end(); }

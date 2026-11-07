@@ -322,7 +322,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="pos-heading">
         <p className="module-eyebrow">{locationName}</p>
-        <h1 id="pos-heading">POS Reports And Evidenced Sales</h1>
+        <h1 id="pos-heading">POS reports</h1>
         <p>Upload POS evidence, submit a receipt record and enter exact gross and void sales. Report receipt is separate from reconciliation.</p>
       </section>
       <Notice state={status} />

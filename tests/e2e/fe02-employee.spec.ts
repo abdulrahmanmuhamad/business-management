@@ -37,7 +37,7 @@ for (const width of [390, 768, 1280, 1440]) test(`FE02 genuine employee OTP, all
   const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' }), page = await context.newPage();
   try {
     await otp(page, email);
-    const routes = [ ['', /Welcome back/u], ['schedule', 'My Schedule'], ['operations', 'Daily Operations'], ['my-entries', 'My Entries'], ['workforce', 'My Hours'], ['pay', 'My Pay & Advances'], ['pos', 'POS Reports And Evidenced Sales'], ['notifications', 'Notifications'], ['account/security', 'Security'] ] as const;
+    const routes = [ ['', /Welcome back/u], ['schedule', 'My Schedule'], ['operations', 'Daily Operations'], ['my-entries', 'My Entries'], ['workforce', 'My Hours'], ['pay', 'My Pay & Advances'], ['pos', 'POS reports'], ['notifications', 'Notifications'], ['account/security', 'Security'] ] as const;
     {
       await page.setViewportSize({ width, height: 900 });
       for (const [route, heading] of routes) {

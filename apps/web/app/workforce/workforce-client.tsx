@@ -318,12 +318,12 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const ownTimeAssignments = personal ? assignments.filter(item => ownTimeLocation !== undefined &&
     item.state === 'published' && item.location_id === ownTimeLocation.location_id) : assignments;
 
-  if (denied) return <section className="module-card"><h1>{personal ? 'My Hours' : 'Schedule And Workforce'}</h1><p role="alert">Access denied or revoked. Protected hours information and submission controls have been cleared.</p><a className="text-link" href="/workforce">Reload current hours access</a></section>;
+  if (denied) return <section className="module-card"><h1>{personal ? 'My Hours' : 'Hours'}</h1><p role="alert">Access denied or revoked. Protected hours information and submission controls have been cleared.</p><a className="text-link" href="/workforce">Reload current hours access</a></section>;
   return (
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="workforce-heading">
         <p className="module-eyebrow">{locationName}</p>
-        <h1 id="workforce-heading">{personal ? 'My Hours' : 'Schedule And Workforce'}</h1>
+        <h1 id="workforce-heading">{personal ? 'My Hours' : 'Hours'}</h1>
         <p>{personal ? 'Compare your published plan with recorded work, breaks and review status. Submit your time or request review of unscheduled work below.' : 'Use published assignments and employee-location records to submit time, unscheduled work, rates and payday configuration.'} These records are not physical attendance claims.</p>
       </section>
       <div className="module-toolbar">

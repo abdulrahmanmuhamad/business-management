@@ -776,7 +776,7 @@ export function ScheduleClient({
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="schedule-heading">
         <p className="module-eyebrow">{locationName}</p>
-        <h1 id="schedule-heading">Schedules And Access Windows</h1>
+        <h1 id="schedule-heading">Schedule</h1>
         <p>Published shifts drive live access windows. These screens show assignments and schedule setup without claiming physical attendance.</p>
       </section>
       <Notice state={status} />

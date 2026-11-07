@@ -165,7 +165,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team workspace">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
           {content}
         </div> : owner ? <div className="owner-surface">
-          {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Workforce & Pay">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
+          {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
           {active === 'settings' && <a className="text-link" href={`/administration?location=${selection.value}&view=modules`}>Administration →</a>}
           {content}
         </div> : content}

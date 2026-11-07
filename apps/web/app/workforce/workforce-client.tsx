@@ -16,6 +16,7 @@ import {
 import { authorizedWorkBreaks, editedWorkInstant } from '../../lib/work-record-edit';
 import { locationLocalDateTimeToInstant } from '../../lib/location-local-time';
 import { WorkCorrectionFields } from './work-correction-fields';
+import { ClockCard } from "./clock-card";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { WeeklyWorkforceComparison } from "./weekly-workforce-comparison";
 
@@ -340,6 +341,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <section className="module-card"><h2>{teamOnly ? 'Team workforce access' : 'Personal workforce access'}</h2><p className="field-note">Management controls are hidden because the current server policy does not authorize them. {teamOnly ? 'Your own time logs and unscheduled-work requests remain in My Workspace.' : 'Your own time logs and unscheduled-work records remain available below.'}</p></section>
       ) : null}
 
+      {personal && !teamOnly && ownTimeLocation !== undefined && <ClockCard employeeLocationId={String(ownTimeLocation.id)}
+        locationId={String(ownTimeLocation.location_id)} timezone={String(ownTimeLocation.timezone ?? timezone)}
+        assignments={assignments} onSaved={() => load()} />}
       <div className="module-grid module-grid--two">
         {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
           <h2>Own Time Log</h2>

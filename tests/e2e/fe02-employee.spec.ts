@@ -333,3 +333,31 @@ for (const route of ['pay', 'workforce'] as const) test(`FE02 confirmed session 
     else await expect(page.getByRole('heading', { name: 'Planned versus recorded week', exact: true })).toHaveCount(0);
   } finally { release(); await context.close(); await pool.end(); await inspect.end(); }
 });
+
+test('FE02 5c clock in and out keeps breaks inside the running shift', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'fe02-clock'), loc = target.locations[0];
+  const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'fe02-clock-worker'); await published(pool, target, employee);
+  const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
+  try {
+    await page.goto(`/workforce?location=${loc}`);
+    const clock = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Clock in / Clock out', exact: true }) });
+    await expect(clock.getByText('Your shift is on now')).toBeVisible();
+    await clock.getByRole('button', { name: 'Clock in', exact: true }).click();
+    await expect(clock.getByText('Clocked in since')).toBeVisible();
+    await expect(clock.getByRole('button', { name: 'Clock in', exact: true })).toHaveCount(0);
+    await page.reload();
+    await expect(clock.getByText('Clocked in since')).toBeVisible();
+    await clock.getByRole('button', { name: 'Start break', exact: true }).click();
+    await expect(clock.getByText('On break since')).toBeVisible();
+    await clock.getByRole('button', { name: 'End break', exact: true }).click();
+    await expect(clock.getByText('Breaks taken: 0')).toHaveCount(0);
+    await page.waitForTimeout(1500);
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/time-logs' && response.request().method() === 'POST');
+    await clock.getByRole('button', { name: 'Clock out', exact: true }).click();
+    expect((await saved).status()).toBe(201);
+    await expect(clock.getByText('Clocked out. Your time is saved.')).toBeVisible();
+    await expect(clock.getByRole('button', { name: 'Clock in', exact: true })).toBeVisible();
+    const logs = await (await context.request.get('/api/v1/me/time-logs', { headers })).json() as { items: unknown[] };
+    expect(logs.items.length).toBeGreaterThan(0);
+  } finally { await context.close(); await pool.end(); }
+});

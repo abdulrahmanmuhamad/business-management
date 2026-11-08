@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion, changeLocationAssignment, createPayout, createSafeDrop, executeFoundationCounterCommand, withTenantTransaction } from '../../packages/database/dist/index.js';
-import { actorContext, createHttpTenant, createTenantActor, grantOperations, inspectionPool, mutationHeaders, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+import { actorContext, createHttpTenant, createTenantActor, grantOperations, inspectionPool, mutationHeaders, runtimePool, type HttpActor, type HttpTenant, grantTemporaryCoverage } from './bm013-http-helpers';
 import { monday, moveDate } from '../../apps/web/lib/employee-presentation';
 
 const headers = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };
@@ -379,5 +379,24 @@ test('FE02 5d hours form shows the problem beside the field', async ({ browser }
     await time.getByRole('button', { name: 'Submit Own Time' }).click();
     await expect(time.getByLabel('Break end (optional)')).toHaveAttribute('aria-invalid', 'true');
     await expect(time.locator('.field-error')).toHaveCount(1);
+  } finally { await context.close(); await pool.end(); }
+});
+
+test('FE02 clock in and out under temporary coverage sends an unscheduled-work request', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'fe02-clock-coverage'), loc = target.locations[0];
+  const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'fe02-clock-coverage-worker');
+  await grantTemporaryCoverage(pool, target, employee, loc);
+  const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
+  try {
+    await page.goto(`/workforce?location=${loc}`);
+    const clock = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Clock in / Clock out', exact: true }) });
+    await expect(clock.getByText('Your temporary coverage is on now')).toBeVisible();
+    await clock.getByRole('button', { name: 'Clock in', exact: true }).click();
+    await expect(clock.getByText('Clocked in since')).toBeVisible();
+    await page.waitForTimeout(1500);
+    const sent = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/unscheduled-work' && response.request().method() === 'POST');
+    await clock.getByRole('button', { name: 'Clock out', exact: true }).click();
+    expect((await sent).status()).toBe(201);
+    await expect(page.getByRole('status').filter({ hasText: 'sent to a manager for approval' })).toBeVisible();
   } finally { await context.close(); await pool.end(); }
 });

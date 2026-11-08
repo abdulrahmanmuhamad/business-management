@@ -98,12 +98,12 @@ test("BM-024B cancellation conflict retains the proposal and refreshes authorize
     const reason = page.getByLabel("Reason", { exact: true }); await reason.fill("Synthetic retained cancellation proposal");
     const corrected = await context.request.post(`${root}/safe-drops/${id}/corrections`, { headers: { ...mutationHeaders(randomUUID()), ...headers }, data: { occurred_at: now, category: "Reg Safe", pnc_machine_id: null, notes: "", evidence_ids: [], expected_version: 1, amount: { currency: "USD", minor_units: "101" } } });
     expect(corrected.status()).toBe(200);
-    page.once("dialog", dialog => void dialog.accept()); await page.getByRole("button", { name: "Cancel Safe Drop", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel Safe Drop", exact: true }).click(); await page.getByRole("dialog").getByRole("button", { name: "Cancel Safe Drop", exact: true }).click();
     await expect(page.getByText(/This record changed\. Your editable proposal is retained/)).toBeVisible();
     await expect(reason).toHaveValue("Synthetic retained cancellation proposal");
     await expect(panel.getByRole("button").filter({ hasText: "USD 1.01" })).toBeVisible();
     await expect(page.locator(".revision-item")).toHaveCount(2);
-    page.once("dialog", dialog => void dialog.accept()); await page.getByRole("button", { name: "Cancel Safe Drop", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel Safe Drop", exact: true }).click(); await page.getByRole("dialog").getByRole("button", { name: "Cancel Safe Drop", exact: true }).click();
     await expect(page.getByText(/Safe Drop cancelled and retained in history/)).toBeVisible();
     await expect(page.locator(".revision-item")).toHaveCount(3);
     const retained = await (await context.request.get(`${root}/safe-drops/${id}`, { headers })).json();

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { useToast } from "../toast";
 import { apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
 import { storeTimeText } from "../../lib/pnc-review-form";
 import {
@@ -28,6 +29,7 @@ export function ClockCard({ employeeLocationId, locationId, timezone, assignment
   const [state, setState] = useState<ClockState | null>(null);
   const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const toast = useToast();
   const shifts = useMemo(() => clockShifts(assignments, locationId), [assignments, locationId]);
 
   useEffect(() => {
@@ -68,9 +70,9 @@ export function ClockCard({ employeeLocationId, locationId, timezone, assignment
       }, idempotencyKey("clock-out"));
       update(null);
       await onSaved();
-      setMessage({ tone: "success", text: result.endedAtShiftEnd
+      toast.success(result.endedAtShiftEnd
         ? "Time saved up to the end of your shift. Request any extra time under Own Unscheduled Work."
-        : "Clocked out. Your time is saved." });
+        : "Clocked out. Your time is saved.");
     } catch (error) {
       setMessage({ tone: "error", text: error instanceof Error ? error.message : "Your time was not saved. Your clock is still running; try again." });
     } finally { setBusy(false); }

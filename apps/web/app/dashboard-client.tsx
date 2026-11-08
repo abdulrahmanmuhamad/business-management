@@ -1,4 +1,5 @@
 'use client';
+import { Skeleton } from "./skeleton";
 import { useState } from 'react';
 import { dashboardModules, summaryLabels, type Dashboard } from './dashboard-model';
 import { displayDateTime, displayMoney } from './module-client-utils';
@@ -29,7 +30,7 @@ function SummaryRead({ selection, date, cursor, onNext }: { readonly selection: 
   const data = read.data;
   const items = data === null ? [] : 'items' in data ? data.items : [data];
   return <div className="module-stack" aria-busy={read.loading}>
-    {read.loading && <p className="ui-status ui-status--loading" role="status">Loading current operational sources…</p>}
+    {read.loading && <><p className="ui-status ui-status--loading" role="status">Loading current operational sources…</p><Skeleton block /></>}
     {read.error && <p role="alert">{read.error}</p>}
     <div><button className="module-button module-button--secondary" disabled={read.loading} onClick={() => void read.refresh()}>{read.error ? 'Retry dashboard' : 'Refresh dashboard'}</button></div>
     {data !== null && items.length === 0 && <p role="status">No locations are available under your current dashboard permissions.</p>}

@@ -66,9 +66,9 @@ test('FE03-MAND-QA-01 manager corrects then cancels Safe Drop without reopening'
     }
     await expect(correction(page)).toBeVisible(); await expect(cancellation(page)).toBeVisible();
     await cancellation(page).locator('textarea[name=reason]').fill('Focused authorized cancellation');
-    page.once('dialog', dialog => dialog.accept());
     const cancelledResponse = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/safe-drops/${original.id}/cancellation`));
     await cancellation(page).getByRole('button', { name: 'Cancel Safe Drop', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel Safe Drop', exact: true }).click();
     const cancelled = await cancelledResponse; expect(cancelled.status()).toBe(200);
     expect(await f.head(original.id)).toMatchObject({ current_version: 3, current_state: 'cancelled', amount_minor_units: '2450', original_author_id: f.manager.membershipId });
     const historyResponse = await f.ctx.request.get(`${f.path(f.a, original.id)}/revisions?limit=50`, { headers: reads }); expect(historyResponse.status()).toBe(200);

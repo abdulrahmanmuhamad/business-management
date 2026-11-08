@@ -270,7 +270,8 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 :root[data-theme="dark"] { color-scheme: dark; }
 /*
  * Screen sizes (three layouts):
- *   phone   max-width: 48rem   (768px)  - one column, bottom tab bar / menu
+ *   phone   up to 48rem (768px) - one column, bottom tab bar / menu (employee and manager page layouts
+ *           switch at 767px, so 768px wide screens such as a tablet in portrait keep the wider page layout)
  *   tablet  max-width: 64rem  (1024px)  - condensed sidebar, two columns
  *   desktop above 64rem                 - full sidebar and grids
  * Two refinements for very narrow phones stay at 30rem and 22rem (top bar and location switcher only).

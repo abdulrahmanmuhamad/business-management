@@ -2,10 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useToast } from "../toast";
-import { apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
+import { apiGet, apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
 import { storeTimeText } from "../../lib/pnc-review-form";
 import {
-  clockIn, clockOut, clockShifts, endBreak, loadClock, nextShift, runningShift, saveClock, startBreak, type ClockState
+  clockCoverage, clockIn, clockOut, clockShifts, endBreak, loadClock, nextShift, runningShift, saveClock, startBreak, type ClockState
 } from "../../lib/work-clock";
 
 interface ClockCardProps {
@@ -18,19 +18,31 @@ interface ClockCardProps {
 
 const problems = {
   too_short: "You just clocked in. Wait a moment, then clock out.",
-  shift_missing: "Your shift is no longer published. Ask a manager, or use Own Unscheduled Work below."
+  shift_missing: "Your shift or coverage is no longer active. Ask a manager, or use Own Unscheduled Work below."
 } as const;
 
 const currentTime = (): number => Date.now();
 
-/** Clock in / Clock out for the shift running now. Breaks and the finished record stay inside that shift. */
+/**
+ * Clock in / Clock out for the shift (or temporary coverage) running now. Breaks and the finished record stay inside it.
+ * Shift time is saved as a time record; coverage time goes to a manager as an unscheduled-work request.
+ */
 export function ClockCard({ employeeLocationId, locationId, timezone, assignments, onSaved }: ClockCardProps) {
   const [now, setNow] = useState<number>(() => currentTime());
   const [state, setState] = useState<ClockState | null>(null);
   const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
-  const shifts = useMemo(() => clockShifts(assignments, locationId), [assignments, locationId]);
+  const [coverageItems, setCoverageItems] = useState<readonly ApiRecord[]>([]);
+  const shifts = useMemo(() => [...clockShifts(assignments, locationId), ...clockCoverage(coverageItems, locationId)], [assignments, coverageItems, locationId]);
+
+  useEffect(() => {
+    let live = true;
+    void apiGet<{ items?: ApiRecord[] }>("/api/v1/me/coverage-grants?limit=100")
+      .then((page) => { if (live) setCoverageItems(page.items ?? []); })
+      .catch(() => { /* no coverage list: shifts still work */ });
+    return () => { live = false; };
+  }, []);
 
   useEffect(() => {
     const handle = window.setTimeout(() => setState(loadClock(window.localStorage, employeeLocationId)), 0);
@@ -60,19 +72,24 @@ export function ClockCard({ employeeLocationId, locationId, timezone, assignment
     if (!result.ok) return setMessage({ tone: "error", text: problems[result.reason] });
     setBusy(true);
     try {
-      await apiSend("/api/v1/me/time-logs", "POST", {
-        employee_location_id: employeeLocationId,
-        shift_assignment_id: state.shiftId,
-        starts_at: result.startsAt,
-        ends_at: result.endsAt,
-        breaks: result.breaks.map((item) => ({ starts_at: item.startsAt, ends_at: item.endsAt })),
-        notes: ""
-      }, idempotencyKey("clock-out"));
+      const breaks = result.breaks.map((item) => ({ starts_at: item.startsAt, ends_at: item.endsAt }));
+      if (state.kind === "coverage") {
+        await apiSend("/api/v1/me/unscheduled-work", "POST", {
+          employee_location_id: employeeLocationId, starts_at: result.startsAt, ends_at: result.endsAt, breaks,
+          reason: "Worked under temporary coverage (clocked in and out)."
+        }, idempotencyKey("clock-out-coverage"));
+      } else {
+        await apiSend("/api/v1/me/time-logs", "POST", {
+          employee_location_id: employeeLocationId, shift_assignment_id: state.shiftId, starts_at: result.startsAt, ends_at: result.endsAt, breaks, notes: ""
+        }, idempotencyKey("clock-out"));
+      }
       update(null);
       await onSaved();
-      toast.success(result.endedAtShiftEnd
-        ? "Time saved up to the end of your shift. Request any extra time under Own Unscheduled Work."
-        : "Clocked out. Your time is saved.");
+      toast.success(state.kind === "coverage"
+        ? "Clocked out. Your coverage time was sent to a manager for approval."
+        : result.endedAtShiftEnd
+          ? "Time saved up to the end of your shift. Request any extra time under Own Unscheduled Work."
+          : "Clocked out. Your time is saved.");
     } catch (error) {
       setMessage({ tone: "error", text: error instanceof Error ? error.message : "Your time was not saved. Your clock is still running; try again." });
     } finally { setBusy(false); }
@@ -85,9 +102,9 @@ export function ClockCard({ employeeLocationId, locationId, timezone, assignment
       {state === null ? (
         <>
           <p className="field-note">{running !== null
-            ? `Your shift is on now (until ${storeTimeText(running.endsAt, timezone)}).`
-            : upcoming !== null ? `Clock in opens when your shift starts: ${storeTimeText(upcoming.startsAt, timezone)}.`
-              : "You have no published shift to clock in to right now."}</p>
+            ? `${running.kind === "coverage" ? "Your temporary coverage" : "Your shift"} is on now (until ${storeTimeText(running.endsAt, timezone)}).`
+            : upcoming !== null ? `Clock in opens when your ${upcoming.kind === "coverage" ? "coverage" : "shift"} starts: ${storeTimeText(upcoming.startsAt, timezone)}.`
+              : "You have no published shift or coverage to clock in to right now."}</p>
           <button className="module-button" type="button" disabled={running === null || busy} onClick={start}>Clock in</button>
         </>
       ) : (
@@ -103,7 +120,7 @@ export function ClockCard({ employeeLocationId, locationId, timezone, assignment
         </>
       )}
       {message !== null && <p className={`module-message module-message--${message.tone}`} role={message.tone === "error" ? "alert" : "status"}>{message.text}</p>}
-      <p className="field-note">Your time is saved as a work record for your shift. It does not prove where you were.</p>
+      <p className="field-note">Shift time is saved as a work record; coverage time goes to a manager for approval. It does not prove where you were.</p>
     </section>
   );
 }

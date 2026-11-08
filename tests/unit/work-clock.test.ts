@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { type ClockState, clockIn, clockOut, clockShifts, endBreak, loadClock, nextShift, runningShift, saveClock, startBreak } from "../../apps/web/lib/work-clock";
+import { type ClockState, clockCoverage, clockIn, clockOut, clockShifts, endBreak, loadClock, nextShift, runningShift, saveClock, startBreak } from "../../apps/web/lib/work-clock";
 
-const shift = { id: "s1", locationId: "L", startsAt: "2026-11-07T11:00:00Z", endsAt: "2026-11-07T23:00:00Z" };
+const shift = { id: "s1", kind: "shift" as const, locationId: "L", startsAt: "2026-11-07T11:00:00Z", endsAt: "2026-11-07T23:00:00Z" };
 const at = (iso: string) => Date.parse(iso);
 function started(iso: string): ClockState {
   const state = clockIn(shift, "E", at(iso));
@@ -58,6 +58,23 @@ describe("work clock", () => {
     expect(clockOut(state, shift, at("2026-11-07T11:00:00Z"))).toEqual({ ok: false, reason: "too_short" });
     expect(clockOut(state, null, at("2026-11-07T12:00:00Z"))).toEqual({ ok: false, reason: "shift_missing" });
     expect(clockOut(state, { ...shift, id: "other" }, at("2026-11-07T12:00:00Z"))).toEqual({ ok: false, reason: "shift_missing" });
+  });
+
+  it("clocks against temporary coverage only when no shift is running", () => {
+    const items = [
+      { id: "c1", status: "active", location_id: "L", starts_at: "2026-11-07T10:00:00Z", ends_at: "2026-11-07T14:00:00Z" },
+      { id: "c2", status: "revoked", location_id: "L", starts_at: "2026-11-07T10:00:00Z", ends_at: "2026-11-07T14:00:00Z" },
+      { id: "c3", status: "active", location_id: "M", starts_at: "2026-11-07T10:00:00Z", ends_at: "2026-11-07T14:00:00Z" }
+    ];
+    const coverage = clockCoverage(items, "L");
+    expect(coverage.map((item) => item.id)).toEqual(["c1"]);
+    expect(runningShift([...coverage, shift], at("2026-11-07T10:30:00Z"))?.kind).toBe("coverage");
+    expect(runningShift([...coverage, shift], at("2026-11-07T12:00:00Z"))?.kind).toBe("shift");
+    const state = clockIn(coverage[0] ?? shift, "E", at("2026-11-07T10:30:00Z"));
+    expect(state?.kind).toBe("coverage");
+    if (state === null) return;
+    expect(clockOut(state, coverage[0] ?? null, at("2026-11-07T11:30:00Z"))).toMatchObject({ ok: true, endsAt: "2026-11-07T11:30:00Z" });
+    expect(clockOut(state, shift, at("2026-11-07T11:30:00Z"))).toEqual({ ok: false, reason: "shift_missing" });
   });
 
   it("saves, reloads and clears the running clock for one work location", () => {

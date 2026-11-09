@@ -2,39 +2,45 @@
 
 import { useEffect, useState } from "react";
 
-type Theme = "auto" | "light" | "dark";
 const key = "bm.theme";
 
-function apply(theme: Theme): void {
-  if (theme === "auto") document.documentElement.removeAttribute("data-theme");
-  else document.documentElement.setAttribute("data-theme", theme);
+function deviceDark(): boolean {
+  try { return window.matchMedia("(prefers-color-scheme: dark)").matches; } catch { return false; }
 }
 
-/** Appearance: follows the device unless the person picks Light or Dark. Kept on this device only. */
-export function ThemeSwitch() {
-  const [theme, setTheme] = useState<Theme>("auto");
+/**
+ * Light / dark toggle in the top bar (sun and moon). Until the person chooses, the page follows the
+ * device setting; the choice is kept on this device.
+ */
+export function ThemeToggle() {
+  const [dark, setDark] = useState(false);
   useEffect(() => {
     const handle = window.setTimeout(() => {
-      try {
-        const saved = window.localStorage.getItem(key);
-        if (saved === "light" || saved === "dark") setTheme(saved);
-      } catch { /* the device default applies */ }
+      let saved: string | null = null;
+      try { saved = window.localStorage.getItem(key); } catch { /* the device default applies */ }
+      setDark(saved === "dark" || (saved !== "light" && deviceDark()));
     }, 0);
     return () => window.clearTimeout(handle);
   }, []);
-  function choose(value: string) {
-    const next: Theme = value === "light" || value === "dark" ? value : "auto";
-    setTheme(next); apply(next);
-    try { if (next === "auto") window.localStorage.removeItem(key); else window.localStorage.setItem(key, next); } catch { /* not saved */ }
+  function toggle() {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.setAttribute("data-theme", next ? "dark" : "light");
+    try { window.localStorage.setItem(key, next ? "dark" : "light"); } catch { /* not saved */ }
   }
   return (
-    <label className="theme-switch">
-      <span>Appearance</span>
-      <select value={theme} onChange={(event) => choose(event.target.value)}>
-        <option value="auto">Match this device</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-    </label>
+    <button type="button" className="theme-toggle" role="switch" aria-checked={dark} aria-label="Dark mode" title={dark ? "Switch to light" : "Switch to dark"} onClick={toggle}>
+      <span className="theme-toggle__icon theme-toggle__icon--sun" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+        </svg>
+      </span>
+      <span className="theme-toggle__icon theme-toggle__icon--moon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+        </svg>
+      </span>
+      <span className="theme-toggle__knob" aria-hidden="true" />
+    </button>
   );
 }

@@ -25,17 +25,23 @@ for (const scheme of ['light', 'dark'] as const) test(`V1 theme ${scheme}: pages
   } finally { await pool.end(); }
 });
 
-test('V1 theme switch changes and keeps the appearance', async ({ browser }) => {
-  const pool = runtimePool(), target = await createHttpTenant(pool, 'v1-theme-switch');
-  const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+for (const [role, width] of [['owner', 1280], ['owner', 390], ['employee', 390]] as const) test(`V1 theme toggle in the top bar works for ${role} at ${width}px and keeps the choice`, async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, `v1-theme-toggle-${role}-${width}`);
+  const actor = role === 'owner' ? target.owner : await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), `v1-theme-toggle-${width}`);
+  const context = await actorContext(browser, actor, 'UTC'), page = await context.newPage();
   try {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: 'light' });
     await page.goto('/');
-    await page.getByLabel('Appearance').selectOption('dark');
+    const toggle = page.getByRole('switch', { name: 'Dark mode' });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await toggle.click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await expect(page.getByLabel('Appearance')).toHaveValue('dark');
-    await page.getByLabel('Appearance').selectOption('auto');
-    await expect(page.locator('html')).not.toHaveAttribute('data-theme', /.+/u);
+    await expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await toggle.click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   } finally { await context.close(); await pool.end(); }
 });

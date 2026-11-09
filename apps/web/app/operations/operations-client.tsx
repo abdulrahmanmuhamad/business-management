@@ -199,6 +199,21 @@ export function OperationsClient({ canManageVendors = false, pncSafe = true, dai
     throw new Error("Enter a valid occurrence date and time.");
   }
 
+  // Lists refresh by themselves when the page comes back into view and every minute, so entries made
+  // by others (an employee on shift) show up without a manual refresh.
+  const refreshLists = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    refreshLists.current = () => {
+      if (!canView || commandPending.current) return;
+      void loadList("safe-drops", "replace"); void loadList("payouts", "replace");
+    };
+  });
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === "visible") refreshLists.current(); };
+    const timer = window.setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
+  }, []);
   const photoRequired = isEmployee && photoRule?.required === true;
   /** A photo is required for employees where the location rule is on; a chosen photo must finish its check first. */
   function photoIssue(status: string, ready: boolean): string {

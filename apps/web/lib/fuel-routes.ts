@@ -1,6 +1,6 @@
 import { largeAmountConfirmed } from "./operations-api";
 import { randomUUID } from "node:crypto";
-import { configureFuel, databaseErrorCode,databaseErrorConstraint, discoverFuel, getFuelWorksheet, mutateFuel, type FuelAction, type FuelCollection } from "@bm/database";
+import { configureFuel, databaseErrorCode,databaseErrorConstraint, discoverFuel, getFuelDay, getFuelTankCapacities, getFuelWorksheet, mutateFuel, saveFuelDay, setFuelTankCapacity, type FuelAction, type FuelCollection } from "@bm/database";
 import { requireSameOrigin,requireSameOriginRead,uuidString } from "./api-security";
 import { authenticatedContext,policyPool } from "./server-context";
 import { posIdempotencyKey,posJsonRequest,readPosJson,posSession } from "./pos-api";
@@ -86,3 +86,55 @@ export function fuelDiscovery(collection:FuelCollection){return async(request:Re
     return success({items:page.items,next_cursor:next});
   }catch(e){return failure(e);}
 };}
+
+/** Tank sizes (gallons). GET for anyone who can see Fuel; PUT { tank_id, capacity_gallons, expected_version } for owners and managers. */
+export async function fuelTankCapacityRoute(request:Request,context:Params){
+  const value=await current(request);if(value instanceof Response)return value;
+  const {locationId}=await context.params;if(uuidString(locationId)===null)return error("NOT_FOUND",404);
+  if(value.policy.supportGrantId!==undefined)return error("NOT_FOUND",404);
+  try{
+    if(request.method==="GET"){
+      if(new URL(request.url).searchParams.size!==0)return error("INVALID_REQUEST",400);
+      return success(await getFuelTankCapacities(policyPool(),{sessionId:value.session.session.id,locationId}));
+    }
+    if(new URL(request.url).searchParams.size!==0||!posJsonRequest(request))return error("INVALID_REQUEST",400);
+    const body=await readPosJson(request).catch(()=>null) as {tank_id?:unknown;capacity_gallons?:unknown;expected_version?:unknown}|null;
+    if(body===null||typeof body!=="object"||Object.keys(body).sort().join(",")!=="capacity_gallons,expected_version,tank_id"||
+      uuidString(body.tank_id)===null||typeof body.capacity_gallons!=="string"||!/^(?:0|[1-9][0-9]{0,7})(?:\.[0-9]{1,6})?$/u.test(body.capacity_gallons)||
+      Number(body.capacity_gallons)<=0||!Number.isSafeInteger(body.expected_version)||Number(body.expected_version)<0)return error("INVALID_REQUEST",400);
+    return success(await setFuelTankCapacity(policyPool(),{sessionId:value.session.session.id,locationId,tankId:String(body.tank_id),
+      capacityGallons:body.capacity_gallons,expectedVersion:Number(body.expected_version)}));
+  }catch(e){return failure(e);}
+}
+
+const GALLONS=/^(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?$/u;
+/** The whole gas readings table for a business day: GET ?business_date=; POST saves the changed cells. */
+export async function fuelDayRoute(request:Request,context:Params){
+  const value=await current(request);if(value instanceof Response)return value;
+  const {locationId}=await context.params;if(uuidString(locationId)===null)return error("NOT_FOUND",404);
+  if(value.policy.supportGrantId!==undefined)return error("NOT_FOUND",404);
+  try{
+    if(request.method==="GET"){
+      const query=new URL(request.url).searchParams,businessDate=query.get("business_date");
+      if([...query.keys()].some(k=>k!=="business_date")||query.getAll("business_date").length!==1||!fuelDate(businessDate))return error("INVALID_REQUEST",400);
+      return success(await getFuelDay(policyPool(),{sessionId:value.session.session.id,locationId,businessDate}));
+    }
+    if(new URL(request.url).searchParams.size!==0||!posJsonRequest(request))return error("INVALID_REQUEST",400);
+    const key=posIdempotencyKey(request);
+    const body=await readPosJson(request).catch(()=>null) as {business_date?:unknown;shift_assignment_id?:unknown;occurred_at?:unknown;reason?:unknown;changes?:unknown}|null;
+    if(key===null||body===null||typeof body!=="object"||Object.keys(body).sort().join(",")!=="business_date,changes,occurred_at,reason,shift_assignment_id"||
+      !fuelDate(body.business_date)||(body.shift_assignment_id!==null&&uuidString(body.shift_assignment_id)===null)||
+      typeof body.occurred_at!=="string"||!Number.isFinite(Date.parse(body.occurred_at))||typeof body.reason!=="string"||body.reason.length>4000||
+      !Array.isArray(body.changes)||body.changes.length<1||body.changes.length>60)return error("INVALID_REQUEST",400);
+    const changes=body.changes.flatMap((item:unknown)=>{
+      const row=item as {tank_id?:unknown;kind?:unknown;gallons?:unknown};
+      return item!==null&&typeof item==="object"&&Object.keys(item).sort().join(",")==="gallons,kind,tank_id"&&uuidString(row.tank_id)!==null&&
+        (row.kind==="opening"||row.kind==="delivery"||row.kind==="closing")&&typeof row.gallons==="string"&&GALLONS.test(row.gallons)
+        ?[{tank_id:String(row.tank_id),kind:row.kind as "opening"|"delivery"|"closing",gallons:row.gallons}]:[];
+    });
+    if(changes.length!==body.changes.length)return error("INVALID_REQUEST",400);
+    return success(await saveFuelDay(policyPool(),{sessionId:value.session.session.id,locationId,businessDate:String(body.business_date),
+      shiftAssignmentId:body.shift_assignment_id===null?null:String(body.shift_assignment_id),changes,occurredAt:new Date(body.occurred_at).toISOString(),
+      reason:body.reason,idempotencyKey:key}));
+  }catch(e){return failure(e);}
+}

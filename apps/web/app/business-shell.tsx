@@ -1,4 +1,4 @@
-import { ThemeSwitch } from "./theme-switch";
+import { ThemeToggle } from "./theme-switch";
 import {
   AccessBadge,
   AppShell,
@@ -100,7 +100,6 @@ export async function BusinessShell({ active, searchParams, children }: Business
             <span>{humanRole}</span>
           </span>
         </div>
-        <ThemeSwitch />
       </>
     }>
       <nav className="primary-navigation" aria-label="Primary navigation">
@@ -139,6 +138,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
       context={<LocationSwitcher key={selection.value} options={options} selectedValue={selection.value} />}
       account={
         <>
+          <ThemeToggle />
           {navigation.some(item => item.id === 'notifications') ? <a className="header-notifications" href="/notifications" aria-label="Notifications"><OutlineIcon name="notifications" /></a> : null}
           <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
             businesses={businesses.map(business => ({ tenantId: business.tenantId, role: business.role }))}

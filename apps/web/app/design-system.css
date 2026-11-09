@@ -357,3 +357,12 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 /* Text for screen readers only */
 .business-date-control { display: grid; gap: var(--space-2); }
 .business-date-control__steps { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* Photo with a Safe Drop or Payout: "Take photo" (camera) and "Choose photo or file" (gallery or files). */
+.entry-photo { position: relative; }
+.entry-photo__label { font-weight: 600; }
+.entry-photo__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.entry-photo__pick { cursor: pointer; min-height: 2.75rem; display: inline-flex; align-items: center; justify-content: center; flex: 1 1 10rem; text-align: center; }
+.entry-photo__input { position: absolute; inset-inline-start: 0; inset-block-start: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+.entry-photo__pick:has(+ .entry-photo__input:focus-visible) { outline: 2px solid var(--focus-ring, currentColor); outline-offset: 2px; }
+.entry-photo__file { overflow-wrap: anywhere; }

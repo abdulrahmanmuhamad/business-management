@@ -1,7 +1,7 @@
 "use client";
 import { Field, focusFirstInvalid } from "../form-field";
 import { useConfirm } from "../confirm-dialog";
-import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from "./entry-photo-field";
+import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto, type EntryPhoto } from "./entry-photo-field";
 import { useConfirmLarge } from "../use-confirm-large";
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
@@ -217,10 +217,19 @@ export function OperationsClient({ canManageVendors = false, pncSafe = true, dai
   const photoRequired = isEmployee && photoRule?.required === true;
   /** A photo is required for employees where the location rule is on; a chosen photo must finish its check first. */
   function photoIssue(status: string, ready: boolean): string {
-    if (status === "uploading" || status === "checking") return "Wait until the photo check finishes, then save.";
+    if (status === "uploading" || status === "checking") return "The photo is still uploading. Try saving again in a moment.";
     if (status === "failed") return "This photo was not accepted. Take another one or remove it.";
     if (photoRequired && !ready) return "Add a photo of the receipt or drop slip before saving.";
     return "";
+  }
+  /** Waits for a photo that is still uploading, showing that the entry will save once it is ready. */
+  async function waitForPhoto(entry: { readonly photo: EntryPhoto; readonly settled: () => Promise<EntryPhoto> },
+    showErrors: (errors: Record<string, string>) => void): Promise<EntryPhoto> {
+    if (entry.photo.status !== "uploading" && entry.photo.status !== "checking") return entry.photo;
+    showErrors({});
+    setStatus({ tone: "idle", message: "Saving as soon as the photo has uploaded…" });
+    commandPending.current = true; setBusy(true);
+    try { return await entry.settled(); } finally { commandPending.current = false; setBusy(false); }
   }
   /** Checks the amount and occurrence time of a new entry and says what is wrong beside each field. */
   function entryProblems(amountText: string, occurredText: string, record?: ApiRecord): { readonly errors: Record<string, string>; readonly occurred: string | null } {
@@ -373,7 +382,9 @@ export function OperationsClient({ canManageVendors = false, pncSafe = true, dai
   async function createSafeDrop(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (commandPending.current) return; const formElement = event.currentTarget, form = new FormData(formElement), amount = moneyMinorUnits(String(form.get("amount") ?? ""));
     const problems = entryProblems(String(form.get("amount") ?? ""), String(form.get("occurred_at") ?? ""));
-    const photoProblem = photoIssue(safePhoto.photo.status, safePhoto.ready);
+    // Save as soon as a photo that is still uploading is ready, instead of making staff tap again.
+    const dropPhoto = await waitForPhoto(safePhoto, setSafeDropErrors);
+    const photoProblem = photoIssue(dropPhoto.status, dropPhoto.status === "ready" && dropPhoto.evidenceId !== null);
     if (photoProblem) problems.errors.photo = photoProblem;
     setSafeDropErrors(problems.errors);
     if (problems.occurred === null || !amount || photoProblem) return focusFirstInvalid(formElement, problems.errors);
@@ -381,7 +392,7 @@ export function OperationsClient({ canManageVendors = false, pncSafe = true, dai
     const category=String(form.get("category"));
     const largeSafeDrop=await confirmLarge(amount,!isEmployee,largeLimit); if(!largeSafeDrop.ok)return setStatus({tone:"error",message:largeSafeDrop.message});
     setBusy(true); commandPending.current = true; const g = generation.current;
-    try { await apiSend(`${endpoint}/safe-drops`, "POST", { occurred_at: occurred, shift_assignment_id: null, category, amount: { currency: "USD", minor_units: amount }, pnc_machine_id: null, notes: String(form.get("notes") ?? ""), evidence_ids: safePhoto.ready && safePhoto.photo.evidenceId ? [safePhoto.photo.evidenceId] : [] }, idempotencyKey("safe-drop")); if (g !== generation.current) return; formElement.reset(); safePhoto.clear(); setAttachment(null); await loadList("safe-drops", "replace"); if (g === generation.current) setStatus({ tone: "success", message: "Safe Drop saved." }); }
+    try { await apiSend(`${endpoint}/safe-drops`, "POST", { occurred_at: occurred, shift_assignment_id: null, category, amount: { currency: "USD", minor_units: amount }, pnc_machine_id: null, notes: String(form.get("notes") ?? ""), evidence_ids: dropPhoto.status === "ready" && dropPhoto.evidenceId ? [dropPhoto.evidenceId] : [] }, idempotencyKey("safe-drop")); if (g !== generation.current) return; formElement.reset(); safePhoto.clear(); setAttachment(null); await loadList("safe-drops", "replace"); if (g === generation.current) setStatus({ tone: "success", message: "Safe Drop saved." }); }
     catch (error) { if (g !== generation.current) return; deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Safe Drop was not saved. Your entries remain in the form." }); } finally { commandPending.current = false; setBusy(false); }
   }
   function safeDropBody(form: FormData, record?: ApiRecord) {
@@ -397,7 +408,7 @@ export function OperationsClient({ canManageVendors = false, pncSafe = true, dai
     const body: ApiRecord = { occurred_at: occurred, method, purpose, ...applicablePayoutFields(form), amount: { currency: "USD", minor_units: amount }, notes: String(form.get("notes") ?? ""), evidence_ids: attachment ? [String(attachment.id)] : attachments(record ?? {}) }; if (!record) body.shift_assignment_id = null;
     return body;
   }
-  async function createPayout(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (commandPending.current) return; const form = event.currentTarget, g = generation.current; const entered = new FormData(form), problems = entryProblems(String(entered.get("amount") ?? ""), String(entered.get("occurred_at") ?? "")); const payoutPhotoProblem = photoIssue(payoutPhoto.photo.status, payoutPhoto.ready); if (payoutPhotoProblem) problems.errors.photo = payoutPhotoProblem; setPayoutErrors(problems.errors); if (Object.keys(problems.errors).length > 0) return focusFirstInvalid(form, problems.errors); commandPending.current = true; setBusy(true); try { const payoutForm: ApiRecord={...payoutBody(entered), evidence_ids: payoutPhoto.ready && payoutPhoto.photo.evidenceId ? [payoutPhoto.photo.evidenceId] : []}; const largePayout=await confirmLarge((payoutForm.amount as {minor_units:string}).minor_units,!isEmployee,largeLimit); if(!largePayout.ok)throw new Error(largePayout.message); await apiSend(`${endpoint}/payouts`, "POST", payoutForm, idempotencyKey("payout")); if (g !== generation.current) return; form.reset(); setNewPayoutVersion(value => value + 1); payoutPhoto.clear(); setAttachment(null); await loadList("payouts", "replace"); if (g === generation.current) setStatus({ tone: "success", message: "Payout saved." }); } catch (error) { if (g !== generation.current) return; deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payout was not saved. Your entries remain in the form." }); } finally { commandPending.current = false; setBusy(false); } }
+  async function createPayout(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (commandPending.current) return; const form = event.currentTarget, g = generation.current; const entered = new FormData(form), problems = entryProblems(String(entered.get("amount") ?? ""), String(entered.get("occurred_at") ?? "")); const paidPhoto = await waitForPhoto(payoutPhoto, setPayoutErrors); const payoutPhotoProblem = photoIssue(paidPhoto.status, paidPhoto.status === "ready" && paidPhoto.evidenceId !== null); if (payoutPhotoProblem) problems.errors.photo = payoutPhotoProblem; setPayoutErrors(problems.errors); if (Object.keys(problems.errors).length > 0) return focusFirstInvalid(form, problems.errors); commandPending.current = true; setBusy(true); try { const payoutForm: ApiRecord={...payoutBody(entered), evidence_ids: paidPhoto.status === "ready" && paidPhoto.evidenceId ? [paidPhoto.evidenceId] : []}; const largePayout=await confirmLarge((payoutForm.amount as {minor_units:string}).minor_units,!isEmployee,largeLimit); if(!largePayout.ok)throw new Error(largePayout.message); await apiSend(`${endpoint}/payouts`, "POST", payoutForm, idempotencyKey("payout")); if (g !== generation.current) return; form.reset(); setNewPayoutVersion(value => value + 1); payoutPhoto.clear(); setAttachment(null); await loadList("payouts", "replace"); if (g === generation.current) setStatus({ tone: "success", message: "Payout saved." }); } catch (error) { if (g !== generation.current) return; deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payout was not saved. Your entries remain in the form." }); } finally { commandPending.current = false; setBusy(false); } }
   async function createVendor(event: FormEvent<HTMLFormElement>) { event.preventDefault(); const form = event.currentTarget, name = String(new FormData(form).get("name") ?? "").trim(); if (!name) return setStatus({ tone: "error", message: "Vendor name is required." }); setBusy(true); try { await apiSend(`${endpoint}/vendors`, "POST", { name, location_ids: [locationId] }, idempotencyKey("vendor")); form.reset(); await load(); setStatus({ tone: "success", message: "Vendor saved." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Vendor was not saved." }); } finally { setBusy(false); } }
   async function open(kind: Selection["kind"], item: ApiRecord) { const g=++detailGeneration.current; setSafeDropRead(null); setStatus({ tone: "idle", message: "Loading record detail..." }); try { const base = `${endpoint}/${kind === "payout" ? "payouts" : "safe-drops"}/${String(item.id)}`, record = await apiGet<ApiRecord>(base); const history=record.projection !== "restricted" ? (await apiGet<PageResult>(`${base}/revisions?limit=50`)).items ?? [] : []; if(g!==detailGeneration.current)return;setSelection({ kind, record }); window.requestAnimationFrame(() => detailPanel.current?.focus()); setRevisions(history); setStatus(idleState); } catch (error) { if (g !== detailGeneration.current) return; deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Record detail could not be loaded." }); } }
   async function recoverConflict(error:unknown,selected:Selection,g:number) {

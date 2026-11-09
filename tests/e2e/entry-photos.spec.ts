@@ -57,7 +57,7 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     }));
     const phonePhoto = Buffer.concat([big, Buffer.from('SEFH'), Buffer.alloc(4096, 7)]);
     const intake = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === `/api/v1/locations/${loc}/entry-photos`);
-    await cash.getByLabel(/Photo of the drop slip/u).setInputFiles({ name: 'drop-slip.jpg', mimeType: 'image/jpeg', buffer: phonePhoto });
+    await cash.getByLabel('Photo of the drop slip: choose photo or file').setInputFiles({ name: 'drop-slip.jpg', mimeType: 'image/jpeg', buffer: phonePhoto });
     const declared = (await intake).postDataJSON() as { media_type: string; byte_size: number };
     expect(declared.media_type).toBe('image/jpeg');
     expect(declared.byte_size).toBeLessThan(phonePhoto.byteLength);
@@ -69,6 +69,14 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     const body = saved.request().postDataJSON() as { evidence_ids: string[] };
     expect(body.evidence_ids).toHaveLength(1);
 
+    // Tapping Save straight after taking the photo saves once the upload has finished: no second tap.
+    await cash.getByLabel('Amount').fill('7.50');
+    const quick = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/locations/${loc}/safe-drops`, { timeout: 60_000 });
+    await cash.getByLabel('Photo of the drop slip: take photo').setInputFiles({ name: 'image.jpg', mimeType: 'image/jpeg', buffer: big });
+    await cash.getByRole('button', { name: 'Save Safe Drop' }).click();
+    const quickSaved = await quick; expect(quickSaved.status()).toBe(201);
+    expect((quickSaved.request().postDataJSON() as { evidence_ids: string[] }).evidence_ids).toHaveLength(1);
+
     // The server refuses an employee entry without a photo even if the screen is bypassed.
     const bypass = await employeeContext.request.post(`/api/v1/locations/${loc}/safe-drops`, { headers: mutationHeaders(), data: {
       occurred_at: new Date().toISOString(), shift_assignment_id: null, category: 'Reg Safe', amount: { currency: 'USD', minor_units: '100' },
@@ -78,6 +86,11 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     // Payout: same rule.
     const pay = form(page, 'New Payout');
     await expect(pay.getByText('Photo of the receipt (required)')).toBeVisible();
+    // Both ways in: the camera, or a photo or file already on the phone.
+    await expect(pay.getByText('Take photo', { exact: true })).toBeVisible();
+    await expect(pay.getByText('Choose photo or file', { exact: true })).toBeVisible();
+    await expect(pay.getByLabel('Photo of the receipt: take photo')).toHaveAttribute('capture', 'environment');
+    await expect(pay.getByLabel('Photo of the receipt: choose photo or file')).not.toHaveAttribute('capture', /.*/u);
 
     // Owner opens the Safe Drop and sees the photo.
     await ownerPage.goto(`/operations?location=${loc}`);

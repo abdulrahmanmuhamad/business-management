@@ -21,15 +21,27 @@ const pause = (ms: number) => new Promise<void>((resolve) => { window.setTimeout
  * `ready` is true once the photo is clean and can be attached to the entry.
  */
 export function useEntryPhoto(locationId: string) {
-  const [photo, setPhoto] = useState<EntryPhoto>(empty);
+  const [photo, setPhotoState] = useState<EntryPhoto>(empty);
+  const latest = useRef<EntryPhoto>(empty);
+  const running = useRef<Promise<void>>(Promise.resolve());
+  const setPhoto = useCallback((next: EntryPhoto | ((current: EntryPhoto) => EntryPhoto)) => {
+    latest.current = typeof next === "function" ? next(latest.current) : next;
+    setPhotoState(latest.current);
+  }, []);
   const generation = useRef(0);
   const preview = useRef<string | null>(null);
   const release = () => { if (preview.current) URL.revokeObjectURL(preview.current); preview.current = null; };
   useEffect(() => () => { generation.current++; release(); }, []);
 
-  const clear = useCallback(() => { generation.current++; release(); setPhoto(empty); }, []);
+  const clear = useCallback(() => { generation.current++; release(); setPhoto(empty); }, [setPhoto]);
 
-  const choose = useCallback(async (picked: File | null) => {
+  const choose = (picked: File | null): Promise<void> => {
+    const work = upload(picked);
+    running.current = work;
+    return work;
+  };
+
+  async function upload(picked: File | null): Promise<void> {
     const g = ++generation.current; release();
     if (picked === null || picked.size === 0) { setPhoto(empty); return; }
     setPhoto({ ...empty, status: "uploading", fileName: picked.name, message: "Preparing the photo…" });
@@ -50,9 +62,9 @@ export function useEntryPhoto(locationId: string) {
       const id = String(intake.id);
       await uploadEvidenceContent(`/api/v1/evidence/${id}/content`, file, idempotencyKey("entry-photo-content"));
       if (g !== generation.current) return;
-      setPhoto((current) => ({ ...current, status: "checking", evidenceId: id, message: "Checking the photo…" }));
+      setPhoto((current) => ({ ...current, status: "checking", evidenceId: id, message: "Finishing the upload…" }));
       for (let attempt = 0; attempt < 60; attempt++) {
-        await pause(attempt < 5 ? 600 : 1500);
+        if (attempt > 0) await pause(attempt < 5 ? 600 : 1500);
         if (g !== generation.current) return;
         const record = await apiGet<ApiRecord>(`/api/v1/evidence/${id}`).catch((error: unknown) => {
           if (error instanceof ApiRequestError && error.status === 409) return null;
@@ -72,27 +84,43 @@ export function useEntryPhoto(locationId: string) {
       setPhoto((current) => ({ ...current, status: "failed", evidenceId: null,
         message: error instanceof Error && error.message ? error.message : "The photo could not be uploaded. Try again." }));
     }
-  }, [locationId]);
+  }
 
-  return { photo, choose, clear, ready: photo.status === "ready" && photo.evidenceId !== null };
+  /** The photo as it is now, or once a running upload has finished. */
+  const settled = useCallback(async (): Promise<EntryPhoto> => {
+    for (;;) {
+      const work = running.current;
+      await work;
+      if (work === running.current) return latest.current;
+    }
+  }, []);
+
+  return { photo, choose, clear, settled, ready: photo.status === "ready" && photo.evidenceId !== null };
 }
 
-/** The photo box in a Safe Drop or Payout form: camera on phones, a preview, and the check status. */
+/** The photo box in a Safe Drop or Payout form: take a photo with the camera, or choose a photo or file. */
 export function EntryPhotoField({ label, required, error, photo, onChoose, onClear }: {
   readonly label: string; readonly required: boolean; readonly error?: string | undefined;
   readonly photo: EntryPhoto; readonly onChoose: (file: File | null) => void; readonly onClear: () => void;
 }) {
-  const inputId = useId(), statusId = useId(), errorId = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const cameraId = useId(), fileId = useId(), statusId = useId(), errorId = useId(), headingId = useId();
+  const camera = useRef<HTMLInputElement>(null), files = useRef<HTMLInputElement>(null);
   const describedBy = [photo.message ? statusId : "", error ? errorId : ""].filter(Boolean).join(" ") || undefined;
+  const reset = () => { if (camera.current) camera.current.value = ""; if (files.current) files.current.value = ""; };
+  const picked = (event: { readonly target: HTMLInputElement }) => onChoose(event.target.files?.[0] ?? null);
   return (
-    <div className="form-field entry-photo">
-      <label htmlFor={inputId}><span>{label}{required ? " (required)" : " (optional)"}</span></label>
-      <input ref={input} id={inputId} name="photo" type="file" accept="image/*,application/pdf" capture="environment"
-        aria-invalid={error ? true : undefined} aria-describedby={describedBy}
-        onChange={(event) => onChoose(event.target.files?.[0] ?? null)} />
+    <div className="form-field entry-photo" role="group" aria-labelledby={headingId}>
+      <span id={headingId} className="entry-photo__label">{label}{required ? " (required)" : " (optional)"}</span>
+      <div className="entry-photo__actions">
+        <label htmlFor={cameraId} className="module-button module-button--secondary entry-photo__pick">Take photo</label>
+        <input ref={camera} id={cameraId} className="entry-photo__input" name="photo_camera" type="file" accept="image/*" capture="environment"
+          aria-label={`${label}: take photo`} aria-invalid={error ? true : undefined} aria-describedby={describedBy} onChange={picked} />
+        <label htmlFor={fileId} className="module-button module-button--secondary entry-photo__pick">Choose photo or file</label>
+        <input ref={files} id={fileId} className="entry-photo__input" name="photo" type="file" accept="image/*,application/pdf"
+          aria-label={`${label}: choose photo or file`} aria-invalid={error ? true : undefined} aria-describedby={describedBy} onChange={picked} />
+      </div>
       {photo.previewUrl ? <span className="entry-photo__preview" role="img" aria-label={`Preview of ${photo.fileName}`}
-        style={{ backgroundImage: `url("${photo.previewUrl}")` }} /> : null}
+        style={{ backgroundImage: `url("${photo.previewUrl}")` }} /> : photo.fileName && photo.status !== "failed" ? <span className="entry-photo__file">{photo.fileName}</span> : null}
       {photo.message ? (
         <span id={statusId} role="status" className={`entry-photo__status entry-photo__status--${photo.status}`}>
           {photo.status === "ready" ? "✓ " : ""}{photo.message}
@@ -100,7 +128,7 @@ export function EntryPhotoField({ label, required, error, photo, onChoose, onCle
       ) : null}
       {photo.status !== "none" ? (
         <button type="button" className="module-button module-button--secondary entry-photo__remove"
-          onClick={() => { onClear(); if (input.current) input.current.value = ""; }}>Remove photo</button>
+          onClick={() => { onClear(); reset(); }}>Remove photo</button>
       ) : null}
       {error ? <span id={errorId} className="field-error" role="alert">{error}</span> : null}
     </div>

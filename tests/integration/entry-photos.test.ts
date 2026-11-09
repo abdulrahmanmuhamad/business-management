@@ -76,17 +76,13 @@ async function cleanPhoto(tenantId: string, locationId: string, sessionId: strin
     actualByteSize: 4, actualChecksumSha256: byte.repeat(64), storageProvider: "local-private",
     storageKey: `tenants/${tenantId}/evidence/${photo.id}/versions/1/original`, idempotencyKey: randomUUID()
   });
-  expect(await getEntryPhotoRecord(runtime, { sessionId, evidenceId: photo.id })).toMatchObject({ status: "quarantined" });
-  const verifier = await inspector.connect();
-  try {
-    await verifier.query("SET ROLE bm_queue_executor");
-    await verifier.query(
-      "UPDATE bm.evidence_objects SET status='clean',version=version+1 WHERE tenant_id=$1 AND id=$2 AND status='quarantined'",
-      [tenantId, photo.id]);
-    await verifier.query("RESET ROLE");
-  } finally { verifier.release(); }
+  // Checked while uploading: the photo is ready at once, with no background job (migration 125).
   expect(await getEntryPhotoRecord(runtime, { sessionId, evidenceId: photo.id }))
     .toMatchObject({ id: photo.id, status: "clean", sensitivity: "operational", purpose: "entry_attachment" });
+  const queued = await inspector.query(
+    `SELECT count(*)::int AS n FROM bm.outbox_deliveries d JOIN bm.outbox_events e ON e.tenant_id=d.tenant_id AND e.id=d.event_id
+      WHERE e.tenant_id=$1 AND e.aggregate_id=$2 AND d.consumer='evidence-verify-job-enqueuer'`, [tenantId, photo.id]);
+  expect(queued.rows[0]?.n).toBe(0);
   return photo.id;
 }
 

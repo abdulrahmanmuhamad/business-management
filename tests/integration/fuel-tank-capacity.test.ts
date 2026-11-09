@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import {
+  applyLocationOperationsPreset, configureFuel,
   addTenantMembership, assignLocation, createDatabasePool, createTenantFoundation, discoverFuel, getFuelDay, getFuelTankCapacities, getFuelWorksheet, saveFuelDay,
   provisionIdentity, provisionTenantPrimaryOwner, setFuelTankCapacity
 } from "@bm/database";
@@ -24,6 +25,34 @@ async function session(userId: string, tenantId: string): Promise<string> {
 }
 
 describe("Fuel tank sizes (migration 124)", () => {
+  it("lets a location manager change fuel types and tank sizes", async () => {
+    const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID(), ownerId = randomUUID(), managerId = randomUUID();
+    await createTenantFoundation(runtime, { tenantId, legalEntityId, locationId, tenantName: "Synthetic manager tank tenant", legalEntityName: "Synthetic manager tank entity",
+      locationName: "Synthetic manager tank station", locationType: "gas_station", timezone: "America/New_York", currency: "USD", currencyPrecision: 2,
+      pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00" });
+    for (const [id, label] of [[ownerId, "owner"], [managerId, "manager"]] as const) {
+      await provisionIdentity(runtime, { id, email: `${label}-${id}@example.invalid`, name: `Synthetic ${label}`, emailVerified: true });
+    }
+    await provisionTenantPrimaryOwner(runtime, tenantId, ownerId);
+    const membershipId = await addTenantMembership(runtime, { tenantId, actorUserId: ownerId, subjectUserId: managerId, role: "manager", idempotencyKey: randomUUID() });
+    await assignLocation(runtime, { tenantId, actorUserId: ownerId, membershipId, locationId, role: "manager", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+    const owner = await session(ownerId, tenantId), manager = await session(managerId, tenantId);
+    // The standard store-manager access the owner gives from People → Manage access.
+    await applyLocationOperationsPreset(runtime, { sessionId: owner, locationId, membershipId, kind: "manager",
+      includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
+    const day = await getFuelDay(runtime, { sessionId: manager, locationId, businessDate: "2026-11-02" });
+    expect(day.can_configure).toBe(true);
+    const tank = day.columns[0]?.tank_id;
+    if (!tank) throw new Error("Missing default tank");
+    await expect(setFuelTankCapacity(runtime, { sessionId: manager, locationId, tankId: tank, capacityGallons: "8000", expectedVersion: 0 }))
+      .resolves.toMatchObject({ capacity_gallons: "8000", version: 1 });
+    // …and add a fuel type with its tank.
+    const grade = await configureFuel(runtime, { sessionId: manager, locationId, kind: "grade", label: "Diesel", active: true,
+      expectedVersion: 0, idempotencyKey: randomUUID() });
+    await expect(configureFuel(runtime, { sessionId: manager, locationId, kind: "tank", gradeId: String(grade.id), label: "Diesel tank",
+      active: true, expectedVersion: 0, idempotencyKey: randomUUID() })).resolves.toMatchObject({ label: "Diesel tank" });
+  });
+
   it("lets owners set tank sizes, shows them to employees, and refuses employees and bad sizes", async () => {
     const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID(), ownerId = randomUUID(), employeeId = randomUUID();
     await createTenantFoundation(runtime, { tenantId, legalEntityId, locationId, tenantName: "Synthetic tank tenant", legalEntityName: "Synthetic tank entity",

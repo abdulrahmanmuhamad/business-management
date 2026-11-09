@@ -221,4 +221,25 @@ GRANT EXECUTE ON FUNCTION bm.get_fuel_tank_capacities(uuid,uuid) TO bm_app;
 GRANT EXECUTE ON FUNCTION bm.set_fuel_tank_capacity(uuid,uuid,uuid,numeric,integer) TO bm_app;
 GRANT EXECUTE ON FUNCTION bm.fuel_day(uuid,uuid,date) TO bm_app;
 GRANT EXECUTE ON FUNCTION bm.fuel_save_day(uuid,uuid,date,uuid,jsonb,timestamptz,text,text) TO bm_app;
+-- Store managers set up fuel types and tank sizes too (owner decision, 8 Nov 2026). The standard
+-- store-manager access includes Operations approval but not the separate Fuel settings action, so a
+-- location manager who may approve Operations at the location may also change Fuel settings there.
+-- Employees and support sessions are unchanged.
+DO $patch$
+DECLARE original text; definition text; anchor text;
+BEGIN
+  original := pg_get_functiondef((SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'bm'::regnamespace AND p.proname = 'fuel_context'));
+  anchor := 'ctx.membership_role,ctx.support_grant_id,location_id,action,ARRAY[''operations.*''],mutation,clock_timestamp());';
+  IF (length(original) - length(replace(original, anchor, ''))) / length(anchor) <> 1 THEN
+    RAISE EXCEPTION 'Unexpected fuel_context definition';
+  END IF;
+  definition := replace(original, anchor, anchor || '
+  IF action=''settings'' AND ctx.membership_role=''manager'' AND ctx.support_grant_id IS NULL
+     AND NOT COALESCE((auth->>''allowed'')::boolean,false) THEN
+    auth:=bm.lock_timekeeping_replay_authority(session_id,ctx.tenant_id,ctx.actor_id,ctx.membership_id,
+      ctx.membership_role,ctx.support_grant_id,location_id,''approve'',ARRAY[''operations.*''],mutation,clock_timestamp());
+  END IF;');
+  EXECUTE definition;
+END $patch$;
+
 REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor;

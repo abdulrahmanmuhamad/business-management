@@ -75,7 +75,7 @@ export interface CommitEvidenceContentInput extends EvidenceActorContext {
 export interface EvidenceMutationResult {
   readonly evidence_id: string;
   readonly evidence_version: number;
-  readonly status: "quarantined" | "rejected";
+  readonly status: "quarantined" | "rejected" | "clean";
   readonly audit_id: string;
   readonly outbox_event_id: string;
 }

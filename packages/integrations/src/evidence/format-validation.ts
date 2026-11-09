@@ -520,16 +520,27 @@ function validatePng(bytes: Uint8Array): void {
   }
 }
 
+export interface EvidenceFormatValidationOptions {
+  /**
+   * When false, a JPEG gets the full structural check (markers, frame, scan headers, dimension and
+   * pixel limits, nothing after the end) without decoding every pixel. Used for Safe Drop and Payout
+   * photos, which are only shown in browsers; anything read by OCR keeps the full decode.
+   */
+  readonly decodePixels?: boolean;
+}
+
 export async function validateEvidenceBinaryFormat(
   mediaType: Exclude<EvidenceMediaType, "text/csv">,
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  options: EvidenceFormatValidationOptions = {}
 ): Promise<void> {
   switch (mediaType) {
     case "application/pdf":
       await validatePdf(bytes);
       return;
     case "image/jpeg":
-      validateJpeg(bytes);
+      if (options.decodePixels === false) preflightJpeg(bytes);
+      else validateJpeg(bytes);
       return;
     case "image/png":
       validatePng(bytes);

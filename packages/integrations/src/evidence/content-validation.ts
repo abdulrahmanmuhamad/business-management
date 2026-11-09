@@ -9,7 +9,8 @@ import {
   maximumEvidenceImageDimension,
   maximumEvidenceImagePixelCount,
   StructuralEvidenceError,
-  validateEvidenceBinaryFormat
+  validateEvidenceBinaryFormat,
+  type EvidenceFormatValidationOptions
 } from "./format-validation.js";
 
 export {
@@ -89,6 +90,7 @@ function canStillBeBinaryFormat(prefix: Uint8Array): boolean {
  */
 export class EvidenceContentInspector {
   readonly #declaration: EvidenceIntakeDeclaration;
+  readonly #options: EvidenceFormatValidationOptions;
   readonly #digest: Hash = createHash("sha256");
   readonly #decoder = new TextDecoder("utf-8", { fatal: true });
   #byteSize = 0n;
@@ -98,8 +100,9 @@ export class EvidenceContentInspector {
   #finished = false;
   #result: Promise<EvidenceContentInspectionResult> | undefined;
 
-  public constructor(declaration: EvidenceIntakeDeclaration) {
+  public constructor(declaration: EvidenceIntakeDeclaration, options: EvidenceFormatValidationOptions = {}) {
     this.#declaration = declaration;
+    this.#options = options;
   }
 
   public observe(chunk: Uint8Array): void {
@@ -165,7 +168,7 @@ export class EvidenceContentInspector {
       }
       this.#binaryChunks = [];
       try {
-        await validateEvidenceBinaryFormat(binaryMediaType, bytes);
+        await validateEvidenceBinaryFormat(binaryMediaType, bytes, this.#options);
       } catch (error) {
         if (error instanceof StructuralEvidenceError) {
           throw new EvidenceContentError("MALFORMED_CONTENT", `${error.format} content is structurally invalid.`);

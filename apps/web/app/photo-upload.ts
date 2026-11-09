@@ -5,11 +5,11 @@
  * (over 16 megapixels or 8192 px a side) and extra camera data stored after the end of the JPEG
  * (Samsung and many other Android phones do this). Before a photo is uploaded it is redrawn in the
  * browser as a plain JPEG, turned the right way up and no larger than `maxSide` pixels on its
- * longest side. PDFs, CSV files and anything the browser cannot read as a picture are sent unchanged.
+ * longest side (2000 px keeps receipts and drop slips sharp while keeping uploads small). PDFs, CSV files and anything the browser cannot read as a picture are sent unchanged.
  */
-export const PHOTO_MAX_SIDE = 2400;
+export const PHOTO_MAX_SIDE = 2000;
 const MAX_PIXELS = 12_000_000;
-const QUALITY = 0.85;
+const QUALITY = 0.82;
 
 export function isPhoto(file: File): boolean {
   return file.type.startsWith("image/") || /\.(jpe?g|png|heic|heif|webp)$/iu.test(file.name);

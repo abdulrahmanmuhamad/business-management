@@ -1,4 +1,5 @@
 "use client";
+import { preparePhotoForUpload } from "../photo-upload";
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -167,10 +168,11 @@ export function MyEntriesClient() {
 
   async function uploadEvidence(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected === null) return;
-    const file = new FormData(event.currentTarget).get("file");
-    if (!(file instanceof File) || file.size < 1) {
+    const chosen = new FormData(event.currentTarget).get("file");
+    if (!(chosen instanceof File) || chosen.size < 1) {
       return setState({ tone: "error", message: "Choose a non-empty PDF, JPEG, PNG or CSV attachment." });
     }
+    const file = await preparePhotoForUpload(chosen);
     const g = detailEpoch.current;
     setBusy(true);
     try {

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { preparePhotoForUpload } from '../photo-upload';
 import { apiGet, apiSend, displayDateTime, displayMoney, minorUnitsToDollars, ApiRequestError, sha256Hex, idempotencyKey, type ApiRecord } from '../module-client-utils';
 import { readPncReview, replaceableReports, storeTimeInput, storeTimeText, type PncReviewErrors } from '../../lib/pnc-review-form';
 /** Plain wording for what the printed report covers (stored values unchanged). */
@@ -44,7 +45,9 @@ export function PncClient({locationId,timezone,canCreate,canReview,membershipId}
  else fail(e);
  }}finally{if(g===generation.current)setBusy(false);}}
  async function inspect(item:ApiRecord){const g=++recordGeneration.current;setSelected(null);setErrors({});setHistory([]);setOperation(null);try{const value=await apiGet<ApiRecord>(endpoint+'/candidates/'+String(item.id));const versions=await apiGet<{items:ApiRecord[]}>(endpoint+'/candidates/'+String(item.id)+'/history');if(g!==recordGeneration.current)return;const processing=await apiGet<ApiRecord>(endpoint+'/candidates/'+String(item.id)+'/status');if(g!==recordGeneration.current)return;setSelected(value);setHistory(versions.items);setOperation(processing);setMessage('');}catch(e){if(g===recordGeneration.current)fail(e);}}
- async function upload(event:FormEvent<HTMLFormElement>){event.preventDefault();const data=new FormData(event.currentTarget);const file=[data.get('original'),data.get('original_camera')].find((item):item is File=>item instanceof File&&item.size>0);if(file===undefined)return;const g=generation.current;setBusy(true);try{
+ async function upload(event:FormEvent<HTMLFormElement>){event.preventDefault();const data=new FormData(event.currentTarget);const chosen=[data.get('original'),data.get('original_camera')].find((item):item is File=>item instanceof File&&item.size>0);if(chosen===undefined)return;const g=generation.current;setBusy(true);try{
+ // PNC reports are read by OCR, so photos keep more detail than entry photos.
+ const file=await preparePhotoForUpload(chosen,3200,0.92);if(g!==generation.current)return;
  const checksum=await sha256Hex(file),signature=JSON.stringify([file.name,file.type,file.size,checksum]);if(g!==generation.current)return;
  if(!pending.current||pending.current.signature!==signature)pending.current={signature,key:idempotencyKey('pnc-original'),contentKey:idempotencyKey('pnc-content')};
  const p=pending.current;

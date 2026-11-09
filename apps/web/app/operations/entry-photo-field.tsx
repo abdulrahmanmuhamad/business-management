@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { preparePhotoForUpload } from "../photo-upload";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey, sha256Hex, uploadEvidenceContent, type ApiRecord } from "../module-client-utils";
 
 export type EntryPhotoStatus = "none" | "uploading" | "checking" | "ready" | "failed";
@@ -28,9 +29,12 @@ export function useEntryPhoto(locationId: string) {
 
   const clear = useCallback(() => { generation.current++; release(); setPhoto(empty); }, []);
 
-  const choose = useCallback(async (file: File | null) => {
+  const choose = useCallback(async (picked: File | null) => {
     const g = ++generation.current; release();
-    if (file === null || file.size === 0) { setPhoto(empty); return; }
+    if (picked === null || picked.size === 0) { setPhoto(empty); return; }
+    setPhoto({ ...empty, status: "uploading", fileName: picked.name, message: "Preparing the photo…" });
+    const file = await preparePhotoForUpload(picked);
+    if (g !== generation.current) return;
     if (!accepted.includes(file.type)) {
       setPhoto({ ...empty, status: "failed", fileName: file.name, message: "Choose a JPEG or PNG photo, or a PDF." }); return;
     }
@@ -84,7 +88,7 @@ export function EntryPhotoField({ label, required, error, photo, onChoose, onCle
   return (
     <div className="form-field entry-photo">
       <label htmlFor={inputId}><span>{label}{required ? " (required)" : " (optional)"}</span></label>
-      <input ref={input} id={inputId} name="photo" type="file" accept="image/jpeg,image/png,application/pdf" capture="environment"
+      <input ref={input} id={inputId} name="photo" type="file" accept="image/*,application/pdf" capture="environment"
         aria-invalid={error ? true : undefined} aria-describedby={describedBy}
         onChange={(event) => onChoose(event.target.files?.[0] ?? null)} />
       {photo.previewUrl ? <span className="entry-photo__preview" role="img" aria-label={`Preview of ${photo.fileName}`}

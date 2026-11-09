@@ -3,7 +3,6 @@ import { expect, test, type Page } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, grantOperations, mutationHeaders, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 import { monday, moveDate } from '../../apps/web/lib/employee-presentation';
-import { validJpegBytes } from '../fixtures/evidence-formats.js';
 
 const form = (page: Page, name: string) => page.locator('form').filter({ has: page.getByRole('heading', { name, exact: true }) });
 
@@ -44,7 +43,24 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     await cash.getByRole('button', { name: 'Save Safe Drop' }).click();
     await expect(cash.locator('.field-error')).toHaveText('Add a photo of the receipt or drop slip before saving.');
 
-    await cash.getByLabel(/Photo of the drop slip/u).setInputFiles({ name: 'drop-slip.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(validJpegBytes) });
+    // A photo like a phone camera makes: 27 megapixels with extra camera data after the end of the JPEG.
+    // The server refuses that file as it is, so the page must redraw it before uploading.
+    const big = Buffer.from(await page.evaluate(async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 6000; canvas.height = 4500;
+      const context = canvas.getContext('2d');
+      if (context === null) throw new Error('No canvas');
+      context.fillStyle = '#f4f1ea'; context.fillRect(0, 0, 6000, 4500);
+      context.fillStyle = '#222'; context.font = '200px sans-serif'; context.fillText('DROP SLIP $125.00', 400, 1200);
+      const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.8); });
+      if (blob === null) throw new Error('No JPEG');
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    }));
+    const phonePhoto = Buffer.concat([big, Buffer.from('SEFH'), Buffer.alloc(4096, 7)]);
+    const intake = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === `/api/v1/locations/${loc}/entry-photos`);
+    await cash.getByLabel(/Photo of the drop slip/u).setInputFiles({ name: 'drop-slip.jpg', mimeType: 'image/jpeg', buffer: phonePhoto });
+    const declared = (await intake).postDataJSON() as { media_type: string; byte_size: number };
+    expect(declared.media_type).toBe('image/jpeg');
+    expect(declared.byte_size).toBeLessThan(phonePhoto.byteLength);
     await expect(cash.getByRole('status').filter({ hasText: 'Photo ready.' })).toBeVisible({ timeout: 60_000 });
     await expect(cash.getByRole('img', { name: 'Preview of drop-slip.jpg' })).toBeVisible();
     const saving = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/locations/${loc}/safe-drops`);

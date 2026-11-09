@@ -1,5 +1,6 @@
 "use client";
 
+import { preparePhotoForUpload } from "../photo-upload";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   apiGet,
@@ -173,8 +174,9 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const picked = form.get("file"), photo = form.get("photo");
-    const file = picked instanceof File && picked.size > 0 ? picked : photo;
-    if (!(file instanceof File) || file.size < 1) return setStatus({ tone: "error", message: "Choose a POS evidence file." });
+    const chosen = picked instanceof File && picked.size > 0 ? picked : photo;
+    if (!(chosen instanceof File) || chosen.size < 1) return setStatus({ tone: "error", message: "Choose a POS evidence file." });
+    const file = await preparePhotoForUpload(chosen);
     if (busy || denied.current || mutationsPaused) return;
     const g = generation.current;
     setBusy(true);

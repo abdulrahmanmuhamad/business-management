@@ -630,4 +630,6 @@ GRANT EXECUTE ON FUNCTION bm.record_entry_photo_reconciliation_marker(uuid,uuid,
 GRANT EXECUTE ON FUNCTION bm.get_entry_photo_record(uuid,uuid) TO bm_app;
 GRANT EXECUTE ON FUNCTION bm.get_entry_photo_rule(uuid,uuid) TO bm_app;
 GRANT EXECUTE ON FUNCTION bm.set_entry_photo_rule(uuid,uuid,boolean,integer) TO bm_app;
+-- First-business setup runs as its own owner role and starts the new location with the rule on.
+GRANT EXECUTE ON FUNCTION bm.entry_photo_rule_default(uuid,uuid) TO bm_bootstrap_owner;
 REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor;

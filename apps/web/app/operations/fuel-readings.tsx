@@ -168,8 +168,7 @@ export function FuelReadings({ locationId, businessDate, timezone, canCreate, sh
       {columns.length > 0 ? (
         <form className="fuel-readings__form" onSubmit={(event) => void save(event)}>
           <div className="fuel-readings__scroll">
-            <table className="fuel-table">
-              <caption className="sr-only">Gas readings for {businessDate}, in gallons</caption>
+            <table className="fuel-table" aria-label={`Gas readings for ${businessDate}, in gallons`}>
               <thead><tr><th scope="col">Gallons</th>{columns.map((column) => <th key={column.tankId} scope="col">{column.label}</th>)}</tr></thead>
               <tbody>
                 {ROWS.map(([row, label]) => (

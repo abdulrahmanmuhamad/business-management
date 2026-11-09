@@ -307,3 +307,23 @@ describe("BM-008 CSV and bounded-input behavior", () => {
     });
   });
 });
+
+describe("Safe Drop and Payout photos: structural JPEG check without decoding every pixel", () => {
+  async function quick(bytes: Uint8Array) {
+    const inspector = new EvidenceContentInspector(declaration(bytes, "image/jpeg"), { decodePixels: false });
+    for await (const chunk of inspector.inspect((async function* () { yield bytes; })())) expect(chunk.byteLength).toBeGreaterThan(0);
+    return inspector.finalize();
+  }
+  it("accepts well-formed JPEGs", async () => {
+    for (const bytes of [validJpegBytes, validProgressiveJpegBytes, validRestartJpegBytes, validJpegWithMarkerFillBytes]) {
+      await expect(quick(bytes)).resolves.toMatchObject({ actualMediaType: "image/jpeg", status: "clean" });
+    }
+  });
+  it("still refuses malformed JPEGs, data after the end and oversized frames", async () => {
+    const trailing = new Uint8Array([...validJpegBytes, 0x53, 0x45, 0x46, 0x48, 1, 2, 3]);
+    const oversized = mutateJpegFrameDimensions(validJpegBytes, maximumEvidenceImageDimension + 1, 1);
+    for (const bytes of [qaMalformedJpegBytes, qaMissingSosJpegBytes, qaEmptyScanJpegBytes, qaFakeSosMetadataJpegBytes, trailing, oversized]) {
+      await expect(quick(bytes)).rejects.toBeInstanceOf(EvidenceContentError);
+    }
+  });
+});

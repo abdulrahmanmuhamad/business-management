@@ -60,8 +60,11 @@ export function useEntryPhoto(locationId: string) {
         filename: file.name, media_type: file.type, byte_size: file.size, sha256: await sha256Hex(file), purpose: "entry_attachment"
       }, idempotencyKey("entry-photo"));
       const id = String(intake.id);
-      await uploadEvidenceContent(`/api/v1/evidence/${id}/content`, file, idempotencyKey("entry-photo-content"));
+      const uploaded = await uploadEvidenceContent(`/api/v1/evidence/${id}/content`, file, idempotencyKey("entry-photo-content"));
       if (g !== generation.current) return;
+      if (typeof uploaded === "object" && uploaded !== null && (uploaded as { status?: unknown }).status === "clean") {
+        setPhoto((current) => ({ ...current, status: "ready", evidenceId: id, message: "Photo ready." })); return;
+      }
       setPhoto((current) => ({ ...current, status: "checking", evidenceId: id, message: "Finishing the upload…" }));
       for (let attempt = 0; attempt < 60; attempt++) {
         if (attempt > 0) await pause(attempt < 5 ? 600 : 1500);

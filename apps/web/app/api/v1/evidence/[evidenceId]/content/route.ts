@@ -138,7 +138,7 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
     byteSize: uploadContext.declaredByteSize,
     sha256: uploadContext.declaredChecksumSha256,
     purpose: uploadContext.purpose
-  });
+  }, { decodePixels: !draft });
   let stored;
   let inspection;
   try {
@@ -191,6 +191,15 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
         sessionId: current.session.session.id, ...content
       })
       : await commitEvidenceContent(policyPool(), { ...actor, ...content });
+    if (draft) {
+      // Safe Drop and Payout photos are checked during this request and ready at once (migration 125).
+      return Response.json({
+        operation_id: committed.operation_id,
+        state: "ready",
+        status: committed.status,
+        request_id: randomUUID()
+      }, { status: 200, headers: { "cache-control": "no-store, private", pragma: "no-cache" } });
+    }
     return Response.json({
       operation_id: committed.operation_id,
       state: "queued",

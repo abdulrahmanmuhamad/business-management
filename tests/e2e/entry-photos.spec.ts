@@ -57,11 +57,13 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     }));
     const phonePhoto = Buffer.concat([big, Buffer.from('SEFH'), Buffer.alloc(4096, 7)]);
     const intake = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === `/api/v1/locations/${loc}/entry-photos`);
+    const started = Date.now();
     await cash.getByLabel('Photo of the drop slip: choose photo or file').setInputFiles({ name: 'drop-slip.jpg', mimeType: 'image/jpeg', buffer: phonePhoto });
     const declared = (await intake).postDataJSON() as { media_type: string; byte_size: number };
     expect(declared.media_type).toBe('image/jpeg');
     expect(declared.byte_size).toBeLessThan(phonePhoto.byteLength);
     await expect(cash.getByRole('status').filter({ hasText: 'Photo ready.' })).toBeVisible({ timeout: 60_000 });
+    console.log(`Photo ready ${Date.now() - started} ms after choosing a ${(phonePhoto.byteLength / 1048576).toFixed(1)} MB camera photo`);
     await expect(cash.getByRole('img', { name: 'Preview of drop-slip.jpg' })).toBeVisible();
     const saving = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/locations/${loc}/safe-drops`);
     await cash.getByRole('button', { name: 'Save Safe Drop' }).click();

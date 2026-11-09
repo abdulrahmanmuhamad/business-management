@@ -303,3 +303,18 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 .skeleton--block { height: 4.5rem; }
 @keyframes skeleton-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+/* Photo with Safe Drops and Payouts */
+.entry-photo { display: grid; gap: var(--space-2); }
+.entry-photo input[type="file"] { font: inherit; color: var(--text); }
+.entry-photo__preview { display: block; width: 7.5rem; height: 7.5rem; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface-3) center / cover no-repeat; }
+.entry-photo__status { font-size: var(--text-sm); color: var(--muted-text); }
+.entry-photo__status--ready { color: var(--success-text); font-weight: 600; }
+.entry-photo__status--failed { color: var(--danger-text); }
+.entry-photo__remove { justify-self: start; }
+.entry-photo__gallery { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.entry-photo__thumb { display: block; width: 6rem; height: 6rem; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface-3) center / cover no-repeat; }
+.entry-photo__none { color: var(--warning-text); font-weight: 600; }
+.status-pill--warn { background: var(--warning-bg); color: var(--warning-text); }

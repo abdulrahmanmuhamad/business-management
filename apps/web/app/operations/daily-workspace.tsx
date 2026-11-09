@@ -7,12 +7,29 @@ import { PncClient } from "./pnc-client";
 import { PncReconciliationClient } from "./pnc-reconciliation-client";
 import { EbtCard } from "./ebt-card";
 import { LotteryCard } from "./lottery-card";
-import { FuelCard } from "./fuel-card";
+import { FuelReadings } from "./fuel-readings";
 
 type Props = { readonly operations: ComponentProps<typeof OperationsClient>; readonly initialDate: string;
   readonly initialModule: DailyModule; readonly restaurant: boolean; readonly pos: PosCapabilities;
   readonly canApprove: boolean; readonly fuelCreate: boolean; readonly fuelShift: string | null;
   readonly actorId:string; readonly posAuthorityContext: string; readonly fuelLateCorrection:boolean; readonly ebtAvailable: boolean };
+
+/** The date one day before or after a YYYY-MM-DD business date. */
+function shiftDate(value: string, days: number): string {
+  const parsed = new Date(`${value}T12:00:00Z`);
+  if (!Number.isFinite(parsed.getTime())) return value;
+  parsed.setUTCDate(parsed.getUTCDate() + days);
+  return parsed.toISOString().slice(0, 10);
+}
+
+/** Says when the business day starts, so entries after midnight are not missed. */
+export function businessDayNote(cutoff: string): string {
+  const [hours = 0, minutes = 0] = cutoff.split(":").map(Number);
+  const label = new Date(Date.UTC(2000, 0, 1, hours, minutes)).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+  return hours === 0 && minutes === 0
+    ? "The business day runs midnight to midnight. Entries made after midnight show on the next day, even during a night shift."
+    : `The business day starts at ${label}. Entries made before ${label} count for the previous day.`;
+}
 
 export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, canApprove, fuelCreate, fuelShift, actorId, posAuthorityContext, fuelLateCorrection, ebtAvailable }: Props) {
   const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
@@ -37,7 +54,14 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       <p>Review each module separately. Report receipt, completeness and PNC reconciliation are independent.</p>
       <a className="text-link" href="/my-entries">My entries and corrections</a>{" · "}<a className="text-link" href={`/workforce?location=${operations.locationId}`}>Weekly workforce</a>
     </section>
-    <label className="form-field">Business date<input type="date" value={date} onChange={event => { const next = dailyDate(event.target.value, ""); if (next) navigate(next, selected); }} /></label>
+    <div className="business-date-control">
+      <label className="form-field">Business date<input type="date" value={date} onChange={event => { const next = dailyDate(event.target.value, ""); if (next) navigate(next, selected); }} /></label>
+      <div className="business-date-control__steps">
+        <button type="button" className="module-button module-button--secondary" onClick={() => navigate(shiftDate(date, -1), selected)}>← Previous day</button>
+        <button type="button" className="module-button module-button--secondary" onClick={() => navigate(shiftDate(date, 1), selected)}>Next day →</button>
+      </div>
+      <p className="field-note">{businessDayNote(operations.businessDayCutoff)}</p>
+    </div>
     <nav className="daily-navigation" aria-label="Daily modules">{modules.map(item => <a key={item.id} className="module-button module-button--secondary"
       aria-current={selected === item.id ? "page" : undefined} href={`?location=${operations.locationId}&date=${date}&module=${item.id}`}
       onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); navigate(date, item.id); } }}>{item.label}</a>)}</nav>
@@ -48,7 +72,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>
       {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} />}
       {selected === "pos" && <PosClient authorityContext={posAuthorityContext} locationId={operations.locationId} locationName={operations.locationName} capabilities={pos} businessDate={date} />}
-      {selected === "fuel" && <FuelCard locationId={operations.locationId} businessDate={date} timezone={operations.timezone} canCreate={fuelCreate} shiftId={fuelShift} canEdit={operations.canEdit} canCancel={operations.canCancel} actorId={actorId} employee={operations.isEmployee} lateCorrection={fuelLateCorrection} evaluatedAt={operations.evaluatedAt} />}
+      {selected === "fuel" && <FuelReadings locationId={operations.locationId} businessDate={date} timezone={operations.timezone} canCreate={fuelCreate} shiftId={fuelShift} canEdit={operations.canEdit} canCancel={operations.canCancel} actorId={actorId} employee={operations.isEmployee} lateCorrection={fuelLateCorrection} evaluatedAt={operations.evaluatedAt} />}
       {selected === "ebt" && <EbtCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} />}
       {selected === "lottery" && <LotteryCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
       {selected === "pnc" && <div className="module-stack"><p role="note">PNC periods follow the start and end printed on the report. The selected daily business date does not filter or change period membership. Reg Safe is separate.</p>

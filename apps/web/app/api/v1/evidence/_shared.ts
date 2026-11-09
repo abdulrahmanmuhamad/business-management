@@ -3,6 +3,7 @@ import {
   databaseErrorCode,
   getAuthorizedEvidenceRecord,
   getMyReportEvidenceRecord,
+  getEntryPhotoRecord,
   getPersonalEntryEvidenceRecord,
   resolvePolicyContext,
   type AuthorizedEvidenceRecord,
@@ -85,6 +86,11 @@ export async function loadAuthorizedEvidenceRecord(
       sessionId: current.session.session.id, evidenceId
     });
     if (personal !== null) return personal;
+    // A photo the person uploaded themselves for a Safe Drop or Payout they were about to save.
+    const photo = await getEntryPhotoRecord(policyPool(), {
+      sessionId: current.session.session.id, evidenceId
+    });
+    if (photo !== null) return photo;
     // An employee can see the status of a report upload they started themselves, nothing else.
     if (current.policy.membership?.role === "employee") {
       const mine = await getMyReportEvidenceRecord(policyPool(), {

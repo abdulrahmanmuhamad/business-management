@@ -1,6 +1,10 @@
 import {
   commitEvidenceContent,
+  commitEntryPhotoContent,
   commitPersonalEntryEvidenceContent,
+  getEntryPhotoContentReplay,
+  getEntryPhotoUploadContext,
+  recordEntryPhotoReconciliationMarker,
   getEvidenceContentReplay,
   getEvidenceUploadContext,
   getMyReportContentReplay,
@@ -44,6 +48,7 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
   }
   let uploadContext;
   let personal = false;
+  let draft = false;
   try {
     uploadContext = await getEvidenceUploadContext(policyPool(), {
       sessionId: current.session.session.id,
@@ -57,6 +62,12 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
         sessionId: current.session.session.id, evidenceId
       });
       personal = uploadContext !== null;
+    }
+    if (uploadContext === null && current.policy.supportGrantId === undefined) {
+      uploadContext = await getEntryPhotoUploadContext(policyPool(), {
+        sessionId: current.session.session.id, evidenceId
+      });
+      draft = uploadContext !== null;
     }
     if (uploadContext === null) {
       return evidenceError("NOT_FOUND", 404, "Evidence was not found.");
@@ -75,9 +86,13 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
   let replay;
   try {
     // An employee's own report upload keeps its stored result in rows they cannot read directly.
-    const employeeReport = !personal && current.policy.membership?.role === "employee" &&
+    const employeeReport = !personal && !draft && current.policy.membership?.role === "employee" &&
       current.policy.supportGrantId === undefined;
-    replay = personal
+    replay = draft
+      ? await getEntryPhotoContentReplay(policyPool(), {
+        sessionId: current.session.session.id, evidenceId, idempotencyKey
+      })
+      : personal
       ? await getPersonalEntryEvidenceContentReplay(policyPool(), {
         sessionId: current.session.session.id, evidenceId, idempotencyKey
       })
@@ -167,7 +182,11 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
       }),
       idempotencyKey
     };
-    const committed = personal
+    const committed = draft
+      ? await commitEntryPhotoContent(policyPool(), {
+        sessionId: current.session.session.id, ...content
+      })
+      : personal
       ? await commitPersonalEntryEvidenceContent(policyPool(), {
         sessionId: current.session.session.id, ...content
       })
@@ -193,7 +212,11 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
       }),
       idempotencyKey: evidenceReconciliationKey(idempotencyKey, objectVersion)
     };
-    if (personal) {
+    if (draft) {
+      await recordEntryPhotoReconciliationMarker(policyPool(), {
+        sessionId: current.session.session.id, ...marker
+      }).catch(() => undefined);
+    } else if (personal) {
       await recordPersonalEntryEvidenceReconciliationMarker(policyPool(), {
         sessionId: current.session.session.id, ...marker
       }).catch(() => undefined);

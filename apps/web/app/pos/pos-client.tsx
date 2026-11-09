@@ -111,10 +111,18 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
 
   async function loadAssignments() {
     try {
-      const page = capabilities.canSubmitResponsible
-        ? await apiGet<PageResult>(`${endpoint}/assignments?limit=100`)
-        : { items: [] };
-      if (active.current && !denied.current) setAssignments(page.items ?? []);
+      let items: readonly ApiRecord[] = [];
+      if (capabilities.canSubmitResponsible) {
+        try {
+          items = (await apiGet<PageResult>(`${endpoint}/assignments?limit=100`)).items ?? [];
+        } catch (error) {
+          if (!(error instanceof ApiRequestError && error.status === 404)) throw error;
+          // Employees cannot read the location's whole schedule; they choose from their own published shifts here.
+          const own = await apiGet<PageResult>("/api/v1/me/schedule?limit=100");
+          items = (own.items ?? []).filter((item) => item.location_id === locationId && item.state === "published");
+        }
+      }
+      if (active.current && !denied.current) setAssignments(items);
     } catch (error) {
       fail(error, "Assignments could not be loaded.", generation.current);
     }

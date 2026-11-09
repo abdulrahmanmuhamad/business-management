@@ -662,9 +662,13 @@ describe("BM-015 selected employee creation",()=>{
   it("preserves exact fractional-second earnings operands for the selected employee",async()=>{
     const {target,subject,actor}=await covered("temporary");
     const times=(await migration().query<{starts:string;ends:string;rate_start:string}>(`SELECT
-      bm.operations_utc_text(date_trunc('week',statement_timestamp())+interval '10 hours') AS starts,
-      bm.operations_utc_text(date_trunc('week',statement_timestamp())+interval '11 hours 1.125 seconds') AS ends,
-      bm.operations_utc_text(date_trunc('week',statement_timestamp())) AS rate_start`)).rows[0];
+      bm.operations_utc_text(w.start) AS starts,
+      bm.operations_utc_text(w.start+interval '1 hour 1.125 seconds') AS ends,
+      bm.operations_utc_text(date_trunc('week',statement_timestamp())) AS rate_start
+      -- The hour must already be over or it earns nothing yet: 10:00 UTC on Monday of this week, or an hour
+      -- that ended just now when the test runs before 11:00 UTC on Monday.
+      FROM (SELECT date_trunc('week',statement_timestamp())+LEAST(interval '10 hours',
+        statement_timestamp()-date_trunc('week',statement_timestamp())-interval '1 hour 2 seconds') AS start) w`)).rows[0];
     if (!times) throw new Error("Current pay week missing.");
     const grant=await temporary(target,subject,times.starts,times.ends);
     await setEffectiveRate(runtime(),{sessionId:target.owner.sessionId,locationId:target.locationId,

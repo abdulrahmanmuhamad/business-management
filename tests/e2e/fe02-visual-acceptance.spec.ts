@@ -44,6 +44,11 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
         const summary = await page.getByLabel('Published weekly summary').boundingBox(); if (!summary) throw Error('Missing weekly summary'); expect(summary.height).toBeLessThan(230);
         await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
       }
+      if (route === '/pos') {
+        // An employee on a POS shift picks from their own shifts; the location's whole schedule is not theirs to read.
+        await expect(page.getByText('The requested schedule scope was not found.')).toHaveCount(0);
+        await expect(page.getByLabel('Responsible assignment').locator('option').nth(1)).toBeAttached();
+      }
       if (route === '/operations') {
         await expect(page.getByRole('heading', { name: 'New Vendor', exact: true })).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Add Vendor', exact: true })).toHaveCount(0);

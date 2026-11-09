@@ -129,7 +129,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
     <TopBar
       leading={role === 'employee' ? undefined :
         <MobileNavigation
-          items={primaryNavigation}
+          items={navigation}
           activeId={primaryActive}
           userName={userName}
           role={humanRole}

@@ -45,3 +45,17 @@ for (const [role, width] of [['owner', 1280], ['owner', 390], ['employee', 390]]
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   } finally { await context.close(); await pool.end(); }
 });
+
+test('V1 owners reach Notifications from the phone menu', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'v1-phone-notifications');
+  const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Open navigation menu' }).click();
+    const link = page.locator('#mobile-navigation-panel').getByRole('link', { name: 'Notifications' });
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(/\/notifications/u);
+  } finally { await context.close(); await pool.end(); }
+});

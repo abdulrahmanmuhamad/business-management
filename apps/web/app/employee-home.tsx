@@ -19,6 +19,19 @@ function Tasks({ locationId, date, showPos, showPnc }: { readonly locationId: st
   </section>;
 }
 
+function MyPay() {
+  const read = useAuthorizedRead<PageResult>('/api/v1/me/pay?limit=50');
+  const rows = (read.data?.items ?? []).filter(item => item.earned && item.due);
+  const sum = (key: 'earned' | 'paid' | 'due') => rows.reduce((total, item) => total + BigInt(String((item[key] as ApiRecord | undefined)?.minor_units ?? '0')), 0n);
+  const money = (key: 'earned' | 'paid' | 'due') => displayMoney({ currency: String((rows[0]?.[key] as ApiRecord | undefined)?.currency ?? 'USD'), minor_units: sum(key).toString() });
+  const next = rows.map(item => String(item.next_pay_date ?? '')).filter(Boolean).sort()[0];
+  return <section className="module-card" aria-labelledby="home-pay-heading"><div className="section-heading-row"><h2 id="home-pay-heading">My pay</h2><a className="text-link" href="/pay">Details →</a></div>
+    {read.loading && <p role="status">Loading your pay…</p>}{read.error && <p role="alert">{read.error}</p>}
+    {read.data && (rows.length === 0 ? <p className="field-note">Your pay isn’t set up yet.</p> : <><p className="employee-pay-due"><span>Due this period</span><strong>{money('due')}</strong></p>
+      <dl className="metric-list"><div><dt>Earned</dt><dd>{money('earned')}</dd></div><div><dt>Payment recorded</dt><dd>{money('paid')}</dd></div>{next && <div><dt>Next payday</dt><dd>{next}</dd></div>}</dl></>)}
+  </section>;
+}
+
 export function PrivateAmount({ amount, restricted = false }: { readonly amount: unknown; readonly restricted?: boolean }) {
   return restricted ? <span className="employee-private masked-amount" aria-label="Amount not shown">****</span> : <span className="employee-money">{displayMoney(amount)}</span>;
 }
@@ -66,7 +79,7 @@ export function EmployeeHome({ now, timezone, locationId, businessDate, canViewO
     <div className="employee-home-bottom">{locationId && canViewOperations && <Tasks locationId={locationId} date={businessDate} showPos={showPos} showPnc={showPnc} />}
       <section className="module-card"><div className="section-heading-row"><h2>Recent entries</h2><a className="text-link" href="/my-entries">View all →</a></div>{entries.loading && <p role="status">Loading recent entries…</p>}{entries.error && <p role="alert">{entries.error}</p>}
         {entries.data?.items?.map((entry: ApiRecord) => <a className="employee-task" key={String(entry.id)} href="/my-entries"><span><strong>{entry.entry_type === 'safe_drop' ? 'Safe Drop' : 'Payout'}</strong><small>{String((entry.location as ApiRecord)?.name ?? '')} · {String(entry.business_date ?? '')} · {String(entry.status ?? '')}</small></span><PrivateAmount amount={entry.amount} restricted={!entry.amount} /></a>)}{entries.data?.items?.length === 0 && <p className="field-note">No entries yet.</p>}
-      </section><section className="module-card employee-personal-links"><h2>Hours & pay</h2><p className="field-note">Your recorded work, pay periods and advance requests.</p><a className="button-link button-link--secondary" href="/workforce">My Hours →</a><a className="button-link button-link--secondary" href="/pay">My Pay →</a></section>
+      </section><MyPay /><section className="module-card employee-personal-links"><h2>Hours & pay</h2><p className="field-note">Your recorded work, pay periods and advance requests.</p><a className="button-link button-link--secondary" href="/workforce">My Hours →</a><a className="button-link button-link--secondary" href="/pay">My Pay →</a></section>
     </div>
   </div>;
 }

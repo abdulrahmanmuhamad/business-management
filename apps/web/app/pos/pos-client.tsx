@@ -1,6 +1,8 @@
 "use client";
 
 import { preparePhotoForUpload } from "../photo-upload";
+import { OutlineIcon } from "@bm/ui";
+import { EntryPhotoGallery } from "../operations/entry-photo-field";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   apiGet,
@@ -39,6 +41,23 @@ export interface PosCapabilities {
   readonly canDiscoverReports: boolean;
   readonly canRecordSales: boolean;
   readonly canDiscoverCategories: boolean;
+  /** An employee uploading their own report: the schedule decides the duty, so no shift is chosen. */
+  readonly employee?: boolean;
+  /** May open the uploaded original files (report-file permission at this location). */
+  readonly canViewFiles?: boolean;
+}
+
+const unresolvedDuty = "Your schedule doesn’t show one shift for this report on that day. Check the date, or ask your manager to check the schedule.";
+
+/** The single own shift that carries the report duty for a day; null when none or more than one applies. */
+export function resolveReportAssignment(assignments: readonly ApiRecord[], localDate: string, now: number = Date.now()): string | null {
+  const live = (item: ApiRecord) => Date.parse(String(item.starts_at)) - Number(item.grace_before_minutes ?? 0) * 60_000 <= now &&
+    now <= Date.parse(String(item.ends_at)) + Number(item.grace_after_minutes ?? 0) * 60_000;
+  const onDay = assignments.filter((item) => String(item.local_date ?? "") === localDate);
+  const pool = onDay.length > 0 ? onDay : assignments.filter(live);
+  if (pool.length === 1) return String(pool[0]?.id ?? "") || null;
+  const current = pool.filter(live);
+  return current.length === 1 ? String(current[0]?.id ?? "") || null : null;
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: React.ReactNode }) {
@@ -113,7 +132,11 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
   async function loadAssignments() {
     try {
       let items: readonly ApiRecord[] = [];
-      if (capabilities.canSubmitResponsible) {
+      if (capabilities.employee === true) {
+        const own = await apiGet<PageResult>("/api/v1/me/schedule?limit=100");
+        items = (own.items ?? []).filter((item) => item.location_id === locationId && item.state === "published" &&
+          Array.isArray(item.responsibilities) && item.responsibilities.includes("pos_report"));
+      } else if (capabilities.canSubmitResponsible) {
         try {
           items = (await apiGet<PageResult>(`${endpoint}/assignments?limit=100`)).items ?? [];
         } catch (error) {
@@ -143,7 +166,12 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     finally { if (active.current && g === generation.current) { opening.current = false; setBusy(false); } }
   }
 
-  const dayOfInterest = businessDate ?? today(timezone);
+  const [reportDate, setReportDate] = useState(businessDate ?? today(timezone));
+  const dayOfInterest = capabilities.employee === true ? reportDate : businessDate ?? today(timezone);
+  // Employees do not choose a shift: the published schedule assigns the report duty. The one shift of theirs
+  // that carries the duty for the chosen day (or, failing that, the one in progress now) is used. When the
+  // schedule does not single one out, nothing is guessed and the report is not submitted.
+  const resolvedAssignment = resolveReportAssignment(assignments, reportDate);
   async function loadVersions() {
     const g = generation.current;
     try {
@@ -159,6 +187,19 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     return () => window.clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint, dayOfInterest]);
+  const [picked, setPicked] = useState("");
+  const [detailVersions, setDetailVersions] = useState<readonly ApiRecord[]>([]);
+  const opener = useRef<HTMLButtonElement | null>(null), detailRef = useRef<HTMLElement | null>(null);
+  const openedDate = String(report?.business_date ?? "");
+  useEffect(() => {
+    if (capabilities.employee === true || openedDate === "") return;
+    let live = true;
+    void apiGet<PageResult>(`${endpoint}/pos-reports/versions/${openedDate}`)
+      .then((page) => { if (live) setDetailVersions(page.items ?? []); })
+      .catch(() => { if (live) setDetailVersions([]); });
+    detailRef.current?.focus();
+    return () => { live = false; };
+  }, [endpoint, openedDate, report?.id, capabilities.employee]);
   const currentVersion = versions.find((item) => item.is_current === true) ?? null;
   // The shift to preselect for someone submitting as the responsible employee: today's, otherwise the first listed.
   // People who can override keep the blank choice, since the list is not limited to their own shifts.
@@ -175,7 +216,8 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     const form = new FormData(event.currentTarget);
     const picked = form.get("file"), photo = form.get("photo");
     const chosen = picked instanceof File && picked.size > 0 ? picked : photo;
-    if (!(chosen instanceof File) || chosen.size < 1) return setStatus({ tone: "error", message: "Choose a POS evidence file." });
+    if (!(chosen instanceof File) || chosen.size < 1) return setStatus({ tone: "error", message: capabilities.employee === true ? "Choose a photo or file of the report." : "Choose a POS evidence file." });
+    if (capabilities.employee === true && resolvedAssignment === null) return setStatus({ tone: "error", message: unresolvedDuty });
     const file = await preparePhotoForUpload(chosen);
     if (busy || denied.current || mutationsPaused) return;
     const g = generation.current;
@@ -260,7 +302,10 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
       (capabilities.canQuickSubmit || form.get("replace_current") === "on");
     const replacedId = replacing ? String(currentVersion?.id ?? report?.id ?? "") : (capabilities.canReplaceReport && form.get("replace_current") === "on" ? String(report?.id ?? "") : null);
     const replacedVersion = replacing ? Number(currentVersion?.version ?? report?.version ?? 0) : Number(report?.version ?? 0);
-    const assignmentId = String(form.get("shift_assignment_id") || "") || null;
+    const assignmentId = capabilities.employee === true ? resolvedAssignment : String(form.get("shift_assignment_id") || "") || null;
+    if (capabilities.employee === true && assignmentId === null) {
+      return setStatus({ tone: "error", message: unresolvedDuty });
+    }
     if (assignmentId === null && !capabilities.canOverrideReport) {
       return setStatus({ tone: "error", message: "Choose a responsible assignment. The current policy does not authorize a POS override." });
     }
@@ -331,21 +376,50 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
   return (
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="pos-heading">
-        <p className="module-eyebrow">{locationName}</p>
+        <p className="module-eyebrow">Your day, simplified</p>
         <h1 id="pos-heading">POS reports</h1>
-        <p>Upload POS evidence, submit a receipt record and enter exact gross and void sales. Report receipt is separate from reconciliation.</p>
+        <p>{locationName}{capabilities.employee === true ? "" : " · Uploading a report is separate from recording its sales."}</p>
       </section>
       <Notice state={status} />
-      {!capabilities.canUploadEvidence && <section id="upload-pos" className="module-card module-form" aria-labelledby="upload-pos-heading"><div className="section-heading-row"><h2 id="upload-pos-heading">Upload POS</h2><span className="status-pill">Not available</span></div><p id="upload-pos-reason">You can upload the POS report while you are on a shift that includes the POS report duty. If that is your shift, ask your manager to add the duty. This screen cannot upload or submit a report right now.</p><fieldset disabled aria-describedby="upload-pos-reason" className="employee-pos-unavailable"><Field label="Business date"><input type="date" defaultValue={businessDate ?? today(timezone)} /></Field><Field label="Responsible shift"><select><option>Current authorized responsibility required</option></select></Field><Field label="POS report file"><input type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field><p className="field-note">Photos or PDF of the end-of-day report. Receipt and reconciliation are separate.</p><button className="module-button" type="button" disabled>Upload POS · Not available</button></fieldset></section>}
-      {!revoked && discoveryUnavailable && <p role="alert">POS discovery is unavailable. Last-known controls and unsaved input are retained; current access has not been reverified. Mutations are paused until discovery succeeds. Retry the affected search.</p>}
-      {!revoked && !discoveryUnavailable && (discoveryPending || categoriesPending) && <p role="status">Checking POS discovery preconditions. Mutations are paused.</p>}
+      {!revoked && discoveryUnavailable && <p role="alert">{capabilities.employee === true ? "Reports could not be loaded. Try again in a moment." : "POS discovery is unavailable. Last-known controls and unsaved input are retained; current access has not been reverified. Mutations are paused until discovery succeeds. Retry the affected search."}</p>}
+      {!revoked && !discoveryUnavailable && (discoveryPending || categoriesPending) && <p role="status">{capabilities.employee === true ? "Loading…" : "Checking POS discovery preconditions. Mutations are paused."}</p>}
       {revoked && <a className="text-link" href={typeof window === "undefined" ? "" : window.location.href}>Reload POS access</a>}
-      {!revoked && !capabilities.canUploadEvidence && !capabilities.canSubmitResponsible &&
+      {capabilities.employee !== true && !revoked && !capabilities.canUploadEvidence && !capabilities.canSubmitResponsible &&
        !capabilities.canOverrideReport && !capabilities.canRecordSales ? (
-        <section className="module-card"><h2>Read-only POS access</h2><p className="field-note">The current server policy and responsibility context do not authorize POS evidence, report submission, override, or sales-entry controls.</p></section>
+        <section className="module-card"><h2>Read-only POS access</h2><p className="field-note">You can view reports here. Uploading and recording sales are not part of your access at this location.</p></section>
       ) : null}
 
-      <div className="module-grid module-grid--two">
+      {capabilities.employee === true ? <div className="task-form">
+        <section id="upload-pos" className="module-card" aria-labelledby="upload-pos-heading">
+          <h2 id="upload-pos-heading">Today’s POS report</h2>
+          <div className="task-form__status"><span className={`status-pill ${currentVersion === null ? "status-pill--warn" : "status-pill--ok"}`}>{currentVersion === null ? "Not uploaded yet" : "Received"}</span><span className="field-note">{locationName}</span></div>
+          {capabilities.canUploadEvidence && capabilities.canSubmitResponsible ? <>
+            <form className="module-form" onSubmit={(event) => void uploadEvidence(event)}>
+              <Field label="Business date"><input name="business_date" type="date" form="pos-submit-form" required value={reportDate} onChange={(event) => { if (/^\d{4}-\d{2}-\d{2}$/u.test(event.target.value)) setReportDate(event.target.value); }} readOnly={businessDate !== undefined} /></Field>
+              <div className="upload-area">
+                <OutlineIcon name="upload" />
+                <strong>Add today’s report</strong>
+                <p>Include the full page and keep the figures readable.</p>
+                <div className="upload-area__actions">
+                  <label className="module-button module-button--secondary entry-photo__pick">Take photo<input className="entry-photo__input" name="photo" type="file" accept="image/*" capture="environment" aria-label="POS report: take photo" onChange={(event) => setPicked(event.target.files?.[0]?.name ?? "")} /></label>
+                  <label className="module-button module-button--secondary entry-photo__pick">Choose photo or file<input className="entry-photo__input" name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" aria-label="POS report file" onChange={(event) => setPicked(event.target.files?.[0]?.name ?? "")} /></label>
+                </div>
+                <p role="status">{checking ? "Checking the file…" : picked === "" ? "Choose a photo or file." : picked}</p>
+              </div>
+              {currentVersion === null ? null : <p className="field-note" data-testid="pos-current-version">The current report for this day was uploaded by {String((currentVersion.submitted_by as ApiRecord | undefined)?.name ?? "someone")} at {displayDateTime(currentVersion.submitted_at)}. A new upload replaces it.</p>}
+              <div className="form-actions"><button className="module-button" disabled={busy || checking || mutationsPaused} type="submit">Upload &amp; submit report</button><a className="button-link button-link--secondary" href={`/?location=${locationId}`}>Cancel</a></div>
+            </form>
+            <form id="pos-submit-form" ref={formRef} hidden onSubmit={(event) => void submitReport(event)} />
+          </> : <p className="field-note">You can upload the report during your shift.</p>}
+        </section>
+        <section className="module-card" aria-labelledby="pos-uploads-heading">
+          <h2 id="pos-uploads-heading">Your uploads</h2>
+          {versions.length === 0 ? <p className="field-note">No report has been uploaded for {dayOfInterest}.</p> :
+            <div className="record-list">{versions.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.business_date ?? dayOfInterest)} · POS report</strong><small>Uploaded {displayDateTime(item.submitted_at)} by {String((item.submitted_by as ApiRecord | undefined)?.name ?? "Unknown")}</small></span><span className={`status-pill ${item.is_current === true ? "status-pill--ok" : ""}`}>{item.is_current === true ? "Received" : "Replaced"}</span></div>)}</div>}
+        </section>
+      </div> : null}
+
+      {capabilities.employee === true ? null : <div className="module-grid module-grid--two">
         {capabilities.canUploadEvidence ? <form id="upload-pos" className="module-card module-form" onSubmit={(event) => void uploadEvidence(event)}>
           <h2>Evidence Upload</h2>
           <Field label="POS report file"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field>
@@ -359,17 +433,33 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
           <h2>Submit POS Report</h2>
           {currentVersion === null ? null : <p className="field-note" data-testid="pos-current-version">The current report for this day is version {String(currentVersion.version)}, uploaded by {String((currentVersion.submitted_by as ApiRecord | undefined)?.name ?? "someone")} at {displayDateTime(currentVersion.submitted_at)}.{capabilities.canQuickSubmit && capabilities.canReplaceReport ? " Submitting a new file replaces it." : ""}</p>}
           <Field label="Business date"><input name="business_date" type="date" defaultValue={businessDate ?? today(timezone)} readOnly={businessDate !== undefined} /></Field>
-          {capabilities.canSubmitResponsible ? <Field label="Responsible assignment"><select key={preselectedAssignment} name="shift_assignment_id" defaultValue={preselectedAssignment}><option value="">{capabilities.canOverrideReport ? "Authorized override" : "Choose your responsible assignment"}</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field> : <input name="shift_assignment_id" type="hidden" value="" />}
+          {capabilities.canSubmitResponsible ? <Field label="Responsible shift"><select key={preselectedAssignment} name="shift_assignment_id" defaultValue={preselectedAssignment}><option value="">{capabilities.canOverrideReport ? "Authorized override" : "Choose the scheduled shift"}</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field> : <input name="shift_assignment_id" type="hidden" value="" />}
           <p className="field-note">{evidence === null ? "Upload and verify POS evidence first." : `Uploaded evidence version ${String(evidence.version ?? 1)} is selected.`}</p>
           {report === null || !capabilities.canReplaceReport ? null : <label className="toggle-field"><input name="replace_current" type="checkbox" /> <span>Replace the currently open report</span></label>}
           {capabilities.canOverrideReport ? <Field label="Override note"><textarea name="override_note" rows={3} /></Field> : null}
           <button className="module-button" disabled={busy || mutationsPaused || evidence === null || !["clean", "linked"].includes(String(evidence.status))} type="submit">Submit Receipt</button>
         </form> : null}
-      </div>
+      </div>}
+
+      {capabilities.employee === true ? null : <>
+      {capabilities.canDiscoverReports ? <section className="module-card" aria-labelledby="uploaded-pos-heading"><h2 id="uploaded-pos-heading">Uploaded POS reports</h2><p className="field-note">Every report received for this location. Open one to see the original file, who uploaded it and its versions.</p><DiscoveryControls controller={reportDiscovery} label="Search report dates" />{reports.length===0?<p className="empty-inline">{reportDiscovery.status === "loading" ? "Loading reports…" : reportDiscovery.status === "failed" || reportDiscovery.status === "stale" ? "Report history is unavailable. Refresh to retry." : "No reports are available for this location."}</p>:<div className="record-list">{reports.map((item)=><button className="record-row" type="button" key={String(item.id)} onClick={(event)=>{opener.current=event.currentTarget;void openReport(item);}}><span><strong>{String(item.business_date)}</strong><small>Version {String(item.version)} · {item.is_current?"Current":"Replaced"}</small></span><span>View uploaded report</span></button>)}</div>}</section> : null}
+
+      {report === null ? null : (
+        <section className="module-card record-detail" aria-labelledby="pos-detail-heading" ref={detailRef} tabIndex={-1}>
+          <button type="button" className="back-link" onClick={() => { setReport(null); setEvidence(null); opener.current?.focus(); }}><OutlineIcon name="back" /><span>Back to Uploaded POS reports</span></button>
+          <h2 id="pos-detail-heading">POS report detail</h2>
+          <dl className="detail-grid"><div><dt>Business date</dt><dd>{String(report.business_date ?? "Not provided")}</dd></div><div><dt>Version</dt><dd>{String(report.version ?? 1)}{report.is_current === false ? " · replaced" : ""}</dd></div><div><dt>Uploaded by</dt><dd>{String((report.submitted_by as ApiRecord | undefined)?.name ?? "Not shown")}</dd></div><div><dt>Submitted</dt><dd>{displayDateTime(report.submitted_at)}</dd></div><div><dt>Receipt state</dt><dd>{String(report.receipt ?? report.state ?? "received")}</dd></div><div><dt>Review state</dt><dd>{String(report.review ?? "not reviewed")}</dd></div><div><dt>Evidence</dt><dd>{evidence === null ? "Unavailable" : String(evidence.status ?? evidence.state ?? "processing")}</dd></div>
+            <div className="detail-grid__wide"><dt>Original file</dt><dd>{typeof report.evidence_id === "string" && capabilities.canViewFiles !== false ? <EntryPhotoGallery evidenceIds={[report.evidence_id]} canView /> : "Not available"}</dd></div></dl>
+          <p>Saved Void total: {report.saved_sales === undefined ? "Unavailable — reopen the report to refresh." :
+            (report.saved_sales as ApiRecord).state === "recorded" ?
+              (report.saved_sales as ApiRecord).void_total === null ? "Not provided" : displayMoney((report.saved_sales as ApiRecord).void_total) :
+            (report.saved_sales as ApiRecord).state === "not_recorded" ? "Not recorded" : "Unavailable"}</p>
+          {detailVersions.length === 0 ? null : <><h3>Versions for {String(report.business_date ?? "")}</h3>
+            <div className="record-list">{detailVersions.map((item) => <button className="record-row" type="button" key={String(item.id)} disabled={String(item.id) === String(report.id)} onClick={() => void openReport(item)}><span><strong>Version {String(item.version)}{item.is_current === true ? " · current" : " · replaced"}</strong><small>{String((item.submitted_by as ApiRecord | undefined)?.name ?? "Unknown")} · {displayDateTime(item.submitted_at)}{item.sales_recorded === true ? " · sales recorded" : ""}</small></span><span>{String(item.id) === String(report.id) ? "Open now" : "View this version"}</span></button>)}</div></>}
+        </section>
+      )}
 
       <div className="module-grid module-grid--two">
-        {capabilities.canDiscoverReports ? <section className="module-card"><h2>Report Recovery</h2><p className="field-note">Retained report history spans authorized dates. Open the source for the selected business date before recording sales.</p><DiscoveryControls controller={reportDiscovery} label="Search report dates" />{reports.length===0?<p className="empty-inline">{reportDiscovery.status === "loading" ? "Loading reports…" : reportDiscovery.status === "failed" || reportDiscovery.status === "stale" ? "Report history is unavailable. Refresh to retry." : "No reports are available for this location."}</p>:<div className="record-list">{reports.map((item)=><button className="record-row" type="button" key={String(item.id)} onClick={()=>void openReport(item)}><span><strong>{String(item.business_date)}</strong><small>Version {String(item.version)} · {item.is_current?"Current":"Replaced"}</small></span><span>Open</span></button>)}</div>}</section> : null}
-
         {capabilities.canRecordSales ? <form key={String(report?.id ?? "new")} className="module-card module-form" onSubmit={(event) => void recordSales(event)}>
           <h2>Evidenced Sales</h2>
           <DiscoveryControls controller={categoryDiscovery} label="Search sales categories" />
@@ -383,21 +473,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
         </form> : null}
       </div>
 
-      {versions.length === 0 ? null : <section className="module-card" aria-labelledby="pos-versions-heading">
-        <h2 id="pos-versions-heading">Reports for {dayOfInterest}</h2>
-        <div className="record-list">{versions.map((item) => <div className="record-row" key={String(item.id)}><span><strong>Version {String(item.version)}{item.is_current === true ? " · current" : " · replaced"}</strong><small>{String((item.submitted_by as ApiRecord | undefined)?.name ?? "Unknown")} · {displayDateTime(item.submitted_at)}{item.replaces_version == null ? "" : ` · replaced version ${String(item.replaces_version)}`}{item.sales_recorded === true ? " · sales recorded" : ""}</small></span></div>)}</div>
-      </section>}
-
-      {report === null ? null : (
-        <section className="module-card record-detail">
-          <h2>Current POS Report</h2>
-          <p>Saved Void total: {report.saved_sales === undefined ? "Unavailable — reopen the report to refresh." :
-            (report.saved_sales as ApiRecord).state === "recorded" ?
-              (report.saved_sales as ApiRecord).void_total === null ? "Not provided" : displayMoney((report.saved_sales as ApiRecord).void_total) :
-            (report.saved_sales as ApiRecord).state === "not_recorded" ? "Not recorded" : "Unavailable"}</p>
-          <dl className="detail-grid"><div><dt>Business date</dt><dd>{String(report.business_date ?? "Not provided")}</dd></div><div><dt>Version</dt><dd>{String(report.version ?? 1)}</dd></div><div><dt>Receipt state</dt><dd>{String(report.receipt ?? report.state ?? "received")}</dd></div><div><dt>Review state</dt><dd>{String(report.review ?? "not reviewed")}</dd></div><div><dt>Submitted</dt><dd>{displayDateTime(report.submitted_at)}</dd></div><div><dt>Evidence</dt><dd>{evidence === null ? "Unavailable" : String(evidence.status ?? evidence.state ?? "processing")}</dd></div></dl>
-        </section>
-      )}
+      </>}
     </div>
   );
 }

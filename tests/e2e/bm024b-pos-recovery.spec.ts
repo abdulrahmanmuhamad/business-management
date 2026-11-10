@@ -99,7 +99,7 @@ for (const delayed of ["success", "denial"]) test(`BM-024B R1 obsolete report ${
     }
     const page = await context.newPage(); await page.goto(`/pos?location=${location}`);
     await page.getByRole("button", { name: /2026-09-12/ }).click();
-    await expect(page.getByRole("heading", { name: "Current POS Report" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "POS report detail" })).toBeVisible();
     await page.getByLabel("Gross sales", { exact: true }).fill("999.99");
     await page.route(`**/pos-reports/${reports[0]?.id}`, async route => {
       const response = await route.fetch({ headers: { ...route.request().headers(), ...headers } }); expect(response.status()).toBe(200);
@@ -109,7 +109,7 @@ for (const delayed of ["success", "denial"]) test(`BM-024B R1 obsolete report ${
     });
     await page.getByRole("button", { name: /2026-09-12/ }).click(); await requested;
     await page.getByRole("button", { name: /2026-09-13/ }).click();
-    const detail = page.locator("section").filter({ has: page.getByRole("heading", { name: "Current POS Report", exact: true }) });
+    const detail = page.locator("section").filter({ has: page.getByRole("heading", { name: "POS report detail", exact: true }) });
     await expect(detail.getByText("2026-09-13", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Gross sales", { exact: true })).toHaveValue("");
     release(); await page.unrouteAll({ behavior: "wait" });
@@ -134,9 +134,9 @@ for (const width of [1280, 390]) test(`BM-024B R1 persisted POS recovery at ${wi
     await mutateSalesCategory(pool, { sessionId: target.owner.sessionId, locationId: location, action: "create", label: "Synthetic category", idempotencyKey: crypto.randomUUID() });
     const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
     await page.goto(`/operations?location=${location}&date=${date}&module=pos`);
-    const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Report Recovery", exact: true }) });
+    const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Uploaded POS reports", exact: true }) });
     await recovery.getByRole("button", { name: new RegExp(date) }).click();
-    await expect(page.getByRole("heading", { name: "Current POS Report" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "POS report detail" })).toBeVisible();
     await page.getByLabel("Gross sales", { exact: true }).fill("123.45");
     await page.getByLabel("Synthetic category", { exact: true }).fill("12.34");
     // QA24-F01: forward a genuine authenticated discovery (200), then inject 503.
@@ -147,7 +147,7 @@ for (const width of [1280, 390]) test(`BM-024B R1 persisted POS recovery at ${wi
     await info.attach("independent-report-read", { body: JSON.stringify({ status: independent.status(), reportId: report.id }), contentType: "application/json" });
     await expect(recovery.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Read-only POS access" })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Current POS Report" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "POS report detail" })).toBeVisible();
     await expect(page.getByLabel("Gross sales", { exact: true })).toHaveValue("123.45");
     await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toBeDisabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -185,13 +185,13 @@ for (const fault of ["503", "network", "category404"]) test(`BM-024B R1 initial 
     const page = await context.newPage();
     const kind = fault === "category404" ? "sales_category" : "pos_report", outcome = fault === "network" ? "network" : fault === "category404" ? 404 : 503;
     const area = fault === "category404" ? page.locator("form").filter({ has: page.getByRole("heading", { name: "Evidenced Sales", exact: true }) })
-      : page.locator("section").filter({ has: page.getByRole("heading", { name: "Report Recovery", exact: true }) });
+      : page.locator("section").filter({ has: page.getByRole("heading", { name: "Uploaded POS reports", exact: true }) });
     await failDiscovery(page, area, location, kind, outcome,
       () => page.goto(`/operations?location=${location}&module=pos`), info, "initial-injected-failure");
     await expect(page.getByText(/POS discovery is unavailable/)).toBeVisible();
     if (fault === "category404") await expect(page.getByText("No supported sales categories are configured. Gross and void totals remain available.", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Read-only POS access" })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Report Recovery" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Uploaded POS reports" })).toBeVisible();
     await page.getByLabel("Gross sales", { exact: true }).fill("456.78");
     await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeDisabled();
     await failDiscovery(page, area, location, kind, outcome,
@@ -218,13 +218,13 @@ for (const loss of ["session", "permission", "session-discovery"]) test(`BM-024B
     const report = await submitPosReport(pool, { sessionId: target.owner.sessionId, locationId: location, business_date: date,
       shift_assignment_id: null, evidence_id: evidence, evidence_version: 1, override_note: "Synthetic R1 loss source", idempotencyKey: crypto.randomUUID() });
     const page = await context.newPage(); await page.goto(`/operations?location=${location}&module=pos`);
-    const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Report Recovery", exact: true }) });
+    const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Uploaded POS reports", exact: true }) });
     if (loss === "permission") {
       await expect(page.getByRole("heading", { name: "Read-only POS access" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toHaveCount(0);
     }
     await recovery.getByRole("button", { name: new RegExp(date) }).click();
-    await expect(page.getByRole("heading", { name: "Current POS Report" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "POS report detail" })).toBeVisible();
     await page.route(loss === "session-discovery" ? `**/api/v1/locations/${location}/discovery?*kind=pos_report*` : `**/pos-reports/${report.id}`, async route => {
       const response = await route.fetch({ headers: { ...route.request().headers(), ...headers } }); expect(response.status()).toBe(200);
       entered(); await held; await route.fulfill({ response });
@@ -237,8 +237,8 @@ for (const loss of ["session", "permission", "session-discovery"]) test(`BM-024B
     await searchArea.getByRole("button", { name: "Search", exact: true }).click(); await denied;
     await expect(page.getByText(/POS access was denied or the session ended/)).toBeVisible();
     release(); await page.unrouteAll({ behavior: "wait" });
-    await expect(page.getByRole("heading", { name: "Current POS Report" })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Report Recovery" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "POS report detail" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Uploaded POS reports" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toHaveCount(0);
     expect((await context.request.get(`/api/v1/locations/${location}/pos-reports/${report.id}`, { headers })).status()).toBe(loss === "permission" ? 404 : 401);
@@ -257,7 +257,7 @@ test("BM-024B R1 report 404 rechecks scope without fabricating read-only access"
       shift_assignment_id: null, evidence_id: evidence, evidence_version: 1, override_note: "Synthetic R1 404 source", idempotencyKey: crypto.randomUUID() });
     const page = await context.newPage(); await page.goto(`/operations?location=${location}&module=pos`);
     await page.route(`**/pos-reports/${report.id}`, route => route.fulfill({ status: 404, json: { code: "NOT_FOUND" } }));
-    const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Report Recovery", exact: true }) });
+    const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Uploaded POS reports", exact: true }) });
     let attempted: Request | undefined;
     const request = () => {
       attempted = undefined;
@@ -270,14 +270,14 @@ test("BM-024B R1 report 404 rechecks scope without fabricating read-only access"
     await recovery.getByRole("button", { name: new RegExp(date) }).click(); await failedRequest;
     const missing = await failedResponse; expect(missing.status()).toBe(404); expect(await missing.finished()).toBeNull();
     await expect(page.locator("p[role=alert]")).toContainText("Request failed with 404");
-    await expect(page.getByRole("heading", { name: "Current POS Report" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "POS report detail" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Read-only POS access" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeEnabled();
     await page.unrouteAll({ behavior: "wait" });
     const recoveredRequest = request(), recoveredResponse = page.waitForResponse(response => response.request() === attempted);
     await recovery.getByRole("button", { name: new RegExp(date) }).click(); await recoveredRequest;
     const recovered = await recoveredResponse; expect(recovered.status()).toBe(200); expect(await recovered.finished()).toBeNull();
-    await expect(page.getByRole("heading", { name: "Current POS Report" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "POS report detail" })).toBeVisible();
   } catch (error) { errors.push(error); throw error; }
   finally { await closeOwned(context, [pool, inspector], errors); }
 });
@@ -314,7 +314,7 @@ for (const change of ["location", "date", "actor"]) test(`BM-024B R1 ${change} s
       await expect(page.getByRole("heading", { name: "Read-only POS access" })).toBeVisible();
     }
     release(); await page.unrouteAll({ behavior: "wait" });
-    await expect(page.getByRole("heading", { name: "Current POS Report" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "POS report detail" })).toHaveCount(0);
     if (change === "actor") await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toHaveCount(0);
     else await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toBeDisabled();
   } catch (error) { errors.push(error); throw error; }

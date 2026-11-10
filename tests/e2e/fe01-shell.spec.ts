@@ -17,10 +17,10 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
       for (const width of [390, 768, 1280, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         if (page.url() === 'about:blank') await page.goto(`/?location=${role === 'owner' ? 'all' : locationId}`);
-        await expect(page.getByRole('heading', { name: role === 'manager' ? 'Your location, at a glance' : role === 'owner' ? 'The whole business. One clear view.' : /Welcome back/u })).toBeVisible();
+        await expect(page.getByRole('heading', { name: role === 'manager' ? 'Your location, at a glance' : role === 'owner' ? 'The whole business. One clear view.' : /Welcome back|My day/u })).toBeVisible();
         if (role === 'employee') {
           await expect(page.getByText('Operational source details', { exact: true })).toHaveCount(0);
-          await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
+          await expect(page.getByRole('heading', { name: 'Your next steps', exact: true })).toBeVisible();
           await expect(page.getByRole('button', { name: 'Refresh tasks', exact: true })).toBeVisible();
         } else if (role === 'manager') {
           await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeVisible();
@@ -69,7 +69,7 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
       }
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.goto(`/operations?location=${locationId}`);
-      await expect(page.getByRole('heading', { name: 'Daily Operations', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
       await expect(page.getByRole('link', { name: 'Safe Drops & Payouts', exact: true })).toBeVisible();
       await page.screenshot({ path: info.outputPath(`${role}-operations.png`), fullPage: true });
     } finally { await context.close(); await pool.end(); await inspect.end(); }
@@ -87,13 +87,13 @@ test('FE-01 role alone cannot add operational links; location grants do not accu
     const navigation = page.getByRole('navigation', { name: 'Primary navigation', exact: true });
     await expect(navigation.getByRole('link', { name: 'Operations', exact: true })).toBeVisible();
     await expect(navigation.getByRole('link', { name: 'Reports', exact: true })).toHaveCount(0);
-    await expect(navigation.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+    await expect(navigation.getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0);
     await page.goto(`/?location=${fixture.locations[1]}`);
     await expect(navigation.getByRole('link', { name: 'Operations', exact: true })).toHaveCount(0);
     await expect(navigation.getByRole('link', { name: 'Reports', exact: true })).toHaveCount(0);
-    await expect(navigation.getByRole('link', { name: 'My Workspace', exact: true })).toHaveAttribute('href', `/workspace?location=${fixture.locations[1]}`);
-    await navigation.getByRole('link', { name: 'My Workspace', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'My Workspace', exact: true })).toBeVisible();
+    await expect(navigation.getByRole('link', { name: 'My workspace', exact: true })).toHaveAttribute('href', `/workspace?location=${fixture.locations[1]}`);
+    await navigation.getByRole('link', { name: 'My workspace', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'My workspace', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'My entries', exact: true })).toHaveAttribute('href', '/my-entries');
     await page.goto(`/schedule?location=${fixture.locations[1]}`);
     await expect(page.getByText('Team schedule view is not authorized at this location.', { exact: true })).toBeVisible();

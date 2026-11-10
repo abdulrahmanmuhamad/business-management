@@ -1,8 +1,17 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 
-export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "locations" | "people";
+export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "pnc" | "vendors" | "setup" | "locations" | "people" | "upload" | "brand" | "pin" | "back" | "clock" | "cash";
 
 const iconPaths: Record<IconName, string> = {
+  pnc: "M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8",
+  vendors: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M20 21v-2a4 4 0 0 0-3-3.87M16 3a4 4 0 0 1 0 8",
+  setup: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  upload: "M12 16V3M7 8l5-5 5 5M4 15v6h16v-6",
+  brand: "M4 3h10v18H4zM6 6h6v5H6M14 13h3v5a2 2 0 0 0 4 0V8l-3-3M2 21h14",
+  pin: "M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  back: "M19 12H5M10 7l-5 5 5 5",
+  clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2",
+  cash: "M3 6h18v12H3zM7 10h.01M17 14h.01M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
   locations: "M12 21s7-6 7-12a7 7 0 1 0-14 0c0 6 7 12 7 12ZM12 6v6m-3-3h6",
   people: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M15 3.13a4 4 0 0 1 0 7.75M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   home: "m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9",
@@ -91,9 +100,10 @@ export function Sidebar({ children, footer }: SidebarProps) {
   return (
     <aside className="sidebar" aria-label="Business Management navigation">
       <div className="sidebar__brand" aria-label="Business Management">
-        <span className="sidebar__brand-mark" aria-hidden="true">BM</span>
+        <span className="sidebar__brand-mark" aria-hidden="true"><OutlineIcon name="brand" /></span>
         <span>
           <strong>Business Management</strong>
+          <small>Every location. Connected.</small>
         </span>
       </div>
       <div className="sidebar__content">{children}</div>
@@ -125,6 +135,8 @@ export interface NavigationItemProps {
   readonly href?: string;
   readonly active?: boolean;
   readonly supportingText?: string;
+  /** Small count shown after the label (unread notifications). */
+  readonly count?: string;
   readonly onNavigate?: () => void;
 }
 
@@ -134,13 +146,14 @@ export function NavigationItem({
   href,
   active = false,
   supportingText,
+  count,
   onNavigate
 }: NavigationItemProps) {
   const content = (
     <>
       <OutlineIcon name={icon} />
       <span className="navigation-item__copy">
-        <span>{label}</span>
+        <span>{label}{count === undefined ? null : <span className="navigation-item__count" aria-label={`${count} unread`}>{count}</span>}</span>
         {supportingText === undefined ? null : <small>{supportingText}</small>}
       </span>
     </>

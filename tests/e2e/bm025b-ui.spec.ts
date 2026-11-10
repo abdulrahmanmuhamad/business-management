@@ -139,9 +139,9 @@ test('BM-025B delegated manager/partner fields stay local; employee has personal
     const worker = contexts[2]; if (!worker) throw Error('Employee context missing');
     const page = await worker.newPage(); await page.goto(`/?location=${f.locations[0]}`);
     await expect(page.getByText('Operational source details', { exact: true })).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your next steps', exact: true })).toBeVisible();
     for (const path of ['/my-entries', '/schedule', '/pay']) await expect(page.locator(`main a[href="${path}"]`).first()).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Location settings' })).toHaveCount(0); await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Location settings' })).toHaveCount(0); await expect(page.getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0);
     await page.goto(`/settings?location=${f.locations[0]}`); await expect(page.locator('p[role=alert]')).toContainText('Access denied or revoked'); await expect(page.getByRole('textbox')).toHaveCount(0);
   } finally { await Promise.all(contexts.map(c => c.close())); await pool.end(); await inspect.end(); }
 });

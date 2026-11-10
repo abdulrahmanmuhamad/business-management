@@ -217,7 +217,7 @@ test("unauthenticated and pending users retain the approved routing boundary", a
   }
   await signInWithOtp(page, request, pendingEmail);
   await expect(page).toHaveURL(/\/pending$/u);
-  await expect(page.getByRole("heading", { name: "Pending assignment" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "You’re almost ready" })).toBeVisible();
 });
 
 test("owner shell switches only among authorized locations and preserves URL history", async ({ page, request }, testInfo) => {
@@ -305,11 +305,11 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
 
   const sidebarHome = page.getByRole("link", { name: "Overview", exact: true }).first();
   await expectFocusContrast(sidebarHome, page.locator(".sidebar"));
-  expect(await sidebarHome.evaluate((element) => getComputedStyle(element).outlineColor)).toBe("rgb(7, 90, 104)");
+  expect(await sidebarHome.evaluate((element) => getComputedStyle(element).outlineColor)).toBe("rgb(9, 107, 112)");
 
   const location = page.getByLabel("Location", { exact: true });
   await expectFocusContrast(location, page.locator(".top-bar"));
-  expect(await location.evaluate((element) => getComputedStyle(element).outlineColor)).toBe("rgb(7, 90, 104)");
+  expect(await location.evaluate((element) => getComputedStyle(element).outlineColor)).toBe("rgb(9, 107, 112)");
   await location.selectOption(fixture.locationAId);
   await expectFocusContrast(page.getByRole("button", { name: "Apply" }), page.locator(".top-bar"));
   await expectFocusContrast(
@@ -469,7 +469,7 @@ test("phone navigation, location selection, focus, and account-security path are
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/account\/security$/u);
   await expect(page.getByRole("heading", { name: "Security" })).toBeVisible();
-  await page.getByRole("link", { name: "Back to Business Management" }).click();
+  await page.getByRole("navigation", { name: "Page return navigation" }).getByRole("link", { name: /^Back to / }).click();
 
   await page.getByLabel("Location", { exact: true }).selectOption(fixture.locationBId);
   const apply = page.getByRole("button", { name: "Apply" });

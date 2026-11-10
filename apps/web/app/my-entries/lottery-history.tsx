@@ -41,7 +41,7 @@ export function LotteryHistory({ canConfirmLarge = false }: { readonly canConfir
       form.reset();setDetail(null);await load(null);await history(selected);setMessage("Your Lottery contribution was updated.");}
     catch(error){if(error instanceof ApiRequestError&&error.status===409){setDetail(await apiGet<ApiRecord>(`${root}/${selected}`).catch(()=>null));
         setMessage("This contribution changed. Your values are retained; review the current version before saving again.");}
-      else setMessage("This Lottery change is unavailable under your current authority.");}
+      else setMessage("This Lottery change can’t be made right now.");}
     finally{setBusy(false);}
   }
   if(items.length===0&&!message)return null;

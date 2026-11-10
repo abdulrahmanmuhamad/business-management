@@ -25,7 +25,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             const page = await owner.newPage();
             await page.setViewportSize(viewport);
             await page.goto(`/operations?module=ebt&location=${loc}`);
-            await expect(page.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
+            await expect(page.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
             await expect(page.getByRole("heading", { name: "EBT", exact: true })).toHaveCount(0);
             const body = { business_date: date, shift_assignment_id: published.assignmentIds[0], amount: { currency: "USD", minor_units: "0" } };
             expect((await s1.request.post(`${root}/contributions`, { headers: writes(), data: body })).status()).toBe(404);
@@ -35,7 +35,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
             const posBefore = await pos();
             expect(JSON.parse(posBefore)).toHaveLength(1);
             await page.goto(`/operations?module=ebt&location=${target.locations[1]}`);
-            await expect(page.getByRole("heading",{name:"Daily Operations",exact:true})).toBeVisible();
+            await expect(page.getByRole("heading",{ name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
             await expect(page.getByRole("heading",{name:"EBT",exact:true})).toHaveCount(0);
             expect((await owner.request.get(`/api/v1/locations/${target.locations[1]}/ebt?business_date=${date}`,{headers})).status()).toBe(404);
             await page.goto(`/operations?module=ebt&location=${loc}`);
@@ -110,7 +110,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
                 const readerPage = await readerContext.newPage();
                 await readerPage.setViewportSize(viewport);
                 await readerPage.goto(`/operations?module=ebt&location=${target.locations[1]}`);
-                await expect(readerPage.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
+                await expect(readerPage.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
                 await expect(readerPage.getByRole("heading", { name: "EBT", exact: true })).toHaveCount(0);
                 expect(await (await readerContext.request.get(`/api/v1/locations/${target.locations[1]}/ebt/settings`, { headers })).json()).toMatchObject({ enabled: false });
                 expect((await readerContext.request.get(`${root}/settings?actor_id=${target.owner.userId}`, { headers })).status()).toBe(400);

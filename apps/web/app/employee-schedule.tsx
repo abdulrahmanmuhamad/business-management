@@ -47,7 +47,7 @@ export function ScheduleWeek({ shifts, week, compact = false }: { readonly shift
       <h3><time dateTime={date}>{calendarLabel(date, true)}</time></h3>
       {daily.length === 0 ? <p className="employee-day__off">No published shift</p> : daily.map(shift => <details className={`employee-shift employee-location--${locationColor(shift.location_id)}`} key={shift.id}>
         <summary><strong>{shift.location_label}</strong><span>{shiftTime(shift)}</span>{localDate(shift.starts_at, shift.timezone) < date && <span>Continues from {calendarLabel(localDate(shift.starts_at, shift.timezone))}</span>}<small>Published shift</small></summary>
-        <dl><div><dt>Timezone</dt><dd>{shift.timezone}</dd></div><div><dt>Assignment revision</dt><dd>{shift.version}</dd></div><div><dt>Responsibilities</dt><dd>{shift.responsibilities.join(', ') || 'None specified'}</dd></div></dl>
+        <dl><div><dt>Timezone</dt><dd>{shift.timezone}</dd></div><div><dt>Your work</dt><dd>{['Operations', ...(shift.responsibilities.includes('pos_report') ? ['POS report'] : []), ...(shift.responsibilities.includes('pnc_report') ? ['PNC report'] : [])].join(' · ')}</dd></div></dl>
         <p className="field-note">Published schedule context. Changes retain their source history; this is not attendance verification.</p>
       </details>)}
     </section>;
@@ -86,6 +86,6 @@ function CalendarShift({ shift, row, lane, repeated }: { readonly shift: Persona
     <strong className="employee-calendar-shift__location">{shift.location_label}</strong><span className="employee-calendar-shift__time">{shiftTime(shift)}</span>
     {repeated && <small>Repeated clock hour · see exact times</small>}
     <button type="button" className="employee-calendar-shift__details" aria-label={`Details: ${shift.location_label}, ${shiftTime(shift)}`} onClick={() => dialog.current?.showModal()}>Details</button>
-    <dialog ref={dialog} className="employee-shift-dialog" aria-label="Published shift details"><h2>{shift.location_label}</h2><p>{shiftTime(shift)}</p><dl><div><dt>Timezone</dt><dd>{shift.timezone}</dd></div><div><dt>Assignment revision</dt><dd>{shift.version}</dd></div><div><dt>Responsibilities</dt><dd>{shift.responsibilities.join(', ') || 'None specified'}</dd></div></dl><p>Published schedule context. Changes retain their source history; this is not attendance verification.</p><form method="dialog"><button className="module-button" autoFocus>Close details</button></form></dialog>
+    <dialog ref={dialog} className="employee-shift-dialog" aria-label="Published shift details"><h2>{shift.location_label}</h2><p>{shiftTime(shift)}</p><dl><div><dt>Timezone</dt><dd>{shift.timezone}</dd></div><div><dt>Your work</dt><dd>{['Operations', ...(shift.responsibilities.includes('pos_report') ? ['POS report'] : []), ...(shift.responsibilities.includes('pnc_report') ? ['PNC report'] : [])].join(' · ')}</dd></div></dl><p>Check My hours for the time you worked.</p><form method="dialog"><button className="module-button" autoFocus>Close details</button></form></dialog>
   </article>;
 }

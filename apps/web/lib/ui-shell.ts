@@ -7,12 +7,12 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "reports" | "documents" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people";
+  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "pnc" | "vendors" | "reports" | "documents" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
   /** Sidebar group heading for owners and managers (Phase 4 navigation). */
-  readonly group?: "Today" | "Team" | "Business" | "Setup" | "Me";
+  readonly group?: "Today" | "Team" | "Business" | "Setup" | "Me" | "Reports";
 }
 
 export type LocationSelection =
@@ -85,15 +85,19 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   const pay: ShellNavigationItem = { id: "pay", label: role === "employee" ? "My pay" : "Pay", href: moduleHref("/pay", selection) };
   const pos: ShellNavigationItem = { id: "pos", label: "POS reports", href: moduleHref("/pos", selection) };
   const notifications:ShellNavigationItem={id:'notifications',label:'Notifications',href:'/notifications'};
+  // PNC reports sit directly after POS reports for every role that has them.
+  const pnc: ShellNavigationItem = { id: "pnc", label: "PNC reports", href: `${moduleHref("/operations", selection)}${selection ? "&" : "?"}module=pnc` };
+  const grouped = (group: NonNullable<ShellNavigationItem['group']>, item: ShellNavigationItem): ShellNavigationItem => ({ ...item, group });
   if (role === "employee") {
     return [
-      home,
-      operations,
-      { id: "my_entries", label: "My entries", href: "/my-entries" },
-      schedule,
-      { id: "workforce", label: "My hours", href: moduleHref("/workforce", selection) },
-      pay,
-      pos,
+      grouped('Today', home),
+      grouped('Today', operations),
+      grouped('Me', { id: "my_entries", label: "My entries", href: "/my-entries" }),
+      grouped('Me', schedule),
+      grouped('Me', { id: "workforce", label: "My hours", href: moduleHref("/workforce", selection) }),
+      grouped('Me', pay),
+      grouped('Reports', pos),
+      grouped('Reports', pnc),
       notifications
     ];
   }
@@ -108,26 +112,26 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       { id: "reports", label: "Scoped reports", href: moduleHref('/reports', selection) }
     ];
   }
-  const grouped = (group: NonNullable<ShellNavigationItem['group']>, item: ShellNavigationItem): ShellNavigationItem => ({ ...item, group });
   const hours: ShellNavigationItem = { id: 'workforce', label: 'Hours', href: moduleHref('/workforce', selection) };
   const settings: ShellNavigationItem = { id: 'settings', label: 'Location settings', href: moduleHref('/settings', selection) };
   const reports: ShellNavigationItem = { id: 'reports', label: 'Reports', href: moduleHref('/reports', selection) };
-  const administration: ShellNavigationItem = { id: 'administration', label: 'Administration', href: moduleHref('/administration', selection) };
-  const workspace: ShellNavigationItem = { id: 'my_entries', label: 'My Workspace', href: moduleHref('/workspace', selection) };
+  const administration: ShellNavigationItem = { id: 'administration', label: 'Operational setup', href: moduleHref('/administration', selection) };
+  const workspace: ShellNavigationItem = { id: 'my_entries', label: 'My workspace', href: moduleHref('/workspace', selection) };
+  const vendors: ShellNavigationItem = { id: 'vendors', label: 'Vendors', href: `${moduleHref('/operations', selection)}${selection ? '&' : '?'}module=cash#vendors` };
   if (role === 'manager') return [
-    grouped('Today', home), grouped('Today', operations), grouped('Today', pos),
+    grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay),
-    grouped('Business', reports),
+    grouped('Business', reports), grouped('Business', vendors),
     grouped('Setup', settings), grouped('Setup', administration),
     grouped('Me', workspace),
     notifications
   ];
   return [
-    grouped('Today', home), grouped('Today', operations), grouped('Today', pos),
+    grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay),
-    grouped('Business', reports),
+    grouped('Business', reports), grouped('Business', vendors),
     grouped('Business', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` }),
-    grouped('Business', { id: 'people', label: 'People', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
+    grouped('Business', { id: 'people', label: 'People & access', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
     grouped('Setup', settings), grouped('Setup', administration),
     grouped('Me', workspace),
     notifications

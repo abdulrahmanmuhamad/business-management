@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 test("unauthenticated browser is directed to the passwordless sign-in", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/sign-in$/u);
-  await expect(page.getByRole("heading", { name: "Sign in securely" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Continue with a passkey" })).toBeVisible();
 });
 

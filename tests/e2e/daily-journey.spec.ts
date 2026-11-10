@@ -9,7 +9,7 @@ for (const width of [1280, 390]) test(`BM-024B persisted Fuel, date context and 
     const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
     const date = new Date().toISOString().slice(0, 10);
     await page.goto(`/operations?location=${location}&date=${date}&module=fuel`);
-    await expect(page.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
     const card = page.getByRole("region", { name: "Gas readings" });
     const table = card.getByRole("table");
     await expect(table.getByRole("columnheader", { name: "Regular", exact: true })).toBeVisible();

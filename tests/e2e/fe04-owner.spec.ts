@@ -189,6 +189,6 @@ test('FE04 owner reuses team workspaces and retains reports and personal destina
     await page.goto(`/schedule?location=${target.locations[0]}`);await expect(page.locator('.team-calendar')).toHaveCount(1);await expect(page.getByRole('navigation',{name:'Team',exact:true})).toBeVisible();
     await page.goto(`/workforce?location=${target.locations[0]}`);await expect(page.locator('main h1').first()).toBeVisible();await expect(page.getByRole('heading',{name:'Own Time Logs',exact:true})).toHaveCount(0);await expect(page.getByRole('heading',{name:'Own Unscheduled Work',exact:true})).toHaveCount(0);
     for(const route of ['/pay','/reports','/workspace']){await page.goto(`${route}?location=${target.locations[0]}`);await expect(page.locator('main h1').first()).toBeVisible();}
-    await expect(page.getByRole('navigation',{name:'Primary navigation',exact:true}).getByRole('link',{name:'My Workspace',exact:true})).toHaveCount(1);
+    await expect(page.getByRole('navigation',{name:'Primary navigation',exact:true}).getByRole('link',{name:'My workspace',exact:true})).toHaveCount(1);
   }finally{await context.close();await pool.end();}
 });

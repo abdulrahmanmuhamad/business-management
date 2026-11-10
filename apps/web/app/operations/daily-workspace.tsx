@@ -11,6 +11,8 @@ import { FuelReadings } from "./fuel-readings";
 
 type Props = { readonly operations: ComponentProps<typeof OperationsClient>; readonly initialDate: string;
   readonly initialModule: DailyModule; readonly restaurant: boolean; readonly pos: PosCapabilities;
+  /** Employees only: report pages their published shifts give them. Others see every module they may view. */
+  readonly reportDuties?: { readonly pos: boolean; readonly pnc: boolean } | undefined;
   readonly canApprove: boolean; readonly fuelCreate: boolean; readonly fuelShift: string | null;
   readonly actorId:string; readonly posAuthorityContext: string; readonly fuelLateCorrection:boolean; readonly ebtAvailable: boolean };
 
@@ -31,14 +33,17 @@ export function businessDayNote(cutoff: string): string {
     : `The business day starts at ${label}. Entries made before ${label} count for the previous day.`;
 }
 
-export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, canApprove, fuelCreate, fuelShift, actorId, posAuthorityContext, fuelLateCorrection, ebtAvailable }: Props) {
+export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, reportDuties, canApprove, fuelCreate, fuelShift, actorId, posAuthorityContext, fuelLateCorrection, ebtAvailable }: Props) {
   const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
   const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
-  const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: "Safe Drops & Payouts" }, { id: "pos", label: "POS & Sales" },
+  const employee = operations.isEmployee;
+  // Without the report duty the POS and PNC tabs leave the employee's page; a page opened by its own address still works.
+  const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: "Safe Drops & Payouts" },
+    ...(!employee || reportDuties?.pos !== false || initialModule === "pos" ? [{ id: "pos" as const, label: employee ? "POS report" : "POS & Sales" }] : []),
     ...(!restaurant ? [{ id: "fuel" as const, label: "Fuel" }] : []),
     ...(ebtAvailable && operations.ebtEnabled ? [{ id: "ebt" as const, label: "EBT" }] : []),
     ...(operations.lotteryAvailable && (lottery.enabled || operations.canLotterySettings && !restaurant) ? [{ id: "lottery" as const, label: "Lottery" }] : []),
-    ...(!restaurant ? [{ id: "pnc" as const, label: "PNC Reports & Comparison" }] : [])];
+    ...(!restaurant && (!employee || reportDuties?.pnc !== false || initialModule === "pnc") ? [{ id: "pnc" as const, label: employee ? "PNC report" : "PNC Reports & Comparison" }] : [])];
   const selected = modules.some(item => item.id === module) ? module : "cash";
   function navigate(nextDate: string, nextModule: DailyModule) {
     const url = new URL(window.location.href);
@@ -50,9 +55,9 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     window.addEventListener("popstate", back); return () => window.removeEventListener("popstate", back);
   }, [initialDate]);
   return <div className="module-stack">
-    <section className="module-hero"><p className="module-eyebrow">{operations.locationName}</p><h1>Daily Operations</h1>
-      <p>Review each module separately. Report receipt, completeness and PNC reconciliation are independent.</p>
-      <a className="text-link" href="/my-entries">My entries and corrections</a>{" · "}<a className="text-link" href={`/workforce?location=${operations.locationId}`}>Weekly workforce</a>
+    <section className="module-hero"><p className="module-eyebrow">Your day, simplified</p><h1>{employee ? "Transactions" : "Daily Operations"}</h1>
+      <p>{operations.locationName}{employee ? "" : " · Each module is reviewed separately."}</p>
+      <a className="text-link" href="/my-entries">My entries and corrections</a>{employee ? null : <>{" · "}<a className="text-link" href={`/workforce?location=${operations.locationId}`}>Weekly workforce</a></>}
     </section>
     <div className="business-date-control">
       <label className="form-field">Business date<input type="date" value={date} onChange={event => { const next = dailyDate(event.target.value, ""); if (next) navigate(next, selected); }} /></label>
@@ -65,8 +70,8 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     <nav className="daily-navigation" aria-label="Daily modules">{modules.map(item => <a key={item.id} className="module-button module-button--secondary"
       aria-current={selected === item.id ? "page" : undefined} href={`?location=${operations.locationId}&date=${date}&module=${item.id}`}
       onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); navigate(date, item.id); } }}>{item.label}</a>)}</nav>
-    {!operations.ebtEnabled && ebtAvailable && <p className="field-note">EBT is disabled for this location.</p>}
-    {!lottery.enabled && operations.lotteryAvailable && selected !== "lottery" && <p className="field-note">Lottery is disabled for this location.</p>}
+    {!employee && !operations.ebtEnabled && ebtAvailable && <p className="field-note">EBT is disabled for this location.</p>}
+    {!employee && !lottery.enabled && operations.lotteryAvailable && selected !== "lottery" && <p className="field-note">Lottery is disabled for this location.</p>}
     {!ebtAvailable && <p role="alert">EBT configuration is unavailable. Reload to retry.</p>}
     {!operations.lotteryAvailable && <p role="alert">Lottery configuration is unavailable. Reload to retry.</p>}
     {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>
@@ -75,8 +80,8 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       {selected === "fuel" && <FuelReadings locationId={operations.locationId} businessDate={date} timezone={operations.timezone} canCreate={fuelCreate} shiftId={fuelShift} canEdit={operations.canEdit} canCancel={operations.canCancel} actorId={actorId} employee={operations.isEmployee} lateCorrection={fuelLateCorrection} evaluatedAt={operations.evaluatedAt} />}
       {selected === "ebt" && <EbtCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} />}
       {selected === "lottery" && <LotteryCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
-      {selected === "pnc" && <div className="module-stack"><p role="note">PNC periods follow the start and end printed on the report. The selected daily business date does not filter or change period membership. Reg Safe is separate.</p>
-        <PncClient locationId={operations.locationId} timezone={operations.timezone} canCreate={pos.canUploadPnc} canReview={canApprove} membershipId={operations.isEmployee ? operations.membershipId : undefined} />
+      {selected === "pnc" && <div className="module-stack">{employee ? null : <p role="note">PNC periods follow the start and end printed on the report. The selected daily business date does not filter or change period membership. Reg Safe is separate.</p>}
+        <PncClient locationId={operations.locationId} locationName={operations.locationName} timezone={operations.timezone} canCreate={pos.canUploadPnc} canReview={canApprove} employee={employee} membershipId={employee ? operations.membershipId : undefined} />
         <PncReconciliationClient locationId={operations.locationId} /></div>}
     </div>}
   </div>;

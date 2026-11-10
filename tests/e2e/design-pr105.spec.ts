@@ -1,0 +1,111 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import { applyLocationOperationsPreset, createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
+import { actorContext, createHttpTenant, createTenantActor, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+
+// Design study 03 (R2-R6): navigation, Back links, report uploads without a shift choice, one payout form.
+async function shiftNow(pool: ReturnType<typeof runtimePool>, target: HttpTenant, actor: HttpActor, locationId: string, responsibilities: readonly string[]) {
+  const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId, label: 'Design shift', idempotencyKey: randomUUID() });
+  const now = Math.floor(Date.now() / 1000) * 1000, start = new Date(now - 3600_000).toISOString(), end = new Date(now + 3 * 3600_000).toISOString();
+  await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
+    assignments: [{ employeeLocationId: actor.employeeLocationIds[0] ?? '', localDate: start.slice(0, 10), localStartAt: start.slice(0, 19), localEndAt: end.slice(0, 19),
+      resolvedStartAt: start, resolvedEndAt: end, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities, overlapApproved: false }],
+    idempotencyKey: randomUUID() } as never);
+}
+
+test('Design PR105: management reaches PNC reports from the menu and Back returns to the page before', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Design nav'), location = target.locations[0];
+  const manager = await createTenantActor(pool, target, 'manager', [location], 'Design');
+  await applyLocationOperationsPreset(pool, { sessionId: target.owner.sessionId, locationId: location, membershipId: manager.membershipId ?? '', kind: 'manager',
+    includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
+  try {
+    for (const actor of [manager, target.owner]) {
+      const context = await actorContext(browser, actor, 'UTC'), page = await context.newPage();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`/?location=${location}`);
+      const menu = page.getByRole('navigation', { name: 'Primary navigation' });
+      const labels = await menu.getByRole('link').allInnerTexts();
+      expect(labels[labels.indexOf('POS reports') + 1]).toBe('PNC reports');
+      await expect(page.getByRole('navigation', { name: 'Page return navigation' })).toContainText('Workspace home');
+      await menu.getByRole('link', { name: 'PNC reports' }).click();
+      await expect(page).toHaveURL(/module=pnc/u);
+      await expect(page.getByRole('heading', { level: 1, name: 'PNC reports' })).toBeVisible();
+      await expect(menu.getByRole('link', { name: 'PNC reports' })).toHaveAttribute('aria-current', 'page');
+      await menu.getByRole('link', { name: 'Reports', exact: true }).click();
+      await expect(page).toHaveURL(/\/reports/u);
+      const back = page.getByRole('navigation', { name: 'Page return navigation' }).getByRole('link', { name: 'Back to PNC reports' });
+      await expect(back).toBeVisible();
+      await back.click();
+      await expect(page).toHaveURL(/module=pnc/u);
+      await expect(page.getByRole('navigation', { name: 'Page return navigation' }).getByRole('link', { name: 'Back to Overview' })).toBeVisible();
+      await context.close();
+    }
+  } finally { await pool.end(); }
+});
+
+test('Design PR105: employees see report pages only with the duty, and never choose a shift', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Design duty'), location = target.locations[0];
+  const onDuty = await createTenantActor(pool, target, 'employee', [location], 'Duty');
+  const core = await createTenantActor(pool, target, 'employee', [location], 'Core');
+  for (const actor of [onDuty, core]) await applyLocationOperationsPreset(pool, { sessionId: target.owner.sessionId, locationId: location, membershipId: actor.membershipId ?? '', kind: 'employee',
+    includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
+  await shiftNow(pool, target, onDuty, location, ['operations', 'pos_report', 'pnc_report']);
+  await shiftNow(pool, target, core, location, ['operations']);
+  try {
+    const context = await actorContext(browser, onDuty, 'UTC'), page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?location=${location}`);
+    await expect(page.getByRole('heading', { level: 1, name: 'My day' })).toBeVisible();
+    const menu = page.getByRole('navigation', { name: 'Primary navigation' });
+    await expect(menu.getByRole('link', { name: 'POS reports' })).toBeVisible();
+    await expect(menu.getByRole('link', { name: 'PNC reports' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Upload POS/u })).toBeVisible();
+    await page.getByRole('link', { name: /Upload PNC report/u }).click();
+    await expect(page).toHaveURL(/module=pnc/u);
+    await expect(page.getByRole('heading', { name: 'Today’s PNC report' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Upload & submit report' })).toBeVisible();
+    await expect(page.getByLabel(/Responsible/u)).toHaveCount(0);
+    await expect(page.getByText(/PNC comparison/u)).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Page return navigation' }).getByRole('link', { name: 'Back to My day' })).toBeVisible();
+    await page.goto(`/pos?location=${location}`);
+    await expect(page.getByRole('heading', { name: 'Today’s POS report' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Upload & submit report' })).toBeVisible();
+    await expect(page.getByLabel(/Responsible/u)).toHaveCount(0);
+    await expect(page.getByText(/ask your manager to add|permission|not authorized/iu)).toHaveCount(0);
+    // The same entry points on a phone: the More menu.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/?location=${location}`);
+    await page.getByRole('navigation', { name: 'Employee navigation' }).getByRole('button').click();
+    await expect(page.getByRole('navigation', { name: 'Mobile primary navigation' }).getByRole('link', { name: 'PNC reports' })).toBeVisible();
+    await context.close();
+
+    const plain = await actorContext(browser, core, 'UTC'), other = await plain.newPage();
+    await other.setViewportSize({ width: 1440, height: 900 });
+    await other.goto(`/?location=${location}`);
+    await expect(other.getByRole('heading', { level: 1, name: 'My day' })).toBeVisible();
+    const reduced = other.getByRole('navigation', { name: 'Primary navigation' });
+    await expect(reduced.getByRole('link', { name: 'Transactions' })).toBeVisible();
+    await expect(reduced.getByRole('link', { name: 'POS reports' })).toHaveCount(0);
+    await expect(reduced.getByRole('link', { name: 'PNC reports' })).toHaveCount(0);
+    await expect(other.getByRole('link', { name: /Upload P/u })).toHaveCount(0);
+    await other.goto(`/operations?location=${location}`);
+    await expect(other.getByRole('navigation', { name: 'Daily modules' }).getByRole('link', { name: /POS|PNC/u })).toHaveCount(0);
+    await plain.close();
+  } finally { await pool.end(); }
+});
+
+test('Design PR105: Team pay opens the one payout form with Employee payment selected', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Design pay'), location = target.locations[0];
+  await createTenantActor(pool, target, 'employee', [location], 'Paid');
+  try {
+    const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/pay?location=${location}`);
+    await page.getByRole('link', { name: 'Record employee payment' }).first().click();
+    await expect(page).toHaveURL(/\/operations\?.*purpose=Payroll.*#new-payout/u);
+    await expect(page.getByRole('heading', { name: 'New Payout' })).toBeVisible();
+    await expect(page.locator('#new-payout select[name="purpose"]')).toHaveValue('Payroll');
+    await expect(page.getByRole('navigation', { name: 'Page return navigation' }).getByRole('link', { name: 'Back to Pay' })).toBeVisible();
+    await context.close();
+  } finally { await pool.end(); }
+});

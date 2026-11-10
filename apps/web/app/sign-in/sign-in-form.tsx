@@ -47,6 +47,8 @@ export function SignInForm() {
         </form>
       ) : (
         <form onSubmit={(event) => void verifyCode(event)}>
+          <button type="button" className="back-link" onClick={() => { setSent(false); setOtp(""); setMessage(""); }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M19 12H5M10 7l-5 5 5 5" /></svg><span>Back to sign in</span></button>
+          <h2>Check your inbox</h2>
           <label htmlFor="otp">One-time code</label>
           <input id="otp" name="otp" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6}
             required value={otp} onChange={(event) => setOtp(event.target.value)} />

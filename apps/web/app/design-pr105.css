@@ -307,3 +307,32 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
   .header-notifications { display: grid; width: 2.25rem; height: 2.5rem; border: 0; }
   .top-bar__date { display: none; }
 }
+
+/* Sign-in, enrollment and waiting pages: navy hero beside the form. */
+.auth-frame { display: grid; grid-template-columns: 1fr 1fr; min-height: 100vh; background: var(--surface); }
+.auth-frame__hero { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: center; padding: 4.375rem; background: var(--navy); color: #fff; }
+.auth-frame__hero::after { content: ""; position: absolute; right: -6rem; bottom: -8rem; width: 26rem; height: 26rem; border: 3.5rem solid rgb(255 255 255 / 3%); border-radius: 50%; }
+.auth-frame__brand { display: flex; align-items: center; gap: .625rem; font-size: .9375rem; font-weight: 700; letter-spacing: -.03rem; }
+.auth-frame__hero .auth-frame__brand { position: absolute; top: 2.5rem; left: 4.375rem; }
+.auth-frame__hero .sidebar__brand-mark { background: #89d7cd; color: #142b39; }
+.auth-frame__brand--form { display: none; color: var(--text); }
+.auth-frame__title { max-width: 28.75rem; margin: 0; font-size: 3rem; font-weight: 700; letter-spacing: -.125rem; line-height: 1.2; }
+.auth-frame__hero p:not(.auth-frame__title) { max-width: 24.375rem; margin: 1.5rem 0 0; color: #b7cbd2; line-height: 1.7; }
+.auth-frame__form { display: flex; align-items: center; justify-content: center; padding: 2.5rem; }
+.auth-frame__form > div { width: 100%; max-width: 26rem; }
+.auth-frame main, .auth-frame .page-card, .auth-frame .auth-card { width: 100%; max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.auth-frame h1 { margin: .5rem 0 .75rem; font-size: 1.875rem; }
+.auth-frame main > p { color: var(--muted-text); font-size: .8125rem; line-height: 1.7; }
+.auth-frame h2 { margin: 0; }
+.auth-shell label, .auth-frame label { font-size: .75rem; font-weight: 600; }
+.auth-shell input, .auth-shell button, .security-card button { min-height: 2.75rem; border-radius: .5625rem; font-size: .8125rem; }
+.auth-shell button, .security-card button { border-color: var(--border); background: var(--surface); color: var(--text); font-weight: 600; }
+.auth-shell button.primary, .security-card button.primary, .auth-shell button[type="submit"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.auth-shell .back-link, .auth-shell .text-button { width: auto; min-height: 2.375rem; padding: 0; border: 0; background: none; color: var(--accent); justify-self: start; }
+@media (max-width: 64rem) { .auth-frame__hero { padding: 2.25rem; } .auth-frame__hero .auth-frame__brand { left: 2.25rem; } .auth-frame__title { font-size: 2.25rem; } }
+@media (max-width: 37.5rem) {
+  .auth-frame { display: block; }
+  .auth-frame__hero { display: none; }
+  .auth-frame__form { align-items: flex-start; min-height: 100vh; padding: 2.625rem 1.5rem; }
+  .auth-frame__brand--form { display: flex; margin-bottom: 2.75rem; }
+}

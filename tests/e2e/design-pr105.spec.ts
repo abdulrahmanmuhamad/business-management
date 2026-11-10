@@ -27,6 +27,7 @@ test('Design PR105: management reaches PNC reports from the menu and Back return
       const labels = await menu.getByRole('link').allInnerTexts();
       expect(labels[labels.indexOf('POS reports') + 1]).toBe('PNC reports');
       await expect(page.getByRole('navigation', { name: 'Page return navigation' })).toContainText('Workspace home');
+      if (actor === manager) await expect(page.getByText('Recorded payouts')).toBeVisible();
       await menu.getByRole('link', { name: 'PNC reports' }).click();
       await expect(page).toHaveURL(/module=pnc/u);
       await expect(page.getByRole('heading', { level: 2, name: 'PNC reports' })).toBeVisible();
@@ -55,6 +56,7 @@ test('Design PR105: employees see report pages only with the duty, and never cho
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/?location=${location}`);
     await expect(page.getByRole('heading', { level: 1, name: 'My day' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'My pay' })).toBeVisible();
     const menu = page.getByRole('navigation', { name: 'Primary navigation' });
     await expect(menu.getByRole('link', { name: 'POS reports' })).toBeVisible();
     await expect(menu.getByRole('link', { name: 'PNC reports' })).toBeVisible();

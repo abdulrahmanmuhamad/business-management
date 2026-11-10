@@ -54,13 +54,25 @@ function PublishedToday({ locationId, date }: { readonly locationId: string; rea
     <button className="module-button module-button--secondary" disabled={read.loading} onClick={() => void read.refresh()}>Refresh schedule</button>
   </section>;
 }
-function LocationOverview({ item }: { readonly item: Dashboard }) {
+function RecordedPayouts({ locationId, date }: { readonly locationId: string; readonly date: string }) {
+  const read = useAuthorizedRead<PageResult>(`/api/v1/locations/${locationId}/payouts?business_date=${date}&limit=50`);
+  const items = read.data?.items ?? [];
+  const complete = read.data !== null && !read.data.next_cursor;
+  const amounts = items.map(entry => (entry as ApiRecord).amount as { currency?: unknown; minor_units?: unknown } | null);
+  const readable = amounts.every(amount => amount != null && typeof amount.minor_units === 'string' && /^-?\d+$/u.test(amount.minor_units));
+  const total = complete && readable ? amounts.reduce((sum, amount) => sum + BigInt(String(amount?.minor_units ?? '0')), 0n) : null;
+  const currency = String(amounts[0]?.currency ?? 'USD');
+  return <div className="metric-card"><div className="metric-card__label">Recorded payouts</div><strong>{read.loading ? '…' : read.error || !read.data ? '—' : total === null ? (items.length === 0 ? displayMoney({ currency, minor_units: '0' }) : '—') : displayMoney({ currency, minor_units: total.toString() })}</strong><small>{read.data ? `${items.length}${complete ? '' : '+'} payout${items.length === 1 && complete ? '' : 's'} recorded today` : 'Payouts saved today'}</small></div>;
+}
+
+function LocationOverview({ item, date }: { readonly item: Dashboard; readonly date: string }) {
   const modules = dashboardModules(item);
   const href = (module: string) => `/operations?location=${item.location_id}&date=${item.business_date}&module=${module}`;
   return <section className="module-stack" aria-label={`${item.name} overview`}><div className="section-heading-row manager-overview-scope"><h2>{item.name}</h2><small>Checked {displayDateTime(item.as_of)}</small></div><div className="metric-grid" aria-label="Today in numbers">
       <div className="metric-card"><div className="metric-card__label">Recorded POS sales</div><strong>{item.pos.subtotal ? displayMoney(item.pos.subtotal) : '—'}</strong><small>Only received, recorded sales</small></div>
       <div className="metric-card"><div className="metric-card__label">Source coverage</div><strong>{modules.filter(({ key }) => item[key].state === 'complete').length} / {modules.filter(({ key }) => !['disabled', 'not_applicable'].includes(item[key].state)).length}</strong><small>Daily sources complete</small></div>
       <div className="metric-card"><div className="metric-card__label">Needs attention</div><strong>{modules.filter(({ key }) => ['missing', 'incomplete', 'stale', 'unavailable'].includes(item[key].state)).length}</strong><small>Sources to review today</small></div>
+      <RecordedPayouts locationId={item.location_id} date={date} />
       {item.type !== 'restaurant' && <div className="metric-card"><div className="metric-card__label">PNC report − drops</div><strong>{item.pnc.difference ? displayMoney(item.pnc.difference) : '—'}</strong><small>{summaryLabels[item.pnc.state]}</small></div>}
     </div><div className="manager-overview-grid">
     <TodayChecklist item={item} />
@@ -76,7 +88,7 @@ export function ManagerOverview({ selection, initialDate }: { readonly selection
   const items = read.data ? 'items' in read.data ? read.data.items : [read.data] : [];
   return <div className="module-stack"><div className="manager-overview-title"><header className="manager-heading"><p className="module-eyebrow">Your day, simplified</p><h1>Your location, at a glance</h1><p>Review missing submissions and published team work.</p></header>
     <div className="module-toolbar"><label className="form-field">Business date<input type="date" required value={date} onChange={event => { if (/^\d{4}-\d{2}-\d{2}$/u.test(event.target.value)) { setDate(event.target.value); setCursor(''); } }} /></label><button className="module-button module-button--secondary" disabled={read.loading} onClick={() => void read.refresh()}>Refresh overview</button></div></div>
-    {read.loading && <p role="status">Loading operational sources…</p>}{read.error && <p role="alert">{read.error}</p>}{items.map(item => <LocationOverview key={item.location_id} item={item} />)}{read.data && items.length === 0 && <p>No locations available under current dashboard permissions.</p>}
+    {read.loading && <p role="status">Loading operational sources…</p>}{read.error && <p role="alert">{read.error}</p>}{items.map(item => <LocationOverview key={item.location_id} item={item} date={date} />)}{read.data && items.length === 0 && <p>No locations available under current dashboard permissions.</p>}
     <div className="button-cluster">{cursor && <button className="module-button module-button--secondary" onClick={() => setCursor('')}>First locations</button>}{read.data && 'items' in read.data && read.data.next_cursor && <button className="module-button module-button--secondary" onClick={() => setCursor(read.data && 'items' in read.data ? read.data.next_cursor ?? '' : '')}>Next locations</button>}</div>
   </div>;
 }

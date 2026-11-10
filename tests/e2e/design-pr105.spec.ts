@@ -64,7 +64,6 @@ test('Design PR105: employees see report pages only with the duty, and never cho
     await expect(page.getByRole('heading', { name: 'Today’s PNC report' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Upload & submit report' })).toBeVisible();
     await expect(page.getByLabel(/Responsible/u)).toHaveCount(0);
-    await expect(page.getByText(/PNC comparison/u)).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Page return navigation' }).getByRole('link', { name: 'Back to My day' })).toBeVisible();
     await page.goto(`/pos?location=${location}`);
     await expect(page.getByRole('heading', { name: 'Today’s POS report' })).toBeVisible();

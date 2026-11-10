@@ -148,7 +148,7 @@ export function EntryPhotoGallery({ evidenceIds, canView }: { readonly evidenceI
     for (const id of key.split(",")) {
       void apiGet<ApiRecord>(`/api/v1/evidence/${id}`)
         .then((record) => { if (live) setTypes((current) => ({ ...current, [id]: String(record.media_type ?? "") })); })
-        .catch(() => { if (live) setTypes((current) => ({ ...current, [id]: "unknown" })); });
+        .catch(() => { if (live) setTypes((current) => ({ ...current, [id]: "denied" })); });
     }
     return () => { live = false; };
   }, [canView, key]);
@@ -158,6 +158,7 @@ export function EntryPhotoGallery({ evidenceIds, canView }: { readonly evidenceI
     <span className="entry-photo__gallery">
       {evidenceIds.map((id, index) => {
         const href = `/api/v1/evidence/${id}/download`;
+        if (types[id] === "denied") return <span key={id} className="entry-photo__none">Photo {index + 1} is not available to you</span>;
         return (
           <a key={id} className="entry-photo__link" href={href} target="_blank" rel="noreferrer">
             {types[id]?.startsWith("image/")

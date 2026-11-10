@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership,
+  applyLocationOperationsPreset,
   assignLocation,
   commitEntryPhotoContent,
   createDatabasePool,
@@ -145,5 +146,45 @@ describe("Photo with every employee Safe Drop and Payout (migration 123)", () =>
          FROM pg_proc p WHERE p.pronamespace = 'bm'::regnamespace AND p.proname IN ('bootstrap_first_business','create_location_v1')
         ORDER BY p.proname`);
     expect(patched.rows).toEqual([{ name: "bootstrap_first_business", patched: true }, { name: "create_location_v1", patched: true }]);
+  });
+});
+
+describe("Who can open a Safe Drop or Payout photo, and PNC Safe drops (migration 126)", () => {
+  it("lets the person who attached it, owners and managers open it, but not other employees", async () => {
+    const f = await fixture();
+    const managerId = randomUUID();
+    await provisionIdentity(runtime, { id: managerId, email: `manager-${managerId}@example.invalid`, name: "Synthetic manager", emailVerified: true });
+    const ownerUser = (await inspector.query<{ user_id: string }>("SELECT user_id FROM bm_auth.sessions WHERE id=$1", [f.owner])).rows[0]?.user_id ?? "";
+    const membershipId = await addTenantMembership(runtime, { tenantId: f.tenantId, actorUserId: ownerUser, subjectUserId: managerId, role: "manager", idempotencyKey: randomUUID() });
+    await assignLocation(runtime, { tenantId: f.tenantId, actorUserId: ownerUser, membershipId, locationId: f.locationId, role: "manager", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+    await applyLocationOperationsPreset(runtime, { sessionId: f.owner, locationId: f.locationId, membershipId, kind: "manager",
+      includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
+    const manager = await session(managerId, f.tenantId);
+
+    const photo = await cleanPhoto(f.tenantId, f.locationId, f.employee, "a");
+    await drop(f.employee, f.locationId, [photo]);
+    for (const viewer of [f.employee, f.owner, manager]) {
+      expect(await getEntryPhotoRecord(runtime, { sessionId: viewer, evidenceId: photo })).toMatchObject({ id: photo, status: "clean" });
+    }
+    expect(await getEntryPhotoRecord(runtime, { sessionId: f.coworker, evidenceId: photo })).toBeNull();
+  });
+
+  it("saves PNC Safe drops at a location that has no PNC safe yet, and reuses the one it creates", async () => {
+    const f = await fixture();
+    const pnc = (sessionId: string) => createSafeDrop(runtime, {
+      sessionId, locationId: f.locationId, occurredAt: new Date().toISOString(), shiftAssignmentId: null, category: "PNC Safe",
+      amount: { currency: "USD", minorUnits: "16900" }, pncMachineId: null, evidenceIds: [], notes: "", idempotencyKey: randomUUID()
+    });
+    await expect(pnc(f.owner)).resolves.toMatchObject({ category: "PNC Safe" });
+    await expect(pnc(f.owner)).resolves.toMatchObject({ category: "PNC Safe" });
+    const safes = await inspector.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM bm.pnc_machines WHERE tenant_id=$1 AND location_id=$2", [f.tenantId, f.locationId]);
+    expect(safes.rows[0]?.n).toBe(1);
+    // All three categories work.
+    for (const category of ["Reg Safe", "Liquid Cash"] as const) {
+      await expect(createSafeDrop(runtime, { sessionId: f.owner, locationId: f.locationId, occurredAt: new Date().toISOString(),
+        shiftAssignmentId: null, category, amount: { currency: "USD", minorUnits: "500" }, pncMachineId: null, evidenceIds: [], notes: "",
+        idempotencyKey: randomUUID() })).resolves.toMatchObject({ category });
+    }
   });
 });

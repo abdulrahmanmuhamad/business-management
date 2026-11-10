@@ -188,7 +188,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint, dayOfInterest]);
   const [picked, setPicked] = useState("");
-  const submitAfterCheck = useRef(false), uploadedName = useRef("");
+  const submitAfterCheck = useRef(false), uploadedName = useRef(""), checkedClean = useRef(false);
   const [detailVersions, setDetailVersions] = useState<readonly ApiRecord[]>([]);
   const opener = useRef<HTMLButtonElement | null>(null), detailRef = useRef<HTMLElement | null>(null);
   const openedDate = String(report?.business_date ?? "");
@@ -234,7 +234,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
       if (!active.current || denied.current || g !== generation.current) return false;
       await uploadEvidenceContent(`/api/v1/evidence/${String(intake.id)}/content`, file, idempotencyKey("pos-evidence-content"));
       if (!active.current || denied.current || g !== generation.current) return false;
-      uploadedName.current = chosen.name;
+      uploadedName.current = chosen.name; checkedClean.current = false;
       setEvidence({ ...intake, object_version: 1 });
       setStatus({ tone: "success", message: capabilities.canQuickSubmit || submitAfterCheck.current
         ? "File uploaded. Checking it now; the report is submitted automatically when the check passes."
@@ -254,7 +254,8 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
   async function uploadAndSubmit(event: FormEvent<HTMLFormElement>) {
     const data = new FormData(event.currentTarget);
     const fresh = [data.get("file"), data.get("photo")].some((item) => item instanceof File && item.size > 0 && item.name !== uploadedName.current);
-    if (canSubmitReport && evidence !== null && String(evidence.status) === "clean" && (submitAfterCheck.current || !fresh)) {
+    // The file check marks the upload ready before React has re-rendered, so the ref is read here, not state.
+    if (canSubmitReport && evidence !== null && (checkedClean.current || String(evidence.status) === "clean") && (submitAfterCheck.current || !fresh)) {
       submitAfterCheck.current = false;
       return submitReport(event);
     }
@@ -272,6 +273,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
       setEvidence({ ...metadata, object_version: evidence.object_version });
       // A manual check that finds a final state ends the automatic check, so it cannot act later.
       if (["clean", "linked", "rejected", "infected", "quarantined", "failed"].includes(String(metadata.status ?? ""))) setChecking(false);
+      if (String(metadata.status ?? "") === "clean") checkedClean.current = true;
       setStatus({ tone: "success", message: `Evidence status is ${String(metadata.status ?? "available")}.` });
     } catch (error) {
       fail(error, "Evidence status is not available yet.", g, "evidence");
@@ -296,7 +298,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
             window.clearInterval(handle); setChecking(false);
             setEvidence({ ...metadata, object_version: evidence.object_version });
           } else if (state === "clean") {
-            window.clearInterval(handle); setChecking(false);
+            window.clearInterval(handle); setChecking(false); checkedClean.current = true;
             setEvidence({ ...metadata, object_version: evidence.object_version });
             if ((capabilities.canQuickSubmit || submitAfterCheck.current) && formRef.current !== null) formRef.current.requestSubmit();
             else setStatus({ tone: "success", message: "The file check passed. You can submit the report." });

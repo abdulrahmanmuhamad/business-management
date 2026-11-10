@@ -188,6 +188,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint, dayOfInterest]);
   const [picked, setPicked] = useState("");
+  const submitAfterCheck = useRef(false), uploadedName = useRef("");
   const [detailVersions, setDetailVersions] = useState<readonly ApiRecord[]>([]);
   const opener = useRef<HTMLButtonElement | null>(null), detailRef = useRef<HTMLElement | null>(null);
   const openedDate = String(report?.business_date ?? "");
@@ -211,15 +212,15 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [endpoint, capabilities.canSubmitResponsible]);
 
-  async function uploadEvidence(event: FormEvent<HTMLFormElement>) {
+  async function uploadEvidence(event: FormEvent<HTMLFormElement>): Promise<boolean> {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const picked = form.get("file"), photo = form.get("photo");
     const chosen = picked instanceof File && picked.size > 0 ? picked : photo;
-    if (!(chosen instanceof File) || chosen.size < 1) return setStatus({ tone: "error", message: capabilities.employee === true ? "Choose a photo or file of the report." : "Choose a POS evidence file." });
-    if (capabilities.employee === true && resolvedAssignment === null) return setStatus({ tone: "error", message: unresolvedDuty });
+    if (!(chosen instanceof File) || chosen.size < 1) { setStatus({ tone: "error", message: capabilities.employee === true ? "Choose a photo or file of the report." : "Choose a POS evidence file." }); return false; }
+    if (capabilities.employee === true && resolvedAssignment === null) { setStatus({ tone: "error", message: unresolvedDuty }); return false; }
     const file = await preparePhotoForUpload(chosen);
-    if (busy || denied.current || mutationsPaused) return;
+    if (busy || denied.current || mutationsPaused) return false;
     const g = generation.current;
     setBusy(true);
     try {
@@ -230,19 +231,36 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
         sha256: await sha256Hex(file),
         purpose: "pos_report"
       }, idempotencyKey("pos-evidence-intake"));
-      if (!active.current || denied.current || g !== generation.current) return;
+      if (!active.current || denied.current || g !== generation.current) return false;
       await uploadEvidenceContent(`/api/v1/evidence/${String(intake.id)}/content`, file, idempotencyKey("pos-evidence-content"));
-      if (!active.current || denied.current || g !== generation.current) return;
+      if (!active.current || denied.current || g !== generation.current) return false;
+      uploadedName.current = chosen.name;
       setEvidence({ ...intake, object_version: 1 });
-      setStatus({ tone: "success", message: capabilities.canQuickSubmit
+      setStatus({ tone: "success", message: capabilities.canQuickSubmit || submitAfterCheck.current
         ? "File uploaded. Checking it now; the report is submitted automatically when the check passes."
         : "Evidence content uploaded and queued for verification. Submit only after it is clean." });
       setChecking(true);
+      return true;
     } catch (error) {
       fail(error, "Evidence upload failed.", g, "evidence");
+      return false;
     } finally {
       if (active.current && g === generation.current) setBusy(false);
     }
+  }
+
+  const canSubmitReport = capabilities.canSubmitResponsible || capabilities.canOverrideReport;
+  /** Managers and owners: one button uploads the file, waits for the file check, then submits the report. */
+  async function uploadAndSubmit(event: FormEvent<HTMLFormElement>) {
+    const data = new FormData(event.currentTarget);
+    const fresh = [data.get("file"), data.get("photo")].some((item) => item instanceof File && item.size > 0 && item.name !== uploadedName.current);
+    if (canSubmitReport && evidence !== null && String(evidence.status) === "clean" && (submitAfterCheck.current || !fresh)) {
+      submitAfterCheck.current = false;
+      return submitReport(event);
+    }
+    submitAfterCheck.current = canSubmitReport;
+    const uploaded = await uploadEvidence(event);
+    if (!uploaded) submitAfterCheck.current = false;
   }
 
   async function refreshEvidence() {
@@ -280,7 +298,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
           } else if (state === "clean") {
             window.clearInterval(handle); setChecking(false);
             setEvidence({ ...metadata, object_version: evidence.object_version });
-            if (capabilities.canQuickSubmit && formRef.current !== null) formRef.current.requestSubmit();
+            if ((capabilities.canQuickSubmit || submitAfterCheck.current) && formRef.current !== null) formRef.current.requestSubmit();
             else setStatus({ tone: "success", message: "The file check passed. You can submit the report." });
           } else if (["rejected", "infected", "quarantined", "failed"].includes(state)) {
             window.clearInterval(handle); setChecking(false);
@@ -419,27 +437,29 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
         </section>
       </div> : null}
 
-      {capabilities.employee === true ? null : <div className="module-grid module-grid--two">
-        {capabilities.canUploadEvidence ? <form id="upload-pos" className="module-card module-form" onSubmit={(event) => void uploadEvidence(event)}>
-          <h2>Evidence Upload</h2>
-          <Field label="POS report file"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" /></Field>
-          <Field label="Or take a photo"><input name="photo" type="file" accept="image/*" capture="environment" /></Field>
-          <button className="module-button" disabled={busy || mutationsPaused} type="submit">Upload Evidence</button>
-          <button className="module-button module-button--secondary" disabled={busy || mutationsPaused || evidence === null} type="button" onClick={() => void refreshEvidence()}>Refresh Evidence Status</button>
-          {evidence === null ? null : <p className="field-note">Evidence version {String(evidence.version ?? "")} · {String(evidence.status ?? evidence.state ?? "queued")}{checking ? " · checking the file…" : ""}</p>}
-        </form> : null}
-
-        {capabilities.canUploadEvidence && (capabilities.canSubmitResponsible || capabilities.canOverrideReport) ? <form ref={formRef} className="module-card module-form" onSubmit={(event) => void submitReport(event)}>
-          <h2>Submit POS Report</h2>
-          {currentVersion === null ? null : <p className="field-note" data-testid="pos-current-version">The current report for this day is version {String(currentVersion.version)}, uploaded by {String((currentVersion.submitted_by as ApiRecord | undefined)?.name ?? "someone")} at {displayDateTime(currentVersion.submitted_at)}.{capabilities.canQuickSubmit && capabilities.canReplaceReport ? " Submitting a new file replaces it." : ""}</p>}
-          <Field label="Business date"><input name="business_date" type="date" defaultValue={businessDate ?? today(timezone)} readOnly={businessDate !== undefined} /></Field>
-          {capabilities.canSubmitResponsible ? <Field label="Responsible shift"><select key={preselectedAssignment} name="shift_assignment_id" defaultValue={preselectedAssignment}><option value="">{capabilities.canOverrideReport ? "Authorized override" : "Choose the scheduled shift"}</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field> : <input name="shift_assignment_id" type="hidden" value="" />}
-          <p className="field-note">{evidence === null ? "Upload and verify POS evidence first." : `Uploaded evidence version ${String(evidence.version ?? 1)} is selected.`}</p>
-          {report === null || !capabilities.canReplaceReport ? null : <label className="toggle-field"><input name="replace_current" type="checkbox" /> <span>Replace the currently open report</span></label>}
-          {capabilities.canOverrideReport ? <Field label="Override note"><textarea name="override_note" rows={3} /></Field> : null}
-          <button className="module-button" disabled={busy || mutationsPaused || evidence === null || !["clean", "linked"].includes(String(evidence.status))} type="submit">Submit Receipt</button>
-        </form> : null}
-      </div>}
+      {capabilities.employee === true || !capabilities.canUploadEvidence ? null : <form id="upload-pos" ref={formRef} className="module-card module-form" onSubmit={(event) => void uploadAndSubmit(event)} aria-labelledby="upload-pos-heading">
+        <h2 id="upload-pos-heading">Upload or replace a POS report</h2>
+        <div className="task-form__status"><span className={`status-pill ${currentVersion === null ? "status-pill--warn" : "status-pill--ok"}`}>{currentVersion === null ? `${dayOfInterest} report not yet uploaded` : `Received for ${dayOfInterest}`}</span><span className="field-note">Report receipt is separate from sales</span></div>
+        {currentVersion === null ? null : <p className="field-note" data-testid="pos-current-version">The current report for this day is version {String(currentVersion.version)}, uploaded by {String((currentVersion.submitted_by as ApiRecord | undefined)?.name ?? "someone")} at {displayDateTime(currentVersion.submitted_at)}.{capabilities.canQuickSubmit && capabilities.canReplaceReport ? " Submitting a new file replaces it." : ""}</p>}
+        <div className="segmented-fields"><Field label="Business date"><input name="business_date" type="date" defaultValue={businessDate ?? today(timezone)} readOnly={businessDate !== undefined} /></Field>
+        {capabilities.canSubmitResponsible ? <Field label="Responsible shift"><select key={preselectedAssignment} name="shift_assignment_id" defaultValue={preselectedAssignment}><option value="">{capabilities.canOverrideReport ? "Authorized override" : "Choose the scheduled shift"}</option>{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} {displayDateTime(item.starts_at)}</option>)}</select></Field> : <input name="shift_assignment_id" type="hidden" value="" />}</div>
+        <div className="upload-area">
+          <OutlineIcon name="upload" />
+          <strong>Photo, PDF or supported report file</strong>
+          <div className="upload-area__actions">
+            <label className="module-button module-button--secondary entry-photo__pick">Take photo<input className="entry-photo__input" name="photo" type="file" accept="image/*" capture="environment" aria-label="POS report: take photo" onChange={(event) => setPicked(event.target.files?.[0]?.name ?? "")} /></label>
+            <label className="module-button module-button--secondary entry-photo__pick">Choose photo or file<input className="entry-photo__input" name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" aria-label="POS report file" onChange={(event) => setPicked(event.target.files?.[0]?.name ?? "")} /></label>
+          </div>
+          <p role="status">{checking ? "Checking the file…" : picked !== "" ? picked : evidence !== null && ["clean", "linked"].includes(String(evidence.status)) ? "The uploaded file is ready." : "The file is checked before submission."}</p>
+        </div>
+        {report === null || !capabilities.canReplaceReport ? null : <label className="toggle-field"><input name="replace_current" type="checkbox" /> <span>Replace the currently open report</span></label>}
+        {capabilities.canOverrideReport ? <Field label="Override note"><textarea name="override_note" rows={3} /></Field> : null}
+        <p className="field-note">Replacing keeps the earlier original and who uploaded it.</p>
+        <div className="form-actions">
+          <button className="module-button" disabled={busy || checking || mutationsPaused} type="submit">{canSubmitReport ? "Upload & submit report" : "Upload report file"}</button>
+          {evidence !== null && !["clean", "linked"].includes(String(evidence.status)) ? <button className="module-button module-button--quiet" disabled={busy || mutationsPaused} type="button" onClick={() => void refreshEvidence()}>Check the file again</button> : null}
+        </div>
+      </form>}
 
       {capabilities.employee === true ? null : <>
       {capabilities.canDiscoverReports ? <section className="module-card" aria-labelledby="uploaded-pos-heading"><h2 id="uploaded-pos-heading">Uploaded POS reports</h2><p className="field-note">Every report received for this location. Open one to see the original file, who uploaded it and its versions.</p><DiscoveryControls controller={reportDiscovery} label="Search report dates" />{reports.length===0?<p className="empty-inline">{reportDiscovery.status === "loading" ? "Loading reports…" : reportDiscovery.status === "failed" || reportDiscovery.status === "stale" ? "Report history is unavailable. Refresh to retry." : "No reports are available for this location."}</p>:<div className="record-list">{reports.map((item)=><button className="record-row" type="button" key={String(item.id)} onClick={(event)=>{opener.current=event.currentTarget;void openReport(item);}}><span><strong>{String(item.business_date)}</strong><small>Version {String(item.version)} · {item.is_current?"Current":"Replaced"}</small></span><span>View uploaded report</span></button>)}</div>}</section> : null}

@@ -234,7 +234,7 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
         <div>
           <p className="module-eyebrow">{managementScope ? "Location comparison" : "Personal comparison"}</p>
           <h2 id="weekly-workforce-heading">Planned versus recorded week</h2>
-          <p className="field-note">Monday {week} through Sunday {weekEnd} · {displayTimezone}. Recorded means submitted time, not verified attendance.</p>
+          <p className="field-note">Monday {week} through Sunday {weekEnd} · {displayTimezone}. {managementScope ? 'Recorded means submitted time, not verified attendance.' : 'Recorded is the time you submitted.'}</p>
         </div>
         <span className="status-pill status-pill--ok">Exact time</span>
       </div>
@@ -271,7 +271,7 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
           <div><dt>Gross difference</dt><dd>{exactDuration(data.summary.gross_variance_seconds, true)}</dd></div>
           <div><dt>Net difference</dt><dd>{exactDuration(data.summary.net_variance_seconds, true)}</dd></div>
         </dl>
-        <p className="field-note weekly-workforce__snapshot">Complete totals for {data.summary.row_count} filtered rows · classified {displayInstant(data.as_of, displayTimezone)}. Times crossing a week boundary are clipped to the exact local Monday–Monday window.</p>
+        {managementScope && <p className="field-note weekly-workforce__snapshot">Complete totals for {data.summary.row_count} filtered rows · classified {displayInstant(data.as_of, displayTimezone)}. Times crossing a week boundary are clipped to the exact local Monday–Monday window.</p>}
         {data.items.length === 0 ? <p className="empty-inline">No planned shifts, submitted time, or unscheduled-work requests match this week and filter.</p> :
           <div className="weekly-rows" role="list" aria-label="Weekly planned and recorded rows">
             {data.items.map((item) => {

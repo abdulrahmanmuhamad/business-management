@@ -24,23 +24,18 @@ for (const width of [1280, 390]) test(`BM-024B R2 explicit zero Void persists at
     const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
     await page.goto(`/operations?location=${location}&date=${date}&module=pos`);
     const form = (name: string) => page.locator("form").filter({ has: page.getByRole("heading", { name, exact: true }) });
-    const upload = form("Evidence Upload"), receipt = form("Submit POS Report"), sales = form("Evidenced Sales");
+    const upload = form("Upload or replace a POS report"), receipt = upload, sales = form("Evidenced Sales");
     const requests: unknown[] = [];
     page.on("request", request => { if (request.method() === "POST" && request.url().endsWith("/sales")) requests.push(request.postDataJSON()); });
     const reports: { id: string; version: number; evidence_id: string }[] = [];
     for (const version of [1, 2]) {
       await upload.getByLabel("POS report file").setInputFiles({ name: `synthetic-r2-${version}.csv`, mimeType: "text/csv",
         buffer: Buffer.from("category,amount\ngross,100.01\nvoid,0.00\n") });
-      await upload.getByRole("button", { name: "Upload Evidence", exact: true }).click();
-      await expect(page.getByText("Evidence content uploaded and queued for verification.", { exact: false })).toBeVisible();
-      await expect.poll(async () => {
-        await upload.getByRole("button", { name: "Refresh Evidence Status", exact: true }).click();
-        return page.locator("p.module-message[role=status]").textContent();
-      }, { timeout: 20000 }).toContain("Evidence status is clean.");
       await receipt.getByLabel("Override note").fill("Synthetic R2 source review");
       if (version === 2) await receipt.getByLabel("Replace the currently open report").check();
-      const savedReport = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/pos-reports"));
-      await receipt.getByRole("button", { name: "Submit Receipt", exact: true }).click();
+      // One button uploads the file, waits for the file check and then submits the report.
+      const savedReport = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/pos-reports"), { timeout: 60000 });
+      await upload.getByRole("button", { name: "Upload & submit report", exact: true }).click();
       const reportResponse = await savedReport; expect(reportResponse.status()).toBe(201);
       const report = await reportResponse.json();
       if (version === 2) expect(report).toMatchObject({ version: 2, supersedes_id: reports[0]?.id });

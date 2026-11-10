@@ -128,7 +128,7 @@ test('FE03-R2-QA-01 record-bound personal Hours survives assignment loss without
 
     // Actual My Hours action still uses the personal endpoint after removal.
     const page = await ctx.newPage(); await page.goto('/workspace?view=hours');
-    const list = page.locator('section.record-panel').filter({ has: page.getByRole('heading', { name: 'Own Unscheduled Work', exact: true }) });
+    const list = page.locator('section.record-panel').filter({ has: page.getByRole('heading', { name: 'Your extra-hours requests', exact: true }) });
     await list.getByRole('button').filter({ hasText: 'pending' }).click();
     const form = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Correct Record', exact: true }) });
     await form.locator('textarea[name=reason]').fill('Retained UI reason');
@@ -139,7 +139,7 @@ test('FE03-R2-QA-01 record-bound personal Hours survives assignment loss without
     await expect(page.getByRole('heading', { name: 'Review Queue', exact: true })).toHaveCount(0);
     // A location query cannot turn My Hours into a team feed.
     await page.goto(`/workspace?view=hours&location=${otherLocation}`);
-    await expect(page.getByRole('heading', { name: 'My Hours', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'My hours', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Review Queue', exact: true })).toHaveCount(0);
     expect([403, 404]).toContain((await ctx.request.get(`/api/v1/locations/${locationId}/time-logs?limit=25`, { headers: reads })).status());
 

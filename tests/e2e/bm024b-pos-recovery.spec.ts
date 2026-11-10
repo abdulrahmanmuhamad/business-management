@@ -115,7 +115,7 @@ for (const delayed of ["success", "denial"]) test(`BM-024B R1 obsolete report ${
     release(); await page.unrouteAll({ behavior: "wait" });
     await expect(detail.getByText("2026-09-13", { exact: true })).toBeVisible();
     await expect(page.getByText(/POS access was denied or the session ended/)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Upload & submit report", exact: true })).toBeEnabled();
   } catch (error) { errors.push(error); throw error; }
   finally { release(); await closeOwned(context, [pool, inspector], errors); }
 });
@@ -193,12 +193,12 @@ for (const fault of ["503", "network", "category404"]) test(`BM-024B R1 initial 
     await expect(page.getByRole("heading", { name: "Read-only POS access" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Uploaded POS reports" })).toBeVisible();
     await page.getByLabel("Gross sales", { exact: true }).fill("456.78");
-    await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Upload & submit report", exact: true })).toBeDisabled();
     await failDiscovery(page, area, location, kind, outcome,
       () => area.getByRole("button", { name: "Retry", exact: true }).click(), info, "initial-repeated-failure");
     await recoverDiscovery(page, area, location, kind, info, "initial-successful-retry");
     await expect(page.getByText(/POS discovery is unavailable/)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Upload & submit report", exact: true })).toBeEnabled();
     await expect(page.getByLabel("Gross sales", { exact: true })).toHaveValue("456.78");
   } catch (error) { errors.push(error); throw error; }
   finally { await closeOwned(context, [pool], errors); }
@@ -239,7 +239,7 @@ for (const loss of ["session", "permission", "session-discovery"]) test(`BM-024B
     release(); await page.unrouteAll({ behavior: "wait" });
     await expect(page.getByRole("heading", { name: "POS report detail" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Uploaded POS reports" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Upload & submit report", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Record Sales", exact: true })).toHaveCount(0);
     expect((await context.request.get(`/api/v1/locations/${location}/pos-reports/${report.id}`, { headers })).status()).toBe(loss === "permission" ? 404 : 401);
     expect((await inspector.query("SELECT count(*)::text AS n FROM bm.evidenced_sales WHERE tenant_id=$1", [target.tenantId])).rows[0]?.n).toBe("0");
@@ -272,7 +272,7 @@ test("BM-024B R1 report 404 rechecks scope without fabricating read-only access"
     await expect(page.locator("p[role=alert]")).toContainText("Request failed with 404");
     await expect(page.getByRole("heading", { name: "POS report detail" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Read-only POS access" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Upload Evidence", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Upload & submit report", exact: true })).toBeEnabled();
     await page.unrouteAll({ behavior: "wait" });
     const recoveredRequest = request(), recoveredResponse = page.waitForResponse(response => response.request() === attempted);
     await recovery.getByRole("button", { name: new RegExp(date) }).click(); await recoveredRequest;

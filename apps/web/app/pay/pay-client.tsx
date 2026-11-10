@@ -23,6 +23,12 @@ function Notice({ state }: { readonly state: ApiState }) {
   return <p className={`module-message module-message--${state.tone}`} role={state.tone === "error" ? "alert" : "status"}>{state.message}</p>;
 }
 
+/** Whole hours and minutes, e.g. "7h 30m". */
+function hoursLabel(seconds: unknown): string {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0)), hours = Math.floor(total / 3600), minutes = Math.floor((total % 3600) / 60);
+  return hours === 0 && minutes === 0 ? "none yet" : `${hours}h${minutes ? ` ${minutes}m` : ""}`;
+}
+
 function AdvanceList({ title, items, onSelect, describe }: { readonly title: string; readonly items: readonly ApiRecord[]; readonly onSelect: (item: ApiRecord) => void; readonly describe?: (item: ApiRecord) => string }) {
   return (
     <section className="record-panel">
@@ -279,27 +285,27 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
       <AwaitingOwnerApproval />
       <section className="module-hero" aria-labelledby="pay-heading">
         <p className="module-eyebrow">{locationName}</p>
-        <h1 id="pay-heading">{personal ? "My Pay & Advances" : managerAuthority ? "Pay & advances" : "Pay & advances"}</h1>
-        <p>{personal ? "Your pay periods, recorded payments and private advance requests." : managerAuthority ? "Review authorized team pay periods, recorded payment allocations and approved advances." : "Review own pay, request advances, make authorized decisions and record manual repayments."} Payment recorded means an entry was saved. The app does not transfer money or initiate paycheck deductions.</p>
+        <h1 id="pay-heading">{personal ? "My pay" : "Pay & advances"}</h1>
+        <p>{personal ? "Your pay periods, payments and advance requests." : `${managerAuthority ? "Review authorized team pay periods, recorded payment allocations and approved advances." : "Review own pay, request advances, make authorized decisions and record manual repayments."} Payment recorded means an entry was saved. The app does not transfer money or initiate paycheck deductions.`}</p>
       </section>
-      <div className="module-toolbar"><button className="module-button module-button--secondary" type="button" onClick={() => { if (managerDiscovery) { if (canDiscoverPeople) peopleDiscovery.refresh(); payoutDiscovery.refresh(); periodDiscovery.refresh(); } void load(); }}>Refresh Payroll Options</button></div>
+      <div className="module-toolbar"><button className="module-button module-button--secondary" type="button" onClick={() => { if (managerDiscovery) { if (canDiscoverPeople) peopleDiscovery.refresh(); payoutDiscovery.refresh(); periodDiscovery.refresh(); } void load(); }}>{personal ? "Refresh" : "Refresh Payroll Options"}</button></div>
       <Notice state={status} />{managerAuthority && <section className="module-card"><h2>Team pay access</h2><p>Team pay is scoped to {locationName}. <a href="/workspace?view=pay">Open my private pay and advances →</a></p>{!managerAuthority.view && <p>Team payroll view is not delegated at this location.</p>}{!managerAuthority.create && <p>Recording payments or advances requires separate payroll creation authority.</p>}<p>Pending advance requests are not available for manager review. You can view authorized approved advances and record repayments.</p><button className="module-button module-button--secondary" disabled>Review pending advances · Unavailable</button>{managerAuthority.recordPayment && canDiscoverPeople && <p><a className="button-link" href={`/operations?location=${locationId}&module=cash&purpose=Payroll#new-payout`}>Record employee payment</a></p>}{managerAuthority.recordPayment && canDiscoverPeople && <p className="field-note">Opens the New payout form in Daily Transactions with Employee payment selected. A payment is recorded once there, then applied to a pay period or approved advance below.</p>}</section>}
 
       {managerAuthority?.view && <section className="module-card"><h2>Team pay periods</h2><DiscoveryControls controller={periodDiscovery} label="Search team pay periods" />{payPeriods.map(item => <p key={String(item.id)}>{valueOf(item, 'label')}</p>)}{payPeriods.length === 0 && <p>No authorized pay periods in the loaded results.</p>}<p className="field-note">Detailed team earned, paid and due breakdowns and payment-allocation history are not available here yet. Authorized pay periods and recorded-payment allocation controls remain available.</p><a className="text-link" href={`/workforce?location=${locationId}`}>Authorized rates, paydays and work review →</a></section>}
       {!managerAuthority && <section className="record-panel">
-        <h3>Own Pay</h3>
-        {ownPay.length === 0 ? <p className="empty-inline">No pay periods are available, or configuration is required.</p> : ownPay.map((item) => <article className="employee-pay-period" key={String(item.employee_location_id)}><div className="section-heading-row"><h3>{String(ownEmployeeLocations.find(location => location.id === item.employee_location_id)?.location_name ?? 'Own work location')}</h3><span className="status-pill">{item.status === 'configuration_required' ? 'Configuration required' : valueOf(item, 'status')}</span></div><p>{valueOf(item, 'period_start')} – {valueOf(item, 'period_end')} · Next payday: {valueOf(item, 'next_pay_date') || 'Not configured'}</p><dl className="metric-list">{(['earned', 'paid', 'due'] as const).map(key => <div key={key}><dt>{key === 'paid' ? 'Payment recorded' : key === 'earned' ? 'Earned' : 'Due'}</dt><dd>{item[key] ? displayMoney(item[key]) : 'Configuration required'}</dd></div>)}</dl><p className="field-note">Own recorded work: {valueOf(item, 'worked_seconds')} seconds. Estimates use the configured rates and server calculation.</p><details><summary>Recorded payment references</summary>{Array.isArray(item.payment_event_ids) && item.payment_event_ids.length > 0 ? <ul>{item.payment_event_ids.map(id => <li key={String(id)}>Payment recorded · {String(id)}</li>)}</ul> : <p>No allocated payment recorded for this period.</p>}<p className="field-note">The current personal pay source provides payment references and the period total; individual payment dates and amounts are not available here.</p></details></article>)}
+        <h3>{personal ? "Your pay" : "Own Pay"}</h3>
+        {ownPay.length === 0 ? <p className="empty-inline">{personal ? "Your pay isn’t set up yet." : "No pay periods are available, or configuration is required."}</p> : ownPay.map((item) => <article className="employee-pay-period" key={String(item.employee_location_id)}><div className="section-heading-row"><h3>{String(ownEmployeeLocations.find(location => location.id === item.employee_location_id)?.location_name ?? 'Own work location')}</h3><span className="status-pill">{item.status === 'configuration_required' ? personal ? 'Not set up yet' : 'Configuration required' : valueOf(item, 'status')}</span></div><p>{valueOf(item, 'period_start')} – {valueOf(item, 'period_end')} · Next payday: {valueOf(item, 'next_pay_date') || (personal ? 'Not set yet' : 'Not configured')}</p><dl className="metric-list">{(['earned', 'paid', 'due'] as const).map(key => <div key={key}><dt>{key === 'paid' ? 'Payment recorded' : key === 'earned' ? 'Earned' : 'Due'}</dt><dd>{item[key] ? displayMoney(item[key]) : personal ? 'Not set up yet' : 'Configuration required'}</dd></div>)}</dl><p className="field-note">{personal ? `Recorded work: ${hoursLabel(item.worked_seconds)}.` : `Own recorded work: ${valueOf(item, 'worked_seconds')} seconds. Estimates use the configured rates and server calculation.`}</p><details><summary>{personal ? "Payments for this period" : "Recorded payment references"}</summary>{Array.isArray(item.payment_event_ids) && item.payment_event_ids.length > 0 ? <ul>{item.payment_event_ids.map(id => <li key={String(id)}>Payment recorded · {String(id)}</li>)}</ul> : <p>No allocated payment recorded for this period.</p>}{personal ? null : <p className="field-note">The current personal pay source provides payment references and the period total; individual payment dates and amounts are not available here.</p>}</details></article>)}
 
       </section>}
 
       <div className={personal ? "module-grid" : "module-grid module-grid--two"}>
         {!managerAuthority && <form className="module-card module-form" onSubmit={(event) => void requestAdvance(event)}>
-          <h2>Own Advance Request</h2>
+          <h2>{personal ? "Request an advance" : "Own Advance Request"}</h2>
           <Field label="Work location"><select name="employee_location_id">{ownEmployeeLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized work assignment ${index + 1}`}</option>)}</select></Field>
           <Field label="Amount" error={advanceErrors.own?.amount}><input name="amount" inputMode="decimal" placeholder="200.00" /></Field>
           <Field label="Requested date"><input name="requested_date" type="date" defaultValue={today(timezone)} /></Field>
           {role !== 'manager' && <Field label="Notes"><textarea name="notes" rows={3} /></Field>}
-          <button className="module-button" disabled={busy} type="submit">Request Advance</button>
+          <button className="module-button" disabled={busy} type="submit">{personal ? "Send request" : "Request Advance"}</button>
         </form>}
 
         {personal || managerAuthority?.create === false || !canDiscoverPeople ? null : <form className="module-card module-form" onSubmit={(event) => void managerAdvance(event)}>
@@ -345,7 +351,7 @@ export function PayClient({ locationId, locationName, role, timezone, personalOn
       </div>}
 
       <div className={personal ? "module-grid" : "module-grid module-grid--two"}>
-        {!managerAuthority && <AdvanceList title="Own Advances" items={ownAdvances} onSelect={(item) => void openAdvance(item, true)} />}
+        {!managerAuthority && <AdvanceList title={personal ? "Your advances" : "Own Advances"} items={ownAdvances} onSelect={(item) => void openAdvance(item, true)} />}
         {personal || managerAuthority?.view === false ? null : <AdvanceList title="Authorized Advance Queue" items={authorizedAdvances} onSelect={(item) => void openAdvance(item, false)} {...(managerMode ? { describe: advanceLabel } : {})} />}
       </div>
 

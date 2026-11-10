@@ -204,7 +204,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await expect(managerPage.getByRole("heading", { name: "Review Queue", exact: true })).toHaveCount(0);
     await managerPage.goto(`/pos?location=${locationId}`);
     await expect(managerPage.getByRole("heading", { name: "Read-only POS access", exact: true })).toBeVisible();
-    for (const heading of ["Evidence Upload", "Submit POS Report", "Evidenced Sales"]) {
+    for (const heading of ["Upload or replace a POS report", "Evidenced Sales"]) {
       await expect(managerPage.getByRole("heading", { name: heading, exact: true })).toHaveCount(0);
     }
     const bypass = await managerContext.request.post(`/api/v1/locations/${locationId}/sales`, {

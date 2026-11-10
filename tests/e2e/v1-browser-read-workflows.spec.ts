@@ -458,14 +458,14 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
 
     await workerPage.setViewportSize({ width: 390, height: 844 });
     await workerPage.goto(`/pay?location=${locationId}`);
-    await expect(workerPage.getByRole("heading", { name: "Own Pay", exact: true })).toBeVisible();
-    const advanceForm = formWithHeading(workerPage, "Own Advance Request");
+    await expect(workerPage.getByRole("heading", { name: "Your pay", exact: true })).toBeVisible();
+    const advanceForm = formWithHeading(workerPage, "Request an advance");
     await expect(advanceForm.getByLabel("Work location").locator("option")).toHaveCount(1);
     await advanceForm.getByLabel("Amount").fill("45.67");
     await advanceForm.getByLabel("Notes").fill("Persisted employee advance");
-    await advanceForm.getByRole("button", { name: "Request Advance" }).click();
+    await advanceForm.getByRole("button", { name: "Send request" }).click();
     const ownAdvances = workerPage.locator("section.record-panel").filter({
-      has: workerPage.getByRole("heading", { name: "Own Advances", exact: true })
+      has: workerPage.getByRole("heading", { name: "Your advances", exact: true })
     });
     await expect(ownAdvances.getByText("USD 45.67", { exact: true })).toBeVisible();
     await expect(ownAdvances.getByText(/requested/u)).toBeVisible();
@@ -474,25 +474,19 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await workerPage.screenshot({ path: testInfo.outputPath("v1-pay-persisted-phone.png"), fullPage: true });
 
     await ownerPage.goto(`/pos?location=${locationId}`);
-    const evidenceForm = formWithHeading(ownerPage, "Evidence Upload");
+    const evidenceForm = formWithHeading(ownerPage, "Upload or replace a POS report"), reportForm = evidenceForm;
     await evidenceForm.getByLabel("POS report file").setInputFiles({
       name: "pos-browser-acceptance.csv",
       mimeType: "text/csv",
       buffer: Buffer.from("category,amount\ngross,100.00\nvoid,1.00\n")
     });
-    await evidenceForm.getByRole("button", { name: "Upload Evidence" }).click();
-    await expect(ownerPage.getByText("Evidence content uploaded and queued for verification.", { exact: false })).toBeVisible();
-    await expect.poll(async () => {
-      await evidenceForm.getByRole("button", { name: "Refresh Evidence Status" }).click();
-      return ownerPage.locator("p.module-message[role=status]").textContent();
-    }, { timeout: 20_000 }).toContain("Evidence status is clean.");
-    const reportForm = formWithHeading(ownerPage, "Submit POS Report");
     await reportForm.getByLabel("Business date").fill("2026-09-25");
     await reportForm.getByLabel("Override note").fill("Owner browser acceptance override");
     const reportResponsePromise = ownerPage.waitForResponse((response) =>
-      response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/locations/${locationId}/pos-reports`
+      response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/locations/${locationId}/pos-reports`, { timeout: 60_000 }
     );
-    await reportForm.getByRole("button", { name: "Submit Receipt" }).click();
+    // One button uploads, waits for the file check and submits.
+    await evidenceForm.getByRole("button", { name: "Upload & submit report" }).click();
     const reportResponse = await reportResponsePromise;
     const reportPayload = await reportResponse.json() as { id: string };
     await expect(ownerPage.getByRole("heading", { name: "POS report detail", exact: true })).toBeVisible();
@@ -516,13 +510,11 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       name:"pos-browser-replacement.csv",mimeType:"text/csv",
       buffer:Buffer.from("category,amount\ngross,102.00\nvoid,1.00\n")
     });
-    await evidenceForm.getByRole("button",{name:"Upload Evidence"}).click();
-    await expect.poll(async()=>{await evidenceForm.getByRole("button",{name:"Refresh Evidence Status"}).click();return ownerPage.locator("p.module-message[role=status]").textContent();},{timeout:20_000}).toContain("Evidence status is clean.");
     await reportForm.getByLabel("Business date").fill("2026-09-25");
     await reportForm.getByLabel("Replace the currently open report").check();
     await reportForm.getByLabel("Override note").fill("Corrected source uploaded in browser acceptance");
-    const replacementResponsePromise=ownerPage.waitForResponse((response)=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pos-reports`);
-    await reportForm.getByRole("button",{name:"Submit Receipt"}).click();
+    const replacementResponsePromise=ownerPage.waitForResponse((response)=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pos-reports`,{timeout:60_000});
+    await evidenceForm.getByRole("button",{name:"Upload & submit report"}).click();
     const replacementResponse=await replacementResponsePromise;
     const replacementPayload=await replacementResponse.json() as {id:string;version:number;supersedes_id:string};
     expect(replacementResponse.status(),JSON.stringify(replacementPayload)).toBe(201);

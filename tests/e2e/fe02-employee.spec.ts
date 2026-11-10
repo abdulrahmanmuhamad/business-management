@@ -37,7 +37,7 @@ for (const width of [390, 768, 1280, 1440]) test(`FE02 genuine employee OTP, all
   const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' }), page = await context.newPage();
   try {
     await otp(page, email);
-    const routes = [ ['', /My day/u], ['schedule', 'My Schedule'], ['operations', 'Transactions'], ['my-entries', 'My Entries'], ['workforce', 'My Hours'], ['pay', 'My Pay & Advances'], ['pos', 'POS reports'], ['notifications', 'Notifications'], ['account/security', 'My account'] ] as const;
+    const routes = [ ['', /My day/u], ['schedule', 'My Schedule'], ['operations', 'Transactions'], ['my-entries', 'My Entries'], ['workforce', 'My hours'], ['pay', 'My pay'], ['pos', 'POS reports'], ['notifications', 'Notifications'], ['account/security', 'My account'] ] as const;
     {
       await page.setViewportSize({ width, height: 900 });
       for (const [route, heading] of routes) {
@@ -79,7 +79,7 @@ for (const width of [390, 768, 1280, 1440]) test(`FE02 genuine employee OTP, all
     await page.screenshot({ path: info.outputPath('mobile-agenda-keyboard-detail.png'), fullPage: true });
     await changeLocationAssignment(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, assignmentId: employee.employeeLocationIds[0] ?? '', role: 'employee', status: 'inactive', activeFrom: '2020-01-01', expectedVersion: 1, idempotencyKey: randomUUID() });
     await changeLocationAssignment(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, assignmentId: employee.employeeLocationIds[1] ?? '', role: 'employee', status: 'inactive', activeFrom: '2020-01-01', expectedVersion: 1, idempotencyKey: randomUUID() });
-    for (const [route, heading] of [['schedule', 'My Schedule'], ['workforce', 'My Hours'], ['pay', 'My Pay & Advances'], ['my-entries', 'My Entries']] as const) {
+    for (const [route, heading] of [['schedule', 'My Schedule'], ['workforce', 'My hours'], ['pay', 'My pay'], ['my-entries', 'My Entries']] as const) {
       await page.goto(`/${route}`); await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
     }
   } finally { await context.close(); await pool.end(); await inspect.end(); }
@@ -144,7 +144,7 @@ test('FE02 own Hours and private advance request complete through employee perso
   const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'fe02-own-work-pay-worker'); await published(pool, target, employee); await published(pool, target, employee);
   const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
   try {
-    await page.goto(`/workforce?location=${loc}`); const time = form(page, 'Own Time Log');
+    await page.goto(`/workforce?location=${loc}`); const time = form(page, 'Enter your time');
     await expect(form(page, 'Manager Time Entry')).toHaveCount(0); await expect(form(page, 'Effective Hourly Rate')).toHaveCount(0);
     await expect(time.getByLabel('Work location').locator('option')).toHaveCount(2);
     const assignments = await (await context.request.get('/api/v1/me/schedule', { headers })).json() as { items: { id: string; location_id: string; state: string }[] };
@@ -154,23 +154,23 @@ test('FE02 own Hours and private advance request complete through employee perso
     for (const index of [1, 0]) {
       await time.getByLabel('Work location').selectOption(employee.employeeLocationIds[index] ?? '');
       const expected = assignments.items.filter(item => item.location_id === target.locations[index] && item.state === 'published').map(item => item.id).sort();
-      await expect.poll(() => time.getByLabel('Shift assignment').locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value).filter(Boolean).sort())).toEqual(expected);
+      await expect.poll(() => time.getByLabel('Shift').locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value).filter(Boolean).sort())).toEqual(expected);
       await expect(time.getByLabel('Notes', { exact: true })).toHaveValue('Location switch keeps this synthetic draft');
     }
     const shift = assignments.items.find(item => item.location_id === loc && item.state === 'published'); if (!shift) throw Error('Missing own published shift');
-    await time.getByLabel('Work location').selectOption(employee.employeeLocationIds[0] ?? ''); await time.getByLabel('Shift assignment').selectOption(shift.id);
+    await time.getByLabel('Work location').selectOption(employee.employeeLocationIds[0] ?? ''); await time.getByLabel('Shift').selectOption(shift.id);
     const now = Math.floor(Date.now() / 60_000) * 60_000, start = new Date(now - 30 * 60_000).toISOString().slice(0, 16), end = new Date(now).toISOString().slice(0, 16);
     await time.getByLabel('Start', { exact: true }).fill(start); await time.getByLabel('End', { exact: true }).fill(end);
     await time.getByLabel('Break start (optional)').fill(new Date(now - 25 * 60_000).toISOString().slice(0, 16)); await time.getByLabel('Break end (optional)').fill(new Date(now - 20 * 60_000).toISOString().slice(0, 16));
-    const timeSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/time-logs' && response.request().method() === 'POST'); await time.getByRole('button', { name: 'Submit Own Time' }).click(); expect((await timeSaved).status()).toBe(201);
+    const timeSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/time-logs' && response.request().method() === 'POST'); await time.getByRole('button', { name: 'Save my time' }).click(); expect((await timeSaved).status()).toBe(201);
     await expect(page.getByRole('button').filter({ hasText: 'Time log' }).first()).toBeVisible(); await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
     const totals = page.getByLabel('Complete filtered weekly totals', { exact: true }); await expect(totals.getByText('30m', { exact: true })).toBeVisible(); await expect(totals.getByText('5m', { exact: true })).toBeVisible(); await expect(totals.getByText('25m', { exact: true })).toBeVisible();
     await page.getByRole('button').filter({ hasText: 'Time log' }).first().click(); const timeProposal = form(page, 'Correct Record'); await timeProposal.getByRole('textbox', { name: 'Notes', exact: true }).fill('Retained synthetic hours proposal');
     await page.route(url => url.pathname === '/api/v1/me/time-logs', intercepted => intercepted.fulfill({ status: 503, json: { message: 'Synthetic hours transport failure' } }), { times: 1 });
     await page.getByRole('button', { name: 'Refresh', exact: true }).click(); await expect(page.locator('p[role=alert]').filter({ hasText: 'Synthetic hours transport failure' })).toBeVisible(); await expect(timeProposal.getByRole('textbox', { name: 'Notes', exact: true })).toHaveValue('Retained synthetic hours proposal'); await page.unrouteAll({ behavior: 'wait' });
     await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: info.outputPath('own-hours-recorded.png'), fullPage: true });
-    await page.goto(`/pay?location=${loc}`); const advance = form(page, 'Own Advance Request'); await expect(advance.getByLabel('Work location').locator('option')).toHaveCount(2); await advance.getByLabel('Amount').fill('25.01');
-    const advanceSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/advances' && response.request().method() === 'POST'); await advance.getByRole('button', { name: 'Request Advance', exact: true }).click(); expect((await advanceSaved).status()).toBe(201);
+    await page.goto(`/pay?location=${loc}`); const advance = form(page, 'Request an advance'); await expect(advance.getByLabel('Work location').locator('option')).toHaveCount(2); await advance.getByLabel('Amount').fill('25.01');
+    const advanceSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/advances' && response.request().method() === 'POST'); await advance.getByRole('button', { name: 'Send request', exact: true }).click(); expect((await advanceSaved).status()).toBe(201);
     await expect(page.getByRole('button').filter({ hasText: 'USD 25.01' })).toBeVisible(); await page.getByRole('button').filter({ hasText: 'USD 25.01' }).click(); await expect(page.getByRole('heading', { name: 'Repayment History', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Authorized Advance Queue', exact: true })).toHaveCount(0); await page.screenshot({ path: info.outputPath('own-advance-detail.png'), fullPage: true });
   } finally { await context.close(); await pool.end(); }
@@ -312,12 +312,12 @@ for (const route of ['pay', 'workforce'] as const) test(`FE02 confirmed session 
   const held = new Promise<void>(resolve => { release = resolve; }), ready = new Promise<void>(resolve => { fetched = resolve; }), delivered = new Promise<void>(resolve => { finished = resolve; });
   try {
     await page.goto(`/${route}?location=${loc}`);
-    const action = route === 'pay' ? 'Request Advance' : 'Submit Own Time';
-    const refresh = route === 'pay' ? 'Refresh Payroll Options' : 'Refresh';
+    const action = route === 'pay' ? 'Send request' : 'Save my time';
+    const refresh = route === 'pay' ? 'Refresh' : 'Refresh';
     await expect(page.getByRole('button', { name: action, exact: true })).toBeVisible();
     await page.waitForLoadState('networkidle');
     if (route === 'pay') {
-      await expect(form(page, 'Own Advance Request').getByLabel('Work location').locator('option')).toHaveCount(2);
+      await expect(form(page, 'Request an advance').getByLabel('Work location').locator('option')).toHaveCount(2);
       let delayed = false;
       await page.route(url => url.pathname === '/api/v1/me/pay', async intercepted => {
         if (delayed) { await intercepted.continue(); return; } delayed = true;
@@ -368,15 +368,15 @@ test('FE02 5d hours form shows the problem beside the field', async ({ browser }
   const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'fe02-field-errors-worker'); await published(pool, target, employee);
   const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
   try {
-    await page.goto(`/workforce?location=${loc}`); const time = form(page, 'Own Time Log');
+    await page.goto(`/workforce?location=${loc}`); const time = form(page, 'Enter your time');
     await time.getByLabel('Start', { exact: true }).fill('2026-11-07T09:00'); await time.getByLabel('End', { exact: true }).fill('2026-11-07T08:00');
-    await time.getByRole('button', { name: 'Submit Own Time' }).click();
+    await time.getByRole('button', { name: 'Save my time' }).click();
     const end = time.getByLabel('End', { exact: true });
     await expect(end).toHaveAttribute('aria-invalid', 'true');
     await expect(time.locator('.field-error')).toHaveText('The end must be after the start.');
     await expect(end).toBeFocused();
     await time.getByLabel('End', { exact: true }).fill('2026-11-07T10:00'); await time.getByLabel('Break start (optional)').fill('2026-11-07T09:30');
-    await time.getByRole('button', { name: 'Submit Own Time' }).click();
+    await time.getByRole('button', { name: 'Save my time' }).click();
     await expect(time.getByLabel('Break end (optional)')).toHaveAttribute('aria-invalid', 'true');
     await expect(time.locator('.field-error')).toHaveCount(1);
   } finally { await context.close(); await pool.end(); }

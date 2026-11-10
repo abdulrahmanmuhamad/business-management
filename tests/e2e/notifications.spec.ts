@@ -44,8 +44,8 @@ test('BM-026 personal correction and advance destinations survive assignment los
   await page.goto('/notifications');await page.getByRole('button',{name:'Private advance update — Unread',exact:true}).click();
   await expect(page.getByRole('link',{name:'Open authorized destination'})).toHaveAttribute('href','/pay');
   await page.getByRole('link',{name:'Open authorized destination'}).click();
-  await expect(page.getByRole('heading',{name:'My Pay & Advances',exact:true})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'Own Advances',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'My pay',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Your advances',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:/USD 777\.77/u})).toBeVisible();
  }finally{await context.close();await f.close();}
 });

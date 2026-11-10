@@ -1,4 +1,5 @@
 'use client';
+import { OutlineIcon } from '@bm/ui';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CalendarConflict, CalendarList, CalendarListDay, CalendarListShift, CalendarSpot, PublishCalendarResult } from '@bm/database';
 import { apiGet, apiSend, idempotencyKey, type ApiRecord } from '../module-client-utils';
@@ -169,20 +170,28 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
   return <section className="module-card shift-calendar" aria-labelledby="shift-calendar-heading">
     <div className="section-heading-row">
       <div><h2 id="shift-calendar-heading">Shift calendar</h2><p>{locationName} · {timezone}</p></div>
-      <div className="button-cluster">
-        <button type="button" className="module-button module-button--secondary" onClick={() => setView(view === 'week' ? 'month' : 'week')}>{view === 'week' ? 'Month view' : 'Week view'}</button>
+      {canEdit ? <a className="text-link shift-pattern-link" href={`/administration?location=${locationId}&view=modules`}><OutlineIcon name="setup" />Shift pattern</a> : null}
+    </div>
+    <div className="shift-toolbar">
+      <div className="shift-toolbar__nav">
         <button type="button" className="module-button module-button--secondary" aria-label="Previous" onClick={() => move(-1)}>‹</button>
         <strong aria-live="polite">{title}</strong>
         <button type="button" className="module-button module-button--secondary" aria-label="Next" onClick={() => move(1)}>›</button>
         <button type="button" className="module-button module-button--secondary" onClick={() => setAnchor(today || initialDate)}>Today</button>
+      </div>
+      <div className="shift-toolbar__actions">
+        <button type="button" className="module-button module-button--secondary" onClick={() => setView(view === 'week' ? 'month' : 'week')}>{view === 'week' ? 'Month view' : 'Week view'}</button>
         {canPublish ? <button type="button" className="module-button" disabled={busy || draftCount === 0} onClick={() => void publish(null, false)}>Publish all{draftCount > 0 ? ` (${draftCount})` : ''}</button> : null}
       </div>
     </div>
-    {canEdit ? <div className="button-cluster shift-bulk" role="group" aria-label="Bulk tools">
-      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void bulkCopy('week')}>Copy last week</button>
-      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void bulkCopy('month')}>Fill month from this week</button>
-      <button type="button" className="module-button module-button--secondary" disabled={busy || draftCount === 0} onClick={() => void clearDrafts()}>Clear drafts in view</button>
-    </div> : null}
+    <div className="shift-toolbar shift-toolbar--secondary">
+      <ul className="shift-legend" aria-label="Calendar key"><li className="status-pill">Published</li><li className="status-pill status-pill--draft">Draft · not live</li><li className="status-pill status-pill--warning">Missing spot</li></ul>
+      {canEdit ? <div className="button-cluster shift-bulk" role="group" aria-label="Bulk tools">
+        <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void bulkCopy('week')}>Copy last week</button>
+        <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void bulkCopy('month')}>Fill month from this week</button>
+        <button type="button" className="module-button module-button--quiet" disabled={busy || draftCount === 0} onClick={() => void clearDrafts()}>Clear drafts in view</button>
+      </div> : null}
+    </div>
     {notice.message !== '' ? <p className={`module-message module-message--${notice.tone}`} role="status">{notice.message}</p> : null}
     {data === null ? <p>Loading the calendar…</p> : data.days.every((day) => day.shifts.length === 0)
       ? <p>No shifts are set up for this range. <a className="text-link" href={`/administration?location=${locationId}&view=modules`}>Set the shift pattern in Administration →</a></p>

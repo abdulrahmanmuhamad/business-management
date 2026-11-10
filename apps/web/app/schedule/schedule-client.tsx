@@ -1,4 +1,5 @@
 "use client";
+import { OutlineIcon } from '@bm/ui';
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -775,9 +776,9 @@ export function ScheduleClient({
   return (
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="schedule-heading">
-        <p className="module-eyebrow">{locationName}</p>
+        <p className="module-eyebrow">{managerPresentation ? 'People & their work' : locationName}</p>
         <h1 id="schedule-heading">Schedule</h1>
-        <p>Published shifts drive live access windows. These screens show assignments and schedule setup without claiming physical attendance.</p>
+        <p>{locationName} · Published shifts open each person’s access for their shift. They don’t record who was physically there.</p>
       </section>
       <Notice state={status} />
       {managerPresentation && canViewLocation && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
@@ -789,6 +790,15 @@ export function ScheduleClient({
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
         : null}
+
+      {managerPresentation && canViewLocation && (canOverrideAssignment || canGrantCoverage) ? <section className="module-card schedule-note" aria-label="About drafts">
+        <span className="schedule-note__icon" aria-hidden="true"><OutlineIcon name="setup" /></span>
+        <div><h2>Drafts don’t change employee access</h2><p>Publishing applies the schedule and keeps existing assignment references intact. Conflicts need an explicit review. For a shift that has already started, use Change a shift or Temporary coverage.</p>
+          <div className="button-cluster">
+            {canOverrideAssignment ? <button type="button" className="module-button module-button--secondary" onClick={() => document.getElementById('shift-calendar-heading')?.scrollIntoView?.({ behavior: 'smooth' })}>Change a shift</button> : null}
+            {canGrantCoverage ? <button type="button" className="module-button module-button--secondary" onClick={() => document.getElementById('temporary-coverage')?.scrollIntoView?.({ behavior: 'smooth' })}>Temporary coverage</button> : null}
+          </div></div>
+      </section> : null}
 
       {detailUnavailable && <p className="module-message" role="status">Published assignments remain readable. Builder details are unavailable for this older publication, so replacement and shift editing are disabled. Separately authorized temporary coverage remains available.</p>}
       {canBuildSchedule && !showLegacyBuilder && managerPresentation ? <p className="field-note">Shifts are now planned on the calendar above. <a className="text-link" href={`/schedule?location=${locationId}&builder=legacy`}>Open the retired template builder</a> only to maintain older schedules.</p> : null}

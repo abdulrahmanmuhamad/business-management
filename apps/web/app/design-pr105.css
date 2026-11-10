@@ -351,3 +351,9 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
   .top-bar__context { order: 2; flex: 1 0 100%; }
   .location-switcher select { max-width: none; }
 }
+
+/* The Apply button appears once a different location is chosen (it stays in place on very narrow phones). */
+@media (min-width: 23.51rem) { .location-switcher__apply:disabled { display: none; } }
+.form-message:empty { display: none; }
+.owner-surface .module-hero, .manager-surface .module-hero, .employee-surface .module-hero { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.owner-stat strong, .owner-stat dd { border: 0; background: transparent; box-shadow: none; padding: 0; }

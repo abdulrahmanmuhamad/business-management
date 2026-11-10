@@ -22,7 +22,7 @@ async function signInWithOtp(page: Page, request: APIRequestContext) {
 test("unauthenticated API fails closed and an unassigned OTP user sees only pending state", async ({ page, request }) => {
   expect((await request.get("/api/v1/me")).status()).toBe(401);
   await signInWithOtp(page, request);
-  await expect(page.getByRole("heading", { name: "Pending assignment" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "You’re almost ready" })).toBeVisible();
   await expect(page.getByText("No customer, tenant, employee, transaction, or financial information")).toBeVisible();
   const me = await page.request.get("/api/v1/me");
   expect(me.status()).toBe(200);

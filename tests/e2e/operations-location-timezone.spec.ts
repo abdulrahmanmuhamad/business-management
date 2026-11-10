@@ -56,7 +56,7 @@ test("Operations datetime-local uses the selected location timezone, not the bro
   const employeePage = await employeeContext.newPage(), ownerPage = await ownerContext.newPage();
   try {
     await employeePage.goto(`/operations?location=${locationId}`);
-    await expect(employeePage.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
+    await expect(employeePage.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
     await expect(employeePage.getByText(
       "Published schedules describe working hours and are optional for Operations access.",
       { exact: false }

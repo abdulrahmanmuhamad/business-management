@@ -115,6 +115,6 @@ describe("BM-023 role labels and navigation", () => {
     expect(navigation.slice(0, 7).map(item => item.label)).toEqual(['Overview', 'Operations', 'POS reports', 'PNC reports', 'Schedule', 'Hours', 'Pay']);
     expect(navigation.find(item => item.id === 'my_entries')?.href).toBe('/workspace?location=location-a');
     expect(navigation.some(item => item.id === 'documents')).toBe(false);
-    expect(shellNavigation('partner').find(item => item.id === 'administration')?.href).toBe('/administration?view=modules');
+    expect(shellNavigation('partner').find(item => item.id === 'administration')?.href).toBe('/administration');
   });
 });

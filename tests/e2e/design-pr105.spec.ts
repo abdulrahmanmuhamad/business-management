@@ -4,12 +4,12 @@ import { applyLocationOperationsPreset, createScheduleVersion, publishScheduleVe
 import { actorContext, createHttpTenant, createTenantActor, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 
 // Design study 03 (R2-R6): navigation, Back links, report uploads without a shift choice, one payout form.
-async function shiftNow(pool: ReturnType<typeof runtimePool>, target: HttpTenant, actor: HttpActor, locationId: string, responsibilities: readonly string[]) {
+async function shiftsNow(pool: ReturnType<typeof runtimePool>, target: HttpTenant, locationId: string, people: readonly (readonly [HttpActor, readonly string[]])[]) {
   const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId, label: 'Design shift', idempotencyKey: randomUUID() });
   const now = Math.floor(Date.now() / 1000) * 1000, start = new Date(now - 3600_000).toISOString(), end = new Date(now + 3 * 3600_000).toISOString();
   await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
-    assignments: [{ employeeLocationId: actor.employeeLocationIds[0] ?? '', localDate: start.slice(0, 10), localStartAt: start.slice(0, 19), localEndAt: end.slice(0, 19),
-      resolvedStartAt: start, resolvedEndAt: end, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities, overlapApproved: false }],
+    assignments: people.map(([actor, responsibilities]) => ({ employeeLocationId: actor.employeeLocationIds[0] ?? '', localDate: start.slice(0, 10), localStartAt: start.slice(0, 19), localEndAt: end.slice(0, 19),
+      resolvedStartAt: start, resolvedEndAt: end, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities, overlapApproved: false })),
     idempotencyKey: randomUUID() } as never);
 }
 
@@ -29,7 +29,7 @@ test('Design PR105: management reaches PNC reports from the menu and Back return
       await expect(page.getByRole('navigation', { name: 'Page return navigation' })).toContainText('Workspace home');
       await menu.getByRole('link', { name: 'PNC reports' }).click();
       await expect(page).toHaveURL(/module=pnc/u);
-      await expect(page.getByRole('heading', { level: 1, name: 'PNC reports' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 2, name: 'PNC reports' })).toBeVisible();
       await expect(menu.getByRole('link', { name: 'PNC reports' })).toHaveAttribute('aria-current', 'page');
       await menu.getByRole('link', { name: 'Reports', exact: true }).click();
       await expect(page).toHaveURL(/\/reports/u);
@@ -49,8 +49,7 @@ test('Design PR105: employees see report pages only with the duty, and never cho
   const core = await createTenantActor(pool, target, 'employee', [location], 'Core');
   for (const actor of [onDuty, core]) await applyLocationOperationsPreset(pool, { sessionId: target.owner.sessionId, locationId: location, membershipId: actor.membershipId ?? '', kind: 'employee',
     includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
-  await shiftNow(pool, target, onDuty, location, ['operations', 'pos_report', 'pnc_report']);
-  await shiftNow(pool, target, core, location, ['operations']);
+  await shiftsNow(pool, target, location, [[onDuty, ['operations', 'pos_report', 'pnc_report']], [core, ['operations']]]);
   try {
     const context = await actorContext(browser, onDuty, 'UTC'), page = await context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });

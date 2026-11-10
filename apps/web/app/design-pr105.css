@@ -10,7 +10,7 @@
   --canvas: #f5f6f4; --surface: #fff; --surface-2: #f7f9f8; --surface-3: #f7f9f8;
   --text: #183342; --muted-text: #60727c; --text-muted: #60727c;
   --accent: #096b70; --accent-hover: #075a5f; --accent-soft: #dff0ed; --accent-border: #bfe0db;
-  --border: #e0e7e6; --control-border: #b9c9c9; --focus-ring: #dd9b37; --focus-ring-strong: #dd9b37;
+  --border: #e0e7e6; --control-border: #b9c9c9; --focus-ring: #096b70; --focus-ring-strong: #096b70;
   --inverse: #142b39; --on-accent: #fff; --navy: #142b39; --navy-text: #c5d3d7;
   --info: #096b70; --info-text: #096b70; --info-bg: #dff0ed; --info-border: #bfe0db;
   --danger: #ad3443; --danger-text: #ad3443; --danger-bg: #fae8e8; --danger-border: #efc7cb;
@@ -27,7 +27,7 @@
     --canvas: #0e202a; --surface: #162d38; --surface-2: #1c3541; --surface-3: #1c3541;
     --text: #e7f2f4; --muted-text: #aec2c9; --text-muted: #aec2c9;
     --accent: #89d7cd; --accent-hover: #a2e3da; --accent-soft: #153d40; --accent-border: #245a5c;
-    --border: #35505b; --control-border: #4d6a76; --inverse: #091b26; --on-accent: #0d282f; --navy: #091b26;
+    --border: #35505b; --control-border: #4d6a76; --focus-ring: #89d7cd; --focus-ring-strong: #89d7cd; --inverse: #091b26; --on-accent: #0d282f; --navy: #091b26;
     --info: #89d7cd; --info-text: #89d7cd; --info-bg: #153d40; --info-border: #245a5c;
     --danger: #ffb1b6; --danger-text: #ffc0c4; --danger-bg: #4c2933; --danger-border: #7a3d49;
     --success: #91ddbc; --success-text: #a2e7c9; --success-bg: #153c34; --success-border: #25614f;
@@ -39,7 +39,7 @@
   --canvas: #0e202a; --surface: #162d38; --surface-2: #1c3541; --surface-3: #1c3541;
   --text: #e7f2f4; --muted-text: #aec2c9; --text-muted: #aec2c9;
   --accent: #89d7cd; --accent-hover: #a2e3da; --accent-soft: #153d40; --accent-border: #245a5c;
-  --border: #35505b; --control-border: #4d6a76; --inverse: #091b26; --on-accent: #0d282f; --navy: #091b26;
+  --border: #35505b; --control-border: #4d6a76; --focus-ring: #89d7cd; --focus-ring-strong: #89d7cd; --inverse: #091b26; --on-accent: #0d282f; --navy: #091b26;
   --info: #89d7cd; --info-text: #89d7cd; --info-bg: #153d40; --info-border: #245a5c;
   --danger: #ffb1b6; --danger-text: #ffc0c4; --danger-bg: #4c2933; --danger-border: #7a3d49;
   --success: #91ddbc; --success-text: #a2e7c9; --success-bg: #153c34; --success-border: #25614f;
@@ -91,7 +91,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .location-switcher__control { border: 0; background: transparent; gap: .375rem; align-items: center; }
 .location-switcher select { min-height: 2.75rem; max-width: 15rem; padding: .5rem 1.75rem .5rem .5rem; border: 0; background-color: transparent; color: var(--text); font-size: .875rem; font-weight: 600; }
 .location-switcher__apply { min-height: 2.25rem; padding: .25rem .75rem; border: 1px solid var(--accent); border-radius: .5625rem; background: var(--accent); color: var(--on-accent); font-size: .75rem; font-weight: 600; }
-.location-switcher__apply:disabled { display: none; }
+.location-switcher__apply:disabled { border-color: var(--border); background: var(--surface-2); color: var(--muted-text); }
 .header-notifications, .top-bar-profile, .mobile-navigation__trigger { border-radius: .625rem; }
 .header-notifications { width: 2.625rem; height: 2.625rem; border: 1px solid var(--border); color: var(--text); }
 .header-notifications .outline-icon { width: 1.125rem; height: 1.125rem; }
@@ -129,7 +129,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .module-card, .record-panel, .section-card, .page-card, .security-card, .report-controls, .report-catalog, .report-document { padding: 1.4375rem; }
 .module-card h2, .record-panel h3, .section-card h2, .page-card h2 { color: var(--text); font-size: 1.0625rem; letter-spacing: -.02rem; }
 .section-heading-row { align-items: center; margin-bottom: 1.25rem; }
-.module-stack { gap: 1.25rem; background: transparent; }
+.module-stack { gap: 1.25rem; background: var(--canvas); }
 .module-grid { gap: 1.25rem; }
 .field-note, .context-note { color: var(--muted-text); font-size: .6875rem; line-height: 1.7; }
 .empty-inline { color: var(--muted-text); font-size: .75rem; }
@@ -335,4 +335,19 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
   .auth-frame__hero { display: none; }
   .auth-frame__form { align-items: flex-start; min-height: 100vh; padding: 2.625rem 1.5rem; }
   .auth-frame__brand--form { display: flex; margin-bottom: 2.75rem; }
+}
+
+/* Phones: 16px form text so the browser does not zoom the page when a field is focused. */
+@media (max-width: 48rem) {
+  .form-field input, .form-field select, .form-field textarea, .ui-input, .module-form input:not([type="checkbox"], [type="radio"], [type="file"]), .module-form select, .module-form textarea, .auth-shell input { font-size: 1rem; }
+  .location-switcher select { font-size: .875rem; }
+}
+
+/* Very narrow phones: the location picker takes its own row so long names stay readable. */
+@media (max-width: 23.5rem) {
+  .top-bar { flex-wrap: wrap; padding-block: .5rem; }
+  .top-bar__leading { order: 0; }
+  .top-bar__account { order: 1; margin-left: auto; }
+  .top-bar__context { order: 2; flex: 1 0 100%; }
+  .location-switcher select { max-width: none; }
 }

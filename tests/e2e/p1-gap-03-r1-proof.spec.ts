@@ -119,7 +119,7 @@ for (const width of [1280, 390]) test(`R1 verified POS evidence survives delayed
       return page.locator("p.module-message[role=status]").textContent();
     }).toContain("Evidence status is clean.");
     release();
-    await expect(page.getByLabel("Responsible assignment").locator("option")).toHaveCount(29);
+    await expect(page.getByLabel("Responsible shift").locator("option")).toHaveCount(29);
     await expect(upload.getByRole("button", { name: "Refresh Evidence Status", exact: true })).toBeEnabled();
     const report = page.locator("form").filter({ has: page.getByRole("heading", { name: "Submit POS Report", exact: true }) });
     await report.getByLabel("Override note").fill("Synthetic authenticated hydration regression");
@@ -127,7 +127,7 @@ for (const width of [1280, 390]) test(`R1 verified POS evidence survives delayed
       && new URL(response.url()).pathname === `/api/v1/locations/${f.locationId}/pos-reports`);
     await report.getByRole("button", { name: "Submit Receipt", exact: true }).click();
     expect((await receipt).status()).toBe(201);
-    await expect(page.getByRole("heading", { name: "Current POS Report", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "POS report detail", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   } finally {
     release();

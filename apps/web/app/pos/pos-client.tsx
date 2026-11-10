@@ -447,7 +447,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
       {report === null ? null : (
         <section className="module-card record-detail" aria-labelledby="pos-detail-heading" ref={detailRef} tabIndex={-1}>
           <button type="button" className="back-link" onClick={() => { setReport(null); setEvidence(null); opener.current?.focus(); }}><OutlineIcon name="back" /><span>Back to Uploaded POS reports</span></button>
-          <h2 id="pos-detail-heading">Uploaded POS report</h2>
+          <h2 id="pos-detail-heading">POS report detail</h2>
           <dl className="detail-grid"><div><dt>Business date</dt><dd>{String(report.business_date ?? "Not provided")}</dd></div><div><dt>Version</dt><dd>{String(report.version ?? 1)}{report.is_current === false ? " · replaced" : ""}</dd></div><div><dt>Uploaded by</dt><dd>{String((report.submitted_by as ApiRecord | undefined)?.name ?? "Not shown")}</dd></div><div><dt>Submitted</dt><dd>{displayDateTime(report.submitted_at)}</dd></div><div><dt>Receipt state</dt><dd>{String(report.receipt ?? report.state ?? "received")}</dd></div><div><dt>Review state</dt><dd>{String(report.review ?? "not reviewed")}</dd></div><div><dt>Evidence</dt><dd>{evidence === null ? "Unavailable" : String(evidence.status ?? evidence.state ?? "processing")}</dd></div>
             <div className="detail-grid__wide"><dt>Original file</dt><dd>{typeof report.evidence_id === "string" && capabilities.canViewFiles !== false ? <EntryPhotoGallery evidenceIds={[report.evidence_id]} canView /> : "Not available"}</dd></div></dl>
           <p>Saved Void total: {report.saved_sales === undefined ? "Unavailable — reopen the report to refresh." :

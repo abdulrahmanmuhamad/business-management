@@ -190,7 +190,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await expect(employeePage.getByRole("button", { name: /Safe Drop · USD 88\.88/u })).toBeVisible();
 
     await ownerPage.goto(`/operations?location=${locationId}`);
-    await expect(ownerPage.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
     await expect(ownerPage.getByRole("button", { name: /Reg Safe.*USD 1,234\.57/u })).toBeVisible();
     await ownerPage.getByLabel("Payouts status").selectOption("all");
     await expect(ownerPage.getByRole("button", { name: /Owner Expense.*cancelled.*USD 42\.50/u })).toBeVisible();

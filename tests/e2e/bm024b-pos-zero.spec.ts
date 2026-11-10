@@ -84,10 +84,10 @@ for (const width of [1280, 390]) test(`BM-024B R2 explicit zero Void persists at
         stored: (await inspector.query("SELECT report_id,gross_minor_units::text,void_minor_units::text,categories,submitted_by_actor_id FROM bm.evidenced_sales WHERE tenant_id=$1 ORDER BY report_version", [target.tenantId])).rows }), contentType: "application/json" });
     }
     await page.reload();
-    const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Report Recovery", exact: true }) });
+    const recovery = page.locator("section").filter({ has: page.getByRole("heading", { name: "Uploaded POS reports", exact: true }) });
     for (const [index, report] of reports.entries()) {
       await recovery.getByRole("button", { name: new RegExp(`Version ${index + 1}`) }).click();
-      await expect(page.getByRole("heading", { name: "Current POS Report" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "POS report detail" })).toBeVisible();
       await expect(page.getByText("Saved Void total: USD 0.00", { exact: true })).toBeVisible();
       const readback = await context.request.get(`/api/v1/locations/${location}/pos-reports/${report.id}`, { headers });
       expect(readback.status()).toBe(200);
@@ -113,7 +113,7 @@ for (const width of [1280, 390]) test(`BM-024B R2 positive blank and nullable Vo
         shift_assignment_id: null, evidence_id: evidence, evidence_version: 1, override_note: "Synthetic R2 boundaries", idempotencyKey: crypto.randomUUID() });
       await page.goto(`/pos?location=${location}`);
       await page.getByRole("button", { name: new RegExp(date) }).click();
-      await expect(page.getByRole("heading", { name: "Current POS Report", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "POS report detail", exact: true })).toBeVisible();
       const sales = page.locator("form").filter({ has: page.getByRole("heading", { name: "Evidenced Sales", exact: true }) });
       await sales.getByLabel("Business date", { exact: true }).fill(date);
       await sales.getByLabel("Void total", { exact: true }).fill(input);

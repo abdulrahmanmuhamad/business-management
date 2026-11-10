@@ -37,14 +37,14 @@ for (const width of [390, 768, 1280, 1440]) test(`FE02 genuine employee OTP, all
   const context = await browser.newContext({ timezoneId: 'America/Los_Angeles' }), page = await context.newPage();
   try {
     await otp(page, email);
-    const routes = [ ['', /Welcome back/u], ['schedule', 'My Schedule'], ['operations', 'Daily Operations'], ['my-entries', 'My Entries'], ['workforce', 'My Hours'], ['pay', 'My Pay & Advances'], ['pos', 'POS reports'], ['notifications', 'Notifications'], ['account/security', 'Security'] ] as const;
+    const routes = [ ['', /My day/u], ['schedule', 'My Schedule'], ['operations', 'Transactions'], ['my-entries', 'My Entries'], ['workforce', 'My Hours'], ['pay', 'My Pay & Advances'], ['pos', 'POS reports'], ['notifications', 'Notifications'], ['account/security', 'My account'] ] as const;
     {
       await page.setViewportSize({ width, height: 900 });
       for (const [route, heading] of routes) {
         await page.goto(`/${route}${route === 'account/security' ? '' : `?location=${loc}`}`);
         await expect(page.getByRole('heading', { name: heading, exact: typeof heading === 'string' })).toBeVisible();
         if (!route) {
-          await expect(page.getByRole('heading', { name: /Today’s published shifts/u })).toBeVisible();
+          await expect(page.getByText(/Today’s published shift/u)).toBeVisible();
           await expect(page.getByText('Loading your shifts…', { exact: true })).toHaveCount(0);
           await expect(page.locator('.employee-today').getByText(/fe02-walkthrough location A/u)).toBeVisible();
           await expect(page.getByRole('link').filter({ hasText: 'USD 123.45' })).toBeVisible();
@@ -184,7 +184,7 @@ test('FE02 private payout projection is locked and protected amounts never reach
   const context = await actorContext(browser, employee);
   try {
     const response = await context.request.get(`/api/v1/locations/${loc}/payouts?business_date=${new Date().toISOString().slice(0, 10)}`, { headers }); expect(response.status()).toBe(200); expect(await response.text()).not.toContain('987654321');
-    const page = await context.newPage(); await page.goto(`/operations?location=${loc}`); await expect(page.locator('.employee-private').first()).toContainText('Private');
+    const page = await context.newPage(); await page.goto(`/operations?location=${loc}`); await expect(page.locator('.employee-private').first()).toContainText('****');
     expect(await page.content()).not.toContain('987654321');
     const panel = page.locator('.record-panel').filter({ has: page.getByRole('heading', { name: 'Payouts', exact: true }) }); await panel.getByRole('button').first().click();
     await expect(page.getByText('Employee payment details are Private for this account.')).toBeVisible(); await expect(page.getByRole('button', { name: 'Save Correction', exact: true })).toHaveCount(0);

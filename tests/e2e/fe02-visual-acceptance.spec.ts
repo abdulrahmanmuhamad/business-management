@@ -42,12 +42,12 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
         await expect(page.getByText('Loading your shifts…')).toHaveCount(0); await expect(page.getByRole('link', { name: 'Upload POS', exact: true })).toBeVisible();
         await expect(page.getByLabel('Published weekly summary')).toBeVisible();
         const summary = await page.getByLabel('Published weekly summary').boundingBox(); if (!summary) throw Error('Missing weekly summary'); expect(summary.height).toBeLessThan(230);
-        await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Your next steps', exact: true })).toBeVisible();
       }
       if (route === '/pos') {
-        // An employee on a POS shift picks from their own shifts; the location's whole schedule is not theirs to read.
+        // An employee on a POS shift uploads without choosing a shift: the schedule assigns the duty.
         await expect(page.getByText('The requested schedule scope was not found.')).toHaveCount(0);
-        await expect(page.getByLabel('Responsible assignment').locator('option').nth(1)).toBeAttached();
+        await expect(page.getByLabel(/Responsible/u)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Upload & submit report' })).toBeVisible();
       }
       if (route === '/operations') {
         await expect(page.getByRole('heading', { name: 'New Vendor', exact: true })).toHaveCount(0);
@@ -71,7 +71,7 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
     }
     await page.goto(`/operations?location=${location}&date=${date}&module=pos#upload-pos`);
     // This employee is on a live shift that carries the POS duty, so the upload form is available.
-    const upload = page.locator('#upload-pos'); await expect(upload.getByRole('heading', { name: 'Evidence Upload', exact: true })).toBeVisible(); await expect(upload.getByLabel('POS report file')).toBeEnabled();
+    const upload = page.locator('#upload-pos'); await expect(upload.getByRole('heading', { name: 'Today’s POS report', exact: true })).toBeVisible(); await expect(upload.getByLabel('POS report file')).toBeEnabled();
     await page.screenshot({ path: info.outputPath(`pos-upload-${width}.png`), fullPage: true });
     await page.goto(`/operations?location=${location}&date=${date}&module=cash#new-payout`);
     const payout = page.locator('form#new-payout'), choice = payout.getByRole('combobox', { name: 'Permanent vendor', exact: true });

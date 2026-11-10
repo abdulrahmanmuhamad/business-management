@@ -53,7 +53,7 @@ for (const width of [1280, 390]) {
           { location_id: null, feature: 'about', actions: ['view'], fields: ['*'], can_delegate: false },
           { location_id: null, feature: 'location_assignments', actions: ['view', 'manage_assignments'], fields: ['*'], can_delegate: false }
         ]);
-        const link = (await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true });
+        const link = (await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true });
         await expect(link).toBeVisible(); await expect(link).toHaveAttribute('href', `/administration?location=${fixture.locations[0]}`);
         await page.screenshot({ path: info.outputPath('authorized-navigation.png'), fullPage: true });
         await link.click(); await expect(page).toHaveURL(new RegExp(`/administration\\?location=${fixture.locations[0]}$`, 'u'));
@@ -75,7 +75,7 @@ for (const width of [1280, 390]) {
         const page = await context.newPage(); await page.setViewportSize({ width, height: 900 }); await page.goto(`/?location=${fixture.locations[0]}`);
         const response = await context.request.get(endpoint(fixture.locations[0]), { headers });
         expect(response.status()).toBe(404); expect(await response.json()).toEqual({ error: 'not_found' });
-        await expect((await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+        await expect((await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0);
       } finally { await context.close(); }
     } finally { await pool.end(); await inspect.end(); }
   });
@@ -89,21 +89,21 @@ for (const width of [1280, 390]) {
       try {
         const page = await context.newPage(); await page.setViewportSize({ width, height: 900 }); await page.goto(`/?location=${fixture.locations[0]}`);
         expect((await context.request.get(endpoint(fixture.locations[0]), { headers })).status()).toBe(404);
-        await expect((await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+        await expect((await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0);
         const operation = await db.delegatePermission(pool, { tenantId: fixture.tenantId, actorUserId: fixture.owner.userId, subjectMembershipId: manager.membershipId,
           grant: { locationId: fixture.locations[0], feature: 'operations', actions: ['view', 'create', 'edit'], fields: ['operations.*'], canDelegate: true }, idempotencyKey: randomUUID() });
         await db.delegatePermission(pool, { tenantId: fixture.tenantId, actorUserId: fixture.owner.userId, subjectMembershipId: manager.membershipId,
           grant: { locationId: fixture.locations[0], feature: 'schedules', actions: ['view', 'create', 'edit', 'cancel', 'approve'], fields: ['schedule', 'operations.*'], canDelegate: true }, idempotencyKey: randomUUID() });
         await page.reload(); const response = await context.request.get(endpoint(fixture.locations[0]), { headers }); expect(response.status()).toBe(200); expect((await response.json()).can_manage_assignments).toBe(true);
-        await (await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true }).click();
+        await (await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true }).click();
         await expect(page.getByRole('heading', { name: 'Location Assignment', exact: true })).toBeVisible();
         await page.getByLabel('Location', { exact: true }).selectOption(fixture.locations[1]); await page.getByRole('button', { name: 'Apply', exact: true }).click();
         await expect(page.getByLabel('Location', { exact: true })).toHaveValue(fixture.locations[1]);
         expect((await context.request.get(endpoint(fixture.locations[1]), { headers })).status()).toBe(404);
-        await expect((await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+        await expect((await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0);
         await db.revokePermission(pool, { tenantId: fixture.tenantId, actorUserId: fixture.owner.userId, grantId: operation, expectedVersion: 1, idempotencyKey: randomUUID() });
         await page.goto(`/?location=${fixture.locations[0]}`); expect((await context.request.get(endpoint(fixture.locations[0]), { headers })).status()).toBe(404);
-        await expect((await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+        await expect((await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0);
         await page.screenshot({ path: info.outputPath('manager-revoked.png'), fullPage: true });
       } finally { await context.close(); }
     } finally { await pool.end(); await inspect.end(); }
@@ -120,7 +120,7 @@ for (const width of [1280, 390]) {
         await page.route(pattern, route => route.fulfill({ status: 503, json: { error: 'unavailable' } }), { times: 1 });
         const unavailable = page.waitForResponse(response => response.url().includes(`/locations/${fixture.locations[0]}/access-setup?collection=assignments`));
         await page.goto(`/administration?location=${fixture.locations[0]}`); expect((await unavailable).status()).toBe(503);
-        await expect((await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true })).toBeVisible();
+        await expect((await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true })).toBeVisible();
         const recovered = await context.request.get(endpoint(fixture.locations[0]), { headers }); expect(recovered.status()).toBe(200); expect((await recovered.json()).can_manage_assignments).toBe(true);
         await page.route(pattern, async route => {
           const response = await route.fetch({ headers: { ...route.request().headers(), ...headers } });
@@ -128,13 +128,13 @@ for (const width of [1280, 390]) {
           started.resolve(); await held.promise; await route.fulfill({ response }).catch(() => {}); finished.resolve();
         }, { times: 1 });
         await page.reload(); await started.promise;
-        await expect((await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true })).toHaveAttribute('href', `/administration?location=${fixture.locations[0]}`);
+        await expect((await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true })).toHaveAttribute('href', `/administration?location=${fixture.locations[0]}`);
         await db.revokePermission(pool, { tenantId: fixture.tenantId, actorUserId: fixture.owner.userId, grantId: assignment, expectedVersion: 1, idempotencyKey: randomUUID() });
         expect((await context.request.get(endpoint(fixture.locations[0]), { headers })).status()).toBe(404);
         await page.goto(`/?location=${fixture.locations[1]}`);
-        await expect((await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+        await expect((await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0);
         held.resolve(); await finished.promise;
-        await expect((await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0);
+        await expect((await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0);
         await expect(page.getByLabel('Location', { exact: true })).toHaveValue(fixture.locations[1]);
         expect((await context.request.get(endpoint(fixture.locations[1]), { headers })).status()).toBe(404);
         await page.screenshot({ path: info.outputPath('revoked-after-old-success.png'), fullPage: true });
@@ -157,9 +157,9 @@ for (const kind of ['owner', 'employee', 'platform', 'READ_ONLY', 'FULL'] as con
         const page = await context.newPage();
         for (const width of [1280, 390]) {
           await page.setViewportSize({ width, height: 900 }); await page.goto(`/?location=${fixture.locations[0]}`);
-          if (kind === 'platform') { await expect(page).toHaveURL(/\/pending$/u); await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0); }
+          if (kind === 'platform') { await expect(page).toHaveURL(/\/pending$/u); await expect(page.getByRole('link', { name: 'Operational setup', exact: true })).toHaveCount(0); }
           else {
-            const link = (await navigation(page, width)).getByRole('link', { name: 'Administration', exact: true });
+            const link = (await navigation(page, width)).getByRole('link', { name: 'Operational setup', exact: true });
             if (kind === 'owner') { await expect(link).toBeVisible(); await link.click(); await page.getByRole('link', { name: 'People & access', exact: true }).click(); await expect(page.getByRole('heading', { name: 'People', exact: true })).toBeVisible(); await page.getByRole('button', { name: 'Manage access', exact: true }).first().click(); await expect(page.getByRole('heading', { name: 'Location assignments', exact: true })).toBeVisible(); }
             else await expect(link).toHaveCount(0);
           }

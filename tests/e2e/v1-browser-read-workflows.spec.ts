@@ -273,7 +273,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
         total: { currency: "USD", minor_units: "0" }
       }
     });
-    await expect(ownerPage.getByRole("heading", { name: "Daily Operations", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
     const discoveryHttp=await ownerPage.evaluate(async({location,other})=>{const first=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1`),body=await first.json() as {next_cursor:string};const [payload,tag]=body.next_cursor.split(".");if(payload===undefined||tag===undefined)throw new Error("Discovery cursor is malformed.");const changedTag=`${tag.startsWith("A")?"B":"A"}${tag.slice(1)}`;const tampered=await fetch(`/api/v1/locations/${location}/discovery?kind=pnc_machine&limit=1&cursor=${encodeURIComponent(`${payload}.${changedTag}`)}`);const substituted=await fetch(`/api/v1/locations/${other}/discovery?kind=pnc_machine&limit=1&cursor=${encodeURIComponent(body.next_cursor)}`);return{status:first.status,cache:first.headers.get("cache-control"),body,tampered:tampered.status,substituted:substituted.status};},{location:locationId,other:target.locations[1]});
     expect(discoveryHttp).toMatchObject({status:200,cache:"no-store, private",tampered:400,substituted:400,body:{items:[expect.objectContaining({label:expect.any(String)})]}});expect(discoveryHttp.body.next_cursor).toEqual(expect.any(String));
     for(let index=browserIssues.length-1;index>=0;index-=1){const issue=browserIssues[index];if(issue?.includes("400")&&issue.includes("/discovery?"))browserIssues.splice(index,1);}
@@ -495,7 +495,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await reportForm.getByRole("button", { name: "Submit Receipt" }).click();
     const reportResponse = await reportResponsePromise;
     const reportPayload = await reportResponse.json() as { id: string };
-    await expect(ownerPage.getByRole("heading", { name: "Current POS Report", exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole("heading", { name: "POS report detail", exact: true })).toBeVisible();
     await expect(ownerPage.getByText("clean", { exact: true })).toBeVisible();
     const reportRead = await ownerPage.evaluate(async (path) => {
       const response = await fetch(path);
@@ -510,8 +510,8 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await salesForm.getByLabel("Fuel").fill("99.00");
     await salesForm.getByRole("button", { name: "Record Sales" }).click();
     await expect(ownerPage.getByText("Evidenced sales accepted.", { exact: false })).toBeVisible();
-    await ownerPage.reload();await expect(ownerPage.getByRole("heading",{name:"Report Recovery",exact:true})).toBeVisible();await ownerPage.getByRole("button",{name:/Open/u}).first().click();await expect(ownerPage.getByText("reopened.",{exact:false})).toBeVisible();
-    const freshSessionId=randomUUID(),freshToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");await pool.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,[freshSessionId,target.owner.userId,freshToken,target.tenantId]);const freshOwner=await actorContext(browser,{...target.owner,sessionId:freshSessionId,sessionToken:freshToken});const freshPage=await freshOwner.newPage();watchBrowser(freshPage,browserIssues);await freshPage.goto(`/pos?location=${locationId}`);await freshPage.getByRole("button",{name:/Open/u}).first().click();await expect(freshPage.getByRole("heading",{name:"Current POS Report",exact:true})).toBeVisible();await freshOwner.close();
+    await ownerPage.reload();await expect(ownerPage.getByRole("heading",{name:"Uploaded POS reports",exact:true})).toBeVisible();await ownerPage.getByRole("button",{name:/Open/u}).first().click();await expect(ownerPage.getByText("reopened.",{exact:false})).toBeVisible();
+    const freshSessionId=randomUUID(),freshToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");await pool.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,[freshSessionId,target.owner.userId,freshToken,target.tenantId]);const freshOwner=await actorContext(browser,{...target.owner,sessionId:freshSessionId,sessionToken:freshToken});const freshPage=await freshOwner.newPage();watchBrowser(freshPage,browserIssues);await freshPage.goto(`/pos?location=${locationId}`);await freshPage.getByRole("button",{name:/Open/u}).first().click();await expect(freshPage.getByRole("heading",{name:"POS report detail",exact:true})).toBeVisible();await freshOwner.close();
     await evidenceForm.getByLabel("POS report file").setInputFiles({
       name:"pos-browser-replacement.csv",mimeType:"text/csv",
       buffer:Buffer.from("category,amount\ngross,102.00\nvoid,1.00\n")
@@ -536,7 +536,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       {id:reportPayload.id,version:1,supersedes_id:null,is_current:false,receipt:"replaced"},
       {id:replacementPayload.id,version:2,supersedes_id:reportPayload.id,is_current:true,receipt:"received"}
     ]);
-    const reportRecovery=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Report Recovery",exact:true})});
+    const reportRecovery=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Uploaded POS reports",exact:true})});
     await expect(reportRecovery.getByText("Version 1 · Replaced",{exact:true})).toBeVisible();
     await expect(reportRecovery.getByText("Version 2 · Current",{exact:true})).toBeVisible();
     await ownerPage.screenshot({ path: testInfo.outputPath("v1-pos-persisted-desktop.png"), fullPage: true });

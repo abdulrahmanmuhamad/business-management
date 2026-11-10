@@ -37,13 +37,12 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
   const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
   const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
   const employee = operations.isEmployee;
-  const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: employee ? "Transactions" : "Safe Drops & Payouts" },
+  const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: "Safe Drops & Payouts" },
     ...(!employee || reportDuties?.pos !== false ? [{ id: "pos" as const, label: employee ? "POS report" : "POS & Sales" }] : []),
     ...(!restaurant ? [{ id: "fuel" as const, label: "Fuel" }] : []),
     ...(ebtAvailable && operations.ebtEnabled ? [{ id: "ebt" as const, label: "EBT" }] : []),
     ...(operations.lotteryAvailable && (lottery.enabled || operations.canLotterySettings && !restaurant) ? [{ id: "lottery" as const, label: "Lottery" }] : []),
     ...(!restaurant && (!employee || reportDuties?.pnc !== false) ? [{ id: "pnc" as const, label: employee ? "PNC report" : "PNC Reports & Comparison" }] : [])];
-  const titles: Record<string, string> = { pnc: "PNC reports", fuel: "Fuel readings", ebt: "EBT", lottery: "Lottery" };
   const selected = modules.some(item => item.id === module) ? module : "cash";
   function navigate(nextDate: string, nextModule: DailyModule) {
     const url = new URL(window.location.href);
@@ -55,7 +54,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     window.addEventListener("popstate", back); return () => window.removeEventListener("popstate", back);
   }, [initialDate]);
   return <div className="module-stack">
-    <section className="module-hero"><p className="module-eyebrow">Your day, simplified</p><h1>{selected === "pos" ? "Daily Operations" : titles[selected] ?? (employee ? "Transactions" : "Daily Operations")}</h1>
+    <section className="module-hero"><p className="module-eyebrow">Your day, simplified</p><h1>{employee ? "Transactions" : "Daily Operations"}</h1>
       <p>{operations.locationName}{employee ? "" : " · Each module is reviewed separately."}</p>
       <a className="text-link" href="/my-entries">My entries and corrections</a>{employee ? null : <>{" · "}<a className="text-link" href={`/workforce?location=${operations.locationId}`}>Weekly workforce</a></>}
     </section>

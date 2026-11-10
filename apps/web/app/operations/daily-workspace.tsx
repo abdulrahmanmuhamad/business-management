@@ -37,12 +37,13 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
   const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
   const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
   const employee = operations.isEmployee;
+  // Without the report duty the POS and PNC tabs leave the employee's page; a page opened by its own address still works.
   const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: "Safe Drops & Payouts" },
-    ...(!employee || reportDuties?.pos !== false ? [{ id: "pos" as const, label: employee ? "POS report" : "POS & Sales" }] : []),
+    ...(!employee || reportDuties?.pos !== false || initialModule === "pos" ? [{ id: "pos" as const, label: employee ? "POS report" : "POS & Sales" }] : []),
     ...(!restaurant ? [{ id: "fuel" as const, label: "Fuel" }] : []),
     ...(ebtAvailable && operations.ebtEnabled ? [{ id: "ebt" as const, label: "EBT" }] : []),
     ...(operations.lotteryAvailable && (lottery.enabled || operations.canLotterySettings && !restaurant) ? [{ id: "lottery" as const, label: "Lottery" }] : []),
-    ...(!restaurant && (!employee || reportDuties?.pnc !== false) ? [{ id: "pnc" as const, label: employee ? "PNC report" : "PNC Reports & Comparison" }] : [])];
+    ...(!restaurant && (!employee || reportDuties?.pnc !== false || initialModule === "pnc") ? [{ id: "pnc" as const, label: employee ? "PNC report" : "PNC Reports & Comparison" }] : [])];
   const selected = modules.some(item => item.id === module) ? module : "cash";
   function navigate(nextDate: string, nextModule: DailyModule) {
     const url = new URL(window.location.href);

@@ -143,7 +143,7 @@ for (const browserZone of ['UTC', 'America/Los_Angeles']) {
       } })).status()).toBe(200);
       const workerPage = await employeeContext.newPage();
       await workerPage.goto(`/workforce?location=${locationId}`);
-      await workerPage.getByRole('heading', { name: 'Own Time Logs', exact: true }).locator('..').getByRole('button').click();
+      await workerPage.getByRole('heading', { name: 'Your time records', exact: true }).locator('..').getByRole('button').click();
       await expect(correction(workerPage).getByLabel('Start', { exact: true })).toHaveValue('2026-10-06T23:30:12.123');
       await correction(workerPage).getByRole('textbox', { name: 'Notes', exact: true }).fill('Employee shared correction');
       const ownResponse = workerPage.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/me/time-logs/${log.id}/corrections`));
@@ -194,21 +194,21 @@ for (const sample of [
       const before = await read();
       const page = await context.newPage();
       await page.goto(`/workforce?location=${locationId}`);
-      const creationForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Own Unscheduled Work', exact: true, level: 2 }) });
+      const creationForm = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Record extra hours', exact: true, level: 2 }) });
       // the form needs the employee's work location (for its time zone); wait until it has loaded
       await expect(creationForm.locator('select[name=employee_location_id] option')).toHaveCount(1);
       await creationForm.getByLabel('Start', { exact: true }).fill(sample.date + (sample.error === 'nonexistent' ? 'T01:30' : 'T00:30'));
       await creationForm.getByLabel('End', { exact: true }).fill(sample.date + (sample.error === 'nonexistent' ? 'T03:30' : 'T02:30'));
       await creationForm.getByLabel('Break start (optional)', { exact: true }).fill(sample.invalid);
       await creationForm.getByLabel('Break end (optional)', { exact: true }).fill(sample.date + (sample.error === 'nonexistent' ? 'T02:45' : 'T01:50'));
-      await creationForm.getByLabel('Reason', { exact: true }).fill('Reject invalid break');
+      await creationForm.getByLabel('What did you work on?', { exact: true }).fill('Reject invalid break');
       let creations = 0;
       page.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/me/unscheduled-work')) creations++; });
-      await creationForm.getByRole('button', { name: 'Submit For Review' }).click();
+      await creationForm.getByRole('button', { name: 'Send for review' }).click();
       await expect(creationForm.getByLabel('Break start (optional)', { exact: true })).toHaveAttribute('aria-invalid', 'true');
       await expect(creationForm.locator('.field-error').first()).toContainText(sample.error === 'nonexistent' ? 'does not exist' : 'twice');
       expect(creations).toBe(0);
-      const open = async () => { await page.getByRole('heading', { name: 'Own Unscheduled Work', exact: true }).locator('..').getByRole('button', { name: /Unscheduled work/ }).click(); };
+      const open = async () => { await page.getByRole('heading', { name: 'Your extra-hours requests', exact: true }).locator('..').getByRole('button', { name: /Unscheduled work/ }).click(); };
       await open();
       const save = async () => {
         const response = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith(`/unscheduled-work/${record.id}/corrections`));

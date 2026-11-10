@@ -234,7 +234,7 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
         <div>
           <p className="module-eyebrow">{managementScope ? "Location comparison" : "Personal comparison"}</p>
           <h2 id="weekly-workforce-heading">Planned versus recorded week</h2>
-          <p className="field-note">Monday {week} through Sunday {weekEnd} · {displayTimezone}. Recorded means submitted time, not verified attendance.</p>
+          <p className="field-note">Monday {week} through Sunday {weekEnd} · {displayTimezone}. {managementScope ? 'Recorded means submitted time, not verified attendance.' : 'Recorded is the time you submitted.'}</p>
         </div>
         <span className="status-pill status-pill--ok">Exact time</span>
       </div>

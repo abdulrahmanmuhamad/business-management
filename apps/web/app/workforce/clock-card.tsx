@@ -120,7 +120,7 @@ export function ClockCard({ employeeLocationId, locationId, timezone, assignment
         </>
       )}
       {message !== null && <p className={`module-message module-message--${message.tone}`} role={message.tone === "error" ? "alert" : "status"}>{message.text}</p>}
-      <p className="field-note">Shift time is saved as a work record; coverage time goes to a manager for approval. It does not prove where you were.</p>
+      <p className="field-note">Finish on this device. Your hours are submitted when you clock out.</p>
     </section>
   );
 }

@@ -137,8 +137,8 @@ test('FE03 manager Pay retains drafts on transient discovery and clears revoked 
     await expect(page.getByRole('heading', { name: 'Manager-Recorded Advance', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'Team pay periods', exact: true })).toHaveCount(0);
     await page.goto('/workspace?view=pay');
-    await expect(page.getByRole('heading', { name: 'My Pay & Advances', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Own Advance Request', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'My pay', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Request an advance', exact: true })).toBeVisible();
   } finally { await context.close(); await pool.end(); }
 });
 

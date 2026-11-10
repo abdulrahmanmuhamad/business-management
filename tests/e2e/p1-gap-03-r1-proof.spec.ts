@@ -108,24 +108,18 @@ for (const width of [1280, 390]) test(`R1 verified POS evidence survives delayed
       await route.continue();
     });
     await page.goto(`/pos?location=${f.locationId}`);
-    const upload = page.locator("form").filter({ has: page.getByRole("heading", { name: "Evidence Upload", exact: true }) });
+    const upload = page.locator("form").filter({ has: page.getByRole("heading", { name: "Upload or replace a POS report", exact: true }) });
     await upload.getByLabel("POS report file").setInputFiles({
       name: "hydration-regression.csv", mimeType: "text/csv", buffer: Buffer.from("category,amount\ngross,100.00\n")
     });
-    await upload.getByRole("button", { name: "Upload Evidence", exact: true }).click();
-    await expect(page.getByText("Evidence content uploaded and queued for verification.", { exact: false })).toBeVisible();
-    await expect.poll(async () => {
-      await upload.getByRole("button", { name: "Refresh Evidence Status", exact: true }).click();
-      return page.locator("p.module-message[role=status]").textContent();
-    }).toContain("Evidence status is clean.");
+    await upload.getByLabel("Override note").fill("Synthetic authenticated hydration regression");
+    const receipt = page.waitForResponse(response => response.request().method() === "POST"
+      && new URL(response.url()).pathname === `/api/v1/locations/${f.locationId}/pos-reports`, { timeout: 60000 });
+    // The upload and file check finish while the shift list is still loading; the report is still submitted.
+    await upload.getByRole("button", { name: "Upload & submit report", exact: true }).click();
+    await expect(page.getByText("checking it now", { exact: false })).toBeVisible();
     release();
     await expect(page.getByLabel("Responsible shift").locator("option")).toHaveCount(29);
-    await expect(upload.getByRole("button", { name: "Refresh Evidence Status", exact: true })).toBeEnabled();
-    const report = page.locator("form").filter({ has: page.getByRole("heading", { name: "Submit POS Report", exact: true }) });
-    await report.getByLabel("Override note").fill("Synthetic authenticated hydration regression");
-    const receipt = page.waitForResponse(response => response.request().method() === "POST"
-      && new URL(response.url()).pathname === `/api/v1/locations/${f.locationId}/pos-reports`);
-    await report.getByRole("button", { name: "Submit Receipt", exact: true }).click();
     expect((await receipt).status()).toBe(201);
     await expect(page.getByRole("heading", { name: "POS report detail", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

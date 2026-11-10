@@ -371,6 +371,7 @@ test("BM-010 coverage mutation and personal schedule API journey is private, str
     await expect(ownerPage.getByRole("heading", { name: "Location Assignments", exact: true })).toBeVisible();
     await expect(ownerPage.getByRole("heading", { name: "Schedule Draft", exact: true })).toHaveCount(0);
     await expect(ownerPage.getByRole('heading', { name: 'Shift Template', exact: true })).toBeVisible();
+    await ownerPage.getByRole("button", { name: "Temporary coverage", exact: true }).click();
     const coverageForm = ownerPage.getByRole("region", { name: "Grant temporary coverage" });
     await expect(coverageForm.getByRole("heading", { name: "Temporary Coverage" })).toBeVisible();
     await coverageForm.getByRole("combobox", { name: "Employee", exact: true })

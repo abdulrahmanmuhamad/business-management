@@ -57,10 +57,9 @@ test("Operations datetime-local uses the selected location timezone, not the bro
   try {
     await employeePage.goto(`/operations?location=${locationId}`);
     await expect(employeePage.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
-    await expect(employeePage.getByText(
-      "Published schedules describe working hours and are optional for Operations access.",
-      { exact: false }
-    )).toBeVisible();
+    // Employees see the form without the back-office note about schedules and access (design R3).
+    await expect(employeePage.getByRole("heading", { name: "New Safe Drop", exact: true })).toBeVisible();
+    await expect(employeePage.getByText("Published schedules describe working hours", { exact: false })).toHaveCount(0);
     expect(await employeePage.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe("UTC");
     const safeForm = formWithHeading(employeePage, "New Safe Drop");
     await safeForm.getByLabel("Category").selectOption({ label: "Reg Safe" });

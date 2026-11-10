@@ -69,6 +69,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   // The personal workspace reads purpose-specific self APIs. A generic Operations
   // grant does not establish management workforce or private detail authority.
   const capabilities = personal ? selfCapabilities : suppliedCapabilities;
+  const [tab, setTab] = useState<'hours' | 'requests' | 'rates' | 'paydays'>('hours');
+  const tabbed = !personal;
+  const on = (name: typeof tab) => !tabbed || tab === name;
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [ownLocations, setOwnLocations] = useState<readonly ApiRecord[]>([]);
   const [ownTimeLocationSelection, setOwnTimeLocationSelection] = useState('');
@@ -329,14 +332,18 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <h1 id="workforce-heading">{personal ? 'My hours' : 'Hours'}</h1>
         <p>{personal ? `Your planned shifts, the time you recorded and your requests. Times are in ${timezone}.` : 'Use published assignments and employee-location records to submit time, unscheduled work, rates and payday configuration. These records are not physical attendance claims.'}</p>
       </section>
+      {tabbed ? <nav className="daily-navigation hours-tabs" aria-label="Hours sections">
+        {([['hours', 'Weekly hours', true], ['requests', 'Work requests', capabilities.canReviewUnscheduled || !teamOnly], ['rates', 'Rates', capabilities.canManageEmployeeLocations || capabilities.canManageRates], ['paydays', 'Paydays', capabilities.canManagePaydays]] as const)
+          .filter(([, , visible]) => visible).map(([id, label]) => <button key={id} type="button" className="module-button module-button--secondary" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>)}
+      </nav> : null}
       <div className="module-toolbar">
         <button className="module-button module-button--secondary" type="button" onClick={() => void load(true)}>Refresh</button>
       </div>
       <Notice state={status} />{personal ? null : <p className="field-note">New work and rate times use the selected work location’s timezone ({timezone} for this location). Ambiguous or nonexistent local times are not accepted.</p>}{teamOnly && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
-      {(!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
+      {on('hours') && (!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
         managementScope={!personal && capabilities.canViewWeeklyManagement}
         onOpenRecord={(selection) => { void openWeeklyRecord(selection); }} />}
-      {teamOnly && !capabilities.canViewWeeklyManagement && <p className="field-note">Team comparison requires both Operations and Schedule view at this location.</p>}
+      {on('hours') && teamOnly && !capabilities.canViewWeeklyManagement && <p className="field-note">Team comparison requires both Operations and Schedule view at this location.</p>}
       {!personal && !capabilities.canCreateManagerTime && !capabilities.canCreateManagerUnscheduled &&
        !capabilities.canManageEmployeeLocations && !capabilities.canManageRates &&
        !capabilities.canManagePaydays && !capabilities.canReviewUnscheduled ? (
@@ -346,7 +353,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       {personal && !teamOnly && ownTimeLocation !== undefined && <ClockCard employeeLocationId={String(ownTimeLocation.id)}
         locationId={String(ownTimeLocation.location_id)} timezone={String(ownTimeLocation.timezone ?? timezone)}
         assignments={assignments} onSaved={() => load()} />}
-      <div className="module-grid module-grid--two">
+      <div className="module-grid module-grid--two" hidden={!on('hours')}>
         {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
           <h2>{personal ? 'Enter your time' : 'Own Time Log'}</h2>
           {personal && <p className="field-note">Choose your shift, then enter when you started and finished and any break.</p>}
@@ -373,7 +380,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         </form> : null}
       </div>
 
-      <div className="module-grid module-grid--two">
+      <div className="module-grid module-grid--two" hidden={!on('requests')}>
         {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "own")}>
           <h2>{personal ? 'Record extra hours' : 'Own Unscheduled Work'}</h2>
           {personal && <p className="field-note">Add hours you worked outside your scheduled shift. They are sent for review.</p>}
@@ -398,8 +405,8 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       </div>
 
       <div className="module-grid module-grid--two">
-        {capabilities.canManageEmployeeLocations?<form className="module-card module-form" onSubmit={(event)=>void createEmployeeLocation(event)}><h2>Add Employee To Location</h2><DiscoveryControls controller={membershipDiscovery} label="Search tenant members" /><Field label="Tenant member"><select name="membership_id" required><option value="">Choose a member</option>{memberships.filter((item)=>item.status==="active"&&!item.protected_primary).map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item,"role")}</option>)}</select></Field><Field label="Effective from"><input name="effective_from" type="date" defaultValue={today(timezone)}/></Field><button className="module-button" disabled={busy||memberships.length===0}>Create Relationship</button></form>:null}
-        {capabilities.canManageEmployeeLocations ? <form className="module-card module-form" onSubmit={(event) => void updateEmployeeLocation(event)}>
+        {on('rates') && capabilities.canManageEmployeeLocations?<form className="module-card module-form" onSubmit={(event)=>void createEmployeeLocation(event)}><h2>Add Employee To Location</h2><DiscoveryControls controller={membershipDiscovery} label="Search tenant members" /><Field label="Tenant member"><select name="membership_id" required><option value="">Choose a member</option>{memberships.filter((item)=>item.status==="active"&&!item.protected_primary).map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item,"role")}</option>)}</select></Field><Field label="Effective from"><input name="effective_from" type="date" defaultValue={today(timezone)}/></Field><button className="module-button" disabled={busy||memberships.length===0}>Create Relationship</button></form>:null}
+        {on('rates') && capabilities.canManageEmployeeLocations ? <form className="module-card module-form" onSubmit={(event) => void updateEmployeeLocation(event)}>
           <h2>Employee Work-Location</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
@@ -408,9 +415,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Update Assignment</button>
         </form> : null}
 
-        {capabilities.canManageRates ? <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><DiscoveryControls controller={peopleDiscovery} label="Search employees" /><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><div className="field-note"><strong>V1 hourly earnings</strong><br/>Approved work seconds are multiplied by the effective hourly rate. Final money uses half-away-from-zero rounding.</div><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy}>Save Rate</button></form> : null}
+        {on('rates') && capabilities.canManageRates ? <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><DiscoveryControls controller={peopleDiscovery} label="Search employees" /><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><div className="field-note"><strong>V1 hourly earnings</strong><br/>Approved work seconds are multiplied by the effective hourly rate. Final money uses half-away-from-zero rounding.</div><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy}>Save Rate</button></form> : null}
 
-        {capabilities.canManagePaydays ? <form className="module-card module-form" onSubmit={(event) => void configurePayday(event)}>
+        {on('paydays') && capabilities.canManagePaydays ? <form className="module-card module-form" onSubmit={(event) => void configurePayday(event)}>
           <h2>Payday Configuration</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
@@ -424,10 +431,10 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       </div>
 
       <div className="module-grid module-grid--two">
-        {!teamOnly && <WorkList title={personal ? 'Your time records' : 'Own Time Logs'} items={ownTimeLogs} kind="own-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
-        {capabilities.canViewLocationRecords ? <WorkList title="Location Time Logs" items={locationTimeLogs} kind="manager-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
-        {!teamOnly && <WorkList title={personal ? 'Your extra-hours requests' : 'Own Unscheduled Work'} items={ownExceptions} kind="own-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
-        {capabilities.canReviewUnscheduled ? <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
+        {on('hours') && !teamOnly && <WorkList title={personal ? 'Your time records' : 'Own Time Logs'} items={ownTimeLogs} kind="own-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
+        {on('hours') && capabilities.canViewLocationRecords ? <WorkList title="Location Time Logs" items={locationTimeLogs} kind="manager-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
+        {on('requests') && !teamOnly && <WorkList title={personal ? 'Your extra-hours requests' : 'Own Unscheduled Work'} items={ownExceptions} kind="own-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
+        {on('requests') && capabilities.canReviewUnscheduled ? <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
       </div>
       {selected === null ? null : <section className="module-card record-detail"><div className="section-heading-row"><div><p className="module-eyebrow">Workforce record</p><h2>{selected.kind.includes("exception") ? "Unscheduled Work" : "Time Log"}</h2></div><button className="module-button module-button--secondary" type="button" onClick={() => { detailEpoch.current++; setSelected(null); }}>Close</button></div><dl className="detail-grid"><div><dt>Start</dt><dd>{displayDateTime(selected.record.starts_at)}</dd></div><div><dt>End</dt><dd>{displayDateTime(selected.record.ends_at)}</dd></div><div><dt>Status</dt><dd>{valueOf(selected.record, "state") || "Recorded"}</dd></div><div><dt>Worked seconds</dt><dd>{valueOf(selected.record, "worked_seconds") || "Pending review"}</dd></div><div className="detail-grid__wide"><dt>Reason or notes</dt><dd>{valueOf(selected.record, "reason") || valueOf(selected.record, "notes") || "None"}</dd></div></dl><div className="module-grid module-grid--two detail-actions">{(selected.kind.startsWith("own-") || (selected.kind === "review-exception" ? capabilities.canCorrectUnscheduled : capabilities.canCorrectLocationRecords)) ? <form className="module-form" onSubmit={(event) => void correctSelected(event)}><h3>Correct Record</h3><WorkCorrectionFields key={String(selected.record.id) + ':' + String(selected.record.version)} record={selected.record} timezone={recordTimezone(selected.record)} busy={busy} /></form> : <p className="field-note">This record is read-only under the current server policy.</p>}<div>{selected.kind === "review-exception" && capabilities.canReviewUnscheduled ? <form className="module-form" onSubmit={(event) => void decideSelected(event)}><h3>Review Decision</h3><Field label="Decision"><select name="decision"><option value="approve">Approve</option><option value="reject">Reject</option></select></Field><Field label="Notes"><textarea name="notes" rows={3} /></Field><button className="module-button" disabled={busy}>Save Decision</button></form> : null}{selected.kind === "own-exception" ? <form className="module-form consequential-action" onSubmit={(event) => void cancelSelected(event)}><h3>Cancel Request</h3><Field label="Reason"><textarea name="notes" rows={3} /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel Request</button></form> : null}</div></div></section>}
     </div>

@@ -37,6 +37,7 @@ test('FE03 R2 manager executes server-authorized review and persists original wo
     const page = await ctx.newPage(); const document = await page.goto(`/workforce?location=${a}`);
     if (!document) throw Error("Missing workforce document");
     await info.attach("workforce-capability-response.html", { body: await document.body(), contentType: "text/html" });
+    await page.getByRole('button', { name: 'Work requests', exact: true }).click();
     await expect(queue(page).getByRole('button')).toHaveCount(1);
     // Actual location selector navigation must not carry A's action into read-only B.
     await page.getByLabel('Location', { exact: true }).selectOption(b);
@@ -46,6 +47,7 @@ test('FE03 R2 manager executes server-authorized review and persists original wo
     await expect(queue(page)).toHaveCount(0);
     await page.getByLabel('Location', { exact: true }).selectOption(a);
     await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    await page.getByRole('button', { name: 'Work requests', exact: true }).click();
     await expect(queue(page).getByRole('button')).toHaveCount(1);
     await page.waitForLoadState('networkidle');
     await queue(page).getByRole('button').click();
@@ -99,6 +101,7 @@ test('FE03 R2 review denial clears actions and fences delayed authority across l
       expect(created.status()).toBe(201); records.push(await created.json() as { id: string });
     }
     const page = await ctx.newPage(); await page.goto(`/workforce?location=${a}`);
+    await page.getByRole('button', { name: 'Work requests', exact: true }).click();
     await expect(queue(page).getByRole('button')).toHaveCount(1);
     await page.waitForLoadState('networkidle');
     await queue(page).getByRole('button').click();

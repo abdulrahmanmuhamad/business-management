@@ -27,7 +27,10 @@ import { authorizedShellLocations } from "../lib/ui-shell-server";
 import { AccountMenu, LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
 import { activeSupportExpiry } from '../lib/support-ui';
 import { authorizedNavigation } from '../lib/shell-capabilities';
-import { listAccessibleMemberships } from '@bm/database';
+import { listAccessibleMemberships, listPersonalNotifications } from '@bm/database';
+import { Suspense } from 'react';
+import { PageReturn } from './page-return';
+import { employeeReportDuties } from '../lib/report-duties';
 import { policyPool } from '../lib/server-context';
 import { SupportBoundary, SupportDetails } from './support-boundary';
 
@@ -75,12 +78,17 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const selectedLabel = selection.kind === "all"
     ? "All Managed Locations"
     : selection.kind === "location" ? selection.location.name : "No active location";
-  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy,
-    locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId));
+  const selectedLocationIds = locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId);
+  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds,
+    role === 'employee' ? await employeeReportDuties(current.session.session.id, selectedLocationIds) : undefined);
+  const unread = supportActive ? undefined : await listPersonalNotifications(policyPool(), { sessionId: current.session.session.id, limit: 1 })
+    .then(page => page.unread_count > 0 ? `${page.unread_count}${page.unread_capped ? '+' : ''}` : undefined).catch(() => undefined);
   const businesses = supportActive ? [] : await listAccessibleMemberships(policyPool(), current.session.user.id);
   const owner = role === 'primary_owner' || role === 'partner';
   // Owners and managers: every destination in the sidebar, grouped; notifications live in the top bar.
-  const primaryNavigation = role === 'manager' || owner ? navigation.filter(item => item.id !== 'notifications') : navigation;
+  const primaryNavigation = navigation.filter(item => item.id !== 'notifications');
+  const hasNotifications = navigation.some(item => item.id === 'notifications');
+  const today = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date());
   const primaryActive = active;
   const options = [
     ...(canSelectAllManagedLocations(locations)
@@ -119,7 +127,8 @@ export async function BusinessShell({ active, searchParams, children }: Business
       </nav>
       <nav className="account-navigation" aria-label="Account navigation">
         <p className="navigation-label">Account</p>
-        <NavigationItem label="Account security" icon="account" href="/account/security" active={active === 'account'} />
+        {hasNotifications ? <NavigationItem label="Notifications" icon="notifications" href="/notifications" active={active === 'notifications'} {...(unread === undefined ? {} : { count: unread })} /> : null}
+        <NavigationItem label={role === 'employee' ? 'My account' : 'Account security'} icon="settings" href="/account/security" active={active === 'account'} />
         {supportActive ? <NavigationItem label="Technical dashboard" icon="settings" href="/platform" /> : null}
       </nav>
     </Sidebar>
@@ -138,8 +147,9 @@ export async function BusinessShell({ active, searchParams, children }: Business
       context={<LocationSwitcher key={selection.value} options={options} selectedValue={selection.value} />}
       account={
         <>
+          <span className="top-bar__date">{today}</span>
           <ThemeToggle />
-          {navigation.some(item => item.id === 'notifications') ? <a className="header-notifications" href="/notifications" aria-label="Notifications"><OutlineIcon name="notifications" /></a> : null}
+          {hasNotifications ? <a className="header-notifications" href="/notifications" aria-label="Notifications"><OutlineIcon name="notifications" /></a> : null}
           <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
             businesses={businesses.map(business => ({ tenantId: business.tenantId, role: business.role }))}
             selectedTenant={current.policy.tenantId ?? ''} support={supportActive} />
@@ -164,13 +174,12 @@ export async function BusinessShell({ active, searchParams, children }: Business
           </div>
         ) : null}
         {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
+        <Suspense fallback={null}><PageReturn role={role} homeHref={locationHref(selection.value)} scope={`${current.session.user.id}:${current.policy.tenantId ?? ''}:${role}`} /></Suspense>
         {role === 'employee' ? <div className="employee-surface">{content}</div> : role === 'manager' ? <div className="manager-surface">
-          {active !== 'home' && <p className="manager-context">{selectedLabel} · Manager workspace</p>}
           {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team workspace">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
           {content}
         </div> : owner ? <div className="owner-surface">
           {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
-          {active === 'settings' && <a className="text-link" href={`/administration?location=${selection.value}&view=modules`}>Administration →</a>}
           {content}
         </div> : content}
       </AppShell>

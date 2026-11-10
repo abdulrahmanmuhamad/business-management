@@ -74,14 +74,14 @@ describe("BM-023 shell location selection", () => {
 describe("BM-023 role labels and navigation", () => {
   it('groups the sidebar for owners and managers in order', () => {
     expect(navigationGroups(shellNavigation('manager', 'location-a').filter(item => item.id !== 'notifications')).map(([group]) => group)).toEqual(['Today', 'Team', 'Business', 'Setup', 'Me']);
-    expect(navigationGroups(shellNavigation('employee')).map(([group]) => group)).toEqual(['']);
+    expect(navigationGroups(shellNavigation('employee')).map(([group]) => group)).toEqual(['Today', 'Me', 'Reports', '']);
   });
   it('keeps owner destinations unique and personal workspace after administration', () => {
     const navigation = shellNavigation('primary_owner', 'all');
     expect(new Set(navigation.map(item => item.id)).size).toBe(navigation.length);
     expect(navigation.filter(item => item.id !== 'notifications').map(item => `${item.group}: ${item.label}`)).toEqual([
-      'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay',
-      'Business: Reports', 'Business: Locations', 'Business: People', 'Setup: Location settings', 'Setup: Administration', 'Me: My Workspace']);
+      'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay',
+      'Business: Reports', 'Business: Vendors', 'Business: Locations', 'Business: People & access', 'Setup: Location settings', 'Setup: Operational setup', 'Me: My workspace']);
     expect(navigation.some(item => item.id === 'documents')).toBe(false);
   });
   it("formats every approved shell role", () => {
@@ -95,7 +95,7 @@ describe("BM-023 role labels and navigation", () => {
   it("keeps employee navigation reduced and excludes administration", () => {
     const labels = shellNavigation("employee").map((item) => item.label);
     expect(labels).toEqual([
-      "Home", "Transactions", "My entries", "My schedule", "My hours", "My pay", "POS reports", "Notifications"
+      "Home", "Transactions", "My entries", "My schedule", "My hours", "My pay", "POS reports", "PNC reports", "Notifications"
     ]);
     expect(shellNavigation("employee").find((item) => item.id === "my_entries")?.href).toBe("/my-entries");
     expect(labels).not.toContain("Administration");
@@ -112,9 +112,9 @@ describe("BM-023 role labels and navigation", () => {
   });
   it('keeps the manager location hierarchy and personal workspace distinct', () => {
     const navigation = shellNavigation('manager', 'location-a');
-    expect(navigation.slice(0, 6).map(item => item.label)).toEqual(['Overview', 'Operations', 'POS reports', 'Schedule', 'Hours', 'Pay']);
+    expect(navigation.slice(0, 7).map(item => item.label)).toEqual(['Overview', 'Operations', 'POS reports', 'PNC reports', 'Schedule', 'Hours', 'Pay']);
     expect(navigation.find(item => item.id === 'my_entries')?.href).toBe('/workspace?location=location-a');
     expect(navigation.some(item => item.id === 'documents')).toBe(false);
-    expect(shellNavigation('partner').find(item => item.id === 'administration')?.href).toBe('/administration');
+    expect(shellNavigation('partner').find(item => item.id === 'administration')?.href).toBe('/administration?view=modules');
   });
 });

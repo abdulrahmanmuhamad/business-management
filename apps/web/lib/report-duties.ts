@@ -1,0 +1,29 @@
+import { getMyReportDuty } from "@bm/database";
+import { policyPool } from "./server-context";
+import { listWorkforcePersonalSchedulePage } from "./workforce-access";
+
+export interface EmployeeReportDuties { readonly pos: boolean; readonly pnc: boolean }
+
+/**
+ * Whether the signed-in employee's own published shifts at these locations carry the POS or PNC report duty
+ * (a shift in progress, upcoming, or ended within the last day and a half). Presentation only: it decides
+ * whether the report pages appear in the employee's menu and Home. Uploading is still authorized by the server.
+ */
+export async function employeeReportDuties(sessionId: string, locationIds: readonly string[]): Promise<EmployeeReportDuties> {
+  const none = { pos: false, pnc: false };
+  if (locationIds.length === 0) return none;
+  try {
+    const live = await Promise.all(locationIds.slice(0, 3).map((locationId) =>
+      getMyReportDuty(policyPool(), { sessionId, locationId }).catch(() => ({ pos_report: false, pnc_report: false }))));
+    let pos = live.some((duty) => duty.pos_report), pnc = live.some((duty) => duty.pnc_report);
+    if (pos && pnc) return { pos, pnc };
+    const page = await listWorkforcePersonalSchedulePage(policyPool(), { sessionId, limit: 100 });
+    const since = Date.now() - 36 * 3600_000;
+    for (const shift of page?.items ?? []) {
+      if (shift.state !== "published" || !locationIds.includes(shift.locationId) || Date.parse(shift.resolvedEndAt) < since) continue;
+      if (shift.responsibilities.includes("pos_report")) pos = true;
+      if (shift.responsibilities.includes("pnc_report")) pnc = true;
+    }
+    return { pos, pnc };
+  } catch { return none; }
+}

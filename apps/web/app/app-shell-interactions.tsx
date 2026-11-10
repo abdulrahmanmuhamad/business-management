@@ -45,7 +45,7 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
 
   return (
     <form className="location-switcher" aria-label="Location selection" onSubmit={submit}>
-      <label className="location-switcher__label" htmlFor="shell-location">Location</label>
+      <label className="location-switcher__label" htmlFor="shell-location"><OutlineIcon name="pin" />Location</label>
       <div className="location-switcher__control">
         <Select
           id="shell-location"

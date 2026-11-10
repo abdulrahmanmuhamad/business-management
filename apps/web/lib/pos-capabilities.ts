@@ -34,5 +34,6 @@ export function posCapabilities(policy: Parameters<typeof evidenceLocationAction
     // Employees on duty get the one-step flow: upload, wait for the file check, submit, replacing the current report.
     canQuickSubmit: employee && evidence && operations("create"),
     canDiscoverReports: operations("view"), canRecordSales: operations("create") && sales,
-    canDiscoverCategories: operations("view") && sales };
+    canDiscoverCategories: operations("view") && sales, employee,
+    canViewFiles: evidenceLocationActionAllowed(policy, locationId, "view") };
 }

@@ -6,7 +6,7 @@ import { policyPool } from '../lib/server-context';
 import { RoleBadge, WelcomePanel } from '@bm/ui';
 import { EmployeeHome } from './employee-home';
 import { authorize } from '@bm/domain';
-import { loadReportDuty, posCapabilities } from '../lib/pos-capabilities';
+import { employeeReportDuties } from '../lib/report-duties';
 import { ManagerOverview } from './manager-overview';
 import { OwnerOverview } from './owner-overview';
 
@@ -27,8 +27,8 @@ async function Overview({ state }: { readonly state: BusinessShellState }) {
   if (role === 'employee') {
     const locationId = selection.kind === 'location' ? selection.location.locationId : '';
     const allowed = (action: 'view' | 'create') => !!locationId && authorize(current.policy, { locationId, feature: 'operations', action, fields: ['operations.*'], mutation: action === 'create' }).allowed;
-    const pos = posCapabilities(current.policy, locationId, locationId ? await loadReportDuty(current, locationId) : undefined);
-    return <EmployeeHome key={selection.value} name={state.userName} now={new Date().toISOString()} timezone={about?.timezone ?? 'America/New_York'} locationId={locationId} businessDate={initialDate} canViewOperations={allowed('view')} canCreate={allowed('create')} canPos={pos.canUploadEvidence && (pos.canSubmitResponsible || pos.canOverrideReport)} />;
+    const duties = allowed('view') ? await employeeReportDuties(current.session.session.id, [locationId]) : { pos: false, pnc: false };
+    return <EmployeeHome key={selection.value} name={state.userName} now={new Date().toISOString()} timezone={about?.timezone ?? 'America/New_York'} locationId={locationId} businessDate={initialDate} canViewOperations={allowed('view')} canCreate={allowed('create')} showPos={duties.pos} showPnc={duties.pnc} />;
   }
   return <><WelcomePanel eyebrow={state.selectedLabel} title={`Welcome back, ${state.userName.trim().split(/\s+/u)[0] ?? state.userName}`} description="Review operational priorities across your authorized locations."><RoleBadge>{state.roleLabel}</RoleBadge><a className="button-link button-link--secondary" href="/account/security">Manage account security</a></WelcomePanel>
     <DashboardClient key={selection.value} selection={selection.value} initialDate={initialDate} employee={false} />

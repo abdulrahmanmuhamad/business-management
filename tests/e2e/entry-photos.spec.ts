@@ -20,6 +20,7 @@ async function published(pool: ReturnType<typeof runtimePool>, target: HttpTenan
 }
 
 test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it on the record', async ({ browser }) => {
+  test.setTimeout(240_000);
   test.setTimeout(120_000);
   const pool = runtimePool(), target = await createHttpTenant(pool, 'photo-rule'), loc = target.locations[0];
   const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'photo-rule-worker');
@@ -93,6 +94,22 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     await expect(pay.getByText('Choose photo or file', { exact: true })).toBeVisible();
     await expect(pay.getByLabel('Photo of the receipt: take photo')).toHaveAttribute('capture', 'environment');
     await expect(pay.getByLabel('Photo of the receipt: choose photo or file')).not.toHaveAttribute('capture', /.*/u);
+
+    // The employee who took it sees the photo on their own Safe Drop (no report-file permission needed).
+    await page.goto(`/operations?location=${loc}`);
+    await page.locator('.employee-record-open').filter({ hasText: 'Reg Safe' }).first().click();
+    await expect(page.getByRole('img', { name: 'Photo 1' })).toBeVisible();
+    await expect(page.getByText(/report-file access/u)).toHaveCount(0);
+
+    // A manager with ordinary Operations access sees it too.
+    const manager = await createTenantActor(pool, target, 'manager', target.locations.slice(0, 1), 'entry-photo-manager');
+    await grantOperations(pool, target, manager, loc, ['view']);
+    const managerContext = await actorContext(browser, manager), managerPage = await managerContext.newPage();
+    try {
+      await managerPage.goto(`/operations?location=${loc}`);
+      await managerPage.locator('.record-row').filter({ hasText: 'Reg Safe' }).first().click();
+      await expect(managerPage.getByRole('img', { name: 'Photo 1' })).toBeVisible();
+    } finally { await managerContext.close(); }
 
     // Owner opens the Safe Drop and sees the photo.
     await ownerPage.goto(`/operations?location=${loc}`);

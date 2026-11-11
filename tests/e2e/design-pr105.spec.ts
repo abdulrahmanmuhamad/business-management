@@ -231,7 +231,7 @@ test('Operational setup: one Entry rules form, modules toggle, PNC review opens 
     await expect(rules.getByRole('button', { name: 'Save entry rules' })).toHaveCount(1);
     await rules.getByRole('button', { name: 'Save entry rules' }).click();
     await expect(rules.getByRole('status')).toContainText(/Entry rules saved|No changes/u);
-    await expect(page.getByRole('region', { name: /Available modules/u }).or(page.getByText('Available modules'))).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Available modules' })).toBeVisible();
     await expect(page.getByLabel('Enable EBT')).toBeVisible();
     await expect(page.getByText('Settings are individually authorized')).toBeVisible();
     await page.getByRole('button', { name: 'Review PNC source setup' }).click();

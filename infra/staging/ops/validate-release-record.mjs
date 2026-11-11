@@ -75,6 +75,7 @@ const recoveryHeads = new Set([
   "124_fuel_tank_capacity.sql",
   "125_entry_photos_ready_at_upload.sql",
   "126_pnc_safe_and_entry_photo_viewers.sql",
+  "127_team_pay_summary.sql",
   candidateHead
 ]);
 if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {

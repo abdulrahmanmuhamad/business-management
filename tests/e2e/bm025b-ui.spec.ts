@@ -67,7 +67,7 @@ test('BM-025B settings conflict, retained proposal, uncertain committed save and
     await settled(page, root, () => page.getByRole('button', { name: 'Review & save settings', exact: true }).click(), 'PATCH', 409);
     await expect(page.getByLabel('Location name', { exact: true })).toHaveValue('My retained proposal'); await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toBeDisabled();
     await settled(page, root, () => page.getByRole('button', { name: 'Reload current settings', exact: true }).click());
-    await expect(page.getByRole('heading', { name: 'Another editor', exact: true })).toBeVisible(); await expect(page.getByLabel('Location name', { exact: true })).toHaveValue('My retained proposal');
+    await expect(page.getByRole('heading', { name: 'About Another editor', exact: true })).toBeVisible(); await expect(page.getByLabel('Location name', { exact: true })).toHaveValue('My retained proposal');
     let count = 0; const keys: (string | undefined)[] = []; const payloads: string[] = [];
     await page.route(`**${root}`, async route => {
       if (route.request().method() !== 'PATCH') return route.continue();

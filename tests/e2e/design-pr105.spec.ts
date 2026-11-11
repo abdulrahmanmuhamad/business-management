@@ -103,7 +103,7 @@ test('Design PR105: Team pay opens the one payout form with Employee payment sel
     await page.goto(`/pay?location=${location}`);
     // Team pay this week: the design's three figures and one row per employee.
     await expect(page.getByText('Estimated earned', { exact: true })).toBeVisible();
-    await expect(page.getByText('Still due', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Team pay totals' }).getByText('Still due', { exact: true })).toBeVisible();
     const team = page.getByRole('region', { name: 'Team pay this week' });
     await expect(team.getByRole('rowheader', { name: /Paid/u })).toBeVisible();
     await expect(team.getByText('Needs pay setup')).toBeVisible();

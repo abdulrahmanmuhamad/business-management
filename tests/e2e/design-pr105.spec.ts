@@ -156,3 +156,30 @@ test('Cash settings: owner renames the Safe Drop categories and sets the alert a
     await staff.close();
   } finally { await pool.end(); }
 });
+
+test('Hours: the week at a glance cards and one Add manager record button that opens the entry form', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Hours cards'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/workforce?location=${location}`);
+    const cards = page.getByRole('region', { name: 'Week at a glance' });
+    await expect(cards).toBeVisible();
+    await expect(cards.getByText('Planned', { exact: true })).toBeVisible();
+    await expect(cards.getByText('Published shifts')).toBeVisible();
+    await expect(cards.getByText('Recorded', { exact: true })).toBeVisible();
+    await expect(cards.getByText('Actual time minus breaks')).toBeVisible();
+    await expect(cards.getByText('Needs review', { exact: true })).toBeVisible();
+    await expect(cards.getByText('Pending work stays separate')).toBeVisible();
+    // The manager entry form is behind the one button.
+    await expect(page.getByRole('heading', { name: 'Manager Time Entry' })).toHaveCount(0);
+    const add = page.getByRole('button', { name: 'Add manager record' });
+    await expect(add).toHaveAttribute('aria-expanded', 'false');
+    await add.click();
+    await expect(add).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('heading', { name: 'Manager Time Entry' })).toBeVisible();
+    await add.click();
+    await expect(page.getByRole('heading', { name: 'Manager Time Entry' })).toHaveCount(0);
+    await owner.close();
+  } finally { await pool.end(); }
+});

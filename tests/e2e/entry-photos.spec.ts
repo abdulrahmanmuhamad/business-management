@@ -31,10 +31,10 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     // Owner switches the rule on in Operational setup.
     const ownerPage = await owner.newPage();
     await ownerPage.goto(`/administration?location=${loc}&view=modules`);
-    const ruleCard = ownerPage.locator('form[aria-label^="Photo with entries"]');
+    const ruleCard = ownerPage.locator('form[aria-label^="Entry rules"]');
     await ruleCard.getByLabel('Require a photo with employee Safe Drops and Payouts').check();
-    await ruleCard.getByRole('button', { name: 'Save photo rule' }).click();
-    await expect(ruleCard.getByRole('status')).toHaveText('Photos are now required.');
+    await ruleCard.getByRole('button', { name: 'Save entry rules' }).click();
+    await expect(ruleCard.getByRole('status')).toHaveText('Entry rules saved.');
 
     const page = await employeeContext.newPage();
     await page.goto(`/operations?location=${loc}`);

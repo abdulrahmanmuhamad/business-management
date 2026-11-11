@@ -58,14 +58,14 @@ test('D-44 shift-only entry: the owner turns the switch on and sets the grace fr
   const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
   try {
     await page.goto(`/administration?location=${location}&view=modules`);
-    const card = page.getByRole('form', { name: /^Shift-only entry/u });
+    const card = page.getByRole('form', { name: /^Entry rules/u });
     await expect(card).toBeVisible();
     await expect(card.getByLabel('Employees enter only during their shift')).not.toBeChecked();
-    await expect(card.getByLabel('Grace before and after a shift (minutes)')).toHaveValue('60');
+    await expect(card.getByLabel('Shift grace before and after (minutes)')).toHaveValue('60');
     await card.getByLabel('Employees enter only during their shift').check();
-    await card.getByLabel('Grace before and after a shift (minutes)').fill('45');
-    await card.getByRole('button', { name: 'Save shift access' }).click();
-    await expect(card.getByRole('status')).toHaveText('Shift access saved.');
+    await card.getByLabel('Shift grace before and after (minutes)').fill('45');
+    await card.getByRole('button', { name: 'Save entry rules' }).click();
+    await expect(card.getByRole('status')).toHaveText('Entry rules saved.');
     await expect(getLocationShiftAccess(pool, { sessionId: target.owner.sessionId, locationId: location }))
       .resolves.toMatchObject({ shift_only: true, grace_minutes: 45, version: 1 });
   } finally { await context.close(); }

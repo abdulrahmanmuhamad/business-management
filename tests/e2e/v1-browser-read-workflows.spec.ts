@@ -539,7 +539,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await ownerPage.screenshot({ path: testInfo.outputPath("v1-pos-persisted-desktop.png"), fullPage: true });
 
     await ownerPage.goto(`/administration?location=${locationId}`);
-    await expect(ownerPage.getByRole('heading', { name: 'Administration', exact: true })).toBeVisible();
+    await expect(ownerPage.getByRole('heading', { name: 'Operational setup', exact: true })).toBeVisible();
     const categoryPanel=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Sales Categories",exact:true})});
     const categoryForm=categoryPanel.locator("form").first();
     await categoryForm.getByLabel("New category label").fill("Prepared food");

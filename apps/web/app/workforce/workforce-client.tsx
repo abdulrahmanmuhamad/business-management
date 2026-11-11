@@ -70,6 +70,8 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   // grant does not establish management workforce or private detail authority.
   const capabilities = personal ? selfCapabilities : suppliedCapabilities;
   const [tab, setTab] = useState<'hours' | 'requests' | 'rates' | 'paydays'>('hours');
+  const [recordOpen, setRecordOpen] = useState(false);
+  useEffect(() => { if (recordOpen) document.getElementById('manager-time-entry')?.scrollIntoView({ block: 'center' }); }, [recordOpen]);
   const tabbed = !personal;
   const on = (name: typeof tab) => !tabbed || tab === name;
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
@@ -342,6 +344,9 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       <Notice state={status} />{personal ? null : <p className="field-note">New work and rate times use the selected work location’s timezone ({timezone} for this location). Ambiguous or nonexistent local times are not accepted.</p>}{teamOnly && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
       {on('hours') && (!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
         managementScope={!personal && capabilities.canViewWeeklyManagement}
+        headerAction={!personal && capabilities.canViewWeeklyManagement && capabilities.canCreateManagerTime
+          ? <button type="button" className="module-button module-button--secondary" aria-expanded={recordOpen} aria-controls="manager-time-entry"
+              onClick={() => { setRecordOpen(open => !open); }}>Add manager record</button> : undefined}
         onOpenRecord={(selection) => { void openWeeklyRecord(selection); }} />}
       {on('hours') && teamOnly && !capabilities.canViewWeeklyManagement && <p className="field-note">Team comparison requires both Operations and Schedule view at this location.</p>}
       {!personal && !capabilities.canCreateManagerTime && !capabilities.canCreateManagerUnscheduled &&
@@ -367,7 +372,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">{personal ? 'Save my time' : 'Submit Own Time'}</button>
         </form>}
 
-        {capabilities.canCreateManagerTime ? <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
+        {capabilities.canCreateManagerTime && (recordOpen || personal || !capabilities.canViewWeeklyManagement) ? <form id="manager-time-entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
           <h2>Manager Time Entry</h2>
           <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
           <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>

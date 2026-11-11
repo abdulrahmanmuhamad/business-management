@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiGet, type ApiRecord } from "../module-client-utils";
 import type { WorkSelection } from "./workforce-client";
 
@@ -60,6 +60,8 @@ interface Props {
   readonly timezone: string;
   readonly managementScope: boolean;
   readonly onOpenRecord: (selection: WorkSelection) => void;
+  /** Management view: the one button that opens the manager entry form (rendered in the heading row). */
+  readonly headerAction?: ReactNode;
 }
 
 function dateInTimezone(now: Date, timezone: string): string {
@@ -140,7 +142,7 @@ function queryFor(
   return `${base}?${query.toString()}`;
 }
 
-export function WeeklyWorkforceComparison({ locationId, timezone, managementScope, onOpenRecord, initialDate = "" }: Props) {
+export function WeeklyWorkforceComparison({ locationId, timezone, managementScope, onOpenRecord, headerAction, initialDate = "" }: Props) {
   const currentMonday = mondayFor(dateInTimezone(new Date(), timezone));
   const [week, setWeek] = useState(() => initialDate ? mondayFor(initialDate) : currentMonday);
   const [employee, setEmployee] = useState("");
@@ -236,7 +238,7 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
           <h2 id="weekly-workforce-heading">Planned versus recorded week</h2>
           <p className="field-note">Monday {week} through Sunday {weekEnd} · {displayTimezone}. {managementScope ? 'Recorded means submitted time, not verified attendance.' : 'Recorded is the time you submitted.'}</p>
         </div>
-        <span className="status-pill status-pill--ok">Exact time</span>
+        <div className="weekly-workforce__actions">{headerAction}<span className="status-pill status-pill--ok">Exact time</span></div>
       </div>
 
       <div className="weekly-workforce__controls" aria-label="Weekly comparison controls">
@@ -262,6 +264,14 @@ export function WeeklyWorkforceComparison({ locationId, timezone, managementScop
       </div>
 
       {message === "" ? null : <p className={`module-message ${data === null && !loading ? "module-message--error" : "module-message--idle"}`} role={data === null && !loading ? "alert" : "status"}>{message}</p>}
+      {data === null || !managementScope ? null : (() => {
+        const review = data.items.filter(item => item.statuses.includes("pending")).length, more = data.next_cursor !== null;
+        return <section className="metric-grid weekly-cards" aria-label="Week at a glance">
+          <div className="metric-card"><div className="metric-card__label">Planned</div><strong>{exactDuration(data.summary.planned_seconds)}</strong><small>Published shifts</small></div>
+          <div className="metric-card"><div className="metric-card__label">Recorded</div><strong>{exactDuration(data.summary.recorded_net_seconds)}</strong><small>Actual time minus breaks</small></div>
+          <div className="metric-card"><div className="metric-card__label">Needs review</div><strong>{review}{more ? "+" : ""} {review === 1 && !more ? "record" : "records"}</strong><small>Pending work stays separate</small></div>
+        </section>;
+      })()}
       {data === null ? null : <>
         <dl className="weekly-summary" aria-label="Complete filtered weekly totals">
           <div><dt>Planned</dt><dd>{exactDuration(data.summary.planned_seconds)}</dd></div>

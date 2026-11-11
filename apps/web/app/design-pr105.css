@@ -407,3 +407,7 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .owner-table td:last-child .module-button { border: 0; background: transparent; color: var(--accent); font-weight: 700; padding-inline: 0; min-height: 0; box-shadow: none; }
 .owner-table td:last-child .module-button:hover { text-decoration: underline; background: transparent; }
 @media (max-width: 40rem) { .owner-heading--action > .module-button { width: 100%; } }
+
+/* Hours: the week at a glance and the heading action (design study 03). */
+.weekly-cards { margin: 14px 0 6px; }
+.weekly-workforce__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }

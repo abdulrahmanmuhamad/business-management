@@ -372,3 +372,6 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .schedule-note p { margin: 0 0 0.75rem; }
 .schedule-note__icon { color: var(--accent, #096b70); display: inline-flex; padding-top: 0.15rem; }
 @media (max-width: 40rem) { .shift-toolbar { align-items: stretch; } .shift-toolbar > * { width: 100%; } }
+
+/* The hidden attribute must win over grid/flex display rules (tabbed pages). */
+[hidden] { display: none !important; }

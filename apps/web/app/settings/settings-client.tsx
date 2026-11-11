@@ -9,6 +9,17 @@ import { useRouter } from 'next/navigation';
 import { useSupportAuthority } from '../support-context';
 
 type Proposal = { name: string; timezone: string; business_day_cutoff: string; pnc_cutoff: string };
+const zoneLabel = (zone: string): string => {
+  try {
+    const generic = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longGeneric' }).formatToParts(new Date()).find(part => part.type === 'timeZoneName')?.value;
+    const city = zone.split('/').slice(1).join(' / ').replaceAll('_', ' ');
+    return generic && city ? `${generic} (${city})` : zone;
+  } catch { return zone; }
+};
+const zoneOptions = (current: string): string[] => {
+  const all = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+  return all.includes(current) ? all : [current, ...all];
+};
 const proposalOf = (s: LocationSettings): Proposal => ({ name: s.name, timezone: s.timezone, business_day_cutoff: s.business_day_cutoff, pnc_cutoff: s.pnc_cutoff });
 export function SettingsClient({ locationId, canConfigureOperations }: { readonly locationId: string; readonly canConfigureOperations: boolean }) {
   const router = useRouter();
@@ -62,21 +73,42 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
   const visible = !read.denied && !denied ? settings : null;
   const draft = visible ? { ...proposalOf(visible), ...proposal } : null;
   const restricted = (key: 'timezone' | 'business_day_cutoff' | 'pnc_cutoff') => (settings?.transitions?.[key].length ?? 1) > 0;
-  return <div className="module-stack"><section className="module-hero"><p className="module-eyebrow">Location settings</p><h1>About and configuration</h1><p>Changes apply to future work. Saved business days, original amounts and report history keep their original configuration. Conflicting calendar intervals cannot be overwritten.</p></section>
+  const today = visible ? new Intl.DateTimeFormat('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: visible.timezone }).format(new Date()) : '';
+  const dirty = Object.keys(proposal ?? {}).length > 0;
+  const gas = visible?.type === 'gas_station';
+  const related: ReadonlyArray<readonly [string, string, string]> = [
+    ['Entry rules & modules', 'Amount cap, shift grace, photos, EBT and Lottery', `/administration?location=${locationId}&view=modules`],
+    ...(gas ? [['PNC source mapping', 'Printed Site Name and configured safe', canConfigureOperations ? '#pnc-source' : `/administration?location=${locationId}&view=modules`] as const] : []),
+    ['Shift pattern', 'Effective dates, staffing and duties', `/administration?location=${locationId}&view=modules#shift-pattern`],
+    ...(gas ? [['Fuel setup', 'Fuel types and tank capacities', '#fuel-setup'] as const] : [])
+  ];
+  return <div className="module-stack"><header className="owner-heading"><p className="module-eyebrow">Make it yours</p><h1>Location settings</h1><p>{visible ? `${today} · ${visible.name}` : 'Changes apply to future work.'}</p></header>
     {read.loading && <p role="status">Loading current settings…</p>}{read.error && <p role="alert">{read.error}</p>}{message && <p role="status">{message}</p>}
-    <div><button className="module-button module-button--secondary" disabled={busy || read.loading || uncertain} onClick={() => void reload()}>Reload current settings</button></div>
-    {visible && draft && <><section className="module-card"><h2>{visible.name}</h2><p>{visible.type === 'restaurant' ? 'Restaurant' : 'Gas station'}</p><p>Amounts use US dollars with two decimal places. Other currencies, precision changes and currency conversion are not supported.</p>
+    {visible && draft && <div className="settings-layout"><section className="module-card" aria-labelledby="settings-about-heading"><h2 id="settings-about-heading">About {visible.name}</h2>
       {!canManage && <p role="status">You can view these settings. Editing is not permitted.</p>}
-      <form className="module-form" onSubmit={event => void save(event)}>
-        <label className="form-field">Location name<input required maxLength={200} value={draft.name} readOnly={!canManage || busy || uncertain} onChange={e => edit('name', e.target.value)} /></label>
-        <label className="form-field">Time zone<input required value={draft.timezone} readOnly={!canManage || restricted('timezone') || busy || uncertain} onChange={e => edit('timezone', e.target.value)} /></label>
+      <form className="module-form settings-form" onSubmit={event => void save(event)}>
+        <div className="settings-form__grid">
+          <label className="form-field">Location name<input required maxLength={200} value={draft.name} readOnly={!canManage || busy || uncertain} onChange={e => edit('name', e.target.value)} /></label>
+          <label className="form-field">Business type<input value={visible.type === 'restaurant' ? 'Restaurant' : 'Gas station'} readOnly /></label>
+          <label className="form-field">Time zone<select required value={draft.timezone} disabled={!canManage || restricted('timezone') || busy || uncertain} onChange={e => edit('timezone', e.target.value)}>{zoneOptions(draft.timezone).map(zone => <option key={zone} value={zone}>{zoneLabel(zone)}</option>)}</select></label>
+          <label className="form-field">Business day cutoff<input required type="time" value={draft.business_day_cutoff} readOnly={!canManage || restricted('business_day_cutoff') || busy || uncertain} onChange={e => edit('business_day_cutoff', e.target.value)} /></label>
+          {gas && <label className="form-field">PNC window cutoff<input required type="time" value={draft.pnc_cutoff} readOnly={!canManage || restricted('pnc_cutoff') || busy || uncertain} onChange={e => edit('pnc_cutoff', e.target.value)} /></label>}
+          <label className="form-field">Currency<input value="USD · 2 decimal places" readOnly /></label>
+        </div>
         {restricted('timezone') && <p className="field-note">Time zone changes need review because dependent schedules, pay or PNC history exist.</p>}
-        <label className="form-field">Business day cutoff<input required type="time" value={draft.business_day_cutoff} readOnly={!canManage || restricted('business_day_cutoff') || busy || uncertain} onChange={e => edit('business_day_cutoff', e.target.value)} /></label>
-        {visible.type === 'gas_station' && <><label className="form-field">PNC reporting cutoff<input required type="time" value={draft.pnc_cutoff} readOnly={!canManage || restricted('pnc_cutoff') || busy || uncertain} onChange={e => edit('pnc_cutoff', e.target.value)} /></label><p className="field-note">PNC reporting uses its own half-open interval, separate from the business date.{restricted('pnc_cutoff') ? ' Existing PNC history requires review before this cutoff can change.' : ''}</p></>}
-        {canManage && <button className="module-button" disabled={busy || conflict || read.loading || Boolean(read.error)}>{uncertain ? 'Retry same save' : 'Save settings'}</button>}
+        {gas && <p className="field-note">PNC reporting uses its own half-open interval, separate from the business date.{restricted('pnc_cutoff') ? ' Existing PNC history requires review before this cutoff can change.' : ''} Other currencies, precision changes and currency conversion are not supported.</p>}
+        <div className="settings-form__actions">
+          {canManage && <button className="module-button" disabled={busy || conflict || read.loading || Boolean(read.error)}>{uncertain ? 'Retry same save' : 'Review & save settings'}</button>}
+          {canManage && <button type="button" className="module-button module-button--secondary" disabled={busy || uncertain || !dirty} onClick={() => { setProposal(null); setBase(null); setConflict(false); setMessage(''); }}>Cancel</button>}
+          <button type="button" className="module-button module-button--secondary" disabled={busy || read.loading || uncertain} onClick={() => void reload()}>Reload current settings</button>
+        </div>
+        <p className="field-note">Historical day and report snapshots retain their original calendar settings. Version conflicts require review. Changes apply to future work; conflicting calendar intervals cannot be overwritten.</p>
       </form>
-    </section><section className="module-card"><h2>Related configuration</h2><p>Each workflow checks its own location permissions. View access here does not authorize changes elsewhere.</p><div className="dashboard-links"><a className="text-link" href={`/schedule?location=${locationId}`}>Shifts and report responsibility</a><a className="text-link" href={`/operations?location=${locationId}`}>Daily modules and operational configuration</a>{visible.type === 'gas_station' && <a className="text-link" href={`/administration?location=${locationId}`}>PNC source mapping and access administration</a>}</div></section></>}
+    </section><section className="module-card" aria-labelledby="settings-related-heading"><h2 id="settings-related-heading">Related configuration</h2>
+      <ul className="related-config">{related.map(([title, note, href]) => <li key={title}><span className="related-config__icon" aria-hidden="true" /><span className="related-config__text"><strong>{title}</strong><small>{note}</small></span><a className="text-link" href={href} aria-label={`Open ${title}`}>Open</a></li>)}</ul>
+      <p className="field-note">Each workflow checks its own location permissions. View access here does not authorize changes elsewhere.</p>
+    </section></div>}
     {visible && <OperationalConfiguration key={`${locationId}:${canConfigureOperations}`} locationId={locationId} gas={visible.type === 'gas_station'} canManage={canConfigureOperations} />}
-    {visible?.type === 'gas_station' && canConfigureOperations && <PncSettingsClient key={`pnc:${locationId}`} locationId={locationId} />}
+    {visible?.type === 'gas_station' && canConfigureOperations && <div id="pnc-source"><PncSettingsClient key={`pnc:${locationId}`} locationId={locationId} /></div>}
   </div>;
 }

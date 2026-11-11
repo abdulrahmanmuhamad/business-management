@@ -33,9 +33,9 @@ for (const width of [1280, 390]) {
       await settled(page, root, () => page.goto(`/settings?location=${loc}`));
       await page.getByLabel('Location name', { exact: true }).fill('Synthetic BM025B renamed');
       await page.getByLabel('Business day cutoff', { exact: true }).fill('01:30');
-      await page.getByRole('button', { name: 'Save settings', exact: true }).focus(); await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
-      await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeFocused();
-      expect(await page.getByRole('button', { name: 'Save settings', exact: true }).evaluate(e => getComputedStyle(e).outlineStyle)).not.toBe('none');
+      await page.getByRole('button', { name: 'Review & save settings', exact: true }).focus(); await page.keyboard.press('Tab'); await page.keyboard.press('Shift+Tab');
+      await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toBeFocused();
+      expect(await page.getByRole('button', { name: 'Review & save settings', exact: true }).evaluate(e => getComputedStyle(e).outlineStyle)).not.toBe('none');
       await settled(page, root, () => page.keyboard.press('Enter'), 'PATCH');
       await expect(page.getByText('Settings saved and verified from the server. Historical records are preserved.')).toBeVisible();
       const stored = await (await context.request.get(root, { headers })).json(); expect(stored).toMatchObject({ name: 'Synthetic BM025B renamed', business_day_cutoff: '01:30', currency: 'USD', currency_precision: 2 }); expect(await history()).toEqual(before);
@@ -64,8 +64,8 @@ test('BM-025B settings conflict, retained proposal, uncertain committed save and
     await page.getByLabel('Location name', { exact: true }).fill('My retained proposal');
     const initial = await (await context.request.get(root, { headers })).json();
     expect((await context.request.patch(root, { headers: mutationHeaders(), data: { expected_version: initial.version, name: 'Another editor' } })).status()).toBe(200);
-    await settled(page, root, () => page.getByRole('button', { name: 'Save settings', exact: true }).click(), 'PATCH', 409);
-    await expect(page.getByLabel('Location name', { exact: true })).toHaveValue('My retained proposal'); await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeDisabled();
+    await settled(page, root, () => page.getByRole('button', { name: 'Review & save settings', exact: true }).click(), 'PATCH', 409);
+    await expect(page.getByLabel('Location name', { exact: true })).toHaveValue('My retained proposal'); await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toBeDisabled();
     await settled(page, root, () => page.getByRole('button', { name: 'Reload current settings', exact: true }).click());
     await expect(page.getByRole('heading', { name: 'Another editor', exact: true })).toBeVisible(); await expect(page.getByLabel('Location name', { exact: true })).toHaveValue('My retained proposal');
     let count = 0; const keys: (string | undefined)[] = []; const payloads: string[] = [];
@@ -75,7 +75,7 @@ test('BM-025B settings conflict, retained proposal, uncertain committed save and
       const actual = await route.fetch(); if (count === 1) return route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } }); return route.fulfill({ response: actual });
     });
     const before = Number((await inspect.query('SELECT count(*) FROM bm.location_settings_revisions WHERE tenant_id=$1', [f.tenantId])).rows[0]?.count);
-    await settled(page, root, async () => { await page.getByRole('button', { name: 'Save settings', exact: true }).dblclick(); }, 'PATCH', 503);
+    await settled(page, root, async () => { await page.getByRole('button', { name: 'Review & save settings', exact: true }).dblclick(); }, 'PATCH', 503);
     await expect(page.getByRole('button', { name: 'Retry same save', exact: true })).toBeEnabled(); await expect(page.getByLabel('Location name', { exact: true })).toHaveAttribute('readonly', '');
     expect(count).toBe(1);
     await settled(page, root, () => page.getByRole('button', { name: 'Retry same save', exact: true }).click(), 'PATCH');
@@ -114,7 +114,7 @@ test('BM-025B transient reads, date/location/navigation races and authoritative 
     await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive',version=version+1 WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3", [f.tenantId, employee.membershipId, f.locations[1]]);
     await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Refresh overview' }).click(), 'GET', 404);
     await expect(page.getByRole('region', { name: /location B overview/u })).toHaveCount(0); await expect(overviewAlerts).toContainText('Access denied or revoked');
-    await page.goto(`/settings?location=${loc}`); await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(0);
+    await page.goto(`/settings?location=${loc}`); await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toHaveCount(0);
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 
@@ -132,8 +132,8 @@ test('BM-025B delegated manager/partner fields stay local; employee has personal
   try {
     for (const context of contexts.slice(0, 2)) {
       const page = await context.newPage(); const a = `/api/v1/locations/${f.locations[0]}/settings`, b = `/api/v1/locations/${f.locations[1]}/settings`;
-      await settled(page, a, () => page.goto(`/settings?location=${f.locations[0]}`)); await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeVisible();
-      await settled(page, b, () => page.goto(`/settings?location=${f.locations[1]}`)); await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(0); await expect(page.getByLabel('Location name', { exact: true })).toHaveAttribute('readonly', '');
+      await settled(page, a, () => page.goto(`/settings?location=${f.locations[0]}`)); await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toBeVisible();
+      await settled(page, b, () => page.goto(`/settings?location=${f.locations[1]}`)); await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toHaveCount(0); await expect(page.getByLabel('Location name', { exact: true })).toHaveAttribute('readonly', '');
       const denied = await context.request.get(`/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, { headers }); expect(denied.status()).toBe(404); expect(await denied.text()).not.toContain('subtotal');
     }
     const worker = contexts[2]; if (!worker) throw Error('Employee context missing');
@@ -154,7 +154,7 @@ for (const mode of ['READ_ONLY', 'FULL'] as const) test(`BM-025B ${mode} support
     const page = await context.newPage(); await page.setViewportSize({ width: mode === 'FULL' ? 1280 : 390, height: 900 });
     await settled(page, `/api/v1/locations/${f.locations[0]}/settings`, () => page.goto(`/settings?location=${f.locations[0]}`));
     await expect(page.getByText(/Expires/u)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(mode === 'FULL' ? 1 : 0);
+    await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toHaveCount(mode === 'FULL' ? 1 : 0);
     await expect(page.getByRole('button', { name: /Approve|Extend|Revoke/u })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`support-${mode}.png`), fullPage: true });
@@ -170,7 +170,7 @@ for (const mode of ['READ_ONLY', 'FULL'] as const) test(`BM-025B ${mode} support
     await db.revokeSupportGrant(pool, { sessionId: f.owner.sessionId, grantId: admin.supportGrantId ?? '', expectedVersion: 1, idempotencyKey: randomUUID() });
     const refresh = page.waitForResponse(r => new URL(r.url()).pathname === '/settings' && r.request().headers()['rsc'] === '1');
     await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await refresh;
-    await expect(page).toHaveURL(/\/sign-in$/u); await expect(page.getByRole('heading', { name: 'About and configuration' })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/sign-in$/u); await expect(page.getByRole('heading', { name: 'Location settings' })).toHaveCount(0);
     await settled(page, '/api/v1/platform/health', () => page.goto('/platform')); await expect(page.getByText('Application: ready. Database: available.')).toBeVisible(); await expect(page.getByText(/location A/u)).toHaveCount(0);
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
@@ -186,7 +186,7 @@ test('BM-025B settings edit and read revocation clear proposals and protected fi
     const version = Number((await inspect.query('SELECT version FROM bm.permission_grants WHERE id=$1 AND tenant_id=$2', [grant, f.tenantId])).rows[0]?.version);
     await db.revokePermission(pool, { tenantId: f.tenantId, actorUserId: f.owner.userId, grantId: grant, expectedVersion: version, idempotencyKey: randomUUID() });
     await settled(page, url, () => page.getByRole('button', { name: 'Reload current settings', exact: true }).click());
-    await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(0); await expect(page.getByLabel('Location name', { exact: true })).not.toHaveValue('Discard on edit loss'); await expect(page.getByLabel('Location name', { exact: true })).toHaveAttribute('readonly', '');
+    await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toHaveCount(0); await expect(page.getByLabel('Location name', { exact: true })).not.toHaveValue('Discard on edit loss'); await expect(page.getByLabel('Location name', { exact: true })).toHaveAttribute('readonly', '');
     for (const row of (await inspect.query("SELECT id,version FROM bm.permission_grants WHERE tenant_id=$1 AND membership_id=$2 AND feature='about' AND revoked_at IS NULL", [f.tenantId, actor.membershipId])).rows) await db.revokePermission(pool, { tenantId: f.tenantId, actorUserId: f.owner.userId, grantId: row.id, expectedVersion: row.version, idempotencyKey: randomUUID() });
     await settled(page, url, () => page.getByRole('button', { name: 'Reload current settings', exact: true }).click(), 'GET', 404);
     await expect(page.getByRole('textbox')).toHaveCount(0); await expect(page.locator('p[role=alert]')).toContainText('Access denied or revoked');

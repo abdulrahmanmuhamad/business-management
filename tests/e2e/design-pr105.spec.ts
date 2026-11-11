@@ -183,3 +183,34 @@ test('Hours: the week at a glance cards and one Add manager record button that o
     await owner.close();
   } finally { await pool.end(); }
 });
+
+test('Location settings: About card, Related configuration with Open links, Review & save and Cancel', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Settings page'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/settings?location=${location}`);
+    await expect(page.getByRole('heading', { name: 'Location settings', level: 1 })).toBeVisible();
+    await expect(page.getByText('Make it yours')).toBeVisible();
+    const about = page.getByRole('region', { name: /^About / });
+    for (const label of ['Location name', 'Business type', 'Time zone', 'Business day cutoff', 'PNC window cutoff', 'Currency']) {
+      await expect(about.getByLabel(label, { exact: true })).toBeVisible();
+    }
+    await expect(about.getByLabel('Currency')).toHaveValue('USD · 2 decimal places');
+    const related = page.getByRole('region', { name: 'Related configuration' });
+    for (const title of ['Entry rules & modules', 'PNC source mapping', 'Shift pattern', 'Fuel setup']) {
+      await expect(related.getByRole('link', { name: `Open ${title}` })).toBeVisible();
+    }
+    await expect(related.getByRole('link', { name: 'Open Entry rules & modules' })).toHaveAttribute('href', new RegExp(`view=modules`, 'u'));
+    // Cancel only matters once something is edited, and puts the saved value back.
+    const cancel = about.getByRole('button', { name: 'Cancel' }), name = about.getByLabel('Location name', { exact: true });
+    const original = await name.inputValue();
+    await expect(cancel).toBeDisabled();
+    await name.fill('Edited name');
+    await expect(cancel).toBeEnabled();
+    await cancel.click();
+    await expect(name).toHaveValue(original);
+    await expect(about.getByRole('button', { name: 'Review & save settings' })).toBeVisible();
+    await owner.close();
+  } finally { await pool.end(); }
+});

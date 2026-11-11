@@ -411,3 +411,16 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 /* Hours: the week at a glance and the heading action (design study 03). */
 .weekly-cards { margin: 14px 0 6px; }
 .weekly-workforce__actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* Location settings (design study 03): About card and Related configuration. */
+.settings-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.settings-form__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 1.25rem; }
+.settings-form__actions { display: flex; flex-wrap: wrap; gap: .625rem; padding-top: 1rem; border-top: 1px solid var(--border, #dfe5e3); }
+.related-config { list-style: none; margin: 0; padding: 0; }
+.related-config li { display: flex; align-items: center; gap: .875rem; padding: 1rem 0; border-bottom: 1px solid var(--border, #dfe5e3); }
+.related-config li:last-child { border-bottom: 0; }
+.related-config__icon { flex: none; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: var(--accent-soft, #e3f1ee); position: relative; }
+.related-config__icon::after { content: ''; position: absolute; inset: .7rem; border-radius: 50%; border: 2px solid var(--accent, #0f6b62); }
+.related-config__text { display: grid; gap: .2rem; flex: 1; min-width: 0; }
+.related-config__text small { color: var(--muted-text); font-size: .6875rem; }
+@media (max-width: 900px) { .settings-layout { grid-template-columns: 1fr; } .settings-form__grid { grid-template-columns: 1fr; } }

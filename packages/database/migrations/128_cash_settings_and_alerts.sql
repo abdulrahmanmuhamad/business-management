@@ -138,6 +138,8 @@ END $function$;
 
 ALTER FUNCTION bm.cash_settings_can_edit(uuid,uuid,uuid,text,uuid,uuid) OWNER TO bm_queue_executor;
 REVOKE ALL ON FUNCTION bm.cash_settings_can_edit(uuid,uuid,uuid,text,uuid,uuid) FROM PUBLIC, bm_app, bm_worker;
+REVOKE ALL ON FUNCTION bm.get_location_cash_settings(uuid,uuid) FROM PUBLIC, bm_worker;
+REVOKE ALL ON FUNCTION bm.set_location_cash_settings(uuid,uuid,bigint,text,text,text,integer) FROM PUBLIC, bm_worker;
 GRANT EXECUTE ON FUNCTION bm.get_location_cash_settings(uuid,uuid) TO bm_app;
 GRANT EXECUTE ON FUNCTION bm.set_location_cash_settings(uuid,uuid,bigint,text,text,text,integer) TO bm_app;
 

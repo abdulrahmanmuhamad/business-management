@@ -29,7 +29,7 @@ export function PncAutoPostCard({ locationId, locationName }: { readonly locatio
     <p className="field-note">When this is on, a PNC report photo is posted without a manager review only if every check passes (report number, site name and safe, the 10 pm to 10 pm window, readable total above zero) and its total equals the PNC Safe Drop total for that window. Anything else waits for a manager, and a total that does not match alerts managers and owners.</p>
     <label className="toggle-field"><input type="checkbox" name="enabled" defaultChecked={setting.enabled} key={`on-${setting.version}`} /> Post PNC reports automatically when the totals match</label>
     <p className="field-note">Turning it on checks the reports already waiting from the last 40 days.</p>
-    <button className="module-button" disabled={busy}>Save PNC auto-post</button>
+    <div className="setup-actions"><button className="module-button" disabled={busy}>Save PNC auto-post</button><button type="button" className="module-button module-button--secondary" onClick={() => { const d = document.getElementById('pnc-source-setup') as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); } }}>Review PNC source setup</button></div>
     {message !== '' && <p role="status">{message}</p>}
   </form>;
 }

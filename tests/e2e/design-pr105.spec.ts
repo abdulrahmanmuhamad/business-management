@@ -214,3 +214,28 @@ test('Location settings: About card, Related configuration with Open links, Revi
     await owner.close();
   } finally { await pool.end(); }
 });
+
+test('Operational setup: one Entry rules form, modules toggle, PNC review opens the source setup', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Setup page'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/administration?location=${location}&view=modules`);
+    await expect(page.getByRole('heading', { name: 'Operational setup', level: 1 })).toBeVisible();
+    await expect(page.getByText('Make it yours')).toBeVisible();
+    const rules = page.getByRole('form', { name: /^Entry rules/u });
+    await expect(rules).toBeVisible();
+    await expect(rules.getByLabel('Employees enter only during their shift')).toBeVisible();
+    await expect(rules.getByLabel('Large-amount limit ($)')).toBeVisible();
+    await expect(rules.getByLabel('Require a photo with employee Safe Drops and Payouts')).toBeVisible();
+    await expect(rules.getByRole('button', { name: 'Save entry rules' })).toHaveCount(1);
+    await rules.getByRole('button', { name: 'Save entry rules' }).click();
+    await expect(rules.getByRole('status')).toContainText(/Entry rules saved|No changes/u);
+    await expect(page.getByRole('region', { name: /Available modules/u }).or(page.getByText('Available modules'))).toBeVisible();
+    await expect(page.getByLabel('Enable EBT')).toBeVisible();
+    await expect(page.getByText('Settings are individually authorized')).toBeVisible();
+    await page.getByRole('button', { name: 'Review PNC source setup' }).click();
+    await expect(page.locator('#pnc-source-setup')).toHaveJSProperty('open', true);
+    await owner.close();
+  } finally { await pool.end(); }
+});

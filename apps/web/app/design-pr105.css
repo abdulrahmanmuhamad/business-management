@@ -424,3 +424,14 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .related-config__text { display: grid; gap: .2rem; flex: 1; min-width: 0; }
 .related-config__text small { color: var(--muted-text); font-size: .6875rem; }
 @media (max-width: 900px) { .settings-layout { grid-template-columns: 1fr; } .settings-form__grid { grid-template-columns: 1fr; } }
+
+/* Operational setup (design study 03, R3) */
+.setup-layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:start}
+.setup-column{display:grid;gap:16px;min-width:0}
+.setup-card{display:grid;gap:12px}
+.setup-row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.setup-toggle{display:flex;align-items:center;gap:10px}
+.setup-actions{display:flex;gap:8px;flex-wrap:wrap}
+.setup-note{display:grid;gap:6px}
+.setup-note p{margin:0}
+@media (max-width:900px){.setup-layout{grid-template-columns:1fr}}

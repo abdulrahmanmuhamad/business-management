@@ -378,5 +378,23 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 /* The hidden attribute must win over grid/flex display rules (tabbed pages). */
 [hidden] { display: none !important; }
 
+/* Reports (design study 03) */
+.reports-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.report-controls > h2, .report-catalog > h2 { margin: 0 0 1rem; font-size: 1.125rem; }
+.report-controls form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.report-controls form label { display: grid; gap: .4rem; font-weight: 600; }
+.report-controls .report-note { grid-column: 1 / -1; margin: 0; padding: 1rem 1.125rem; border-radius: .75rem; background: var(--accent-soft); font-weight: 400; }
+.report-controls .report-note strong { display: block; color: var(--accent); }
+.report-controls .form-actions { grid-column: 1 / -1; }
+.report-controls > button { margin: 1rem .5rem 0 0; }
+.revision-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.revision-list li { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .875rem; padding: .875rem 0; border-bottom: 1px solid var(--border); }
+.revision-list li:last-child { border-bottom: 0; }
+.revision-list__icon { display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.revision-list__copy { display: grid; gap: .15rem; } .revision-list__copy small { color: var(--muted-text, var(--muted)); }
+@media (max-width: 62rem) { .reports-layout { grid-template-columns: 1fr; } }
+@media (max-width: 40rem) { .report-controls form { grid-template-columns: 1fr; } }
+.report-controls form input, .report-controls form select { min-height: 2.75rem; box-sizing: border-box; }
+.report-controls form label { align-content: start; }
 .pnc-comparison-disclosure > summary { cursor: pointer; font-weight: 700; }
 .pnc-comparison-disclosure[open] > summary { margin-bottom: 1rem; }

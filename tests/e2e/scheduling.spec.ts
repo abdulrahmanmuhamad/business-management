@@ -562,8 +562,10 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
 
   await page.goto(`/schedule?location=${locationId}&builder=legacy`);
   await expect(page.getByRole("heading", { name: "Schedule", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Change This Shift" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Temporary coverage", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /Back to the shift calendar/u }).click();
   const conflictBaselineResponse = await page.request.get(`/api/v1/locations/${locationId}/assignments?limit=100`);
   expect(conflictBaselineResponse.status()).toBe(200);
   const conflictBaseline = await conflictBaselineResponse.json() as {

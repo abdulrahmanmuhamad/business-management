@@ -140,6 +140,7 @@ export function ScheduleClient({
 }: ScheduleClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [denied, setDenied] = useState(false);
+  const [panel, setPanel] = useState<'calendar' | 'coverage'>('calendar');
   const [detailUnavailable, setDetailUnavailable] = useState(false);
   const loadEpoch = useRef(0);
   const [personal, setPersonal] = useState<readonly ApiRecord[]>([]);
@@ -773,6 +774,7 @@ export function ScheduleClient({
 
   if (denied) return <section className="module-card"><h1>Team schedule</h1><p role="alert">Schedule access denied or revoked. Protected assignments and actions have been cleared.</p><a href={`/schedule?location=${locationId}`}>Reload current schedule access</a></section>;
   if (managerPresentation && !canViewLocation) return <section className="module-card"><h1>Team schedule</h1><p>Team schedule view is not authorized at this location.</p><a className="text-link" href="/workspace?view=schedule">Open my personal schedule →</a></section>;
+  const coverageScreen = managerPresentation && panel === 'coverage';
   return (
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="schedule-heading">
@@ -780,23 +782,23 @@ export function ScheduleClient({
         <h1 id="schedule-heading">Schedule</h1>
         <p>{locationName} · Published shifts open each person’s access for their shift. They don’t record who was physically there.</p>
       </section>
+      {coverageScreen ? <p><button type="button" className="module-button module-button--quiet" onClick={() => setPanel('calendar')}>← Back to the shift calendar</button></p> : null}
       <Notice state={status} />
-      {managerPresentation && canViewLocation && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
+      {managerPresentation && canViewLocation && !coverageScreen && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
         {...(canGrantCoverage ? { onCoverShift: (interval: { readonly start: string; readonly end: string }) => {
-          setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false);
-          document.getElementById('temporary-coverage')?.scrollIntoView?.({ behavior: 'smooth' });
+          setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false); setPanel('coverage');
         } } : {})} />}
-      {managerPresentation && canViewLocation && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
+      {managerPresentation && canViewLocation && !coverageScreen && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
         : null}
 
-      {managerPresentation && canViewLocation && (canOverrideAssignment || canGrantCoverage) ? <section className="module-card schedule-note" aria-label="About drafts">
+      {managerPresentation && canViewLocation && !coverageScreen && (canOverrideAssignment || canGrantCoverage) ? <section className="module-card schedule-note" aria-label="About drafts">
         <span className="schedule-note__icon" aria-hidden="true"><OutlineIcon name="setup" /></span>
         <div><h2>Drafts don’t change employee access</h2><p>Publishing applies the schedule and keeps existing assignment references intact. Conflicts need an explicit review. For a shift that has already started, use Change a shift or Temporary coverage.</p>
           <div className="button-cluster">
-            {canOverrideAssignment ? <button type="button" className="module-button module-button--secondary" onClick={() => document.getElementById('shift-calendar-heading')?.scrollIntoView?.({ behavior: 'smooth' })}>Change a shift</button> : null}
-            {canGrantCoverage ? <button type="button" className="module-button module-button--secondary" onClick={() => document.getElementById('temporary-coverage')?.scrollIntoView?.({ behavior: 'smooth' })}>Temporary coverage</button> : null}
+            {canOverrideAssignment ? <button type="button" className="module-button module-button--secondary" onClick={() => document.getElementById('location-assignments')?.scrollIntoView?.({ behavior: 'smooth' })}>Change a shift</button> : null}
+            {canGrantCoverage ? <button type="button" className="module-button module-button--secondary" onClick={() => setPanel('coverage')}>Temporary coverage</button> : null}
           </div></div>
       </section> : null}
 
@@ -931,7 +933,7 @@ export function ScheduleClient({
         <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setOverrideRecoveryDate(null)}>Cancel Recovery</button>
       </section> : null}
 
-      {canGrantCoverage ? <section id="temporary-coverage" className="module-card module-form" aria-label="Grant temporary coverage">
+      {canGrantCoverage && (!managerPresentation || coverageScreen) ? <section id="temporary-coverage" className="module-card module-form" aria-label="Grant temporary coverage">
         <h2>Temporary Coverage</h2>
         <p className="field-note">Coverage is one separate, time-bounded authority record. Overlapping grants do not combine into broader permission, and responsibilities remain descriptive.</p>
         <DiscoveryControls controller={employeeDiscovery} label="Search authorized employees" />
@@ -980,13 +982,13 @@ export function ScheduleClient({
           {personal.filter((item) => item.state === "published").length === 0 ? <p className="empty-inline">No effective published assignments.</p> : personal.filter((item) => item.state === "published").map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))}</small></span><span>published</span></div>)}
           {personal.some((item) => item.state !== "published") ? <p className="field-note">Superseded and revoked shifts remain in the authorized history API but are not shown as upcoming effective work.</p> : null}
         </section>}
-        <section className="record-panel">
+        {!coverageScreen && <section id="location-assignments" className="record-panel">
           <h3>Location Assignments</h3>
           {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => {
             const eligibleRecoveryTarget = overrideRecoveryDate === null || String(item.local_date ?? "") === overrideRecoveryDate;
             return <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment && !detailUnavailable ? <button className="module-button module-button--secondary" type="button" disabled={busy || !eligibleRecoveryTarget} onClick={() => beginOverride(item)}>{overrideRecoveryDate === null ? "Change This Shift" : eligibleRecoveryTarget ? "Reselect This Assignment" : "Different Date"}</button> : <span>{String(item.state ?? "")}</span>}</div>;
           })}
-        </section>
+        </section>}
       </div>
 
       <div className="module-grid module-grid--two">
@@ -994,13 +996,13 @@ export function ScheduleClient({
           <h3>My Temporary Coverage</h3>
           {personalCoverage.length === 0 ? <p className="empty-inline">No temporary coverage records.</p> : personalCoverage.map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Coverage")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))} · {Array.isArray(item.actions) ? item.actions.join(", ") : ""}</small></span><span>{String(item.status ?? "")}</span></div>)}
         </section>}
-        {canViewCoverage ? <section className="record-panel">
+        {canViewCoverage && (!managerPresentation || coverageScreen) ? <section className="record-panel">
           <div className="section-heading-row"><div><h3>Coverage Management</h3></div><label className="form-field"><span>Status</span><select value={coverageFilter} onChange={(event) => setCoverageFilter(event.target.value)}><option value="all">All</option><option value="scheduled">Scheduled</option><option value="active">Active</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label></div>
           {coverage.length === 0 ? <p className="empty-inline">No coverage grants match this filter.</p> : coverage.map((item) => <div className="record-row" key={String(item.id)}><span><strong>{String(item.employee_label ?? "Employee")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))} · {Array.isArray(item.actions) ? item.actions.join(", ") : ""} · {Array.isArray(item.fields) ? item.fields.join(", ") : ""}</small></span>{canRevokeCoverage && item.can_revoke === true ? <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setRevokeTarget(item); setRevokeReason(""); }}>Revoke</button> : <span>{String(item.status ?? "")}</span>}</div>)}
         </section> : null}
       </div>
 
-      {revokeTarget !== null ? <section className="module-card module-form" aria-label="Confirm coverage revocation">
+      {revokeTarget !== null && (!managerPresentation || coverageScreen) ? <section className="module-card module-form" aria-label="Confirm coverage revocation">
         <h2>Revoke Temporary Coverage</h2>
         <p>This revokes only this grant. Another assignment or grant may still provide authority.</p>
         <Field label="Reason"><textarea value={revokeReason} maxLength={4000} onChange={(event) => setRevokeReason(event.target.value)} required /></Field>

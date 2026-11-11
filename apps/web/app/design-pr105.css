@@ -398,3 +398,12 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .report-controls form label { align-content: start; }
 .pnc-comparison-disclosure > summary { cursor: pointer; font-weight: 700; }
 .pnc-comparison-disclosure[open] > summary { margin-bottom: 1rem; }
+
+/* People & access (design study 03) */
+.owner-heading--action { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.owner-heading--action > div > p:last-child { margin-bottom: 0; }
+.owner-table td:nth-child(2) { text-transform: capitalize; }
+.owner-table td:nth-child(2) small, .owner-table td:nth-child(2) .field-note { text-transform: none; }
+.owner-table td:last-child .module-button { border: 0; background: transparent; color: var(--accent); font-weight: 700; padding-inline: 0; min-height: 0; box-shadow: none; }
+.owner-table td:last-child .module-button:hover { text-decoration: underline; background: transparent; }
+@media (max-width: 40rem) { .owner-heading--action > .module-button { width: 100%; } }

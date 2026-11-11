@@ -41,7 +41,7 @@ test('FE04-QA-02 exact navigation sequence has bounded reads and correct locatio
     expect(network.reads).toHaveLength(3); expect(network.reads.every(read => read.status === 200)).toBe(true); expect(new Set(network.reads.map(read => read.url)).size).toBe(network.reads.length);
     const initialRealm = await realm(page), initialCount = network.reads.length;
     const attention = page.locator('.owner-attention details').first(); await attention.locator('summary').click(); await attention.getByRole('link').first().click(); await expect(page).toHaveURL(/\/operations\?location=.*&date=.*&module=/u);
-    await page.goto(`/administration?location=${target.locations[0]}`); await page.getByRole('navigation', { name: 'Administration sections' }).getByRole('link', { name: 'People & access', exact: true }).click(); await expect(page.getByRole('heading', { name: 'People', exact: true })).toBeVisible();
+    await page.goto(`/administration?location=${target.locations[0]}`); await page.getByRole('navigation', { name: 'Administration sections' }).getByRole('link', { name: 'People & access', exact: true }).click(); await expect(page.getByRole('heading', { name: 'People & access', exact: true })).toBeVisible();
     await page.goto(`/?location=${target.locations[0]}`); const returnRealm = await realm(page); expect(returnRealm).not.toBe(initialRealm);
     await ready(page); expect(network.reads.slice(initialCount)).toHaveLength(1);
     const returnedCount = network.reads.length;

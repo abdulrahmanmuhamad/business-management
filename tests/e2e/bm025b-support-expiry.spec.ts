@@ -78,7 +78,7 @@ for (const width of [1280, 390]) test(`R1 late FULL save cannot restore an expir
     await page.getByLabel('Location name', { exact: true }).fill('R1 committed before expiry');
     rsc = await holdRevalidation(page);
     await page.route(`**${url}`, route => holdSuccess(route, started, held), { times: 1 });
-    await page.getByRole('button', { name: 'Save settings', exact: true }).click(); await started.pending;
+    await page.getByRole('button', { name: 'Review & save settings', exact: true }).click(); await started.pending;
     await page.clock.fastForward(expiry.getTime() - await page.evaluate(() => Date.now()) + 1);
     await cleared(page, 'R1 committed before expiry'); held.release(); await held.finished; await cleared(page, 'R1 committed before expiry');
     expect((await (await context.request.get(url, { headers })).json()).name).toBe('R1 committed before expiry');
@@ -114,7 +114,7 @@ for (const status of [401, 403]) test(`R1 confirmed ${status} fences an old 200 
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(field).toHaveValue(name); await expect(field).not.toBeEditable();
     held.release(); await held.finished;
-    await expect(field).toHaveValue(name); await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(0);
+    await expect(field).toHaveValue(name); await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toHaveCount(0);
   } finally { held.release(); rsc?.release(); await context.close(); await pool.end(); await inspect.end(); }
 });
 

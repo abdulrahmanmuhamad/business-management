@@ -60,10 +60,10 @@ export function ShiftPatternCard({ locationId, locationName, timezone }: { reado
   if (view === null) return null;
   const inForce = view.days[0]?.shifts ?? [];
   if (!view.can_edit) {
-    return <section className="module-card" aria-label={`Shift pattern · ${locationName}`}><h2>Shift pattern · {locationName}</h2>
+    return <section id="shift-pattern" className="module-card" aria-label={`Shift pattern · ${locationName}`}><h2>Shift pattern · {locationName}</h2>
       {inForce.length === 0 ? <p className="field-note">No shift pattern is set yet.</p> : <ul>{inForce.map(s => <li key={s.position}>{summary({ ...s, staff_needed: s.staff_needed })}</li>)}</ul>}</section>;
   }
-  return <section className="module-card module-form" aria-label={`Shift pattern · ${locationName}`}>
+  return <section id="shift-pattern" className="module-card module-form" aria-label={`Shift pattern · ${locationName}`}>
     <h2>Shift pattern · {locationName}</h2>
     <p className="field-note">Up to six shifts a day, in 30-minute steps, at least 1 hour each, never overlapping. Time between shifts is Closed. The shift that sends a report is the one whose person may upload it.</p>
     {inForce.length > 0 && <p className="field-note">In force today: {inForce.map(s => `${s.label} ${clock(s.start)}–${clock(s.end)}`).join(', ')}.</p>}

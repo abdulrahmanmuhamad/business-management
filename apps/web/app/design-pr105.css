@@ -55,6 +55,8 @@ h3 { font-size: .875rem; font-weight: 700; }
 a { color: var(--accent); }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
   outline: 3px solid var(--focus-ring); outline-offset: 3px;
+  /* Design focus ring colour (orange) in the gap, with the high-contrast outline outside it. */
+  box-shadow: 0 0 0 3px #dd9b37;
 }
 
 /* Shell ---------------------------------------------------------------------------------------- */
@@ -394,3 +396,5 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 @media (max-width: 40rem) { .report-controls form { grid-template-columns: 1fr; } }
 .report-controls form input, .report-controls form select { min-height: 2.75rem; box-sizing: border-box; }
 .report-controls form label { align-content: start; }
+.pnc-comparison-disclosure > summary { cursor: pointer; font-weight: 700; }
+.pnc-comparison-disclosure[open] > summary { margin-bottom: 1rem; }

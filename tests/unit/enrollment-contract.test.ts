@@ -143,10 +143,19 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("cfc2a045316ff52a6815780945a246fe0e32f55f62028b4d3651b41d6a28adf1");
+      .toBe("265fff24a287bac5f464f6e2356ba5dfbf2bc30ed1e49b5c7ba9eab83f84edde");
+    // Team pay (migration 127) is the only change since d825fbb: one read path and its two schemas.
+    const teamPayParent=execFileSync('git',['show','d825fbbf397e2265df6910d2f3f8fcf873001167:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(teamPayParent).digest('hex')).toBe('cfc2a045316ff52a6815780945a246fe0e32f55f62028b4d3651b41d6a28adf1');
+    const withoutTeamPay=JSON.parse(canonical.toString('utf8'));
+    expect(withoutTeamPay.paths['/locations/{locationId}/team-pay'].get.responses['200'].content['application/json'].schema).toEqual({$ref:'#/components/schemas/TeamPayPage'});
+    Reflect.deleteProperty(withoutTeamPay.paths,'/locations/{locationId}/team-pay');
+    Reflect.deleteProperty(withoutTeamPay.components.schemas,'TeamPay');
+    Reflect.deleteProperty(withoutTeamPay.components.schemas,'TeamPayPage');
+    expect(withoutTeamPay).toEqual(JSON.parse(teamPayParent.toString('utf8')));
     const periodParent=execFileSync('git',['show','267d9d8b6598e7e11987d0d4b8143a543878d52e:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(periodParent).digest('hex')).toBe('fc143d23c6142e5bac93f90044e127e5f7845661c95ba763e2b8c39d9dd7cb76');
-    const withoutPeriod=JSON.parse(canonical.toString('utf8'));
+    const withoutPeriod=JSON.parse(teamPayParent.toString('utf8'));
     expect(withoutPeriod.paths['/locations/{locationId}/dashboard-period'].get.responses['200'].content['application/json'].schema).toEqual({$ref:'#/components/schemas/LocationDashboardPeriod'});
     Reflect.deleteProperty(withoutPeriod.paths,'/locations/{locationId}/dashboard-period');
     Reflect.deleteProperty(withoutPeriod.components.schemas,'LocationDashboardPeriod');

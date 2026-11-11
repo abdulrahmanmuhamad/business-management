@@ -96,16 +96,27 @@ test('Design PR105: employees see report pages only with the duty, and never cho
 
 test('Design PR105: Team pay opens the one payout form with Employee payment selected', async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Design pay'), location = target.locations[0];
-  await createTenantActor(pool, target, 'employee', [location], 'Paid');
+  const employee = await createTenantActor(pool, target, 'employee', [location], 'Paid');
   try {
     const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/pay?location=${location}`);
+    // Team pay this week: the design's three figures and one row per employee.
+    await expect(page.getByText('Estimated earned', { exact: true })).toBeVisible();
+    await expect(page.getByText('Still due', { exact: true })).toBeVisible();
+    const team = page.getByRole('region', { name: 'Team pay this week' });
+    await expect(team.getByRole('rowheader', { name: /Paid/u })).toBeVisible();
+    await expect(team.getByText('Needs pay setup')).toBeVisible();
     await page.getByRole('link', { name: 'Record employee payment' }).first().click();
     await expect(page).toHaveURL(/\/operations\?.*purpose=Payroll.*#new-payout/u);
     await expect(page.getByRole('heading', { name: 'New Payout' })).toBeVisible();
     await expect(page.locator('#new-payout select[name="purpose"]')).toHaveValue('Payroll');
     await expect(page.getByRole('navigation', { name: 'Page return navigation' }).getByRole('link', { name: 'Back to Pay' })).toBeVisible();
     await context.close();
+    // The team figures are for people with Payroll view only.
+    const staff = await actorContext(browser, employee, 'UTC'), mine = await staff.newPage();
+    await mine.goto('/');
+    expect(await mine.evaluate(async (url) => (await fetch(url)).status, `/api/v1/locations/${location}/team-pay`)).toBe(404);
+    await staff.close();
   } finally { await pool.end(); }
 });

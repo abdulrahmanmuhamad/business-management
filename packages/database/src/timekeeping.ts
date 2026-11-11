@@ -235,6 +235,39 @@ export interface OwnPayPage {
   readonly items: readonly unknown[];
 }
 
+export interface TeamPayInput extends TimekeepingSessionContext {
+  readonly locationId: string;
+  readonly afterEmployeeLocationId?: string;
+  readonly limit?: number;
+}
+
+/** One employee's estimated pay for the current week at one location (no hourly rates). */
+export interface TeamPayItem {
+  readonly employee_location_id: string;
+  readonly subject_membership_id: string;
+  readonly employee_label: string;
+  readonly location_id: string;
+  readonly period_start: string;
+  readonly period_end: string;
+  readonly status: "estimated" | "configuration_required";
+  readonly payroll_state: string;
+  readonly worked_seconds: string;
+  readonly earned: { readonly currency: string; readonly minor_units: string } | null;
+  readonly paid: { readonly currency: string; readonly minor_units: string };
+  readonly due: { readonly currency: string; readonly minor_units: string } | null;
+  readonly next_pay_date: string | null;
+  readonly pay_schedule_id: string | null;
+  readonly pending_exception_count: number;
+  readonly calculation_version: string;
+  readonly monetary_precision: number;
+  readonly monetary_rounding_policy_id: string;
+}
+
+export interface TeamPayPage {
+  readonly items: readonly TeamPayItem[];
+  readonly next_after: string | null;
+}
+
 export const weeklyWorkforceStatuses = [
   "upcoming",
   "in_progress",
@@ -702,6 +735,19 @@ export function getOwnPay(
   return withApplicationTransaction(pool, (client) => selectJson(client,
     "SELECT bm.get_own_pay($1,$2,$3) AS result",
     [input.sessionId, input.afterEmployeeLocationId ?? null, limit]
+  ));
+}
+
+/** Team pay for one location; null when the location is missing or the caller lacks Payroll view there. */
+export function listTeamPay(pool: DatabasePool, input: TeamPayInput): Promise<TeamPayPage | null> {
+  assertContext(input);
+  assertUuid(input.locationId, "locationId");
+  if (input.afterEmployeeLocationId !== undefined) assertUuid(input.afterEmployeeLocationId, "afterEmployeeLocationId");
+  const limit = input.limit ?? 50;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new TypeError("limit must be 1 through 100.");
+  return withApplicationTransaction(pool, (client) => selectJson(client,
+    "SELECT bm.list_team_pay($1,$2,$3,$4,$5) AS result",
+    [input.sessionId, input.supportGrantId ?? null, input.locationId, input.afterEmployeeLocationId ?? null, limit]
   ));
 }
 

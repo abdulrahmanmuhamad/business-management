@@ -1,6 +1,6 @@
 import {
   allocateRecordedPayment, cancelOwnAdvance, createManagerAdvance, decideEmployeeAdvance,
-  getAuthorizedAdvance, getOwnPay, listAdvanceRepaymentHistory, listAuthorizedAdvances,
+  getAuthorizedAdvance, getOwnPay, listAdvanceRepaymentHistory, listTeamPay, listAuthorizedAdvances,
   listOwnAdvances, recordAdvanceRepayment, requestOwnAdvance, reverseAdvanceRepayment
 } from "@bm/database";
 import { requireSameOrigin, requireSameOriginRead } from "./api-security";
@@ -84,6 +84,20 @@ export async function ownPayGET(request: Request) {
     const page = await getOwnPay(policyPool(), { sessionId: value.session.session.id,
       ...(input.after === undefined ? {} : { afterEmployeeLocationId: input.after }), limit: input.limit });
     return payrollSuccess({ items: page.items });
+  } catch (error) { return payrollDatabaseError(error); }
+}
+export async function teamPayGET(request: Request, context: Params<{ locationId: string }>) {
+  const value = await current(request, true); if (isResponse(value)) return value;
+  const locationId = pathId((await context.params).locationId);
+  if (locationId === null) return payrollError("NOT_FOUND", 404, "The requested payroll scope was not found.");
+  const limited = readLimit(value, "payroll.pay.read", locationId); if (limited) return limited;
+  const base = { ...scope(value, "team_pay"), locationId }, input = await cursorInput(request, base);
+  if (input === null) return payrollError("INVALID_REQUEST", 400, "Team pay query is invalid.");
+  try {
+    const page = await listTeamPay(policyPool(), { ...payrollSession(value), locationId,
+      ...(input.after === undefined ? {} : { afterEmployeeLocationId: input.after }), limit: input.limit });
+    if (page === null) return payrollError("NOT_FOUND", 404, "The requested payroll scope was not found.");
+    return payrollSuccess({ items: page.items, next_cursor: nextCursor(base, input.limit, "team_pay", page.next_after) });
   } catch (error) { return payrollDatabaseError(error); }
 }
 export async function ownAdvancesGET(request: Request) {

@@ -94,7 +94,7 @@ test('BM-019 delegated manager and assignment-based employee comparison perspect
   const context=await actorContext(browser,{userId,sessionId,sessionToken,membershipId,employeeLocationIds:[relation]});
   try{
    const page=await context.newPage();await page.setViewportSize({width:390,height:900});await page.goto('/operations?module=pnc&location='+f.location);
-   const panel=page.getByRole('region',{name:'PNC reconciliation'});await expect(panel).toBeVisible();await panel.getByRole('button',{name:'Browse PNC windows'}).click();await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();
+   if(role==='employee')await page.getByText('PNC comparison',{exact:true}).click();const panel=page.getByRole('region',{name:'PNC reconciliation'});await expect(panel).toBeVisible();await panel.getByRole('button',{name:'Browse PNC windows'}).click();await panel.getByRole('button',{name:/2026-10-12 to 2026-10-13/}).click();
    if(role==='manager')await expect(panel.getByRole('button',{name:'Run reconciliation',exact:true})).toBeVisible();
    else{await expect(panel.getByRole('button',{name:'Run reconciliation',exact:true})).toHaveCount(0);expect((await context.request.post('/api/v1/locations/'+f.location+'/pnc-windows/'+f.report.window_id+'/reconciliations',{headers:mutationHeaders(),data:f.command()})).status()).toBe(404);}
    await page.screenshot({path:info.outputPath(role+'.png'),fullPage:true});

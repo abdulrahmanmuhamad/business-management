@@ -1,10 +1,10 @@
 import {authorize} from '@bm/domain';
-import {readOperationalReport} from '@bm/database';
+import {getCashSettings,readOperationalReport} from '@bm/database';
 import {policyPool} from './server-context';
 import {posSession} from './pos-api';
 import {uuidString} from './api-security';
 import {reportContext,reportError,reportFailure} from './report-routes';
-import {collectReportDays,presentReport,reportIdentity,reportColumns,lineCells,type ReportRevision,type ReportDay,type ReportDocument} from './report-presentation';
+import {collectReportDays,presentReport,reportIdentity,reportColumns,lineCells,type CashLabels,type ReportRevision,type ReportDay,type ReportDocument} from './report-presentation';
 import {renderReportCsv,renderReportExcel,renderReportPdf,UnsupportedReportPdfText} from './report-renderers';
 type Context=Exclude<Awaited<ReturnType<typeof reportContext>>,Response>;
 export function canExportReport(c:Context,report:ReportRevision){return c.policy.membership?.role!=='employee'&&report.location_ids.every(locationId=>authorize(c.policy,{locationId,feature:'financial_reports',action:'export',fields:['reports.*']}).allowed);}
@@ -19,7 +19,10 @@ export async function reportDownloadGET(request:Request,context:{params:Promise<
   const session=posSession(c),read=()=>readOperationalReport<ReportRevision>(policyPool(),{...session,kind:'report',id:reportId});
   const revision=await read();if(!canExportReport(c,revision))return reportError('NOT_FOUND',404);
   const days=await collectReportDays(revision,after=>readOperationalReport<{report_id:string;items:ReportDay[];next_ordinal:string|null}>(policyPool(),{...session,kind:'rows',id:reportId,afterOrdinal:after,limit:100}));
-  const document=presentReport(revision,days);
+  // Each location's own Safe Drop category names; a location whose names cannot be read uses the defaults.
+  const labels=new Map<string,CashLabels>();
+  await Promise.all(revision.location_ids.map(async locationId=>{try{labels.set(locationId,(await getCashSettings(policyPool(),{sessionId:session.sessionId,locationId})).labels);}catch{/* defaults */}}));
+  const document=presentReport(revision,days,labels);
   if(document.lines.length>100000) return reportError('UNAVAILABLE',503);
   if(request.signal.aborted)return reportError('UNAVAILABLE',503);
   let body:Buffer|null=null;

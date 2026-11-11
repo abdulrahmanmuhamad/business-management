@@ -97,7 +97,7 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
 
     // The employee who took it sees the photo on their own Safe Drop (no report-file permission needed).
     await page.goto(`/operations?location=${loc}`);
-    await page.locator('.employee-record-open').filter({ hasText: 'Reg Safe' }).first().click();
+    await page.locator('.employee-record-open').filter({ hasText: 'Weekend Safe Drop' }).first().click();
     await expect(page.getByRole('img', { name: 'Photo 1' })).toBeVisible();
     await expect(page.getByText(/report-file access/u)).toHaveCount(0);
 
@@ -107,13 +107,13 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     const managerContext = await actorContext(browser, manager), managerPage = await managerContext.newPage();
     try {
       await managerPage.goto(`/operations?location=${loc}`);
-      await managerPage.locator('.record-row').filter({ hasText: 'Reg Safe' }).first().click();
+      await managerPage.locator('.record-row').filter({ hasText: 'Weekend Safe Drop' }).first().click();
       await expect(managerPage.getByRole('img', { name: 'Photo 1' })).toBeVisible();
     } finally { await managerContext.close(); }
 
     // Owner opens the Safe Drop and sees the photo.
     await ownerPage.goto(`/operations?location=${loc}`);
-    const row = ownerPage.locator('.record-row').filter({ hasText: 'Reg Safe' }).first();
+    const row = ownerPage.locator('.record-row').filter({ hasText: 'Weekend Safe Drop' }).first();
     await expect(row.getByText('Photo', { exact: true })).toBeVisible();
     await row.click();
     await expect(ownerPage.getByRole('img', { name: 'Photo 1' })).toBeVisible();

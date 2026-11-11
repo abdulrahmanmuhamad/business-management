@@ -118,7 +118,7 @@ test("Operations lists paginate independently and selector-free PNC configuratio
     await expect(safePanel.getByText("USD 100.51", { exact: true })).toBeVisible();
     await safePanel.getByRole("button").filter({ hasText: "USD 100.51" }).click();
     await expect(page.getByRole("heading", { name: "Safe Drop", exact: true })).toBeVisible();
-    await expect(page.getByRole("definition").filter({ hasText: "Reg Safe" })).toBeVisible();
+    await expect(page.getByRole("definition").filter({ hasText: "Weekend Safe Drop" })).toBeVisible();
     await page.getByRole("button", { name: "Close" }).click();
 
     let failedContinuation = false;

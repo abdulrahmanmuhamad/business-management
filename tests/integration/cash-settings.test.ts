@@ -1,0 +1,129 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  addTenantMembership, applyLocationOperationsPreset, assignLocation, createDatabasePool, createPayout, createSafeDrop,
+  createTenantFoundation, getCashSettings, listPersonalNotifications, provisionIdentity, provisionTenantPrimaryOwner, setCashSettings
+} from "@bm/database";
+
+if (existsSync(".env")) process.loadEnvFile(".env");
+if (process.env.TEST_DATABASE_URL === undefined || process.env.TEST_MIGRATION_DATABASE_URL === undefined) {
+  throw new Error("Cash settings integration tests require isolated test database URLs.");
+}
+const runtime = createDatabasePool(process.env.TEST_DATABASE_URL);
+const inspector = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL);
+afterAll(async () => Promise.all([runtime.end(), inspector.end()]));
+
+async function session(userId: string, tenantId: string): Promise<string> {
+  const sessionId = randomUUID();
+  await inspector.query(
+    `INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+     VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,
+    [sessionId, userId, randomUUID().replaceAll("-", ""), tenantId]
+  );
+  return sessionId;
+}
+
+async function fixture() {
+  const tenantId = randomUUID(), legalEntityId = randomUUID(), locationId = randomUUID();
+  const ownerId = randomUUID(), managerId = randomUUID(), employeeId = randomUUID();
+  await createTenantFoundation(runtime, {
+    tenantId, legalEntityId, locationId, tenantName: "Synthetic cash tenant", legalEntityName: "Synthetic cash entity",
+    locationName: "Synthetic cash station", locationType: "gas_station", timezone: "America/New_York",
+    currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00:00", businessDayCutoff: "04:00:00"
+  });
+  for (const [id, label] of [[ownerId, "owner"], [managerId, "manager"], [employeeId, "employee"]] as const) {
+    await provisionIdentity(runtime, { id, email: `${label}-${id}@example.invalid`, name: `Synthetic ${label}`, emailVerified: true });
+  }
+  await provisionTenantPrimaryOwner(runtime, tenantId, ownerId);
+  const owner = await session(ownerId, tenantId);
+  for (const [userId, role] of [[managerId, "manager"], [employeeId, "employee"]] as const) {
+    const membershipId = await addTenantMembership(runtime, { tenantId, actorUserId: ownerId, subjectUserId: userId, role, idempotencyKey: randomUUID() });
+    await assignLocation(runtime, { tenantId, actorUserId: ownerId, membershipId, locationId, role, activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+    if (role === "manager") {
+      await applyLocationOperationsPreset(runtime, { sessionId: owner, locationId, membershipId, kind: "manager",
+        includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
+    }
+  }
+  return { tenantId, locationId, owner, manager: await session(managerId, tenantId), employee: await session(employeeId, tenantId) };
+}
+
+const drop = (sessionId: string, locationId: string, minorUnits: string) => createSafeDrop(runtime, {
+  sessionId, locationId, occurredAt: new Date().toISOString(), shiftAssignmentId: null, category: "Reg Safe",
+  amount: { currency: "USD", minorUnits }, pncMachineId: null, evidenceIds: [], notes: "", idempotencyKey: randomUUID()
+});
+const payout = (sessionId: string, locationId: string, minorUnits: string) => createPayout(runtime, {
+  sessionId, locationId, occurredAt: new Date().toISOString(), shiftAssignmentId: null, method: "Cash", purpose: "Owner Expense",
+  amount: { currency: "USD", minorUnits }, evidenceIds: [], notes: "", idempotencyKey: randomUUID()
+});
+const cashNotices = async (sessionId: string) =>
+  (await listPersonalNotifications(runtime, { sessionId })).items.filter((item) => item.kind === "cash_over_limit");
+
+describe("Cash settings and large-entry alerts (migration 128)", () => {
+  it("shows the default names to everyone and the alert amount only to people who can edit", async () => {
+    const f = await fixture();
+    const names = { pnc_safe: "PNC Safe", reg_safe: "Weekend Safe Drop", liquid_cash: "1's and 5's" };
+    expect(await getCashSettings(runtime, { sessionId: f.employee, locationId: f.locationId }))
+      .toEqual({ location_id: f.locationId, labels: names, alert_enabled: null, alert_over_minor_units: null, version: 0, can_edit: false });
+    for (const viewer of [f.owner, f.manager]) {
+      expect(await getCashSettings(runtime, { sessionId: viewer, locationId: f.locationId }))
+        .toMatchObject({ labels: names, alert_enabled: true, alert_over_minor_units: "10000", version: 0, can_edit: true });
+    }
+  });
+
+  it("lets owners and managers change it, refuses employees, and keeps names different", async () => {
+    const f = await fixture();
+    const change = (sessionId: string, over: Partial<Parameters<typeof setCashSettings>[1]> = {}) => setCashSettings(runtime, {
+      sessionId, locationId: f.locationId, alertOverMinorUnits: "25000", pncSafeLabel: null, regSafeLabel: "Weekend drop",
+      liquidCashLabel: "Ones and fives", expectedVersion: 0, ...over
+    });
+    await expect(change(f.employee)).rejects.toThrow(/not authorized/iu);
+    expect(await change(f.manager)).toMatchObject({
+      labels: { pnc_safe: "PNC Safe", reg_safe: "Weekend drop", liquid_cash: "Ones and fives" },
+      alert_over_minor_units: "25000", version: 1, can_edit: true
+    });
+    await expect(change(f.owner)).rejects.toThrow(/stale/iu);
+    await expect(change(f.owner, { expectedVersion: 1, regSafeLabel: "ones and fives" })).rejects.toThrow(/different/iu);
+    await expect(change(f.owner, { expectedVersion: 1, regSafeLabel: "<b>x</b>" })).rejects.toThrow(/invalid/iu);
+    await expect(change(f.owner, { expectedVersion: 1, alertOverMinorUnits: "0" })).rejects.toThrow(/invalid/iu);
+    expect(await change(f.owner, { expectedVersion: 1, alertOverMinorUnits: null, regSafeLabel: null, liquidCashLabel: null }))
+      .toMatchObject({ labels: { pnc_safe: "PNC Safe", reg_safe: "Weekend Safe Drop", liquid_cash: "1's and 5's" },
+        alert_enabled: false, alert_over_minor_units: null, version: 2 });
+    // The employee reads the new names too, and still never sees the alert amount.
+    expect(await getCashSettings(runtime, { sessionId: f.employee, locationId: f.locationId }))
+      .toMatchObject({ alert_over_minor_units: null, version: 2, can_edit: false });
+    const audit = await inspector.query("SELECT count(*)::int AS n FROM bm.audit_events WHERE tenant_id=$1 AND action='settings.cash_settings.changed'", [f.tenantId]);
+    expect(audit.rows[0]?.n).toBe(2);
+  });
+
+  it("tells owners and managers when an employee records a Safe Drop or Payout over the amount", async () => {
+    const f = await fixture();
+    await drop(f.employee, f.locationId, "10000"); // exactly the default 100.00: no alert
+    await drop(f.employee, f.locationId, "9000");
+    expect(await cashNotices(f.owner)).toHaveLength(0);
+    await drop(f.employee, f.locationId, "10001");
+    await payout(f.employee, f.locationId, "15000");
+    expect(await cashNotices(f.owner)).toHaveLength(2);
+    expect(await cashNotices(f.manager)).toHaveLength(2);
+    expect(await cashNotices(f.employee)).toHaveLength(0); // never the person who made the entry
+
+    // A higher amount per location, then off.
+    await setCashSettings(runtime, { sessionId: f.owner, locationId: f.locationId, alertOverMinorUnits: "50000",
+      pncSafeLabel: null, regSafeLabel: null, liquidCashLabel: null, expectedVersion: 0 });
+    await drop(f.employee, f.locationId, "20000");
+    expect(await cashNotices(f.owner)).toHaveLength(2);
+    await drop(f.employee, f.locationId, "50001");
+    expect(await cashNotices(f.owner)).toHaveLength(3);
+    await setCashSettings(runtime, { sessionId: f.owner, locationId: f.locationId, alertOverMinorUnits: null,
+      pncSafeLabel: null, regSafeLabel: null, liquidCashLabel: null, expectedVersion: 1 });
+    await drop(f.employee, f.locationId, "90000");
+    expect(await cashNotices(f.owner)).toHaveLength(3);
+  });
+
+  it("does not alert the person who made the entry, but alerts the owner for a manager's entry", async () => {
+    const f = await fixture();
+    await payout(f.manager, f.locationId, "30000");
+    expect(await cashNotices(f.manager)).toHaveLength(0);
+    expect(await cashNotices(f.owner)).toHaveLength(1);
+  });
+});

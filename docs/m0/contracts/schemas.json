@@ -6672,7 +6672,8 @@
             "owner_confirmation",
             "report_replaced",
             "pos_report_due",
-            "pos_report_missing"
+            "pos_report_missing",
+            "cash_over_limit"
           ]
         },
         "title": {
@@ -13806,7 +13807,8 @@
             "owner_confirmation",
             "report_replaced",
             "pos_report_due",
-            "pos_report_missing"
+            "pos_report_missing",
+            "cash_over_limit"
           ]
         },
         "title": {

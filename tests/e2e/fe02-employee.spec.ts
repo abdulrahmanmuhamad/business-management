@@ -229,7 +229,7 @@ test('FE02 all Safe Drop destinations, own correction history and separately den
   const context = await actorContext(browser, employee), page = await context.newPage();
   try {
     await page.goto(`/operations?location=${loc}`); const cash = form(page, 'New Safe Drop');
-    await expect(cash.getByText(/Liquid Cash is cash retained outside/u)).toBeVisible();
+    await expect(cash.getByText(/1's and 5's is cash retained outside/u)).toBeVisible();
     await expect(cash.locator('[name=pnc_machine_id]')).toHaveCount(0);
     let id = '';
     for (const destination of ['Reg Safe', 'Liquid Cash', 'PNC Safe']) {
@@ -240,7 +240,7 @@ test('FE02 all Safe Drop destinations, own correction history and separately den
       expect(response.request().postDataJSON()).toMatchObject({ category: destination, pnc_machine_id: null, amount: { currency: 'USD', minor_units: '1234' } });
     }
     const table = page.getByRole('table', { name: /Safe Drops for/u }); await expect(table.getByRole('button')).toHaveCount(3);
-    await table.getByRole('button', { name: /Reg Safe/u }).click();
+    await table.getByRole('button', { name: /Weekend Safe Drop/u }).click();
     const correct = form(page, 'Correct Safe Drop'); await expect(correct).toBeVisible();
     await correct.getByLabel('Amount').fill('99.99');
     await page.route(url => url.pathname === `/api/v1/locations/${loc}/safe-drops`, intercepted => intercepted.fulfill({ status: 503, json: { message: 'Synthetic cash transport failure' } }), { times: 1 });

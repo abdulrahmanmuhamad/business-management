@@ -333,4 +333,11 @@ describe("V1 staging deployment package", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("accepts the previous migration head as a recovery target, so a deploy can start from the running release", () => {
+    const names = readdirSync("packages/database/migrations").filter((name) => /^\d{3}_.*\.sql$/u.test(name)).sort();
+    const previous = names[names.length - 2];
+    const record = readFileSync("infra/staging/ops/validate-release-record.mjs", "utf8");
+    expect(record).toContain(`"${previous}"`);
+  });
 });

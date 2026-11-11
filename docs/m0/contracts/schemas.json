@@ -8478,6 +8478,147 @@
       ],
       "description": "Separate employee-location results; never introduces a combined payroll calculation or total."
     },
+    "TeamPay": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One active employee's estimated pay for the current week at one location, from the same calculation as OwnPay. Hourly rates and per-rate segments are never included.",
+      "properties": {
+        "employee_location_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "subject_membership_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "employee_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "location_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "period_start": {
+          "type": "string",
+          "format": "date"
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date"
+        },
+        "status": {
+          "enum": [
+            "estimated",
+            "configuration_required"
+          ]
+        },
+        "payroll_state": {
+          "type": "string"
+        },
+        "worked_seconds": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+        },
+        "earned": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paid": {
+          "$ref": "#/$defs/Money"
+        },
+        "due": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Money"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_pay_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "pay_schedule_id": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pending_exception_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "calculation_version": {
+          "$ref": "#/$defs/Id"
+        },
+        "monetary_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "monetary_rounding_policy_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "employee_location_id",
+        "subject_membership_id",
+        "employee_label",
+        "location_id",
+        "period_start",
+        "period_end",
+        "status",
+        "payroll_state",
+        "worked_seconds",
+        "earned",
+        "paid",
+        "due",
+        "next_pay_date",
+        "pay_schedule_id",
+        "pending_exception_count",
+        "calculation_version",
+        "monetary_precision",
+        "monetary_rounding_policy_id"
+      ]
+    },
+    "TeamPayPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Team pay for one location, available only with Payroll view there; never available under support access.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TeamPay"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "items",
+        "next_cursor"
+      ]
+    },
     "GradeInput": {
       "type": "object",
       "additionalProperties": false,

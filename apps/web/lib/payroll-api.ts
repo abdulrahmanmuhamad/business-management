@@ -176,7 +176,7 @@ export function projectRepayment(value: AdvanceRepaymentProjection) {
     recorded_by: value.recorded_by, reversed_at: value.reversed_at, reversed_by: value.reversed_by };
 }
 
-export type PayrollCursorKind = "own_pay" | "own_advances" | "authorized_advances";
+export type PayrollCursorKind = "own_pay" | "own_advances" | "authorized_advances" | "team_pay";
 export interface PayrollCursorScope {
   readonly kind: PayrollCursorKind;
   readonly actorUserId: string;
@@ -184,6 +184,8 @@ export interface PayrollCursorScope {
   readonly tenantId: string;
   readonly supportGrantId: string | null;
   readonly limit: number | null;
+  /** Location-bound lists (team pay) only; a cursor never carries over to another location. */
+  readonly locationId?: string;
 }
 export interface PayrollCursor {
   readonly v: 1;
@@ -227,7 +229,8 @@ export function parsePayrollCursor(value: string, secret: string, scope: Payroll
     if (stored === undefined || cursor === undefined) return null;
     if (stored.kind !== scope.kind || stored.actorUserId !== scope.actorUserId ||
       stored.sessionId !== scope.sessionId || stored.tenantId !== scope.tenantId ||
-      stored.supportGrantId !== scope.supportGrantId || (scope.limit !== null && stored.limit !== scope.limit)) return null;
+      stored.supportGrantId !== scope.supportGrantId || (stored.locationId ?? null) !== (scope.locationId ?? null) ||
+      (scope.limit !== null && stored.limit !== scope.limit)) return null;
     return cursor.v === 1 && cursor.kind === scope.kind && uuid(cursor.after) &&
       (scope.limit === null || cursor.limit === scope.limit) ? cursor : null;
   } catch { return null; }

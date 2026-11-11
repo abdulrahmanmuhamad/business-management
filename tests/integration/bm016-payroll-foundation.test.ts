@@ -19,6 +19,7 @@ import {
   listAdvanceRepaymentHistory,
   listAuthorizedAdvances,
   listOwnAdvances,
+  listTeamPay,
   provisionIdentity,
   provisionTenantPrimaryOwner,
   recordAdvanceRepayment,
@@ -60,6 +61,7 @@ const ajv = new Ajv2020({ allErrors: true, strict: true, strictRequired: false, 
 addFormats(ajv);
 ajv.addSchema(schemaDocument, schemaUri);
 const validateOwnPayPage = ajv.compile({ $ref: `${schemaUri}#/$defs/OwnPayPage` });
+const validateTeamPay = ajv.compile({ $ref: `${schemaUri}#/$defs/TeamPay` });
 const validateAdvance = ajv.compile({ $ref: `${schemaUri}#/$defs/Advance` });
 const validateRepaymentHistoryPage = ajv.compile({ $ref: `${schemaUri}#/$defs/AdvanceRepaymentPage` });
 const validateMutationReceipt = ajv.compile({ $ref: `${schemaUri}#/$defs/MutationReceipt` });
@@ -760,6 +762,81 @@ describe("BM-016 payroll Foundation", () => {
     expect(repaymentHistory).not.toBeNull();
     expectSchema(repaymentHistory, validateRepaymentHistoryPage, "listAdvanceRepaymentHistory response");
     expect(repaymentHistory?.items).toHaveLength(1);
+  });
+
+  it("team pay gives owners the same per-person figures as own pay, without rates, and nobody else", async () => {
+    const target = await fixture("bm016-team-pay");
+    const subject = await employee(target, "bm016-team-pay-employee");
+    const unconfigured = await employee(target, "bm016-team-pay-unconfigured");
+    const employeeLocationId = requireEmployeeLocationId(subject);
+    const week = await currentWeekTimes(inspector);
+    await setEffectiveRate(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId, employeeLocationId,
+      hourlyRate: "10.00", currency: "USD", effectiveFrom: week.rateStart, effectiveUntil: null,
+      calculationPolicyId: randomUUID(), idempotencyKey: randomUUID()
+    });
+    await setPayday(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId, employeeLocationId,
+      periodStart: week.periodStart, periodEnd: week.periodEnd, payDate: week.payDate,
+      workweekPolicyId: null, scheduleLabel: "Weekly", idempotencyKey: randomUUID()
+    });
+    await approveWork(target, subject, employeeLocationId, week.logStart, week.logEnd);
+    const own = await ownPayItem(subject.sessionId, employeeLocationId);
+    const payout = await createPayout(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId, occurredAt: await currentTestInstant(),
+      method: "Cash", purpose: "Payroll", amount: { currency: "USD", minorUnits: "2500" },
+      paySubjectId: employeeLocationId, idempotencyKey: randomUUID()
+    });
+    if (!("economicEventId" in payout) || payout.economicEventId === null) throw new Error("Payroll payout did not expose an economic event id.");
+    await allocateRecordedPayment(pool, {
+      sessionId: target.owner.sessionId, locationId: target.locationId, employeeLocationId,
+      paymentEventId: payout.economicEventId, expectedPaymentVersion: payout.version,
+      amount: { currency: "USD", minorUnits: "2500" }, payPeriodId: String(own.pay_schedule_id), idempotencyKey: randomUUID()
+    });
+
+    const page = await listTeamPay(pool, { sessionId: target.owner.sessionId, locationId: target.locationId, limit: 50 });
+    if (page === null) throw new Error("The owner was refused team pay.");
+    const ownAfter = await ownPayItem(subject.sessionId, employeeLocationId);
+    for (const entry of page.items) expectSchema(entry, validateTeamPay, "TeamPay item");
+    const item = page.items.find(entry => entry.employee_location_id === employeeLocationId);
+    expect(item).toMatchObject({
+      employee_label: "Synthetic bm016-team-pay-employee",
+      status: "estimated",
+      earned: { currency: "USD", minor_units: "4000" },
+      paid: { currency: "USD", minor_units: "2500" },
+      due: { currency: "USD", minor_units: "1500" },
+      worked_seconds: ownAfter.worked_seconds,
+      period_start: ownAfter.period_start,
+      next_pay_date: ownAfter.next_pay_date,
+      calculation_version: ownAfter.calculation_version,
+      pending_exception_count: 0
+    });
+    expect(item?.earned).toEqual(ownAfter.earned);
+    expect(item?.due).toEqual(ownAfter.due);
+    expect(item).not.toHaveProperty("rates");
+    expect(item).not.toHaveProperty("earning_segments");
+    const missing = page.items.find(entry => entry.employee_location_id === requireEmployeeLocationId(unconfigured));
+    expect(missing).toMatchObject({ status: "configuration_required", earned: null, due: null, paid: { minor_units: "0" } });
+    expect(page.next_after).toBeNull();
+
+    const first = await listTeamPay(pool, { sessionId: target.owner.sessionId, locationId: target.locationId, limit: 1 });
+    expect(first?.items).toHaveLength(1);
+    expect(first?.next_after).toBe(first?.items[0]?.employee_location_id);
+    const second = await listTeamPay(pool, { sessionId: target.owner.sessionId, locationId: target.locationId, limit: 1,
+      afterEmployeeLocationId: String(first?.next_after) });
+    expect(second?.items.map(entry => entry.employee_location_id)).not.toContain(first?.items[0]?.employee_location_id);
+
+    // Employees, managers without Payroll access and other locations get nothing.
+    expect(await listTeamPay(pool, { sessionId: subject.sessionId, locationId: target.locationId })).toBeNull();
+    const managerUserId = await identity("bm016-team-pay-manager");
+    const managerMembershipId = await addTenantMembership(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId,
+      subjectUserId: managerUserId, role: "manager", idempotencyKey: randomUUID() });
+    await assignLocation(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, membershipId: managerMembershipId,
+      locationId: target.locationId, role: "manager", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+    expect(await listTeamPay(pool, { sessionId: await session(managerUserId, target.tenantId), locationId: target.locationId })).toBeNull();
+    expect(await listTeamPay(pool, { sessionId: target.owner.sessionId, locationId: randomUUID() })).toBeNull();
+    const elsewhere = await fixture("bm016-team-pay-elsewhere");
+    expect(await listTeamPay(pool, { sessionId: elsewhere.owner.sessionId, locationId: target.locationId })).toBeNull();
   });
 
   it("does not reveal private pending requests to unrelated employees or unpermitted managers", async () => {

@@ -21,7 +21,12 @@ export function reportLabel(key:string):string{return names[key]??key.replaceAll
 // Closed representation is already server-authorized. Technical identity and
 // policy metadata are deliberately not part of the human-readable projection.
 function visible(key:string){return ['grade_id','tank_id','machine_id'].includes(key)||!/(?:^id$|_id$|^configuration_version$|^representation_version$|^metadata_policy_version$)/u.test(key);}
-interface PresentationOutput {lines:ReportLine[];characters:number}
+/** The names a location gives its Safe Drop categories (set by its owner or manager). Display only. */
+export interface CashLabels {readonly pnc_safe:string;readonly reg_safe:string;readonly liquid_cash:string}
+interface PresentationOutput {lines:ReportLine[];characters:number;labels?:CashLabels|undefined}
+function measureLabel(key:string,output:PresentationOutput):string{
+ return key==='regular'&&output.labels?output.labels.reg_safe:key==='liquid'&&output.labels?output.labels.liquid_cash:reportLabel(key);
+}
 function append(output:PresentationOutput,line:ReportLine){
  output.characters+=lineCells(line).reduce((n,value)=>n+value.length,0);
  if(output.lines.length>=100000||output.characters>10000000)throw Error('Report presentation exceeds bounds.');
@@ -33,7 +38,7 @@ function walk(value:unknown,path:string[],base:Omit<ReportLine,'measure'|'value'
   if(typeof object.minor_units==='string'&&typeof object.currency==='string'){
    append(output,{...base,measure:path.join(' / '),value:object.minor_units,unit:`${object.currency} minor units`});return;
   }
-  for(const [key,item] of Object.entries(object))if(visible(key)&&!(key==='payroll'&&object.scope==='non_payroll_only'))walk(item,[...path,key==='total'&&object.scope==='non_payroll_only'?'Non-payroll subtotal':key==='difference'&&(base.section==='PNC'||path.includes('PNC'))?'Difference (machine minus recorded)':reportLabel(key)],base,output);
+  for(const [key,item] of Object.entries(object))if(visible(key)&&!(key==='payroll'&&object.scope==='non_payroll_only'))walk(item,[...path,key==='total'&&object.scope==='non_payroll_only'?'Non-payroll subtotal':key==='difference'&&(base.section==='PNC'||path.includes('PNC'))?'Difference (machine minus recorded)':measureLabel(key,output)],base,output);
  }else if(Array.isArray(value)){
   if(value.length===0)append(output,{...base,measure:path.join(' / '),value:'No included records',unit:''});
   value.forEach((item,index)=>walk(item,[...path,`Item ${index+1}`],base,output));
@@ -43,15 +48,17 @@ function walk(value:unknown,path:string[],base:Omit<ReportLine,'measure'|'value'
   append(output,{...base,measure:path.join(' / '),value:value===null?'Missing':typeof value==='boolean'?(value?'Yes':'No'):typeof value==='string'?(names[value]??value.replace(/^(not_applicable|revision_pending|non_payroll_only|all_authorized)$/u,v=>reportLabel(v))):String(value),unit:isGallons?'US gallons':''});
  }
 }
-export function presentReport(revision:ReportRevision,days:readonly ReportDay[]):ReportDocument {
+export function presentReport(revision:ReportRevision,days:readonly ReportDay[],labels?:ReadonlyMap<string,CashLabels>):ReportDocument {
  const lines:ReportLine[]=[];
- const output={lines,characters:0};
+ const output:PresentationOutput={lines,characters:0};
  for(const summary of revision.summary){
   const locationId=String(summary.location_id),day=days.find(d=>d.location_id===locationId);
+  output.labels=labels?.get(locationId);
   const base={location:day?.location_name??'Authorized location',period:`${revision.from_date} through ${revision.through_date}`,timezone:`${String(summary.timezone)} / ${String(summary.cutoff)}`,section:'Period summary'};
   walk(summary,[],base,output);
  }
  for(const day of days){
+  output.labels=labels?.get(day.location_id);
   const base={location:day.location_name,period:day.business_date,timezone:`${day.calendar.timezone} / ${day.calendar.cutoff}`};
   for(const key of ['calendar','safe_drops','payouts','pos','fuel','ebt','lottery','pnc','input_count'])walk(key==='lottery'&&day[key]===null?'Disabled for this revision':day[key],[],{...base,section:reportLabel(key)},output);
  }

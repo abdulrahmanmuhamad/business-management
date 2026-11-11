@@ -361,7 +361,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await restrictedWorkerPage.getByLabel("Business date").fill(employeeBusinessDate);
     await restrictedWorkerPage.getByRole("button",{name:"Refresh", exact: true}).click();
     const restrictedSafeDropForm=formWithHeading(restrictedWorkerPage,"New Safe Drop");
-    await restrictedSafeDropForm.getByLabel("Category").selectOption({label:"Reg Safe"});
+    await restrictedSafeDropForm.getByLabel("Category").selectOption({label:"Weekend Safe Drop"});
     await restrictedSafeDropForm.getByLabel("Amount").fill("4.31");
     await restrictedSafeDropForm.getByLabel("Occurred at").fill(employeeOccurredAt);
     await restrictedSafeDropForm.getByLabel("Notes").fill("Restricted employee safe drop");

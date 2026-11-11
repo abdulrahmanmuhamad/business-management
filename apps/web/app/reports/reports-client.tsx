@@ -5,7 +5,7 @@ import {OutlineIcon} from '@bm/ui';
 import {apiGet,apiSend,ApiRequestError,idempotencyKey} from '../module-client-utils';
 import {authorityLost,useAuthorizedRead} from '../use-authorized-read';
 import {useSupportAuthority} from '../support-context';
-import {presentReport,reportColumns,reportIdentity,lineCells,type ReportRevision,type ReportDay,type ReportDocument} from '../../lib/report-presentation';
+import {presentReport,reportColumns,reportIdentity,lineCells,type CashLabels,type ReportRevision,type ReportDay,type ReportDocument} from '../../lib/report-presentation';
 
 interface Props {readonly locationId:string;readonly locationName:string;readonly period:string;readonly from:string;readonly through:string;readonly revisionId:string;readonly canExport:boolean}
 interface Catalog {items:ReportRevision[];next_cursor:string|null}
@@ -38,7 +38,10 @@ export function ReportsClient(props:Props){
    const expected=((Date.parse(revision.through_date)-Date.parse(revision.from_date))/86400000+1)*revision.location_ids.length;
    if(cursor!==null||days.length!==expected||new Set(days.map(d=>`${d.location_id}:${d.business_date}`)).size!==expected||days.some(d=>!revision.location_ids.includes(d.location_id)||d.business_date<revision.from_date||d.business_date>revision.through_date))throw Error('Incomplete report.');
    const revisions=await apiGet<Catalog>(`/api/v1/reports/${revisionId}/history?location=${locationId}`,authority);
-   if(generation===epoch.current){setDocument(presentReport(revision,days));setHistory(revisions);setDenied(false);}
+   // Each location's own Safe Drop category names; a location whose names cannot be read uses the defaults.
+   const labels=new Map<string,CashLabels>();
+   await Promise.all(revision.location_ids.map(async id=>{try{const found=await apiGet<{labels?:CashLabels}>(`/api/v1/locations/${id}/cash-settings`);if(found.labels)labels.set(id,found.labels);}catch{/* defaults */}}));
+   if(generation===epoch.current){setDocument(presentReport(revision,days,labels));setHistory(revisions);setDenied(false);}
   }catch(error){if(generation===epoch.current)fail(error);}finally{if(generation===epoch.current)setBusy(false);}
  },[revisionId,locationId,authority,fail]);
  useEffect(()=>{const initial=window.setTimeout(()=>{void load();},0);const focus=()=>{void load();};const timer=window.setInterval(focus,30000);window.addEventListener('focus',focus);const counter=epoch,actions=actionEpoch;return()=>{counter.current++;actions.current++;abort.current?.abort();window.clearTimeout(initial);window.clearInterval(timer);window.removeEventListener('focus',focus);};},[load]);

@@ -1,4 +1,5 @@
 'use client';
+import { useCashLabels } from './cash-labels';
 import { OutlineIcon } from '@bm/ui';
 import { useState } from 'react';
 import { useAuthorizedRead } from './use-authorized-read';
@@ -60,6 +61,7 @@ export function EmployeeHome({ now, timezone, locationId, businessDate, canViewO
   const orderedShifts = shifts.toSorted((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
   const live = orderedShifts.find(shift => Date.parse(shift.starts_at) <= Date.parse(now) && Date.parse(now) < Date.parse(shift.ends_at));
   const featuredShift = live ?? orderedShifts.find(shift => Date.parse(shift.starts_at) > Date.parse(now)) ?? orderedShifts.at(-1);
+  const cashLabels = useCashLabels(locationId);
   const base = `/operations?location=${locationId}&date=${businessDate}`;
   const duties = (shift: NonNullable<typeof featuredShift>) => ['Operations', ...(shift.responsibilities.includes('pos_report') ? ['POS report'] : []), ...(shift.responsibilities.includes('pnc_report') ? ['PNC report'] : [])].join(' · ');
   const actions = (canCreate ? 2 : 0) + (locationId && showPos ? 1 : 0) + (locationId && showPnc ? 1 : 0);
@@ -72,7 +74,7 @@ export function EmployeeHome({ now, timezone, locationId, businessDate, canViewO
       {featuredShift && <><h2>{featuredShift.location_label}</h2><p><OutlineIcon name="clock" />{new Intl.DateTimeFormat('en-US', { timeZone: featuredShift.timezone, hour: 'numeric', minute: '2-digit' }).formatRange(new Date(featuredShift.starts_at), new Date(featuredShift.ends_at))} · {featuredShift.timezone}</p></>}
       <div className="hero-shift__row"><span>{featuredShift ? `Your duties: ${duties(featuredShift)}` : ''}{shifts.length > 1 && <> · <a className="text-link employee-today__more" href="/schedule">{shifts.length - 1} more {shifts.length === 2 ? 'shift' : 'shifts'} today</a></>}</span><a className="button-link" href="/schedule">{featuredShift ? 'View shift' : 'View schedule'}</a></div>
     </section>
-    {actions > 0 && <div className={`employee-quick-actions employee-quick-actions--${actions}`} aria-label="Quick actions">{canCreate && <><a href={`${base}&module=cash#cash-entry`} aria-label="Record cash"><OutlineIcon name="cash" /><span>Record cash<small>PNC Safe, Reg Safe or Liquid Cash</small></span><span aria-hidden="true">→</span></a><a href={`${base}&module=cash#new-payout`} aria-label="New payout"><OutlineIcon name="vendors" /><span>New payout<small>Record a payment</small></span><span aria-hidden="true">→</span></a></>}
+    {actions > 0 && <div className={`employee-quick-actions employee-quick-actions--${actions}`} aria-label="Quick actions">{canCreate && <><a href={`${base}&module=cash#cash-entry`} aria-label="Record cash"><OutlineIcon name="cash" /><span>Record cash<small>{cashLabels.pnc_safe}, {cashLabels.reg_safe} or {cashLabels.liquid_cash}</small></span><span aria-hidden="true">→</span></a><a href={`${base}&module=cash#new-payout`} aria-label="New payout"><OutlineIcon name="vendors" /><span>New payout<small>Record a payment</small></span><span aria-hidden="true">→</span></a></>}
       {locationId && showPos && <a href={`${base}&module=pos#upload-pos`} aria-label="Upload POS"><OutlineIcon name="upload" /><span>Upload POS<small>Today’s report</small></span><span aria-hidden="true">→</span></a>}
       {locationId && showPnc && <a href={`${base}&module=pnc#upload-pnc`} aria-label="Upload PNC report"><OutlineIcon name="upload" /><span>Upload PNC report<small>Daily closing report</small></span><span aria-hidden="true">→</span></a>}</div>}
     <section className="module-card employee-week-preview"><div className="section-heading-row"><h2>This week</h2><a className="text-link" href="/schedule">Full schedule →</a></div>{schedule.loading && <p role="status">Loading weekly summary…</p>}{!schedule.loading && !schedule.error && <HomeWeek shifts={schedule.items} week={monday(date)} />}</section>

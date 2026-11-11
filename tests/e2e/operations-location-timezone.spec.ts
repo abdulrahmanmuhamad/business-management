@@ -62,7 +62,7 @@ test("Operations datetime-local uses the selected location timezone, not the bro
     await expect(employeePage.getByText("Published schedules describe working hours", { exact: false })).toHaveCount(0);
     expect(await employeePage.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe("UTC");
     const safeForm = formWithHeading(employeePage, "New Safe Drop");
-    await safeForm.getByLabel("Category").selectOption({ label: "Reg Safe" });
+    await safeForm.getByLabel("Category").selectOption({ label: "Weekend Safe Drop" });
     await safeForm.getByLabel("Amount").fill("12.34");
     await safeForm.getByLabel("Occurred at").fill(localTime);
     const safeResponse = employeePage.waitForResponse((response) => response.request().method() === "POST" &&

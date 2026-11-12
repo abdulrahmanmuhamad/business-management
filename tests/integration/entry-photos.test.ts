@@ -150,7 +150,7 @@ describe("Photo with every employee Safe Drop and Payout (migration 123)", () =>
 });
 
 describe("Who can open a Safe Drop or Payout photo, and PNC Safe drops (migration 126)", () => {
-  it("lets the person who attached it, owners and managers open it, but not other employees", async () => {
+  it("lets the person who attached it, owners, managers and (D-49) the location's employees open a saved entry's photo", async () => {
     const f = await fixture();
     const managerId = randomUUID();
     await provisionIdentity(runtime, { id: managerId, email: `manager-${managerId}@example.invalid`, name: "Synthetic manager", emailVerified: true });
@@ -166,7 +166,11 @@ describe("Who can open a Safe Drop or Payout photo, and PNC Safe drops (migratio
     for (const viewer of [f.employee, f.owner, manager]) {
       expect(await getEntryPhotoRecord(runtime, { sessionId: viewer, evidenceId: photo })).toMatchObject({ id: photo, status: "clean" });
     }
-    expect(await getEntryPhotoRecord(runtime, { sessionId: f.coworker, evidenceId: photo })).toBeNull();
+    // Owner decision D-49 (12 Nov 2026): employees see the whole day's entries at their location with photos.
+    expect(await getEntryPhotoRecord(runtime, { sessionId: f.coworker, evidenceId: photo })).toMatchObject({ id: photo, status: "clean" });
+    // A photo not yet on a saved entry stays with the person who uploaded it.
+    const unsaved = await cleanPhoto(f.tenantId, f.locationId, f.employee, "d");
+    expect(await getEntryPhotoRecord(runtime, { sessionId: f.coworker, evidenceId: unsaved })).toBeNull();
   });
 
   it("saves PNC Safe drops at a location that has no PNC safe yet, and reuses the one it creates", async () => {

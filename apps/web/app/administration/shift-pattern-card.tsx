@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, apiSend, idempotencyKey, today } from '../module-client-utils';
 
 type Duty = 'pos_report' | 'pnc_report';
@@ -30,19 +30,22 @@ const patternHref = (locationId: string) => `/administration?location=${location
 
 function usePattern(locationId: string, timezone: string | undefined) {
   const [view, setView] = useState<View | null>(null);
-  const [rows, setRows] = useState<Shift[]>([]), [startsOn, setStartsOn] = useState(today(timezone));
+  const [rows, setRowsState] = useState<Shift[]>([]), [startsOn, setStartsOn] = useState(today(timezone));
+  const touched = useRef(false); // once the person edits the rows, a late reload (e.g. the time zone arriving) must not overwrite them
+  const setRows = useCallback((update: Shift[] | ((list: Shift[]) => Shift[])) => { touched.current = true; setRowsState(update); }, []);
   const load = useCallback(async () => {
     try {
       const start = today(timezone);
       const next = await apiGet<View>(`/api/v1/locations/${locationId}/calendar-pattern?from=${start}&through=${addDays(start, 60)}`);
       setView(next);
       const inForce = next.days[0]?.shifts ?? [];
-      setRows(inForce.map(s => ({ label: s.label, start: s.start, end: s.end, staff_needed: s.staff_needed === 0 ? 1 : (s as PatternShift & { default_staff_needed?: number }).default_staff_needed ?? s.staff_needed, duties: [...s.duties] })));
+      if (!touched.current) setRowsState(inForce.map(s => ({ label: s.label, start: s.start, end: s.end, staff_needed: s.staff_needed === 0 ? 1 : (s as PatternShift & { default_staff_needed?: number }).default_staff_needed ?? s.staff_needed, duties: [...s.duties] })));
       setStartsOn(next.patterns.length === 0 ? next.today : addDays(next.today, 1));
     } catch { setView(null); }
   }, [locationId, timezone]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
-  return { view, rows, setRows, startsOn, setStartsOn, load };
+  const reload = useCallback(async () => { touched.current = false; await load(); }, [load]);
+  return { view, rows, setRows, startsOn, setStartsOn, load, reload };
 }
 
 /** Operational setup: the pattern in force today as a summary. Owner/partner change it on the Shift pattern screen (D-45). */
@@ -58,7 +61,7 @@ export function ShiftPatternCard({ locationId, locationName, timezone }: { reado
 
 /** The Shift pattern screen (owner/partner, D-45): effective date, the day's shifts and one-day staffing. */
 export function ShiftPatternScreen({ locationId, timezone }: { readonly locationId: string; readonly timezone?: string | undefined }) {
-  const { view, rows, setRows, startsOn, setStartsOn, load } = usePattern(locationId, timezone);
+  const { view, rows, setRows, startsOn, setStartsOn, reload } = usePattern(locationId, timezone);
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [editing, setEditing] = useState(false), [choice, setChoice] = useState<'current' | 'gas'>('current');
   const [needDate, setNeedDate] = useState(''), [needCount, setNeedCount] = useState(''), [needReason, setNeedReason] = useState(''), [needPosition, setNeedPosition] = useState(1);
   const update = (index: number, change: Partial<Shift>) => setRows(list => list.map((row, i) => i === index ? { ...row, ...change } : row));
@@ -82,11 +85,11 @@ export function ShiftPatternScreen({ locationId, timezone }: { readonly location
           text += ` ${needDate} now needs ${count} ${count === 1 ? 'person' : 'people'} for that shift.`; setNeedCount(''); setNeedReason(''); setNeedDate('');
         }
       }
-      setEditing(false); setChoice('current'); await load(); setMessage(text);
+      setEditing(false); setChoice('current'); await reload(); setMessage(text);
     } catch (error) { setMessage(error instanceof Error ? error.message : 'The shift pattern was not saved. Reload and try again.'); }
     finally { setBusy(false); }
   }
-  async function cancel() { setEditing(false); setChoice('current'); setNeedCount(''); setNeedReason(''); setNeedDate(''); setMessage(''); await load(); }
+  async function cancel() { setEditing(false); setChoice('current'); setNeedCount(''); setNeedReason(''); setNeedDate(''); setMessage(''); await reload(); }
   if (view === null) return <p className="field-note">Loading the shift pattern…</p>;
   if (!view.can_edit) return <section className="module-card" aria-label="Shift pattern"><h2>Shift pattern</h2><p className="field-note">Only an owner or partner can change the shift pattern.</p></section>;
   const upcoming = view.patterns.filter(p => p.effective_from > view.today);
@@ -95,7 +98,7 @@ export function ShiftPatternScreen({ locationId, timezone }: { readonly location
     <div className="pattern-screen__grid">
       <div className="form-field"><label htmlFor="pattern-effective">Pattern effective date</label><input id="pattern-effective" type="date" value={startsOn} min={view.today} onChange={e => setStartsOn(e.target.value)} /></div>
       <div className="form-field"><label htmlFor="pattern-choice">Day pattern</label>
-        <select id="pattern-choice" value={choice} onChange={e => { const next = e.target.value as 'current' | 'gas'; setChoice(next); if (next === 'gas') setRows(gasStationDefault.map(shift => ({ ...shift, duties: [...shift.duties] }))); else void load(); }}>
+        <select id="pattern-choice" value={choice} onChange={e => { const next = e.target.value as 'current' | 'gas'; setChoice(next); if (next === 'gas') setRows(gasStationDefault.map(shift => ({ ...shift, duties: [...shift.duties] }))); else void reload(); }}>
           <option value="current">Current pattern</option><option value="gas">Gas station · 6 AM/6 PM default</option></select></div>
     </div>
     {upcoming.length > 0 && <p className="field-note">Already planned: {upcoming.map(p => `from ${p.effective_from} (${p.shifts.length} shift${p.shifts.length === 1 ? '' : 's'})`).join('; ')}.</p>}

@@ -1018,11 +1018,11 @@ export function ScheduleClient({
           {personal.filter((item) => item.state === "published").length === 0 ? <p className="empty-inline">No effective published assignments.</p> : personal.filter((item) => item.state === "published").map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))}</small></span><span>published</span></div>)}
           {personal.some((item) => item.state !== "published") ? <p className="field-note">Superseded and revoked shifts remain in the authorized history API but are not shown as upcoming effective work.</p> : null}
         </section>}
-        {!subScreen && !managerPresentation && <section id="location-assignments" className="record-panel">
+        {!subScreen && <section id="location-assignments" className="record-panel">
           <h3>Location Assignments</h3>
           {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => {
             const eligibleRecoveryTarget = overrideRecoveryDate === null || String(item.local_date ?? "") === overrideRecoveryDate;
-            return <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment && !detailUnavailable ? <button className="module-button module-button--secondary" type="button" disabled={busy || !eligibleRecoveryTarget} onClick={() => beginOverride(item)}>{overrideRecoveryDate === null ? "Change This Shift" : eligibleRecoveryTarget ? "Reselect This Assignment" : "Different Date"}</button> : <span>{String(item.state ?? "")}</span>}</div>;
+            return <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment && !detailUnavailable && !managerPresentation ? <button className="module-button module-button--secondary" type="button" disabled={busy || !eligibleRecoveryTarget} onClick={() => beginOverride(item)}>{overrideRecoveryDate === null ? "Change This Shift" : eligibleRecoveryTarget ? "Reselect This Assignment" : "Different Date"}</button> : <span>{String(item.state ?? "")}</span>}</div>;
           })}
         </section>}
       </div>

@@ -18,7 +18,7 @@ test("owner configures categories and bootstraps support without pre-approval ac
   const entityForm=ownerPage.locator("form.module-card").filter({has:ownerPage.getByRole("heading",{name:"Create Legal Entity",exact:true})});
   await entityForm.getByLabel("Legal entity name").fill("Browser-created entity");await entityForm.getByRole("button",{name:"Create Legal Entity"}).click();await expect(ownerPage.getByText("Legal entity created.",{exact:true})).toBeVisible();
   await ownerPage.goto(`/administration?location=${locationId}&view=locations`);
-  await ownerPage.getByText('Create location', {exact:true}).click();
+  await ownerPage.getByRole('button', {name:'Create location', exact:true}).click();
   const locationForm=ownerPage.locator("form.module-card").filter({has:ownerPage.getByRole("heading",{name:"Create Location",exact:true})});
   await locationForm.getByLabel("Legal entity").selectOption({label:"Browser-created entity"});await locationForm.getByLabel("Location name").fill("Browser-created location");await expect(locationForm.getByLabel("Time zone")).toHaveValue("America/New_York");await locationForm.getByRole("button",{name:"Create And Open Location"}).click();await expect.poll(()=>new URL(ownerPage.url()).searchParams.get("location")).not.toBe(locationId);await expect(ownerPage).toHaveURL(/\/administration\?location=[0-9a-f-]{36}$/u);
   const createdLocationId=new URL(ownerPage.url()).searchParams.get("location");expect(createdLocationId).toMatch(/^[0-9a-f-]{36}$/u);

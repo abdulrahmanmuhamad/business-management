@@ -435,3 +435,13 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .setup-note{display:grid;gap:6px}
 .setup-note p{margin:0}
 @media (max-width:900px){.setup-layout{grid-template-columns:1fr}}
+
+/* Locations (design study 03, R5) */
+.locations-table th[scope="row"] { font-weight: 400; text-align: left; }
+.locations-table th[scope="row"] strong, .locations-table th[scope="row"] small { display: block; }
+.locations-table th[scope="row"] small { color: var(--muted-text); font-size: .6875rem; margin-top: .25rem; }
+.locations-table td:last-child { text-align: right; white-space: nowrap; }
+.locations-table .module-link { color: var(--accent); font-weight: 700; text-decoration: none; }
+.locations-table .module-link:hover { text-decoration: underline; }
+.locations-table .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.table-scroll { overflow-x: auto; }

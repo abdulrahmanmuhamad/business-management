@@ -274,3 +274,17 @@ test('Owner overview: a single location shows the Recorded payouts figure beside
     await owner.close();
   } finally { await pool.end(); }
 });
+
+test('Reports: header Generate report button beside the title and the selection form', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Reports header'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/reports?location=${location}`);
+    await expect(page.getByRole('heading', { name: 'Reports', level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Generate report', exact: true })).toHaveCount(2);
+    await expect(page.getByRole('region', { name: 'Report selection' }).getByRole('button', { name: 'Generate report', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Available revisions' })).toBeVisible();
+    await owner.close();
+  } finally { await pool.end(); }
+});

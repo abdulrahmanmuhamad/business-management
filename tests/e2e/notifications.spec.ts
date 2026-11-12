@@ -227,7 +227,7 @@ test('BM-026 approved prerequisite deterministically reads a correction through 
   const entry=await db.createSafeDrop(f.pool,input);await db.correctSafeDrop(f.pool,{...input,recordId:entry.id,expectedVersion:1,occurredAt:'2026-01-11T12:00:00Z',idempotencyKey:randomUUID()});
   let id:string|undefined;
   for(let i=0;i<1000;i++){id=(await db.listPersonalNotifications(f.pool,{sessionId:f.f.owner.sessionId})).items.find(n=>n.target_id===entry.id)?.id;if(id)break;await db.processOneNotificationEvent(f.worker);if(i===999)throw Error('Correction notice did not converge');}
-  const path=`/api/v1/me/notifications/${required(id)}`,href=`/operations?location=${f.loc}&date=2026-01-11&module=cash`;
+  const path=`/api/v1/me/notifications/${required(id)}`,href=`/operations?location=${f.loc}&date=2026-01-11&module=cash&open=safe_drop:${entry.id}`;
   const detail=await context.request.get(path,{headers});expect(detail.status()).toBe(200);expect(await detail.json()).toMatchObject({read:false,href});
   for(const read of [true,true,false]){const changed=await context.request.patch(path,{headers:{...headers,...mutationHeaders(randomUUID())},data:{read}});expect(changed.status()).toBe(200);expect(await changed.json()).toMatchObject({read,href});}
  }finally{await context.close();await f.close();}

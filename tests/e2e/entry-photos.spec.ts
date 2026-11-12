@@ -98,7 +98,7 @@ test('Employee must attach a photo to a Safe Drop and Payout; the owner sees it 
     // The employee who took it sees the photo on their own Safe Drop (no report-file permission needed).
     await page.goto(`/operations?location=${loc}`);
     await page.locator('.employee-record-open').filter({ hasText: 'Weekend Safe Drop' }).first().click();
-    await expect(page.getByRole('img', { name: 'Photo 1' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Transaction detail' }).getByRole('img', { name: 'Photo 1' })).toBeVisible();
     await expect(page.getByText(/report-file access/u)).toHaveCount(0);
 
     // A manager with ordinary Operations access sees it too.

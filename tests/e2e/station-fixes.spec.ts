@@ -191,6 +191,8 @@ test('Employees open the day photos in the viewer; a large-cash notice opens its
   const author = await createTenantActor(pool, target, 'employee', [location], 'photo-author');
   const colleague = await createTenantActor(pool, target, 'employee', [location], 'photo-colleague');
   await liveShift(pool, target, location, author.employeeLocationIds[0] ?? '', -1, 3);
+  // Employees reach the location's day only during their own shift.
+  await liveShift(pool, target, location, colleague.employeeLocationIds[0] ?? '', -1, 3);
   const writer = await actorContext(browser, author), reader = await actorContext(browser, colleague), owner = await actorContext(browser, target.owner);
   try {
     const page = await writer.newPage();
@@ -215,7 +217,7 @@ test('Employees open the day photos in the viewer; a large-cash notice opens its
     // A colleague sees the day's entry with its photo and opens it inside the app.
     const other = await reader.newPage();
     await other.goto(`/operations?location=${location}`);
-    const row = other.getByRole('row').filter({ hasText: 'photo-author' });
+    const row = other.getByRole('row').filter({ hasText: 'USD 250.00' });
     await row.getByRole('button', { name: 'Open photo 1' }).click();
     const viewer = other.getByRole('dialog', { name: /Photo viewer/u });
     await expect(viewer).toBeVisible();

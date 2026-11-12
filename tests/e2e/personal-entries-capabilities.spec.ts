@@ -166,7 +166,8 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await expect(employeePage.getByText("Correction saved. The original revision remains in history.", { exact: true }))
       .toBeVisible();
     await expect(employeePage.getByText("Revision 2", { exact: false })).toBeVisible();
-    await expect(employeePage.getByRole("link", { name: /Download attachment/u })).toBeVisible();
+    // Attachments open in the in-app viewer (12 Nov 2026), with Download inside it.
+    await expect(employeePage.getByRole("button", { name: /Open (photo|attachment) 1/u })).toBeVisible();
     expect((await employeeContext.request.get(`/api/v1/evidence/${uploaded.id}/download`)).status()).toBe(200);
     await employeePage.getByRole("button", { name: "Close", exact: true }).click();
     await employeePage.getByRole("button", { name: /Payout · USD 42\.50/u }).click();

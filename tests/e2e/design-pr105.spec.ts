@@ -259,6 +259,30 @@ test('Locations: header action, Location / Entity / Setup table with Open settin
   } finally { await pool.end(); }
 });
 
+test('Administration has no section tab bar; Vendors is highlighted on the vendors section', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'No tab bar'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const view of ['people', 'locations', 'modules']) {
+      await page.goto(`/administration?location=${location}&view=${view}`);
+      await expect(page.getByRole('navigation', { name: 'Administration sections' })).toHaveCount(0);
+    }
+    await page.goto(`/administration?location=${location}&view=locations`);
+    await page.getByRole('link', { name: 'Open legal entities' }).click();
+    await expect(page.getByRole('heading', { name: 'Legal entities', level: 1 })).toBeVisible();
+    await page.goto(`/administration?location=${location}&view=people`);
+    await page.getByRole('link', { name: 'Open support access' }).click();
+    await expect(page.getByRole('heading', { name: 'Support access', level: 1 })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: 'Primary navigation' });
+    await nav.getByRole('link', { name: 'Vendors', exact: true }).click();
+    await expect(page).toHaveURL(/section=vendors/u);
+    await expect(nav.getByRole('link', { name: 'Vendors', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByRole('link', { name: 'Operations', exact: true })).not.toHaveAttribute('aria-current', 'page');
+    await owner.close();
+  } finally { await pool.end(); }
+});
+
 test('Owner overview: a single location shows the Recorded payouts figure beside the other numbers', async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Owner overview payouts'), location = target.locations[0];
   try {

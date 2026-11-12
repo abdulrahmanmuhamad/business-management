@@ -13,13 +13,13 @@ import { policyPool } from "../../lib/server-context";
 import { ebtSettingsFailure } from "../../lib/ebt-page";
 
 interface OperationsPageProps {
-  readonly searchParams: Promise<{ readonly date?: string; readonly module?: string; readonly location?: string | readonly string[] }>;
+  readonly searchParams: Promise<{ readonly date?: string; readonly module?: string; readonly section?: string; readonly location?: string | readonly string[] }>;
 }
 
 export default async function OperationsPage({ searchParams }: OperationsPageProps) {
   const query = await searchParams;
   return (
-    <BusinessShell active={query.module === "pnc" ? "pnc" : "operations"} searchParams={searchParams}>
+    <BusinessShell active={query.module === "pnc" ? "pnc" : query.section === "vendors" ? "vendors" : "operations"} searchParams={searchParams}>
       {({ selection, current }) => {
         if (selection.kind !== "location") {
           return <RequireLocation selection={selection} />;

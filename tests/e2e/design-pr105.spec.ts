@@ -239,3 +239,22 @@ test('Operational setup: one Entry rules form, modules toggle, PNC review opens 
     await owner.close();
   } finally { await pool.end(); }
 });
+
+test('Locations: header action, Location / Entity / Setup table with Open settings, create disclosure', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Locations page'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/administration?location=${location}&view=locations`);
+    await expect(page.getByText('Business at a glance')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Locations', level: 1 })).toBeVisible();
+    const table = page.getByRole('table');
+    for (const head of ['Location', 'Entity', 'Setup']) await expect(table.getByRole('columnheader', { name: head })).toBeVisible();
+    await expect(table.getByRole('link', { name: /^Open settings/u }).first()).toHaveAttribute('href', new RegExp(`/settings\\?location=`, 'u'));
+    await expect(page.locator('#create-location')).not.toHaveJSProperty('open', true);
+    await page.getByRole('button', { name: 'Create location', exact: true }).click();
+    await expect(page.locator('#create-location')).toHaveJSProperty('open', true);
+    await expect(page.getByText('Create a location', { exact: true })).toBeVisible();
+    await owner.close();
+  } finally { await pool.end(); }
+});

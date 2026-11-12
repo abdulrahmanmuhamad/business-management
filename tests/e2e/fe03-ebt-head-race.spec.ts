@@ -18,7 +18,10 @@ async function fixture(browser: Browser) {
   for (const [index, locationId] of [a, b].entries()) {
     await delegatePermission(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, subjectMembershipId: required(manager.membershipId),
       grant: { locationId, feature: 'operations', actions: ['view', 'create', 'edit', 'cancel', 'manage_settings'], fields: ['operations.*'], canDelegate: false }, idempotencyKey: randomUUID() });
-    const now = Math.floor(Date.now() / 1000) * 1000, start = new Date(Math.max(now - 1_800_000, Date.parse(`${date}T00:00:00Z`))), end = new Date(now + 1_800_000);
+    // One person cannot work two shifts at the same time (D-49): location B's shifts sit right after A's, on the same day.
+    const now = Math.floor(Date.now() / 1000) * 1000, dayStart = Date.parse(`${date}T00:00:00Z`), dayEnd = dayStart + 86_400_000;
+    const aStart = Math.max(now - 1_800_000, dayStart), aEnd = Math.min(now + 1_800_000, dayEnd - 60_000);
+    const start = new Date(index === 0 ? aStart : aEnd), end = new Date(index === 0 ? aEnd : Math.min(aEnd + 1_800_000, dayEnd));
     const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId, label: 'Focused EBT shifts', idempotencyKey: randomUUID() });
     await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
       assignments: [manager, employee].map(actor => ({ employeeLocationId: required(actor.employeeLocationIds[index]), localDate: date,

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  databaseErrorCode, discardCalendarDrafts, copyCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, saveCalendarDraft,
+  databaseErrorCode, discardCalendarDrafts, copyCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, removeShiftAssignment, endDuplicateLocationRecord, saveCalendarDraft,
   setCalendarDayNeed, setCalendarPattern, type CalendarShiftInput
 } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
@@ -157,6 +157,48 @@ export async function calendarPublishRoute(request: Request, context: { params: 
       items: items === null ? null : (items as { date: string; position: number; spot: number }[])
     }));
   } catch (e) { return failure(e); }
+}
+
+/** POST takes a person off one published shift: { assignment_id, expected_version, reason }. */
+export async function calendarRemoveShiftRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  const key = idempotencyKey(request);
+  if (key === null || !posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'assignment_id,expected_version,reason') || typeof body.assignment_id !== 'string' ||
+      uuidString(body.assignment_id) === null || !Number.isSafeInteger(body.expected_version) || Number(body.expected_version) < 1 ||
+      typeof body.reason !== 'string' || body.reason.length > 500) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await removeShiftAssignment(policyPool(), {
+      sessionId: c.session.session.id, locationId, assignmentId: body.assignment_id,
+      expectedVersion: Number(body.expected_version), reason: body.reason, idempotencyKey: key
+    }));
+  } catch (e) {
+    if (['BM409', '40001'].includes(databaseErrorCode(e))) return error('STATE_CONFLICT', 409, 'This shift changed since you opened it. Refresh and try again.');
+    return failure(e);
+  }
+}
+
+/** POST ends an extra work record: { record_id, expected_version } (owner or partner). */
+export async function endDuplicateRecordRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  const key = idempotencyKey(request);
+  if (key === null || !posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'expected_version,record_id') || typeof body.record_id !== 'string' ||
+      uuidString(body.record_id) === null || !Number.isSafeInteger(body.expected_version) || Number(body.expected_version) < 1) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await endDuplicateLocationRecord(policyPool(), {
+      sessionId: c.session.session.id, locationId, recordId: body.record_id, expectedVersion: Number(body.expected_version), idempotencyKey: key
+    }));
+  } catch (e) {
+    if (['BM409', '40001'].includes(databaseErrorCode(e))) return error('STATE_CONFLICT', 409, 'This work record changed since you opened it. Refresh and try again.');
+    return failure(e);
+  }
 }
 
 /** POST copies a source range (up to 14 days) into drafts on later dates, repeated up to 13 times. */

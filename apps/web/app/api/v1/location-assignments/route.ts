@@ -1,4 +1,4 @@
-import { assignLocation } from "@bm/database";
+import { assignLocation, databaseErrorCode, databaseErrorConstraint } from "@bm/database";
 import { commandErrorResponse, idempotencyKey, requireSameOrigin, strictObjectBody, uuidString } from "../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../lib/server-context";
 import { hasBoundedManagerSetupAuthority } from "../../../../lib/operations-admin";
@@ -35,6 +35,9 @@ export async function POST(request: Request) {
     });
     return Response.json({ assignmentId }, { status: 201 });
   } catch (error) {
+    if (databaseErrorCode(error) === "BM409" && databaseErrorConstraint(error) === "employee_location_single_active_record") {
+      return Response.json({ error: "already_assigned", message: "This person already works at this location. Change their existing assignment instead." }, { status: 409 });
+    }
     return commandErrorResponse(error);
   }
 }

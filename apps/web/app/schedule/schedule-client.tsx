@@ -143,6 +143,7 @@ export function ScheduleClient({
   const [panel, setPanel] = useState<'calendar' | 'coverage' | 'change'>('calendar');
   const [detailUnavailable, setDetailUnavailable] = useState(false);
   const loadEpoch = useRef(0);
+  const [calendarKey, setCalendarKey] = useState(0);
   const [personal, setPersonal] = useState<readonly ApiRecord[]>([]);
   const [coverage, setCoverage] = useState<readonly ApiRecord[]>([]);
   const [personalCoverage, setPersonalCoverage] = useState<readonly ApiRecord[]>([]);
@@ -788,11 +789,11 @@ export function ScheduleClient({
       </section>
       {subScreen ? <p><button type="button" className="module-button module-button--quiet" onClick={() => { setPanel('calendar'); setOverrideTarget(null); setOverrideRecoveryDate(null); setOverrideReviewed(false); }}>← Back to the shift calendar</button></p> : null}
       <Notice state={status} />
-      {managerPresentation && canViewLocation && !subScreen && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
+      {managerPresentation && canViewLocation && !subScreen && <ShiftCalendar key={calendarKey} locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
         {...(canGrantCoverage ? { onCoverShift: (interval: { readonly start: string; readonly end: string }) => {
           setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false); setPanel('coverage');
         } } : {})} />}
-      {managerPresentation && canViewLocation && !subScreen && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
+      {managerPresentation && canViewLocation && !subScreen && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} locationId={locationId} canRemove={canPublishSchedule} onRemoved={async () => { await load(); setCalendarKey(value => value + 1); }} />}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
         : null}

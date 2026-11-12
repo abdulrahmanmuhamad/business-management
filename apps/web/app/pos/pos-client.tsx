@@ -1,6 +1,7 @@
 "use client";
 
 import { preparePhotoForUpload } from "../photo-upload";
+import { distinctShifts, unresolvedDutyMessage } from "../../lib/report-duty";
 import { OutlineIcon } from "@bm/ui";
 import { EntryPhotoGallery } from "../operations/entry-photo-field";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -47,16 +48,20 @@ export interface PosCapabilities {
   readonly canViewFiles?: boolean;
 }
 
-const unresolvedDuty = "Your schedule doesn’t show one shift for this report on that day. Check the date, or ask your manager to check the schedule.";
+/** The own shifts that could carry the report duty for a day (identical copies count once). */
+function reportCandidates(assignments: readonly ApiRecord[], localDate: string, now: number = Date.now()): { readonly pool: ApiRecord[]; readonly current: ApiRecord[] } {
+  const live = (item: ApiRecord) => Date.parse(String(item.starts_at)) - Number(item.grace_before_minutes ?? 0) * 60_000 <= now &&
+    now <= Date.parse(String(item.ends_at)) + Number(item.grace_after_minutes ?? 0) * 60_000;
+  const unique = distinctShifts(assignments);
+  const onDay = unique.filter((item) => String(item.local_date ?? "") === localDate);
+  const pool = onDay.length > 0 ? onDay : unique.filter(live);
+  return { pool, current: pool.filter(live) };
+}
 
 /** The single own shift that carries the report duty for a day; null when none or more than one applies. */
 export function resolveReportAssignment(assignments: readonly ApiRecord[], localDate: string, now: number = Date.now()): string | null {
-  const live = (item: ApiRecord) => Date.parse(String(item.starts_at)) - Number(item.grace_before_minutes ?? 0) * 60_000 <= now &&
-    now <= Date.parse(String(item.ends_at)) + Number(item.grace_after_minutes ?? 0) * 60_000;
-  const onDay = assignments.filter((item) => String(item.local_date ?? "") === localDate);
-  const pool = onDay.length > 0 ? onDay : assignments.filter(live);
+  const { pool, current } = reportCandidates(assignments, localDate, now);
   if (pool.length === 1) return String(pool[0]?.id ?? "") || null;
-  const current = pool.filter(live);
   return current.length === 1 ? String(current[0]?.id ?? "") || null : null;
 }
 
@@ -172,6 +177,7 @@ function PosWorkspace({ businessDate, locationId, locationName, timezone, capabi
   // that carries the duty for the chosen day (or, failing that, the one in progress now) is used. When the
   // schedule does not single one out, nothing is guessed and the report is not submitted.
   const resolvedAssignment = resolveReportAssignment(assignments, reportDate);
+  const unresolvedDuty = unresolvedDutyMessage(reportCandidates(assignments, reportDate).pool.length, "day");
   async function loadVersions() {
     const g = generation.current;
     try {

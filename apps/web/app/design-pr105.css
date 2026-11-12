@@ -481,3 +481,10 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .setup-toggle input[type="checkbox"] { width: 1.25rem; height: 1.25rem; }
 .owner-table th:first-child, .owner-table td:first-child { min-width: 11rem; }
 .owner-table td:first-child .owner-person > span:not(.owner-avatar), .owner-table td:first-child .owner-person > div { min-width: 0; overflow-wrap: normal; word-break: normal; }
+
+/* Station fixes (12 Nov 2026): remove a person from one shift; duplicate work records. */
+.team-calendar-remove{margin-top:.5rem}
+.team-calendar-remove-form{display:grid;gap:.5rem;margin-top:.5rem}
+.duplicate-records{display:grid;gap:.5rem;margin:.75rem 0}
+.duplicate-records ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
+.duplicate-records li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem}

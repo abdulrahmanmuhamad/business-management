@@ -261,11 +261,10 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
       </div>}
     {review !== null ? <div className="shift-review" role="dialog" aria-modal="true" aria-labelledby="shift-review-heading">
       <h3 id="shift-review-heading">Double-booking found</h3>
-      <p>Nothing has been published yet. Review these overlaps:</p>
+      <p>Nothing has been published. A person can&apos;t work two shifts at the same time, at this or another location. Change these spots, then publish again:</p>
       <ul>{review.conflicts.map((conflict, index) => <li key={index}>{label(conflict.employee_location_assignment_id)} {conflictText[conflict.kind]} on {calendarLabel(conflict.local_date, true)} (shift {conflict.position}, spot {conflict.spot}).</li>)}</ul>
       <div className="button-cluster">
-        <button type="button" className="module-button module-button--secondary" onClick={() => setReview(null)}>Go back</button>
-        <button type="button" className="module-button" disabled={busy} onClick={() => void publish(review.items, true)}>Publish anyway</button>
+        <button type="button" className="module-button" onClick={() => setReview(null)}>Go back and change</button>
       </div>
     </div> : null}
   </section>;

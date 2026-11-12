@@ -218,3 +218,39 @@ export function copyCalendarDrafts(pool: DatabasePool, input: {
   return call<CopyCalendarResult>(pool, "SELECT bm.copy_calendar_drafts($1,$2,$3::date,$4::integer,$5::date,$6::integer) AS result",
     [input.sessionId, input.locationId, input.sourceFrom, input.sourceDays, input.targetFrom, input.repeat]);
 }
+
+export interface RemoveShiftResult {
+  readonly status: "removed";
+  readonly assignment_id: string;
+  readonly version: number;
+}
+
+/**
+ * Takes a person off one published shift (owner, partner or manager who approves the schedule). Refused when
+ * time, entries or reports are already recorded on it; the shift is kept as history with the reason.
+ */
+export function removeShiftAssignment(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; assignmentId: string; expectedVersion: number; reason: string; idempotencyKey: string;
+}) {
+  return call<RemoveShiftResult>(pool, "SELECT bm.remove_shift_assignment($1,$2,$3,$4,$5,$6) AS result",
+    [input.sessionId, input.locationId, input.assignmentId, input.expectedVersion, input.reason, input.idempotencyKey]);
+}
+
+export interface EndDuplicateRecordResult {
+  readonly status: "ended";
+  readonly record_id: string;
+  readonly version: number;
+  readonly removed_shifts: number;
+  readonly dropped_drafts: number;
+}
+
+/**
+ * Owner or partner: ends one extra work record of a person who has two or more active ones at a location. Its
+ * upcoming shifts must be identical copies of shifts on the other record and have nothing recorded; they are removed.
+ */
+export function endDuplicateLocationRecord(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; recordId: string; expectedVersion: number; idempotencyKey: string;
+}) {
+  return call<EndDuplicateRecordResult>(pool, "SELECT bm.end_duplicate_location_record($1,$2,$3,$4,$5) AS result",
+    [input.sessionId, input.locationId, input.recordId, input.expectedVersion, input.idempotencyKey]);
+}

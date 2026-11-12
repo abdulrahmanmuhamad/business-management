@@ -471,3 +471,13 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .pattern-screen .form-field textarea { min-height: 5.5rem; }
 .pattern-editor { display: grid; gap: .75rem; }
 @media (max-width: 40rem) { .change-shift__grid, .pattern-screen__grid { grid-template-columns: 1fr; } .pattern-table { min-width: 0; } }
+
+/* Setup rows: title and description stacked, toggle on the right (capture pass fix) */
+.setup-row { flex-wrap: nowrap; align-items: flex-start; }
+.setup-row > div:first-child { flex: 1 1 auto; min-width: 0; display: grid; gap: .25rem; }
+.setup-row strong, .setup-row small { display: block; }
+.setup-row small { color: var(--muted-text); line-height: 1.45; }
+.setup-toggle { flex: none; padding-top: .125rem; }
+.setup-toggle input[type="checkbox"] { width: 1.25rem; height: 1.25rem; }
+.owner-table th:first-child, .owner-table td:first-child { min-width: 11rem; }
+.owner-table td:first-child .owner-person > span:not(.owner-avatar), .owner-table td:first-child .owner-person > div { min-width: 0; overflow-wrap: normal; word-break: normal; }

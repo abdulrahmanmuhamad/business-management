@@ -3,6 +3,7 @@ import { authenticatedContext } from "../../../../../../lib/server-context";
 import {
   contentDisposition,
   evidenceError,
+  inlineViewable,
   loadAuthorizedEvidenceRecord,
   privateEvidenceStorage,
   refreshEvidencePolicyContext
@@ -10,7 +11,7 @@ import {
 
 export const runtime = "nodejs";
 
-export async function GET(_request: Request, context: { params: Promise<{ evidenceId: string }> }) {
+export async function GET(request: Request, context: { params: Promise<{ evidenceId: string }> }) {
   const current = await authenticatedContext();
   if (current === null) return evidenceError("UNAUTHENTICATED", 401, "Authentication is required.");
   const { evidenceId } = await context.params;
@@ -63,7 +64,10 @@ export async function GET(_request: Request, context: { params: Promise<{ eviden
         "cache-control": "no-store, private, max-age=0",
         pragma: "no-cache",
         expires: "0",
-        "content-disposition": contentDisposition(record.filename),
+        // ?view=1 shows a photo or PDF in the browser instead of saving it; anything else still downloads.
+        "content-disposition": contentDisposition(record.filename,
+          new URL(request.url).searchParams.get("view") === "1" && inlineViewable(record.mediaType)),
+        "content-security-policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
         "content-length": record.byteSize,
         "content-type": record.mediaType,
         "x-content-type-options": "nosniff"

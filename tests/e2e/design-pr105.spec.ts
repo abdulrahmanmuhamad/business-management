@@ -258,3 +258,19 @@ test('Locations: header action, Location / Entity / Setup table with Open settin
     await owner.close();
   } finally { await pool.end(); }
 });
+
+test('Owner overview: a single location shows the Recorded payouts figure beside the other numbers', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Owner overview payouts'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?location=${location}`);
+    const card = page.locator('.owner-stats article').filter({ has: page.getByRole('heading', { name: 'Recorded payouts' }) });
+    await expect(card).toBeVisible();
+    await expect(card.locator('strong')).toHaveText(/USD \d/u);
+    await expect(card.getByText('Includes authorized Payroll', { exact: false })).toBeVisible();
+    await page.goto('/?location=all');
+    await expect(page.getByRole('heading', { name: 'Recorded payouts' })).toHaveCount(0);
+    await owner.close();
+  } finally { await pool.end(); }
+});

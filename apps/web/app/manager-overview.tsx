@@ -54,7 +54,7 @@ function PublishedToday({ locationId, date }: { readonly locationId: string; rea
     <button className="module-button module-button--secondary" disabled={read.loading} onClick={() => void read.refresh()}>Refresh schedule</button>
   </section>;
 }
-function RecordedPayouts({ locationId, date }: { readonly locationId: string; readonly date: string }) {
+export function RecordedPayouts({ locationId, date, variant = 'metric' }: { readonly locationId: string; readonly date: string; readonly variant?: 'metric' | 'owner' }) {
   const read = useAuthorizedRead<PageResult>(`/api/v1/locations/${locationId}/payouts?business_date=${date}&limit=50`);
   const items = read.data?.items ?? [];
   const complete = read.data !== null && !read.data.next_cursor;
@@ -62,7 +62,10 @@ function RecordedPayouts({ locationId, date }: { readonly locationId: string; re
   const readable = amounts.every(amount => amount != null && typeof amount.minor_units === 'string' && /^-?\d+$/u.test(amount.minor_units));
   const total = complete && readable ? amounts.reduce((sum, amount) => sum + BigInt(String(amount?.minor_units ?? '0')), 0n) : null;
   const currency = String(amounts[0]?.currency ?? 'USD');
-  return <div className="metric-card"><div className="metric-card__label">Recorded payouts</div><strong>{read.loading ? '…' : read.error || !read.data ? '—' : total === null ? (items.length === 0 ? displayMoney({ currency, minor_units: '0' }) : '—') : displayMoney({ currency, minor_units: total.toString() })}</strong><small>{read.data ? `${items.length}${complete ? '' : '+'} payout${items.length === 1 && complete ? '' : 's'} recorded today` : 'Payouts saved today'}</small></div>;
+  const figure = read.loading ? '…' : read.error || !read.data ? '—' : total === null ? (items.length === 0 ? displayMoney({ currency, minor_units: '0' }) : '—') : displayMoney({ currency, minor_units: total.toString() });
+  const note = read.data ? `${items.length}${complete ? '' : '+'} payout${items.length === 1 && complete ? '' : 's'} recorded today` : 'Payouts saved today';
+  if (variant === 'owner') return <article className="module-card"><h2>Recorded payouts</h2><strong className="owner-stat">{figure}</strong><p className="field-note">{note} · Includes authorized Payroll</p></article>;
+  return <div className="metric-card"><div className="metric-card__label">Recorded payouts</div><strong>{figure}</strong><small>{note}</small></div>;
 }
 
 function LocationOverview({ item, date }: { readonly item: Dashboard; readonly date: string }) {

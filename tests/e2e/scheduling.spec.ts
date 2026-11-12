@@ -562,7 +562,7 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
 
   await page.goto(`/schedule?location=${locationId}&builder=legacy`);
   await expect(page.getByRole("heading", { name: "Schedule", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Change This Shift" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change a shift", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Temporary coverage", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Temporary Coverage", exact: true })).toBeVisible();
   await page.getByRole("button", { name: /Back to the shift calendar/u }).click();
@@ -574,12 +574,12 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
   };
   const conflictTarget = conflictBaseline.items[0];
   if (conflictTarget === undefined) throw new Error("Conflict target missing.");
-  await page.getByRole("button", { name: "Change This Shift" }).first().click();
-  await expect(page.getByRole("heading", { name: "Change This Shift" })).toBeVisible();
+  await page.getByRole("button", { name: "Change a shift", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Change one shift", level: 1 })).toBeVisible();
   const shiftChange = page.getByRole("region", { name: "Change one published shift" });
-  await expect(shiftChange.getByLabel(/Local start/u)).toHaveValue(/T/u);
+  await shiftChange.getByLabel("Published assignment").selectOption(conflictTarget.id);
   await shiftChange.getByLabel("Explanatory note").fill("Synthetic UI conflict proposal retained");
-  await page.getByRole("button", { name: "Review Shift Change" }).click();
+  await page.getByRole("button", { name: "Review shift change" }).click();
   await expect(page.getByRole("heading", { name: "Confirm One-Shift Change" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Shift change confirmation" })
     .getByText("Synthetic UI conflict proposal retained", { exact: false })).toBeVisible();
@@ -598,16 +598,15 @@ test("owner completes the five-route BM-009 schedule API journey with non-disclo
     }
   );
   expect(concurrent.status()).toBe(200);
-  await page.getByRole("button", { name: "Confirm Shift Change" }).click();
+  await page.getByRole("button", { name: "Confirm shift change" }).click();
   await expect(page.getByText("The schedule changed concurrently.", { exact: false })).toBeVisible();
-  await page.getByRole("button", { name: "Refresh Current Schedule" }).click();
-  await expect(page.getByRole("heading", { name: "Reselect Current Assignment" })).toBeVisible();
-  await page.getByRole("button", { name: "Reselect This Assignment" }).click();
+  await page.getByRole("button", { name: "Refresh current schedule" }).click();
   const recovered = page.getByRole("region", { name: "Change one published shift" });
+  await recovered.getByLabel("Published assignment").selectOption({ index: 1 });
   await expect(recovered.getByLabel("Explanatory note")).toHaveValue("Synthetic UI conflict proposal retained");
-  await recovered.getByRole("button", { name: "Review Shift Change" }).click();
+  await recovered.getByRole("button", { name: "Review shift change" }).click();
   await expect(page.getByRole("heading", { name: "Confirm One-Shift Change" })).toBeVisible();
-  await recovered.getByRole("button", { name: "Confirm Shift Change" }).click();
+  await recovered.getByRole("button", { name: "Confirm shift change" }).click();
   await expect(page.getByText("This shift was changed by someone else, so the schedule was reloaded.")).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });

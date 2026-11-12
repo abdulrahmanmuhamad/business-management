@@ -445,3 +445,11 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .locations-table .module-link:hover { text-decoration: underline; }
 .locations-table .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .table-scroll { overflow-x: auto; }
+.module-stack > section:has(.locations-table) { min-width: 0; }
+@media (max-width: 40rem) {
+  .locations-table { min-width: 0; }
+  .locations-table thead { display: none; }
+  .locations-table, .locations-table tbody, .locations-table tr, .locations-table th, .locations-table td { display: block; }
+  .locations-table tr { padding: .875rem 0; border-bottom: 1px solid var(--border); }
+  .locations-table th, .locations-table td { border: 0; padding: .25rem 0; text-align: left !important; white-space: normal !important; }
+}

@@ -79,7 +79,7 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
   const related: ReadonlyArray<readonly [string, string, string]> = [
     ['Entry rules & modules', 'Amount cap, shift grace, photos, EBT and Lottery', `/administration?location=${locationId}&view=modules`],
     ...(gas ? [['PNC source mapping', 'Printed Site Name and configured safe', canConfigureOperations ? '#pnc-source' : `/administration?location=${locationId}&view=modules`] as const] : []),
-    ['Shift pattern', 'Effective dates, staffing and duties', `/administration?location=${locationId}&view=modules#shift-pattern`],
+    ['Shift pattern', 'Effective dates, staffing and duties', `/administration?location=${locationId}&view=modules&screen=pattern`],
     ...(gas ? [['Fuel setup', 'Fuel types and tank capacities', '#fuel-setup'] as const] : [])
   ];
   return <div className="module-stack"><header className="owner-heading"><p className="module-eyebrow">Make it yours</p><h1>Location settings</h1><p>{visible ? `${today} · ${visible.name}` : 'Changes apply to future work.'}</p></header>

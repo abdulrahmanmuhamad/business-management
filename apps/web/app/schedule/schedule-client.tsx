@@ -140,7 +140,7 @@ export function ScheduleClient({
 }: ScheduleClientProps) {
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
   const [denied, setDenied] = useState(false);
-  const [panel, setPanel] = useState<'calendar' | 'coverage'>('calendar');
+  const [panel, setPanel] = useState<'calendar' | 'coverage' | 'change'>('calendar');
   const [detailUnavailable, setDetailUnavailable] = useState(false);
   const loadEpoch = useRef(0);
   const [personal, setPersonal] = useState<readonly ApiRecord[]>([]);
@@ -675,6 +675,7 @@ export function ScheduleClient({
       await load();
       setOverrideTarget(null);
       setOverrideReviewed(false);
+      setPanel('calendar');
       setStatus({ tone: "success", message: "This shift was changed by someone else, so the schedule was reloaded." });
     } catch (error) {
       if (authorityLost(error)) { setDenied(true); loadEpoch.current++; }
@@ -775,29 +776,32 @@ export function ScheduleClient({
   if (denied) return <section className="module-card"><h1>Team schedule</h1><p role="alert">Schedule access denied or revoked. Protected assignments and actions have been cleared.</p><a href={`/schedule?location=${locationId}`}>Reload current schedule access</a></section>;
   if (managerPresentation && !canViewLocation) return <section className="module-card"><h1>Team schedule</h1><p>Team schedule view is not authorized at this location.</p><a className="text-link" href="/workspace?view=schedule">Open my personal schedule →</a></section>;
   const coverageScreen = managerPresentation && panel === 'coverage';
+  const changeScreen = managerPresentation && panel === 'change';
+  const subScreen = coverageScreen || changeScreen;
   return (
     <div className="module-stack">
       <section className="module-hero" aria-labelledby="schedule-heading">
         <p className="module-eyebrow">{managerPresentation ? 'People & their work' : locationName}</p>
-        <h1 id="schedule-heading">Schedule</h1>
-        <p>{locationName} · Published shifts open each person’s access for their shift. They don’t record who was physically there.</p>
+        <h1 id="schedule-heading">{changeScreen ? 'Change one shift' : 'Schedule'}</h1>
+        {changeScreen ? <p suppressHydrationWarning>{new Intl.DateTimeFormat('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: timezone }).format(new Date())} · {locationName}</p>
+          : <p>{locationName} · Published shifts open each person’s access for their shift. They don’t record who was physically there.</p>}
       </section>
-      {coverageScreen ? <p><button type="button" className="module-button module-button--quiet" onClick={() => setPanel('calendar')}>← Back to the shift calendar</button></p> : null}
+      {subScreen ? <p><button type="button" className="module-button module-button--quiet" onClick={() => { setPanel('calendar'); setOverrideTarget(null); setOverrideRecoveryDate(null); setOverrideReviewed(false); }}>← Back to the shift calendar</button></p> : null}
       <Notice state={status} />
-      {managerPresentation && canViewLocation && !coverageScreen && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
+      {managerPresentation && canViewLocation && !subScreen && <ShiftCalendar locationId={locationId} timezone={timezone} initialDate={initialDate || localDate(new Date(), timezone)} locationName={locationName}
         {...(canGrantCoverage ? { onCoverShift: (interval: { readonly start: string; readonly end: string }) => {
           setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false); setPanel('coverage');
         } } : {})} />}
-      {managerPresentation && canViewLocation && !coverageScreen && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
+      {managerPresentation && canViewLocation && !subScreen && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} />}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
         : null}
 
-      {managerPresentation && canViewLocation && !coverageScreen && (canOverrideAssignment || canGrantCoverage) ? <section className="module-card schedule-note" aria-label="About drafts">
+      {managerPresentation && canViewLocation && !subScreen && (canOverrideAssignment || canGrantCoverage) ? <section className="module-card schedule-note" aria-label="About drafts">
         <span className="schedule-note__icon" aria-hidden="true"><OutlineIcon name="setup" /></span>
         <div><h2>Drafts don’t change employee access</h2><p>Publishing applies the schedule and keeps existing assignment references intact. Conflicts need an explicit review. For a shift that has already started, use Change a shift or Temporary coverage.</p>
           <div className="button-cluster">
-            {canOverrideAssignment ? <button type="button" className="module-button module-button--secondary" onClick={() => document.getElementById('location-assignments')?.scrollIntoView?.({ behavior: 'smooth' })}>Change a shift</button> : null}
+            {canOverrideAssignment ? <button type="button" className="module-button module-button--secondary" disabled={detailUnavailable} onClick={() => setPanel('change')}>Change a shift</button> : null}
             {canGrantCoverage ? <button type="button" className="module-button module-button--secondary" onClick={() => setPanel('coverage')}>Temporary coverage</button> : null}
           </div></div>
       </section> : null}
@@ -898,7 +902,39 @@ export function ScheduleClient({
         </form>}
       </div> : null}
 
-      {overrideTarget !== null && canOverrideAssignment && !detailUnavailable ? <section className="module-card module-form" aria-label="Change one published shift">
+      {changeScreen && canOverrideAssignment && !detailUnavailable ? <section className="module-card module-form change-shift" aria-label="Change one published shift">
+        <h2>Change an existing published shift</h2>
+        <div className="change-shift__grid">
+          <div className="form-field"><label htmlFor="change-assignment">Published assignment</label>
+            <select id="change-assignment" value={overrideTarget === null ? "" : String(overrideTarget.id ?? "")} disabled={busy}
+              onChange={(event) => { const item = assignments.find((entry) => String(entry.id) === event.target.value); if (item) beginOverride(item); else { setOverrideTarget(null); setOverrideReviewed(false); } }}>
+              <option value="">{overrideRecoveryDate === null ? "Choose a published shift" : `Choose the current shift on ${overrideRecoveryDate}`}</option>
+              {assignments.filter((item) => overrideRecoveryDate === null || String(item.local_date ?? "") === overrideRecoveryDate).map((item) => <option key={String(item.id)} value={String(item.id)}>{String(item.local_date ?? "")} · {displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)} · {employeeDisplayLabel(employees.find((entry) => String(entry.membership_id) === String(item.subject_membership_id)) ?? item)}</option>)}
+            </select></div>
+          <div className="form-field"><label htmlFor="change-employee">Replacement employee</label>
+            <select id="change-employee" value={overrideEmployee} disabled={busy || overrideTarget === null} onChange={(event) => { setOverrideEmployee(event.target.value); setOverrideReviewed(false); }}>
+              <option value="">Choose an employee</option>
+              {employees.map((item) => <option key={String(item.membership_id)} value={String(item.membership_id)}>{employeeDisplayLabel(item)}</option>)}
+            </select></div>
+        </div>
+        <Field label="Explanatory note"><textarea value={overrideNote} maxLength={4000} disabled={overrideTarget === null} onChange={(event) => { setOverrideNote(event.target.value); setOverrideReviewed(false); }} required /></Field>
+        <div className="info-panel" role="note"><strong>Review the current version</strong><p>The replacement takes over the calendar spot. Existing work records keep their historical assignment references.</p></div>
+        {overrideReviewed && overrideTarget !== null ? <section className="module-card" aria-label="Shift change confirmation">
+          <h3>Confirm One-Shift Change</h3>
+          <p><strong>Before:</strong> {displayInTimezone(overrideTarget.starts_at, timezone)} to {displayInTimezone(overrideTarget.ends_at, timezone)} · {employeeDisplayLabel(employees.find((item) => String(item.membership_id) === String(overrideTarget.subject_membership_id)) ?? overrideTarget)}</p>
+          <p><strong>After:</strong> {displayInTimezone(overrideTarget.starts_at, timezone)} to {displayInTimezone(overrideTarget.ends_at, timezone)} · {employeeDisplayLabel(employees.find((item) => String(item.membership_id) === overrideEmployee) ?? {})}</p>
+          <p><strong>Note:</strong> {overrideNote}</p>
+          <button className="module-button" type="button" disabled={busy} onClick={() => void saveOverride()}>Confirm shift change</button>
+        </section> : null}
+        <div className="form-actions">
+          <button className="module-button" type="button" disabled={busy || overrideTarget === null || overrideEmployee === "" || overrideNote.trim() === ""} onClick={() => setOverrideReviewed(true)}>Review shift change</button>
+          <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setPanel('calendar'); setOverrideTarget(null); setOverrideRecoveryDate(null); setOverrideReviewed(false); }}>Cancel</button>
+          {overrideTarget !== null ? <button className="module-button module-button--quiet" type="button" disabled={busy} onClick={() => void refreshOverrideBaseline()}>Refresh current schedule</button> : null}
+          <small className="field-note">The shift’s times stay as published; only the person changes.</small>
+        </div>
+      </section> : null}
+
+      {!managerPresentation && overrideTarget !== null && canOverrideAssignment && !detailUnavailable ? <section className="module-card module-form" aria-label="Change one published shift">
         <h2>Change This Shift</h2>
         <dl className="detail-grid">
           <div><dt>Location</dt><dd>{locationName}</dd></div>
@@ -927,7 +963,7 @@ export function ScheduleClient({
         <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => { setOverrideTarget(null); setOverrideRecoveryDate(null); }}>Cancel</button>
       </section> : null}
 
-      {overrideRecoveryDate !== null && overrideTarget === null ? <section className="module-card" aria-label="Reselect current assignment">
+      {!managerPresentation && overrideRecoveryDate !== null && overrideTarget === null ? <section className="module-card" aria-label="Reselect current assignment">
         <h2>Reselect Current Assignment</h2>
         <p>The previous assignment was superseded. Select a current assignment dated <strong>{overrideRecoveryDate}</strong>. Your proposed employee, interval, and note remain unchanged until you cancel or select the replacement target.</p>
         <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setOverrideRecoveryDate(null)}>Cancel Recovery</button>
@@ -982,11 +1018,11 @@ export function ScheduleClient({
           {personal.filter((item) => item.state === "published").length === 0 ? <p className="empty-inline">No effective published assignments.</p> : personal.filter((item) => item.state === "published").map((item) => <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.location_label ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, String(item.timezone ?? timezone))} to {displayInTimezone(item.ends_at, String(item.timezone ?? timezone))}</small></span><span>published</span></div>)}
           {personal.some((item) => item.state !== "published") ? <p className="field-note">Superseded and revoked shifts remain in the authorized history API but are not shown as upcoming effective work.</p> : null}
         </section>}
-        {!coverageScreen && <section id="location-assignments" className="record-panel">
+        {!subScreen && <section id="location-assignments" className="record-panel">
           <h3>Location Assignments</h3>
           {assignments.length === 0 ? <p className="empty-inline">No published assignments.</p> : assignments.map((item) => {
             const eligibleRecoveryTarget = overrideRecoveryDate === null || String(item.local_date ?? "") === overrideRecoveryDate;
-            return <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment && !detailUnavailable ? <button className="module-button module-button--secondary" type="button" disabled={busy || !eligibleRecoveryTarget} onClick={() => beginOverride(item)}>{overrideRecoveryDate === null ? "Change This Shift" : eligibleRecoveryTarget ? "Reselect This Assignment" : "Different Date"}</button> : <span>{String(item.state ?? "")}</span>}</div>;
+            return <div className="record-row record-row--static" key={String(item.id)}><span><strong>{String(item.local_date ?? "Assignment")}</strong><small>{displayInTimezone(item.starts_at, timezone)} to {displayInTimezone(item.ends_at, timezone)}</small></span>{canOverrideAssignment && !detailUnavailable && !managerPresentation ? <button className="module-button module-button--secondary" type="button" disabled={busy || !eligibleRecoveryTarget} onClick={() => beginOverride(item)}>{overrideRecoveryDate === null ? "Change This Shift" : eligibleRecoveryTarget ? "Reselect This Assignment" : "Different Date"}</button> : <span>{String(item.state ?? "")}</span>}</div>;
           })}
         </section>}
       </div>

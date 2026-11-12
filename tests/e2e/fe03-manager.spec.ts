@@ -25,7 +25,7 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
     const relation = manager.employeeLocationIds[0]; if (!relation) throw Error('Missing synthetic employee-location relationship');
     const date = new Date().toISOString().slice(0, 10);
     const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId: a, label: 'Synthetic readable shift cases', idempotencyKey: randomUUID() });
-    await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, idempotencyKey: randomUUID(), assignments: [['08:00:00', '08:15:00'], ['08:15:00', '09:00:00'], ['08:20:00', '10:00:00'], ['15:00:00', '16:00:00'], ['23:00:00', '01:00:00']].map(([start, end]) => ({ employeeLocationId: relation, localDate: date, localStartAt: `${date}T${start}`, localEndAt: `${start === '23:00:00' ? moveDate(date, 1) : date}T${end}`, resolvedStartAt: `${date}T${start}Z`, resolvedEndAt: `${start === '23:00:00' ? moveDate(date, 1) : date}T${end}Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: true })) });
+    await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, idempotencyKey: randomUUID(), assignments: [['08:00:00', '08:15:00'], ['08:15:00', '09:00:00'], ['09:00:00', '10:00:00'], ['15:00:00', '16:00:00'], ['23:00:00', '01:00:00']].map(([start, end]) => ({ employeeLocationId: relation, localDate: date, localStartAt: `${date}T${start}`, localEndAt: `${start === '23:00:00' ? moveDate(date, 1) : date}T${end}`, resolvedStartAt: `${date}T${start}Z`, resolvedEndAt: `${start === '23:00:00' ? moveDate(date, 1) : date}T${end}Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false })) });
     await createSafeDrop(pool, { sessionId: target.owner.sessionId, locationId: a, category: 'Reg Safe', occurredAt: new Date().toISOString(), pncMachineId: null, amount: { currency: 'USD', minorUnits: '12345' }, idempotencyKey: randomUUID() });
     await page.goto(`/?location=${a}`);
     await expect(page.getByRole('heading', { name: 'Your location, at a glance' })).toBeVisible();
@@ -38,7 +38,7 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
       if (route === '/schedule') {
         expect(await page.locator('.team-calendar-shift').count()).toBeGreaterThanOrEqual(5);
         const firstDay = page.locator('.team-calendar-row > section').filter({ has: page.locator('.team-calendar-shift') }).first();
-        for (const [index, time] of ['8:00 AM', '8:15 AM', '8:20 AM', '3:00 PM', '11:00 PM'].entries()) await expect(firstDay.locator('.team-calendar-shift summary').nth(index)).toContainText(time);
+        for (const [index, time] of ['8:00 AM', '8:15 AM', '9:00 AM', '3:00 PM', '11:00 PM'].entries()) await expect(firstDay.locator('.team-calendar-shift summary').nth(index)).toContainText(time);
         await expect(page.locator('.team-calendar-shift summary').filter({ hasText: 'Overnight' })).toHaveCount(1);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);

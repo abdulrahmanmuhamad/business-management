@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { distinctShifts, unresolvedDutyMessage } from '../../lib/report-duty';
 import { preparePhotoForUpload } from '../photo-upload';
 import { OutlineIcon } from '@bm/ui';
 import { apiGet, apiSend, displayDateTime, displayMoney, minorUnitsToDollars, ApiRequestError, sha256Hex, idempotencyKey, type ApiRecord } from '../module-client-utils';
@@ -76,8 +77,8 @@ export function PncClient({locationId,timezone,canCreate,canReview,membershipId,
  async function submitOwn(event:FormEvent<HTMLFormElement>){event.preventDefault();const data=new FormData(event.currentTarget);const chosen=[data.get('original'),data.get('original_camera')].find((item):item is File=>item instanceof File&&item.size>0);
  if(chosen===undefined){setMessage('Choose a JPEG photo of the report.');return;}
  // The schedule assigns the duty: the employee's one shift in progress that carries it. Nothing is guessed.
- const live=shiftsInProgress(assignments);
- if(live.length!==1){setMessage('Your schedule doesn’t show one shift for this report right now. Ask your manager to check the schedule.');return;}
+ const live=distinctShifts(shiftsInProgress(assignments));
+ if(live.length!==1){setMessage(unresolvedDutyMessage(live.length,'now'));return;}
  const shift=String(live[0]?.id??''),replacement=String(data.get('replacement')??'').trim(),g=generation.current;setBusy(true);setMessage('Uploading the report…');try{
  const file=await preparePhotoForUpload(chosen,3200,0.92);if(g!==generation.current)return;
  const checksum=await sha256Hex(file),signature=JSON.stringify([file.name,file.type,file.size,checksum]);if(g!==generation.current)return;

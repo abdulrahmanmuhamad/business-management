@@ -191,7 +191,7 @@ describe("D-45 calendar publish", () => {
     await expect(publish([{ date: d3, position: 1, spot: 1 }])).rejects.toMatchObject(invalid);
   });
 
-  it("returns double-booking for review and writes nothing until it is acknowledged", async () => {
+  it("refuses double-booking and writes nothing, even when acknowledged (owner, 12 Nov 2026)", async () => {
     await draft(d3, 1, 1, rel("ann")); await draft(d3, 1, 2, rel("ann"));
     const versionsBefore = await versions();
     const review = await publish(null);
@@ -200,9 +200,15 @@ describe("D-45 calendar publish", () => {
     expect(review.conflicts.map((c) => c.kind)).toContain("same_publication");
     expect(await versions()).toEqual(versionsBefore);
     expect((await view(d3, d3)).draft_count).toBe(2);
-    const done = await publish(null, true);
-    expect(done).toMatchObject({ status: "published", assigned: 2 });
-    expect((await spot(d3, 1, 1))?.published?.overlap_approved).toBe(true);
+    // No "publish anyway": an acknowledged publish is refused the same way.
+    const still = await publish(null, true);
+    expect(still.status).toBe("review_required");
+    expect(await versions()).toEqual(versionsBefore);
+    // Taking Ann out of the second spot lets the rest publish.
+    await discardCalendarDrafts(pool, { sessionId: ownerSession, locationId: location, fromDate: d3, throughDate: d3, position: 1, spot: 2 });
+    const done = await publish(null);
+    expect(done).toMatchObject({ status: "published", assigned: 1 });
+    expect((await spot(d3, 1, 1))?.published?.overlap_approved).toBe(false);
   });
 
   it("checks double-booking across locations", async () => {

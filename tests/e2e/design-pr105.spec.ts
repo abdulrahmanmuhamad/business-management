@@ -283,6 +283,22 @@ test('Administration has no section tab bar; Vendors is highlighted on the vendo
   } finally { await pool.end(); }
 });
 
+test('Owner overview: a single location shows the Recorded payouts figure beside the other numbers', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Owner overview payouts'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?location=${location}`);
+    const card = page.locator('.owner-stats article').filter({ has: page.getByRole('heading', { name: 'Recorded payouts' }) });
+    await expect(card).toBeVisible();
+    await expect(card.locator('strong')).toHaveText(/USD \d/u);
+    await expect(card.getByText('Includes authorized Payroll', { exact: false })).toBeVisible();
+    await page.goto('/?location=all');
+    await expect(page.getByRole('heading', { name: 'Recorded payouts' })).toHaveCount(0);
+    await owner.close();
+  } finally { await pool.end(); }
+});
+
 test('Shift pattern: setup summary links to the Shift pattern screen with date, day pattern and one-day staffing', async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Pattern page'), location = target.locations[0];
   try {
@@ -307,6 +323,20 @@ test('Shift pattern: setup summary links to the Shift pattern screen with date, 
     await expect(form.getByRole('button', { name: 'Add a shift' })).toBeVisible();
     await form.getByRole('button', { name: 'Save future pattern' }).click();
     await expect(form.getByRole('status')).toContainText('Shift pattern saved from');
+    await owner.close();
+  } finally { await pool.end(); }
+});
+
+test('Reports: header Generate report button beside the title and the selection form', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Reports header'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/reports?location=${location}`);
+    await expect(page.getByRole('heading', { name: 'Reports', level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Generate report', exact: true })).toHaveCount(2);
+    await expect(page.getByRole('region', { name: 'Report selection' }).getByRole('button', { name: 'Generate report', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Available revisions' })).toBeVisible();
     await owner.close();
   } finally { await pool.end(); }
 });

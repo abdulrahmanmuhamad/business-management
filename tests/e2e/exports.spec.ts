@@ -73,7 +73,7 @@ test('BM-027B transient generation status pauses and explicitly resumes the same
  try{
   await page.goto(`/reports?location=${loc}&period=daily&from=2026-01-01&through=2026-01-01`);
   await page.route('**/api/v1/reports/operations/*',route=>route.fulfill({status:503,contentType:'application/json',body:'{"code":"UNAVAILABLE"}'}),{times:1});
-  await page.getByRole('button',{name:'Generate report',exact:true}).click();await expect(page.getByText('Temporarily unavailable.',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'Generate report',exact:true})).toBeDisabled();
+  await page.getByRole('region',{name:'Report selection'}).getByRole('button',{name:'Generate report',exact:true}).click();await expect(page.getByText('Temporarily unavailable.',{exact:false})).toBeVisible();await expect(page.getByRole('region',{name:'Report selection'}).getByRole('button',{name:'Generate report',exact:true})).toBeDisabled();
   await page.getByRole('button',{name:'Refresh / retry',exact:true}).click();await expect(page.getByRole('article')).toBeVisible();
   expect((await inspect.query('SELECT count(*)::int n FROM bm.reporting_requests WHERE tenant_id=$1',[f.tenantId])).rows[0]?.n).toBe(1);
  }finally{await Promise.all([context.close(),pool.end(),inspect.end()]);}
@@ -83,7 +83,7 @@ test('BM-027B owner OTP desktop generates a report, downloads and reopens real f
  try{
   const settings=await db.getLocationSettings(pool,{sessionId:f.owner.sessionId,locationId:loc});await db.updateLocationSettings(pool,{sessionId:f.owner.sessionId,locationId:loc,command:{expected_version:settings.version,timezone:'America/New_York',business_day_cutoff:'04:00'},idempotencyKey:randomUUID()});
   for(const units of ['9223372036854775807','9223372036854775807','9007199254740993'])await db.createSafeDrop(pool,{sessionId:f.owner.sessionId,locationId:loc,occurredAt:'2026-01-01T12:00:00Z',category:'Reg Safe',pncMachineId:null,amount:{currency:'USD',minorUnits:units},idempotencyKey:randomUUID()});
-  await otp(page,inspect,f.owner);await page.goto(`/reports?location=${loc}&period=daily&from=2026-01-01&through=2026-01-01`);await page.getByRole('button',{name:'Generate report',exact:true}).click();
+  await otp(page,inspect,f.owner);await page.goto(`/reports?location=${loc}&period=daily&from=2026-01-01&through=2026-01-01`);await page.getByRole('region',{name:'Report selection'}).getByRole('button',{name:'Generate report',exact:true}).click();
   await expect(page.getByRole('article',{name:'Selected operational report'})).toBeVisible();await expect(page.locator('.report-table').getByText('18455751272964292607',{exact:true}).first()).toBeVisible();
   const oracle=(await inspect.query("SELECT sum(r.amount_minor_units)::text total FROM bm.safe_drop_revisions r JOIN bm.operation_records h ON h.tenant_id=r.tenant_id AND h.current_revision_id=r.operation_revision_id WHERE r.tenant_id=$1 AND r.location_id=$2 AND h.current_state='active'",[f.tenantId,loc])).rows[0]?.total;expect(oracle).toBe('18455751272964292607');
   await page.screenshot({path:testInfo.outputPath('owner-desktop.png'),fullPage:true});
@@ -119,7 +119,7 @@ test('BM-027B delegated manager OTP at 390px needs separate export rights and pr
   await page.getByRole('button',{name:'Download CSV',exact:true}).click();await expect(page.getByRole('article')).toHaveCount(0);
   await page.getByRole('button',{name:'Refresh / retry',exact:true}).click();await expect(page.getByRole('article')).toBeVisible();await expect(page.getByRole('button',{name:'Download CSV',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'Regenerate selected period',exact:true})).toBeEnabled();
   await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive' WHERE tenant_id=$1 AND employee_membership_id=$2",[f.tenantId,manager.membershipId]);
-  await page.getByRole('button',{name:'Refresh / retry',exact:true}).click();await expect(page.getByRole('article')).toHaveCount(0);await expect(page.getByRole('button',{name:'Generate report',exact:true})).toBeDisabled();
+  await page.getByRole('button',{name:'Refresh / retry',exact:true}).click();await expect(page.getByRole('article')).toHaveCount(0);await expect(page.getByRole('region',{name:'Report selection'}).getByRole('button',{name:'Generate report',exact:true})).toBeDisabled();
  }finally{await Promise.all([pool.end(),inspect.end()]);}
 });
 test('BM-027B selected historical downloads completely traverse over 100 days and enforce safe private response headers',async({browser})=>{
@@ -166,7 +166,7 @@ test('BM-027B transient and delayed responses preserve valid state, cannot resto
   await db.configureLottery(pool,{sessionId:f.owner.sessionId,locationId:loc,enabled:true,expectedVersion:0,idempotencyKey:randomUUID()});
   await expect.poll(async()=>{const response=await owner.request.get(`/api/v1/reports/${id}`,{headers});return (await response.json()).freshness;}).toBe('superseded');
   await page.getByRole('button',{name:'Refresh / retry',exact:true}).click();await expect(page.getByText('Revision 1 · superseded',{exact:true})).toBeVisible();expect(new URL(page.url()).searchParams.get('revision')).toBe(id);
-  await pool.query('DELETE FROM bm_auth.sessions WHERE id=$1',[f.owner.sessionId]);await page.getByRole('button',{name:'Refresh / retry',exact:true}).click();await expect(page.getByRole('article')).toHaveCount(0);await expect(page.getByRole('button',{name:'Generate report',exact:true})).toBeDisabled();
+  await pool.query('DELETE FROM bm_auth.sessions WHERE id=$1',[f.owner.sessionId]);await page.getByRole('button',{name:'Refresh / retry',exact:true}).click();await expect(page.getByRole('article')).toHaveCount(0);await expect(page.getByRole('region',{name:'Report selection'}).getByRole('button',{name:'Generate report',exact:true})).toBeDisabled();
  }finally{await Promise.all([owner.close(),pool.end(),inspect.end()]);}
 });
 test('BM-027B actual support expiry clears the open report and cancels an already delayed download',async({browser})=>{

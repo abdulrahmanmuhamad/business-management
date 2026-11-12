@@ -5,6 +5,7 @@ import {
   apiGet,
   apiSend,
   displayDateTime,
+  ApiRequestError,
   idleState,
   idempotencyKey,
   today,
@@ -16,6 +17,7 @@ import {
 import { authorizedWorkBreaks, editedWorkInstant } from '../../lib/work-record-edit';
 import { locationLocalDateTimeToInstant } from '../../lib/location-local-time';
 import { WorkCorrectionFields } from './work-correction-fields';
+import { ClockedInNow } from './clocked-in-now';
 import { ClockCard } from "./clock-card";
 import { useConfirm } from "../confirm-dialog";
 import { Field, focusFirstInvalid } from "../form-field";
@@ -104,6 +106,14 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     setDenied(true);
     listEpoch.current++; detailEpoch.current++; setAssignments([]); setOwnLocations([]); setOwnTimeLogs([]); setLocationTimeLogs([]); setOwnExceptions([]); setReviewExceptions([]); setSelected(null);
   }
+  // A refused save of the person's OWN time (times outside the shift, the 36-hour window passed) is shown on the form;
+  // the page is cleared only when they are signed out. Management actions still clear on a refusal (lost authority).
+  function submitRefused(error: unknown, own: boolean) {
+    if (!own || error instanceof ApiRequestError && error.status === 401) deny(error);
+  }
+  const refusedText = (error: unknown, fallback: string) => error instanceof ApiRequestError && error.status === 403
+    ? "This was refused. Times must be inside the shift, and your own records can be changed for 36 hours after saving. If neither applies, refresh the page."
+    : error instanceof Error ? error.message : fallback;
   async function load(preserveDetail = false) {
     const g = ++listEpoch.current; detailEpoch.current++;
     if (!preserveDetail) setSelected(null);
@@ -195,6 +205,16 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     if (zone === '') return setStatus({ tone: "error", message: "Your work locations are still loading. Try again in a moment." });
     const times = readTimes(form, zone, `time-${scope}`, formElement);
     if (times === null) return;
+    if (scope === "own" && personal) {
+      // Own time must sit inside the chosen shift; say so on the form instead of letting the server refuse it.
+      const shift = ownTimeAssignments.find(item => String(item.id) === String(form.get("shift_assignment_id") ?? ""));
+      if (shift !== undefined && (Date.parse(times.startsAt) < Date.parse(String(shift.starts_at)) || Date.parse(times.endsAt) > Date.parse(String(shift.ends_at)))) {
+        const text = (value: unknown) => new Date(String(value)).toLocaleString("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+        const message = `Your shift is ${text(shift.starts_at)} to ${text(shift.ends_at)}. Enter times inside it; use Record extra hours for time outside it.`;
+        setTimeErrors(current => ({ ...current, [`time-${scope}`]: Date.parse(times.startsAt) < Date.parse(String(shift.starts_at)) ? { starts_at: message } : { ends_at: message } }));
+        return;
+      }
+    }
     const body = {
       employee_location_id: String(form.get("employee_location_id") ?? ""),
       shift_assignment_id: String(form.get("shift_assignment_id") ?? ""),
@@ -210,7 +230,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       await load();
       setStatus({ tone: "success", message: scope === "own" ? "Own time log submitted." : "Selected-employee time log submitted." });
     } catch (error) {
-      deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Time log was not submitted." });
+      submitRefused(error, scope === "own"); setStatus({ tone: "error", message: refusedText(error, "Time log was not submitted.") });
     } finally {
       setBusy(false);
     }
@@ -238,7 +258,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       await load();
       setStatus({ tone: "success", message: scope === "own" ? "Unscheduled-work request submitted for review." : "Manager unscheduled work submitted." });
     } catch (error) {
-      deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Unscheduled work was not submitted." });
+      submitRefused(error, scope === "own"); setStatus({ tone: "error", message: refusedText(error, "Unscheduled work was not submitted.") });
     } finally {
       setBusy(false);
     }
@@ -304,7 +324,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   async function correctSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected === null) return; const exception = selected.kind.includes("exception");
     const path = selected.kind === "own-log" ? `/api/v1/me/time-logs/${String(selected.record.id)}/corrections` : selected.kind === "manager-log" ? `${endpoints.timeLogs}/${String(selected.record.id)}/corrections` : selected.kind === "own-exception" ? `/api/v1/me/unscheduled-work/${String(selected.record.id)}/corrections` : `/api/v1/unscheduled-work/${String(selected.record.id)}/corrections`;
-    setBusy(true); try { await apiSend(path, "POST", correctedBody(new FormData(event.currentTarget), selected.record, exception), idempotencyKey("workforce-correction")); await load(); setStatus({ tone: "success", message: "Correction saved with the original record retained." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Correction was not saved. Refresh if the record version changed." }); } finally { setBusy(false); }
+    setBusy(true); try { await apiSend(path, "POST", correctedBody(new FormData(event.currentTarget), selected.record, exception), idempotencyKey("workforce-correction")); await load(); setStatus({ tone: "success", message: "Correction saved with the original record retained." }); } catch (error) { submitRefused(error, selected.kind === "own-log" || selected.kind === "own-exception"); setStatus({ tone: "error", message: refusedText(error, "Correction was not saved. Refresh if the record version changed.") }); } finally { setBusy(false); }
   }
 
   async function decideSelected(event: FormEvent<HTMLFormElement>) {
@@ -317,7 +337,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     const notes = String(new FormData(event.currentTarget).get("notes") ?? "");
     if (!(await confirm({ title: "Cancel this unscheduled-work request?", message: "It stays in your history as cancelled.", confirmLabel: "Cancel request", cancelLabel: "Keep it", tone: "danger" })).confirmed) return;
     setBusy(true);
-    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes }, idempotencyKey("unscheduled-cancel")); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Request was not cancelled." }); } finally { setBusy(false); }
+    try { await apiSend(`/api/v1/me/unscheduled-work/${String(selected.record.id)}/cancellation`, "POST", { expected_version: Number(selected.record.version), notes }, idempotencyKey("unscheduled-cancel")); await load(); setStatus({ tone: "success", message: "Unscheduled-work request cancelled." }); } catch (error) { submitRefused(error, true); setStatus({ tone: "error", message: refusedText(error, "Request was not cancelled.") }); } finally { setBusy(false); }
   }
 
   const employeeOptions = employeeLocations.length > 0 ? employeeLocations : ownLocations;
@@ -342,6 +362,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <button className="module-button module-button--secondary" type="button" onClick={() => void load(true)}>Refresh</button>
       </div>
       <Notice state={status} />{personal ? null : <p className="field-note">New work and rate times use the selected work location’s timezone ({timezone} for this location). Ambiguous or nonexistent local times are not accepted.</p>}{teamOnly && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
+      {on('hours') && !personal && capabilities.canViewWeeklyManagement && <ClockedInNow locationId={locationId} timezone={timezone} />}
       {on('hours') && (!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
         managementScope={!personal && capabilities.canViewWeeklyManagement}
         headerAction={!personal && capabilities.canViewWeeklyManagement && capabilities.canCreateManagerTime

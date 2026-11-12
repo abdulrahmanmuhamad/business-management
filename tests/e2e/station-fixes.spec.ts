@@ -107,3 +107,79 @@ test('The owner removes a person from one shift in Team week; overlapping shifts
     await Promise.all([pool.end(), inspect.end()]);
   }
 });
+
+test('The clock is kept on the server: another device sees it, the start can be changed, the manager sees who is in', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const pool = runtimePool(), inspect = inspectionPool();
+  const target = await createHttpTenant(pool, 'Synthetic server clock'), location = target.locations[0];
+  const employee = await createTenantActor(pool, target, 'employee', [location], 'clock-worker');
+  await liveShift(pool, target, location, employee.employeeLocationIds[0] ?? '', -2, 4);
+  const phone = await actorContext(browser, employee, 'UTC'), laptop = await actorContext(browser, employee, 'UTC'), owner = await actorContext(browser, target.owner, 'UTC');
+  try {
+    const page = await phone.newPage();
+    await page.goto(`/workforce?location=${location}`);
+    const clock = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Clock in / Clock out', exact: true }) });
+    await clock.getByRole('button', { name: 'I started earlier' }).click();
+    const earlier = new Date(Date.now() - 3600_000).toISOString().slice(0, 16);
+    await clock.getByLabel('I started at').fill(earlier);
+    await clock.getByRole('button', { name: 'Clock in', exact: true }).click();
+    await expect(clock.getByText('Clocked in since')).toBeVisible();
+    expect((await inspect.query<{ started_at: Date }>('SELECT started_at FROM bm.work_clocks WHERE membership_id=$1', [employee.membershipId])).rows[0]?.started_at.toISOString().slice(0, 16)).toBe(earlier);
+
+    // Another device shows the same running clock.
+    const other = await laptop.newPage();
+    await other.goto(`/workforce?location=${location}`);
+    const otherClock = other.locator('section').filter({ has: other.getByRole('heading', { name: 'Clock in / Clock out', exact: true }) });
+    await expect(otherClock.getByText('Clocked in since')).toBeVisible();
+    await otherClock.getByRole('button', { name: 'Change start time' }).click();
+    const later = new Date(Date.now() - 1800_000).toISOString().slice(0, 16);
+    await otherClock.getByRole('form', { name: 'Change start time' }).getByLabel('Start time').fill(later);
+    await otherClock.getByRole('button', { name: 'Save start time' }).click();
+    await expect(other.getByRole('status').filter({ hasText: 'Start time changed.' })).toBeVisible();
+
+    // The owner sees who is clocked in.
+    const ownerPage = await owner.newPage();
+    await ownerPage.goto(`/workforce?location=${location}`);
+    const now = ownerPage.getByRole('region', { name: 'Clocked in now' });
+    await expect(now).toContainText('clock-worker employee');
+    await expect(now).toContainText('Working');
+
+    // Clock out on the phone (its copy is stale: it refreshes and still saves the time).
+    await page.reload();
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/time-logs' && response.request().method() === 'POST');
+    await clock.getByRole('button', { name: 'Clock out', exact: true }).click();
+    expect((await saved).status()).toBe(201);
+    await expect(page.getByRole('status').filter({ hasText: 'Clocked out. Your time is saved.' })).toBeVisible();
+    await ownerPage.reload();
+    await expect(ownerPage.getByRole('region', { name: 'Clocked in now' })).toContainText('Nobody is clocked in right now.');
+  } finally {
+    await Promise.all([phone.close(), laptop.close(), owner.close()]);
+    await Promise.all([pool.end(), inspect.end()]);
+  }
+});
+
+test('Own time outside the shift is explained on the form; Lottery stays hidden while it is off', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const pool = runtimePool();
+  const target = await createHttpTenant(pool, 'Synthetic hours form'), location = target.locations[0];
+  const employee = await createTenantActor(pool, target, 'employee', [location], 'form-worker');
+  await liveShift(pool, target, location, employee.employeeLocationIds[0] ?? '', -2, 4);
+  const context = await actorContext(browser, employee, 'UTC');
+  try {
+    const page = await context.newPage();
+    await page.goto(`/workforce?location=${location}`);
+    const time = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Enter your time', exact: true }) });
+    const start = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 16), end = new Date(Date.now() - 1800_000).toISOString().slice(0, 16);
+    await time.getByLabel('Start', { exact: true }).fill(start);
+    await time.getByLabel('End', { exact: true }).fill(end);
+    await time.getByRole('button', { name: 'Save my time' }).click();
+    await expect(time.locator('.field-error')).toContainText('Enter times inside it; use Record extra hours for time outside it.');
+    await expect(page.getByText('Access denied or revoked')).toHaveCount(0);
+
+    // Lottery is off at this location: no tab, and no switch for an employee even by its own address.
+    await page.goto(`/operations?location=${location}`);
+    await expect(page.getByRole('navigation', { name: 'Daily modules' }).getByRole('link', { name: 'Lottery' })).toHaveCount(0);
+    await page.goto(`/operations?location=${location}&module=lottery`);
+    await expect(page.getByRole('button', { name: 'Enable Lottery' })).toHaveCount(0);
+  } finally { await context.close(); await pool.end(); }
+});

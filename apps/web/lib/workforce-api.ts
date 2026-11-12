@@ -161,7 +161,24 @@ export function workforceSuccess(value: unknown, status = 200) {
 export function workforceRateLimitError(seconds: number) {
   return workforceError("RATE_LIMITED", 429, "Too many workforce requests.", { "retry-after": Math.max(1, Math.ceil(seconds)).toString() });
 }
+// Our own input checks (TypeError / RangeError from the timekeeping module) are about the times entered: say which.
+const timeProblems: readonly (readonly [string, string])[] = [
+  ["endsAt must be after startsAt.", "The end must be after the start."],
+  ["breaks must be ordered, non-overlapping, and inside the work interval.", "Each break must be inside your start and end, one after another."],
+  ["Breaks must be ordered and inside the work interval.", "Each break must be inside your start and end, one after another."],
+  ["Work interval or breaks are invalid.", "Check the start, end and break times."],
+  ["breaks must contain at most 30 intervals.", "Enter at most 30 breaks."],
+  ["notes exceeds 4000 characters.", "Notes can be at most 4000 characters."]
+];
+function timeRefusal(error: unknown): Response | null {
+  if (!(error instanceof TypeError || error instanceof RangeError)) return null;
+  const found = timeProblems.find(([text]) => error.message === text);
+  return found === undefined ? null : workforceError("INVALID_FIELDS", 422, found[1]);
+}
+
 export function workforceDatabaseError(error: unknown, detail = false): Response {
+  const refusal = timeRefusal(error);
+  if (refusal !== null) return refusal;
   if (error instanceof TimekeepingAuthorizationError) return workforceError("FORBIDDEN", 403, "Workforce access is not authorized.");
   if (error instanceof OperationsConflictError) return workforceError(error.conflictKind, 409, "The request conflicts with current state.");
   if (error instanceof TypeError || error instanceof RangeError) return workforceError("INVALID_FIELDS", 422, "Workforce fields are not semantically valid.");

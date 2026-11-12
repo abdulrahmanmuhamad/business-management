@@ -453,3 +453,16 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
   .locations-table tr { padding: .875rem 0; border-bottom: 1px solid var(--border); }
   .locations-table th, .locations-table td { border: 0; padding: .25rem 0; text-align: left !important; white-space: normal !important; }
 }
+
+/* Schedule screens: Change one shift, Shift pattern (design study 03, R4) */
+.change-shift__grid, .pattern-screen__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+.info-panel { display: grid; gap: .25rem; padding: 1rem 1.125rem; border-radius: .75rem; background: var(--accent-soft, #e1f0ee); color: var(--accent, #096b70); }
+.info-panel p { margin: 0; }
+.pattern-table { width: 100%; border-collapse: collapse; }
+.pattern-table th, .pattern-table td { text-align: left; padding: .875rem 1rem; }
+.pattern-table thead th { background: var(--surface-2, #f4f5f4); font-size: .6875rem; font-weight: 600; color: var(--muted-text); }
+.pattern-table tbody tr + tr { border-top: 1px solid var(--border); }
+.pattern-screen__edit { min-height: 4.25rem; width: 100%; }
+.pattern-screen .form-field textarea { min-height: 5.5rem; }
+.pattern-editor { display: grid; gap: .75rem; }
+@media (max-width: 40rem) { .change-shift__grid, .pattern-screen__grid { grid-template-columns: 1fr; } .pattern-table { min-width: 0; } }

@@ -6,9 +6,10 @@ import { canUseLocationAccessSetup } from '../../lib/operations-admin';
 import { PncSettingsClient } from './pnc-settings-client';
 import { OwnerPeople } from './owner-people';
 import { OwnerLocations } from './owner-locations';
+import { PatternScreenClient } from './pattern-screen-client';
 import { authorize } from '@bm/domain';
 
-interface AdministrationPageProps { readonly searchParams: Promise<{ readonly location?: string | readonly string[]; readonly view?: string }> }
+interface AdministrationPageProps { readonly searchParams: Promise<{ readonly location?: string | readonly string[]; readonly view?: string; readonly screen?: string }> }
 export default async function AdministrationPage({ searchParams }: AdministrationPageProps) {
   const query = await searchParams;
   const view = ['people', 'locations', 'entities', 'modules', 'support'].includes(query.view ?? '') ? query.view as 'people' | 'locations' | 'entities' | 'modules' | 'support' : 'modules';
@@ -29,6 +30,7 @@ export default async function AdministrationPage({ searchParams }: Administratio
       canManageCategories={role === 'primary_owner' || current.policy.grants.some(grant => grant.feature === 'sales_categories' && (grant.locationId === null || grant.locationId === locationId) && grant.actions.includes('edit'))}
       canManageDefinitions={role === 'primary_owner' || current.policy.grants.some(grant => grant.feature === 'sales_categories' && grant.locationId === null && (grant.actions.includes('create') || grant.actions.includes('edit')))} {...(section ? { section } : {})} />;
     if (!ownerWorkspace) return <>{canManageEnrollment(current.policy) && <EnrollmentInvitationsClient />}<PncSettingsClient key={`pnc:${locationId}`} locationId={locationId} />{admin}</>;
+    if (view === 'modules' && query.screen === 'pattern' && (role === 'primary_owner' || role === 'partner')) return <PatternScreenClient key={locationId} locationId={locationId} locationName={location.name} />;
     return <div className="module-stack">
       {view === 'people' ? <OwnerPeople key={`${locationId}:${current.policy.tenantId}`} locationId={locationId} locations={locations} canInvite={canManageEnrollment(current.policy)} canManageMembership={canManageMembership} /> : <>{view !== 'locations' && <header className="owner-heading">{view === 'modules' && <p className="module-eyebrow">Make it yours</p>}<h1>{view === 'modules' ? 'Operational setup' : view === 'entities' ? 'Legal entities' : view === 'support' ? 'Support access' : 'Administration'}</h1><p>{view === 'support' ? 'Owner-approved, time-bounded access. Platform membership never grants business access.' : view === 'modules' ? 'Configure operational categories, modules and source mappings by location.' : 'Keep your business structure clear and your locations connected.'}</p></header>}
         {view === 'locations' && <OwnerLocations locations={locations} primaryOwner={role === 'primary_owner'} currentName={location.name} />}

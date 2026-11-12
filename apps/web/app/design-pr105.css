@@ -479,3 +479,5 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .setup-row small { color: var(--muted-text); line-height: 1.45; }
 .setup-toggle { flex: none; padding-top: .125rem; }
 .setup-toggle input[type="checkbox"] { width: 1.25rem; height: 1.25rem; }
+.owner-table th:first-child, .owner-table td:first-child { min-width: 11rem; }
+.owner-table td:first-child .owner-person > span:not(.owner-avatar), .owner-table td:first-child .owner-person > div { min-width: 0; overflow-wrap: normal; word-break: normal; }

@@ -258,3 +258,51 @@ test('Locations: header action, Location / Entity / Setup table with Open settin
     await owner.close();
   } finally { await pool.end(); }
 });
+
+test('Shift pattern: setup summary links to the Shift pattern screen with date, day pattern and one-day staffing', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Pattern page'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/administration?location=${location}&view=modules`);
+    const summary = page.getByRole('region', { name: /^Shift pattern ·/u });
+    await expect(summary.getByRole('link', { name: 'Edit future pattern' })).toBeVisible();
+    await expect(summary.getByRole('button', { name: 'Save shift pattern' })).toHaveCount(0);
+    await summary.getByRole('link', { name: 'Edit future pattern' }).click();
+    await expect(page.getByRole('heading', { name: 'Shift pattern', level: 1 })).toBeVisible();
+    await expect(page.getByText('Make it yours')).toBeVisible();
+    const form = page.getByRole('form', { name: 'Shift pattern' });
+    await expect(form.getByLabel('Pattern effective date')).toBeVisible();
+    await expect(form.getByLabel('Day pattern')).toBeVisible();
+    await form.getByLabel('Day pattern').selectOption('gas');
+    await expect(form.getByRole('row', { name: /Morning.*6:00 AM.*6:00 PM/u })).toBeVisible();
+    await expect(form.getByRole('row', { name: /Evening.*POS report and PNC report/u })).toBeVisible();
+    await expect(form.getByLabel('People needed on one future day')).toBeVisible();
+    await expect(form.getByLabel('One-day staffing date')).toBeVisible();
+    await form.getByRole('button', { name: 'Edit shift pattern' }).click();
+    await expect(form.getByRole('button', { name: 'Add a shift' })).toBeVisible();
+    await form.getByRole('button', { name: 'Save future pattern' }).click();
+    await expect(form.getByRole('status')).toContainText('Shift pattern saved from');
+    await owner.close();
+  } finally { await pool.end(); }
+});
+
+test('Change one shift: its own screen with assignment, replacement, note and the current-version panel', async ({ browser }) => {
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Change shift page'), location = target.locations[0];
+  try {
+    const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/schedule?location=${location}`);
+    await page.getByRole('button', { name: 'Change a shift', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Change one shift', level: 1 })).toBeVisible();
+    const card = page.getByRole('region', { name: 'Change one published shift' });
+    await expect(card.getByLabel('Published assignment')).toBeVisible();
+    await expect(card.getByLabel('Replacement employee')).toBeVisible();
+    await expect(card.getByLabel('Explanatory note')).toBeVisible();
+    await expect(card.getByText('Review the current version')).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Review shift change' })).toBeDisabled();
+    await card.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('heading', { name: 'Schedule', level: 1 })).toBeVisible();
+    await owner.close();
+  } finally { await pool.end(); }
+});

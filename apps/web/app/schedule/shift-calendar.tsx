@@ -170,7 +170,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
   return <section className="module-card shift-calendar" aria-labelledby="shift-calendar-heading">
     <div className="section-heading-row">
       <div><h2 id="shift-calendar-heading">Shift calendar</h2><p>{locationName} · {timezone}</p></div>
-      {canEdit ? <a className="text-link shift-pattern-link" href={`/administration?location=${locationId}&view=modules`}><OutlineIcon name="setup" />Shift pattern</a> : null}
+      {canEdit ? <a className="text-link shift-pattern-link" href={`/administration?location=${locationId}&view=modules&screen=pattern`}><OutlineIcon name="setup" />Shift pattern</a> : null}
     </div>
     <div className="shift-toolbar">
       <div className="shift-toolbar__nav">

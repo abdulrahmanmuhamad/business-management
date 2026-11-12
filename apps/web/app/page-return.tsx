@@ -32,7 +32,7 @@ export function PageReturn({ role, homeHref, scope }: { readonly role: ShellRole
 
   useEffect(() => {
     const here = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    const identity = `${pathname}?${new URLSearchParams(search).get("module") ?? ""}:${new URLSearchParams(search).get("view") ?? ""}`;
+    const identity = `${pathname}?${new URLSearchParams(search).get("module") ?? ""}:${new URLSearchParams(search).get("view") ?? ""}:${new URLSearchParams(search).get("screen") ?? ""}`;
     let visits = readTrail(scope);
     const last = visits.at(-1), before = visits.at(-2);
     if (root) visits = [{ path: identity, href: here(), title, scroll: 0 }];

@@ -21,10 +21,20 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   useEffect(()=>{const ref=life;return()=>{ref.current++;};},[]);
   useEffect(()=>{const update=()=>setPushState(!('Notification' in window)||!('serviceWorker' in navigator)||!('PushManager' in window)?'Browser push is unsupported here.':Notification.permission==='denied'?'Browser permission is denied. Change it in browser settings before opting in.':Notification.permission==='granted'?'Browser permission is granted. Use Enable push to register this account.':'Browser push is off. Permission is requested only when you choose Enable push.');const timer=window.setTimeout(update,0);window.addEventListener('focus',update);return()=>{window.clearTimeout(timer);window.removeEventListener('focus',update);};},[]);
   useEffect(()=>{if(list.denied||prefs.denied){pending.current=null;detailGeneration.current++;}},[list.denied,prefs.denied]);
+  function destination(detail:NotificationDetail):string|null{
+    const href=detail.href;if(!href)return null;
+    if(managerPersonalWorkspace&&detail.kind==='advance'&&href.split('?')[0]==='/pay')return '/workspace?view=pay';
+    if(managerPersonalWorkspace&&detail.kind==='schedule_change'&&href.split('?')[0]==='/schedule')return '/workspace?view=schedule';
+    return href;
+  }
   async function open(id:string,origin:HTMLButtonElement){
     detailOrigin.current=origin;
     const g=++detailGeneration.current,l=life.current,source=list.data;setSelection(null);setMessage('Loading notification…');
-    try{const value=await apiGet<NotificationDetail>(`/api/v1/me/notifications/${id}`,authority,notificationContext);if(g===detailGeneration.current&&l===life.current){setSelection({detail:value,source});setMessage('');}}
+    try{const value=await apiGet<NotificationDetail>(`/api/v1/me/notifications/${id}`,authority,notificationContext);if(g!==detailGeneration.current||l!==life.current)return;
+      // One tap opens what the notice is about (owner, 12 Nov 2026); it is marked read first. Notices without a page show here.
+      const target=destination(value);
+      if(target){setMessage('Opening…');await apiSend(`/api/v1/me/notifications/${id}`,'PATCH',{read:true},idempotencyKey('notification-read'),authority,notificationContext).catch(()=>undefined);window.location.assign(target);return;}
+      setSelection({detail:value,source});setMessage('');}
     catch(e){if(g!==detailGeneration.current||l!==life.current)return;if(authorityLost(e)){setSelection(null);void list.refresh();}setMessage(authorityLost(e)?'This notification is no longer available.':'Could not load this notification. Select it again to retry.');}
   }
   async function mutate(path?:string,body?:object,method:'PATCH'|'POST'|'DELETE'='PATCH'){
@@ -93,7 +103,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
     <div>{cursor?<button className="module-button module-button--secondary" type="button" onClick={()=>{setCursor(null);setSelection(null);}}>Newest notifications</button>:null}{visible?.next_cursor?<button className="module-button module-button--secondary" type="button" disabled={list.loading} onClick={()=>{setCursor(visible.next_cursor);setSelection(null);}}>Older notifications</button>:null}</div>
     {selected&&!lost?<section ref={focusDetail} tabIndex={-1} className="module-card" aria-label="Notification detail"><h2>{selected.title}</h2>
       {selected.summary?<><p>{selected.summary.business_date} · revision {selected.summary.version}</p><p>{selected.summary.state==='missing_report'?'POS report is missing.':selected.summary.state==='not_recorded'?'Void total has not been recorded.':`Void total: ${displayMoney(selected.summary.void_total)}`}</p><p>Business day ends {selected.summary.ends_at} ({selected.summary.timezone}).</p></>:null}
-      {selected.href?<a href={managerPersonalWorkspace && selected.kind==='advance' && selected.href.split('?')[0]==='/pay' ? '/workspace?view=pay' : managerPersonalWorkspace && selected.kind==='schedule_change' && selected.href.split('?')[0]==='/schedule' ? '/workspace?view=schedule' : selected.href}>Open authorized destination</a>:<p>Published report navigation will be available with reporting.</p>}<button className="module-button module-button--secondary" type="button" onClick={()=>{setSelection(null);detailOrigin.current?.focus();}}>Close detail</button></section>:null}
+      {selected.href?<a href={destination(selected)??selected.href}>Open authorized destination</a>:<p>Published report navigation will be available with reporting.</p>}<button className="module-button module-button--secondary" type="button" onClick={()=>{setSelection(null);detailOrigin.current?.focus();}}>Close detail</button></section>:null}
     <section id="notification-preferences" className="module-card"><h2>Notification preferences</h2>{prefs.loading?<p role="status">Loading preferences…</p>:null}{prefs.error?<p role="alert">{prefs.error}</p>:null}
       {p&&!lost?<><p>Email fallback: {p.email_fallback?'On':'Off'}. Required owner notices remain enabled.</p><button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void mutate('/api/v1/me/notification-preferences',{expected_version:p.version,push_opt_in:p.push_opt_in,email_fallback:!p.email_fallback})}>{p.email_fallback?'Turn off':'Turn on'} optional email fallback</button>
       <p>Push preference: {p.push_opt_in?'On':'Off'}</p></>:null}

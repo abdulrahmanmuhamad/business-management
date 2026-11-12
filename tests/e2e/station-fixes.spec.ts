@@ -183,3 +183,58 @@ test('Own time outside the shift is explained on the form; Lottery stays hidden 
     await expect(page.getByRole('button', { name: 'Enable Lottery' })).toHaveCount(0);
   } finally { await context.close(); await pool.end(); }
 });
+
+test('Employees open the day photos in the viewer; a large-cash notice opens its entry in one tap', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const pool = runtimePool();
+  const target = await createHttpTenant(pool, 'Synthetic day photos'), location = target.locations[0];
+  const author = await createTenantActor(pool, target, 'employee', [location], 'photo-author');
+  const colleague = await createTenantActor(pool, target, 'employee', [location], 'photo-colleague');
+  await liveShift(pool, target, location, author.employeeLocationIds[0] ?? '', -1, 3);
+  const writer = await actorContext(browser, author), reader = await actorContext(browser, colleague), owner = await actorContext(browser, target.owner);
+  try {
+    const page = await writer.newPage();
+    await page.goto(`/operations?location=${location}`);
+    const cash = page.locator('form').filter({ has: page.getByRole('heading', { name: 'New Safe Drop', exact: true }) });
+    await cash.getByLabel('Amount').fill('250.00');
+    const photo = Buffer.from(await page.evaluate(async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 300;
+      const context = canvas.getContext('2d'); if (context === null) throw new Error('No canvas');
+      context.fillStyle = '#f4f1ea'; context.fillRect(0, 0, 400, 300); context.fillStyle = '#222'; context.font = '32px sans-serif'; context.fillText('DROP $250', 40, 150);
+      const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.9); });
+      if (blob === null) throw new Error('No JPEG');
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    }));
+    await cash.locator('input[type=file]').last().setInputFiles({ name: 'slip.jpg', mimeType: 'image/jpeg', buffer: photo });
+    await expect(cash.getByRole('status').filter({ hasText: 'Photo ready.' })).toBeVisible({ timeout: 60_000 });
+    const saving = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/v1/locations/${location}/safe-drops`);
+    await cash.getByRole('button', { name: 'Save Safe Drop' }).click();
+    const saved = await saving; expect(saved.status()).toBe(201);
+    const record = await saved.json() as { id: string };
+
+    // A colleague sees the day's entry with its photo and opens it inside the app.
+    const other = await reader.newPage();
+    await other.goto(`/operations?location=${location}`);
+    const row = other.getByRole('row').filter({ hasText: 'photo-author' });
+    await row.getByRole('button', { name: 'Open photo 1' }).click();
+    const viewer = other.getByRole('dialog', { name: /Photo viewer/u });
+    await expect(viewer).toBeVisible();
+    await expect.poll(async () => viewer.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await expect(viewer.getByRole('link', { name: 'Download' })).toHaveAttribute('href', /\/download$/u);
+    const inline = await other.request.get(`${await viewer.locator('img').getAttribute('src')}`);
+    expect(inline.headers()['content-disposition']).toMatch(/^inline;/u);
+    await viewer.getByRole('button', { name: 'Close' }).click();
+    await expect(viewer).toHaveCount(0);
+
+    // The owner gets the large-cash notice; one tap opens that Safe Drop.
+    const ownerPage = await owner.newPage();
+    await ownerPage.goto('/notifications');
+    await ownerPage.getByRole('button', { name: /A large cash entry was recorded/u }).first().click();
+    await expect(ownerPage).toHaveURL(new RegExp(`open=safe_drop:${record.id}`, 'u'));
+    await expect(ownerPage.getByRole('region', { name: 'Transaction detail' })).toBeVisible();
+    await expect(ownerPage.getByRole('region', { name: 'Transaction detail' }).getByRole('img', { name: 'Photo 1' })).toBeVisible();
+  } finally {
+    await Promise.all([writer.close(), reader.close(), owner.close()]);
+    await pool.end();
+  }
+});

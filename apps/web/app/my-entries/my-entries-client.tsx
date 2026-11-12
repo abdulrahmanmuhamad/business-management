@@ -1,5 +1,6 @@
 "use client";
 import { preparePhotoForUpload } from "../photo-upload";
+import { EntryPhotoGallery } from "../operations/entry-photo-field";
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -265,7 +266,7 @@ export function MyEntriesClient() {
       <dl className="detail-grid"><div><dt>Amount</dt><dd>{money(selected)}</dd></div><div><dt>Business date</dt><dd>{text(selected.business_date)}</dd></div><div><dt>Status</dt><dd>{text(selected.status)}</dd></div><div><dt>Original save</dt><dd>{displayDateTime(selected.original_saved_at)}</dd></div><div><dt>Correction deadline</dt><dd>{displayDateTime(selected.correction_deadline_at)}</dd></div><div><dt>Version</dt><dd>{String(current.version ?? "")}</dd></div></dl>
       {!capability(selected, "can_correct") && !capability(selected, "can_cancel") ? <p className="field-note">This entry can no longer be changed.</p> : null}
       <section className="record-panel"><h3>Attachments</h3>
-        {Array.isArray(current.evidence_ids) && current.evidence_ids.length > 0 ? <ul>{current.evidence_ids.map((value) => <li key={String(value)}><a href={`/api/v1/evidence/${String(value)}/download`}>Download attachment {String(value).slice(0, 8)}</a></li>)}</ul> : <p className="empty-inline">No attachments are linked to this revision.</p>}
+        {Array.isArray(current.evidence_ids) && current.evidence_ids.length > 0 ? <EntryPhotoGallery evidenceIds={current.evidence_ids.map(String)} canView /> : <p className="empty-inline">No attachments are linked to this revision.</p>}
         {capability(selected, "can_correct") ? <form className="module-form" onSubmit={(event) => void uploadEvidence(event)}><Field label="Add attachment"><input name="file" type="file" accept="application/pdf,image/jpeg,image/png,text/csv" required /></Field><p className="field-note">Uploads are bound to this personal record and do not grant former-location evidence access.</p><button className="module-button module-button--secondary" disabled={busy}>Upload for verification</button></form> : null}
         {pendingEvidence === null ? null : <div><p className="field-note">Pending attachment {text(pendingEvidence.id).slice(0, 8)} · {text(pendingEvidence.status ?? pendingEvidence.state)}</p><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => void checkEvidence()}>Check attachment status</button></div>}
       </section>

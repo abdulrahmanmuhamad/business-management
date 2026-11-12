@@ -15,6 +15,7 @@ import {
   evidenceIdempotencyKey,
   evidenceLocationActionAllowed,
   evidenceSensitivityAllowed,
+  inlineViewable,
   isEvidenceJsonRequest,
   readBoundedEvidenceJson
 } from "../../../../lib/evidence-security";
@@ -22,6 +23,7 @@ import { policyPool } from "../../../../lib/server-context";
 
 export {
   contentDisposition,
+  inlineViewable,
   evidenceIdempotencyKey,
   evidenceLocationActionAllowed,
   isEvidenceJsonRequest,

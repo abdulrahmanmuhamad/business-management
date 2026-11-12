@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { PhotoViewer, type ViewerItem } from "../photo-viewer";
 import { preparePhotoForUpload } from "../photo-upload";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey, sha256Hex, uploadEvidenceContent, type ApiRecord } from "../module-client-utils";
 
@@ -138,9 +139,10 @@ export function EntryPhotoField({ label, required, error, photo, onChoose, onCle
   );
 }
 
-/** The photos attached to a Safe Drop or Payout, as thumbnails that open the full file. */
-export function EntryPhotoGallery({ evidenceIds, canView }: { readonly evidenceIds: readonly string[]; readonly canView: boolean }) {
+/** The photos attached to a Safe Drop or Payout, as thumbnails that open in the in-app photo viewer. */
+export function EntryPhotoGallery({ evidenceIds, canView, compact = false }: { readonly evidenceIds: readonly string[]; readonly canView: boolean; readonly compact?: boolean }) {
   const [types, setTypes] = useState<Readonly<Record<string, string>>>({});
+  const [open, setOpen] = useState<number | null>(null);
   const key = evidenceIds.join(",");
   useEffect(() => {
     if (!canView || key === "") return;
@@ -152,21 +154,24 @@ export function EntryPhotoGallery({ evidenceIds, canView }: { readonly evidenceI
     }
     return () => { live = false; };
   }, [canView, key]);
-  if (evidenceIds.length === 0) return <span className="entry-photo__none">No photo attached</span>;
+  if (evidenceIds.length === 0) return <span className="entry-photo__none">No photo{compact ? "" : " attached"}</span>;
   if (!canView) return <span>{evidenceIds.length} attachment{evidenceIds.length === 1 ? "" : "s"} (you need report-file access to open)</span>;
+  const shown = evidenceIds.filter((id) => types[id] !== "denied");
+  const items: ViewerItem[] = shown.map((id, index) => ({ id, mediaType: types[id] ?? "", label: `Photo ${index + 1}` }));
   return (
-    <span className="entry-photo__gallery">
-      {evidenceIds.map((id, index) => {
-        const href = `/api/v1/evidence/${id}/download`;
-        if (types[id] === "denied") return <span key={id} className="entry-photo__none">Photo {index + 1} is not available to you</span>;
+    <span className={`entry-photo__gallery${compact ? " entry-photo__gallery--compact" : ""}`}>
+      {evidenceIds.map((id) => {
+        if (types[id] === "denied") return <span key={id} className="entry-photo__none">Photo not available to you</span>;
+        const position = shown.indexOf(id);
         return (
-          <a key={id} className="entry-photo__link" href={href} target="_blank" rel="noreferrer">
+          <button key={id} type="button" className="entry-photo__link" onClick={() => setOpen(position)} aria-label={`Open photo ${position + 1}`}>
             {types[id]?.startsWith("image/")
-              ? <span className="entry-photo__thumb" role="img" aria-label={`Photo ${index + 1}`} style={{ backgroundImage: `url("${href}")` }} />
-              : <span className="text-link">{types[id] === "application/pdf" ? `Open PDF ${index + 1}` : `Open attachment ${index + 1}`}</span>}
-          </a>
+              ? <span className="entry-photo__thumb" role="img" aria-label={`Photo ${position + 1}`} style={{ backgroundImage: `url("/api/v1/evidence/${id}/download?view=1")` }} />
+              : <span className="text-link">{types[id] === undefined ? "Loading…" : `Open attachment ${position + 1}`}</span>}
+          </button>
         );
       })}
+      {open !== null ? <PhotoViewer items={items} start={open} onClose={() => setOpen(null)} /> : null}
     </span>
   );
 }

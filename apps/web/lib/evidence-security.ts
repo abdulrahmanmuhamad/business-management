@@ -81,12 +81,16 @@ export function evidenceSensitivityAllowed(
   }).allowed;
 }
 
-export function contentDisposition(filename: string): string {
+/** Photos a browser may show in place (owner, 12 Nov 2026: open a photo, not only download it). PDFs still download. */
+const viewableInline = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+export function inlineViewable(mediaType: string): boolean { return viewableInline.has(mediaType.toLowerCase()); }
+
+export function contentDisposition(filename: string, inline = false): string {
   const safeFilename = filename.toWellFormed();
   const fallback = safeFilename.normalize("NFKD").replace(/[^A-Za-z0-9._ -]/gu, "_")
     .replaceAll(/\s+/gu, " ").trim().slice(0, 120) || "evidence-original";
   const encoded = encodeURIComponent(safeFilename).replace(/[!'()*]/gu, (character) =>
     `%${character.charCodeAt(0).toString(16).toUpperCase()}`
   );
-  return `attachment; filename="${fallback.replaceAll('"', "_")}"; filename*=UTF-8''${encoded}`;
+  return `${inline ? "inline" : "attachment"}; filename="${fallback.replaceAll('"', "_")}"; filename*=UTF-8''${encoded}`;
 }

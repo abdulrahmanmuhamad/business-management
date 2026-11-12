@@ -42,7 +42,9 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     ...(!employee || reportDuties?.pos !== false || initialModule === "pos" ? [{ id: "pos" as const, label: employee ? "POS report" : "POS & Sales" }] : []),
     ...(!restaurant ? [{ id: "fuel" as const, label: "Fuel" }] : []),
     ...(ebtAvailable && operations.ebtEnabled ? [{ id: "ebt" as const, label: "EBT" }] : []),
-    ...(operations.lotteryAvailable && (lottery.enabled || operations.canLotterySettings && !restaurant) ? [{ id: "lottery" as const, label: "Lottery" }] : []),
+    // Lottery shows only where it is switched on (Operational setup → Available modules). Someone who may switch it
+    // still reaches the card by its own address (module=lottery) to switch it on or off; employees never can.
+    ...(operations.lotteryAvailable && (lottery.enabled || operations.canLotterySettings && module === "lottery") ? [{ id: "lottery" as const, label: "Lottery" }] : []),
     ...(!restaurant && (!employee || reportDuties?.pnc !== false || initialModule === "pnc") ? [{ id: "pnc" as const, label: employee ? "PNC report" : "PNC Reports & Comparison" }] : [])];
   const selected = modules.some(item => item.id === module) ? module : "cash";
   function navigate(nextDate: string, nextModule: DailyModule) {
@@ -71,7 +73,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       aria-current={selected === item.id ? "page" : undefined} href={`?location=${operations.locationId}&date=${date}&module=${item.id}`}
       onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); navigate(date, item.id); } }}>{item.label}</a>)}</nav>
     {!employee && !operations.ebtEnabled && ebtAvailable && <p className="field-note">EBT is disabled for this location.</p>}
-    {!employee && !lottery.enabled && operations.lotteryAvailable && selected !== "lottery" && <p className="field-note">Lottery is disabled for this location.</p>}
+    
     {!ebtAvailable && <p role="alert">EBT configuration is unavailable. Reload to retry.</p>}
     {!operations.lotteryAvailable && <p role="alert">Lottery configuration is unavailable. Reload to retry.</p>}
     {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>

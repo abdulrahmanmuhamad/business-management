@@ -83,7 +83,7 @@ async function OperationsForLocation({ query, current, locationId, locationName 
     canApprove={baseAllows("approve")} fuelCreate={canCreate && (!employee || live?.allowed === true && live.authority === "published_assignment")}
     fuelShift={live?.authority === "published_assignment" ? live.authorityId : null} ebtAvailable={!("error" in ebt)}
     operations={{ lotteryAvailable: lottery !== null, lotteryEnabled: lottery?.enabled ?? false,
-      lotterySettingsVersion: lottery?.version ?? 0, canLotterySettings: baseAllows("manage_settings"),
+      lotterySettingsVersion: lottery?.version ?? 0, canLotterySettings: baseAllows("manage_settings") && !employee,
       canManageVendors: !employee && authorize(current.policy, { locationId, feature: 'operations', action: 'manage_settings', fields: ['operations.vendors'], mutation: true }).allowed,
       ebtEnabled: "enabled" in ebt && ebt.enabled, locationId, locationName, defaultBusinessDate: defaultDate,
       canView, timezone, businessDayCutoff: about?.business_day_cutoff ?? "00:00:00",

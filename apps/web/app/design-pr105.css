@@ -488,3 +488,5 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .duplicate-records{display:grid;gap:.5rem;margin:.75rem 0}
 .duplicate-records ul{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
 .duplicate-records li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem}
+.clocked-in-list{list-style:none;margin:0;padding:0;display:grid;gap:.5rem}
+.clocked-in-list li{display:grid;gap:.125rem}

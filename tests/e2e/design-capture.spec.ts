@@ -41,7 +41,8 @@ test('Design captures: main pages by role, size and theme', async ({ browser }) 
     ['schedule', `/schedule${q}`], ['hours', `/workforce${q}`], ['pay', `/pay${q}`], ['notifications', '/notifications'], ['security', '/account/security']] as const;
   const management = [...shared, ['lottery', `/operations${q}&module=lottery`], ['reports', `/reports${q}`], ['settings', `/settings${q}`], ['workspace', `/workspace${q}`],
     ['people', `/administration${q}&view=people`], ['locations', `/administration${q}&view=locations`], ['setup', `/administration${q}&view=modules`],
-    ['entities', `/administration${q}&view=entities`], ['support', `/administration${q}&view=support`]] as const;
+    ['entities', `/administration${q}&view=entities`], ['support', `/administration${q}&view=support`],
+    ['pattern', `/administration${q}&view=modules&screen=pattern`], ['vendors', `/operations${q}&module=cash&section=vendors`]] as const;
   const plans = [['employee', employee, [...shared, ['entries', '/my-entries'] as const]], ['manager', manager, management], ['owner', target.owner, management]] as const;
   mkdirSync(resolve(output ?? '.'), { recursive: true });
   try {
@@ -53,9 +54,10 @@ test('Design captures: main pages by role, size and theme', async ({ browser }) 
         for (const [name, path] of pages) {
           if (only.length > 0 && only.some(item => item.startsWith('page:')) && !only.includes(`page:${name}`)) continue;
           for (const [size, width, height] of sizes) {
-            if (theme === 'dark' && size !== 'desktop') continue;
             await page.setViewportSize({ width, height });
             await page.goto(path).catch(() => null); await page.waitForLoadState('networkidle').catch(() => undefined);
+            const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+            if (sideways > 1) console.log(`OVERFLOW ${role} ${name} ${size} ${theme} +${sideways}px`);
             await page.screenshot({ path: resolve(output ?? '.', `${name}-${role}-${size}-${theme}.png`), fullPage: true });
           }
         }

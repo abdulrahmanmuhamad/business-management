@@ -30,6 +30,8 @@ import {
 interface ScheduleClientProps {
   readonly initialDate?: string;
   readonly managerPresentation?: boolean;
+  /** Owner or partner (not support): sees and removes shifts outside the calendar. */
+  readonly canCleanSchedule?: boolean;
   /** The retired weekday-pattern template builder; reachable only with ?builder=legacy. */
   readonly showLegacyBuilder?: boolean;
   readonly locationId: string;
@@ -135,7 +137,7 @@ function Notice({ state }: { readonly state: ApiState }) {
 }
 
 export function ScheduleClient({
-  initialDate = "", managerPresentation = false, showLegacyBuilder = false,
+  initialDate = "", managerPresentation = false, showLegacyBuilder = false, canCleanSchedule = false,
   locationId, locationName, timezone, canViewLocation, canBuildSchedule, canPublishSchedule,
   canOverrideAssignment, canGrantCoverage, canViewCoverage, canRevokeCoverage
 }: ScheduleClientProps) {
@@ -794,7 +796,7 @@ export function ScheduleClient({
         {...(canGrantCoverage ? { onCoverShift: (interval: { readonly start: string; readonly end: string }) => {
           setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false); setPanel('coverage');
         } } : {})} />}
-      {managerPresentation && canViewLocation && !subScreen && <OutsideCalendarShifts locationId={locationId} onChanged={async () => { await load(); setCalendarKey(value => value + 1); }} />}
+      {managerPresentation && canCleanSchedule && canViewLocation && !subScreen && <OutsideCalendarShifts locationId={locationId} onChanged={async () => { await load(); setCalendarKey(value => value + 1); }} />}
       {managerPresentation && canViewLocation && !subScreen && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} locationId={locationId} canRemove={canPublishSchedule} onRemoved={async () => { await load(); setCalendarKey(value => value + 1); }} />}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>

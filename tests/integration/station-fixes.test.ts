@@ -222,11 +222,24 @@ describe("end an extra work record (existing duplicates)", () => {
     await inspect.query(`INSERT INTO bm.work_clocks (tenant_id,id,location_id,membership_id,employee_location_assignment_id,kind,source_id,source_starts_at,source_ends_at,started_at)
                          VALUES ($1,$2,$3,$4,$5,'shift',$6,$7,$8,$7)`,
       [tenant, clockId, builderLocation, who("dup").member, r2, dupShift?.id, dupShift?.resolved_start_at, dupShift?.resolved_end_at]);
+    // Saved work on a duplicate shift (an entry stands in for a time entry) does not block the cleanup (owner, 12 Nov 2026):
+    // that shift is kept exactly as it is, every other duplicate shift is removed.
+    const keptShift = (await inspect.query<{ id: string; resolved_start_at: Date; resolved_end_at: Date }>(
+      `SELECT id, resolved_start_at, resolved_end_at FROM bm.shift_assignments WHERE employee_location_assignment_id=$1 AND state='published'
+        AND id <> $2 ORDER BY resolved_start_at LIMIT 1`, [r2, dupShift?.id])).rows[0];
+    const dayId = randomUUID();
+    await inspect.query(`INSERT INTO bm.business_days (tenant_id,id,location_id,business_date,starts_at,ends_at,timezone_snapshot,business_day_cutoff_snapshot,currency_snapshot,currency_precision_snapshot,location_configuration_version)
+                         VALUES ($1,$2,$3,$4,$5,$6,'UTC','00:00','USD',2,1)`,
+      [tenant, dayId, builderLocation, keptShift?.resolved_start_at.toISOString().slice(0, 10), keptShift?.resolved_start_at, keptShift?.resolved_end_at]);
+    await inspect.query("INSERT INTO bm.ebt_days (tenant_id,location_id,business_day_id) VALUES ($1,$2,$3)", [tenant, builderLocation, dayId]);
+    await inspect.query(`INSERT INTO bm.ebt_day_shifts (tenant_id,location_id,business_day_id,shift_assignment_id,starts_at,ends_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [tenant, builderLocation, dayId, keptShift?.id, keptShift?.resolved_start_at, keptShift?.resolved_end_at]);
     const result = await end(r2);
     expect((await inspect.query<{ status: string }>("SELECT status FROM bm.work_clocks WHERE id=$1", [clockId])).rows[0]?.status).toBe("cancelled");
-    expect(result).toMatchObject({ status: "ended", record_id: r2, removed_shifts: 2 });
+    expect(result).toMatchObject({ status: "ended", record_id: r2, removed_shifts: 1, kept_shifts: 1 });
+    expect((await inspect.query<{ state: string }>("SELECT state FROM bm.shift_assignments WHERE id=$1", [keptShift?.id])).rows[0]?.state).toBe("published");
     expect((await version(r2))?.status).toBe("inactive");
-    expect(await liveShifts(r2)).toHaveLength(0);
+    expect(await liveShifts(r2)).toHaveLength(1);
     expect(await liveShifts(r1)).toHaveLength(2);
     await expect(end(r1)).rejects.toMatchObject({ code: "BM422", message: expect.stringMatching(/only work record/u) });
   });

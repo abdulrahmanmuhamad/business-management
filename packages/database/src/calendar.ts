@@ -241,6 +241,7 @@ export interface EndDuplicateRecordResult {
   readonly record_id: string;
   readonly version: number;
   readonly removed_shifts: number;
+  readonly kept_shifts: number;
   readonly dropped_drafts: number;
 }
 

@@ -52,8 +52,8 @@ describe("V1 daily-operations focused QA remediation", () => {
     const historical053 = join(directory, "historical-053.env");
     const unsupported = join(directory, "unsupported.env");
     try {
-      writeFileSync(candidate, releaseRecord("b".repeat(40), "132_end_record_with_open_clock.sql", "candidate"));
-      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), "132_end_record_with_open_clock.sql", "candidate", true));
+      writeFileSync(candidate, releaseRecord("b".repeat(40), "133_end_record_keeps_saved_work.sql", "candidate"));
+      writeFileSync(candidateWithoutMailEgress, releaseRecord("b".repeat(40), "133_end_record_keeps_saved_work.sql", "candidate", true));
       writeFileSync(historical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(fabricatedHistorical, releaseRecord("6b321e3477aadf89f2b7b7727898f296a5a66fbd", "052_v1_controlled_user_enrollment.sql", "old"));
       writeFileSync(mismatchedHistorical, releaseRecord("a".repeat(40), "052_v1_controlled_user_enrollment.sql", "old", true));
@@ -65,8 +65,8 @@ describe("V1 daily-operations focused QA remediation", () => {
       for (const [from, to, reason] of [
         ["BM_RELEASE_SHA=" + "b".repeat(40), "BM_RELEASE_SHA=wrong", "Release identity is invalid."],
         [`BM_WEB_IMAGE=registry.invalid/candidate-web@${digest("a")}`, `BM_WEB_IMAGE=registry.invalid/candidate-web@${digest("f")}`, "WEB image is not bound to its digest."],
-        ["132_end_record_with_open_clock.sql", "073_pnc_genuine_image_adapter.sql", "Release migration head is invalid."],
-        ["132_end_record_with_open_clock.sql", "072_mg05_capture_security_invalidation.sql", "Release migration head is invalid."]
+        ["133_end_record_keeps_saved_work.sql", "073_pnc_genuine_image_adapter.sql", "Release migration head is invalid."],
+        ["133_end_record_keeps_saved_work.sql", "072_mg05_capture_security_invalidation.sql", "Release migration head is invalid."]
       ] as const) {
         writeFileSync(candidate, validCandidate.replace(from, to));
         const rejected = run(candidate);
@@ -108,7 +108,7 @@ describe("V1 daily-operations focused QA remediation", () => {
     const directory = mkdtempSync(join(tmpdir(), "bm-current-provenance-"));
     try {
       const record = join(directory, "candidate.env");
-      writeFileSync(record, releaseRecord("b".repeat(40), "132_end_record_with_open_clock.sql", "candidate"));
+      writeFileSync(record, releaseRecord("b".repeat(40), "133_end_record_keeps_saved_work.sql", "candidate"));
       // Execute actual common.sh identity checks with synthetic local image
       // inspection and public Caddyfile hash. No Docker daemon is contacted.
       const script = `source "$1"
@@ -175,7 +175,7 @@ validate_release_images "$2"
       }
       writeFileSync(join(bin, "preflight.sh"), `#!/usr/bin/env bash\nset -Eeuo pipefail\nsource "$(cd -- "$(dirname -- "${"${BASH_SOURCE[0]}"}")" && pwd -P)/common.sh"\nrequire_files\n`);
       chmodSync(join(bin, "preflight.sh"), 0o755);
-      writeFileSync(candidate, releaseRecord(candidateSha, "132_end_record_with_open_clock.sql", "candidate"));
+      writeFileSync(candidate, releaseRecord(candidateSha, "133_end_record_keeps_saved_work.sql", "candidate"));
       writeFileSync(join(releaseStore, "current.env"), releaseRecord(oldSha, "052_v1_controlled_user_enrollment.sql", "old", true));
       writeFileSync(secrets, "POSTGRES_DATABASE=synthetic\n");
       writeFileSync(deployment, "COMPOSE_PROJECT_NAME=bm_qa_release\nBM_MAIL_EGRESS_NETWORK=laila26-staging-mail-egress\n");

@@ -507,3 +507,91 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .outside-calendar { border-left: 4px solid var(--warning, #c98a1b); }
 .outside-calendar__list { margin: 0.5rem 0 1rem; padding-left: 1.2rem; display: grid; gap: 0.35rem; }
 .team-calendar-shift--continued { opacity: 0.6; border-style: dashed; }
+
+/* Fuel ledger (owner, 13 Nov 2026): tanks, daily entry, delivery pop-up, monthly reconciliation, Fuel setup. */
+.fuel-ledger { display: grid; gap: var(--space-5); }
+.fuel-ledger__head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-4); flex-wrap: wrap; }
+.fuel-ledger__eyebrow { margin: 0; color: var(--muted-text); font-size: var(--text-sm); }
+.fuel-ledger__title { margin: 4px 0 0; font-size: 1.75rem; }
+.fuel-ledger__day, .fuel-ledger__rec-tools { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+.fuel-ledger__step { min-width: 44px; min-height: 44px; padding: 0; font-size: 1.1rem; }
+.fuel-ledger__date { font-weight: 600; min-width: 150px; text-align: center; }
+.fuel-ledger__month { min-width: 130px; text-align: center; }
+.fuel-ledger__section-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }
+.fuel-ledger__section-head h2, .fuel-ledger__rec-head h2 { margin: 0; }
+.fuel-ledger__tanks { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-4); margin-top: var(--space-3); }
+.fuel-ledger__tank { display: flex; gap: var(--space-4); align-items: center; border: 1px solid var(--border); border-radius: 12px; padding: var(--space-4); }
+.fuel-ledger__gauge { width: 64px; height: 120px; border: 2px solid var(--control-border); border-radius: 12px; position: relative; overflow: hidden; background: var(--surface-3); flex-shrink: 0; }
+.fuel-ledger__fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); transition: height .3s ease; }
+.fuel-ledger__fill--low { background: var(--warning); }
+.fuel-ledger__tank-text { display: grid; gap: 4px; }
+.fuel-ledger__tank-now { font-size: 1.6rem; font-weight: 700; }
+.fuel-ledger__tank-now small { font-size: var(--text-sm); font-weight: 500; color: var(--muted-text); }
+.fuel-ledger__entry { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); }
+.fuel-ledger__group { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
+.fuel-ledger__group legend { font-weight: 700; margin-bottom: var(--space-2); }
+.fuel-ledger__field { display: grid; grid-template-columns: 120px 1fr; align-items: center; gap: var(--space-3); }
+.fuel-ledger__field input, .fuel-ledger__delivery-row input, .fuel-setup__size { min-height: 44px; border: 1px solid var(--control-border); border-radius: 8px; padding: 0 12px; font-size: 15px; text-align: right; background: var(--surface); color: var(--text); }
+.fuel-ledger__split { margin: 4px 0 0; background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 10px; padding: 10px 14px; font-size: var(--text-sm); }
+.fuel-ledger__actions { display: flex; gap: var(--space-3); justify-content: flex-end; flex-wrap: wrap; }
+.fuel-ledger__start { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-3); align-items: end; }
+.fuel-ledger__dialog { width: min(600px, calc(100vw - 32px)); border: 0; border-radius: 16px; padding: 28px; box-shadow: 0 20px 50px rgba(16, 36, 58, .25); background: var(--surface); color: var(--text); }
+.fuel-ledger__dialog::backdrop { background: rgba(16, 36, 58, .55); }
+.fuel-ledger__dialog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-3); }
+.fuel-ledger__dialog-head h2 { margin: 0; }
+.fuel-ledger__close { min-width: 44px; min-height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.fuel-ledger__delivery-grid { display: grid; grid-template-columns: 120px repeat(2, minmax(0, 1fr)); gap: 12px 14px; align-items: center; }
+.fuel-ledger__delivery-row { display: contents; }
+.fuel-ledger__col { font-size: 13px; font-weight: 600; color: var(--muted-text); }
+.fuel-ledger__delivered { margin: 6px 0 0; padding-left: 1.1rem; display: grid; gap: 4px; font-size: var(--text-sm); }
+.fuel-ledger__delivered .text-button { margin-left: var(--space-2); }
+.fuel-ledger__rec-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.fuel-ledger__tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin: var(--space-3) 0; flex-wrap: wrap; }
+.fuel-ledger__tab { min-height: 44px; padding: 0 18px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--muted-text); font: inherit; cursor: pointer; }
+.fuel-ledger__tab[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 700; }
+.fuel-ledger__table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+.fuel-ledger__table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.fuel-ledger__table th, .fuel-ledger__table td { padding: 7px 12px; text-align: right; white-space: nowrap; border-top: 1px solid var(--border); }
+.fuel-ledger__table thead th { background: var(--surface-3); border-top: 0; white-space: normal; vertical-align: bottom; }
+.fuel-ledger__table tbody th, .fuel-ledger__table tfoot th { text-align: left; font-weight: 600; }
+.fuel-ledger__table tfoot td, .fuel-ledger__table tfoot th { background: var(--surface-3); font-weight: 700; }
+.fuel-ledger__calc { color: var(--muted-text); }
+.fuel-ledger__loss { color: var(--danger); font-weight: 600; }
+.fuel-ledger__gain { color: var(--success); font-weight: 600; }
+.fuel-ledger__today { background: var(--warning-bg); }
+.fuel-ledger__empty { color: var(--control-border); }
+.fuel-ledger__overridden { background: var(--info-bg); }
+.fuel-ledger__cell { width: 90px; min-height: 36px; border: 1px solid var(--control-border); border-radius: 6px; padding: 0 8px; text-align: right; font: inherit; background: var(--surface); color: var(--text); }
+.fuel-ledger__totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); margin-top: var(--space-4); }
+.fuel-ledger__total { border: 1px solid var(--border); border-radius: 12px; padding: var(--space-4); display: grid; gap: 6px; }
+.fuel-ledger__total strong { font-size: 1.35rem; }
+.fuel-ledger__check { border-color: var(--success-border); background: var(--success-bg); color: var(--success-text); }
+.fuel-ledger__check strong { font-size: 1rem; }
+.fuel-ledger__check--failed { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-text); }
+.fuel-ledger__explanation { margin-top: var(--space-4); }
+.fuel-ledger__explanation textarea { border: 1px solid var(--control-border); border-radius: 8px; padding: 10px 12px; font: inherit; background: var(--surface); color: var(--text); }
+.fuel-setup__head { display: flex; justify-content: space-between; align-items: center; }
+.fuel-setup__head h2 { margin: 0; }
+.fuel-setup__grid { display: grid; grid-template-columns: 220px 260px 1fr; gap: 14px 24px; align-items: center; margin-top: var(--space-3); }
+.fuel-setup__col { font-size: 13px; font-weight: 600; color: var(--muted-text); }
+.fuel-setup__type { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.fuel-setup__type input { width: 18px; height: 18px; accent-color: var(--accent); }
+.fuel-setup__mid { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
+.fuel-setup__mid label { display: flex; gap: 12px; align-items: flex-start; }
+.fuel-setup__mid input[type="radio"] { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); }
+.fuel-setup__mid-size { display: grid !important; grid-template-columns: 220px 260px; align-items: center; }
+.fuel-setup .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 760px) {
+  .fuel-ledger__entry, .fuel-ledger__totals { grid-template-columns: 1fr; }
+  .fuel-ledger__tanks { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
+  .fuel-ledger__tank { flex-direction: column; text-align: center; padding: 12px 8px; gap: 6px; }
+  .fuel-ledger__gauge { width: 40px; height: 76px; border-radius: 9px; }
+  .fuel-ledger__tank-now { font-size: 1rem; }
+  .fuel-ledger__tank-text .field-note { display: none; }
+  .fuel-ledger__field { grid-template-columns: 96px 1fr; }
+  .fuel-ledger__day { width: 100%; }
+  .fuel-ledger__day .module-button:last-child { margin-left: auto; }
+  .fuel-setup__grid, .fuel-setup__mid-size { grid-template-columns: 1fr !important; }
+}
+.fuel-ledger__value { text-align: right; font-variant-numeric: tabular-nums; }
+.fuel-ledger__field { margin: 0; }

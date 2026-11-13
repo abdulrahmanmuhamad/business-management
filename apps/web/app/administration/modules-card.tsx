@@ -20,6 +20,6 @@ export function ModulesCard({ locationId }: { readonly locationId: string }) {
   return <section className="module-card setup-card" aria-labelledby="available-modules-heading"><h2 id="available-modules-heading">Available modules</h2>
     <ModuleRow locationId={locationId} module="ebt" title="EBT" note="Payment/tender breakdown only; never additive sales." />
     <ModuleRow locationId={locationId} module="lottery" title="Lottery" note="Keep each Actual − Registered comparison separate." />
-    {fuel.data && <div className="setup-actions"><a className="module-button module-button--secondary" href={`/settings?location=${locationId}#fuel-setup`}>Fuel types and tank sizes</a></div>}
+    {fuel.data && <div className="setup-actions"><a className="module-button module-button--secondary" href={`/settings?location=${locationId}#fuel-setup`}>Fuel setup</a></div>}
   </section>;
 }

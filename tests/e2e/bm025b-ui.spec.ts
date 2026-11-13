@@ -46,9 +46,16 @@ for (const width of [1280, 390]) {
       const ebt = `/api/v1/locations/${loc}/ebt/settings`; await page.getByLabel('Enable EBT', { exact: true }).check();
       await settled(page, ebt, () => page.getByRole('button', { name: 'Save EBT module', exact: true }).click(), 'POST');
       expect(await (await context.request.get(ebt, { headers })).json()).toMatchObject({ enabled: true });
-      await page.getByLabel('Fuel label', { exact: true }).fill('Synthetic Regular');
-      await settled(page, `/api/v1/locations/${loc}/fuel/grades`, () => page.getByRole('button', { name: 'Save Fuel configuration', exact: true }).click(), 'POST', 201);
-      await expect(page.getByRole('option', { name: 'Synthetic Regular (grade)' })).toHaveCount(1);
+      // Fuel setup (owner, 13 Nov 2026): Regular and Premium always on, Diesel optional, Mid grade split, a size per tank.
+      const setup = page.locator('form#fuel-setup');
+      await setup.getByLabel('Regular tank size', { exact: true }).fill('12,000');
+      await setup.getByLabel('Diesel', { exact: true }).check();
+      await setup.getByLabel('Diesel tank size', { exact: true }).fill('8,000');
+      await setup.getByLabel(/sells Mid grade but has no Mid grade tank/u).check();
+      await expect(setup.getByText('Regular +200 gal, Premium +100 gal')).toBeVisible();
+      await settled(page, `/api/v1/locations/${loc}/fuel-ledger/settings`, () => setup.getByRole('button', { name: 'Save fuel setup', exact: true }).click(), 'PUT', 200);
+      const ledger = await (await context.request.get(`/api/v1/locations/${loc}/fuel-ledger?through=2026-01-01`, { headers })).json();
+      expect(ledger.settings).toMatchObject({ version: 1, diesel_enabled: true, mid_mode: 'split', capacities: { regular: 12000, diesel: 8000 } });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       await page.evaluate(() => window.scrollTo(0, 0)); await page.screenshot({ path: info.outputPath(`owner-settings-${width}.png`), fullPage: true });
       await page.goto(`/operations?location=${loc}&date=${historicalDate}&module=cash`); await expect(page.getByText('USD 12.34', { exact: true }).first()).toBeVisible();

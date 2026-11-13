@@ -7,55 +7,45 @@ for (const width of [1280, 390]) test(`BM-024B persisted Fuel, date context and 
   const context = await actorContext(browser, target.owner), location = target.locations[0] ?? "";
   try {
     const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
-    const date = new Date().toISOString().slice(0, 10);
+    const headers = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" }, root = `/api/v1/locations/${location}/fuel-ledger`;
+    const date = (await (await context.request.get(`${root}?through=2026-01-01`, { headers })).json() as { today: string }).today;
     await page.goto(`/operations?location=${location}&date=${date}&module=fuel`);
     await expect(page.getByRole("heading", { name: /^(Daily Operations|Transactions)$/u })).toBeVisible();
-    const card = page.getByRole("region", { name: "Gas readings" });
-    const table = card.getByRole("table");
-    await expect(table.getByRole("columnheader", { name: "Regular", exact: true })).toBeVisible();
-    await expect(table.getByRole("columnheader", { name: "Premium", exact: true })).toBeVisible();
-    await card.getByLabel("Opening · Regular", { exact: true }).fill("8500");
-    await card.getByLabel("Delivery · Regular", { exact: true }).fill("5000");
-    await card.getByLabel("Closing · Regular", { exact: true }).fill("9250");
-    // Sales is calculated as soon as the numbers are typed and cannot be typed itself.
-    await expect(card.getByLabel("Sales · Regular", { exact: true })).toHaveText("4,250");
-    await expect(card.getByRole("textbox", { name: /Sales/u })).toHaveCount(0);
-    await card.getByRole("button", { name: "Save readings", exact: true }).click();
-    await expect(card.getByRole("status").filter({ hasText: "Readings saved." })).toBeVisible();
-    await expect(card.getByLabel("Sales · Regular", { exact: true })).toHaveText("4,250");
-    await expect(card.getByLabel("Difference · Regular", { exact: true })).toHaveText("—");
-    // Sales is stored with the day's readings, and the deliveries are confirmed by the closing.
-    const root = `/api/v1/locations/${location}/fuel`, headers = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" };
-    const configuration = await (await context.request.get(root + "/grades", { headers })).json() as { items: { id: string; kind: string; grade_id: string; label: string }[] };
-    const regular = configuration.items.find(item => item.kind === "tank" && item.label === "Regular tank"); if (!regular) throw Error("Missing Regular tank");
-    const worksheet = await (await context.request.get(`${root}?business_date=${date}&grade_id=${regular.grade_id}&tank_id=${regular.id}`, { headers })).json() as Record<string, unknown>;
-    expect(worksheet).toMatchObject({ opening: "8500", sold: "4250", measured_closing: "9250", status: "complete" });
-    // Correcting a saved reading asks for a reason; Sales follows.
-    await card.getByLabel("Opening · Regular", { exact: true }).fill("8501");
-    await card.getByRole("button", { name: "Save readings", exact: true }).click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByLabel("Reason for the change").fill("Synthetic daily correction");
-    await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
-    await expect(card.getByRole("status").filter({ hasText: "Readings saved." })).toBeVisible();
-    await expect(card.getByLabel("Sales · Regular", { exact: true })).toHaveText("4,251");
-    const history = card.getByRole("button", { name: "History: Regular", exact: true });
-    await history.click();
-    await expect(card.getByRole("heading", { name: "Reading history · Regular" })).toBeVisible();
-    await expect(card.getByText(/opening: 8,500 gal · revision 1/u)).toBeVisible();
-    await expect(card.getByText(/opening: 8,501 gal · revision 2 · active/u)).toBeVisible();
+    const card = page.getByRole("region", { name: "Fuel", exact: true });
+    // First use: the owner sets the starting inventory once.
+    const start = card.getByRole("region", { name: "Starting inventory" });
+    await start.getByLabel("Start date", { exact: true }).fill(date);
+    await start.getByLabel("Regular opening (gal)", { exact: true }).fill("8,500");
+    await start.getByLabel("Premium opening (gal)", { exact: true }).fill("3,000");
+    await start.getByRole("button", { name: "Save starting inventory", exact: true }).click();
+    await expect(card.getByRole("region", { name: "Tanks now" })).toContainText("8,500");
+    // A delivery: net counts, gross is kept.
+    await card.getByRole("button", { name: "Record delivery", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Record delivery" });
+    await dialog.getByLabel("Regular gross gallons", { exact: true }).fill("5,040");
+    await dialog.getByLabel("Regular net gallons", { exact: true }).fill("5,000");
+    await dialog.getByRole("button", { name: "Submit delivery", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(card.getByRole("region", { name: "Tanks now" })).toContainText("13,500");
+    // The day's sales and closing.
+    const day = card.getByRole("region", { name: /sales and closing/u });
+    await day.getByRole("group", { name: "Gallons sold" }).getByLabel("Regular", { exact: true }).fill("4,250");
+    await day.getByRole("group", { name: /Closing inventory/u }).getByLabel("Regular", { exact: true }).fill("9,250");
+    await day.getByRole("button", { name: "Save today's numbers", exact: true }).click();
+    await expect(page.getByText("Saved. The table is updated.")).toBeVisible();
+    const table = card.getByRole("region", { name: "Monthly inventory reconciliation" }).getByRole("table");
+    const row = table.getByRole("row").filter({ hasText: "today" });
+    await expect(row).toContainText("8,500"); await expect(row).toContainText("5,000"); await expect(row).toContainText("4,250");
+    await expect(row.getByRole("cell").nth(3)).toHaveText("9,250");
+    // Owners edit any cell with Edit table; the formulas follow.
+    const reconciliation = card.getByRole("region", { name: "Monthly inventory reconciliation" });
+    await reconciliation.getByRole("button", { name: "Edit table", exact: true }).click();
+    await table.getByRole("row").filter({ hasText: "today" }).getByLabel(/ water$/u).fill("2");
+    await table.getByRole("row").filter({ hasText: "today" }).getByLabel(/ closing$/u).fill("9,240");
+    await reconciliation.getByRole("button", { name: "Save table changes", exact: true }).click();
+    await expect(page.getByText("Table saved. Later days were recalculated.")).toBeVisible();
+    await expect(table.getByRole("row").filter({ hasText: "today" })).toContainText("−10");
     await page.screenshot({ path: info.outputPath(`daily-fuel-${width}.png`), fullPage: true });
-    await card.getByRole("button", { name: "Close history", exact: true }).click();
-    await expect(history).toBeFocused();
-    // Owners set tank sizes and add fuel types.
-    await card.getByText("Fuel types and tank sizes").click();
-    const regularRow = card.getByRole("form", { name: "Fuel type Regular" });
-    await regularRow.getByLabel("Tank size (gallons)").fill("10,000");
-    await regularRow.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(card.getByRole("listitem").filter({ hasText: "Regular" })).toContainText("9,250 gal of 10,000 (92%)");
-    const add = card.getByRole("form", { name: "Add a fuel type" });
-    await add.getByLabel("New fuel type").fill("Diesel"); await add.getByLabel("Tank size (gallons)").fill("6000");
-    await add.getByRole("button", { name: "Add fuel type", exact: true }).click();
-    await expect(table.getByRole("columnheader", { name: "Diesel", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("link", { name: "POS & Sales", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`date=${date}.*module=pos`));
@@ -87,14 +77,14 @@ test("BM-024B delayed persisted Fuel response cannot restore a closed module", a
   const held = new Promise<void>(resolve => { release = resolve; }), requested = new Promise<void>(resolve => { entered = resolve; });
   try {
     const page = await context.newPage(), location = target.locations[0];
-    await page.route(url => url.pathname === `/api/v1/locations/${location}/fuel/day`, async route => {
+    await page.route(url => url.pathname === `/api/v1/locations/${location}/fuel-ledger`, async route => {
       const response = await route.fetch(); entered(); await held; await route.fulfill({ response });
     });
     await page.goto(`/operations?location=${location}&module=fuel`); await requested;
     await page.getByRole("link", { name: "POS & Sales", exact: true }).click(); release();
     await expect(page.getByRole("heading", { name: "POS reports", exact: true })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Gas readings" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Save readings" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Fuel", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save today's numbers" })).toHaveCount(0);
   } finally { release(); await context.close(); await pool.end(); }
 });
 
@@ -130,25 +120,26 @@ test("BM-024B cancellation conflict retains the proposal and refreshes authorize
 
 test("BM-024B delayed readings response from an earlier date cannot replace the current one", async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, "Synthetic BM-024B Fuel response fences");
-  const context = await actorContext(browser, target.owner), location = target.locations[0], root = `/api/v1/locations/${location}/fuel`;
-  const headers = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" }, now = new Date().toISOString(), date = now.slice(0, 10);
+  const context = await actorContext(browser, target.owner), location = target.locations[0], root = `/api/v1/locations/${location}/fuel-ledger`;
+  const headers = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" };
   let release!: () => void, entered!: () => void, done!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; }), requested = new Promise<void>(resolve => { entered = resolve; }), finished = new Promise<void>(resolve => { done = resolve; });
   try {
-    const configuration = await (await context.request.get(root + "/grades", { headers })).json() as { items: { id: string; kind: string; grade_id: string; label: string }[] };
-    const regular = configuration.items.find(item => item.kind === "tank" && item.label === "Regular tank"); if (!regular) throw Error("Missing configured tank");
-    const created = await context.request.post(root + "/contributions", { headers: { ...mutationHeaders(randomUUID()), ...headers }, data: { business_date: date, grade_id: regular.grade_id, tank_id: regular.id, shift_assignment_id: null, kind: "opening", gallons: "1234", occurred_at: now, expected_worksheet_version: 0 } });
-    expect(created.status()).toBe(201);
+    const date = (await (await context.request.get(`${root}?through=2026-01-01`, { headers })).json() as { today: string }).today;
+    expect((await context.request.post(`${root}/start`, { headers: { ...mutationHeaders(randomUUID()), ...headers },
+      data: { starts: [{ product: "regular", start_date: date, opening: 5000 }, { product: "premium", start_date: date, opening: 3000 }] } })).status()).toBe(200);
+    expect((await context.request.post(`${root}/day`, { headers: { ...mutationHeaders(randomUUID()), ...headers },
+      data: { business_date: date, entries: [{ product: "regular", field: "sold", value: 1234 }] } })).status()).toBe(200);
     const page = await context.newPage();
-    const earlier = "2026-01-05", matchEarlier = (url: URL) => url.pathname === `${root}/day` && url.searchParams.get("business_date") === earlier;
+    const earlier = "2026-01-05", matchEarlier = (url: URL) => url.pathname === root && url.searchParams.get("through") === "2026-01-31";
     await page.route(matchEarlier, async route => { const response = await route.fetch(); entered(); await held; await route.fulfill({ response }); done(); });
     await page.goto(`/operations?location=${location}&date=${earlier}&module=fuel`); await requested;
     await page.goto(`/operations?location=${location}&date=${date}&module=fuel`);
-    const card = page.getByRole("region", { name: "Gas readings" });
-    await expect(card.getByLabel("Opening · Regular", { exact: true })).toHaveValue("1234");
+    const sold = page.getByRole("region", { name: "Fuel", exact: true }).getByRole("group", { name: "Gallons sold" }).getByLabel("Regular", { exact: true });
+    await expect(sold).toHaveValue("1,234");
     release(); await finished.catch(() => undefined); await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
-    await expect(card.getByRole("heading", { name: `Gas readings · ${date}` })).toBeVisible();
-    await expect(card.getByLabel("Opening · Regular", { exact: true })).toHaveValue("1234");
+    await expect(page.getByRole("heading", { name: /^Today's sales and closing/u })).toBeVisible();
+    await expect(sold).toHaveValue("1,234");
   } finally { release(); await context.close(); await pool.end(); }
 });
 
@@ -164,13 +155,20 @@ test("BM-024B assignment-only reads, exact manager delegation and revoked Fuel r
     const employeePage = await a.newPage(); await employeePage.goto(`/operations?location=${location}`);
     await expect(employeePage.getByRole("heading", { name: "Safe Drop Totals" })).toBeVisible();
     await expect(employeePage.getByRole("link", { name: "My entries and corrections" })).toBeVisible();
+    const ownerHeaders = { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" }, ledger = `/api/v1/locations/${location}/fuel-ledger`;
+    const today = (await (await owner.request.get(`${ledger}?through=2026-01-01`, { headers: ownerHeaders })).json() as { today: string }).today;
+    expect((await owner.request.post(`${ledger}/start`, { headers: { ...mutationHeaders(randomUUID()), ...ownerHeaders },
+      data: { starts: [{ product: "regular", start_date: today, opening: 5000 }, { product: "premium", start_date: today, opening: 3000 }] } })).status()).toBe(200);
     const managerPage = await m.newPage(); await managerPage.goto(`/operations?location=${location}&module=fuel`);
-    const readings = managerPage.getByRole("region", { name: "Gas readings" });
-    await expect(readings.getByRole("columnheader", { name: "Regular", exact: true })).toBeVisible();
-    // View-only: values are shown, nothing can be typed, and the fuel settings are hidden.
+    const readings = managerPage.getByRole("region", { name: "Fuel", exact: true });
+    await expect(readings.getByRole("columnheader", { name: "A · Opening", exact: true })).toBeVisible();
+    // View-only: values are shown, nothing can be typed, no delivery, no table editing.
     await expect(readings.getByRole("textbox")).toHaveCount(0);
-    await expect(readings.getByRole("button", { name: "Save readings" })).toHaveCount(0);
-    await expect(readings.getByText("Fuel types and tank sizes")).toHaveCount(0);
+    await expect(readings.getByRole("button", { name: "Save today's numbers" })).toHaveCount(0);
+    await expect(readings.getByRole("button", { name: "Record delivery" })).toHaveCount(0);
+    await expect(readings.getByRole("button", { name: "Edit table" })).toHaveCount(0);
+    expect((await m.request.post(`${ledger}/day`, { headers: mutationHeaders(randomUUID()),
+      data: { business_date: today, entries: [{ product: "regular", field: "sold", value: 1 }] } })).status()).toBe(404);
     const response = await m.request.post(`/api/v1/locations/${location}/fuel/contributions`, { headers: mutationHeaders(randomUUID()), data: {} });
     expect(response.status()).toBe(400);
     const configuration = await (await m.request.get(`/api/v1/locations/${location}/fuel/grades`, { headers: { origin: "http://localhost:3100", "sec-fetch-site": "same-origin" } })).json() as { items: { id: string; kind: string; grade_id: string }[] };
@@ -182,8 +180,8 @@ test("BM-024B assignment-only reads, exact manager delegation and revoked Fuel r
     } });
     expect(forbidden.status()).toBe(404);
     await inspector.query("UPDATE bm_auth.sessions SET expires_at=statement_timestamp()-interval '1 second' WHERE id=$1", [manager.sessionId]);
-    await managerPage.getByRole("region", { name: "Gas readings" }).getByRole("button", { name: "Refresh", exact: true }).click();
-    await expect(managerPage.getByRole("region", { name: "Gas readings" }).getByRole("alert")).toContainText("Fuel access is unavailable");
-    await expect(managerPage.getByRole("button", { name: "Save readings" })).toHaveCount(0);
+    await managerPage.getByRole("button", { name: "Previous day", exact: true }).click();
+    await expect(managerPage.getByRole("alert").filter({ hasText: "Fuel access is unavailable" })).toBeVisible();
+    await expect(managerPage.getByRole("button", { name: "Save today's numbers" })).toHaveCount(0);
   } finally { await Promise.all(contexts.map(context => context.close())); await Promise.all([pool.end(), inspector.end()]); }
 });

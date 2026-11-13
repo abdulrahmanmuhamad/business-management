@@ -7,7 +7,7 @@ import { PncClient } from "./pnc-client";
 import { PncReconciliationClient } from "./pnc-reconciliation-client";
 import { EbtCard } from "./ebt-card";
 import { LotteryCard } from "./lottery-card";
-import { FuelReadings } from "./fuel-readings";
+import { FuelLedger } from "./fuel-ledger";
 
 type Props = { readonly operations: ComponentProps<typeof OperationsClient>; readonly initialDate: string;
   readonly initialModule: DailyModule; readonly restaurant: boolean; readonly pos: PosCapabilities;
@@ -33,7 +33,7 @@ export function businessDayNote(cutoff: string): string {
     : `The business day starts at ${label}. Entries made before ${label} count for the previous day.`;
 }
 
-export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, reportDuties, canApprove, fuelCreate, fuelShift, actorId, posAuthorityContext, fuelLateCorrection, ebtAvailable }: Props) {
+export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, reportDuties, canApprove, posAuthorityContext, ebtAvailable }: Props) {
   const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
   const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
   const employee = operations.isEmployee;
@@ -79,7 +79,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>
       {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} />}
       {selected === "pos" && <PosClient authorityContext={posAuthorityContext} locationId={operations.locationId} locationName={operations.locationName} capabilities={pos} businessDate={date} />}
-      {selected === "fuel" && <FuelReadings locationId={operations.locationId} businessDate={date} timezone={operations.timezone} canCreate={fuelCreate} shiftId={fuelShift} canEdit={operations.canEdit} canCancel={operations.canCancel} actorId={actorId} employee={operations.isEmployee} lateCorrection={fuelLateCorrection} evaluatedAt={operations.evaluatedAt} />}
+      {selected === "fuel" && <FuelLedger locationId={operations.locationId} businessDate={date} onDate={(next) => navigate(next, "fuel")} />}
       {selected === "ebt" && <EbtCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} />}
       {selected === "lottery" && <LotteryCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
       {selected === "pnc" && <div className="module-stack">{employee ? null : <p role="note">PNC periods follow the start and end printed on the report. The selected daily business date does not filter or change period membership. It is compared only with PNC Safe drops, no other category.</p>}

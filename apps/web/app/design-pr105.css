@@ -502,3 +502,8 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .photo-viewer__stage--zoomed{place-items:start}
 .photo-viewer__stage--zoomed img{max-width:none;max-height:none;cursor:zoom-out}
 .photo-viewer__stage .field-note,.photo-viewer__stage .module-message{color:#fff;padding:1rem}
+
+/* Station fixes G: shifts outside the calendar, overnight continuation */
+.outside-calendar { border-left: 4px solid var(--warning, #c98a1b); }
+.outside-calendar__list { margin: 0.5rem 0 1rem; padding-left: 1.2rem; display: grid; gap: 0.35rem; }
+.team-calendar-shift--continued { opacity: 0.6; border-style: dashed; }

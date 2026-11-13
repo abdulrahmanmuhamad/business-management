@@ -99,6 +99,8 @@ export interface CalendarSpotPublished {
   readonly assignment_id: string;
   readonly employee_location_assignment_id: string;
   readonly overlap_approved: boolean;
+  /** The person's name, also when this work record has ended. */
+  readonly person?: string | null;
 }
 
 export interface CalendarSpotDraft {
@@ -125,6 +127,7 @@ export interface CalendarUnmanagedAssignment {
   readonly employee_location_assignment_id: string;
   readonly local_start: string;
   readonly local_end: string;
+  readonly person?: string | null;
 }
 
 export interface CalendarListDay {
@@ -254,4 +257,31 @@ export function endDuplicateLocationRecord(pool: DatabasePool, input: {
 }) {
   return call<EndDuplicateRecordResult>(pool, "SELECT bm.end_duplicate_location_record($1,$2,$3,$4,$5) AS result",
     [input.sessionId, input.locationId, input.recordId, input.expectedVersion, input.idempotencyKey]);
+}
+
+export interface ShiftOutsideCalendar {
+  readonly assignment_id: string;
+  readonly employee_location_assignment_id: string;
+  readonly person: string | null;
+  readonly record_active: boolean;
+  readonly local_start: string;
+  readonly local_end: string;
+  readonly started: boolean;
+  readonly has_records: boolean;
+  readonly removable: boolean;
+}
+
+/** Owner or partner: live and upcoming published shifts at a location that are not in a calendar spot. */
+export function listShiftsOutsideCalendar(pool: DatabasePool, input: { sessionId: string; locationId: string }) {
+  return call<{ readonly items: readonly ShiftOutsideCalendar[] }>(pool, "SELECT bm.list_shifts_outside_calendar($1,$2) AS result",
+    [input.sessionId, input.locationId]);
+}
+
+/** Owner or partner: removes the chosen shifts outside the calendar; started shifts or shifts with saved work are kept. */
+export function removeShiftsOutsideCalendar(pool: DatabasePool, input: {
+  sessionId: string; locationId: string; assignmentIds: readonly string[]; idempotencyKey: string;
+}) {
+  return call<{ readonly status: "done"; readonly removed_shifts: number; readonly kept_shifts: number }>(pool,
+    "SELECT bm.remove_shifts_outside_calendar($1,$2,$3::uuid[],$4) AS result",
+    [input.sessionId, input.locationId, [...input.assignmentIds], input.idempotencyKey]);
 }

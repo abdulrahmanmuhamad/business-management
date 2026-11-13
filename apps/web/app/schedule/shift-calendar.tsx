@@ -51,10 +51,11 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
     return () => { current = false; };
   }, [endpoint, range.from, range.through, tick]);
 
-  const label = useCallback((assignmentId: string | null | undefined) => {
+  const label = useCallback((assignmentId: string | null | undefined, fallback?: string | null) => {
     if (!assignmentId) return '';
     const person = people.items.find((item: ApiRecord) => item.employee_location_id === assignmentId);
-    return typeof person?.label === 'string' ? person.label : `Employee ${assignmentId.slice(0, 8)}`;
+    // A spot whose work record has ended is not in the active people list: the server sends the name (owner, 13 Nov 2026).
+    return typeof person?.label === 'string' ? person.label : fallback ?? `Employee ${assignmentId.slice(0, 8)}`;
   }, [people.items]);
 
   const canEdit = data?.can_edit === true;
@@ -156,7 +157,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
   const draftCount = data?.draft_count ?? 0;
 
   function spotButton(day: CalendarListDay, shift: CalendarListShift, spot: CalendarSpot) {
-    const name = spot.draft?.action === 'assign' ? label(spot.draft.employee_location_assignment_id) : spot.draft?.action === 'clear' ? '' : label(spot.published?.employee_location_assignment_id);
+    const name = spot.draft?.action === 'assign' ? label(spot.draft.employee_location_assignment_id) : spot.draft?.action === 'clear' ? '' : label(spot.published?.employee_location_assignment_id, spot.published?.person);
     const active = selected?.date === day.local_date && selected.position === shift.position && selected.spot === spot.spot;
     const classes = ['shift-spot', spot.draft ? 'shift-spot--draft' : '', isMissing(spot) ? 'shift-spot--missing' : '', active ? 'shift-spot--active' : ''].filter(Boolean).join(' ');
     return <button key={spot.spot} type="button" className={classes} aria-pressed={active}
@@ -213,7 +214,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
                     <h4>{shift.label} <small>{shiftSpan(shift)}{shift.end_day_offset === 1 ? ' (+1)' : ''}</small>{shift.duties.length > 0 ? <small>{dutiesText(shift.duties)}</small> : null}</h4>
                     {shift.spots.map((spot) => spotButton(day, shift, spot))}
                   </div>)}
-                  {day.unmanaged.length > 0 ? <p className="field-note">{day.unmanaged.length} other published shift{day.unmanaged.length === 1 ? '' : 's'} (outside the calendar)</p> : null}
+                  {day.unmanaged.length > 0 ? <p className="field-note">{day.unmanaged.length} other published shift{day.unmanaged.length === 1 ? '' : 's'} (outside the calendar): {day.unmanaged.map((item) => label(item.employee_location_assignment_id, item.person)).join(', ')}</p> : null}
                 </>}
             </section>;
           })}
@@ -223,7 +224,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
             <h3>{slot.shift.label} · {calendarLabel(slot.day.local_date, true)}</h3>
             <p>{shiftSpan(slot.shift)} · spot {slot.spot.spot}</p>
             <p>Report duties: {dutiesText(slot.shift.duties)}</p>
-            <p>Live: {slot.spot.published ? label(slot.spot.published.employee_location_assignment_id) : 'nobody'}</p>
+            <p>Live: {slot.spot.published ? label(slot.spot.published.employee_location_assignment_id, slot.spot.published.person) : 'nobody'}</p>
             {slot.spot.draft ? <p>Draft: {slot.spot.draft.action === 'clear' ? 'remove this person' : label(slot.spot.draft.employee_location_assignment_id)}</p> : null}
             {onCoverShift ? <button type="button" className="module-button module-button--secondary" onClick={() => onCoverShift({
               start: `${slot.day.local_date}T${slot.shift.start}`, end: `${moveDate(slot.day.local_date, slot.shift.end_day_offset)}T${slot.shift.end}`

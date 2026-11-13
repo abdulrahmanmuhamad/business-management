@@ -240,3 +240,42 @@ test('Employees open the day photos in the viewer; a large-cash notice opens its
     await pool.end();
   }
 });
+
+// Owner, 13 Nov 2026: shifts outside the calendar (retired template builder) blocked publishing while the calendar
+// looked empty. The owner sees them on the Schedule page and removes them; a shift that has started is kept.
+test('The owner sees shifts outside the calendar and removes them', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const pool = runtimePool(), inspect = inspectionPool();
+  const target = await createHttpTenant(pool, 'Synthetic outside calendar'), location = target.locations[0];
+  const employee = await createTenantActor(pool, target, 'employee', [location], 'hidden-shift-worker');
+  // One publish of the retired builder with a running and an upcoming shift (a later publish would replace the first).
+  const now = Math.floor(Date.now() / 1000) * 1000, relation = employee.employeeLocationIds[0] ?? '';
+  const at = (startHours: number, hours: number) => {
+    const start = new Date(now + startHours * 3600_000).toISOString(), end = new Date(now + (startHours + hours) * 3600_000).toISOString();
+    return { employeeLocationId: relation, localDate: start.slice(0, 10), localStartAt: start.slice(0, 19), localEndAt: end.slice(0, 19), resolvedStartAt: start, resolvedEndAt: end,
+      startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false };
+  };
+  const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId: location, label: 'Synthetic retired builder', idempotencyKey: randomUUID() });
+  await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, idempotencyKey: randomUUID(),
+    assignments: [at(-1, 3), at(30, 4)] });
+  const owner = await actorContext(browser, target.owner), worker = await actorContext(browser, employee);
+  try {
+    const page = await owner.newPage();
+    await page.goto(`/schedule?location=${location}`);
+    const panel = page.getByRole('region', { name: 'Shifts outside the calendar' });
+    await expect(panel.getByRole('listitem')).toHaveCount(2);
+    await expect(panel.getByRole('listitem').first()).toContainText('started, kept');
+    await panel.getByRole('button', { name: 'Remove 1 shift' }).click();
+    await expect(panel.getByRole('status')).toContainText('1 shift removed.');
+    await expect(panel.getByRole('listitem')).toHaveCount(1);
+    expect((await inspect.query<{ state: string }>('SELECT state FROM bm.shift_assignments WHERE employee_location_assignment_id=$1 ORDER BY resolved_start_at', [employee.employeeLocationIds[0]])).rows.map(row => row.state))
+      .toEqual(['published', 'revoked']);
+    // Employees never see the panel.
+    const employeePage = await worker.newPage();
+    await employeePage.goto(`/schedule?location=${location}`);
+    await expect(employeePage.getByRole('region', { name: 'Shifts outside the calendar' })).toHaveCount(0);
+  } finally {
+    await owner.close(); await worker.close();
+    await Promise.all([pool.end(), inspect.end()]);
+  }
+});

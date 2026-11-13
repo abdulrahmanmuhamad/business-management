@@ -215,7 +215,15 @@ describe("end an extra work record (existing duplicates)", () => {
   it("ends the extra record and removes only its duplicate copies", async () => {
     const extraVersion = (await inspect.query<{ version: number }>("SELECT version FROM bm.shift_assignments WHERE id=$1", [extra])).rows[0]?.version ?? 1;
     await removeShiftAssignment(pool, { sessionId: ownerSession, locationId: builderLocation, assignmentId: extra, expectedVersion: extraVersion, reason: "Not needed", idempotencyKey: randomUUID() });
+    // A clock that is still open on a duplicate shift does not block the cleanup (owner, 12 Nov 2026): it is discarded.
+    const dupShift = (await inspect.query<{ id: string; resolved_start_at: Date; resolved_end_at: Date }>(
+      "SELECT id, resolved_start_at, resolved_end_at FROM bm.shift_assignments WHERE employee_location_assignment_id=$1 AND state='published' ORDER BY resolved_start_at LIMIT 1", [r2])).rows[0];
+    const clockId = randomUUID();
+    await inspect.query(`INSERT INTO bm.work_clocks (tenant_id,id,location_id,membership_id,employee_location_assignment_id,kind,source_id,source_starts_at,source_ends_at,started_at)
+                         VALUES ($1,$2,$3,$4,$5,'shift',$6,$7,$8,$7)`,
+      [tenant, clockId, builderLocation, who("dup").member, r2, dupShift?.id, dupShift?.resolved_start_at, dupShift?.resolved_end_at]);
     const result = await end(r2);
+    expect((await inspect.query<{ status: string }>("SELECT status FROM bm.work_clocks WHERE id=$1", [clockId])).rows[0]?.status).toBe("cancelled");
     expect(result).toMatchObject({ status: "ended", record_id: r2, removed_shifts: 2 });
     expect((await version(r2))?.status).toBe("inactive");
     expect(await liveShifts(r2)).toHaveLength(0);

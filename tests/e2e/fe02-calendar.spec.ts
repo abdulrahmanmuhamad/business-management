@@ -14,10 +14,10 @@ async function fixture(matrix: boolean) {
     const intervals = i === 0 ? [
       [`${date}T08:00:00`, `${date}T09:00:00`], [`${date}T09:00:00`, `${date}T10:00:00`],
       ...(matrix ? [[`${date}T12:00:00`, `${date}T12:00:00.000001`], [`${date}T12:00:00.000001`, `${date}T12:00:00.001`], [`${date}T15:00:00`, `${date}T16:00:00`]] : [])
-    ] : [[`${date}T22:00:00`, `${tomorrow}T02:00:00`], ...(matrix ? [[`${date}T08:30:00`, `${date}T09:30:00`]] : [])];
+    ] : [[`${date}T22:00:00`, `${tomorrow}T02:00:00`], ...(matrix ? [[`${date}T10:00:00`, `${date}T11:00:00`]] : [])];
     const saved = await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, assignments: intervals.map(([start, end]) => {
       if (!start || !end) throw Error('Missing interval');
-      return { employeeLocationId: employee.employeeLocationIds[i] ?? '', localDate: date, localStartAt: start, localEndAt: end, resolvedStartAt: `${start}Z`, resolvedEndAt: `${end}Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: matrix };
+      return { employeeLocationId: employee.employeeLocationIds[i] ?? '', localDate: date, localStartAt: start, localEndAt: end, resolvedStartAt: `${start}Z`, resolvedEndAt: `${end}Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false };
     }), idempotencyKey: randomUUID() });
     expect(saved).toBeTruthy();
   }
@@ -83,7 +83,8 @@ for (const [width, height, enlarged] of [[1440, 900, false], [768, 900, false], 
     await expect(cards).toHaveCount(expectedCount); await expect(cards.filter({ hasText: '12:00:00.000001 PM' })).toHaveCount(2);
     await info.attach('calendar-geometry', { body: JSON.stringify(await geometry(page)), contentType: 'application/json' });
     const starts = await cards.evaluateAll(els => els.map(el => ({ row: (el as HTMLElement).style.gridRow, lane: (el as HTMLElement).style.gridColumn, time: el.querySelector('.employee-calendar-shift__time')?.textContent })));
-    expect(new Set(starts.filter(s => s.time?.includes('8:00 AM') || s.time?.includes('8:30 AM')).map(s => s.lane)).size).toBe(2);
+    // Owner decision D-49: one person is never booked twice at the same time, so back-to-back shifts at two locations share one lane.
+    expect(new Set(starts.filter(s => s.time?.includes('8:00 AM') || s.time?.includes('10:00 AM')).map(s => s.lane)).size).toBe(1);
     await calendar.focus();
     for (const button of await cards.getByRole('button', { name: /^Details:/u }).all()) {
       await page.keyboard.press('Tab'); await expect(button).toBeFocused();

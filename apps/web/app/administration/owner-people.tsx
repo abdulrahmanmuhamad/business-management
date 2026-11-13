@@ -49,7 +49,7 @@ function DuplicateRecords({ location, locationName, name, records, onEnded }: { 
     setBusy(true); setMessage(null);
     try {
       const result = await apiSend<ApiRecord>(`/api/v1/locations/${location}/work-record-end`, 'POST', { record_id: String(record.id), expected_version: Number(record.version) }, idempotencyKey('work-record-end'));
-      setMessage({ tone: 'success', text: `Extra record ended. ${Number(result.removed_shifts ?? 0)} duplicate shift${Number(result.removed_shifts ?? 0) === 1 ? '' : 's'} removed.` });
+      setMessage({ tone: 'success', text: `Extra record ended. ${Number(result.removed_shifts ?? 0)} duplicate shift${Number(result.removed_shifts ?? 0) === 1 ? '' : 's'} removed.${Number(result.kept_shifts ?? 0) > 0 ? ` ${Number(result.kept_shifts)} shift${Number(result.kept_shifts) === 1 ? ' was' : 's were'} kept because saved time or reports are on ${Number(result.kept_shifts) === 1 ? 'it' : 'them'}.` : ''}` });
       await onEnded();
     } catch (error) { setMessage({ tone: 'error', text: error instanceof Error ? error.message : 'The record was not ended.' }); }
     finally { setBusy(false); }

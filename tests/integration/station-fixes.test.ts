@@ -238,6 +238,10 @@ describe("end an extra work record (existing duplicates)", () => {
     expect((await inspect.query<{ status: string }>("SELECT status FROM bm.work_clocks WHERE id=$1", [clockId])).rows[0]?.status).toBe("cancelled");
     expect(result).toMatchObject({ status: "ended", record_id: r2, removed_shifts: 1, kept_shifts: 1 });
     expect((await inspect.query<{ state: string }>("SELECT state FROM bm.shift_assignments WHERE id=$1", [keptShift?.id])).rows[0]?.state).toBe("published");
+    // The kept shift belongs to an ended duplicate record: it no longer counts as an overlap and is hidden from lists.
+    expect((await inspect.query<{ v: boolean }>("SELECT bm.is_ended_duplicate_record($1,$2,$3) AS v", [tenant, builderLocation, r2])).rows[0]?.v).toBe(true);
+    expect((await inspect.query<{ v: boolean }>("SELECT bm.is_ended_duplicate_record($1,$2,$3) AS v", [tenant, builderLocation, r1])).rows[0]?.v).toBe(false);
+    await expect(inspect.query("SELECT bm.check_shift_overlap($1,$2)", [tenant, keptShift?.id])).resolves.toBeDefined();
     expect((await version(r2))?.status).toBe("inactive");
     expect(await liveShifts(r2)).toHaveLength(1);
     expect(await liveShifts(r1)).toHaveLength(2);

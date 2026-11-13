@@ -10,9 +10,9 @@ import { consumeBusinessMutationRateLimit,consumeBusinessReadRateLimit } from ".
 
 type Params={params:Promise<{locationId:string;contributionId?:string}>};
 const headers={"cache-control":"no-store, private",pragma:"no-cache"};
-const success=(value:unknown,status=200)=>Response.json(value,{status,headers});
-const error=(code:string,status:number)=>success({code,request_id:randomUUID(),message:"The requested Fuel operation is unavailable."},status);
-function failure(value:unknown){
+export const success=(value:unknown,status=200)=>Response.json(value,{status,headers});
+export const error=(code:string,status:number)=>success({code,request_id:randomUUID(),message:"The requested Fuel operation is unavailable."},status);
+export function failure(value:unknown){
   const code=databaseErrorCode(value);
   if(databaseErrorConstraint(value)==="fuel_idempotency_conflict")return error("IDEMPOTENCY_CONFLICT",409);
   if(["BM404","42501","23503"].includes(code))return error("NOT_FOUND",404);
@@ -20,7 +20,7 @@ function failure(value:unknown){
   if(["BM422","22003","22007","22P02","23514"].includes(code))return error("INVALID_FIELDS",422);
   return error("UNAVAILABLE",503);
 }
-async function current(request:Request){
+export async function current(request:Request){
   if(!(request.method==="GET"?requireSameOriginRead(request):requireSameOrigin(request)))return error("FORBIDDEN",403);
   const value=await authenticatedContext();
   if(value===null)return error("UNAUTHENTICATED",401);

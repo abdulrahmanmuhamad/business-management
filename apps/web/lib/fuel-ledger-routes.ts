@@ -1,0 +1,198 @@
+import {
+  changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
+  saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
+} from "@bm/database";
+import { randomUUID } from "node:crypto";
+import { uuidString } from "./api-security";
+import { current, failure, success } from "./fuel-routes";
+import { ledgerMonth, monthOf, shiftMonth, type FuelProduct } from "./fuel-ledger";
+import { renderFuelLedgerCsv, renderFuelLedgerPdf } from "./fuel-ledger-export";
+import { posJsonRequest, readPosJson } from "./pos-api";
+import { policyPool } from "./server-context";
+
+type Params = { params: Promise<{ locationId: string; deliveryId?: string }> };
+const PRODUCTS: readonly FuelProduct[] = ["regular", "premium", "diesel", "mid"];
+const DATE = /^\d{4}-\d{2}-\d{2}$/u, MONTH = /^\d{4}-\d{2}$/u;
+const isProduct = (value: unknown): value is FuelProduct => typeof value === "string" && (PRODUCTS as readonly string[]).includes(value);
+const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`));
+const isMonth = (value: unknown): value is string => typeof value === "string" && MONTH.test(value) && isDate(`${value}-01`);
+const isGallons = (value: unknown, min = 0): value is number => typeof value === "number" && Number.isInteger(value) && value >= min && value <= 1_000_000;
+const isGallonsOrNull = (value: unknown): value is number | null => value === null || isGallons(value);
+const keys = (value: object, expected: string) => Object.keys(value).sort().join(",") === expected;
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Plain reasons a person can act on; everything else keeps the usual Fuel error. */
+function refused(value: unknown): Response {
+  const constraint = databaseErrorConstraint(value);
+  const plain: Record<string, [number, string]> = {
+    fuel_ledger_edit_window: [422, "Only the last 7 days can be changed. Ask a manager to fix older days."],
+    fuel_ledger_no_start: [422, "Set the starting inventory for this tank first."],
+    fuel_ledger_start_exists: [409, "The starting inventory is already set. A manager can change a day's opening with Edit table."],
+    fuel_ledger_settings_conflict: [409, "Someone changed the fuel setup. Reload and try again."]
+  };
+  const hit = constraint === undefined ? undefined : plain[constraint];
+  if (hit) return success({ code: hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", request_id: randomUUID(), message: hit[1] }, hit[0]);
+  return failure(value);
+}
+
+async function context(request: Request, params: Params["params"]) {
+  const value = await current(request); if (value instanceof Response) return value;
+  const { locationId, deliveryId } = await params;
+  if (uuidString(locationId) === null || (deliveryId !== undefined && uuidString(deliveryId) === null)) return failure({ code: "BM404" });
+  if (value.policy.supportGrantId !== undefined) return failure({ code: "BM404" });
+  return { sessionId: value.session.session.id, locationId, deliveryId };
+}
+async function body(request: Request): Promise<Record<string, unknown> | null> {
+  if (new URL(request.url).searchParams.size !== 0 || !posJsonRequest(request)) return null;
+  const value = await readPosJson(request).catch(() => null);
+  return record(value) ? value : null;
+}
+const invalid = () => success({ code: "INVALID_REQUEST", request_id: randomUUID(), message: "Check the numbers and try again." }, 400);
+
+const lastDay = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+
+/**
+ * After a change: recalculate the changed month and every later month up to today's, and send owners and managers one
+ * notice per month, tank and reason when a check fails. A failure here never undoes the saved change.
+ */
+async function checkMonths(sessionId: string, locationId: string, fromDate: string) {
+  try {
+    const today = (await readFuelLedger(policyPool(), { sessionId, locationId, throughDate: fromDate })).today;
+    const full = await readFuelLedger(policyPool(), { sessionId, locationId, throughDate: today });
+    for (let month = monthOf(fromDate); month <= monthOf(full.today); month = shiftMonth(month, 1)) {
+      for (const product of full.tank_products) {
+        const result = ledgerMonth(full, product, month);
+        if (result.varianceFailed) await raiseFuelLedgerAlert(policyPool(), { sessionId, locationId, month: `${month}-01`, product, reason: "variance" });
+        if (result.shortageRun) await raiseFuelLedgerAlert(policyPool(), { sessionId, locationId, month: `${month}-01`, product, reason: "shortage_run" });
+      }
+    }
+  } catch { /* the notice is best effort; the page shows the red warning anyway */ }
+}
+
+/** GET ?through=YYYY-MM-DD: everything the Fuel page needs up to that date (the page calculates the table). */
+export async function fuelLedgerGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, through = query.get("through");
+  if ([...query.keys()].some((key) => key !== "through") || !isDate(through)) return invalid();
+  try { return success(await readFuelLedger(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, throughDate: through })); }
+  catch (e) { return refused(e); }
+}
+
+/** PUT settings: { expected_version, diesel_enabled, mid_mode, capacities: {regular, premium, diesel, mid} } */
+export async function fuelLedgerSettingsPUT(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  const caps = input?.capacities;
+  if (input === null || !keys(input, "capacities,diesel_enabled,expected_version,mid_mode") || !Number.isSafeInteger(input.expected_version)
+    || typeof input.diesel_enabled !== "boolean" || !["none", "split", "tank"].includes(String(input.mid_mode)) || !record(caps)
+    || !keys(caps, "diesel,mid,premium,regular") || !Object.values(caps).every((value) => value === null || isGallons(value, 1))) return invalid();
+  try {
+    return success(await saveFuelLedgerSettings(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
+      expectedVersion: Number(input.expected_version), dieselEnabled: input.diesel_enabled, midMode: input.mid_mode as "none" | "split" | "tank",
+      capacities: caps as Record<FuelProduct, number | null> }));
+  } catch (e) { return refused(e); }
+}
+
+/** POST starting inventory: { starts: [{product, start_date, opening}] } */
+export async function fuelLedgerStartPOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request), starts = input?.starts;
+  if (input === null || !keys(input, "starts") || !Array.isArray(starts) || starts.length < 1 || starts.length > 4 || !starts.every((item) =>
+    record(item) && keys(item, "opening,product,start_date") && isProduct(item.product) && isDate(item.start_date) && isGallons(item.opening))) return invalid();
+  try {
+    const result = await setFuelLedgerStart(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
+      starts: starts as { product: FuelProduct; start_date: string; opening: number }[] });
+    return success(result);
+  } catch (e) { return refused(e); }
+}
+
+/** POST a day's sales and closing: { business_date, entries: [{product, field: sold|closing, value}] } */
+export async function fuelLedgerDayPOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request), entries = input?.entries;
+  if (input === null || !keys(input, "business_date,entries") || !isDate(input.business_date) || !Array.isArray(entries) || entries.length < 1
+    || entries.length > 8 || !entries.every((item) => record(item) && keys(item, "field,product,value") && isProduct(item.product)
+      && (item.field === "sold" || item.field === "closing") && isGallonsOrNull(item.value))) return invalid();
+  try {
+    const result = await saveFuelLedgerDay(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, businessDate: input.business_date,
+      entries: entries as { product: FuelProduct; field: "sold" | "closing"; value: number | null }[] });
+    await checkMonths(ctx.sessionId, ctx.locationId, input.business_date);
+    return success(result);
+  } catch (e) { return refused(e); }
+}
+
+/** POST a delivery: { business_date, items: [{product, gross, net}] } */
+export async function fuelLedgerDeliveryPOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request), items = input?.items;
+  if (input === null || !keys(input, "business_date,items") || !isDate(input.business_date) || !Array.isArray(items) || items.length < 1 || items.length > 4
+    || !items.every((item) => record(item) && keys(item, "gross,net,product") && isProduct(item.product) && isGallons(item.gross) && isGallons(item.net, 1))
+    || new Set(items.map((item) => (item as { product: string }).product)).size !== items.length) return invalid();
+  try {
+    const result = await recordFuelLedgerDelivery(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, businessDate: input.business_date,
+      items: items as { product: FuelProduct; gross: number; net: number }[] });
+    await checkMonths(ctx.sessionId, ctx.locationId, input.business_date);
+    return success(result, 201);
+  } catch (e) { return refused(e); }
+}
+
+/** PATCH a delivery: { expected_version, gross, net } to fix it, or { expected_version, cancel: true } to remove it. */
+export async function fuelLedgerDeliveryPATCH(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (input === null || ctx.deliveryId === undefined || !Number.isSafeInteger(input.expected_version)) return invalid();
+  const cancel = keys(input, "cancel,expected_version") && input.cancel === true;
+  if (!cancel && !(keys(input, "expected_version,gross,net") && isGallons(input.gross) && isGallons(input.net, 1))) return invalid();
+  try {
+    const result = await changeFuelLedgerDelivery(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, deliveryId: ctx.deliveryId,
+      expectedVersion: Number(input.expected_version), gross: cancel ? null : Number(input.gross), net: cancel ? null : Number(input.net), cancel });
+    await checkMonths(ctx.sessionId, ctx.locationId, result.business_date);
+    return success(result);
+  } catch (e) { return refused(e); }
+}
+
+/** POST table edits (owner or manager): { product, changes: [{business_date, field, value}] } */
+export async function fuelLedgerTablePOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request), changes = input?.changes;
+  if (input === null || !keys(input, "changes,product") || !isProduct(input.product) || !Array.isArray(changes) || changes.length < 1 || changes.length > 200
+    || !changes.every((item) => record(item) && keys(item, "business_date,field,value") && isDate(item.business_date)
+      && ["opening", "delivered", "sold", "closing", "water"].includes(String(item.field)) && isGallonsOrNull(item.value))) return invalid();
+  try {
+    const typed = changes as { business_date: string; field: "opening" | "delivered" | "sold" | "closing" | "water"; value: number | null }[];
+    const result = await editFuelLedgerTable(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, product: input.product, changes: typed });
+    await checkMonths(ctx.sessionId, ctx.locationId, [...typed.map((item) => item.business_date)].sort()[0] ?? "");
+    return success(result);
+  } catch (e) { return refused(e); }
+}
+
+/** POST the month's explanation (owner or manager): { month: YYYY-MM, product, explanation } */
+export async function fuelLedgerExplanationPOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (input === null || !keys(input, "explanation,month,product") || !isMonth(input.month) || !isProduct(input.product)
+    || typeof input.explanation !== "string" || input.explanation.length > 4000) return invalid();
+  try {
+    return success(await saveFuelLedgerExplanation(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
+      month: `${input.month}-01`, product: input.product, explanation: input.explanation }));
+  } catch (e) { return refused(e); }
+}
+
+/** GET ?month=YYYY-MM&product=regular&format=pdf|csv: the month's reconciliation as a file. */
+export async function fuelLedgerExportGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, month = query.get("month"), product = query.get("product"), format = query.get("format");
+  if ([...query.keys()].some((key) => !["month", "product", "format"].includes(key)) || !isMonth(month) || !isProduct(product)
+    || (format !== "pdf" && format !== "csv")) return invalid();
+  try {
+    const data: FuelLedgerData = await readFuelLedger(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, throughDate: lastDay(month) });
+    const result = ledgerMonth(data, product, month);
+    const explanation = data.months.find((item) => item.month.startsWith(month) && item.product === product)?.explanation ?? "";
+    const name = `fuel-${product}-${month}.${format}`;
+    const file = format === "csv" ? renderFuelLedgerCsv(data.facility, result, explanation) : await renderFuelLedgerPdf(data.facility, result, explanation);
+    return new Response(new Uint8Array(file), { headers: {
+      "content-type": format === "csv" ? "text/csv; charset=utf-8" : "application/pdf",
+      "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store, private", "x-content-type-options": "nosniff"
+    } });
+  } catch (e) { return refused(e); }
+}

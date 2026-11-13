@@ -19,6 +19,7 @@ import {
 } from "../module-client-utils";
 import { DiscoveryControls, useDiscovery } from "../discovery-client";
 import { TeamCalendar } from './team-calendar';
+import { OutsideCalendarShifts } from "./outside-calendar";
 import { ShiftCalendar } from './shift-calendar';
 import { localDate } from '../../lib/employee-presentation';
 import { authorityLost } from '../use-authorized-read';
@@ -793,6 +794,7 @@ export function ScheduleClient({
         {...(canGrantCoverage ? { onCoverShift: (interval: { readonly start: string; readonly end: string }) => {
           setCoverageStart(interval.start); setCoverageEnd(interval.end); setCoverageReviewed(false); setPanel('coverage');
         } } : {})} />}
+      {managerPresentation && canViewLocation && !subScreen && <OutsideCalendarShifts locationId={locationId} onChanged={async () => { await load(); setCalendarKey(value => value + 1); }} />}
       {managerPresentation && canViewLocation && !subScreen && <TeamCalendar initialDate={initialDate} assignments={assignments} employees={employees} timezone={timezone} locationName={locationName} locationId={locationId} canRemove={canPublishSchedule} onRemoved={async () => { await load(); setCalendarKey(value => value + 1); }} />}
       {!canBuildSchedule && !canOverrideAssignment && !canGrantCoverage
         ? <p className="module-message module-message--idle">Schedule management permission is not active. Your published shifts and temporary coverage remain available below.</p>
@@ -808,7 +810,7 @@ export function ScheduleClient({
       </section> : null}
 
       {detailUnavailable && <p className="module-message" role="status">Published assignments remain readable. Builder details are unavailable for this older publication, so replacement and shift editing are disabled. Separately authorized temporary coverage remains available.</p>}
-      {canBuildSchedule && !showLegacyBuilder && managerPresentation ? <p className="field-note">Shifts are now planned on the calendar above. <a className="text-link" href={`/schedule?location=${locationId}&builder=legacy`}>Open the retired template builder</a> only to maintain older schedules.</p> : null}
+      {canBuildSchedule && !showLegacyBuilder && managerPresentation ? <p className="field-note">Shifts are planned on the calendar above.</p> : null}
       {canBuildSchedule && showLegacyBuilder ? <div className="module-grid module-grid--two">
         <form className="module-card module-form" onSubmit={(event) => void createTemplate(event)}>
           <h2>Shift Template</h2>

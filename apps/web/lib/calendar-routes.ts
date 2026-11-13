@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  databaseErrorCode, discardCalendarDrafts, copyCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, removeShiftAssignment, endDuplicateLocationRecord, saveCalendarDraft,
+  databaseErrorCode, discardCalendarDrafts, copyCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, removeShiftAssignment, endDuplicateLocationRecord, listShiftsOutsideCalendar, removeShiftsOutsideCalendar, saveCalendarDraft,
   setCalendarDayNeed, setCalendarPattern, type CalendarShiftInput
 } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
@@ -217,4 +217,35 @@ export async function calendarCopyRoute(request: Request, context: { params: Pro
       targetFrom: body.target_from, repeat: Number(body.repeat)
     }));
   } catch (e) { return failure(e); }
+}
+
+/** GET lists live and upcoming shifts not in a calendar spot; POST { assignment_ids } removes them (owner or partner). */
+export async function outsideCalendarListRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  try {
+    return response(await listShiftsOutsideCalendar(policyPool(), { sessionId: c.session.session.id, locationId }));
+  } catch (e) { return failure(e); }
+}
+
+export async function outsideCalendarRemoveRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  const key = idempotencyKey(request);
+  if (key === null || !posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || !keysAre(body, 'assignment_ids') || !Array.isArray(body.assignment_ids) || body.assignment_ids.length === 0 ||
+      body.assignment_ids.length > 500 || !body.assignment_ids.every((id: unknown) => typeof id === 'string' && uuidString(id) !== null)) {
+    return error('INVALID_REQUEST', 400);
+  }
+  try {
+    return response(await removeShiftsOutsideCalendar(policyPool(), {
+      sessionId: c.session.session.id, locationId, assignmentIds: body.assignment_ids as string[], idempotencyKey: key
+    }));
+  } catch (e) {
+    if (['BM409', '40001'].includes(databaseErrorCode(e))) return error('STATE_CONFLICT', 409, 'The schedule changed. Refresh and try again.');
+    return failure(e);
+  }
 }

@@ -50,6 +50,12 @@ test('An employee enters sales with the Mid grade split; the table is view only;
     await expect(reconciliation.getByRole('textbox')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
+    // Phone width: every entry field stays inside its card (owner, 14 Nov 2026).
+    expect(await fuel.locator('.fuel-ledger__field').evaluateAll((fields) => fields.every((field) => {
+      const card = field.closest('section')?.getBoundingClientRect(), box = field.querySelector('input, strong')?.getBoundingClientRect();
+      return card !== undefined && box !== undefined && box.right <= card.right + 0.5;
+    }))).toBe(true);
+
     // Record delivery: a date picker (employees: last 7 days) and the invoice photos are required.
     await fuel.getByRole('button', { name: 'Record delivery', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Record delivery' });

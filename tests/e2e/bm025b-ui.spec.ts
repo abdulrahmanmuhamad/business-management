@@ -220,24 +220,27 @@ test('BM-025B active support expires on the server and its timer removes protect
 
 test('BM-025B persisted genuine zero is distinct from missing and disabled sources', async ({ browser }) => {
   const pool = runtimePool(), inspect = inspectionPool(), f = await createHttpTenant(pool, 'Synthetic BM025B zero'), loc = f.locations[0];
-  const worker = await createTenantActor(pool, f, 'employee', [loc], 'Synthetic BM025B zero employee'), context = await actorContext(browser, f.owner);
+  await createTenantActor(pool, f, 'employee', [loc], 'Synthetic BM025B zero employee'); const context = await actorContext(browser, f.owner);
   const supportActor = await createSupportActor(pool, inspect, f, { label: 'Synthetic zero source reviewer', mode: 'READ_ONLY', recordTypes: ['locations', 'operations'], actions: ['view'], fields: ['locations.settings', 'name', 'location_type', 'timezone', 'currency', 'operations.*'] });
   const supportContext = await actorContext(browser, supportActor);
   try {
-    const draft = await db.createScheduleVersion(pool, { sessionId: f.owner.sessionId, locationId: loc, label: 'Synthetic zero shift', idempotencyKey: randomUUID() });
-    const published = await db.publishScheduleVersion(pool, { sessionId: f.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, assignments: [{ employeeLocationId: worker.employeeLocationIds[0] ?? '', localDate: date(), localStartAt: `${date()}T00:00:00`, localEndAt: `${date()}T23:59:00`, resolvedStartAt: `${date()}T00:00:00Z`, resolvedEndAt: `${date()}T23:59:00Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false }], idempotencyKey: randomUUID() });
     const root = `/api/v1/locations/${loc}/ebt`;
     const settings = await (await context.request.get(`${root}/settings`, { headers })).json();
     expect((await context.request.post(`${root}/settings`, { headers: mutationHeaders(), data: { expected_version: settings.version, enabled: true } })).status()).toBe(200);
-    const created = await context.request.post(`${root}/contributions`, { headers: mutationHeaders(), data: { business_date: date(), shift_assignment_id: published.assignmentIds[0], amount: { currency: 'USD', minor_units: '0' } } }); expect(created.status(), await created.text()).toBe(201);
+    // EBT is entered per shift with a photo of the EBT slip (owner, 14 Nov 2026): a genuine $0.00 entry.
+    const checksum = 'e'.repeat(64);
+    const intake = await db.startEntryPhotoIntake(pool, { sessionId: f.owner.sessionId, locationId: loc, originalFilename: 'ebt.jpg', declaredMediaType: 'image/jpeg', declaredByteSize: 4, declaredChecksumSha256: checksum, idempotencyKey: randomUUID() });
+    await db.commitEntryPhotoContent(pool, { sessionId: f.owner.sessionId, evidenceId: intake.id, expectedEvidenceVersion: 1, objectVersion: 1, actualMediaType: 'image/jpeg', actualByteSize: 4, actualChecksumSha256: checksum, storageProvider: 'local-private', storageKey: `tenants/${f.tenantId}/evidence/${intake.id}/versions/1/original`, idempotencyKey: randomUUID() });
+    const entries = `/api/v1/locations/${loc}/ebt-entries`;
+    const created = await context.request.post(entries, { headers: mutationHeaders(), data: { business_date: date(), position: 0, amount_cents: 0, note: '', photos: [intake.id] } }); expect(created.status(), await created.text()).toBe(200);
     // Owner still creates/changes and verifies the authoritative source. The
     // supported source-card renderer now belongs to the scoped support workspace.
     const page = await supportContext.newPage(), url = `/api/v1/locations/${loc}/dashboard?business_date=${date()}`;
     await settled(page, url, () => page.goto(`/?location=${loc}`));
-    const card = page.locator('article').filter({ has: page.getByRole('heading', { name: 'EBT tender', exact: true }) }); await expect(card).toContainText('Complete'); await expect(card).toContainText('Subtotal: USD 0.00');
-    const saved = await created.json(); expect((await context.request.post(`${root}/contributions/${saved.id}/cancellation`, { headers: mutationHeaders(), data: { expected_version: saved.version, reason: 'Synthetic coverage check' } })).status()).toBe(200);
-    await settled(page, url, () => page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click()); await expect(card).toContainText('Needs attention'); await expect(card).not.toContainText('Complete');
+    const card = page.locator('article').filter({ has: page.getByRole('heading', { name: 'EBT tender', exact: true }) }); await expect(card).toContainText('Complete'); await expect(card).toContainText('USD 0.00'); await expect(card).toContainText('1 of 1 shift entered');
+    const saved = await created.json() as { id: string }; expect((await context.request.delete(`${entries}/${saved.id}`, { headers: mutationHeaders(), data: { expected_version: 1 } })).status()).toBe(200);
+    await settled(page, url, () => page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click()); await expect(card).toContainText('0 of 1 shift entered'); await expect(card).not.toContainText('Complete');
     const latest = await (await context.request.get(`${root}/settings`, { headers })).json(); expect((await context.request.post(`${root}/settings`, { headers: mutationHeaders(), data: { expected_version: latest.version, enabled: false } })).status()).toBe(200);
-    await settled(page, url, () => page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click()); await expect(card).toContainText('Disabled'); await expect(card.getByText('Subtotal: USD 0.00', { exact: true })).toHaveCount(0);
+    await settled(page, url, () => page.getByRole('button', { name: 'Refresh dashboard', exact: true }).click()); await expect(card).toContainText('Disabled'); await expect(card.getByText(/USD 0\.00/u)).toHaveCount(0);
   } finally { await supportContext.close(); await context.close(); await pool.end(); await inspect.end(); }
 });

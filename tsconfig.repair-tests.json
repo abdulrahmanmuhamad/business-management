@@ -35,7 +35,6 @@
     "tests/e2e/fe03-r2-work-review.spec.ts",
     "tests/e2e/fe03-r2-retained-hours.spec.ts",
     "tests/e2e/fe03-safe-drop-refresh.spec.ts",
-    "tests/e2e/fe03-ebt-head-race.spec.ts",
     "tests/unit/workforce-capabilities.test.ts",
     "tests/e2e/bm025b-ui.spec.ts",
     "tests/e2e/controlled-user-enrollment.spec.ts",

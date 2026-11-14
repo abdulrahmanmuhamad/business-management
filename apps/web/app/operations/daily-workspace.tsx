@@ -5,7 +5,7 @@ import { OperationsClient } from "./operations-client";
 import { PosClient, type PosCapabilities } from "../pos/pos-client";
 import { PncClient } from "./pnc-client";
 import { PncReconciliationClient } from "./pnc-reconciliation-client";
-import { EbtCard } from "./ebt-card";
+import { EbtShifts } from "./ebt-shifts";
 import { LotteryCard } from "./lottery-card";
 import { FuelLedger } from "./fuel-ledger";
 
@@ -80,7 +80,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} />}
       {selected === "pos" && <PosClient authorityContext={posAuthorityContext} locationId={operations.locationId} locationName={operations.locationName} capabilities={pos} businessDate={date} />}
       {selected === "fuel" && <FuelLedger locationId={operations.locationId} businessDate={date} onDate={(next) => navigate(next, "fuel")} />}
-      {selected === "ebt" && <EbtCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} />}
+      {selected === "ebt" && <EbtShifts locationId={operations.locationId} businessDate={date} timezone={operations.timezone} />}
       {selected === "lottery" && <LotteryCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
       {selected === "pnc" && <div className="module-stack">{employee ? null : <p role="note">PNC periods follow the start and end printed on the report. The selected daily business date does not filter or change period membership. It is compared only with PNC Safe drops, no other category.</p>}
         <PncClient locationId={operations.locationId} locationName={operations.locationName} timezone={operations.timezone} canCreate={pos.canUploadPnc} canReview={canApprove} employee={employee} membershipId={employee ? operations.membershipId : undefined} />

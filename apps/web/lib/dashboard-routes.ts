@@ -39,7 +39,7 @@ export async function locationDashboardGET(request:Request,context:Params) {
   const {locationId}=await context.params,query=new URL(request.url).searchParams,date=query.get("business_date");
   if(uuidString(locationId)===null)return error("NOT_FOUND",404);
   if(query.size!==1||!fuelDate(date))return error("INVALID_REQUEST",400);
-  try{return response(await withLedgerFuel(policyPool(),value.session.session.id,await getLocationDashboard(policyPool(),{...posSession(value),locationId,businessDate:date})));}catch(e){return failure(e);}
+  try{return response(await withLedgerFuel(policyPool(),value.session.session.id,await getLocationDashboard(policyPool(),{...posSession(value),locationId,businessDate:date}),value.policy.supportGrantId??null));}catch(e){return failure(e);}
 }
 export async function locationDashboardPeriodGET(request:Request,context:Params) {
   const value=await current(request);if(value instanceof Response)return value;
@@ -62,7 +62,7 @@ export async function managedDashboardGET(request:Request) {
     const token=query.get("cursor"),cursor=token===null?null:parsePersonalFuelCursor(token,boundedCursorSecret(),scope);
     if(token!==null&&cursor===null)return error("INVALID_REQUEST",400);
     const page=await getManagedDashboard(policyPool(),{...posSession(value),businessDate:date,limit:Number(limit),...(cursor===null?{}:{afterId:cursor.lastId})});
-    const items=await Promise.all(page.items.map(item=>withLedgerFuel(policyPool(),value.session.session.id,item)));
+    const items=await Promise.all(page.items.map(item=>withLedgerFuel(policyPool(),value.session.session.id,item,value.policy.supportGrantId??null)));
     return response({items,next_cursor:page.next_id===null?null:encodePersonalFuelCursor(boundedCursorSecret(),scope,{lastId:page.next_id,snapshot:null})});
   }catch(e){return failure(e);}
 }

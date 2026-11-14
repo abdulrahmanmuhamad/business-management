@@ -1,4 +1,4 @@
-import { readFuelLedger, type DatabasePool } from "@bm/database";
+import { readEbtDay, readFuelLedger, type DatabasePool } from "@bm/database";
 import { addDays, ledgerMonth, monthOf, PRODUCT_LABEL, type FuelProduct } from "./fuel-ledger";
 
 /**
@@ -49,13 +49,35 @@ export async function ledgerFuelCard(pool: DatabasePool, sessionId: string, loca
   }
 }
 
-/** Replace the Fuel part of a gas station's dashboard with the ledger's, and decide completeness again. */
-export async function withLedgerFuel<T extends object>(pool: DatabasePool, sessionId: string, item: T): Promise<T> {
+/**
+ * The EBT card from the shift entries (owner, 14 Nov 2026): the day looked at, its EBT total (counted in payouts) and how
+ * many of its shifts have EBT entered. Null keeps the dashboard's own EBT part (EBT off, or
+ * not readable for this person).
+ */
+export async function ledgerEbtCard(pool: DatabasePool, sessionId: string, locationId: string, businessDate: string, supportGrantId: string | null = null) {
+  try {
+    const day = await readEbtDay(pool, { sessionId, supportGrantId, locationId, businessDate });
+    const state = day.shifts_entered >= day.shifts_count ? "complete" : day.shifts_entered === 0 ? "missing" : "incomplete";
+    return { state, date: day.business_date, subtotal: { currency: day.currency, minor_units: String(day.total_cents) },
+      reason: `${day.shifts_entered} of ${day.shifts_count} shift${day.shifts_count === 1 ? "" : "s"} entered` } as const;
+  } catch {
+    return null;
+  }
+}
+
+/** Replace the Fuel part (gas stations) and the EBT part of a dashboard with the new pages' figures, and decide completeness again. */
+export async function withLedgerFuel<T extends object>(pool: DatabasePool, sessionId: string, item: T, supportGrantId: string | null = null): Promise<T> {
   const dashboard = item as Dashboardish;
-  if (dashboard.type !== "gas_station" || typeof dashboard.location_id !== "string" || typeof dashboard.business_date !== "string") return item;
-  const fuel = await ledgerFuelCard(pool, sessionId, dashboard.location_id, dashboard.business_date);
-  const states = ["pos", "pnc", "ebt", "lottery"].map((key) => String((dashboard[key] as { state?: unknown } | undefined)?.state ?? "unavailable")).concat(fuel.state);
+  if (typeof dashboard.location_id !== "string" || typeof dashboard.business_date !== "string") return item;
+  const gas = dashboard.type === "gas_station";
+  const fuel = gas ? await ledgerFuelCard(pool, sessionId, dashboard.location_id, dashboard.business_date) : undefined;
+  const ownEbt = dashboard.ebt as { state?: unknown } | undefined;
+  const ebt = ownEbt?.state === "disabled" ? null : await ledgerEbtCard(pool, sessionId, dashboard.location_id, dashboard.business_date, supportGrantId);
+  const next = { ...dashboard, ...(fuel === undefined ? {} : { fuel }), ...(ebt === null ? {} : { ebt }) } as Dashboardish;
+  const keys = ["pos", "pnc", "fuel", "ebt", "lottery"];
+  const states = keys.map((key) => String((next[key] as { state?: unknown } | undefined)?.state ?? (gas ? "unavailable" : "not_applicable")));
   const completeness = states.includes("unavailable") ? "unavailable"
     : states.some((state) => !["complete", "disabled", "not_applicable"].includes(state)) ? "incomplete" : "complete";
-  return { ...item, fuel, completeness } as T;
+  if (!gas && ebt === null) return item;
+  return { ...next, completeness } as T;
 }

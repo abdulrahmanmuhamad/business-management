@@ -56,17 +56,33 @@ function PublishedToday({ locationId, date }: { readonly locationId: string; rea
 }
 export function RecordedPayouts({ locationId, date, variant = 'metric' }: { readonly locationId: string; readonly date: string; readonly variant?: 'metric' | 'owner' }) {
   const read = useAuthorizedRead<PageResult>(`/api/v1/locations/${locationId}/payouts?business_date=${date}&limit=50`);
+  // EBT counts in the day's payout total (owner, 14 Nov 2026). Where EBT is off or not readable it simply adds nothing.
+  const ebtKey = `${locationId}:${date}`;
+  const [ebtRead, setEbtRead] = useState<{ key: string; total_cents: number; count: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void apiGet<{ total_cents: number; shifts: readonly { entries: readonly unknown[] }[] }>(`/api/v1/locations/${locationId}/ebt-entries?business_date=${date}`)
+      .then((value) => { if (live) setEbtRead({ key: `${locationId}:${date}`, total_cents: value.total_cents, count: value.shifts.reduce((sum, shift) => sum + shift.entries.length, 0) }); })
+      .catch(() => { if (live) setEbtRead(null); });
+    return () => { live = false; };
+  }, [locationId, date]);
+  const ebt = ebtRead?.key === ebtKey ? ebtRead : null;
   const items = read.data?.items ?? [];
   const complete = read.data !== null && !read.data.next_cursor;
   const amounts = items.map(entry => (entry as ApiRecord).amount as { currency?: unknown; minor_units?: unknown } | null);
   const readable = amounts.every(amount => amount != null && typeof amount.minor_units === 'string' && /^-?\d+$/u.test(amount.minor_units));
-  const total = complete && readable ? amounts.reduce((sum, amount) => sum + BigInt(String(amount?.minor_units ?? '0')), 0n) : null;
+  const payouts = complete && readable ? amounts.reduce((sum, amount) => sum + BigInt(String(amount?.minor_units ?? '0')), 0n) : null;
+  const total = payouts === null ? null : payouts + BigInt(ebt?.total_cents ?? 0);
   const currency = String(amounts[0]?.currency ?? 'USD');
-  const figure = read.loading ? '…' : read.error || !read.data ? '—' : total === null ? (items.length === 0 ? displayMoney({ currency, minor_units: '0' }) : '—') : displayMoney({ currency, minor_units: total.toString() });
-  const note = read.data ? `${items.length}${complete ? '' : '+'} payout${items.length === 1 && complete ? '' : 's'} recorded today` : 'Payouts saved today';
+  const figure = read.loading ? '…' : read.error || !read.data ? '—' : total === null ? (items.length === 0 ? displayMoney({ currency, minor_units: String(ebt?.total_cents ?? 0) }) : '—') : displayMoney({ currency, minor_units: total.toString() });
+  const base = read.data ? `${items.length}${complete ? '' : '+'} payout${items.length === 1 && complete ? '' : 's'} recorded today` : 'Payouts saved today';
+  const note = ebt && ebt.count > 0 && payouts !== null
+    ? `${base} (${displayMoney({ currency, minor_units: payouts.toString() })}) + EBT ${displayMoney({ currency, minor_units: String(ebt.total_cents) })}`
+    : base;
   if (variant === 'owner') return <article className="module-card"><h2>Recorded payouts</h2><strong className="owner-stat">{figure}</strong><p className="field-note">{note} · Includes authorized Payroll</p></article>;
   return <div className="metric-card"><div className="metric-card__label">Recorded payouts</div><strong>{figure}</strong><small>{note}</small></div>;
 }
+
 
 function LocationOverview({ item, date }: { readonly item: Dashboard; readonly date: string }) {
   const modules = dashboardModules(item);

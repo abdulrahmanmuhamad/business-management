@@ -251,7 +251,7 @@ test('FE02 all Safe Drop destinations, own correction history and separately den
     await expect(page.getByText('Safe Drop correction saved and prior revisions retained.')).toBeVisible(); await expect(page.locator('.revision-item')).toHaveCount(2);
     const after = await (await context.request.get(`/api/v1/locations/${loc}/safe-drops/${id}`, { headers })).json(); expect(after.editable_until).toBe(before.editable_until); expect(after.created_at).toBe(before.created_at);
     await page.screenshot({ path: info.outputPath('safe-destinations-history.png'), fullPage: true });
-    await page.goto('/my-entries'); await expect(page.getByRole('heading', { name: 'My Fuel contributions', exact: true })).toBeVisible();
+    await page.goto('/my-entries'); await expect(page.getByRole('heading', { name: 'My Fuel contributions', exact: true })).toHaveCount(0); // older Fuel readings are hidden from the app (13 Nov 2026)
     await page.getByRole('button').filter({ hasText: 'USD 13.45' }).click(); await expect(page.getByRole('region', { name: 'Personal entry detail' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Revision history', exact: true })).toBeVisible(); await expect(page.getByText('Correction deadline', { exact: true })).toBeVisible();
   } finally { await context.close(); await pool.end(); }
@@ -270,15 +270,21 @@ test('FE02 own Fuel exact correction and retained read-only history after locati
     const root = `/api/v1/locations/${loc}/fuel/contributions`, now = new Date().toISOString();
     const saved = await context.request.post(root, { headers: { ...headers, ...mutationHeaders() }, data: { business_date: now.slice(0, 10), grade_id: tank.grade_id, tank_id: tank.id, shift_assignment_id: shift.id, kind: 'delivery', gallons: '1.000001', occurred_at: now, expected_worksheet_version: 0, notes: 'PRIVATE synthetic Fuel note' } });
     expect(saved.status()).toBe(201); const item = await saved.json() as { id: string };
-    const page = await context.newPage(); await page.goto('/my-entries'); const fuel = page.locator('.module-card').filter({ has: page.getByRole('heading', { name: 'My Fuel contributions', exact: true }) });
-    await fuel.getByRole('button').filter({ hasText: '1.000001 gal' }).click(); const detail = page.getByRole('region', { name: 'My Fuel detail' });
-    await expect(detail).not.toContainText('PRIVATE synthetic Fuel note'); await detail.getByLabel('Correct my Fuel gallons').fill('2.000002'); await detail.getByLabel('Fuel correction reason').fill('Synthetic exact correction');
-    await detail.getByRole('button', { name: 'Save my Fuel correction', exact: true }).click(); await expect(fuel.getByText('Fuel contribution saved. Source history is retained.')).toBeVisible();
-    await expect(detail.getByText('Revision 2 · 2.000002 gal · active', { exact: true })).toBeVisible();
+    // The older personal Fuel history is no longer shown in the app (13 Nov 2026); its API keeps the retained history.
+    const page = await context.newPage(); await page.goto('/my-entries'); await expect(page.getByRole('heading', { name: 'My Fuel contributions', exact: true })).toHaveCount(0);
+    const detailRead = await context.request.get(`/api/v1/me/fuel/contributions/${item.id}`, { headers }); expect(detailRead.status()).toBe(200);
+    const detail = await detailRead.json() as { version: number; occurred_at: string; capabilities: { can_correct?: boolean } }; expect(detail.capabilities.can_correct).toBe(true);
+    expect(JSON.stringify(detail)).not.toContain('PRIVATE synthetic Fuel note');
+    const correction = await context.request.post(`${root}/${item.id}/corrections`, { headers: { ...headers, ...mutationHeaders() }, data: { expected_version: detail.version, reason: 'Synthetic exact correction', gallons: '2.000002', occurred_at: detail.occurred_at } });
+    expect(correction.status()).toBe(200);
     const readback = await context.request.get(`/api/v1/me/fuel/contributions/${item.id}`, { headers }); expect(readback.status()).toBe(200); expect(await readback.json()).toMatchObject({ gallons: '2.000002', version: 2 });
     await changeLocationAssignment(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, assignmentId: employee.employeeLocationIds[0] ?? '', role: 'employee', status: 'inactive', activeFrom: '2020-01-01', expectedVersion: 1, idempotencyKey: randomUUID() });
-    await page.reload(); await fuel.getByRole('button').filter({ hasText: '2.000002 gal' }).click(); await expect(detail.getByLabel('Correct my Fuel gallons')).toHaveCount(0); await expect(detail.getByRole('button', { name: 'Cancel my Fuel contribution', exact: true })).toHaveCount(0); await expect(detail.getByText('Revision 2 · 2.000002 gal · active', { exact: true })).toBeVisible();
-    await page.screenshot({ path: info.outputPath('retained-own-fuel-history.png'), fullPage: true });
+    const retained = await context.request.get(`/api/v1/me/fuel/contributions/${item.id}`, { headers }); expect(retained.status()).toBe(200);
+    const retainedBody = await retained.json() as { gallons: string; capabilities: { can_correct?: boolean; can_cancel?: boolean } };
+    expect(retainedBody.gallons).toBe('2.000002'); expect(retainedBody.capabilities.can_correct).not.toBe(true); expect(retainedBody.capabilities.can_cancel).not.toBe(true);
+    const revisions = await (await context.request.get(`/api/v1/me/fuel/contributions/${item.id}/revisions?limit=25`, { headers })).json() as { items: { version: number; gallons: string }[] };
+    expect(revisions.items.map(revision => [revision.version, revision.gallons])).toEqual(expect.arrayContaining([[2, '2.000002']]));
+    void info;
     // The existing generic Foundation consumer supports its internal counter event
     // only. Assert Fuel's real terminal boundary, retain its quarantine history,
     // then exercise canonical successful work to leave the shared fixture healthy.

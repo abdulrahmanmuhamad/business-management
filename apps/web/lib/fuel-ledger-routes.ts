@@ -1,6 +1,6 @@
 import {
-  changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
-  saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
+  addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
+  removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { uuidString } from "./api-security";
@@ -10,7 +10,7 @@ import { renderFuelLedgerCsv, renderFuelLedgerPdf } from "./fuel-ledger-export";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { policyPool } from "./server-context";
 
-type Params = { params: Promise<{ locationId: string; deliveryId?: string }> };
+type Params = { params: Promise<{ locationId: string; deliveryId?: string; photoId?: string }> };
 const PRODUCTS: readonly FuelProduct[] = ["regular", "premium", "diesel", "mid"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/u, MONTH = /^\d{4}-\d{2}$/u;
 const isProduct = (value: unknown): value is FuelProduct => typeof value === "string" && (PRODUCTS as readonly string[]).includes(value);
@@ -28,7 +28,11 @@ function refused(value: unknown): Response {
     fuel_ledger_edit_window: [422, "Only the last 7 days can be changed. Ask a manager to fix older days."],
     fuel_ledger_no_start: [422, "Set the starting inventory for this tank first."],
     fuel_ledger_start_exists: [409, "The starting inventory is already set. A manager can change a day's opening with Edit table."],
-    fuel_ledger_settings_conflict: [409, "Someone changed the fuel setup. Reload and try again."]
+    fuel_ledger_settings_conflict: [409, "Someone changed the fuel setup. Reload and try again."],
+    fuel_ledger_photo_required: [422, "Attach a photo of the delivery invoice."],
+    fuel_ledger_photo: [422, "An invoice photo is not ready yet. Wait until it finishes uploading, or take it again."],
+    fuel_ledger_photo_used: [409, "That photo is already attached to a delivery."],
+    fuel_ledger_last_photo: [422, "A delivery keeps at least one invoice photo. Add the new one first."]
   };
   const hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) return success({ code: hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", request_id: randomUUID(), message: hit[1] }, hit[0]);
@@ -37,10 +41,10 @@ function refused(value: unknown): Response {
 
 async function context(request: Request, params: Params["params"]) {
   const value = await current(request); if (value instanceof Response) return value;
-  const { locationId, deliveryId } = await params;
-  if (uuidString(locationId) === null || (deliveryId !== undefined && uuidString(deliveryId) === null)) return failure({ code: "BM404" });
+  const { locationId, deliveryId, photoId } = await params;
+  if (uuidString(locationId) === null || (deliveryId !== undefined && uuidString(deliveryId) === null) || (photoId !== undefined && uuidString(photoId) === null)) return failure({ code: "BM404" });
   if (value.policy.supportGrantId !== undefined) return failure({ code: "BM404" });
-  return { sessionId: value.session.session.id, locationId, deliveryId };
+  return { sessionId: value.session.session.id, locationId, deliveryId, photoId };
 }
 async function body(request: Request): Promise<Record<string, unknown> | null> {
   if (new URL(request.url).searchParams.size !== 0 || !posJsonRequest(request)) return null;
@@ -121,16 +125,20 @@ export async function fuelLedgerDayPOST(request: Request, { params }: Params) {
   } catch (e) { return refused(e); }
 }
 
-/** POST a delivery: { business_date, items: [{product, gross, net}] } */
+/** POST a delivery: { business_date, items: [{product, gross, net}], photos: [evidence id, ...1 to 10] } */
 export async function fuelLedgerDeliveryPOST(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const input = await body(request), items = input?.items;
-  if (input === null || !keys(input, "business_date,items") || !isDate(input.business_date) || !Array.isArray(items) || items.length < 1 || items.length > 4
+  const photos = input?.photos;
+  if (input === null || !keys(input, "business_date,items,photos") || !isDate(input.business_date) || !Array.isArray(items) || items.length < 1 || items.length > 4
     || !items.every((item) => record(item) && keys(item, "gross,net,product") && isProduct(item.product) && isGallons(item.gross) && isGallons(item.net, 1))
-    || new Set(items.map((item) => (item as { product: string }).product)).size !== items.length) return invalid();
+    || new Set(items.map((item) => (item as { product: string }).product)).size !== items.length
+    || !Array.isArray(photos) || photos.length > 10 || !photos.every((item) => typeof item === "string" && uuidString(item) !== null)
+    || new Set(photos).size !== photos.length) return invalid();
+  if (photos.length === 0) return refused({ code: "BM422", constraint: "fuel_ledger_photo_required" });
   try {
     const result = await recordFuelLedgerDelivery(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, businessDate: input.business_date,
-      items: items as { product: FuelProduct; gross: number; net: number }[] });
+      items: items as { product: FuelProduct; gross: number; net: number }[], photos: photos as string[] });
     await checkMonths(ctx.sessionId, ctx.locationId, input.business_date);
     return success(result, 201);
   } catch (e) { return refused(e); }
@@ -151,7 +159,27 @@ export async function fuelLedgerDeliveryPATCH(request: Request, { params }: Para
   } catch (e) { return refused(e); }
 }
 
-/** POST table edits (owner or manager): { product, changes: [{business_date, field, value}] } */
+/** POST an invoice photo to a delivery (owner or manager): { evidence_id } */
+export async function fuelLedgerPhotoPOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (input === null || ctx.deliveryId === undefined || !keys(input, "evidence_id") || typeof input.evidence_id !== "string" || uuidString(input.evidence_id) === null) return invalid();
+  try { return success(await addFuelLedgerPhoto(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, deliveryId: ctx.deliveryId, evidenceId: input.evidence_id }), 201); }
+  catch (e) { return refused(e); }
+}
+
+/** DELETE an invoice photo from its delivery (owner or manager); the last photo of a delivery stays. */
+export async function fuelLedgerPhotoDELETE(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  if (ctx.photoId === undefined || new URL(request.url).searchParams.size !== 0) return invalid();
+  try { return success(await removeFuelLedgerPhoto(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, photoId: ctx.photoId })); }
+  catch (e) { return refused(e); }
+}
+
+const EDIT_COLUMN = { opening: "a", delivered: "b", sold: "c", closing: "e" } as const;
+
+/** POST table edits (owner or manager): { product, changes: [{business_date, field, value}] }. The value each edit replaces is kept for the red cells. */
+
 export async function fuelLedgerTablePOST(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const input = await body(request), changes = input?.changes;
@@ -160,7 +188,21 @@ export async function fuelLedgerTablePOST(request: Request, { params }: Params) 
       && ["opening", "delivered", "sold", "closing", "water"].includes(String(item.field)) && isGallonsOrNull(item.value))) return invalid();
   try {
     const typed = changes as { business_date: string; field: "opening" | "delivered" | "sold" | "closing" | "water"; value: number | null }[];
-    const result = await editFuelLedgerTable(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, product: input.product, changes: typed });
+    // What each cell showed before the change (calculated here, never taken from the browser).
+    const through = [...typed.map((item) => item.business_date)].sort().pop() ?? "";
+    const before = await readFuelLedger(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, throughDate: through });
+    const months = new Map<string, ReturnType<typeof ledgerMonth>>();
+    const withOriginal = typed.map((item) => {
+      if (item.field === "water") return item;
+      const month = monthOf(item.business_date);
+      const result = months.get(month) ?? ledgerMonth(before, input.product as FuelProduct, month);
+      months.set(month, result);
+      // A cell already typed over keeps the value it had before the first change.
+      const earlier = before.edits.find((edit) => edit.business_date === item.business_date && edit.product === input.product && edit.field === item.field);
+      const original = earlier !== undefined ? earlier.original : result.rows.find((row) => row.date === item.business_date)?.[EDIT_COLUMN[item.field]] ?? null;
+      return { ...item, original };
+    });
+    const result = await editFuelLedgerTable(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, product: input.product, changes: withOriginal });
     await checkMonths(ctx.sessionId, ctx.locationId, [...typed.map((item) => item.business_date)].sort()[0] ?? "");
     return success(result);
   } catch (e) { return refused(e); }

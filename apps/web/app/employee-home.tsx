@@ -11,7 +11,7 @@ import { calendarLabel, localDate, monday, moveDate, shiftsOnDate, shiftTime, lo
 
 function Tasks({ locationId, date, showPos, showPnc }: { readonly locationId: string; readonly date: string; readonly showPos: boolean; readonly showPnc: boolean }) {
   const read = useAuthorizedRead<Dashboard>(`/api/v1/locations/${locationId}/dashboard?business_date=${date}`);
-  const labels: Record<string, string> = { pos: 'POS report', pnc: 'PNC report', fuel: 'Fuel readings', ebt: 'EBT', lottery: 'Lottery' };
+  const labels: Record<string, string> = { pos: 'POS report', pnc: 'PNC report', fuel: 'Fuel', ebt: 'EBT', lottery: 'Lottery' };
   const mine = read.data ? dashboardModules(read.data).filter(({ key }) => !['disabled', 'not_applicable'].includes(read.data?.[key].state ?? '') && (key !== 'pos' || showPos) && (key !== 'pnc' || showPnc)) : [];
   return <section className="module-card"><div className="section-heading-row"><h2>Your next steps</h2><button className="module-button module-button--quiet" disabled={read.loading} onClick={() => void read.refresh()}>Refresh tasks</button></div>
     {read.loading && <p role="status">Checking today’s work…</p>}{read.error && <p role="alert">{read.error}</p>}

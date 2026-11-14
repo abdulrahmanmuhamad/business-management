@@ -24,6 +24,20 @@ for (const width of [1280, 390]) test(`BM-024B persisted Fuel, date context and 
     const dialog = page.getByRole("dialog", { name: "Record delivery" });
     await dialog.getByLabel("Regular gross gallons", { exact: true }).fill("5,040");
     await dialog.getByLabel("Regular net gallons", { exact: true }).fill("5,000");
+    // The invoice photos are required; the date can be moved to a missed day.
+    await expect(dialog.getByLabel("Delivery date", { exact: true })).toHaveValue(date);
+    await expect(dialog.getByRole("button", { name: "Submit delivery", exact: true })).toBeDisabled();
+    const jpeg = async (text: string) => Buffer.from(await page.evaluate(async (label) => {
+      const canvas = document.createElement("canvas"); canvas.width = 300; canvas.height = 400;
+      const paint = canvas.getContext("2d"); if (paint === null) throw new Error("No canvas");
+      paint.fillStyle = "#fbfbf8"; paint.fillRect(0, 0, 300, 400); paint.fillStyle = "#222"; paint.font = "24px sans-serif"; paint.fillText(label, 20, 60);
+      const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, "image/jpeg", 0.8); });
+      if (blob === null) throw new Error("No JPEG");
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    }, text));
+    await dialog.getByLabel("Invoice: choose photos", { exact: true }).setInputFiles([
+      { name: "invoice-1.jpg", mimeType: "image/jpeg", buffer: await jpeg("INVOICE page 1") }, { name: "invoice-2.jpg", mimeType: "image/jpeg", buffer: await jpeg("INVOICE page 2") }]);
+    await expect(dialog.getByRole("status").filter({ hasText: "✓ Ready" })).toHaveCount(2, { timeout: 60_000 });
     await dialog.getByRole("button", { name: "Submit delivery", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(card.getByRole("region", { name: "Tanks now" })).toContainText("13,500");
@@ -45,6 +59,23 @@ for (const width of [1280, 390]) test(`BM-024B persisted Fuel, date context and 
     await reconciliation.getByRole("button", { name: "Save table changes", exact: true }).click();
     await expect(page.getByText("Table saved. Later days were recalculated.")).toBeVisible();
     await expect(table.getByRole("row").filter({ hasText: "today" })).toContainText("−10");
+    // Pressing the delivery number shows its invoice photos.
+    await table.getByRole("row").filter({ hasText: "today" }).getByRole("button", { name: /delivered 5,000.*show the invoice/u }).click();
+    const invoice = page.getByRole("dialog", { name: /Delivery invoice · Regular/u });
+    await expect(invoice.getByRole("button", { name: /Open photo/u })).toHaveCount(2, { timeout: 30_000 });
+    await expect(invoice).toContainText("Net on the invoice"); await expect(invoice).not.toContainText("Edited by");
+    await invoice.getByRole("button", { name: "Close", exact: true }).click();
+    // A hand-edited delivery is shown in red with what it was, and the invoice stays.
+    await reconciliation.getByRole("button", { name: "Edit table", exact: true }).click();
+    await table.getByRole("row").filter({ hasText: "today" }).getByLabel(/ delivered$/u).fill("5,040");
+    await reconciliation.getByRole("button", { name: "Save table changes", exact: true }).click();
+    await expect(page.getByText("Table saved. Later days were recalculated.")).toBeVisible();
+    const edited = table.getByRole("row").filter({ hasText: "today" }).getByRole("button", { name: /delivered 5,040, edited/u });
+    await expect(edited).toBeVisible();
+    await edited.click();
+    await expect(invoice).toContainText("Entered 5,000, changed to 5,040");
+    await expect(invoice.getByRole("button", { name: /Open photo/u })).toHaveCount(2);
+    await invoice.getByRole("button", { name: "Close", exact: true }).click();
     await page.screenshot({ path: info.outputPath(`daily-fuel-${width}.png`), fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("link", { name: "POS & Sales", exact: true }).click();

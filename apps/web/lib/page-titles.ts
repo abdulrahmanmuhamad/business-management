@@ -12,7 +12,7 @@ export function workspaceLabel(role: ShellRole): string {
 }
 
 const operationsModules: Record<string, string> = {
-  pnc: "PNC reports", fuel: "Fuel readings", ebt: "EBT", lottery: "Lottery", pos: "POS reports"
+  pnc: "PNC reports", fuel: "Fuel", ebt: "EBT", lottery: "Lottery", pos: "POS reports"
 };
 const administrationViews: Record<string, string> = {
   people: "People & access", locations: "Locations", entities: "Legal entities", modules: "Operational setup", support: "Support access"

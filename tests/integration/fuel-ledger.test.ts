@@ -3,10 +3,12 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, assignLocation, changeFuelLedgerDelivery, createDatabasePool, createScheduleVersion, createTenantFoundation,
-  editFuelLedgerTable, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, raiseFuelLedgerAlert, readFuelLedger,
-  recordFuelLedgerDelivery, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart
+  addFuelLedgerPhoto, addTenantMembership, assignLocation, changeFuelLedgerDelivery, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
+  createTenantFoundation, editFuelLedgerTable, getEntryPhotoRecord, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion,
+  raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation,
+  saveFuelLedgerSettings, setFuelLedgerStart, startEntryPhotoIntake
 } from "@bm/database";
+import { ledgerFuelCard, withLedgerFuel } from "../../apps/web/lib/dashboard-fuel";
 
 // Owner, 13 Nov 2026: the Fuel ledger. Employees enter the last 7 days; owners and managers set up, start, edit the table.
 const envFile = resolve(process.cwd(), ".env");
@@ -17,6 +19,17 @@ const pool = createDatabasePool(runtimeUrl), inspect = createDatabasePool(migrat
 const tenant = randomUUID(), legalEntity = randomUUID(), location = randomUUID();
 let ownerUser = "", ownerSession = "", ownerMember = "", workerSession = "", today = "";
 const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+
+/** A clean invoice photo the person uploaded for this location (the same path the app uses). */
+async function photo(sessionId: string): Promise<string> {
+  const checksum = "c".repeat(64);
+  const intake = await startEntryPhotoIntake(pool, { sessionId, locationId: location, originalFilename: "invoice.jpg", declaredMediaType: "image/jpeg",
+    declaredByteSize: 4, declaredChecksumSha256: checksum, idempotencyKey: randomUUID() });
+  await commitEntryPhotoContent(pool, { sessionId, evidenceId: intake.id, expectedEvidenceVersion: 1, objectVersion: 1, actualMediaType: "image/jpeg",
+    actualByteSize: 4, actualChecksumSha256: checksum, storageProvider: "local-private",
+    storageKey: `tenants/${tenant}/evidence/${intake.id}/versions/1/original`, idempotencyKey: randomUUID() });
+  return intake.id;
+}
 
 async function session(userId: string): Promise<string> {
   const id = randomUUID();
@@ -89,24 +102,71 @@ describe("fuel ledger", () => {
       .rejects.toMatchObject({ code: "BM422" });
   });
 
-  it("records, fixes and removes deliveries (net and gross)", async () => {
-    const { ids } = await recordFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, businessDate: today,
-      items: [{ product: "regular", gross: 6540, net: 6502 }, { product: "diesel", gross: 3010, net: 3000 }] });
+  it("records, fixes and removes deliveries (net and gross); every delivery needs an invoice photo", async () => {
+    const items = [{ product: "regular" as const, gross: 6540, net: 6502 }, { product: "diesel" as const, gross: 3010, net: 3000 }];
+    await expect(recordFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, businessDate: today, items, photos: [] }))
+      .rejects.toMatchObject({ code: "BM422", constraint: "fuel_ledger_photo_required" });
+    const first = await photo(workerSession), second = await photo(workerSession);
+    const { ids, record_id: recordId } = await recordFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, businessDate: today, items, photos: [first, second] });
     expect(ids).toHaveLength(2);
+    // A photo goes with one delivery only, and only the person who uploaded it can attach it.
+    await expect(recordFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, businessDate: today, items: items.slice(0, 1), photos: [first] }))
+      .rejects.toMatchObject({ code: "BM409", constraint: "fuel_ledger_photo_used" });
+    await expect(recordFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, businessDate: today, items: items.slice(0, 1), photos: [await photo(ownerSession)] }))
+      .rejects.toMatchObject({ code: "BM422", constraint: "fuel_ledger_photo" });
     const fixed = await changeFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, deliveryId: ids[0] ?? "", expectedVersion: 1, gross: 6550, net: 6510, cancel: false });
     expect(fixed).toMatchObject({ version: 2, business_date: today });
     await changeFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, deliveryId: ids[1] ?? "", expectedVersion: 1, gross: null, net: null, cancel: true });
     const data = await readFuelLedger(pool, { sessionId: workerSession, locationId: location, throughDate: today });
-    expect(data.deliveries.map((item) => [item.product, item.gross, item.net])).toEqual([["regular", 6550, 6510]]);
+    expect(data.deliveries.map((item) => [item.product, item.gross, item.net, item.record_id])).toEqual([["regular", 6550, 6510, recordId]]);
+    expect(data.photos.map((item) => [item.record_id, item.evidence_id])).toEqual([[recordId, first], [recordId, second]]);
+    // Anyone who can open the Fuel page opens the invoice photos, also ones another person uploaded.
+    expect(await getEntryPhotoRecord(pool, { sessionId: ownerSession, evidenceId: first })).toMatchObject({ id: first });
+  });
+
+  it("a delivery can be recorded for a missed day: employees the last 7 days, owners and managers any past day", async () => {
+    const items = [{ product: "premium" as const, gross: 4020, net: 4000 }];
+    await recordFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, businessDate: day(-3), items, photos: [await photo(workerSession)] });
+    await expect(recordFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, businessDate: day(-8), items, photos: [await photo(workerSession)] }))
+      .rejects.toMatchObject({ code: "BM422", constraint: "fuel_ledger_edit_window" });
+    await expect(recordFuelLedgerDelivery(pool, { sessionId: workerSession, locationId: location, businessDate: day(1), items, photos: [await photo(workerSession)] }))
+      .rejects.toMatchObject({ code: "BM422" });
+    await recordFuelLedgerDelivery(pool, { sessionId: ownerSession, locationId: location, businessDate: day(-8), items, photos: [await photo(ownerSession)] });
+    const data = await readFuelLedger(pool, { sessionId: workerSession, locationId: location, throughDate: today });
+    expect(data.deliveries.filter((item) => item.product === "premium").map((item) => item.business_date)).toEqual([day(-8), day(-3)]);
+  });
+
+  it("owners and managers add and remove invoice photos; the last photo stays; employees cannot", async () => {
+    const data = await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today });
+    const delivery = data.deliveries.find((item) => item.product === "regular" && item.business_date === today);
+    const extra = await photo(ownerSession);
+    await expect(addFuelLedgerPhoto(pool, { sessionId: workerSession, locationId: location, deliveryId: delivery?.id ?? "", evidenceId: extra })).rejects.toMatchObject({ code: "BM404" });
+    await addFuelLedgerPhoto(pool, { sessionId: ownerSession, locationId: location, deliveryId: delivery?.id ?? "", evidenceId: extra });
+    const after = await readFuelLedger(pool, { sessionId: workerSession, locationId: location, throughDate: today });
+    const mine = after.photos.filter((item) => item.record_id === delivery?.record_id);
+    expect(mine).toHaveLength(3);
+    await expect(removeFuelLedgerPhoto(pool, { sessionId: workerSession, locationId: location, photoId: mine[0]?.id ?? "" })).rejects.toMatchObject({ code: "BM404" });
+    await removeFuelLedgerPhoto(pool, { sessionId: ownerSession, locationId: location, photoId: mine[0]?.id ?? "" });
+    await removeFuelLedgerPhoto(pool, { sessionId: ownerSession, locationId: location, photoId: mine[1]?.id ?? "" });
+    await expect(removeFuelLedgerPhoto(pool, { sessionId: ownerSession, locationId: location, photoId: mine[2]?.id ?? "" }))
+      .rejects.toMatchObject({ code: "BM422", constraint: "fuel_ledger_last_photo" });
   });
 
   it("only the owner or a manager edits the table and writes the explanation", async () => {
-    const changes = [{ business_date: day(-3), field: "water" as const, value: 2 }, { business_date: day(-3), field: "opening" as const, value: 4900 }];
+    const changes = [{ business_date: day(-3), field: "water" as const, value: 2 }, { business_date: day(-3), field: "opening" as const, value: 4900, original: 5100 },
+      { business_date: today, field: "delivered" as const, value: 6520, original: 6510 }];
     await expect(editFuelLedgerTable(pool, { sessionId: workerSession, locationId: location, product: "regular", changes })).rejects.toMatchObject({ code: "BM404" });
     await editFuelLedgerTable(pool, { sessionId: ownerSession, locationId: location, product: "regular", changes });
     const row = (await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today })).days
       .find((item) => item.business_date === day(-3) && item.product === "regular");
     expect(row).toMatchObject({ water: 2, opening_override: 4900 });
+    // The hand-edited cells are kept with the value they replaced (the red cells); water is not an override.
+    const edits = (await readFuelLedger(pool, { sessionId: workerSession, locationId: location, throughDate: today })).edits;
+    expect(edits.map((item) => [item.business_date, item.field, item.original, item.value, item.edited_by])).toEqual([
+      [day(-3), "opening", 5100, 4900, "Synthetic owner"], [today, "delivered", 6510, 6520, "Synthetic owner"]]);
+    // Emptying the cell goes back to the calculated value: it is no longer flagged.
+    await editFuelLedgerTable(pool, { sessionId: ownerSession, locationId: location, product: "regular", changes: [{ business_date: today, field: "delivered", value: null, original: 6520 }] });
+    expect((await readFuelLedger(pool, { sessionId: workerSession, locationId: location, throughDate: today })).edits.map((item) => item.field)).toEqual(["opening"]);
     const month = `${today.slice(0, 7)}-01`;
     await expect(saveFuelLedgerExplanation(pool, { sessionId: workerSession, locationId: location, month, product: "regular", explanation: "x" }))
       .rejects.toMatchObject({ code: "BM404" });
@@ -120,5 +180,24 @@ describe("fuel ledger", () => {
     const notices = (await inspect.query<{ recipient_id: string; kind: string; target_type: string }>(
       "SELECT recipient_id, kind, target_type FROM bm.notification_inbox WHERE tenant_id=$1 AND kind='fuel_variance'", [tenant])).rows;
     expect(notices).toEqual([{ recipient_id: ownerMember, kind: "fuel_variance", target_type: "fuel_month" }]);
+  });
+
+  it("the Dashboard fuel card comes from the ledger: gain/loss, K against L, and missing closings", async () => {
+    const card = await ledgerFuelCard(pool, ownerSession, location, today);
+    expect(card.state).toBe("incomplete");
+    expect(card.date).toBe(day(-1));
+    expect(card.items?.map((item) => [item.product, item.closing_entered, item.check])).toEqual([["regular", false, "ok"], ["premium", false, "ok"], ["diesel", false, "ok"]]);
+    // Once every tank has yesterday's closing and nothing is over the limit, fuel is complete and the dashboard follows.
+    const closings = (["regular", "premium", "diesel"] as const).map((product) => ({ product, field: "closing" as const, value: 100 }));
+    await saveFuelLedgerDay(pool, { sessionId: ownerSession, locationId: location, businessDate: day(-1), entries: closings });
+    const next = await ledgerFuelCard(pool, ownerSession, location, today);
+    expect(next.items?.every((item) => item.closing_entered)).toBe(true);
+    const dashboard = await withLedgerFuel(pool, ownerSession, { type: "gas_station", location_id: location, business_date: today, pos: { state: "complete" },
+      pnc: { state: "complete" }, ebt: { state: "complete" }, lottery: { state: "disabled" }, fuel: { state: "missing" }, completeness: "incomplete" });
+    expect(dashboard.fuel.state).toBe(next.state);
+    expect(dashboard.completeness).toBe(next.state === "complete" ? "complete" : "incomplete");
+    // A restaurant has no fuel card.
+    const restaurant = { type: "restaurant", fuel: { state: "not_applicable" } };
+    expect(await withLedgerFuel(pool, ownerSession, restaurant)).toBe(restaurant);
   });
 });

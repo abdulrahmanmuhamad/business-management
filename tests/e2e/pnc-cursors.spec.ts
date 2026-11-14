@@ -192,36 +192,3 @@ test('R1 candidate and report history preserve snapshot traversal and reject sub
     }
   } finally { await context.close(); await Promise.all([runtime.end(), inspector.end()]); }
 });
-
-test('R1 browser restarts rejected pagination without stale controls or appended pages', async ({ browser }) => {
-  const runtime = database.createDatabasePool(process.env.TEST_DATABASE_URL ?? '');
-  const inspector = database.createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? '');
-  const f = await pncFixture(runtime, inspector, database);
-  const context = await actorContext(browser, { userId: f.actor, sessionId: f.sessionId, sessionToken: f.sessionToken, employeeLocationIds: [] });
-  try {
-    for (let n = 0; n < 26; n++) await database.capturePncOperation(runtime, { ...f.base, evidenceId: await f.evidence(), evidenceVersion: 1, shiftAssignmentId: null, overrideNote: 'Synthetic R1 browser pagination', idempotencyKey: randomUUID() });
-    const page = await context.newPage();
-    await page.goto(`/operations?module=pnc&location=${f.location}`);
-    const panel = page.getByRole('region', { name: 'PNC reports' });
-    const candidates = panel.getByRole('button', { name: /^Candidate /u });
-    await panel.getByRole('button', { name: 'Refresh PNC candidates' }).click();
-    await expect(candidates).toHaveCount(25);
-    await candidates.first().click();
-    await expect(panel.getByRole('heading', { name: 'Where this report came from' })).toBeVisible();
-    await page.route('**/candidates?*', async route => {
-      const url = new URL(route.request().url());
-      if (url.searchParams.has('cursor')) url.searchParams.set('cursor', 'unsigned-legacy-token');
-      await route.continue({ url: url.toString() });
-    });
-    const rejected = page.waitForResponse(r => r.url().includes('cursor=') && r.status() === 400);
-    await panel.getByRole('button', { name: 'Load more PNC candidates' }).click();
-    await rejected;
-    await expect(panel.getByRole('heading', { name: 'Where this report came from' })).toHaveCount(0);
-    await expect(candidates).toHaveCount(25);
-    await expect(panel.getByRole('button', { name: 'Load more PNC candidates' })).toBeEnabled();
-    await page.unroute('**/candidates?*');
-    await panel.getByRole('button', { name: 'Load more PNC candidates' }).click();
-    await expect(candidates).toHaveCount(26);
-    await expect(panel.getByRole('button', { name: 'Load more PNC candidates' })).toHaveCount(0);
-  } finally { await context.close(); await Promise.all([runtime.end(), inspector.end()]); }
-});

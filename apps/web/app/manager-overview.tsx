@@ -8,10 +8,6 @@ import { authorityLost, useAuthorizedRead } from './use-authorized-read';
 import { loadAllCursorPages } from '../lib/schedule-builder';
 import { localDate } from '../lib/employee-presentation';
 
-function windowEndpoint(value: unknown) {
-  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return 'Unavailable';
-  return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(new Date(value));
-}
 
 function useTeamPublished(locationId: string) {
   const [items, setItems] = useState<readonly ApiRecord[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('');
@@ -92,12 +88,12 @@ function LocationOverview({ item, date }: { readonly item: Dashboard; readonly d
       <div className="metric-card"><div className="metric-card__label">Source coverage</div><strong>{modules.filter(({ key }) => item[key].state === 'complete').length} / {modules.filter(({ key }) => !['disabled', 'not_applicable'].includes(item[key].state)).length}</strong><small>Daily sources complete</small></div>
       <div className="metric-card"><div className="metric-card__label">Needs attention</div><strong>{modules.filter(({ key }) => ['missing', 'incomplete', 'stale', 'unavailable'].includes(item[key].state)).length}</strong><small>Sources to review today</small></div>
       <RecordedPayouts locationId={item.location_id} date={date} />
-      {item.type !== 'restaurant' && <div className="metric-card"><div className="metric-card__label">PNC report − drops</div><strong>{item.pnc.difference ? displayMoney(item.pnc.difference) : '—'}</strong><small>{summaryLabels[item.pnc.state]}</small></div>}
+      {item.type !== 'restaurant' && <div className="metric-card"><div className="metric-card__label">PNC drops − receipt</div><strong>{item.pnc.difference ? displayMoney(item.pnc.difference) : '—'}</strong><small>{summaryLabels[item.pnc.state]}</small></div>}
     </div><div className="manager-overview-grid">
     <TodayChecklist item={item} />
     <PublishedToday key={`${item.location_id}:${item.business_date}`} locationId={item.location_id} date={item.business_date} />
     <section className="module-card"><h2>Daily submissions</h2><table className="manager-source-table"><thead><tr><th scope="col">Source</th><th scope="col">Status</th><th scope="col">Review</th></tr></thead><tbody>{modules.map(({ key, label, module }) => <tr key={key}><th scope="row">{label}</th><td><StatusBadge state={item[key].state} /> <small>{summaryLabels[item[key].state]}</small></td><td>{!['disabled', 'not_applicable'].includes(item[key].state) && <a href={href(module)}>Open →</a>}</td></tr>)}</tbody></table><p className="field-note">Receipt, completeness, review and reconciliation remain separate.</p></section>
-    {item.type !== 'restaurant' && <section className="module-card"><h2>PNC comparison</h2><p>{summaryLabels[item.pnc.state]}</p><p>Local start date: {item.pnc_local_start_date}. This window is separate from the business day.</p>{item.pnc.starts_at && <p>{windowEndpoint(item.pnc.starts_at)} – {windowEndpoint(item.pnc.ends_at)}</p>}{item.pnc.difference && <dl className="metric-list"><div><dt>Report − recorded drops</dt><dd>{displayMoney(item.pnc.difference)}</dd></div></dl>}<a className="text-link" href={href('pnc')}>Review sources and totals →</a></section>}
+    {item.type !== 'restaurant' && <section className="module-card"><h2>PNC comparison</h2><p>{summaryLabels[item.pnc.state]}</p><p>PNC day {item.pnc.date ?? item.pnc_local_start_date} (10 PM the night before to 10 PM).{item.pnc.reason ? ` ${item.pnc.reason}.` : ''}</p>{item.pnc.difference && <dl className="metric-list"><div><dt>PNC Safe drops − receipt</dt><dd>{displayMoney(item.pnc.difference)}</dd></div></dl>}<a className="text-link" href={href('pnc')}>Review sources and totals →</a></section>}
   </div></section>;
 }
 export function ManagerOverview({ selection, initialDate }: { readonly selection: string; readonly initialDate: string }) {

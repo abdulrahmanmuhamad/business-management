@@ -6,7 +6,7 @@ human authorization. The package does not perform first-business bootstrap as
 part of deployment.
 
 Phase 1/1b/1c release preparation (2026-11-03): the candidate migration head is
-now `138_ebt_shift_entries.sql` (migrations 100–138 are new; 001–099 remain
+now `139_pnc_receipt_days.sql` (migrations 100–139 are new; 001–099 remain
 immutable). `build.sh`, `verify-migrations.mjs`, `backup.sh`, the backup manifest and
 release-record validators were advanced to this head; `099_scoped_support_schedule_reads.sql`
 is retained as a readable previous candidate. Take the coordinated database/object
@@ -177,7 +177,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `138_ebt_shift_entries.sql` must be the verified candidate head before
+6. Migration `139_pnc_receipt_days.sql` must be the verified candidate head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -318,7 +318,7 @@ warnings at 30/14/7 days. Run status/health at a reviewed cadence and alert on:
 
 - unhealthy/restarting PostgreSQL, web, worker or Caddy;
 - worker `/ready` failure or queue backlog/failure growth;
-- migration head other than candidate `138_ebt_shift_entries.sql` after migration, or any checksum mismatch;
+- migration head other than candidate `139_pnc_receipt_days.sql` after migration, or any checksum mismatch;
 - evidence write probe failure or evidence filesystem >80%;
 - backup job failure, missing daily manifest, failed checksum/restore drill, or
   missing off-host receipt;

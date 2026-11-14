@@ -626,3 +626,9 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .dashboard-fuel__bad { color: var(--danger-text); font-weight: 600; }
 .dashboard-fuel .visually-hidden, .dashboard-modules .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .fuel-ledger__table-wrap { position: relative; }
+/* Phone layout: fuel entry fields stay inside the card (14 Nov 2026) */
+.fuel-ledger__group { min-inline-size: 0; min-width: 0; }
+.fuel-ledger__field { grid-template-columns: 120px minmax(0, 1fr); }
+.fuel-ledger__field > input, .fuel-ledger__field > .fuel-ledger__value { width: 100%; min-width: 0; box-sizing: border-box; }
+.fuel-ledger__entry > *, .fuel-ledger__tank-text, .fuel-ledger__total { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .fuel-ledger__field { grid-template-columns: 96px minmax(0, 1fr); } }

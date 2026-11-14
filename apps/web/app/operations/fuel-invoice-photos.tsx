@@ -95,8 +95,10 @@ export function useInvoicePhotos(locationId: string) {
 }
 
 /** Take photo / Choose photos buttons and the thumbnails of what is attached so far. */
-export function InvoicePhotoPicker({ label, required, photos, onAdd, onRemove }: {
+export function InvoicePhotoPicker({ label, required, photos, onAdd, onRemove, name = "Invoice", hint = "Add one photo per page of the invoice." }: {
   readonly label: string; readonly required: boolean; readonly photos: readonly InvoicePhoto[];
+  /** What the photo is of, for the buttons' accessible names ("Invoice: take photo"). */
+  readonly name?: string; readonly hint?: string;
   readonly onAdd: (files: FileList | null) => void; readonly onRemove: (key: string) => void;
 }) {
   const cameraId = useId(), filesId = useId(), headingId = useId();
@@ -105,22 +107,22 @@ export function InvoicePhotoPicker({ label, required, photos, onAdd, onRemove }:
   const ready = photos.filter((item) => item.status === "ready").length;
   return <div className="form-field entry-photo fuel-invoice" role="group" aria-labelledby={headingId}>
     <span id={headingId} className="entry-photo__label">{label}{required ? " (required)" : ""}</span>
-    <p className="field-note">{photos.length === 0 ? "Add one photo per page of the invoice." : `${ready} of ${photos.length} ready · add one photo per page`}</p>
+    <p className="field-note">{photos.length === 0 ? hint : `${ready} of ${photos.length} ready`}</p>
     <div className="fuel-invoice__thumbs">
       {photos.map((item, index) => <div key={item.key} className="fuel-invoice__thumb">
         {item.previewUrl
-          ? <span className="fuel-invoice__image" role="img" aria-label={`Invoice photo ${index + 1}`} style={{ backgroundImage: `url("${item.previewUrl}")` }} />
+          ? <span className="fuel-invoice__image" role="img" aria-label={`${name} photo ${index + 1}`} style={{ backgroundImage: `url("${item.previewUrl}")` }} />
           : <span className="fuel-invoice__image fuel-invoice__image--file">{item.fileName}</span>}
         <span className={`entry-photo__status entry-photo__status--${item.status}`} role="status">{item.status === "ready" ? "✓ Ready" : item.message}</span>
-        <button type="button" className="module-button module-button--secondary fuel-invoice__remove" aria-label={`Remove invoice photo ${index + 1}`} onClick={() => onRemove(item.key)}>
+        <button type="button" className="module-button module-button--secondary fuel-invoice__remove" aria-label={`Remove ${name.toLowerCase()} photo ${index + 1}`} onClick={() => onRemove(item.key)}>
           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
         </button>
       </div>)}
       <div className="fuel-invoice__actions">
         <label htmlFor={cameraId} className="module-button module-button--secondary entry-photo__pick">Take photo</label>
-        <input ref={camera} id={cameraId} className="entry-photo__input" type="file" accept="image/*" capture="environment" aria-label="Invoice: take photo" onChange={picked} />
+        <input ref={camera} id={cameraId} className="entry-photo__input" type="file" accept="image/*" capture="environment" aria-label={`${name}: take photo`} onChange={picked} />
         <label htmlFor={filesId} className="module-button module-button--secondary entry-photo__pick">Choose photos</label>
-        <input ref={files} id={filesId} className="entry-photo__input" type="file" accept="image/*,application/pdf" multiple aria-label="Invoice: choose photos" onChange={picked} />
+        <input ref={files} id={filesId} className="entry-photo__input" type="file" accept="image/*,application/pdf" multiple aria-label={`${name}: choose photos`} onChange={picked} />
       </div>
     </div>
   </div>;

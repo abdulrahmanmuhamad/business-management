@@ -150,8 +150,6 @@ test("Operations lists paginate independently and selector-free PNC configuratio
 
     const payoutForm = formWithHeading(page, "New Payout");
     const vendorSelect = payoutForm.getByLabel("Permanent vendor");
-    await expect.poll(async () => (await optionValues(vendorSelect)).length).toBe(50);
-    await payoutForm.getByRole("button", { name: "Load more vendors" }).click();
     await expect.poll(async () => (await optionValues(vendorSelect)).length).toBe(51);
     await expect(vendorSelect.locator(`option[value="${laterVendorRow.id}"]`)).toHaveText(laterVendorRow.name);
     const vendorValues = await optionValues(vendorSelect);

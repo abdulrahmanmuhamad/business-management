@@ -812,3 +812,47 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
   .pnc-table tfoot td:empty { display: none; }
   .pnc-setup__cashier { grid-template-columns: 1fr; gap: 4px; }
 }
+
+/* Vendors page (owner, 14 Nov 2026). */
+.vendors { min-width: 0; }
+.vendors h1 { margin: 0; }
+.vendors-filters { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.vendors-filters .form-field { min-width: 150px; }
+.vendors-filters__search { flex: 1 1 220px; }
+.vendors-filters__check { display: flex; gap: 8px; align-items: center; min-height: 44px; font-size: 14px; }
+.vendors-filters__check input { width: 20px; height: 20px; }
+.vendors-sort { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; min-height: 32px; }
+.vendors-badge { margin-left: 8px; }
+.vendors-row--other { background: var(--warning-bg); }
+.vendors-row--archived { opacity: 0.75; }
+.vendors-row__where { max-width: 260px; overflow-wrap: anywhere; font-size: 13px; color: var(--muted-text); }
+.vendors-row__actions { white-space: nowrap; }
+.vendors-row__phone { display: none; }
+.vendors-link { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; min-height: 44px; }
+.vendors-locations { border: 1px solid var(--border); border-radius: 12px; padding: var(--space-3) var(--space-4); display: grid; gap: 2px; min-width: 0; margin: 0; }
+.vendors-locations legend { font-weight: 700; padding: 0 6px; }
+.vendors-locations__row { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+.vendors-locations__row input { width: 22px; height: 22px; }
+.vendors-danger { gap: var(--space-3); }
+.vendors-payouts { list-style: none; margin: 0; padding: 0; display: grid; }
+.vendors-payouts li { display: flex; justify-content: space-between; gap: var(--space-3); padding: 10px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.vendors-payouts li span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.vendors-payouts small { color: var(--muted-text); font-size: 12px; }
+@media (max-width: 720px) {
+  .vendors-table, .vendors-table tbody, .vendors-table tfoot { display: block; }
+  .vendors-table thead { display: none; }
+  .vendors-table tbody tr, .vendors-table tfoot tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 10px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 10px 14px; margin-bottom: 8px; }
+  .vendors-table tbody tr.vendors-row--other { background: var(--warning-bg); }
+  .vendors-table th, .vendors-table td { border: 0; padding: 0; background: none; }
+  .vendors-table tbody td[data-label="Payouts"], .vendors-table tbody td[data-label="Cash"], .vendors-table tbody td[data-label="Check"], .vendors-table tbody td[data-label="Last paid"] { display: none; }
+  .vendors-table tbody td[data-label="Paid"] { grid-column: 2; grid-row: 1; }
+  .vendors-table tbody td[data-label="Locations"] { grid-column: 1 / -1; max-width: none; }
+  .vendors-table tbody td.vendors-row__actions { grid-column: 1 / -1; }
+  .vendors-row__phone { display: block; color: var(--muted-text); font-size: 13px; font-weight: 400; }
+  .vendors-table tfoot tr { grid-template-columns: repeat(2, auto); justify-content: space-between; font-weight: 700; }
+  .vendors-table tfoot th { grid-column: 1 / -1; }
+  .vendors-table tfoot td:nth-of-type(n+2) { display: none; }
+  .vendors-table tfoot td:empty { display: none; }
+  .vendors-filters .form-field { flex: 1 1 140px; }
+}

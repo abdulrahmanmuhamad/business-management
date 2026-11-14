@@ -42,7 +42,7 @@ test('Design captures: main pages by role, size and theme', async ({ browser }) 
   const management = [...shared, ['lottery', `/operations${q}&module=lottery`], ['reports', `/reports${q}`], ['settings', `/settings${q}`], ['workspace', `/workspace${q}`],
     ['people', `/administration${q}&view=people`], ['locations', `/administration${q}&view=locations`], ['setup', `/administration${q}&view=modules`],
     ['entities', `/administration${q}&view=entities`], ['support', `/administration${q}&view=support`],
-    ['pattern', `/administration${q}&view=modules&screen=pattern`], ['vendors', `/operations${q}&module=cash&section=vendors`]] as const;
+    ['pattern', `/administration${q}&view=modules&screen=pattern`], ['vendors', `/vendors${q}`]] as const;
   const plans = [['employee', employee, [...shared, ['entries', '/my-entries'] as const]], ['manager', manager, management], ['owner', target.owner, management]] as const;
   mkdirSync(resolve(output ?? '.'), { recursive: true });
   try {

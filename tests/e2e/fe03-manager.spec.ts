@@ -44,15 +44,16 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
       expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
       await page.screenshot({ path: info.outputPath(`manager-${index}-${width}.png`), fullPage: true });
     }
-    await page.goto(`/operations?location=${a}`);
-    const vendors = page.locator('form').filter({ has: page.getByRole('heading', { name: 'New Vendor', exact: true }) });
-    await vendors.getByLabel('Vendor name').fill(`Synthetic FE03 vendor ${randomUUID()}`);
-    const saved = page.waitForResponse(response => response.url().includes(`/locations/${a}/vendors`) && response.request().method() === 'POST');
-    await vendors.getByRole('button', { name: 'Add Vendor', exact: true }).click();
-    const response = await saved; expect(response.status()).toBe(201);
-    const record = await response.json() as { id: string };
-    expect((await page.request.get(`/api/v1/locations/${a}/vendors/${record.id}`)).status()).toBe(200);
-    expect((await inspect.query('SELECT id FROM bm.permanent_vendors WHERE tenant_id=$1 AND id=$2', [target.tenantId, record.id])).rowCount).toBe(1);
+    await page.goto(`/vendors?location=${a}`);
+    await expect(page.getByRole('heading', { name: 'Vendors', level: 1 })).toBeVisible();
+    const vendorName = `Synthetic FE03 vendor ${randomUUID()}`;
+    await page.getByRole('button', { name: 'Add vendor', exact: true }).click();
+    const vendorDialog = page.getByRole('dialog');
+    await vendorDialog.getByLabel('Vendor name').fill(vendorName);
+    const saved = page.waitForResponse(response => response.url().includes('/api/v1/vendor-directory') && response.request().method() === 'POST');
+    await vendorDialog.getByRole('button', { name: 'Add vendor', exact: true }).click();
+    const response = await saved; expect(response.status()).toBe(200);
+    expect((await inspect.query('SELECT id FROM bm.permanent_vendors WHERE tenant_id=$1 AND name=$2', [target.tenantId, vendorName])).rowCount).toBe(1);
     await page.goto(`/operations?location=${b}`);
     await expect(page.getByRole('heading', { name: 'New Safe Drop', exact: true })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'New Vendor', exact: true })).toHaveCount(0);

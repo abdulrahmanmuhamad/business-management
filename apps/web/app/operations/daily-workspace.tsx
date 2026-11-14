@@ -3,8 +3,7 @@ import { useEffect, useState, type ComponentProps } from "react";
 import { dailyDate, dailyModule, type DailyModule } from "../../lib/daily-context";
 import { OperationsClient } from "./operations-client";
 import { PosClient, type PosCapabilities } from "../pos/pos-client";
-import { PncClient } from "./pnc-client";
-import { PncReconciliationClient } from "./pnc-reconciliation-client";
+import { PncDays } from "./pnc-days";
 import { EbtShifts } from "./ebt-shifts";
 import { LotteryCard } from "./lottery-card";
 import { FuelLedger } from "./fuel-ledger";
@@ -33,7 +32,7 @@ export function businessDayNote(cutoff: string): string {
     : `The business day starts at ${label}. Entries made before ${label} count for the previous day.`;
 }
 
-export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, reportDuties, canApprove, posAuthorityContext, ebtAvailable }: Props) {
+export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, reportDuties, posAuthorityContext, ebtAvailable }: Props) {
   const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
   const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
   const employee = operations.isEmployee;
@@ -45,7 +44,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     // Lottery shows only where it is switched on (Operational setup → Available modules). Someone who may switch it
     // still reaches the card by its own address (module=lottery) to switch it on or off; employees never can.
     ...(operations.lotteryAvailable && (lottery.enabled || operations.canLotterySettings && module === "lottery") ? [{ id: "lottery" as const, label: "Lottery" }] : []),
-    ...(!restaurant && (!employee || reportDuties?.pnc !== false || initialModule === "pnc") ? [{ id: "pnc" as const, label: employee ? "PNC report" : "PNC Reports & Comparison" }] : [])];
+    ...(!restaurant && (!employee || reportDuties?.pnc !== false || initialModule === "pnc") ? [{ id: "pnc" as const, label: employee ? "PNC report" : "PNC" }] : [])];
   const selected = modules.some(item => item.id === module) ? module : "cash";
   function navigate(nextDate: string, nextModule: DailyModule) {
     const url = new URL(window.location.href);
@@ -82,10 +81,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       {selected === "fuel" && <FuelLedger locationId={operations.locationId} businessDate={date} onDate={(next) => navigate(next, "fuel")} />}
       {selected === "ebt" && <EbtShifts locationId={operations.locationId} businessDate={date} timezone={operations.timezone} />}
       {selected === "lottery" && <LotteryCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
-      {selected === "pnc" && <div className="module-stack">{employee ? null : <p role="note">PNC periods follow the start and end printed on the report. The selected daily business date does not filter or change period membership. It is compared only with PNC Safe drops, no other category.</p>}
-        <PncClient locationId={operations.locationId} locationName={operations.locationName} timezone={operations.timezone} canCreate={pos.canUploadPnc} canReview={canApprove} employee={employee} membershipId={employee ? operations.membershipId : undefined} />
-        {employee ? <details className="module-card pnc-comparison-disclosure"><summary>PNC comparison</summary><PncReconciliationClient locationId={operations.locationId} /></details>
-          : <PncReconciliationClient locationId={operations.locationId} />}</div>}
+      {selected === "pnc" && <PncDays locationId={operations.locationId} timezone={operations.timezone} />}
     </div>}
   </div>;
 }

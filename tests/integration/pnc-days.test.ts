@@ -1,0 +1,210 @@
+import * as db from "@bm/database";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { pncFixture } from "../support/pnc-ingestion-fixture.js";
+
+// Owner, 14 Nov 2026: PNC by day. Each receipt (10 PM to 10 PM, named by Period Ended) is filed automatically when the
+// photo is read, matching or not; a difference notifies; managers write a reason; after two unreadable photos the
+// uploader sends one to the managers, who type the total.
+if (existsSync(".env")) process.loadEnvFile(".env");
+const runtime = db.createDatabasePool(process.env.TEST_DATABASE_URL ?? "");
+const inspector = db.createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
+const worker = db.createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "");
+afterAll(async () => {
+  // Settle this suite's capture jobs so no other suite consumes them as its own image work.
+  try { while ((await db.processOnePncFoundationJob(worker)).status !== "idle") { /* drain */ } }
+  finally { await Promise.all([runtime.end(), inspector.end(), worker.end()]); }
+});
+
+type Fixture = Awaited<ReturnType<typeof pncFixture>>;
+let f: Fixture, employee = { session: "", relation: "", membership: "", user: "" }, other = { session: "", relation: "", membership: "", user: "" };
+// New York: the receipt for 14 Oct 2026 covers 13 Oct 10 PM (02:00Z on the 14th) to 14 Oct 10 PM (02:00Z on the 15th).
+const startsAt = "2026-10-14T02:00:00.000Z", endsAt = "2026-10-15T02:00:00.000Z";
+
+async function asExecutor<T>(tenant: string, action: (client: db.TenantClient) => Promise<T>): Promise<T> {
+  const client = await inspector.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
+    await client.query("SET LOCAL ROLE bm_queue_executor");
+    const result = await action(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
+}
+async function session(user: string): Promise<string> {
+  const id = randomUUID();
+  await runtime.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+    VALUES ($1,$2,$3,clock_timestamp()+interval '4 hours','passkey',clock_timestamp(),$4)`, [id, user, randomUUID().replaceAll("-", ""), f.tenant]);
+  return id;
+}
+async function person(name: string) {
+  const user = await db.provisionIdentity(runtime, { email: `pnc-days-${randomUUID()}@example.test`, name, emailVerified: true });
+  const membership = await db.addTenantMembership(runtime, { tenantId: f.tenant, actorUserId: f.actor, subjectUserId: user, role: "employee", idempotencyKey: randomUUID() });
+  const relation = await db.assignLocation(runtime, { tenantId: f.tenant, actorUserId: f.actor, membershipId: membership, locationId: f.location, role: "employee",
+    activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+  return { session: await session(user), relation, membership, user };
+}
+const photo = async () => f.evidence();
+const submit = (sessionId: string) => photo().then((evidenceId) =>
+  db.submitPncReceipt(runtime, { sessionId, locationId: f.location, evidenceId, evidenceVersion: 1, key: randomUUID() }));
+
+/** Records a reading exactly as the photo reader's settlement does (extraction, then the service revision). */
+async function read(receipt: db.PncReceipt, total: string | null, options: { site?: string; reasons?: string[]; starts?: string | null; ends?: string | null;
+  cashiers?: { name: string; minor_units: string }[] } = {}) {
+  const site = options.site ?? "BELC2";
+  const fields = { report_identifier: "D002679", machine_identifier: site, starts_at: options.starts === undefined ? startsAt : options.starts,
+    ends_at: options.ends === undefined ? endsAt : options.ends, total: total === null ? null : { currency: "USD", minor_units: total },
+    coverage_evidence: { claim: "UNRESOLVED", source_machine_identifiers: [site], source_statement: null } };
+  await asExecutor(f.tenant, async (c) => {
+    const row = await c.query<{ candidate_id: string }>("SELECT candidate_id FROM bm.pnc_receipts WHERE tenant_id=$1 AND id=$2", [f.tenant, receipt.id]);
+    const candidate = row.rows[0]?.candidate_id;
+    const job = await c.query<{ id: string }>("SELECT id FROM bm.durable_jobs WHERE tenant_id=$1 AND dedup_key=$2", [f.tenant, `candidate:${candidate}:foundation:v1`]);
+    await c.query("INSERT INTO bm.pnc_image_extractions VALUES($1,$2,$3,$4,clock_timestamp())", [f.tenant, candidate, job.rows[0]?.id,
+      JSON.stringify({ fields, field_evidence: [], safe_serial: "UG27867", raw_text: "synthetic", reasons: [], cashiers: options.cashiers ?? [] })]);
+    await c.query(`INSERT INTO bm.pnc_candidate_revisions SELECT r.tenant_id,r.candidate_id,r.version+1,'needs_attention',$3::jsonb,'[]'::jsonb,$4::text[],
+        md5('bm:pnc:service:test-worker')::uuid,'service',NULL,'pnc-day-report-rapidocr-v1',r.schema_version,gen_random_uuid(),NULL,clock_timestamp()
+      FROM bm.pnc_candidate_revisions r WHERE r.tenant_id=$1 AND r.candidate_id=$2 AND r.status='queued'`,
+      [f.tenant, candidate, JSON.stringify(fields), ["source_review_required", ...(options.reasons ?? [])]]);
+  });
+  return db.readPncReceipt(runtime, { sessionId: f.sessionId, locationId: f.location, receiptId: receipt.id });
+}
+const drop = (sessionId: string, cents: string, at: string) => db.createSafeDrop(runtime, { sessionId, locationId: f.location, occurredAt: at,
+  category: "PNC Safe", pncMachineId: null, amount: { currency: "USD", minorUnits: cents }, idempotencyKey: randomUUID() });
+const notices = async (sessionId: string) => (await db.listPersonalNotifications(runtime, { sessionId })).items;
+const month = (sessionId: string, value = "2026-10") => db.readPncMonth(runtime, { sessionId, locationId: f.location, month: value });
+const dayOf = (data: db.PncMonth, date: string) => data.days.find((d) => d.date === date);
+
+beforeAll(async () => {
+  f = await pncFixture(runtime, inspector, db, { timezone: "America/New_York" });
+  employee = await person("Ahmed"); other = await person("Taz");
+  // Ahmed works now on a shift that sends the PNC report; Taz works now without that duty.
+  const start = Math.floor(Date.now() / 60_000) * 60_000 - 60 * 60_000, end = start + 120 * 60_000;
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/u, "Z");
+  const local = (ms: number) => new Date(ms - 5 * 3_600_000).toISOString().slice(0, 19);
+  const draft = await db.createScheduleVersion(runtime, { sessionId: f.sessionId, locationId: f.location, label: "Synthetic PNC", idempotencyKey: randomUUID() });
+  await db.publishScheduleVersion(runtime, { sessionId: f.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
+    idempotencyKey: randomUUID(), assignments: [[employee.relation, ["operations", "pnc_report"]], [other.relation, ["operations"]]].map(([relation, duties]) => ({
+      employeeLocationId: relation as string, localDate: local(start).slice(0, 10), localStartAt: local(start), localEndAt: local(end),
+      resolvedStartAt: iso(start), resolvedEndAt: iso(end), startUtcOffsetSeconds: -5 * 3600, endUtcOffsetSeconds: -5 * 3600,
+      responsibilities: duties as string[], overlapApproved: false })) });
+});
+
+describe("PNC by day", () => {
+  it("needs the owner's setup first, then takes the Site Name and serial without a mapping photo", async () => {
+    await expect(submit(f.sessionId)).rejects.toMatchObject({ constraint: "pnc_setup_required" });
+    const before = await db.readPncSetup(runtime, { sessionId: f.sessionId, locationId: f.location });
+    expect(before).toMatchObject({ site_name: null, owner: true, version: 1 });
+    await expect(db.savePncSetup(runtime, { sessionId: employee.session, locationId: f.location, expectedVersion: 1, siteName: "BELC2", safeSerial: "", cashiers: [] }))
+      .rejects.toMatchObject({ code: "BM404" });
+    await db.savePncSetup(runtime, { sessionId: f.sessionId, locationId: f.location, expectedVersion: 1, siteName: " belc2 ", safeSerial: "ug27867",
+      cashiers: [{ name: "AHMED", membership_id: employee.membership }, { name: "TAZ", membership_id: other.membership }] });
+    const after = await db.readPncSetup(runtime, { sessionId: f.sessionId, locationId: f.location });
+    expect(after).toMatchObject({ site_name: "BELC2", safe_serial: "UG27867", version: 2 });
+    expect(after.cashiers).toEqual([{ name: "AHMED", membership_id: employee.membership }, { name: "TAZ", membership_id: other.membership }]);
+    await expect(db.savePncSetup(runtime, { sessionId: f.sessionId, locationId: f.location, expectedVersion: 1, siteName: "BELC2", safeSerial: "", cashiers: [] }))
+      .rejects.toMatchObject({ constraint: "pnc_setup_version" });
+  });
+
+  it("lets employees upload only during a shift that sends the PNC report", async () => {
+    await expect(submit(other.session)).rejects.toMatchObject({ constraint: "pnc_receipt_not_your_shift" });
+    const mine = await month(employee.session);
+    expect(mine).toMatchObject({ manage: false, can_upload: true, setup: true, days: [] });
+    expect((await month(other.session)).can_upload).toBe(false);
+  });
+
+  it("saves a matching receipt automatically, with no notice", async () => {
+    await drop(f.sessionId, "100000", "2026-10-14T03:30:00Z"); // 13 Oct 11:30 PM: belongs to the 14 Oct receipt
+    await drop(f.sessionId, "776000", "2026-10-14T20:00:00Z");
+    await drop(f.sessionId, "5000", "2026-10-15T02:00:00Z"); // exactly 10 PM on the 14th: the 15th
+    const receipt = await submit(employee.session);
+    expect(receipt).toMatchObject({ state: "reading", submitted_by: "Ahmed" });
+    const saved = await read(receipt, "876000", { cashiers: [{ name: "AHMED", minor_units: "130000" }, { name: "TAZ", minor_units: "746000" }] });
+    expect(saved).toMatchObject({ state: "saved", receipt_date: "2026-10-14", total_cents: 876000, report_number: "D002679",
+      cashiers: [{ name: "AHMED", cents: 130000 }, { name: "TAZ", cents: 746000 }] });
+    const data = await month(f.sessionId);
+    expect(dayOf(data, "2026-10-14")).toMatchObject({ status: "matched", drops_cents: 876000, difference_cents: 0, receipt: { total_cents: 876000 } });
+    expect(dayOf(data, "2026-10-15")).toMatchObject({ status: "no_receipt", drops_cents: 5000 });
+    expect((await notices(f.sessionId)).filter((n) => ["pnc_issue", "source_failure"].includes(String(n.kind)))).toHaveLength(0);
+  });
+
+  it("keeps an employee's second receipt for a saved day as a duplicate; a manager's replaces it", async () => {
+    const again = await read(await submit(employee.session), "876000");
+    expect(again).toMatchObject({ state: "duplicate", receipt_date: "2026-10-14", can_type: true });
+    const owner = await read(await submit(f.sessionId), "880000");
+    expect(owner).toMatchObject({ state: "saved", total_cents: 880000 });
+    const day = await db.readPncDay(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14" });
+    expect(day.earlier.map((r) => r.state).sort()).toEqual(["duplicate", "replaced"]);
+    expect(day).toMatchObject({ difference_cents: -4000, drops_cents: 876000, cashiers_read: false });
+    expect([Date.parse(day.starts_at), Date.parse(day.ends_at)]).toEqual([Date.parse(startsAt), Date.parse(endsAt)]);
+  });
+
+  it("saves a receipt that differs, notifies managers once, and shows Explained after a reason", async () => {
+    const issues = (await notices(f.sessionId)).filter((n) => n.kind === "pnc_issue");
+    expect(issues).toHaveLength(1);
+    const detail = await db.personalNotification(runtime, { sessionId: f.sessionId, id: String(issues[0]?.id) }) as Record<string, unknown>;
+    expect(String(detail.href)).toMatch(new RegExp(`^/operations\\?location=${f.location}&module=pnc&receipt=[0-9a-f-]{36}$`, "u"));
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", difference_cents: -4000 });
+    await expect(db.savePncReason(runtime, { sessionId: employee.session, locationId: f.location, date: "2026-10-14", reason: "x", expectedVersion: 0 }))
+      .rejects.toMatchObject({ code: "BM404" });
+    await db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason: "A $40 drop was not entered", expectedVersion: 0 });
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", reason: { text: "A $40 drop was not entered", by: "Synthetic BM-018 owner", version: 1 } });
+    await expect(db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason: "again", expectedVersion: 0 }))
+      .rejects.toMatchObject({ constraint: "pnc_reason_version" });
+  });
+
+  it("compares per person through the cashier names on the receipt", async () => {
+    const receipt = await read(await submit(f.sessionId), "100000", { starts: "2026-10-12T02:00:00.000Z", ends: "2026-10-13T02:00:00.000Z",
+      cashiers: [{ name: "AHMED", minor_units: "60000" }, { name: "GHOST", minor_units: "40000" }] });
+    expect(receipt).toMatchObject({ state: "saved", receipt_date: "2026-10-12" });
+    await drop(f.sessionId, "90000", "2026-10-12T12:00:00Z");
+    const day = await db.readPncDay(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-12" });
+    expect(day.cashiers_read).toBe(true);
+    expect(day.people).toEqual(expect.arrayContaining([
+      { person: "Synthetic BM-018 owner", printed_name: null, receipt_cents: null, drops_cents: 90000 },
+      { person: "Ahmed", printed_name: "AHMED", receipt_cents: 60000, drops_cents: 0 },
+      { person: "GHOST", printed_name: "GHOST", receipt_cents: 40000, drops_cents: 0 }]));
+    expect(day.drops).toEqual([expect.objectContaining({ cents: 90000, person: "Synthetic BM-018 owner" })]);
+  });
+
+  it("marks wrong site, wrong period and future receipts as can't be read", async () => {
+    expect(await read(await submit(f.sessionId), "1000", { site: "OTHER", reasons: ["source_conflict"] })).toMatchObject({ state: "unreadable", problem: "other_site" });
+    expect(await read(await submit(f.sessionId), "1000", { starts: "2026-10-14T01:00:00.000Z" })).toMatchObject({ state: "unreadable", problem: "not_cutoff" });
+    expect(await read(await submit(f.sessionId), null)).toMatchObject({ state: "unreadable", problem: "unreadable" });
+    expect(await read(await submit(f.sessionId), "1000", { starts: "2099-10-14T02:00:00.000Z", ends: "2099-10-15T02:00:00.000Z" }))
+      .toMatchObject({ state: "unreadable", problem: "future" });
+  });
+
+  it("after two unreadable photos the uploader sends one to the managers, who type the total", async () => {
+    const first = await read(await submit(employee.session), null);
+    expect(first).toMatchObject({ state: "unreadable", can_send: false });
+    await expect(db.sendPncReceipt(runtime, { sessionId: employee.session, locationId: f.location, receiptId: first.id })).rejects.toMatchObject({ constraint: "pnc_receipt_send" });
+    const second = await read(await submit(employee.session), null);
+    expect(await db.readPncReceipt(runtime, { sessionId: employee.session, locationId: f.location, receiptId: second.id })).toMatchObject({ can_send: true, can_type: false, unreadable_tries: 2 });
+    await expect(db.readPncReceipt(runtime, { sessionId: other.session, locationId: f.location, receiptId: second.id })).rejects.toMatchObject({ code: "BM404" });
+    const sent = await db.sendPncReceipt(runtime, { sessionId: employee.session, locationId: f.location, receiptId: second.id });
+    expect(sent.state).toBe("sent");
+    const check = (await notices(f.sessionId)).filter((n) => n.kind === "pnc_receipt_check");
+    expect(check).toHaveLength(1);
+    expect((await month(f.sessionId)).waiting.map((r) => r.id)).toEqual([second.id]);
+    const current = await db.readPncReceipt(runtime, { sessionId: f.sessionId, locationId: f.location, receiptId: second.id });
+    expect(current.can_type).toBe(true);
+    const today = (await month(f.sessionId)).today;
+    await expect(db.typePncReceipt(runtime, { sessionId: f.sessionId, locationId: f.location, receiptId: second.id, expectedVersion: current.version, date: today, cents: 1 }))
+      .rejects.toMatchObject({ constraint: "pnc_receipt_future" });
+    await expect(db.typePncReceipt(runtime, { sessionId: employee.session, locationId: f.location, receiptId: second.id, expectedVersion: current.version, date: "2026-10-13", cents: 1 }))
+      .rejects.toMatchObject({ code: "BM404" });
+    const typed = await db.typePncReceipt(runtime, { sessionId: f.sessionId, locationId: f.location, receiptId: second.id, expectedVersion: current.version, date: "2026-10-13", cents: 0 });
+    expect(typed).toMatchObject({ state: "saved", receipt_date: "2026-10-13", total_cents: 0, typed_by: "Synthetic BM-018 owner" });
+    expect(dayOf(await month(f.sessionId), "2026-10-13")).toMatchObject({ status: "matched", receipt: { typed: true } });
+    expect((await month(f.sessionId)).waiting).toEqual([]);
+  });
+
+  it("lists each person's own uploads and keeps others' private", async () => {
+    const mine = await month(employee.session);
+    expect(mine.mine.length).toBeGreaterThanOrEqual(4);
+    expect(mine.mine.every((r) => r.submitted_by === "Ahmed")).toBe(true);
+    await expect(db.readPncDay(runtime, { sessionId: employee.session, locationId: f.location, date: "2026-10-14" })).rejects.toMatchObject({ code: "BM404" });
+  });
+});

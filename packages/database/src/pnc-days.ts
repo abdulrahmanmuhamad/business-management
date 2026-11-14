@@ -1,0 +1,124 @@
+import { withApplicationTransaction, type DatabasePool } from "./pool.js";
+
+/**
+ * PNC by day (owner, 14 Nov 2026): each day's closing receipt against the PNC Safe drops from 10:00 PM the night
+ * before to 10:00 PM. Migration 139.
+ */
+export type PncReceiptState = "reading" | "saved" | "unreadable" | "sent" | "duplicate" | "replaced";
+export type PncReceiptProblem = "unreadable" | "other_site" | "other_safe" | "not_cutoff" | "future" | "setup";
+
+export interface PncReceipt {
+  readonly id: string;
+  readonly version: number;
+  readonly state: PncReceiptState;
+  readonly problem: PncReceiptProblem | null;
+  readonly receipt_date: string | null;
+  readonly report_number: string | null;
+  readonly total_cents: number | null;
+  readonly cashiers: readonly { readonly name: string; readonly cents: number }[];
+  readonly evidence_id: string;
+  readonly submitted_by: string;
+  readonly submitted_at: string;
+  readonly typed_by: string | null;
+  readonly sent_at: string | null;
+}
+
+export interface PncReceiptDetail extends PncReceipt {
+  readonly unreadable_tries: number;
+  readonly can_send: boolean;
+  readonly can_type: boolean;
+}
+
+export type PncDayStatus = "open" | "matched" | "difference" | "explained" | "no_receipt";
+
+export interface PncDay {
+  readonly date: string;
+  readonly drops_cents: number;
+  readonly drop_count: number;
+  readonly receipt: { readonly id: string; readonly total_cents: number; readonly report_number: string | null; readonly typed: boolean } | null;
+  readonly difference_cents: number | null;
+  readonly reason: { readonly text: string; readonly by: string; readonly version: number } | null;
+  readonly status: PncDayStatus;
+}
+
+export interface PncMonth {
+  readonly month: string;
+  readonly today: string;
+  readonly manage: boolean;
+  readonly owner: boolean;
+  readonly can_upload: boolean;
+  readonly setup: boolean;
+  readonly cutoff: string;
+  readonly days: readonly PncDay[];
+  readonly waiting: readonly PncReceipt[];
+  readonly mine: readonly PncReceipt[];
+}
+
+export interface PncDayDetail {
+  readonly date: string;
+  readonly today: string;
+  readonly starts_at: string;
+  readonly ends_at: string;
+  readonly receipt: PncReceipt | null;
+  readonly drops_cents: number;
+  readonly difference_cents: number | null;
+  readonly drops: readonly { readonly at: string; readonly cents: number; readonly member: string | null; readonly person: string }[];
+  readonly people: readonly { readonly person: string; readonly printed_name: string | null; readonly receipt_cents: number | null; readonly drops_cents: number }[];
+  readonly cashiers_read: boolean;
+  readonly reason: { readonly text: string; readonly by: string; readonly at: string; readonly version: number } | null;
+  readonly earlier: readonly PncReceipt[];
+  readonly can_write: boolean;
+}
+
+export interface PncSetup {
+  readonly site_name: string | null;
+  readonly safe_serial: string | null;
+  readonly owner: boolean;
+  readonly version: number;
+  readonly cashiers: readonly { readonly name: string; readonly membership_id: string | null }[];
+  readonly people: readonly { readonly membership_id: string; readonly name: string }[];
+}
+
+async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<T> {
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: T | null }>(sql, [...values]);
+    const row = result.rows[0]?.result;
+    if (row === undefined || row === null) throw new Error("PNC unavailable.");
+    return row as T;
+  });
+}
+
+/** A support session (supportGrantId) may read months and days; it never writes. */
+export const readPncMonth = (pool: DatabasePool, input: { sessionId: string; supportGrantId?: string | null; locationId: string; month: string }) =>
+  call<PncMonth>(pool, "SELECT bm.pnc_month_read($1,$2,$3,$4::date) AS result", [input.sessionId, input.supportGrantId ?? null, input.locationId, `${input.month}-01`]);
+
+export const readPncDay = (pool: DatabasePool, input: { sessionId: string; supportGrantId?: string | null; locationId: string; date: string }) =>
+  call<PncDayDetail>(pool, "SELECT bm.pnc_day_read($1,$2,$3,$4::date) AS result", [input.sessionId, input.supportGrantId ?? null, input.locationId, input.date]);
+
+export const submitPncReceipt = (pool: DatabasePool, input: { sessionId: string; locationId: string; evidenceId: string; evidenceVersion: number; key: string }) =>
+  call<PncReceipt>(pool, "SELECT bm.pnc_receipt_submit($1,$2,$3,$4,$5) AS result",
+    [input.sessionId, input.locationId, input.evidenceId, input.evidenceVersion, input.key]);
+
+export const readPncReceipt = (pool: DatabasePool, input: { sessionId: string; locationId: string; receiptId: string }) =>
+  call<PncReceiptDetail>(pool, "SELECT bm.pnc_receipt_read($1,$2,$3) AS result", [input.sessionId, input.locationId, input.receiptId]);
+
+export const sendPncReceipt = (pool: DatabasePool, input: { sessionId: string; locationId: string; receiptId: string }) =>
+  call<PncReceipt>(pool, "SELECT bm.pnc_receipt_send($1,$2,$3) AS result", [input.sessionId, input.locationId, input.receiptId]);
+
+export const typePncReceipt = (pool: DatabasePool, input: {
+  sessionId: string; locationId: string; receiptId: string; expectedVersion: number; date: string; cents: number;
+}) => call<PncReceipt>(pool, "SELECT bm.pnc_receipt_type($1,$2,$3,$4,$5::date,$6::bigint) AS result",
+  [input.sessionId, input.locationId, input.receiptId, input.expectedVersion, input.date, input.cents]);
+
+export const savePncReason = (pool: DatabasePool, input: { sessionId: string; locationId: string; date: string; reason: string; expectedVersion: number }) =>
+  call<{ status: string }>(pool, "SELECT bm.pnc_reason_save($1,$2,$3::date,$4,$5) AS result",
+    [input.sessionId, input.locationId, input.date, input.reason, input.expectedVersion]);
+
+export const readPncSetup = (pool: DatabasePool, input: { sessionId: string; locationId: string }) =>
+  call<PncSetup>(pool, "SELECT bm.pnc_setup_read($1,$2) AS result", [input.sessionId, input.locationId]);
+
+export const savePncSetup = (pool: DatabasePool, input: {
+  sessionId: string; locationId: string; expectedVersion: number; siteName: string; safeSerial: string;
+  cashiers: readonly { readonly name: string; readonly membership_id: string }[];
+}) => call<{ status: string }>(pool, "SELECT bm.pnc_setup_save($1,$2,$3,$4,$5,$6::jsonb) AS result",
+  [input.sessionId, input.locationId, input.expectedVersion, input.siteName, input.safeSerial, JSON.stringify(input.cashiers)]);

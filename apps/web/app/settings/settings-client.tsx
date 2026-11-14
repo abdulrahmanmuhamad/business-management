@@ -4,7 +4,7 @@ import type { LocationSettings } from '@bm/database';
 import { apiSend, ApiRequestError, idempotencyKey } from '../module-client-utils';
 import { authorityLost, useAuthorizedRead } from '../use-authorized-read';
 import { OperationalConfiguration } from './operational-configuration';
-import { PncSettingsClient } from '../administration/pnc-settings-client';
+import { PncSetupCard } from '../administration/pnc-setup-card';
 import { useRouter } from 'next/navigation';
 import { useSupportAuthority } from '../support-context';
 
@@ -78,7 +78,7 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
   const gas = visible?.type === 'gas_station';
   const related: ReadonlyArray<readonly [string, string, string]> = [
     ['Entry rules & modules', 'Amount cap, shift grace, photos, EBT and Lottery', `/administration?location=${locationId}&view=modules`],
-    ...(gas ? [['PNC source mapping', 'Printed Site Name and configured safe', canConfigureOperations ? '#pnc-source' : `/administration?location=${locationId}&view=modules`] as const] : []),
+    ...(gas ? [['PNC safe', 'Site Name, safe serial and cashier names', canConfigureOperations ? '#pnc-source' : `/administration?location=${locationId}&view=modules`] as const] : []),
     ['Shift pattern', 'Effective dates, staffing and duties', `/administration?location=${locationId}&view=modules&screen=pattern`],
     ...(gas ? [['Fuel setup', 'Fuel types and tank capacities', '#fuel-setup'] as const] : [])
   ];
@@ -109,6 +109,6 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
       <p className="field-note">Each workflow checks its own location permissions. View access here does not authorize changes elsewhere.</p>
     </section></div>}
     {visible && <OperationalConfiguration key={`${locationId}:${canConfigureOperations}`} locationId={locationId} gas={visible.type === 'gas_station'} canManage={canConfigureOperations} />}
-    {visible?.type === 'gas_station' && canConfigureOperations && <div id="pnc-source"><PncSettingsClient key={`pnc:${locationId}`} locationId={locationId} /></div>}
+    {visible?.type === 'gas_station' && canConfigureOperations && <div id="pnc-source"><PncSetupCard key={`pnc:${locationId}`} locationId={locationId} /></div>}
   </div>;
 }

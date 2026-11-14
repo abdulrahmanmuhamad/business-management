@@ -718,3 +718,97 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
   .ebt-history__stats strong { font-size: 1.1rem; }
   .ebt-line__label { font-size: 24px; }
 }
+
+/* PNC by day (owner, 14 Nov 2026) */
+.pnc-days { min-width: 0; }
+.pnc-days .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pnc-days__head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
+.pnc-days__head h2 { margin: 0; }
+.pnc-days__head .field-note { margin: 4px 0 0; }
+.pnc-days__add { min-height: 48px; }
+.pnc-days__month { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); max-width: 420px; }
+.pnc-days__month .module-button { min-width: 44px; min-height: 44px; }
+.pnc-days__csv { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.pnc-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--space-3); }
+.pnc-stats > div { border: 1px solid var(--border); border-radius: 12px; padding: var(--space-4); display: grid; gap: 4px; min-width: 0; background: var(--surface); }
+.pnc-stats span { font-size: 13px; color: var(--muted-text); }
+.pnc-stats strong { font-size: 1.35rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pnc-stats .pnc-stats__days { font-size: 1rem; }
+.pnc-stats__bad { border-color: var(--danger-border) !important; background: var(--danger-bg) !important; }
+.pnc-stats__bad strong, .pnc-text-bad { color: var(--danger-text); }
+.pnc-stats__warn { color: var(--warning-text); font-size: 13px; }
+.pnc-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.pnc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pnc-table th, .pnc-table td { padding: 10px 14px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.pnc-table thead th { font-size: 13px; color: var(--muted-text); font-weight: 600; }
+.pnc-table tfoot th, .pnc-table tfoot td { font-weight: 700; background: var(--surface-2); border-bottom: 0; }
+.pnc-num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pnc-row--difference { background: var(--danger-bg); }
+.pnc-row__open { background: none; border: 0; padding: 0; min-height: 44px; font: inherit; font-weight: 700; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.pnc-row__need { display: block; color: var(--danger-text); font-size: 12px; font-weight: 600; margin-top: 2px; }
+.pnc-row__reason { color: var(--muted-text); max-width: 280px; overflow-wrap: anywhere; }
+.pnc-badge { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 4px 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pnc-badge--ok { color: var(--success-text); background: var(--success-bg); }
+.pnc-badge--bad { color: #fff; background: var(--danger); }
+.pnc-badge--explained, .pnc-badge--missing { color: var(--warning-text); background: var(--warning-bg); }
+.pnc-badge--open { color: var(--muted-text); background: var(--surface-2); }
+.pnc-waiting, .pnc-mine { display: grid; gap: var(--space-3); }
+.pnc-waiting h3, .pnc-mine h3, .pnc-upload h3, .pnc-section h3 { margin: 0; font-size: 1.05rem; }
+.pnc-waiting__row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.pnc-waiting__row span { display: grid; gap: 2px; }
+.pnc-waiting__row small, .pnc-mine__row small { color: var(--muted-text); font-size: 12px; }
+.pnc-mine__row { display: flex; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: var(--space-2); overflow-wrap: anywhere; }
+.pnc-upload { display: grid; gap: var(--space-3); }
+.pnc-upload .section-heading-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
+.pnc-upload__preview { width: 120px; max-height: 220px; object-fit: contain; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); }
+.pnc-upload__pick { display: flex; gap: var(--space-3); flex-wrap: wrap; }
+.pnc-upload__pick .module-button, .pnc-upload__submit { min-height: 48px; }
+.pnc-result { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; display: grid; gap: 6px; }
+.pnc-result--ok { background: var(--success-bg); border-color: var(--success-border); color: var(--success-text); }
+.pnc-result--warn { background: var(--warning-bg); border-color: var(--warning-border); color: var(--warning-text); }
+.pnc-result__actions { justify-content: flex-start; }
+.pnc-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto; }
+.pnc-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center; }
+.pnc-trio > div { border-radius: 10px; padding: 10px 6px; background: var(--surface-2); display: grid; gap: 2px; min-width: 0; }
+.pnc-trio span { font-size: 12px; color: var(--muted-text); }
+.pnc-trio strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pnc-trio__bad { background: var(--danger-bg) !important; }
+.pnc-trio__bad strong { color: var(--danger-text); }
+.pnc-section { display: grid; gap: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.pnc-people { width: 100%; border-collapse: collapse; font-size: 14px; }
+.pnc-people th, .pnc-people td { padding: 6px 4px; text-align: left; }
+.pnc-people thead th { color: var(--muted-text); font-size: 12px; font-weight: 600; }
+.pnc-drops { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.pnc-drops li { display: flex; justify-content: space-between; gap: var(--space-3); font-variant-numeric: tabular-nums; }
+.pnc-photo { display: flex; gap: var(--space-3); align-items: flex-start; }
+.pnc-photo img { width: 72px; height: 112px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); }
+.pnc-photo .field-note { margin: 0; }
+.pnc-reason textarea { min-height: 88px; }
+.pnc-setup__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); }
+.pnc-setup__cashiers { border: 1px solid var(--border); border-radius: 12px; padding: var(--space-4); display: grid; gap: var(--space-3); min-width: 0; }
+.pnc-setup__cashiers legend { font-weight: 700; padding: 0 6px; }
+.pnc-setup__cashier { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: var(--space-3); align-items: center; }
+.pnc-setup__cashier span { font-family: ui-monospace, monospace; }
+.pnc-setup__cashier select { min-height: 44px; }
+.pnc-setup__add { display: flex; gap: var(--space-3); align-items: flex-end; flex-wrap: wrap; }
+
+.pnc-row__phone { display: none; }
+@media (max-width: 720px) {
+  .pnc-table-wrap { border: 0; background: none; overflow: visible; }
+  .pnc-table, .pnc-table tbody, .pnc-table tfoot { display: block; }
+  .pnc-table thead { display: none; }
+  .pnc-table tbody tr, .pnc-table tfoot tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 10px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 8px 14px; margin-bottom: 8px; }
+  .pnc-table tbody tr.pnc-row--difference { border: 2px solid var(--danger); background: var(--surface); }
+  .pnc-table th, .pnc-table td { border: 0; padding: 0; background: none; }
+  .pnc-table tbody td[data-label="Report"], .pnc-table tbody td[data-label="Receipt"], .pnc-table tbody td[data-label="Drops"] { display: none; }
+  .pnc-table tbody td[data-label="Difference"] { grid-column: 2; grid-row: 1; text-align: right; }
+  .pnc-table tbody td.pnc-row__reason { grid-column: 1 / -1; font-size: 13px; max-width: none; }
+  .pnc-table tbody td:empty { display: none; }
+  .pnc-row__open { min-height: 36px; font-size: 15px; }
+  .pnc-row__phone { display: block; color: var(--muted-text); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+  .pnc-table tfoot tr { grid-template-columns: repeat(3, auto); justify-content: space-between; font-weight: 700; }
+  .pnc-table tfoot th { grid-column: 1 / -1; }
+  .pnc-table tfoot td:empty { display: none; }
+  .pnc-setup__cashier { grid-template-columns: 1fr; gap: 4px; }
+}

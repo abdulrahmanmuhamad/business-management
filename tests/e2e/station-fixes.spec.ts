@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { createScheduleVersion, publishScheduleVersion } from '../../packages/database/dist/index.js';
+import { createScheduleVersion, publishScheduleVersion, savePncSetup } from '../../packages/database/dist/index.js';
 import { monday } from '../../apps/web/lib/employee-presentation';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 
@@ -52,16 +52,15 @@ test('A duplicated shift no longer blocks the PNC upload; the owner ends the ext
   const second = await duplicate(inspect, target, employee, location);
   const worker = await actorContext(browser, employee), owner = await actorContext(browser, target.owner);
   try {
+    await savePncSetup(pool, { sessionId: target.owner.sessionId, locationId: location, expectedVersion: 0, siteName: `STATION${Date.now()}`, safeSerial: '', cashiers: [] });
     const page = await worker.newPage();
-    const shiftsLoaded = page.waitForResponse(response => response.url().includes('/api/v1/me/schedule'));
     await page.goto(`/operations?location=${location}&module=pnc`);
-    await shiftsLoaded;
-    const card = page.locator('form').filter({ has: page.getByRole('button', { name: 'Upload & submit report' }) });
-    await card.locator('input[type=file]').last().setInputFiles({ name: 'pnc.jpg', mimeType: 'image/jpeg', buffer: jpeg });
-    await card.getByRole('button', { name: 'Upload & submit report' }).click();
-    // The two identical copies count as one shift: the upload goes ahead.
-    await expect(page.getByText(/Uploading the report|Checking the photo|Report received|did not pass the check|taking longer/u).first()).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/Your schedule (doesn’t show|has)/u)).toHaveCount(0);
+    // The two identical copies count as one shift: the employee may add the receipt and the upload goes ahead.
+    await page.getByRole('button', { name: 'Add receipt photo' }).click();
+    await page.getByLabel('PNC receipt photo', { exact: true }).setInputFiles({ name: 'pnc.jpg', mimeType: 'image/jpeg', buffer: jpeg });
+    await page.getByRole('button', { name: 'Submit receipt' }).click();
+    await expect(page.getByText(/Uploading the photo|Checking the photo|Reading the receipt|did not pass the check|taking longer|couldn.t read|Still reading/u).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/during your shift that sends the PNC report/u)).toHaveCount(0);
 
     const ownerPage = await owner.newPage();
     await ownerPage.goto(`/administration?location=${location}&view=people`);

@@ -30,7 +30,7 @@ test('Design PR105: management reaches PNC reports from the menu and Back return
       if (actor === manager) await expect(page.getByText('Recorded payouts')).toBeVisible();
       await menu.getByRole('link', { name: 'PNC reports' }).click();
       await expect(page).toHaveURL(/module=pnc/u);
-      await expect(page.getByRole('heading', { level: 2, name: 'PNC reports' })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 2, name: 'PNC', exact: true })).toBeVisible();
       await expect(menu.getByRole('link', { name: 'PNC reports' })).toHaveAttribute('aria-current', 'page');
       await menu.getByRole('link', { name: 'Reports', exact: true }).click();
       await expect(page).toHaveURL(/\/reports/u);
@@ -63,8 +63,8 @@ test('Design PR105: employees see report pages only with the duty, and never cho
     await expect(page.getByRole('link', { name: /Upload POS/u })).toBeVisible();
     await page.getByRole('link', { name: /Upload PNC report/u }).click();
     await expect(page).toHaveURL(/module=pnc/u);
-    await expect(page.getByRole('heading', { name: 'Today’s PNC report' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Upload & submit report' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'PNC', exact: true })).toBeVisible();
+    await expect(page.getByText(/PNC safe isn.t set up yet/u)).toBeVisible();
     await expect(page.getByLabel(/Responsible/u)).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Page return navigation' }).getByRole('link', { name: 'Back to My day' })).toBeVisible();
     await page.goto(`/pos?location=${location}`);
@@ -198,7 +198,7 @@ test('Location settings: About card, Related configuration with Open links, Revi
     }
     await expect(about.getByLabel('Currency')).toHaveValue('USD · 2 decimal places');
     const related = page.getByRole('region', { name: 'Related configuration' });
-    for (const title of ['Entry rules & modules', 'PNC source mapping', 'Shift pattern', 'Fuel setup']) {
+    for (const title of ['Entry rules & modules', 'PNC safe', 'Shift pattern', 'Fuel setup']) {
       await expect(related.getByRole('link', { name: `Open ${title}` })).toBeVisible();
     }
     await expect(related.getByRole('link', { name: 'Open Entry rules & modules' })).toHaveAttribute('href', new RegExp(`view=modules`, 'u'));
@@ -215,7 +215,7 @@ test('Location settings: About card, Related configuration with Open links, Revi
   } finally { await pool.end(); }
 });
 
-test('Operational setup: one Entry rules form, modules toggle, PNC review opens the source setup', async ({ browser }) => {
+test('Operational setup: one Entry rules form, modules toggle, the PNC safe setup opens', async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Setup page'), location = target.locations[0];
   try {
     const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
@@ -234,8 +234,9 @@ test('Operational setup: one Entry rules form, modules toggle, PNC review opens 
     await expect(page.getByRole('heading', { name: 'Available modules' })).toBeVisible();
     await expect(page.getByLabel('Enable EBT')).toBeVisible();
     await expect(page.getByText('Settings are individually authorized')).toBeVisible();
-    await page.getByRole('button', { name: 'Review PNC source setup' }).click();
+    await page.getByText('PNC safe: Site Name, serial and cashier names', { exact: true }).click();
     await expect(page.locator('#pnc-source-setup')).toHaveJSProperty('open', true);
+    await expect(page.locator('#pnc-source-setup').getByRole('button', { name: 'Save PNC setup' })).toBeVisible();
     await owner.close();
   } finally { await pool.end(); }
 });

@@ -49,4 +49,21 @@ describe('PNC closing receipt section parser',()=>{
   expect(baltimoreReceiptInstant('Wed Oct 13 22:00:00 2026')).toBeNull();expect(baltimoreReceiptInstant('Tue Oct 13 21:00:00 2026')).toBeNull();
   expect(parsePncDayReport(text.replace('Period Ended: Wed Oct 14','Period Ended: Mon Oct 12')).fields.starts_at).toBeNull();
  });
+ it('reads each cashier section total only when all are readable and add up to the day total',()=>{
+  const two=text.replace('Cashier: TEST\nTotal: 999.00','Cashier: ALPHA\nCassette Cash : 234.56\nTotal : 234.56\nCashier: BETA ONE\nTotal : 1000.00');
+  expect(parsePncDayReport(two).cashiers).toEqual([{name:'ALPHA',minor_units:'23456'},{name:'BETA ONE',minor_units:'100000'}]);
+  expect(parsePncDayReport(text).cashiers).toEqual([]);
+  expect(parsePncDayReport(two.replace('Total : 1000.00','Total : 1000.01')).cashiers).toEqual([]);
+  expect(parsePncDayReport(two.replace('Total : 234.56','Sales : 234.56')).cashiers).toEqual([]);
+  expect(parsePncDayReport(two.replace('Cashier: BETA ONE','Cashier: ALPHA')).cashiers).toEqual([]);
+ });
+ it('takes the period from the header dates when a curled receipt shifts them onto neighbouring rows',()=>{
+  const shifted=text.replace('Report Printed: Thu Oct 15 09:10:12 2026','Report Printed: Thu Oct 15 09:10:12 2026 Tue0ct1322:00:00 2026')
+   .replace('Period Started: Tue Oct 13 22:00:00 2026','Period Started: Wed0ct1422:00:002026').replace('Period Ended: Wed Oct 14 22:00:00 2026','Period Ended');
+  const result=parsePncDayReport(shifted);
+  expect(result.fields).toMatchObject({starts_at:'2026-10-14T02:00:00.000Z',ends_at:'2026-10-15T02:00:00.000Z'});
+  expect(result.reasons).toEqual([]);
+  expect(parsePncDayReport(shifted.replace('Tue0ct1322:00:00 2026','Mon0ct1222:00:00 2026')).fields.starts_at).toBeNull();
+  expect(parsePncDayReport(shifted+'\nThu0ct1522:00:00 2026').fields.starts_at).not.toBeNull();
+ });
 });

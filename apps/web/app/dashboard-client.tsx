@@ -25,7 +25,7 @@ function LocationSummary({ item }: { readonly item: Dashboard }) {
       const component = item[key];
       return <article className="dashboard-module" key={key} data-state={component.state}><h3>{label}</h3><strong>{summaryLabels[component.state]}</strong>
         {key === 'pos' && component.receipt && <p>Receipt: {component.receipt}. Review: {component.review ?? 'Unavailable'}. Receipt does not confirm reconciliation.</p>}
-        {key === 'pnc' && <><p>PNC local start date: {item.pnc_local_start_date}. This reporting window is separate from the business day.</p>{component.starts_at && <p>{displayDateTime(component.starts_at)} to {displayDateTime(component.ends_at)}</p>}{component.difference && <p>Report − recorded drops: {displayMoney(component.difference)}</p>}</>}
+        {key === 'pnc' && <><p>PNC day {component.date ?? item.pnc_local_start_date} (10 PM the night before to 10 PM).</p>{component.difference && <p>PNC Safe drops − receipt: {displayMoney(component.difference)}</p>}{component.reason && <p>{component.reason}</p>}</>}
         {key === 'ebt' && <>{component.subtotal && <p>EBT{component.date ? ` · ${component.date}` : ''}: {displayMoney(component.subtotal)}</p>}{component.reason ? <p>{component.reason} · counted in payouts</p> : <p>Payment breakdown; not additional sales.</p>}</>}
         {key === 'fuel' && <FuelCard component={component} />}
         {key === 'lottery' && component.rows && Object.entries(component.rows).map(([name, row]) => <p key={name}>{({ lottery_sales: 'Lottery sales', lottery_payouts: 'Lottery payouts', scratch_off_sales: 'Scratch-Off sales' } as Record<string, string>)[name]}: {row.difference ? displayMoney(row.difference) : 'Missing input'} · Actual − Registered</p>)}

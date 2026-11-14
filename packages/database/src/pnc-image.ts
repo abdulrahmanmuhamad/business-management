@@ -8,6 +8,8 @@ export interface PncImageExtraction {
   readonly safe_serial: string|null;
   readonly raw_text: string;
   readonly reasons: readonly string[];
+  /** Each cashier section's Total, only when every one is readable and they add up to the Day Totals total. */
+  readonly cashiers?: readonly {readonly name:string;readonly minor_units:string}[];
   readonly provenance?:{readonly engine:string;readonly engine_version:string;readonly model_sha256:string;readonly pipeline_version:string};
 }
 export interface PncImageSource {

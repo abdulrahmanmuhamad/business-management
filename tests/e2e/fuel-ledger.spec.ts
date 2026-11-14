@@ -50,6 +50,21 @@ test('An employee enters sales with the Mid grade split; the table is view only;
     await expect(reconciliation.getByRole('textbox')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
+    // Record delivery: a date picker (employees: last 7 days) and the invoice photos are required.
+    await fuel.getByRole('button', { name: 'Record delivery', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Record delivery' });
+    const picker = dialog.getByLabel('Delivery date', { exact: true });
+    await expect(picker).toHaveValue(today);
+    await expect(picker).toHaveAttribute('min', new Date(Date.parse(`${today}T00:00:00Z`) - 6 * 86_400_000).toISOString().slice(0, 10));
+    await expect(picker).toHaveAttribute('max', today);
+    await dialog.getByLabel('Regular gross gallons', { exact: true }).fill('5,040');
+    await dialog.getByLabel('Regular net gallons', { exact: true }).fill('5,000');
+    await expect(dialog.getByRole('button', { name: 'Submit delivery', exact: true })).toBeDisabled();
+    const noPhotos = await worker.request.post(`${root}/deliveries`, { headers: { ...mutationHeaders(randomUUID()), ...headers },
+      data: { business_date: today, items: [{ product: 'regular', gross: 5040, net: 5000 }], photos: [] } });
+    expect(noPhotos.status()).toBe(422);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
     // Days older than 7 are closed to employees.
     await page.goto(`/operations?location=${location}&date=${new Date(Date.parse(`${today}T00:00:00Z`) - 8 * 86_400_000).toISOString().slice(0, 10)}&module=fuel`);
     await expect(fuel.getByText('Only the last 7 days can be changed. Ask a manager to fix older days.')).toBeVisible();

@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from "../module-client-utils";
 import { useToast } from "../toast";
+import { useConfirm } from "../confirm-dialog";
+import { EntryPhotoGallery } from "./entry-photo-field";
+import { InvoicePhotoPicker, useInvoicePhotos } from "./fuel-invoice-photos";
 import {
   addDays, gallons, ledgerMonth, midShare, monthOf, monthTitle, parseGallons, PRODUCT_LABEL, shiftMonth, signed, tankNow,
   type FuelProduct, type LedgerInput, type LedgerMonth, type MidMode
@@ -16,7 +19,9 @@ interface LedgerData extends LedgerInput {
   readonly tank_products: readonly FuelProduct[];
   readonly sold_products: readonly FuelProduct[];
   readonly days: (LedgerInput["days"][number] & { readonly updated_by: string; readonly updated_at: string })[];
-  readonly deliveries: (LedgerInput["deliveries"][number] & { readonly id: string; readonly gross: number; readonly version: number; readonly created_by: string; readonly created_at: string })[];
+  readonly deliveries: (LedgerInput["deliveries"][number] & { readonly id: string; readonly gross: number; readonly record_id: string | null; readonly version: number; readonly created_by: string; readonly created_at: string })[];
+  readonly photos: readonly { readonly id: string; readonly record_id: string; readonly evidence_id: string; readonly added_by: string; readonly added_at: string }[];
+  readonly edits: readonly { readonly business_date: string; readonly product: FuelProduct; readonly field: "opening" | "delivered" | "sold" | "closing"; readonly original: number | null; readonly value: number; readonly edited_by: string; readonly edited_at: string }[];
   readonly months: readonly { readonly month: string; readonly product: FuelProduct; readonly explanation: string }[];
 }
 
@@ -29,6 +34,7 @@ interface Props {
 const lastDay = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
 const longDate = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${date}T00:00:00Z`));
 const shortDate = (date: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" }).format(new Date(`${date}T00:00:00Z`));
+const stamp = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const errorText = (error: unknown) => error instanceof Error ? error.message : "That did not work. Try again.";
 
 /**
@@ -45,6 +51,7 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
   const [data, setData] = useState<LedgerData | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [deliveryOpen, setDeliveryOpen] = useState(false);
+  const [invoice, setInvoice] = useState<{ readonly date: string; readonly product: FuelProduct } | null>(null);
 
   const through = useMemo(() => [businessDate, lastDay(month)].sort()[1] ?? businessDate, [businessDate, month]);
   // Only the newest request may change the page: a slow answer for an earlier day never replaces the current one.
@@ -88,8 +95,9 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     {started && <DayEntry key={`${businessDate}:${data.days.filter((day) => day.business_date === businessDate).map((day) => `${day.product}${day.updated_at}`).join()}`}
       root={root} data={data} date={businessDate} onSaved={load} />}
     {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs}
-      onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} />}
-    {deliveryOpen && <DeliveryDialog root={root} data={data} date={businessDate} onClose={() => setDeliveryOpen(false)}
+      onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
+    {invoice !== null && <InvoiceViewer root={root} data={data} date={invoice.date} product={invoice.product} onClose={() => setInvoice(null)} onSaved={load} />}
+    {deliveryOpen && <DeliveryDialog root={root} locationId={locationId} data={data} date={businessDate} onClose={() => setDeliveryOpen(false)}
       onSaved={async () => { await load(); toast.success("Delivery recorded."); }} />}
     {problem !== null && <p className="module-message module-message--error" role="alert">{problem}</p>}
   </section>;
@@ -207,15 +215,19 @@ function DayEntry({ root, data, date, onSaved }: { readonly root: string; readon
   </section>;
 }
 
-function DeliveryDialog({ root, data, date, onClose, onSaved }: {
-  readonly root: string; readonly data: LedgerData; readonly date: string; readonly onClose: () => void; readonly onSaved: () => Promise<void>;
+function DeliveryDialog({ root, locationId, data, date, onClose, onSaved }: {
+  readonly root: string; readonly locationId: string; readonly data: LedgerData; readonly date: string; readonly onClose: () => void; readonly onSaved: () => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const invoice = useInvoicePhotos(locationId);
+  const [day, setDay] = useState(date > data.today ? data.today : date);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
   useEffect(() => { dialog.current?.showModal(); }, []);
   const tanks = data.tank_products.filter((product) => data.starts.some((start) => start.product === product));
-  const today = data.deliveries.filter((item) => item.business_date === date);
-  const locked = date > data.today || (!data.can_manage && date < addDays(data.today, -6));
+  const recorded = data.deliveries.filter((item) => item.business_date === day);
+  const earliest = data.starts.map((start) => start.start_date).sort()[0] ?? data.today;
+  const min = data.can_manage ? earliest : [earliest, addDays(data.today, -6)].sort()[1] ?? earliest;
+  const validDay = /^\d{4}-\d{2}-\d{2}$/u.test(day) && day <= data.today && day >= min;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -225,10 +237,14 @@ function DeliveryDialog({ root, data, date, onClose, onSaved }: {
       if (gross === null && net === null) return [];
       return [{ product, gross, net }];
     });
+    if (!validDay) { setMessage(data.can_manage ? "Pick the day the fuel arrived (not in the future)." : "Pick a day in the last 7 days. Ask a manager for older days."); return; }
     if (items.length === 0) { setMessage("Enter the gallons for at least one fuel type."); return; }
     if (items.some((item) => item.gross == null || item.net == null || item.net < 1)) { setMessage("Enter both gross and net gallons, in whole gallons."); return; }
+    if (invoice.failed) { setMessage("Remove the photo that did not upload, or take it again."); return; }
+    if (invoice.busy) { setMessage("Wait until the photos finish uploading."); return; }
+    if (invoice.evidenceIds.length === 0) { setMessage("Attach a photo of the delivery invoice."); return; }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/deliveries`, "POST", { business_date: date, items }, idempotencyKey("fuel-delivery")); await onSaved(); onClose(); }
+    try { await apiSend(`${root}/deliveries`, "POST", { business_date: day, items, photos: invoice.evidenceIds }, idempotencyKey("fuel-delivery")); invoice.clear(); await onSaved(); onClose(); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -240,13 +256,18 @@ function DeliveryDialog({ root, data, date, onClose, onSaved }: {
   }
   return <dialog ref={dialog} className="fuel-ledger__dialog" aria-labelledby="fuel-delivery-h" onCancel={(event) => { event.preventDefault(); onClose(); }}>
     <div className="fuel-ledger__dialog-head">
-      <div><h2 id="fuel-delivery-h">Record delivery</h2><p className="field-note">{data.facility} · {longDate(date)}</p></div>
+      <div><h2 id="fuel-delivery-h">Record delivery</h2><p className="field-note">{data.facility}</p></div>
       <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={onClose}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
       </button>
     </div>
-    {locked ? <p className="module-message" role="status">Only the last 7 days can be changed. Ask a manager.</p> : <form onSubmit={(event) => void submit(event)} className="module-stack">
-      <p className="field-note">Enter the gallons from the delivery ticket. Leave a fuel type empty if it was not delivered.</p>
+    <form onSubmit={(event) => void submit(event)} className="module-stack">
+      <div className="fuel-ledger__datepick">
+        <label className="form-field"><span>Delivery date</span>
+          <input type="date" value={day} min={min} max={data.today} required onChange={(event) => setDay(event.target.value)} /></label>
+        <p className="field-note">Missed one? Pick the day it arrived. It goes into that day&apos;s column B and the days after update. {data.can_manage ? "Any past day." : "Employees can pick the last 7 days."} No future days.</p>
+      </div>
+      <p className="field-note">Enter the gallons from the delivery ticket, then attach photos of the invoice. Leave a fuel type empty if it was not delivered.</p>
       <div className="fuel-ledger__delivery-grid">
         <span /><span className="fuel-ledger__col">Gross gallons</span><span className="fuel-ledger__col">Net gallons</span>
         {tanks.map((product) => <div key={product} className="fuel-ledger__delivery-row">
@@ -255,19 +276,93 @@ function DeliveryDialog({ root, data, date, onClose, onSaved }: {
           <input name={`${product}:net`} inputMode="numeric" autoComplete="off" aria-label={`${PRODUCT_LABEL[product]} net gallons`} />
         </div>)}
       </div>
-      <p className="fuel-ledger__split">Net goes into column B of the monthly table and into the tank picture. Gross is kept with the record.</p>
+      <InvoicePhotoPicker label="Delivery invoice photos" required photos={invoice.photos} onAdd={invoice.add} onRemove={invoice.remove} />
+      <p className="fuel-ledger__split">Net goes into column B of the monthly table and into the tank picture. Gross is kept with the record. Pressing that number in the table later shows these photos.</p>
       <div>
-        <span className="fuel-ledger__col">Deliveries already recorded {date === data.today ? "today" : "this day"}</span>
-        {today.length === 0 ? <p className="field-note">None yet. You can record more than one delivery per day; they add up.</p>
-          : <ul className="fuel-ledger__delivered">{today.map((item) => <li key={item.id}>
+        <span className="fuel-ledger__col">Deliveries already recorded for {shortDate(day)}</span>
+        {recorded.length === 0 ? <p className="field-note">None yet. You can record more than one delivery for a day; they add up.</p>
+          : <ul className="fuel-ledger__delivered">{recorded.map((item) => <li key={item.id}>
               {PRODUCT_LABEL[item.product]}: net {gallons(item.net)} gal (gross {gallons(item.gross)}) · {item.created_by}
               <button type="button" className="text-button" disabled={busy} onClick={() => void remove(item.id, item.version)}>Remove</button></li>)}</ul>}
       </div>
       <div className="fuel-ledger__actions">
         <button type="button" className="module-button module-button--secondary" onClick={onClose}>Cancel</button>
-        <button type="submit" className="module-button" disabled={busy}>Submit delivery</button>
+        <button type="submit" className="module-button" disabled={busy || invoice.busy || invoice.evidenceIds.length === 0}>Submit delivery</button>
       </div>
-    </form>}
+    </form>
+    {message && <p className="module-message module-message--error" role="alert">{message}</p>}
+  </dialog>;
+}
+
+/** The invoice behind a number in column B: its photos, what was entered, and what an owner or manager changed. */
+function InvoiceViewer({ root, data, date, product, onClose, onSaved }: {
+  readonly root: string; readonly data: LedgerData; readonly date: string; readonly product: FuelProduct;
+  readonly onClose: () => void; readonly onSaved: () => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const confirm = useConfirm();
+  const invoice = useInvoicePhotos(root.split("/locations/")[1]?.split("/")[0] ?? "");
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const deliveries = data.deliveries.filter((item) => item.business_date === date && item.product === product);
+  const edit = data.edits.find((item) => item.business_date === date && item.product === product && item.field === "delivered");
+  const row = ledgerMonth(data, product, monthOf(date)).rows.find((item) => item.date === date);
+  const nowValue = row?.b ?? null;
+  const records = [...new Set(deliveries.map((item) => item.record_id ?? item.id))];
+  const net = deliveries.reduce((sum, item) => sum + item.net, 0), gross = deliveries.reduce((sum, item) => sum + item.gross, 0);
+
+  async function attach(deliveryId: string) {
+    if (invoice.busy) { setMessage("Wait until the photos finish uploading."); return; }
+    if (invoice.evidenceIds.length === 0) { setMessage("Add a photo first."); return; }
+    setBusy(true); setMessage(null);
+    try {
+      for (const evidenceId of invoice.evidenceIds) await apiSend(`${root}/deliveries/${deliveryId}/photos`, "POST", { evidence_id: evidenceId }, idempotencyKey("fuel-invoice-add"));
+      invoice.clear(); await onSaved();
+    } catch (error) { setMessage(errorText(error)); await onSaved(); }
+    finally { setBusy(false); }
+  }
+  async function removePhoto(id: string) {
+    if (!(await confirm({ title: "Remove this invoice photo?", message: "It is hidden from the invoice. The change is logged.", confirmLabel: "Remove photo", cancelLabel: "Keep it", tone: "danger" })).confirmed) return;
+    setBusy(true); setMessage(null);
+    try { await apiSend(`${root}/photos/${id}`, "DELETE", {}, idempotencyKey("fuel-invoice-remove")); await onSaved(); }
+    catch (error) { setMessage(errorText(error)); }
+    finally { setBusy(false); }
+  }
+  return <dialog ref={dialog} className="fuel-ledger__dialog fuel-ledger__dialog--wide" aria-labelledby="fuel-invoice-h" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <div className="fuel-ledger__dialog-head">
+      <div><h2 id="fuel-invoice-h">Delivery invoice · {PRODUCT_LABEL[product]} · {longDate(date)}</h2>
+        {deliveries[0] && <p className="field-note">Recorded by {deliveries[0].created_by} at {stamp(deliveries[0].created_at)}</p>}</div>
+      <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={onClose}>
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
+      </button>
+    </div>
+    {edit !== undefined && <p className="fuel-ledger__edited-note" role="status"><strong>Edited by {edit.edited_by} on {stamp(edit.edited_at)}.</strong>{" "}
+      {edit.original === null ? "" : `Entered ${gallons(edit.original)}, changed to ${gallons(edit.value)}. `}{deliveries.length === 0 ? "There is no invoice behind this number." : "The photos below still belong to this delivery."}</p>}
+    {deliveries.length > 0 && <div className="fuel-ledger__invoice-tiles">
+      <div className="fuel-ledger__total"><span className="field-note">Net on the invoice{edit ? " (original)" : ""}</span><strong>{gallons(net)}</strong></div>
+      <div className="fuel-ledger__total"><span className="field-note">Gross (on the ticket)</span><strong>{gallons(gross)}</strong></div>
+      {edit && <div className="fuel-ledger__total fuel-ledger__total--edited"><span>In the table now · edited</span><strong>{gallons(nowValue)}</strong></div>}
+    </div>}
+    {deliveries.length === 0 && edit === undefined && <p className="field-note">No delivery is recorded for this day.</p>}
+    {records.map((record) => {
+      const inRecord = deliveries.filter((item) => (item.record_id ?? item.id) === record);
+      const photos = data.photos.filter((item) => item.record_id === record);
+      return <section key={record} className="fuel-ledger__invoice-record" aria-label="Invoice">
+        <p className="field-note">{inRecord.map((item) => `${PRODUCT_LABEL[item.product]} net ${gallons(item.net)}`).join(" · ")}{" "}
+          {data.deliveries.filter((item) => item.record_id === record && item.id !== inRecord[0]?.id && !(item.business_date === date && item.product === product)).map((item) => `· same invoice: ${PRODUCT_LABEL[item.product]} net ${gallons(item.net)}`).join(" ")}</p>
+        {photos.length === 0 ? <p className="module-message" role="status">No invoice photo on file for this delivery.{data.can_manage ? " Add one below." : " Ask a manager to add it."}</p>
+          : <ul className="fuel-ledger__photos">{photos.map((photo, index) => <li key={photo.id}>
+              <EntryPhotoGallery evidenceIds={[photo.evidence_id]} canView />
+              <span className="field-note">Photo {index + 1} · {photo.added_by} · {stamp(photo.added_at)}</span>
+              {data.can_manage && <button type="button" className="text-button" disabled={busy || photos.length < 2} title={photos.length < 2 ? "A delivery keeps at least one photo" : undefined} onClick={() => void removePhoto(photo.id)}>Remove</button>}
+            </li>)}</ul>}
+        {data.can_manage && inRecord[0] && <div className="fuel-ledger__invoice-add">
+          <InvoicePhotoPicker label="Add photos" required={false} photos={invoice.photos} onAdd={invoice.add} onRemove={invoice.remove} />
+          {invoice.photos.length > 0 && <button type="button" className="module-button" disabled={busy || invoice.busy} onClick={() => void attach(inRecord[0]?.id ?? "")}>Add to this invoice</button>}
+        </div>}
+      </section>;
+    })}
+    <p className="field-note">{data.can_manage ? "Everyone who can see the Fuel page can view the photos. Only owners and managers can add or remove one, and every change is logged." : "Only owners and managers can add or remove photos."}</p>
     {message && <p className="module-message module-message--error" role="alert">{message}</p>}
   </dialog>;
 }
@@ -275,9 +370,10 @@ function DeliveryDialog({ root, data, date, onClose, onSaved }: {
 type EditField = "opening" | "delivered" | "sold" | "closing" | "water";
 const EDIT_COLUMNS: readonly (readonly [EditField, keyof LedgerMonth["rows"][number]])[] = [["opening", "a"], ["delivered", "b"], ["sold", "c"], ["closing", "e"], ["water", "h"]];
 
-function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved }: {
+function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved, onInvoice }: {
   readonly root: string; readonly data: LedgerData; readonly month: string; readonly tab: FuelProduct; readonly tabs: readonly FuelProduct[];
   readonly onMonth: (month: string) => void; readonly onTab: (product: FuelProduct) => void; readonly onSaved: () => Promise<void>;
+  readonly onInvoice: (date: string, product: FuelProduct) => void;
 }) {
   const toast = useToast();
   const result = useMemo(() => ledgerMonth(data, tab, month), [data, tab, month]);
@@ -308,8 +404,17 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved 
   const cell = (row: LedgerMonth["rows"][number], field: EditField, column: keyof LedgerMonth["rows"][number]) => {
     const value = row[column] as number | null;
     if (!editing || row.state === "before_start" || row.state === "future") {
-      const mark = row.overridden.includes(column as "a" | "b" | "c" | "e" | "h");
-      return <td className={mark ? "fuel-ledger__overridden" : undefined} title={mark ? "Changed by an owner or manager" : undefined}>{gallons(value)}</td>;
+      // Red: an owner or manager typed over this number (water is always typed by hand, so it is not marked).
+      const edit = data.edits.find((item) => item.business_date === row.date && item.product === tab && item.field === (field === "water" ? "" : field));
+      const mark = field !== "water" && (edit !== undefined || row.overridden.includes(column as "a" | "b" | "c" | "e"));
+      const hint = edit === undefined ? "Changed by an owner or manager" : `Changed by ${edit.edited_by} on ${stamp(edit.edited_at)}${edit.original === null ? "" : `: was ${gallons(edit.original)}`}`;
+      const hasDelivery = field === "delivered" && data.deliveries.some((item) => item.business_date === row.date && item.product === tab);
+      const text = `${gallons(value)}${mark ? " ✎" : ""}`;
+      if (field === "delivered" && (hasDelivery || mark) && value !== null && (value !== 0 || mark)) {
+        return <td className={mark ? "fuel-ledger__overridden" : undefined}><button type="button" className={`fuel-ledger__invoice-link${mark ? " fuel-ledger__invoice-link--edited" : ""}`}
+          title={mark ? hint : "Show the invoice"} aria-label={`${shortDate(row.date)} delivered ${gallons(value)}${mark ? ", edited" : ""}: show the invoice`} onClick={() => onInvoice(row.date, tab)}>{text}</button></td>;
+      }
+      return <td className={mark ? "fuel-ledger__overridden" : undefined} title={mark ? hint : undefined}>{mark ? <><span className="visually-hidden">Edited: </span>{text}</> : text}</td>;
     }
     const key = `${row.date}|${field}`;
     return <td><input className="fuel-ledger__cell" inputMode="numeric" aria-label={`${shortDate(row.date)} ${field}`}
@@ -332,6 +437,7 @@ function Reconciliation({ root, data, month, tab, tabs, onMonth, onTab, onSaved 
       {tabs.map((product) => <button key={product} type="button" role="tab" aria-selected={product === tab} className="fuel-ledger__tab"
         onClick={() => { onTab(product); setEditing(false); setEdits({}); }}>{PRODUCT_LABEL[product]}</button>)}
     </div>
+    <p className="field-note">Underlined numbers in column B are deliveries; press one to see its invoice photos. <strong className="fuel-ledger__legend-red">Red ✎</strong> = changed by hand by the owner or a manager; the original entry and the invoice stay on file.</p>
     {editing && <p className="module-message" role="status">Editing {PRODUCT_LABEL[tab]}: change Opening, Delivered, Sold, Closing or Water. Book, Daily and Cumulative follow the formulas. Empty a cell to go back to the calculated value.</p>}
     <div className="fuel-ledger__table-wrap">
       <table className="fuel-ledger__table">

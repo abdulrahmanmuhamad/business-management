@@ -22,6 +22,28 @@ export interface FuelLedgerData {
   readonly days: readonly FuelLedgerDayRow[];
   readonly deliveries: readonly FuelLedgerDelivery[];
   readonly months: readonly { readonly id: string; readonly month: string; readonly product: FuelProduct; readonly explanation: string; readonly version: number }[];
+  /** Invoice photos of the deliveries (migration 137): one entry per photo; photos belong to a delivery record. */
+  readonly photos: readonly FuelLedgerPhoto[];
+  /** Table cells an owner or manager typed over, while that value is still in force. */
+  readonly edits: readonly FuelLedgerEdit[];
+}
+
+export interface FuelLedgerPhoto {
+  readonly id: string;
+  readonly record_id: string;
+  readonly evidence_id: string;
+  readonly added_by: string;
+  readonly added_at: string;
+}
+
+export interface FuelLedgerEdit {
+  readonly business_date: string;
+  readonly product: FuelProduct;
+  readonly field: "opening" | "delivered" | "sold" | "closing";
+  readonly original: number | null;
+  readonly value: number;
+  readonly edited_by: string;
+  readonly edited_at: string;
 }
 
 export interface FuelLedgerDayRow {
@@ -44,6 +66,7 @@ export interface FuelLedgerDelivery {
   readonly product: FuelProduct;
   readonly gross: number;
   readonly net: number;
+  readonly record_id: string | null;
   readonly version: number;
   readonly created_by: string;
   readonly created_at: string;
@@ -80,8 +103,17 @@ export const saveFuelLedgerDay = (pool: DatabasePool, input: {
 
 export const recordFuelLedgerDelivery = (pool: DatabasePool, input: {
   sessionId: string; locationId: string; businessDate: string; items: readonly { product: FuelProduct; gross: number; net: number }[];
-}) => call<{ status: string; ids: string[] }>(pool, "SELECT bm.fuel_ledger_record_delivery($1,$2,$3::date,$4::jsonb) AS result",
-  [input.sessionId, input.locationId, input.businessDate, JSON.stringify(input.items)]);
+  /** Evidence ids of 1 to 10 invoice photos the person uploaded for this location. */
+  photos: readonly string[];
+}) => call<{ status: string; ids: string[]; record_id: string }>(pool, "SELECT bm.fuel_ledger_record_delivery($1,$2,$3::date,$4::jsonb,$5::uuid[]) AS result",
+  [input.sessionId, input.locationId, input.businessDate, JSON.stringify(input.items), [...input.photos]]);
+
+export const addFuelLedgerPhoto = (pool: DatabasePool, input: { sessionId: string; locationId: string; deliveryId: string; evidenceId: string }) =>
+  call<{ status: string; record_id: string }>(pool, "SELECT bm.fuel_ledger_add_photo($1,$2,$3,$4) AS result",
+    [input.sessionId, input.locationId, input.deliveryId, input.evidenceId]);
+
+export const removeFuelLedgerPhoto = (pool: DatabasePool, input: { sessionId: string; locationId: string; photoId: string }) =>
+  call<{ status: string }>(pool, "SELECT bm.fuel_ledger_remove_photo($1,$2,$3) AS result", [input.sessionId, input.locationId, input.photoId]);
 
 export const changeFuelLedgerDelivery = (pool: DatabasePool, input: {
   sessionId: string; locationId: string; deliveryId: string; expectedVersion: number; gross: number | null; net: number | null; cancel: boolean;
@@ -90,7 +122,8 @@ export const changeFuelLedgerDelivery = (pool: DatabasePool, input: {
 
 export const editFuelLedgerTable = (pool: DatabasePool, input: {
   sessionId: string; locationId: string; product: FuelProduct;
-  changes: readonly { business_date: string; field: "opening" | "delivered" | "sold" | "closing" | "water"; value: number | null }[];
+  /** `original` is the calculated value the change replaces; it is kept so the page can show what was changed. */
+  changes: readonly { business_date: string; field: "opening" | "delivered" | "sold" | "closing" | "water"; value: number | null; original?: number | null }[];
 }) => call<{ status: string }>(pool, "SELECT bm.fuel_ledger_edit_table($1,$2,$3,$4::jsonb) AS result",
   [input.sessionId, input.locationId, input.product, JSON.stringify(input.changes)]);
 

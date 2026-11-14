@@ -595,3 +595,34 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 }
 .fuel-ledger__value { text-align: right; font-variant-numeric: tabular-nums; }
 .fuel-ledger__field { margin: 0; }
+/* Fuel invoices and hand-edited cells (13 Nov 2026) */
+.fuel-ledger .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fuel-ledger__overridden { background: var(--danger-bg); color: var(--danger-text); font-weight: 700; }
+.fuel-ledger__legend-red { color: var(--danger-text); }
+.fuel-ledger__invoice-link { min-height: 44px; min-width: 44px; padding: 0 6px; border: 0; background: transparent; font: inherit; font-variant-numeric: tabular-nums; color: var(--accent, #075a68); font-weight: 600; text-decoration: underline; cursor: pointer; }
+.fuel-ledger__invoice-link--edited { color: var(--danger-text); font-weight: 700; }
+.fuel-ledger__datepick { display: flex; align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+.fuel-ledger__datepick .field-note { flex: 1; min-width: 220px; margin: 0; }
+.fuel-ledger__datepick input { min-height: 44px; }
+.fuel-ledger__dialog--wide { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
+.fuel-ledger__edited-note { margin: 0 0 var(--space-3); border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-text); border-radius: 10px; padding: 10px 14px; font-size: var(--text-sm); }
+.fuel-ledger__invoice-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-3); }
+.fuel-ledger__total--edited { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-text); }
+.fuel-ledger__invoice-record { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
+.fuel-ledger__photos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.fuel-ledger__photos li { display: grid; gap: 4px; justify-items: start; }
+.fuel-ledger__invoice-add { display: grid; gap: var(--space-2); justify-items: start; }
+.fuel-invoice__thumbs { display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: flex-start; padding-top: 10px; }
+.fuel-invoice__thumb { position: relative; display: grid; gap: 4px; width: 120px; }
+.fuel-invoice__image { display: block; width: 120px; height: 150px; border: 1px solid var(--control-border); border-radius: 8px; background: center / cover no-repeat var(--surface-muted, #f1f4f6); }
+.fuel-invoice__image--file { display: flex; align-items: center; justify-content: center; padding: 6px; font-size: 12px; word-break: break-all; text-align: center; }
+.fuel-invoice__remove { position: absolute; top: -12px; right: -12px; min-width: 44px; min-height: 44px; width: 44px; padding: 0; border-radius: 22px; display: inline-flex; align-items: center; justify-content: center; }
+.fuel-invoice__actions { display: flex; flex-direction: column; gap: 8px; justify-content: center; min-height: 150px; }
+.fuel-invoice .entry-photo__input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.dashboard-fuel { width: 100%; border-collapse: collapse; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.dashboard-fuel th, .dashboard-fuel td { padding: 6px 8px 6px 0; text-align: right; border-top: 1px solid var(--border); }
+.dashboard-fuel thead th { border-top: 0; color: var(--muted-text); font-weight: 600; }
+.dashboard-fuel th:first-child { text-align: left; }
+.dashboard-fuel__bad { color: var(--danger-text); font-weight: 600; }
+.dashboard-fuel .visually-hidden, .dashboard-modules .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fuel-ledger__table-wrap { position: relative; }

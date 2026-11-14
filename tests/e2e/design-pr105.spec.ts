@@ -277,7 +277,7 @@ test('Administration has no section tab bar; Vendors is highlighted on the vendo
     await expect(page.getByRole('heading', { name: 'Support access', level: 1 })).toBeVisible();
     const nav = page.getByRole('navigation', { name: 'Primary navigation' });
     await nav.getByRole('link', { name: 'Vendors', exact: true }).click();
-    await expect(page).toHaveURL(/section=vendors/u);
+    await expect(page).toHaveURL(/\/vendors/u);
     await expect(nav.getByRole('link', { name: 'Vendors', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(nav.getByRole('link', { name: 'Operations', exact: true })).not.toHaveAttribute('aria-current', 'page');
     await owner.close();

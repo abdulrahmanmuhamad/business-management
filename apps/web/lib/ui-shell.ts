@@ -117,7 +117,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   const reports: ShellNavigationItem = { id: 'reports', label: 'Reports', href: moduleHref('/reports', selection) };
   const administration: ShellNavigationItem = { id: 'administration', label: 'Operational setup', href: moduleHref('/administration', selection) };
   const workspace: ShellNavigationItem = { id: 'my_entries', label: 'My workspace', href: moduleHref('/workspace', selection) };
-  const vendors: ShellNavigationItem = { id: 'vendors', label: 'Vendors', href: `${moduleHref('/operations', selection)}${selection ? '&' : '?'}module=cash&section=vendors#vendors` };
+  const vendors: ShellNavigationItem = { id: 'vendors', label: 'Vendors', href: moduleHref('/vendors', selection) };
   if (role === 'manager') return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay),

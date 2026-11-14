@@ -19,7 +19,7 @@ interface OperationsPageProps {
 export default async function OperationsPage({ searchParams }: OperationsPageProps) {
   const query = await searchParams;
   return (
-    <BusinessShell active={query.module === "pnc" ? "pnc" : query.section === "vendors" ? "vendors" : "operations"} searchParams={searchParams}>
+    <BusinessShell active={query.module === "pnc" ? "pnc" : "operations"} searchParams={searchParams}>
       {({ selection, current }) => {
         if (selection.kind !== "location") {
           return <RequireLocation selection={selection} />;
@@ -84,7 +84,6 @@ async function OperationsForLocation({ query, current, locationId, locationName 
     fuelShift={live?.authority === "published_assignment" ? live.authorityId : null} ebtAvailable={!("error" in ebt)}
     operations={{ lotteryAvailable: lottery !== null, lotteryEnabled: lottery?.enabled ?? false,
       lotterySettingsVersion: lottery?.version ?? 0, canLotterySettings: baseAllows("manage_settings") && !employee,
-      canManageVendors: !employee && authorize(current.policy, { locationId, feature: 'operations', action: 'manage_settings', fields: ['operations.vendors'], mutation: true }).allowed,
       ebtEnabled: "enabled" in ebt && ebt.enabled, locationId, locationName, defaultBusinessDate: defaultDate,
       canView, timezone, businessDayCutoff: about?.business_day_cutoff ?? "00:00:00",
       evaluatedAt: new Date().toISOString(), canCreate, canEdit, canCancel, canViewEvidence, canUploadEvidence: evidenceLocationActionAllowed(current.policy, locationId, "create"), canUsePayroll,

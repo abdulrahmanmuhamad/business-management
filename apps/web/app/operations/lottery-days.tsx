@@ -144,11 +144,11 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
           const os = register === null || actual === null ? null : actual - register;
           return <div key={row.key} className="lottery-day__row" role="row">
             <strong role="rowheader">{row.label}</strong>
-            <span role="cell"><input aria-label={`${row.label} register`} inputMode="decimal" autoComplete="off" placeholder="0.00" value={draft[row.register]}
+            <span role="cell"><small className="lottery-day__cap" aria-hidden="true">Register</small><input aria-label={`${row.label} register`} inputMode="decimal" autoComplete="off" placeholder="Register" value={draft[row.register]}
               disabled={locked(line.register)} onChange={(event) => setDraft((current) => ({ ...current, [row.register]: event.target.value }))} /></span>
-            <span role="cell">{row.actual === null
+            <span role="cell"><small className="lottery-day__cap" aria-hidden="true">Actual</small>{row.actual === null
               ? <button type="button" className="lottery-day__from-table" onClick={onTable} aria-label={`Scratch-off actual ${lotMoney(line.actual)}, open the scratch-off table`}>{lotMoney(line.actual)}</button>
-              : <input aria-label={`${row.label} actual`} inputMode="decimal" autoComplete="off" placeholder="0.00" value={draft[row.actual]}
+              : <input aria-label={`${row.label} actual`} inputMode="decimal" autoComplete="off" placeholder="Actual" value={draft[row.actual]}
                   disabled={locked(line.actual)} onChange={(event) => { const key = row.actual as keyof typeof draft; setDraft((current) => ({ ...current, [key]: event.target.value })); }} />}</span>
             <span role="cell" className={`lottery-os ${toneOf(os)}`}>{os === null ? "—" : lotSigned(os)}</span>
             {row.key === "scratch" && <small className="lottery-day__note">Actual comes from the scratch-off table{lines.scratch.missing > 0 ? ` · ${lines.scratch.missing} closing${lines.scratch.missing === 1 ? "" : "s"} still to type` : ""}.</small>}
@@ -157,46 +157,39 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
       </div>
       <p className="field-note">Register = what was punched on the selling register. Actual = what the lottery machine report says. Over / short = Actual − Register.</p>
       {data.can_write && <div className="lottery-day__photos">
-        {(!savedMachine || machinePhotos.photos.length > 0) && <InvoicePhotoPicker name="Lottery machine report" label="Lottery machine report photo" required={!savedMachine}
+        {data.photos.filter((item) => item.kind === "machine").length < 5 && <InvoicePhotoPicker name="Lottery machine report" label={savedMachine ? "More lottery machine report photos" : "Lottery machine report photo"} required={!savedMachine} compact
           hint="Take a photo of the lottery machine report. It is saved with the numbers." photos={machinePhotos.photos} onAdd={machinePhotos.add} onRemove={machinePhotos.remove} />}
-        {(!savedRegister || registerPhotos.photos.length > 0) && <InvoicePhotoPicker name="Register report" label="Register report photo" required={!savedRegister}
+        {data.photos.filter((item) => item.kind === "register").length < 5 && <InvoicePhotoPicker name="Register report" label={savedRegister ? "More register report photos" : "Register report photo"} required={!savedRegister} compact
           hint="Take a photo of the register report. It is saved with the numbers." photos={registerPhotos.photos} onAdd={registerPhotos.add} onRemove={registerPhotos.remove} />}
       </div>}
       {data.can_write && <button type="submit" className="module-button lottery-day__save" disabled={busy || machinePhotos.busy || registerPhotos.busy}>Save day</button>}
       {data.can_write && <p className="field-note">Blank lines can be filled by anyone on the next shift. A saved value can be changed by the person who saved it for 36 hours, a manager for 36 hours, or the owner.</p>}
       {message && <p className={`module-message module-message--${message.ok ? "success" : "error"}`} role={message.ok ? "status" : "alert"}>{message.text}</p>}
     </form>
-    <ReportPhotos root={root} locationId={locationId} data={data} onSaved={onPhotos} />
+    <ReportPhotos root={root} data={data} onSaved={onPhotos} />
     {data.manage && <RecentDays root={root} data={data} onDate={onDate} />}
   </div>;
 }
 
-function ReportPhotos({ root, locationId, data, onSaved }: { readonly root: string; readonly locationId: string; readonly data: LotteryData; readonly onSaved: () => Promise<void> }) {
+function ReportPhotos({ root, data, onSaved }: { readonly root: string; readonly data: LotteryData; readonly onSaved: () => Promise<void> }) {
   return <section className="module-card lottery-photos" aria-label="Report photos">
     <div className="section-heading-row"><h2>Report photos</h2>
       {data.photos.some((item) => item.kind === "machine") && data.photos.some((item) => item.kind === "register")
         ? <span className="hours-badge hours-badge--ok">Both added</span> : <span className="hours-badge hours-badge--warn">Needed with the numbers</span>}</div>
     <div className="lottery-photos__kinds">
-      <PhotoKind root={root} locationId={locationId} data={data} kind="machine" label="Lottery machine report" onSaved={onSaved} />
-      <PhotoKind root={root} locationId={locationId} data={data} kind="register" label="Register report" onSaved={onSaved} />
+      <PhotoKind root={root} data={data} kind="machine" label="Lottery machine report" onSaved={onSaved} />
+      <PhotoKind root={root} data={data} kind="register" label="Register report" onSaved={onSaved} />
     </div>
-    <p className="field-note">Up to 5 photos of each report. The photos are required with the numbers: Actual lines need the machine report, Register lines need the register report.</p>
+    <p className="field-note">Up to 5 photos of each report, added with the numbers above. Actual lines need the machine report, Register lines need the register report.</p>
   </section>;
 }
 
-function PhotoKind({ root, locationId, data, kind, label, onSaved }: {
-  readonly root: string; readonly locationId: string; readonly data: LotteryData; readonly kind: "machine" | "register"; readonly label: string;
+function PhotoKind({ root, data, kind, label, onSaved }: {
+  readonly root: string; readonly data: LotteryData; readonly kind: "machine" | "register"; readonly label: string;
   readonly onSaved: () => Promise<void>;
 }) {
-  const photos = useInvoicePhotos(locationId);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
   const saved = data.photos.filter((item) => item.kind === kind);
-  async function add() {
-    if (photos.busy || photos.evidenceIds.length === 0) return;
-    setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/photos`, "POST", { business_date: data.business_date, kind, photos: photos.evidenceIds }, idempotencyKey("lottery-photos")); photos.clear(); await onSaved(); }
-    catch (error) { setMessage(errorText(error)); } finally { setBusy(false); }
-  }
   async function remove(evidenceId: string) {
     setBusy(true); setMessage(null);
     try { await apiSend(`${root}/photos/${evidenceId}`, "DELETE", {}, idempotencyKey("lottery-photo-remove")); await onSaved(); }
@@ -207,11 +200,7 @@ function PhotoKind({ root, locationId, data, kind, label, onSaved }: {
     {saved.length > 0 && <EntryPhotoGallery canView evidenceIds={saved.map((item) => item.evidence_id)} />}
     {saved.filter((item) => item.can_remove).map((item, index) => <button key={item.evidence_id} type="button" className="module-button module-button--secondary lottery-photos__remove"
       disabled={busy} onClick={() => void remove(item.evidence_id)}>Remove {label.toLowerCase()} photo {index + 1}</button>)}
-    {data.can_write && saved.length < 5 && <>
-      <InvoicePhotoPicker name={label} hint={`Take a photo of the ${label.toLowerCase()}.`} label={`Add ${label.toLowerCase()} photos`} required={false}
-        photos={photos.photos} onAdd={photos.add} onRemove={photos.remove} />
-      {photos.photos.length > 0 && <button type="button" className="module-button" disabled={busy || photos.busy || photos.evidenceIds.length === 0} onClick={() => void add()}>Save {label.toLowerCase()} photos</button>}
-    </>}
+    {saved.length === 0 && <p className="field-note">No photo yet. Add it with the numbers above.</p>}
     {message && <p className="module-message module-message--error" role="alert">{message}</p>}
   </div>;
 }

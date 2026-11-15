@@ -90,6 +90,12 @@ export const saveFuelLedgerSettings = (pool: DatabasePool, input: {
 }) => call<{ version: number }>(pool, "SELECT bm.fuel_ledger_save_settings($1,$2,$3,$4,$5,$6::jsonb) AS result",
   [input.sessionId, input.locationId, input.expectedVersion, input.dieselEnabled, input.midMode, JSON.stringify(input.capacities)]);
 
+/** Owner only: move the start of the fuel table (migration 147). Earlier days stay saved but sit outside the table. */
+export const changeFuelLedgerStart = (pool: DatabasePool, input: {
+  sessionId: string; locationId: string; starts: readonly { product: FuelProduct; start_date: string; opening: number }[];
+}) => call<{ status: string }>(pool, "SELECT bm.fuel_ledger_change_start($1,$2,$3::jsonb) AS result",
+  [input.sessionId, input.locationId, JSON.stringify(input.starts)]);
+
 export const setFuelLedgerStart = (pool: DatabasePool, input: {
   sessionId: string; locationId: string; starts: readonly { product: FuelProduct; start_date: string; opening: number }[];
 }) => call<{ status: string }>(pool, "SELECT bm.fuel_ledger_set_start($1,$2,$3::jsonb) AS result",

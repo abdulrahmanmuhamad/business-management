@@ -40,6 +40,11 @@ test('Lottery redesign: scratch-off table, day totals with over / short, owner m
     expect(await noSideScroll(page)).toBe(true);
 
     await sections.getByRole('button', { name: 'Day totals' }).click();
+    // On the phone each box says which is Register and which is Actual; photos are added only in the form.
+    await expect(lottery.getByLabel('Lotto sales register')).toHaveAttribute('placeholder', 'Register');
+    await expect(lottery.getByLabel('Lotto sales actual')).toHaveAttribute('placeholder', 'Actual');
+    await expect(lottery.locator('.lottery-day__cap').first()).toBeVisible();
+    await expect(lottery.getByRole('region', { name: 'Report photos' }).getByLabel('Lottery machine report: choose photos')).toHaveCount(0);
     await lottery.getByLabel('Lotto sales register').fill('1236.00');
     await lottery.getByLabel('Lotto sales actual').fill('1240.00');
     await lottery.getByLabel('Scratch-off register').fill('35.00');

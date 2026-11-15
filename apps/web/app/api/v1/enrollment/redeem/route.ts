@@ -1,4 +1,4 @@
-import { redeemEnrollmentInvitation } from "@bm/database";
+import { activateMyGuestAccess, redeemEnrollmentInvitation } from "@bm/database";
 import { idempotencyKey, requireSameOrigin, strictObjectBody } from "../../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
 import { enrollmentHeaders as headers, enrollmentMutationError, enrollmentRateLimit } from "../../../../../lib/enrollment-http";
@@ -11,6 +11,11 @@ export async function POST(request: Request) {
   const limited = enrollmentRateLimit(request, "enrollment.redeem", current); if (limited !== null) return limited;
   const key = idempotencyKey(request);
   if (key === null || typeof body?.token !== "string") return Response.json({ error: "invalid_request" }, { status: 400, headers });
-  try { return Response.json(await redeemEnrollmentInvitation(policyPool(), current.session.session.id, body.token, key), { headers }); }
+  try {
+    const result = await redeemEnrollmentInvitation(policyPool(), current.session.session.id, body.token, key);
+    // A guest's access starts as soon as they accept (owner, 15 Nov 2026).
+    if (result.state === "redeemed") await activateMyGuestAccess(policyPool(), current.session.session.id).catch(() => undefined);
+    return Response.json(result, { headers });
+  }
   catch (error) { return enrollmentMutationError(error); }
 }

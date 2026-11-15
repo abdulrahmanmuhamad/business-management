@@ -11,6 +11,7 @@ import {
   processOneNotificationEvent,
   scheduleOneVoidSummary,
   scheduleOnePosReportReminder,
+  endDueGuests,
   notificationDispatchHealthy,
   processOnePncReconciliation,
   processOneOperationalReport,
@@ -76,6 +77,8 @@ export function createWorkerRuntime(config: WorkerConfig) {
       const notification = await processOneNotificationEvent(pool);
       await scheduleOneVoidSummary(pool);
       await scheduleOnePosReportReminder(pool);
+      // Guest employees whose end time has passed lose their access.
+      await endDueGuests(pool);
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await processOneNotificationDispatch(pool,notificationTransport):{status:'idle'};
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);

@@ -20,7 +20,11 @@ const isNumber = (value: unknown): value is number => typeof value === "number" 
 const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.length <= max;
 const isUuid = (value: unknown): value is string => uuidString(value) !== null;
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-const keys = (value: object, expected: string) => Object.keys(value).sort().join(",") === expected;
+/** The body has exactly the `expected` keys, plus any of the `optional` ones. */
+const keys = (value: object, expected: string, optional = "") => {
+  const allowed = new Set(optional.split(",").filter(Boolean));
+  return Object.keys(value).filter((key) => !allowed.has(key)).sort().join(",") === expected;
+};
 const invalid = () => error("INVALID_REQUEST", 400, "Check the values and try again.");
 const nullable = <T>(value: unknown, check: (item: unknown) => item is T): value is T | null => value === null || check(value);
 
@@ -34,6 +38,9 @@ function refused(value: unknown): Response {
     lottery_photo: [422, "A photo is not ready yet. Wait until it finishes uploading, or take it again."],
     lottery_photo_used: [409, "That photo is already used."],
     lottery_photo_limit: [422, "Up to 5 photos of each report."],
+    lottery_photo_required_machine: [422, "Add a photo of the lottery machine report with the numbers."],
+    lottery_photo_required_register: [422, "Add a photo of the register report with the numbers."],
+    lottery_photo_last: [422, "Add another photo of this report before taking this one off."],
     lottery_number_range: [422, "That number does not fit this pack. A pack counting down can only go lower; counting up, only higher."],
     lottery_pack_day: [422, "That pack is not in the table on this day."],
     lottery_later_days: [422, "This pack already has closings after this day. Change the latest day instead."],
@@ -98,13 +105,16 @@ export async function lotteryDayGET(request: Request, { params }: Params) {
 export async function lotteryDayPUT(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const input = await body(request);
-  if (input === null || !keys(input, "business_date,expected_version,lotto_actual,lotto_register,payout_actual,payout_register,scratch_register")
+  const photos = (value: unknown) => value === undefined || (Array.isArray(value) && value.length <= 5 && value.every(isUuid) && new Set(value).size === value.length);
+  if (input === null || !keys(input, "business_date,expected_version,lotto_actual,lotto_register,payout_actual,payout_register,scratch_register", "machine_photos,register_photos")
+    || !photos(input.machine_photos) || !photos(input.register_photos)
     || !isDate(input.business_date) || typeof input.expected_version !== "number" || !Number.isSafeInteger(input.expected_version) || input.expected_version < 0
     || ![input.lotto_register, input.lotto_actual, input.scratch_register, input.payout_register, input.payout_actual].every((item) => nullable(item, isCents))) return invalid();
   try {
     return success(await saveLotteryDay(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, businessDate: input.business_date,
       expectedVersion: input.expected_version, lottoRegister: input.lotto_register as number | null, lottoActual: input.lotto_actual as number | null,
-      scratchRegister: input.scratch_register as number | null, payoutRegister: input.payout_register as number | null, payoutActual: input.payout_actual as number | null }));
+      scratchRegister: input.scratch_register as number | null, payoutRegister: input.payout_register as number | null, payoutActual: input.payout_actual as number | null,
+      machinePhotos: (input.machine_photos ?? []) as string[], registerPhotos: (input.register_photos ?? []) as string[] }));
   } catch (e) { return refused(e); }
 }
 

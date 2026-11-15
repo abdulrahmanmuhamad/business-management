@@ -79,9 +79,11 @@ export const saveLotteryDay = (pool: DatabasePool, input: Base & {
   readonly businessDate: string; readonly expectedVersion: number;
   readonly lottoRegister: number | null; readonly lottoActual: number | null; readonly scratchRegister: number | null;
   readonly payoutRegister: number | null; readonly payoutActual: number | null;
-}) => call<{ status: string; version: number }>(pool, "SELECT bm.lottery_day_save($1,$2,$3::date,$4,$5,$6,$7,$8,$9) AS result",
+  /** New report photos saved with the numbers (a day with numbers needs a photo of each report it uses). */
+  readonly machinePhotos?: readonly string[]; readonly registerPhotos?: readonly string[];
+}) => call<{ status: string; version: number }>(pool, "SELECT bm.lottery_day_save($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10::uuid[],$11::uuid[]) AS result",
   [input.sessionId, input.locationId, input.businessDate, input.expectedVersion, input.lottoRegister, input.lottoActual,
-    input.scratchRegister, input.payoutRegister, input.payoutActual]);
+    input.scratchRegister, input.payoutRegister, input.payoutActual, [...(input.machinePhotos ?? [])], [...(input.registerPhotos ?? [])]]);
 
 export const addLotteryPhotos = (pool: DatabasePool, input: Base & { readonly businessDate: string; readonly kind: "machine" | "register"; readonly photos: readonly string[] }) =>
   call<{ status: string }>(pool, "SELECT bm.lottery_photos_add($1,$2,$3::date,$4,$5::uuid[]) AS result",

@@ -1081,3 +1081,7 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 }
 .lottery-scratch__card > .section-heading-row { flex-wrap: wrap; gap: 10px; }
 .lottery-scratch__card > .section-heading-row > h2 { flex: 1 1 200px; }
+
+/* Report photos saved with the numbers (owner, 15 Nov 2026). */
+.lottery-day__photos { display: grid; gap: 12px; }
+@media (min-width: 720px) { .lottery-day__photos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

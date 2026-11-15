@@ -1,5 +1,5 @@
 import {
-  readEbtHistory, readFuelLedger, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readTeamHours, readTeamPay,
+  listGuests, readEbtHistory, readFuelLedger, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readTeamHours, readTeamPay,
   readVendorDirectory, type DatabasePool, type EbtHistory, type FuelLedgerData, type LotteryPeriod, type PayAdvances, type PncMonth
 } from "@bm/database";
 import { addDays, monthOf, PRODUCT_LABEL, soldForTank, tankNow, type FuelProduct } from "./fuel-ledger";
@@ -198,6 +198,19 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
       left_cents: input.advances.open.filter((item) => item.location_id === loc).reduce((sum, item) => sum + Number(item.left_minor), 0) };
     for (const item of waiting) needs.push({ key: `advance_${item.id}`, label: `Advance request · ${money(Number(item.requested_minor))}`, tone: "decision",
       detail: `${item.name} · waiting for you`, href: "/pay", since: null, days: 0 });
+  }
+  // Guests (owner, 15 Nov 2026): access ending within a day, not signed up yet, or a shift closed at the end.
+  const guests = await listGuests(pool, { sessionId: input.sessionId, locationId: loc }).catch(() => null);
+  for (const guest of guests?.items ?? []) {
+    const left = Date.parse(guest.ends_at) - Date.now(), href = `/guests?location=${loc}`;
+    const ends = new Date(guest.ends_at).toLocaleString("en-US", { timeZone: info.timezone, weekday: "short", hour: "numeric", minute: "2-digit" });
+    if (guest.status === "active" && left > 0 && left <= 86_400_000) needs.push({ key: `guest_end_${guest.id}`, label: `${guest.name}'s guest access ends soon`,
+      tone: "decision", detail: `${ends} · extend or let it end`, href, since: null, days: 0 });
+    if (guest.status === "invited" && Date.parse(guest.starts_at) - Date.now() <= 2 * 86_400_000) needs.push({ key: `guest_invite_${guest.id}`,
+      label: `${guest.name} hasn't signed up`, tone: "warning", detail: "guest · send the invite link again", href, since: null, days: 0 });
+    if (guest.status === "ended" && guest.clock_closed && guest.ended_at !== null && Date.now() - Date.parse(guest.ended_at) <= 3 * 86_400_000)
+      needs.push({ key: `guest_clock_${guest.id}`, label: "Guest shift closed at access end", tone: "warning",
+        detail: `${guest.name} was still clocked in · check hours`, href: `/workforce?location=${loc}`, since: null, days: 0 });
   }
   const top = monthOut === null ? [] : [...monthOut.vendors.map((v) => ({ name: v.name, cents: v.paid_cents })), ...monthOut.others.map((v) => ({ name: v.name, cents: v.paid_cents }))]
     .filter((v) => v.cents > 0).sort((a, b) => b.cents - a.cents).slice(0, 3);

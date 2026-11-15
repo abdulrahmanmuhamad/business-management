@@ -80,7 +80,7 @@ describe("BM-023 role labels and navigation", () => {
     const navigation = shellNavigation('primary_owner', 'all');
     expect(new Set(navigation.map(item => item.id)).size).toBe(navigation.length);
     expect(navigation.filter(item => item.id !== 'notifications').map(item => `${item.group}: ${item.label}`)).toEqual([
-      'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay',
+      'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay', 'Team: Guests',
       'Business: Reports', 'Business: Vendors', 'Business: Locations', 'Business: People & access', 'Setup: Location settings', 'Setup: Operational setup', 'Me: My workspace']);
     expect(navigation.some(item => item.id === 'documents')).toBe(false);
   });

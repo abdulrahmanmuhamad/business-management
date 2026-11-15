@@ -7,7 +7,7 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "pnc" | "vendors" | "reports" | "documents" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people";
+  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "pnc" | "vendors" | "reports" | "documents" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people" | "guests";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
@@ -118,9 +118,10 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   const administration: ShellNavigationItem = { id: 'administration', label: 'Operational setup', href: moduleHref('/administration', selection) };
   const workspace: ShellNavigationItem = { id: 'my_entries', label: 'My workspace', href: moduleHref('/workspace', selection) };
   const vendors: ShellNavigationItem = { id: 'vendors', label: 'Vendors', href: moduleHref('/vendors', selection) };
+  const guests: ShellNavigationItem = { id: 'guests', label: 'Guests', href: moduleHref('/guests', selection) };
   if (role === 'manager') return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
-    grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay),
+    grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
     grouped('Business', reports), grouped('Business', vendors),
     grouped('Setup', settings), grouped('Setup', administration),
     grouped('Me', workspace),
@@ -128,7 +129,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   ];
   return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
-    grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay),
+    grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
     grouped('Business', reports), grouped('Business', vendors),
     grouped('Business', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` }),
     grouped('Business', { id: 'people', label: 'People & access', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),

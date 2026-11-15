@@ -101,6 +101,9 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
   const [draft, setDraft] = useState({ lottoRegister: asText(lines.lotto.register), lottoActual: asText(lines.lotto.actual),
     scratchRegister: asText(lines.scratch.register), payoutRegister: asText(lines.payout.register), payoutActual: asText(lines.payout.actual) });
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // The report photos come with the numbers (owner, 15 Nov 2026).
+  const machinePhotos = useInvoicePhotos(locationId), registerPhotos = useInvoicePhotos(locationId);
+  const savedMachine = data.photos.some((item) => item.kind === "machine"), savedRegister = data.photos.some((item) => item.kind === "register");
   const time = (value: string) => new Date(value).toLocaleString("en-US", { timeZone: timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   const locked = (saved: number | null) => !data.can_write || (saved !== null && data.day !== null && !data.day.can_change);
   const live = (text: string, saved: number | null) => { const value = parseMoney(text); return value === undefined ? saved : value; };
@@ -113,11 +116,18 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
     event.preventDefault();
     const values = Object.fromEntries(Object.entries(draft).map(([key, text]) => [key, parseMoney(text)])) as Record<keyof typeof draft, number | null | undefined>;
     if (Object.values(values).some((value) => value === undefined)) { setMessage({ ok: false, text: "Enter amounts like 1236.00." }); return; }
+    if (machinePhotos.busy || registerPhotos.busy) { setMessage({ ok: false, text: "Wait until the photos finish uploading." }); return; }
+    const hasActual = values.lottoActual !== null || values.payoutActual !== null;
+    const hasRegister = values.lottoRegister !== null || values.scratchRegister !== null || values.payoutRegister !== null;
+    if (hasActual && !savedMachine && machinePhotos.evidenceIds.length === 0) { setMessage({ ok: false, text: "Add a photo of the lottery machine report with the numbers." }); return; }
+    if (hasRegister && !savedRegister && registerPhotos.evidenceIds.length === 0) { setMessage({ ok: false, text: "Add a photo of the register report with the numbers." }); return; }
     setBusy(true); setMessage(null);
     try {
       await apiSend(root, "PUT", { business_date: data.business_date, expected_version: data.day?.version ?? 0,
         lotto_register: values.lottoRegister, lotto_actual: values.lottoActual, scratch_register: values.scratchRegister,
-        payout_register: values.payoutRegister, payout_actual: values.payoutActual }, idempotencyKey("lottery-day"));
+        payout_register: values.payoutRegister, payout_actual: values.payoutActual,
+        machine_photos: machinePhotos.evidenceIds, register_photos: registerPhotos.evidenceIds }, idempotencyKey("lottery-day"));
+      machinePhotos.clear(); registerPhotos.clear();
       await onSaved();
     } catch (error) { setMessage({ ok: false, text: errorText(error) }); }
     finally { setBusy(false); }
@@ -146,7 +156,13 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
         })}
       </div>
       <p className="field-note">Register = what was punched on the selling register. Actual = what the lottery machine report says. Over / short = Actual − Register.</p>
-      {data.can_write && <button type="submit" className="module-button lottery-day__save" disabled={busy}>Save day</button>}
+      {data.can_write && <div className="lottery-day__photos">
+        {(!savedMachine || machinePhotos.photos.length > 0) && <InvoicePhotoPicker name="Lottery machine report" label="Lottery machine report photo" required={!savedMachine}
+          hint="Take a photo of the lottery machine report. It is saved with the numbers." photos={machinePhotos.photos} onAdd={machinePhotos.add} onRemove={machinePhotos.remove} />}
+        {(!savedRegister || registerPhotos.photos.length > 0) && <InvoicePhotoPicker name="Register report" label="Register report photo" required={!savedRegister}
+          hint="Take a photo of the register report. It is saved with the numbers." photos={registerPhotos.photos} onAdd={registerPhotos.add} onRemove={registerPhotos.remove} />}
+      </div>}
+      {data.can_write && <button type="submit" className="module-button lottery-day__save" disabled={busy || machinePhotos.busy || registerPhotos.busy}>Save day</button>}
       {data.can_write && <p className="field-note">Blank lines can be filled by anyone on the next shift. A saved value can be changed by the person who saved it for 36 hours, a manager for 36 hours, or the owner.</p>}
       {message && <p className={`module-message module-message--${message.ok ? "success" : "error"}`} role={message.ok ? "status" : "alert"}>{message.text}</p>}
     </form>
@@ -159,12 +175,12 @@ function ReportPhotos({ root, locationId, data, onSaved }: { readonly root: stri
   return <section className="module-card lottery-photos" aria-label="Report photos">
     <div className="section-heading-row"><h2>Report photos</h2>
       {data.photos.some((item) => item.kind === "machine") && data.photos.some((item) => item.kind === "register")
-        ? <span className="hours-badge hours-badge--ok">Both added</span> : <span className="hours-badge hours-badge--warn">Best before the day&apos;s cutoff</span>}</div>
+        ? <span className="hours-badge hours-badge--ok">Both added</span> : <span className="hours-badge hours-badge--warn">Needed with the numbers</span>}</div>
     <div className="lottery-photos__kinds">
       <PhotoKind root={root} locationId={locationId} data={data} kind="machine" label="Lottery machine report" onSaved={onSaved} />
       <PhotoKind root={root} locationId={locationId} data={data} kind="register" label="Register report" onSaved={onSaved} />
     </div>
-    <p className="field-note">Up to 5 photos of each report. You can save the numbers first and add the photos later.</p>
+    <p className="field-note">Up to 5 photos of each report. The photos are required with the numbers: Actual lines need the machine report, Register lines need the register report.</p>
   </section>;
 }
 

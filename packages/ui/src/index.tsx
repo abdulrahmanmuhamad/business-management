@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
 
-export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "pnc" | "vendors" | "setup" | "locations" | "people" | "upload" | "brand" | "pin" | "back" | "clock" | "cash";
+export type IconName = "home" | "operations" | "schedule" | "workforce" | "pay" | "reports" | "documents" | "administration" | "settings" | "notifications" | "account" | "my_entries" | "pos" | "pnc" | "vendors" | "setup" | "locations" | "people" | "upload" | "brand" | "pin" | "back" | "clock" | "cash" | "guests";
 
 const iconPaths: Record<IconName, string> = {
   pnc: "M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8",
@@ -13,6 +13,8 @@ const iconPaths: Record<IconName, string> = {
   clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2",
   cash: "M3 6h18v12H3zM7 10h.01M17 14h.01M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
   locations: "M12 21s7-6 7-12a7 7 0 1 0-14 0c0 6 7 12 7 12ZM12 6v6m-3-3h6",
+  // A person with a clock: someone here for a set time (guests).
+  guests: "M14 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M18 14a4 4 0 1 0 0 8 4 4 0 0 0 0-8M18 16v2l1.2 1.2",
   people: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87M15 3.13a4 4 0 0 1 0 7.75M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   home: "m3 10 9-7 9 7M5 9v12h5v-7h4v7h5V9",
   operations: "M3 5h18v14H3zM3 10h18M7 15h3",

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { applyLocationOperationsPreset, configureLottery, readLotteryDay, saveFuelLedgerDay, saveFuelLedgerSettings, saveLotteryDay, setFuelLedgerStart } from '../../packages/database/dist/index.js';
+import { applyLocationOperationsPreset, commitEntryPhotoContent, configureLottery, readLotteryDay, saveFuelLedgerDay, saveFuelLedgerSettings, saveLotteryDay, setFuelLedgerStart, startEntryPhotoIntake } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool } from './bm013-http-helpers';
 
 // Owner, 15 Nov 2026: the landing page for owners and managers (phone first), the sales chart and past-sales upload.
@@ -13,10 +13,20 @@ test('Landing: owner phone and desktop, one location in full, manager without ad
   const owner = target.owner.sessionId;
   await configureLottery(pool, { sessionId: owner, locationId: a ?? '', enabled: true, expectedVersion: 0, idempotencyKey: randomUUID() });
   const today = (await readLotteryDay(pool, { sessionId: owner, locationId: a ?? '', businessDate: '2026-01-01' })).today;
+  // Report photos are saved with the numbers.
+  const photo = async () => {
+    const checksum = 'e'.repeat(64);
+    const intake = await startEntryPhotoIntake(pool, { sessionId: owner, locationId: a ?? '', originalFilename: 'report.jpg', declaredMediaType: 'image/jpeg',
+      declaredByteSize: 4, declaredChecksumSha256: checksum, idempotencyKey: randomUUID() });
+    await commitEntryPhotoContent(pool, { sessionId: owner, evidenceId: intake.id, expectedEvidenceVersion: 1, objectVersion: 1, actualMediaType: 'image/jpeg',
+      actualByteSize: 4, actualChecksumSha256: checksum, storageProvider: 'local-private',
+      storageKey: `tenants/${target.tenantId}/evidence/${intake.id}/versions/1/original`, idempotencyKey: randomUUID() });
+    return intake.id;
+  };
   for (const [offset, register, actual] of [[-3, 10_000, 10_000], [-1, 123_600, 124_000]] as const) {
     const businessDate = day(today, offset);
     await saveLotteryDay(pool, { sessionId: owner, locationId: a ?? '', businessDate, expectedVersion: 0, lottoRegister: register, lottoActual: actual,
-      scratchRegister: null, payoutRegister: 31_000, payoutActual: 31_000 });
+      scratchRegister: null, payoutRegister: 31_000, payoutActual: 31_000, machinePhotos: [await photo()], registerPhotos: [await photo()] });
   }
   await saveFuelLedgerSettings(pool, { sessionId: owner, locationId: a ?? '', expectedVersion: 0, dieselEnabled: false, midMode: 'none', capacities: { regular: 10_000, premium: 4_000, diesel: null, mid: null } });
   await setFuelLedgerStart(pool, { sessionId: owner, locationId: a ?? '', starts: [{ product: 'regular', start_date: day(today, -2), opening: 6_200 }, { product: 'premium', start_date: day(today, -2), opening: 900 }] });

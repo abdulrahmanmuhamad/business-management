@@ -690,11 +690,13 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "FROM pg_proc AS procedure JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
       "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
-      "OR procedure.proname IN ('pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job'," +
+      "OR procedure.proname IN ('guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
       "'reporting_claim','reporting_schedule','reporting_settle')) ORDER BY procedure.proname"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
+      // Guest employees whose end time has passed lose their access (owner, 15 Nov 2026).
+      "guest_end_due",
       "notification_dispatch_claim", "notification_dispatch_healthy", "notification_dispatch_settle", "notification_process_event", "notification_schedule_pos_reminders", "notification_schedule_void",
       "pnc_claim_next_job", "pnc_comparison_claim", "pnc_comparison_settle", "pnc_image_source", "pnc_settle_image", "pnc_settle_job",
       "queue_claim_next_evidence_noop_job", "queue_claim_next_evidence_verify_job",

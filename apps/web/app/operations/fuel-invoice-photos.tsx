@@ -95,8 +95,10 @@ export function useInvoicePhotos(locationId: string) {
 }
 
 /** Take photo / Choose photos buttons and the thumbnails of what is attached so far. */
-export function InvoicePhotoPicker({ label, required, photos, onAdd, onRemove, name = "Invoice", hint = "Add one photo per page of the invoice." }: {
+export function InvoicePhotoPicker({ label, required, photos, onAdd, onRemove, name = "Invoice", hint = "Add one photo per page of the invoice.", compact = false }: {
   readonly label: string; readonly required: boolean; readonly photos: readonly InvoicePhoto[];
+  /** Small buttons in one row (lottery report photos inside the day form). */
+  readonly compact?: boolean;
   /** What the photo is of, for the buttons' accessible names ("Invoice: take photo"). */
   readonly name?: string; readonly hint?: string;
   readonly onAdd: (files: FileList | null) => void; readonly onRemove: (key: string) => void;
@@ -105,7 +107,7 @@ export function InvoicePhotoPicker({ label, required, photos, onAdd, onRemove, n
   const camera = useRef<HTMLInputElement>(null), files = useRef<HTMLInputElement>(null);
   const picked = (event: { readonly target: HTMLInputElement }) => { onAdd(event.target.files); event.target.value = ""; };
   const ready = photos.filter((item) => item.status === "ready").length;
-  return <div className="form-field entry-photo fuel-invoice" role="group" aria-labelledby={headingId}>
+  return <div className={`form-field entry-photo fuel-invoice${compact ? " fuel-invoice--compact" : ""}`} role="group" aria-labelledby={headingId}>
     <span id={headingId} className="entry-photo__label">{label}{required ? " (required)" : ""}</span>
     <p className="field-note">{photos.length === 0 ? hint : `${ready} of ${photos.length} ready`}</p>
     <div className="fuel-invoice__thumbs">

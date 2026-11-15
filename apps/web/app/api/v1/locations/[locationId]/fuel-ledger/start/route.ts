@@ -1,1 +1,1 @@
-export { fuelLedgerStartPOST as POST } from '../../../../../../../lib/fuel-ledger-routes';
+export { fuelLedgerStartPOST as POST, fuelLedgerStartPUT as PUT } from '../../../../../../../lib/fuel-ledger-routes';

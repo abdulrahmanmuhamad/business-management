@@ -15,6 +15,8 @@ interface LedgerData extends LedgerInput {
   readonly facility: string;
   readonly can_enter: boolean;
   readonly can_manage: boolean;
+  /** Owner and partners: may move the start of the table. */
+  readonly can_change_start?: boolean;
   readonly settings: { readonly version: number; readonly diesel_enabled: boolean; readonly mid_mode: MidMode; readonly capacities: Readonly<Record<FuelProduct, number | null>> };
   readonly tank_products: readonly FuelProduct[];
   readonly sold_products: readonly FuelProduct[];
@@ -96,6 +98,7 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
       root={root} data={data} date={businessDate} onSaved={load} />}
     {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs}
       onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
+    {started && data.can_change_start === true && <ChangeStart root={root} data={data} onSaved={load} />}
     {invoice !== null && <InvoiceViewer root={root} data={data} date={invoice.date} product={invoice.product} onClose={() => setInvoice(null)} onSaved={load} />}
     {deliveryOpen && <DeliveryDialog root={root} locationId={locationId} data={data} date={businessDate} onClose={() => setDeliveryOpen(false)}
       onSaved={async () => { await load(); toast.success("Delivery recorded."); }} />}
@@ -131,6 +134,39 @@ function StartingInventory({ root, products, canManage, today, onSaved }: {
       <button type="submit" className="module-button" disabled={busy}>Save starting inventory</button>
     </form>
     {message && <p className="module-message module-message--error" role="alert">{message}</p>}
+  </section>;
+}
+
+/** Owner (15 Nov 2026): move the start of the fuel table and give the gallons in each tank on the new start day. */
+function ChangeStart({ root, data, onSaved }: { readonly root: string; readonly data: LedgerData; readonly onSaved: () => Promise<void> }) {
+  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const tanks = data.starts.filter((start) => data.tank_products.includes(start.product));
+  const current = tanks.map((start) => start.start_date).sort()[0] ?? data.today;
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget), startDate = String(form.get("start_date") ?? "");
+    const starts = tanks.map((start) => ({ product: start.product, start_date: startDate, opening: parseGallons(String(form.get(start.product) ?? "")) }));
+    if (!/^\d{4}-\d{2}-\d{2}$/u.test(startDate) || starts.some((item) => item.opening === null || item.opening === undefined)) {
+      setMessage({ ok: false, text: "Enter the new start date and the gallons in every tank on that day." }); return;
+    }
+    setBusy(true); setMessage(null);
+    try { await apiSend(`${root}/start`, "PUT", { starts }, idempotencyKey("fuel-start-change")); setOpen(false); setMessage({ ok: true, text: "Start date changed." }); await onSaved(); }
+    catch (error) { setMessage({ ok: false, text: errorText(error) }); }
+    finally { setBusy(false); }
+  }
+  return <section className="module-card" aria-labelledby="fuel-start-change-h">
+    <div className="fuel-ledger__section-head"><h2 id="fuel-start-change-h">Start of the table</h2>
+      {!open && <button type="button" className="module-button module-button--secondary" onClick={() => { setOpen(true); setMessage(null); }}>Change start date</button>}</div>
+    <p className="field-note">The table starts on {longDate(current)}: {tanks.map((start) => `${PRODUCT_LABEL[start.product]} ${start.opening.toLocaleString("en-US")} gal`).join(" · ")}.</p>
+    {open && <form className="fuel-ledger__start" onSubmit={(event) => void save(event)} aria-label="Change start date">
+      <p className="field-note">Pick the new first day of the table and the gallons in each tank at the start of that day. Every later opening comes from the day before&apos;s closing. Days entered before a later start are kept, just outside the table; moving the start back shows them again.</p>
+      <label className="form-field"><span>New start date</span><input name="start_date" type="date" max={data.today} defaultValue={current} required /></label>
+      {tanks.map((start) => <label key={start.product} className="form-field"><span>{PRODUCT_LABEL[start.product]} opening (gal)</span>
+        <input name={start.product} inputMode="numeric" autoComplete="off" defaultValue={String(start.opening)} required /></label>)}
+      <button type="submit" className="module-button" disabled={busy}>Save new start</button>
+      <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+    </form>}
+    {message && <p className={`module-message module-message--${message.ok ? "success" : "error"}`} role={message.ok ? "status" : "alert"}>{message.text}</p>}
   </section>;
 }
 

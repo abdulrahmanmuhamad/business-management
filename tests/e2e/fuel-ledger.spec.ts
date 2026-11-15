@@ -86,6 +86,22 @@ test('An employee enters sales with the Mid grade split; the table is view only;
     const pdf = await owner.request.get(`${root}/export?month=${today.slice(0, 7)}&product=regular&format=pdf`, { headers });
     expect(pdf.headers()['content-type']).toBe('application/pdf');
     expect((await pdf.body()).subarray(0, 4).toString()).toBe('%PDF');
+
+    // Only the owner moves the start of the table (owner, 15 Nov 2026).
+    const workerMove = await worker.request.put(`${root}/start`, { headers: { ...mutationHeaders(randomUUID()), ...headers },
+      data: { starts: [{ product: 'regular', start_date: tenDaysAgo, opening: 1 }] } });
+    expect(workerMove.ok()).toBe(false);
+    const ownerPage = await owner.newPage();
+    await ownerPage.setViewportSize({ width: 390, height: 844 });
+    await ownerPage.goto(`/operations?location=${location}&module=fuel`);
+    const start = ownerPage.getByRole('region', { name: 'Start of the table' });
+    await start.getByRole('button', { name: 'Change start date' }).click();
+    const twentyDaysAgo = new Date(Date.parse(`${today}T00:00:00Z`) - 20 * 86_400_000).toISOString().slice(0, 10);
+    await start.getByLabel('New start date').fill(twentyDaysAgo);
+    await start.getByLabel('Regular opening (gal)').fill('6000');
+    await start.getByRole('button', { name: 'Save new start' }).click();
+    await expect(start.getByText('Start date changed.')).toBeVisible();
+    await expect(start).toContainText('Regular 6,000 gal');
   } finally {
     await owner.close(); await worker.close(); await pool.end();
   }

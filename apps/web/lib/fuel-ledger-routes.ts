@@ -1,6 +1,6 @@
 import {
   addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
-  removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
+  changeFuelLedgerStart, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { uuidString } from "./api-security";
@@ -27,7 +27,8 @@ function refused(value: unknown): Response {
   const plain: Record<string, [number, string]> = {
     fuel_ledger_edit_window: [422, "Only the last 7 days can be changed. Ask a manager to fix older days."],
     fuel_ledger_no_start: [422, "Set the starting inventory for this tank first."],
-    fuel_ledger_start_exists: [409, "The starting inventory is already set. A manager can change a day's opening with Edit table."],
+    fuel_ledger_start_exists: [409, "The starting inventory is already set. The owner can change the start date."],
+    fuel_ledger_start_owner: [403, "Only the owner can change the start date."],
     fuel_ledger_settings_conflict: [409, "Someone changed the fuel setup. Reload and try again."],
     fuel_ledger_photo_required: [422, "Attach a photo of the delivery invoice."],
     fuel_ledger_photo: [422, "An invoice photo is not ready yet. Wait until it finishes uploading, or take it again."],
@@ -44,7 +45,8 @@ async function context(request: Request, params: Params["params"]) {
   const { locationId, deliveryId, photoId } = await params;
   if (uuidString(locationId) === null || (deliveryId !== undefined && uuidString(deliveryId) === null) || (photoId !== undefined && uuidString(photoId) === null)) return failure({ code: "BM404" });
   if (value.policy.supportGrantId !== undefined) return failure({ code: "BM404" });
-  return { sessionId: value.session.session.id, locationId, deliveryId, photoId };
+  const role = value.policy.membership?.role;
+  return { sessionId: value.session.session.id, locationId, deliveryId, photoId, owner: role === "primary_owner" || role === "partner" };
 }
 async function body(request: Request): Promise<Record<string, unknown> | null> {
   if (new URL(request.url).searchParams.size !== 0 || !posJsonRequest(request)) return null;
@@ -78,7 +80,11 @@ export async function fuelLedgerGET(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const query = new URL(request.url).searchParams, through = query.get("through");
   if ([...query.keys()].some((key) => key !== "through") || !isDate(through)) return invalid();
-  try { return success(await readFuelLedger(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, throughDate: through })); }
+  try {
+    const data = await readFuelLedger(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, throughDate: through });
+    // The owner (and partners) may move the start of the table.
+    return success({ ...data, can_change_start: ctx.owner });
+  }
   catch (e) { return refused(e); }
 }
 
@@ -94,6 +100,18 @@ export async function fuelLedgerSettingsPUT(request: Request, { params }: Params
     return success(await saveFuelLedgerSettings(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
       expectedVersion: Number(input.expected_version), dieselEnabled: input.diesel_enabled, midMode: input.mid_mode as "none" | "split" | "tank",
       capacities: caps as Record<FuelProduct, number | null> }));
+  } catch (e) { return refused(e); }
+}
+
+/** PUT starting inventory (owner only): move the start. { starts: [{product, start_date, opening}] } */
+export async function fuelLedgerStartPUT(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request), starts = input?.starts;
+  if (input === null || !keys(input, "starts") || !Array.isArray(starts) || starts.length < 1 || starts.length > 4 || !starts.every((item) =>
+    record(item) && keys(item, "opening,product,start_date") && isProduct(item.product) && isDate(item.start_date) && isGallons(item.opening))) return invalid();
+  try {
+    return success(await changeFuelLedgerStart(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
+      starts: starts as { product: FuelProduct; start_date: string; opening: number }[] }));
   } catch (e) { return refused(e); }
 }
 

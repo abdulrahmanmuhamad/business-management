@@ -1085,3 +1085,10 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 /* Report photos saved with the numbers (owner, 15 Nov 2026). */
 .lottery-day__photos { display: grid; gap: 12px; }
 @media (min-width: 720px) { .lottery-day__photos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Lottery day form on the phone (owner, 15 Nov 2026): Register / Actual named above each box; small photo buttons. */
+.lottery-day__cap { display: none; font-size: 12px; font-weight: 700; color: var(--muted-text); margin-bottom: 4px; }
+@media (max-width: 560px) { .lottery-day__cap { display: block; } }
+.fuel-invoice--compact .fuel-invoice__actions { flex-direction: row; flex-wrap: wrap; min-height: 0; align-self: center; }
+.fuel-invoice--compact .entry-photo__pick { flex: 0 0 auto; min-height: 44px; padding: 0 16px; }
+.fuel-invoice--compact .fuel-invoice__thumbs { gap: 10px; }

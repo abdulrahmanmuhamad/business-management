@@ -6,7 +6,7 @@ import {
   addFuelLedgerPhoto, addTenantMembership, assignLocation, changeFuelLedgerDelivery, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
   createTenantFoundation, editFuelLedgerTable, getEntryPhotoRecord, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion,
   raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation,
-  saveFuelLedgerSettings, setFuelLedgerStart, startEntryPhotoIntake
+  changeFuelLedgerStart, saveFuelLedgerSettings, setFuelLedgerStart, startEntryPhotoIntake
 } from "@bm/database";
 import { ledgerFuelCard, withLedgerFuel } from "../../apps/web/lib/dashboard-fuel";
 
@@ -199,5 +199,22 @@ describe("fuel ledger", () => {
     // A restaurant has no fuel card.
     const restaurant = { type: "restaurant", fuel: { state: "not_applicable" } };
     expect(await withLedgerFuel(pool, ownerSession, restaurant)).toBe(restaurant);
+  });
+
+  it("only the owner moves the start of the table; days before a later start are kept, not deleted", async () => {
+    const before = await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today });
+    const original = before.starts.map((start) => ({ product: start.product, start_date: start.start_date, opening: start.opening }));
+    const earlier = original.map((start) => ({ ...start, start_date: day(-20), opening: 4000 }));
+    await expect(changeFuelLedgerStart(pool, { sessionId: workerSession, locationId: location, starts: earlier })).rejects.toBeDefined();
+    await changeFuelLedgerStart(pool, { sessionId: ownerSession, locationId: location, starts: earlier });
+    let now = await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today });
+    expect(now.starts.map((start) => [start.start_date, start.opening])).toEqual(earlier.map((start) => [start.start_date, 4000]));
+    // The owner can now enter a day that was before the old start.
+    await saveFuelLedgerDay(pool, { sessionId: ownerSession, locationId: location, businessDate: day(-15), entries: [{ product: "regular", field: "sold", value: 7 }] });
+    const later = original.map((start) => ({ ...start, start_date: day(-5) }));
+    await changeFuelLedgerStart(pool, { sessionId: ownerSession, locationId: location, starts: later });
+    now = await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today });
+    expect(now.days.some((row) => row.business_date === day(-15) && row.product === "regular")).toBe(true);
+    await changeFuelLedgerStart(pool, { sessionId: ownerSession, locationId: location, starts: original });
   });
 });

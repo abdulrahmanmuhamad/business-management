@@ -68,7 +68,13 @@ export function EnrollmentClient() {
     history.replaceState({ enrollmentToken: secret }, "", window.location.pathname);
     token.current = secret;
     void fetch("/api/v1/enrollment/status", { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: secret }) }).then(async response => setState(await response.json() as InvitationState))
+      body: JSON.stringify({ token: secret }) }).then(async response => {
+        const status = await response.json() as InvitationState;
+        // A guest invite also says where and when the guest works (owner, 15 Nov 2026).
+        const guest = status.available ? await fetch("/api/v1/enrollment/guest", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ token: secret }) }).then(async (value) => (await value.json() as { guest: GuestInvite | null }).guest).catch(() => null) : null;
+        setState({ ...status, guest });
+      })
       .catch(() => setState({ state: "unavailable" }));
   }, []);
   async function send(event: FormEvent) {

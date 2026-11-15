@@ -14,8 +14,8 @@ export async function POST(request: Request) {
   try {
     const result = await redeemEnrollmentInvitation(policyPool(), current.session.session.id, body.token, key);
     // A guest's access starts as soon as they accept (owner, 15 Nov 2026).
-    const guest = result.state === "redeemed" ? await activateMyGuestAccess(policyPool(), current.session.session.id).catch(() => ({ guest: false })) : { guest: false };
-    return Response.json({ ...result, guest: guest.guest }, { headers });
+    if (result.state === "redeemed") await activateMyGuestAccess(policyPool(), current.session.session.id).catch(() => undefined);
+    return Response.json(result, { headers });
   }
   catch (error) { return enrollmentMutationError(error); }
 }

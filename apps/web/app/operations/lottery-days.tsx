@@ -58,6 +58,8 @@ export function LotteryDays({ locationId, businessDate, timezone, enabled, setti
   const root = `/api/v1/locations/${locationId}/lottery-days`;
   const [tab, setTab] = useState<Tab>("day");
   const [data, setData] = useState<LotteryData | null>(null), [problem, setProblem] = useState<string | null>(null);
+  // Kept here: saving reloads the day and remounts the form, so its own message would be lost.
+  const [notice, setNotice] = useState<{ date: string; text: string } | null>(null);
   const latest = useRef(0);
   const load = useCallback(async () => {
     const ticket = ++latest.current;
@@ -81,7 +83,9 @@ export function LotteryDays({ locationId, businessDate, timezone, enabled, setti
       <button type="button" className="module-button module-button--secondary" onClick={() => onDate(data.enter_first as string)}>Go to {longDate(data.enter_first)}</button>
     </div>}
     {!data.can_write && data.business_date <= data.today && !data.manage && <p className="field-note">Only the last 7 days can be entered. Ask a manager to fix older days.</p>}
-    {tab === "day" && <DayTotals key={`${businessDate}:${data.day?.version ?? 0}`} root={root} locationId={locationId} data={data} timezone={timezone} onSaved={load} onTable={() => setTab("table")} onDate={onDate} />}
+    {tab === "day" && notice !== null && notice.date === businessDate && <p className="module-message module-message--success" role="status">{notice.text}</p>}
+    {tab === "day" && <DayTotals key={`${businessDate}:${data.day?.version ?? 0}`} root={root} locationId={locationId} data={data} timezone={timezone}
+      onSaved={async () => { setNotice({ date: businessDate, text: "Lottery day saved." }); await load(); }} onPhotos={load} onTable={() => setTab("table")} onDate={onDate} />}
     {tab === "table" && <LotteryScratch root={root} data={data} onSaved={load} />}
     {tab === "month" && <LotteryMonth root={root} today={data.today} onDate={(date) => { setTab("day"); onDate(date); }} />}
     {tab === "settings" && <LotterySettings root={root} locationId={locationId} enabled version={settingsVersion} carryOver={data.carry_over}
@@ -89,9 +93,9 @@ export function LotteryDays({ locationId, businessDate, timezone, enabled, setti
   </section>;
 }
 
-function DayTotals({ root, locationId, data, timezone, onSaved, onTable, onDate }: {
+function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTable, onDate }: {
   readonly root: string; readonly locationId: string; readonly data: LotteryData; readonly timezone: string;
-  readonly onSaved: () => Promise<void>; readonly onTable: () => void; readonly onDate: (date: string) => void;
+  readonly onSaved: () => Promise<void>; readonly onPhotos: () => Promise<void>; readonly onTable: () => void; readonly onDate: (date: string) => void;
 }) {
   const { lines } = data;
   const [draft, setDraft] = useState({ lottoRegister: asText(lines.lotto.register), lottoActual: asText(lines.lotto.actual),
@@ -114,7 +118,7 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onTable, onDate 
       await apiSend(root, "PUT", { business_date: data.business_date, expected_version: data.day?.version ?? 0,
         lotto_register: values.lottoRegister, lotto_actual: values.lottoActual, scratch_register: values.scratchRegister,
         payout_register: values.payoutRegister, payout_actual: values.payoutActual }, idempotencyKey("lottery-day"));
-      setMessage({ ok: true, text: "Lottery day saved." }); await onSaved();
+      await onSaved();
     } catch (error) { setMessage({ ok: false, text: errorText(error) }); }
     finally { setBusy(false); }
   }
@@ -146,7 +150,7 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onTable, onDate 
       {data.can_write && <p className="field-note">Blank lines can be filled by anyone on the next shift. A saved value can be changed by the person who saved it for 36 hours, a manager for 36 hours, or the owner.</p>}
       {message && <p className={`module-message module-message--${message.ok ? "success" : "error"}`} role={message.ok ? "status" : "alert"}>{message.text}</p>}
     </form>
-    <ReportPhotos root={root} locationId={locationId} data={data} onSaved={onSaved} />
+    <ReportPhotos root={root} locationId={locationId} data={data} onSaved={onPhotos} />
     {data.manage && <RecentDays root={root} data={data} onDate={onDate} />}
   </div>;
 }

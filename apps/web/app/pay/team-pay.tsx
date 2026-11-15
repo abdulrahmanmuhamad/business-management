@@ -1,0 +1,411 @@
+"use client";
+
+import type { PayAdvance, PayAdvances, PayFrequency, PayLocation, PayPerson, PayRow, PaySettings, PayTeam } from "@bm/database";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { ModalDialog } from "../modal-dialog";
+import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from "../operations/entry-photo-field";
+import { useToast } from "../toast";
+import { addDays, dollars, hoursText, localToday, mondayOfDate, periodText, plainAmount, rateText, scheduleText, shortDate, statusText, statusTone, toMinor, weekdays } from "./pay-format";
+
+type Period = "payday" | "current" | "last" | "month" | "custom";
+const keyOf = (row: PayRow) => `${row.employee_location_id}:${row.period_end}`;
+const sumMinor = (rows: readonly PayRow[], pick: (row: PayRow) => string) => rows.reduce((total, row) => total + BigInt(pick(row)), 0n).toString();
+
+function Status({ row }: { readonly row: PayRow }) {
+  return <span className={`hours-badge hours-badge--${statusTone[row.status] ?? "quiet"}`}>{statusText[row.status] ?? row.status}</span>;
+}
+function problemText(error: unknown, fallback: string) { return error instanceof Error ? error.message : fallback; }
+
+function csv(rows: readonly PayRow[]): string {
+  const quote = (value: string) => /[",\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  const plain = (minor: string) => plainAmount(minor);
+  const lines = [["Person", "Location", "Period start", "Period end", "Rate", "Hours", "Overtime hours", "Earned", "Paid", "Still due", "Status"].join(",")];
+  for (const row of rows) lines.push([quote(row.name), quote(row.location_name), row.period_start, row.period_end, row.rate ?? "", (Number(row.paid_seconds) / 3600).toFixed(2),
+    (Number(row.overtime_seconds) / 3600).toFixed(2), plain(row.earned_minor), plain(row.paid_minor), plain(row.due_minor), statusText[row.status] ?? row.status].join(","));
+  return lines.join("\n");
+}
+
+/** Pay someone: all of what is due or part of it, with the photo of the slip or check (required). */
+function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; readonly owner: boolean; readonly onClose: () => void; readonly onDone: () => void }) {
+  const toast = useToast();
+  const photo = useEntryPhoto(row.location_id);
+  const [amount, setAmount] = useState(plainAmount(row.due_minor));
+  const [method, setMethod] = useState<"Cash" | "Check">("Cash");
+  const [check, setCheck] = useState("");
+  const [advances, setAdvances] = useState<readonly PayAdvance[]>([]);
+  const [takeBack, setTakeBack] = useState<{ id: string; amount: string } | null>(null);
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (!owner || row.advance_left_minor === null || row.advance_left_minor === "0") return;
+    let live = true;
+    apiGet<PayPerson>(`/api/v1/pay/person?employee_location=${row.employee_location_id}&from=${row.period_start}&through=${row.period_end}`)
+      .then((detail) => { if (live) setAdvances((detail.advances ?? []).filter((item) => item.state === "approved" && item.left_minor !== "0")); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [owner, row]);
+  const cash = toMinor(amount), back = takeBack ? toMinor(takeBack.amount) : "0";
+  const total = cash !== null && back !== null ? BigInt(cash) + BigInt(back) : null;
+  const after = total === null ? null : BigInt(row.paid_minor) + total;
+  const over = total !== null && total > BigInt(row.due_minor);
+  const send = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (cash === null || back === null || total === null || total <= 0n) return setProblem("Enter the amount to pay.");
+    if (over) return setProblem("That is more than is still due.");
+    if (cash !== "0" && !photo.ready) return setProblem("Add the photo of the signed slip or the check first.");
+    if (cash !== "0" && method === "Check" && check.trim() === "") return setProblem("Enter the check number.");
+    setBusy(true); setProblem(null);
+    try {
+      await apiSend("/api/v1/pay/record", "POST", { employee_location_id: row.employee_location_id, from: row.period_start, through: row.period_end,
+        amount_minor: cash, method: cash === "0" ? null : method, check_number: method === "Check" && cash !== "0" ? check.trim() : null,
+        evidence_ids: cash !== "0" && photo.photo.evidenceId ? [photo.photo.evidenceId] : [], advance_id: takeBack && back !== "0" ? takeBack.id : null,
+        advance_minor: takeBack && back !== "0" ? back : null }, idempotencyKey("pay-record"));
+      toast.success(`Paid ${dollars(cash)} to ${row.name}.`);
+      onDone();
+    } catch (error) { setProblem(problemText(error, "The payment was not saved.")); }
+    finally { setBusy(false); }
+  };
+  return <ModalDialog title={`Pay ${row.name}`} sub={`${row.location_name} · ${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}`} onClose={onClose}>
+    <form className="module-stack" onSubmit={(event) => void send(event)}>
+      <div className="pay-sum"><span>{hoursText(row.paid_seconds)} × {rateText(row.rate)}{Number(row.overtime_seconds) > 0 ? ` + overtime` : ""}</span><span>{dollars(row.earned_minor)}</span>
+        <span>Already paid</span><span>{dollars(row.paid_minor)}</span><strong>Still due</strong><strong>{dollars(row.due_minor)}</strong></div>
+      <label className="form-field"><span>Amount to pay now</span><input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
+      <div className="pay-chips"><button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(row.due_minor))}>All due · {dollars(row.due_minor)}</button>
+        <button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(String(BigInt(row.due_minor) / 2n)))}>Half · {dollars(String(BigInt(row.due_minor) / 2n))}</button></div>
+      {owner && advances.map((advance) => <label key={advance.id} className="pay-advance-take">
+        <input type="checkbox" checked={takeBack?.id === advance.id} onChange={(event) => setTakeBack(event.target.checked ? { id: advance.id, amount: plainAmount(advance.left_minor) } : null)} />
+        <span>Take money back for the advance from {advance.decided_at ? shortDate(advance.decided_at.slice(0, 10)) : shortDate(advance.requested_date)}<small>Advance {dollars(advance.given_minor)} · {dollars(advance.left_minor)} left to pay back · owner only</small></span>
+      </label>)}
+      {takeBack && <label className="form-field"><span>Take back for the advance</span><input inputMode="decimal" value={takeBack.amount} onChange={(event) => setTakeBack({ ...takeBack, amount: event.target.value })} /></label>}
+      <div className="pay-two">
+        <label className="form-field"><span>Method</span><select value={method} onChange={(event) => setMethod(event.target.value as "Cash" | "Check")}><option>Cash</option><option>Check</option></select></label>
+        {method === "Check" && <label className="form-field"><span>Check number</span><input value={check} maxLength={40} onChange={(event) => setCheck(event.target.value)} /></label>}
+      </div>
+      <EntryPhotoField label="Photo of the signed slip or check" required photo={photo.photo} onChoose={(file) => void photo.choose(file)} onClear={photo.clear} />
+      {after !== null && !over && <p className="pay-after">After this: <strong>{dollars(after.toString())} paid of {dollars(row.earned_minor)}</strong>, {dollars((BigInt(row.earned_minor) - after).toString())} still due · <strong>{after >= BigInt(row.earned_minor) ? "Paid" : "Part paid"}</strong></p>}
+      {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
+      <button type="submit" className="module-button" disabled={busy || (cash !== "0" && !photo.ready)}>Pay {cash === null ? "" : dollars(cash)}</button>
+      <p className="field-note">This records one {method.toLowerCase()} payout at {row.location_name} today. On Operations everyone sees “Employee payment”; only the owner and the managers of {row.location_name} see the amount, the name and the photo.</p>
+    </form>
+  </ModalDialog>;
+}
+
+/** Rate and pay schedule for one person (owner, or a manager the owner allowed here). */
+function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly detail: PayPerson; readonly onSaved: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  const [own, setOwn] = useState(detail.own_schedule !== null);
+  const [frequency, setFrequency] = useState<PayFrequency>(detail.own_schedule?.frequency ?? "weekly");
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget), rate = String(form.get("rate") ?? "").trim(), from = String(form.get("from") ?? "");
+    setBusy(true); setProblem(null);
+    try {
+      if (rate !== "" && (detail.rates?.[0]?.rate === undefined || Number(rate) !== Number(detail.rates[0].rate) || from !== detail.rates[0].effective_from)) {
+        if (!/^\d{1,5}(\.\d{1,4})?$/u.test(rate)) throw new Error("Enter the hourly rate, like 14.50.");
+        await apiSend("/api/v1/pay/rate", "POST", { employee_location_id: row.employee_location_id, hourly_rate: rate, effective_from: from }, idempotencyKey("pay-rate"));
+      }
+      const weekday = Number(form.get("weekday") ?? 0) || null, anchor = String(form.get("anchor") ?? "") || null;
+      await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [row.employee_location_id], frequency: own ? frequency : null,
+        pay_weekday: own && (frequency === "weekly" || frequency === "biweekly") ? weekday : null, anchor: own && frequency === "biweekly" ? anchor : null }, idempotencyKey("pay-schedule"));
+      toast.success(`Pay setup saved for ${row.name}.`);
+      onSaved();
+    } catch (error) { setProblem(problemText(error, "The pay setup was not saved.")); }
+    finally { setBusy(false); }
+  };
+  return <form className="module-stack pay-setup" onSubmit={(event) => void save(event)} aria-label="Pay setup">
+    <div className="pay-two">
+      <label className="form-field"><span>Hourly rate</span><input name="rate" inputMode="decimal" defaultValue={detail.rates?.[0]?.rate ? Number(detail.rates[0].rate).toString() : ""} placeholder="14.50" /></label>
+      <label className="form-field"><span>Starting</span><input name="from" type="date" required defaultValue={detail.rates?.[0]?.effective_from ?? row.period_start} /></label>
+    </div>
+    <p className="field-note">A new rate starts on a date; earlier days keep the old rate. {row.name} sees their own rate on My pay.</p>
+    <fieldset className="vendors-locations"><legend>Pay schedule</legend>
+      <label className="vendors-locations__row"><input type="radio" checked={!own} onChange={() => setOwn(false)} /> The location&apos;s usual schedule</label>
+      <label className="vendors-locations__row"><input type="radio" checked={own} onChange={() => setOwn(true)} /> Their own schedule</label>
+      {own && <div className="pay-two">
+        <label className="form-field"><span>How often</span><select value={frequency} onChange={(event) => setFrequency(event.target.value as PayFrequency)}>
+          <option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="semimonthly">Twice a month</option><option value="monthly">Monthly</option></select></label>
+        {(frequency === "weekly" || frequency === "biweekly") && <label className="form-field"><span>Pay day</span><select name="weekday" defaultValue={detail.own_schedule?.pay_weekday ?? 4}>
+          {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}</select></label>}
+        {frequency === "biweekly" && <label className="form-field"><span>One pay day (date)</span><input name="anchor" type="date" required defaultValue={detail.own_schedule?.anchor ?? ""} /></label>}
+      </div>}
+    </fieldset>
+    {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
+    <button type="submit" className="module-button" disabled={busy}>Save pay setup</button>
+  </form>;
+}
+
+/** Tap a person: their days, payments, advances (owner), rate and schedule. */
+function PersonDialog({ row, onClose, onPay, onChanged }: { readonly row: PayRow; readonly onClose: () => void; readonly onPay: (row: PayRow) => void; readonly onChanged: () => void }) {
+  const [detail, setDetail] = useState<PayPerson | null>(null), [error, setError] = useState<string | null>(null), [reload, setReload] = useState(0);
+  const [setup, setSetup] = useState(row.status === "needs_rate" || row.status === "needs_schedule");
+  useEffect(() => {
+    let live = true;
+    apiGet<PayPerson>(`/api/v1/pay/person?employee_location=${row.employee_location_id}&from=${row.period_start}&through=${row.period_end}`)
+      .then((value) => { if (live) setDetail(value); }).catch((problem: unknown) => { if (live) setError(problemText(problem, "Could not load.")); });
+    return () => { live = false; };
+  }, [row, reload]);
+  const current = detail?.row ?? row;
+  return <ModalDialog title={`${row.name} · ${row.location_name}`} sub={`${scheduleText(current.schedule)}${current.rate ? ` · ${rateText(current.rate)} an hour` : ""}`} onClose={onClose}>
+    {error && <p role="alert">{error}</p>}
+    <p className="field-note">{current.is_period ? `${periodText(current.period_start, current.period_end)} · pay day ${shortDate(current.period_end, true)}` : `${shortDate(current.period_start)} – ${shortDate(current.period_end)}`}</p>
+    <div className="pnc-trio"><div><span>Earned</span><strong>{dollars(current.earned_minor)}</strong></div><div><span>Paid</span><strong>{dollars(current.paid_minor)}</strong></div>
+      <div className="pay-due-box"><span>Still due</span><strong>{dollars(current.due_minor)}</strong></div></div>
+    {detail && <section className="pnc-section" aria-label="Hours"><h3>Hours</h3>
+      {detail.days.length === 0 ? <p className="field-note">No hours in this period.</p> : <ul className="my-pay__days">{detail.days.map((day) =>
+        <li key={day.date}><span>{shortDate(day.date, true)}</span><span>{hoursText(day.paid_seconds)}</span><strong>{dollars(day.earned_minor)}</strong></li>)}</ul>}
+      <p className="pay-total-line"><span>{hoursText(current.paid_seconds)}{Number(current.overtime_seconds) > 0 ? ` (overtime ${hoursText(current.overtime_seconds)})` : ""}</span><strong>{dollars(current.earned_minor)}</strong></p></section>}
+    {detail && <section className="pnc-section" aria-label="Payments"><h3>Payments</h3>
+      {detail.payments.length === 0 ? <p className="field-note">Nothing paid for this period yet.</p> : <ul className="vendors-payouts">{detail.payments.map((payment, index) =>
+        <li key={`${payment.at}-${index}`}><span><strong>{shortDate(payment.at.slice(0, 10), true)} · {payment.method}{payment.check_number ? ` #${payment.check_number}` : ""}</strong><small>{payment.recorded_by ? `Recorded by ${payment.recorded_by}` : ""}</small>
+          {payment.evidence_ids.length > 0 && <EntryPhotoGallery compact evidenceIds={payment.evidence_ids} canView />}</span><strong>{dollars(payment.amount_minor)}</strong></li>)}</ul>}
+      {detail.can_pay && current.is_period && current.due_minor !== "0" && <button type="button" className="module-button" onClick={() => onPay(current)}>Pay the {dollars(current.due_minor)} left</button>}
+    </section>}
+    {detail?.advances && <section className="pnc-section" aria-label="Advances"><h3>Advances <small className="field-note">· owner only</small></h3>
+      {detail.advances.length === 0 ? <p className="field-note">None open.</p> : detail.advances.map((advance) => <p key={advance.id} className="pay-total-line">
+        <span>{advance.state === "requested" ? `Asked ${dollars(advance.requested_minor)} on ${shortDate(advance.requested_date)}` : `${dollars(advance.given_minor)} given · ${dollars(advance.repaid_minor)} paid back`}</span>
+        <strong>{advance.state === "approved" ? `${dollars(advance.left_minor)} left` : "Waiting"}</strong></p>)}
+      <p className="field-note">Record money paid back under the Advances tab.</p></section>}
+    {detail?.can_rate && <section className="pnc-section" aria-label="Rate and schedule"><h3>Rate and schedule</h3>
+      {(detail.rates ?? []).length > 0 && <ul className="vendors-payouts">{(detail.rates ?? []).slice(0, 4).map((rate) => <li key={`${rate.effective_from}-${rate.rate}`}><span>{rateText(rate.rate)} an hour</span><span>from {shortDate(rate.effective_from)}</span></li>)}</ul>}
+      {setup ? <SetupForm row={current} detail={detail} onSaved={() => { setSetup(false); setReload((value) => value + 1); onChanged(); }} />
+        : <button type="button" className="module-button module-button--secondary" onClick={() => setSetup(true)}>Change rate or schedule</button>}
+    </section>}
+  </ModalDialog>;
+}
+
+/** A location's pay settings: overtime, usual schedule, managers who may set rates (owner), and applying the usual schedule. */
+function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locations: readonly PayLocation[]; readonly rows: readonly PayRow[]; readonly initial: string; readonly onChanged: () => void }) {
+  const toast = useToast();
+  const usable = locations.filter((item) => item.can_settings || item.can_rate);
+  const [location, setLocation] = useState(usable.some((item) => item.id === initial) ? initial : usable[0]?.id ?? "");
+  const [settings, setSettings] = useState<PaySettings | null>(null), [problem, setProblem] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    if (location === "") return;
+    let live = true;
+    apiGet<PaySettings>(`/api/v1/locations/${location}/pay-settings`).then((value) => { if (live) { setSettings(value); setProblem(null); } })
+      .catch((error: unknown) => { if (live) setProblem(problemText(error, "Settings could not be loaded.")); });
+    return () => { live = false; };
+  }, [location, reload]);
+  const [frequency, setFrequency] = useState<PayFrequency | "">("");
+  useEffect(() => { const handle = window.setTimeout(() => setFrequency(settings?.default_frequency ?? ""), 0); return () => window.clearTimeout(handle); }, [settings]);
+  const people = useMemo(() => [...new Map(rows.filter((row) => row.location_id === location).map((row) => [row.employee_location_id, row])).values()], [rows, location]);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const place = usable.find((item) => item.id === location);
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (settings === null) return;
+    const form = new FormData(event.currentTarget);
+    setBusy(true); setProblem(null);
+    try {
+      const weekday = Number(form.get("weekday") ?? 0) || null, anchor = String(form.get("anchor") ?? "") || null;
+      await apiSend(`/api/v1/locations/${location}/pay-settings`, "POST", { overtime_enabled: form.get("overtime") === "on",
+        overtime_after_hours: String(form.get("after") ?? "40"), overtime_multiplier: String(form.get("multiplier") ?? "1.5"),
+        default_frequency: frequency === "" ? null : frequency, default_pay_weekday: frequency === "weekly" || frequency === "biweekly" ? weekday : null,
+        default_anchor: frequency === "biweekly" ? anchor : null,
+        rate_managers: settings.owner && settings.managers ? form.getAll("rate_manager").map(String) : null, expected_version: settings.version }, idempotencyKey("pay-settings"));
+      if (chosen.size > 0) await apiSend("/api/v1/pay/schedule", "POST", { employee_location_ids: [...chosen], frequency: null, pay_weekday: null, anchor: null }, idempotencyKey("pay-schedule-all"));
+      toast.success(chosen.size > 0 ? `Saved, and applied to ${chosen.size} ${chosen.size === 1 ? "person" : "people"}.` : "Pay settings saved.");
+      setChosen(new Set()); setReload((value) => value + 1); onChanged();
+    } catch (error) { setProblem(problemText(error, "The settings were not saved.")); }
+    finally { setBusy(false); }
+  };
+  if (usable.length === 0) return <p className="field-note">Only the owner, or a manager allowed to change settings, can change pay settings.</p>;
+  return <section className="module-stack pay-settings" aria-label="Pay setup">
+    {usable.length > 1 && <label className="form-field"><span>Location</span><select value={location} onChange={(event) => setLocation(event.target.value)}>{usable.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+    {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
+    {settings && <form key={`${location}:${settings.version}`} className="module-stack" onSubmit={(event) => void save(event)}>
+      <fieldset className="vendors-locations" disabled={!settings.can_change}><legend>Usual pay schedule at {place?.name}</legend>
+        <div className="pay-two">
+          <label className="form-field"><span>How often</span><select value={frequency} onChange={(event) => setFrequency(event.target.value as PayFrequency | "")}>
+            <option value="">Not set</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="semimonthly">Twice a month</option><option value="monthly">Monthly</option></select></label>
+          {(frequency === "weekly" || frequency === "biweekly") && <label className="form-field"><span>Pay day</span><select name="weekday" defaultValue={settings.default_pay_weekday ?? 4}>
+            {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}</select></label>}
+          {frequency === "biweekly" && <label className="form-field"><span>One pay day (date)</span><input name="anchor" type="date" required defaultValue={settings.default_anchor ?? ""} /></label>}
+        </div>
+        <p className="field-note">A pay period ends on its pay day: weekly paid Thursday is Friday to Thursday.</p>
+      </fieldset>
+      {people.length > 0 && place?.can_rate && <fieldset className="vendors-locations"><legend>Use the usual schedule for</legend>
+        <label className="vendors-locations__row"><input type="checkbox" checked={chosen.size === people.length} onChange={(event) => setChosen(new Set(event.target.checked ? people.map((row) => row.employee_location_id) : []))} /> <strong>Everyone at {place.name}</strong></label>
+        {people.map((row) => <label key={row.employee_location_id} className="vendors-locations__row"><input type="checkbox" checked={chosen.has(row.employee_location_id)}
+          onChange={() => setChosen((current) => { const next = new Set(current); if (next.has(row.employee_location_id)) next.delete(row.employee_location_id); else next.add(row.employee_location_id); return next; })} />
+          {row.name}<small className="field-note">{row.schedule?.source === "own" ? ` · own: ${scheduleText(row.schedule)}` : ""}</small></label>)}
+        <p className="field-note">Someone with their own schedule keeps it unless ticked here. Payments already made stay with their pay period.</p>
+      </fieldset>}
+      <fieldset className="vendors-locations" disabled={!settings.can_change}><legend>Overtime</legend>
+        <label className="vendors-locations__row"><input type="checkbox" name="overtime" defaultChecked={settings.overtime_enabled} /> Pay overtime at this location</label>
+        <div className="pay-two">
+          <label className="form-field"><span>After (hours a week)</span><input name="after" inputMode="decimal" defaultValue={Number(settings.overtime_after_hours).toString()} /></label>
+          <label className="form-field"><span>Paid at (× the rate)</span><input name="multiplier" inputMode="decimal" defaultValue={Number(settings.overtime_multiplier).toString()} /></label>
+        </div>
+      </fieldset>
+      {settings.owner && settings.managers && <fieldset className="vendors-locations"><legend>Managers who can set rates here</legend>
+        {settings.managers.length === 0 ? <p className="field-note">No managers work at this location.</p> : settings.managers.map((manager) =>
+          <label key={manager.membership_id} className="vendors-locations__row"><input type="checkbox" name="rate_manager" value={manager.membership_id} defaultChecked={manager.can_set_rates} /> {manager.name}</label>)}
+        <p className="field-note">Only you see this. A manager who is not ticked does not see rates.</p></fieldset>}
+      <button type="submit" className="module-button" disabled={busy || (!settings.can_change && chosen.size === 0)}>{chosen.size > 0 ? `Save and apply to ${chosen.size} ${chosen.size === 1 ? "person" : "people"}` : "Save pay settings"}</button>
+    </form>}
+  </section>;
+}
+
+/** Advances (owner only): approve or decline requests, and record money paid back with its date. */
+function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
+  const toast = useToast();
+  const [data, setData] = useState<PayAdvances | null>(null), [error, setError] = useState<string | null>(null), [reload, setReload] = useState(0);
+  const [back, setBack] = useState<PayAdvance | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    apiGet<PayAdvances>("/api/v1/pay/advances").then((value) => { if (live) setData(value); }).catch((problem: unknown) => { if (live) setError(problemText(problem, "Advances could not be loaded.")); });
+    return () => { live = false; };
+  }, [reload]);
+  const decide = async (advance: PayAdvance, approve: boolean) => {
+    setBusy(true);
+    try { await apiSend("/api/v1/pay/advances/decide", "POST", { advance_id: advance.id, approve }, idempotencyKey("advance-decide")); toast.success(approve ? "Advance approved." : "Advance declined."); setReload((value) => value + 1); onChanged(); }
+    catch (problem) { setError(problemText(problem, "That did not work.")); }
+    finally { setBusy(false); }
+  };
+  const saveBack = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (back === null) return;
+    const form = new FormData(event.currentTarget), amount = toMinor(String(form.get("amount") ?? ""));
+    if (amount === null || amount === "0") return setProblem("Enter the amount paid back.");
+    setBusy(true); setProblem(null);
+    try {
+      await apiSend("/api/v1/pay/advances/paid-back", "POST", { advance_id: back.id, amount_minor: amount, paid_on: String(form.get("paid_on")),
+        how: String(form.get("how")) === "pay" ? "pay" : "cash", note: String(form.get("note") ?? "").trim() || null }, idempotencyKey("advance-back"));
+      toast.success(`Saved ${dollars(amount)} paid back.`); setBack(null); setReload((value) => value + 1); onChanged();
+    } catch (problem) { setProblem(problemText(problem, "Not saved.")); }
+    finally { setBusy(false); }
+  };
+  const line = (advance: PayAdvance) => `${advance.name} · ${advance.location_name}`;
+  return <section className="module-stack" aria-label="Advances">
+    {error && <p role="alert">{error}</p>}
+    {data === null && error === null && <p role="status">Loading advances…</p>}
+    {data && <>
+      <section className="pnc-section" aria-label="Waiting for you"><h2>Waiting for you</h2>
+        {data.waiting.length === 0 ? <p className="field-note">No advance requests are waiting.</p> : data.waiting.map((advance) => <div key={advance.id} className="pay-advance">
+          <div className="pay-total-line"><strong>{line(advance)}</strong><strong>{dollars(advance.requested_minor)}</strong></div>
+          <p className="field-note">Asked {shortDate(advance.requested_date, true)}{advance.reason ? ` · “${advance.reason}”` : ""}</p>
+          <div className="module-toolbar"><button type="button" className="module-button" disabled={busy} onClick={() => void decide(advance, true)}>Approve</button>
+            <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void decide(advance, false)}>Decline</button></div></div>)}
+      </section>
+      <section className="pnc-section" aria-label="Not paid back yet"><h2>Not paid back yet</h2>
+        {data.open.length === 0 ? <p className="field-note">Every advance is paid back.</p> : data.open.map((advance) => <div key={advance.id} className="pay-advance">
+          <div className="pay-total-line"><strong>{line(advance)}</strong><strong>{dollars(advance.left_minor)} left</strong></div>
+          <p className="field-note">{dollars(advance.given_minor)} given {advance.decided_at ? shortDate(advance.decided_at.slice(0, 10), true) : ""}{advance.repaid_minor !== "0" ? ` · ${dollars(advance.repaid_minor)} paid back` : ""}</p>
+          {advance.repayments.length > 0 && <ul className="vendors-payouts">{advance.repayments.map((item) => <li key={item.id}><span>{shortDate(item.date.slice(0, 10), true)} · {item.how === "pay" ? "taken out of pay" : "handed back"}{item.note ? ` · ${item.note}` : ""}</span><span>{dollars(item.amount_minor)}</span></li>)}</ul>}
+          <button type="button" className="module-button module-button--secondary" onClick={() => { setProblem(null); setBack(advance); }}>Record money paid back</button></div>)}
+      </section>
+      {data.closed.length > 0 && <section className="pnc-section" aria-label="Paid back"><h2>Paid back</h2>{data.closed.map((advance) => <p key={advance.id} className="pay-total-line"><span>{line(advance)} · {dollars(advance.given_minor)}</span><span>Paid back</span></p>)}</section>}
+    </>}
+    {back && <ModalDialog title={`Money paid back · ${back.name}`} sub={`Advance ${dollars(back.given_minor)} · ${dollars(back.left_minor)} left`} onClose={() => setBack(null)}>
+      <form className="module-stack" onSubmit={(event) => void saveBack(event)}>
+        <div className="pay-two"><label className="form-field"><span>Amount</span><input name="amount" inputMode="decimal" defaultValue={plainAmount(back.left_minor)} required /></label>
+          <label className="form-field"><span>Paid back on</span><input name="paid_on" type="date" required max={localToday()} defaultValue={localToday()} /></label></div>
+        <fieldset className="vendors-locations"><legend>How</legend>
+          <label className="vendors-locations__row"><input type="radio" name="how" value="cash" defaultChecked /> Handed the money back</label>
+          <label className="vendors-locations__row"><input type="radio" name="how" value="pay" /> Taken out of a pay</label></fieldset>
+        <label className="form-field"><span>Note (optional)</span><input name="note" maxLength={400} /></label>
+        {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
+        <button type="submit" className="module-button" disabled={busy}>Save</button>
+        <p className="field-note">Each entry keeps its date and who recorded it.</p>
+      </form>
+    </ModalDialog>}
+  </section>;
+}
+
+/** Pay for owners and managers (owner, 14 Nov 2026): every person's pay period across their locations. */
+export function TeamPay({ initialLocationId }: { readonly initialLocationId: string }) {
+  const [today] = useState(() => localToday());
+  const [tab, setTab] = useState<"team" | "advances" | "setup">("team");
+  const [period, setPeriod] = useState<Period>("payday");
+  const [custom, setCustom] = useState(() => ({ from: today.slice(0, 8) + "01", through: today }));
+  const [location, setLocation] = useState(initialLocationId);
+  const [person, setPerson] = useState(""), [status, setStatus] = useState("");
+  const [data, setData] = useState<PayTeam | null>(null), [error, setError] = useState<string | null>(null), [reload, setReload] = useState(0);
+  const [open, setOpen] = useState<PayRow | null>(null), [paying, setPaying] = useState<PayRow | null>(null);
+  const refresh = useCallback(() => setReload((value) => value + 1), []);
+  const query = useMemo(() => {
+    if (period === "payday") { const from = mondayOfDate(today); return { mode: "payday", from, through: addDays(from, 6) }; }
+    if (period === "current" || period === "last") return { mode: period, from: today, through: today };
+    if (period === "month") return { mode: "range", from: today.slice(0, 8) + "01", through: today };
+    return { mode: "range", from: custom.from, through: custom.through };
+  }, [period, today, custom]);
+  useEffect(() => {
+    let live = true;
+    apiGet<PayTeam>(`/api/v1/pay/team?mode=${query.mode}&from=${query.from}&through=${query.through}`).then((value) => { if (live) { setData(value); setError(null); } })
+      .catch((problem: unknown) => { if (live) setError(problemText(problem, "Team pay could not be loaded.")); });
+    return () => { live = false; };
+  }, [query, reload]);
+  const locations = useMemo(() => data?.locations ?? [], [data]);
+  const scoped = (data?.rows ?? []).filter((row) => location === "" || !locations.some((item) => item.id === location) || row.location_id === location);
+  const names = [...new Set(scoped.map((row) => row.name))].sort((a, b) => a.localeCompare(b));
+  const rows = scoped.filter((row) => (person === "" || row.name === person) && (status === "" || (status === "due" ? row.due_minor !== "0" : row.status === status)));
+  const can = (row: PayRow) => locations.find((item) => item.id === row.location_id);
+  const range = data && (data.mode === "range" || data.mode === "payday") ? `${shortDate(data.from)} – ${shortDate(data.through)}` : "";
+  const caption = period === "payday" ? `Pay day this week · ${range}` : period === "current" ? "Current pay period" : period === "last" ? "Last pay period" : `Hours and pay, ${range}`;
+  const download = () => {
+    const blob = new Blob([csv(rows)], { type: "text/csv" }), link = document.createElement("a");
+    link.href = URL.createObjectURL(blob); link.download = `team-pay-${query.from}-${query.through}.csv`; link.click(); URL.revokeObjectURL(link.href);
+  };
+  return <section className="team-pay module-stack" aria-labelledby="team-pay-h">
+    <div className="pnc-days__head">
+      <div><h1 id="team-pay-h">Pay</h1><p className="field-note">Hours × rate for each person&apos;s pay period, what was paid, and what is still due.</p></div>
+      <nav className="team-hours__actions" aria-label="Pay sections">
+        {([["team", "Team pay"], ...(data?.owner ? [["advances", "Advances"]] : []), ...(locations.some((item) => item.can_settings || item.can_rate) ? [["setup", "Pay setup"]] : [])] as [typeof tab, string][]).map(([id, label]) =>
+          <button key={id} type="button" className={`module-button${tab === id ? "" : " module-button--secondary"}`} aria-current={tab === id ? "page" : undefined} onClick={() => setTab(id)}>{label}</button>)}
+      </nav>
+    </div>
+    {error && <p role="alert" className="module-message module-message--error">{error}</p>}
+    {tab === "advances" && data?.owner && <AdvancesPanel onChanged={refresh} />}
+    {tab === "setup" && data && <SettingsPanel locations={locations} rows={data.rows} initial={location} onChanged={refresh} />}
+    {tab === "team" && <>
+      <div className="vendors-filters hours-filters">
+        <label className="form-field"><span>Location</span><select value={locations.some((item) => item.id === location) ? location : ""} onChange={(event) => { setLocation(event.target.value); setPerson(""); }}>
+          <option value="">All my locations</option>{locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="form-field"><span>Period</span><select value={period} onChange={(event) => setPeriod(event.target.value as Period)}>
+          <option value="payday">Pay day this week</option><option value="current">Current pay period</option><option value="last">Last pay period</option><option value="month">This month</option><option value="custom">Custom dates…</option></select></label>
+        {period === "custom" && <><label className="form-field"><span>From</span><input type="date" value={custom.from} max={custom.through} onChange={(event) => event.target.value && setCustom({ ...custom, from: event.target.value })} /></label>
+          <label className="form-field"><span>To</span><input type="date" value={custom.through} min={custom.from} onChange={(event) => event.target.value && setCustom({ ...custom, through: event.target.value })} /></label></>}
+        <label className="form-field"><span>Employee</span><select value={person} onChange={(event) => setPerson(event.target.value)}><option value="">Everyone</option>{names.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
+        <label className="form-field"><span>Status</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All</option><option value="due">Still due</option><option value="paid">Paid</option><option value="needs_rate">Needs rate</option><option value="needs_schedule">Needs pay schedule</option></select></label>
+      </div>
+      {data === null && error === null && <p role="status">Loading team pay…</p>}
+      {data && <div className="pnc-stats" aria-label="Pay totals">
+        <div><span>Paid hours</span><strong>{hoursText(rows.reduce((total, row) => total + Number(row.paid_seconds), 0))}</strong></div>
+        <div><span>Earned</span><strong>{dollars(sumMinor(rows, (row) => row.earned_minor))}</strong></div>
+        <div><span>Paid</span><strong>{dollars(sumMinor(rows, (row) => row.paid_minor))}</strong></div>
+        <div className="pay-due-box"><span>Still due</span><strong>{dollars(sumMinor(rows, (row) => row.due_minor))}</strong></div>
+      </div>}
+      {data && (rows.length === 0 ? <p className="field-note">{scoped.length === 0 ? "Nobody has a pay day in this period." : "Nobody matches these filters."}</p> : <div className="pnc-table-wrap">
+        <table className="pnc-table pay-table">
+          <caption className="visually-hidden">{caption}</caption>
+          <thead><tr><th scope="col">Person</th><th scope="col">Location</th><th scope="col">Pay period</th><th scope="col" className="pnc-num">Rate</th><th scope="col" className="pnc-num">Hours</th>
+            <th scope="col" className="pnc-num">Earned</th><th scope="col" className="pnc-num">Paid</th><th scope="col" className="pnc-num">Still due</th><th scope="col">Status</th><th scope="col"><span className="visually-hidden">Action</span></th></tr></thead>
+          <tbody>{rows.map((row) => { const place = can(row); return <tr key={keyOf(row)}>
+            <th scope="row"><button type="button" className="pnc-row__open" onClick={() => setOpen(row)} aria-label={`${row.name} at ${row.location_name}: pay`}>{row.name}</button>
+              <small className="hours-row__phone">{row.is_period ? `${periodText(row.period_start, row.period_end)} · ` : ""}{hoursText(row.paid_seconds)} · earned {dollars(row.earned_minor)}</small></th>
+            <td data-label="Location">{row.location_name}</td>
+            <td data-label="Pay period">{row.is_period ? <>{periodText(row.period_start, row.period_end)}<small className="field-note"> · paid {shortDate(row.period_end, true)}</small></> : scheduleText(row.schedule)}</td>
+            <td data-label="Rate" className="pnc-num">{row.rate ? rateText(row.rate) : row.has_rate ? "Set by owner" : "—"}</td>
+            <td data-label="Hours" className="pnc-num">{hoursText(row.paid_seconds)}</td>
+            <td data-label="Earned" className="pnc-num">{dollars(row.earned_minor)}</td>
+            <td data-label="Paid" className="pnc-num">{dollars(row.paid_minor)}</td>
+            <td data-label="Still due" className="pnc-num"><strong>{dollars(row.due_minor)}</strong></td>
+            <td data-label="Status"><Status row={row} /></td>
+            <td className="pay-row__action">{place?.can_pay && row.is_period && row.due_minor !== "0" && row.status !== "needs_rate"
+              ? <button type="button" className="module-button" onClick={() => setPaying(row)}>Pay<span className="visually-hidden"> {row.name}</span></button>
+              : place?.can_rate && (row.status === "needs_rate" || row.status === "needs_schedule") ? <button type="button" className="module-button module-button--secondary" onClick={() => setOpen(row)}>Set up<span className="visually-hidden"> {row.name}</span></button> : null}</td>
+          </tr>; })}</tbody>
+          <tfoot><tr><th scope="row" colSpan={4}>Total · {rows.length} {rows.length === 1 ? "row" : "rows"}</th><td className="pnc-num">{hoursText(rows.reduce((total, row) => total + Number(row.paid_seconds), 0))}</td>
+            <td className="pnc-num">{dollars(sumMinor(rows, (row) => row.earned_minor))}</td><td className="pnc-num">{dollars(sumMinor(rows, (row) => row.paid_minor))}</td>
+            <td className="pnc-num">{dollars(sumMinor(rows, (row) => row.due_minor))}</td><td /><td /></tr></tfoot>
+        </table>
+      </div>)}
+      {data && <p className="field-note">Someone who works at two locations gets a row for each (the rate can differ). Hours use the scheduled time within each location&apos;s on-time minutes. Overtime is added only where a location turns it on.
+        {" "}<button type="button" className="text-link pnc-days__csv" onClick={download}>Download CSV</button></p>}
+    </>}
+    {open && <PersonDialog key={keyOf(open)} row={open} onClose={() => setOpen(null)} onPay={(row) => { setOpen(null); setPaying(row); }} onChanged={refresh} />}
+    {paying && <PayDialog key={keyOf(paying)} row={paying} owner={data?.owner ?? false} onClose={() => setPaying(null)} onDone={() => { setPaying(null); refresh(); }} />}
+  </section>;
+}

@@ -16,7 +16,6 @@ import {
   type PageResult
 } from "../module-client-utils";
 import { authorizedWorkBreaks, editedWorkInstant } from '../../lib/work-record-edit';
-import { locationLocalDateTimeToInstant } from '../../lib/location-local-time';
 import { WorkCorrectionFields } from './work-correction-fields';
 import { ClockPanel } from "./clock-panel";
 import { MyWeek } from "./my-week";
@@ -76,7 +75,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   // The personal workspace reads purpose-specific self APIs. A generic Operations
   // grant does not establish management workforce or private detail authority.
   const capabilities = personal ? selfCapabilities : suppliedCapabilities;
-  const [tab, setTab] = useState<'hours' | 'exact' | 'requests' | 'rates' | 'paydays'>('hours');
+  const [tab, setTab] = useState<'hours' | 'exact' | 'requests' | 'rates'>('hours');
   const [exactOpen, setExactOpen] = useState(false);
   const [ownDialog, setOwnDialog] = useState<'time' | 'extra' | null>(null);
   const [weekKey, setWeekKey] = useState(0);
@@ -205,10 +204,6 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     focusFirstInvalid(element, result.errors);
     return null;
   }
-  function toInstant(value: string, zone = timezone): string | null {
-    const result = locationLocalDateTimeToInstant(value, zone);
-    return result.ok ? result.instant : null;
-  }
 
   async function submitTimeLog(event: FormEvent<HTMLFormElement>, scope: "own" | "location") {
     event.preventDefault();
@@ -279,32 +274,8 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     }
   }
 
-  async function configurePayday(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    setBusy(true);
-    try {
-      await apiSend(endpoints.paydays, "POST", {
-        employee_location_id: String(form.get("employee_location_id") ?? ""),
-        period_start: String(form.get("period_start") ?? ""),
-        period_end: String(form.get("period_end") ?? ""),
-        pay_date: String(form.get("pay_date") ?? ""),
-        workweek_policy_id: null,
-        schedule_label: String(form.get("schedule_label") ?? "").trim()
-      }, idempotencyKey("payday"));
-      setStatus({ tone: "success", message: "Payday configuration accepted." });
-      formElement.reset();
-    } catch (error) {
-      deny(error); setStatus({ tone: "error", message: error instanceof Error ? error.message : "Payday was not configured." });
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function createEmployeeLocation(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement);setBusy(true);try{await apiSend(endpoints.employeeLocations,"POST",{subject_membership_id:String(form.get("membership_id")??""),effective_from:String(form.get("effective_from")??today(timezone))},idempotencyKey("employee-location-create"));formElement.reset();await load();peopleDiscovery.refresh();setStatus({tone:"success",message:"Employee work-location relationship created."});}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Employee relationship was not created."});}finally{setBusy(false);}}
 
-  async function configureRate(event:FormEvent<HTMLFormElement>){event.preventDefault();const formElement=event.currentTarget,form=new FormData(formElement),effective=toInstant(String(form.get("effective_from")??""));if(!effective)return setStatus({tone:"error",message:"Enter a valid rate effective time."});const enteredRate=Number(String(form.get("hourly_rate")??""));if(Number.isFinite(enteredRate)&&enteredRate>100&&!(await confirm({title:"Unusually high hourly rate",message:`$${enteredRate.toFixed(2)} per hour is unusually high. Confirm that this rate is correct?`,confirmLabel:"Yes, save it",cancelLabel:"Check the rate"})).confirmed)return setStatus({tone:"error",message:"High hourly rate not saved. Check the amount, then confirm to save."});setBusy(true);try{await apiSend(endpoints.rates,"POST",{employee_location_id:String(form.get("employee_location_id")??""),hourly_rate:String(form.get("hourly_rate")??""),currency:"USD",effective_from:effective,effective_until:null},idempotencyKey("employee-rate"));setStatus({tone:"success",message:"Effective rate configuration saved."});formElement.reset();}catch(error){setStatus({tone:"error",message:error instanceof Error?error.message:"Rate configuration was not saved."});}finally{setBusy(false);}}
 
   async function updateEmployeeLocation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); const form = new FormData(event.currentTarget);
@@ -411,7 +382,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <p>{personal ? `Your shifts, the time you recorded and your extra-time requests. Times are in ${timezone}.` : 'Use published assignments and employee-location records to submit time, unscheduled work, rates and payday configuration. These records are not physical attendance claims.'}</p>
       </section>}
       {tabbed ? <nav className="daily-navigation hours-tabs" aria-label="Hours sections">
-        {([['hours', 'Weekly hours', true], ['exact', 'Exact times', teamOnly && capabilities.canViewWeeklyManagement], ['requests', 'Work requests', capabilities.canReviewUnscheduled || !teamOnly], ['rates', 'Rates', capabilities.canManageEmployeeLocations || capabilities.canManageRates], ['paydays', 'Paydays', capabilities.canManagePaydays]] as const)
+        {([['hours', 'Weekly hours', true], ['exact', 'Exact times', teamOnly && capabilities.canViewWeeklyManagement], ['requests', 'Work requests', capabilities.canReviewUnscheduled || !teamOnly], ['rates', 'Work locations', capabilities.canManageEmployeeLocations]] as const)
           .filter(([, , visible]) => visible).map(([id, label]) => <button key={id} type="button" className="module-button module-button--secondary" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>)}
       </nav> : null}
       {teamWeek || personal ? null : <div className="module-toolbar">
@@ -473,19 +444,8 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           <button className="module-button module-button--secondary" disabled={busy} type="submit">Update Assignment</button>
         </form> : null}
 
-        {on('rates') && capabilities.canManageRates ? <form className="module-card module-form" onSubmit={(event)=>void configureRate(event)}><h2>Effective Hourly Rate</h2><DiscoveryControls controller={peopleDiscovery} label="Search employees" /><Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item)=><option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field><div className="field-note"><strong>V1 hourly earnings</strong><br/>Approved work seconds are multiplied by the effective hourly rate. Final money uses half-away-from-zero rounding.</div><Field label="Hourly rate"><input name="hourly_rate" inputMode="decimal" required/></Field><Field label="Effective at"><input name="effective_from" type="datetime-local" required/></Field><button className="module-button" disabled={busy}>Save Rate</button></form> : null}
 
-        {on('paydays') && capabilities.canManagePaydays ? <form className="module-card module-form" onSubmit={(event) => void configurePayday(event)}>
-          <h2>Payday Configuration</h2>
-          <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
-          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")}</option>)}</select></Field>
-          <Field label="Period start"><input name="period_start" type="date" defaultValue={today(timezone)} /></Field>
-          <Field label="Period end"><input name="period_end" type="date" defaultValue={today(timezone)} /></Field>
-          <Field label="Pay date"><input name="pay_date" type="date" defaultValue={today(timezone)} /></Field>
-          <Field label="Schedule label"><input name="schedule_label" placeholder="Weekly payroll" /></Field>
-          <p className="field-note">V1 payday records remain separate for each employee-location. Cross-location workweek grouping, overtime, and deductions are not applied.</p>
-          <button className="module-button module-button--secondary" disabled={busy} type="submit">Save Payday</button>
-        </form> : null}
+        {(on('rates') && (capabilities.canManageRates || capabilities.canManagePaydays)) ? <p className="field-note">Hourly rates and pay schedules are set on the <a href="/pay">Pay page</a> under Pay setup.</p> : null}
       </div>
 
       <div className="module-grid module-grid--two">

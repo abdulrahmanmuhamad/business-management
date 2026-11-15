@@ -104,7 +104,7 @@ test('FE03 overview preserves transient data, fences location races and clears a
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 
-test('FE03 manager Pay retains drafts on transient discovery and clears revoked private authority', async ({ browser }) => {
+test('FE03 manager Pay shows team pay without advances, and drops it when payroll access is revoked', async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Synthetic FE03 private recovery');
   const manager = await createTenantActor(pool, target, 'manager', target.locations.slice(0, 1), 'Private recovery manager');
   const location = target.locations[0];
@@ -112,33 +112,17 @@ test('FE03 manager Pay retains drafts on transient discovery and clears revoked 
   const privateGrant = await grantPermission(pool, target, manager, location, 'operations', ['view', 'create'], ['operations.*', 'payroll']);
   const context = await actorContext(browser, manager), page = await context.newPage();
   try {
+    // Pay redesign (owner, 14 Nov 2026): advances are the owner's; a manager sees team pay at their location only.
     await page.goto(`/pay?location=${location}`);
-    await page.getByRole('button', { name: 'Advances', exact: true }).click();
-    const form = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Manager-Recorded Advance', exact: true }) });
-    await expect(form).toBeVisible(); await form.getByLabel('Amount', { exact: true }).fill('12.34');
-    await page.waitForLoadState('networkidle');
-    await page.route(`**/locations/${location}/discovery?kind=person&*`, route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'UNAVAILABLE' } }) }), { times: 1 });
-    await page.getByRole('button', { name: 'Refresh Payroll Options', exact: true }).click();
-    await expect(form.getByText('Results unavailable. Retry the search.', { exact: true })).toBeVisible();
-    await expect(form.getByLabel('Amount', { exact: true })).toHaveValue('12.34');
-    await page.getByRole('button', { name: 'Team pay', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Team pay periods', exact: true })).toBeVisible();
-    await page.goto(`/operations?location=${location}`); await page.waitForLoadState('networkidle');
-    await expect(page.locator('#new-payout select[name=purpose] option[value=Payroll]')).toHaveJSProperty('disabled', true);
-    await expect(page.locator('#new-payout select[name=purpose]')).toHaveValue('Vendor');
-    const purpose = page.locator('#new-payout select[name=purpose]');
-    await purpose.focus(); await purpose.press('ArrowDown');
-    await expect(purpose).toHaveValue('Owner Expense');
-    await purpose.press('ArrowUp'); await expect(purpose).toHaveValue('Vendor');
-    await expect(page.getByText('No eligible employee assignment is available through your current access.', { exact: false })).toBeVisible();
-    await page.goto(`/pay?location=${location}`); await page.getByRole('button', { name: 'Advances', exact: true }).click(); await expect(form).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Pay', level: 1 })).toBeVisible();
+    await expect(page.getByLabel('Pay totals')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Advances', exact: true })).toHaveCount(0);
+    await expect(page.locator('.hours-filters').getByLabel('Location').locator('option')).toHaveCount(2);
+    expect(await page.evaluate(async () => (await fetch('/api/v1/advances?limit=10')).status)).toBe(403);
     await revokePermission(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, grantId: privateGrant, expectedVersion: 1, idempotencyKey: randomUUID() });
-    // The page may notice the revocation by itself and remove the button before this click lands;
-    // either way the assertions below require the protected controls to be gone.
-    await page.getByRole('button', { name: 'Refresh Payroll Options', exact: true }).click({ timeout: 3000 }).catch(() => undefined);
-    await expect(page.getByRole('alert').filter({ hasText: 'Protected pay information' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Manager-Recorded Advance', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Team pay periods', exact: true })).toHaveCount(0);
+    await page.reload();
+    await expect(page.locator('.hours-filters').getByLabel('Location').locator('option')).toHaveCount(1);
+    await expect(page.getByText('Nobody has a pay day in this period.')).toBeVisible();
     await page.goto('/workspace?view=pay');
     await expect(page.getByRole('heading', { name: 'My pay', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Request an advance', exact: true })).toBeVisible();

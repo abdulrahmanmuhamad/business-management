@@ -75,6 +75,12 @@ function nextCursor(base: PayrollCursorScope, limit: number, kind: PayrollCursor
   return after === null ? null : encodePayrollCursor(payrollCursorSecret(), { ...base, limit }, { v: 1, kind, after, limit });
 }
 
+/** Advances are the owner's (owner, 14 Nov 2026): a manager does not list, decide, create or repay them. */
+function managerRefused(value: Current): Response | null {
+  return value.policy.supportGrantId === undefined && value.policy.membership?.role === "manager"
+    ? payrollError("FORBIDDEN", 403, "Advances are handled by the owner.") : null;
+}
+
 export async function ownPayGET(request: Request) {
   const value = await current(request, true); if (isResponse(value)) return value;
   const limited = readLimit(value, "payroll.pay.read", tenantId(value)); if (limited) return limited;
@@ -127,7 +133,7 @@ export async function ownAdvancesPOST(request: Request) {
   } catch (error) { return payrollDatabaseError(error); }
 }
 export async function advanceDecisionPOST(request: Request, context: Params<{ advanceId: string }>) {
-  const value = await current(request); if (isResponse(value)) return value; const { advanceId } = await context.params;
+  const value = await current(request); if (isResponse(value)) return value; const refusedManager = managerRefused(value); if (refusedManager) return refusedManager; const { advanceId } = await context.params;
   const limited = mutationLimit(value, "payroll.advance.decide"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseAdvanceDecision);
   if (pathId(advanceId) === null) return payrollError("NOT_FOUND", 404, "The requested advance was not found.");
@@ -138,7 +144,7 @@ export async function advanceDecisionPOST(request: Request, context: Params<{ ad
   catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
 export async function managerAdvancesPOST(request: Request, context: Params<{ locationId: string }>) {
-  const value = await current(request); if (isResponse(value)) return value; const { locationId } = await context.params;
+  const value = await current(request); if (isResponse(value)) return value; const refusedManager = managerRefused(value); if (refusedManager) return refusedManager; const { locationId } = await context.params;
   const limited = mutationLimit(value, "payroll.advance.manager_create"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseManagerAdvanceCreate);
   if (pathId(locationId) === null) return payrollError("NOT_FOUND", 404, "The requested location was not found.");
@@ -157,7 +163,7 @@ export async function payAllocationsPOST(request: Request, context: Params<{ loc
   catch (error) { return payrollDatabaseError(error); }
 }
 export async function advancesGET(request: Request) {
-  const value = await current(request, true); if (isResponse(value)) return value;
+  const value = await current(request, true); if (isResponse(value)) return value; const refusedManager = managerRefused(value); if (refusedManager) return refusedManager;
   const limited = readLimit(value, "payroll.advance.read", tenantId(value)); if (limited) return limited;
   const base = scope(value, "authorized_advances"), input = await cursorInput(request, base);
   if (input === null) return payrollError("INVALID_REQUEST", 400, "Advance query is invalid.");
@@ -192,7 +198,7 @@ export async function ownAdvanceCancellationPOST(request: Request, context: Para
   catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
 export async function advanceRepaymentsPOST(request: Request, context: Params<{ advanceId: string }>) {
-  const value = await current(request); if (isResponse(value)) return value; const { advanceId } = await context.params;
+  const value = await current(request); if (isResponse(value)) return value; const refusedManager = managerRefused(value); if (refusedManager) return refusedManager; const { advanceId } = await context.params;
   const limited = mutationLimit(value, "payroll.repayment.record"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseRepaymentCreate);
   if (pathId(advanceId) === null) return payrollError("NOT_FOUND", 404, "The requested advance was not found.");
@@ -217,7 +223,7 @@ export async function advanceRepaymentsGET(request: Request, context: Params<{ a
   } catch (error) { return payrollExactTargetError(error, "The requested advance was not found."); }
 }
 export async function repaymentReversalPOST(request: Request, context: Params<{ repaymentId: string }>) {
-  const value = await current(request); if (isResponse(value)) return value; const { repaymentId } = await context.params;
+  const value = await current(request); if (isResponse(value)) return value; const refusedManager = managerRefused(value); if (refusedManager) return refusedManager; const { repaymentId } = await context.params;
   const limited = mutationLimit(value, "payroll.repayment.reverse"); if (limited) return limited;
   const idempotencyKey = key(request), parsed = await body(request, parseRepaymentReversal);
   if (pathId(repaymentId) === null) return payrollError("NOT_FOUND", 404, "The requested repayment was not found.");

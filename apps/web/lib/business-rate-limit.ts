@@ -17,6 +17,7 @@ export type BusinessMutationOperation =
   | "schedule.calendar.write"
   | "workforce.clock.write"
   | "location.settings"
+  | "dashboard.sales_history.write"
   | "pnc.reconciliation.mutate"
   | "operations.lottery.mutate"
   | "operations.ebt.mutate"

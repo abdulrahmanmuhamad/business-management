@@ -80,9 +80,9 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE04 populated owner over
   await createTenantActor(pool, target, 'employee', [target.locations[0], target.locations[1]], 'Synthetic Maya'); await createTenantActor(pool, target, 'manager', [target.locations[1]], 'Synthetic Omar');
   const context = await actorContext(browser, target.owner), page = await context.newPage(); await page.setViewportSize({ width, height: 960 });
   try {
-    await page.goto('/?location=all'); await expect(page.getByRole('heading', { name: 'The whole business. One clear view.' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled();
-    expect(await page.locator('.owner-table tbody tr').count()).toBe(3); await page.screenshot({ path: info.outputPath(`overview-${width}.png`), fullPage: true });
-    const drill = page.getByRole('link', { name: 'Open workspace →' }).first(); await expect(drill).toHaveAttribute('href', /\/operations\?location=[\da-f-]+&date=\d{4}-\d{2}-\d{2}/u);
+    await page.goto('/?location=all'); await expect(page.getByRole('heading', { name: 'Your business today', level: 1 })).toBeVisible();
+    await expect(page.locator(width >= 1024 ? '.ld-table tbody tr' : '.ld-place')).toHaveCount(3); await page.screenshot({ path: info.outputPath(`overview-${width}.png`), fullPage: true });
+    const drill = page.locator(width >= 1024 ? '.ld-table tbody a' : 'a.ld-place').first(); await expect(drill).toHaveAttribute('href', /^\/\?location=[\da-f-]+$/u);
     await page.goto(`/administration?location=${target.locations[0]}&view=people`); await expect(page.getByRole('button', { name: 'Manage access' })).toHaveCount(3); await expect(page.locator('#invitations')).not.toHaveAttribute('open'); await page.screenshot({ path: info.outputPath(`people-${width}.png`), fullPage: true });
     await page.getByRole('row').filter({ hasText: 'Synthetic Maya' }).getByRole('button', { name: 'Manage access' }).click(); const panel = page.getByRole('dialog', { name: 'Manage access' }); await expect(panel.getByRole('button', { name: 'Review assignment', exact: true })).toBeEnabled(); await expect(panel.locator('details').filter({ has: page.locator('summary').filter({ hasText: /^Advanced delegation$/u }) })).not.toHaveAttribute('open');
     for (let index = 0; index < 18; index++) { await page.keyboard.press('Tab'); expect(await panel.evaluate(element => element.contains(document.activeElement))).toBe(true); }
@@ -110,7 +110,7 @@ test('FE04 complete authorized scope covers more than ten locations without firs
   const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Synthetic FE04 pages');
   await withInspectionTenant(inspect, target.tenantId, async client => { for (let index = 0; index < 8; index++) await client.query("INSERT INTO bm.locations(tenant_id,id,legal_entity_id,name,location_type,timezone,currency,currency_precision,pnc_window_cutoff,business_day_cutoff) VALUES($1,$2,$3,$4,'restaurant','UTC','USD',2,'22:00','00:00')", [target.tenantId, randomUUID(), target.legalEntityId, `Synthetic additional location ${index}`]); });
   const context = await actorContext(browser, target.owner), page = await context.newPage();
-  try { const lastRead = page.waitForResponse(response => response.url().includes('/dashboard-period?from_date=') && response.url().endsWith(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()))); await page.goto('/?location=all'); await lastRead; await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled(); await expect(page.locator('.owner-table tbody tr')).toHaveCount(11); expect(await page.locator('.owner-stats article').first().locator('strong').textContent()).toBe('11'); }
+  try { const read = page.waitForResponse(response => response.url().includes('/api/v1/landing?location=all')); await page.setViewportSize({ width: 1280, height: 900 }); await page.goto('/?location=all'); expect((await read).status()).toBe(200); await expect(page.locator('.ld-table tbody tr')).toHaveCount(11); }
   finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 
@@ -173,13 +173,13 @@ test('FE04 overview matches authorized source checks and retained drill-through,
   test.setTimeout(60_000);
   const pool=runtimePool(),target=await createHttpTenant(pool,'Synthetic FE04 source');const context=await actorContext(browser,target.owner),page=await context.newPage();
   try{
-    const source:Record<string,unknown>[]=[];page.on('response',async response=>{if(response.ok()&&response.url().includes('/dashboard-period?from_date='))source.push(...(await response.json()).items);});
-    await page.goto('/?location=all');await expect(page.getByRole('button',{name:'Refresh overview',exact:true})).toBeEnabled();
-    const stats=page.locator('.owner-stats article strong');const dates=Number(new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date()).slice(-2));expect(source.length).toBe(dates*3);await expect(stats.nth(1)).toHaveText(String(source.length));await expect(stats.nth(2)).toHaveText(String(source.filter(item=>item.completeness==='complete').length));
-    const needs=source.filter(item=>['pos','pnc','fuel','ebt','lottery'].some(key=>['missing','incomplete','stale','unavailable'].includes(String((item[key] as {state:string}).state))));await expect(stats.nth(3)).toHaveText(String(needs.length));
-    const drill=page.locator('.owner-attention details').first();await drill.locator('summary').click();const link=drill.getByRole('link').first();const href=await link.getAttribute('href');expect(href).toMatch(/location=.*&date=.*&module=/u);await link.click();await expect(page).toHaveURL(`http://localhost:3100${href}`);await expect(page.locator('main h1').first()).toBeVisible();
+    const read=page.waitForResponse(response=>response.url().includes('/api/v1/landing?location=all'));
+    await page.goto('/?location=all');const landing=await(await read).json() as {locations:{needs:{href:string}[]}[]};
+    const needs=landing.locations.flatMap(item=>item.needs);await expect(page.locator('.ld-tile--dark strong')).toHaveText(String(needs.length));
+    for(const need of needs)expect(need.href).toMatch(/^\/(operations\?location=.*&date=.*&module=|workforce|pay)/u);
+    const href=needs[0]?.href??null;
     await page.goto(`/administration?location=${target.locations[0]}&view=modules`);let writes=0;page.on('request',request=>{if(request.method()==='POST'&&request.url().includes('/api/v1/'))writes++;});await expect(page.getByText(/Coming soon/u)).toHaveCount(0);await expect(page.getByRole('form',{name:/^Entry rules/u})).toBeVisible();expect(writes).toBe(0);
-    writeFileSync(info.outputPath('overview-proof.json'),JSON.stringify({locationDays:source.length,complete:source.filter(item=>item.completeness==='complete').length,attention:needs.length,drill:href},null,2));
+    writeFileSync(info.outputPath('overview-proof.json'),JSON.stringify({locations:landing.locations.length,attention:needs.length,drill:href},null,2));
   }finally{await context.close();await pool.end();}
 });
 

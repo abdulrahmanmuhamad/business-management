@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ClockState, clockCoverage, clockIn, clockOut, clockShifts, endBreak, loadClock, nextShift, runningShift, saveClock, startBreak } from "../../apps/web/lib/work-clock";
+import { type ClockState, type PlannedShift, clockableShift, clockReminder, shiftRecordFromClock, clockCoverage, clockIn, clockOut, clockShifts, endBreak, loadClock, nextShift, runningShift, saveClock, startBreak } from "../../apps/web/lib/work-clock";
 
 const shift = { id: "s1", kind: "shift" as const, locationId: "L", startsAt: "2026-11-07T11:00:00Z", endsAt: "2026-11-07T23:00:00Z" };
 const at = (iso: string) => Date.parse(iso);
@@ -88,5 +88,42 @@ describe("work clock", () => {
     expect(loadClock(storage, "E")).toBeNull();
     saveClock(storage, null, "E");
     expect(data.size).toBe(0);
+  });
+});
+
+
+describe("Hours redesign clock helpers (owner, 14 Nov 2026)", () => {
+  const base = Date.parse("2026-11-12T12:00:00Z");
+  const at = (minutes: number) => new Date(base + minutes * 60_000).toISOString().replace(/\.\d{3}Z$/u, "Z");
+  const shift = (id: string, start: number, end: number, recorded = false): PlannedShift => ({ id, locationId: "loc", locationName: "Belair", timezone: "UTC",
+    employeeLocationId: "rel", startsAt: at(start), endsAt: at(end), recorded });
+  const settings = () => ({ clockIn: 15, clockOut: 10 });
+  const open = (started: number, end = 480) => ({ kind: "shift" as const, source_id: "a", source_starts_at: at(0), source_ends_at: at(end), started_at: at(started),
+    break_started_at: null, stopped_at: null, location_id: "loc" });
+
+  it("opens clock-in two hours before a shift and prefers the shift running now", () => {
+    expect(clockableShift([shift("a", 121, 300)], base)).toBeNull();
+    expect(clockableShift([shift("a", 120, 300)], base)?.id).toBe("a");
+    expect(clockableShift([shift("a", -10, 300), shift("b", 30, 300)], base)?.id).toBe("a");
+    expect(clockableShift([shift("a", -10, 300, true)], base)).toBeNull();
+  });
+
+  it("reminds to clock in, then late, then clock out, then still clocked in", () => {
+    expect(clockReminder([shift("a", 16, 300)], null, base, settings)).toBeNull();
+    expect(clockReminder([shift("a", 15, 300)], null, base, settings)).toMatchObject({ kind: "clock_in_soon", minutes: 15 });
+    expect(clockReminder([shift("a", -8, 300)], null, base, settings)).toMatchObject({ kind: "late", minutes: 8 });
+    expect(clockReminder([], open(-120, 200), base, settings)).toMatchObject({ kind: "on_shift", minutes: 120 });
+    expect(clockReminder([], open(-120, 10), base, settings)).toMatchObject({ kind: "clock_out_soon", minutes: 10 });
+    expect(clockReminder([], open(-480, -25), base, settings)).toMatchObject({ kind: "still_clocked_in", minutes: 25 });
+    expect(clockReminder([shift("a", -8, 300)], { ...open(-120), stopped_at: at(-1) }, base, settings)).toBeNull();
+  });
+
+  it("saves the shift time and offers the early and late minutes as extra time", () => {
+    const stopped = { ...open(-20, 480), stopped_at: at(480), breaks: [{ starts_at: at(-10), ends_at: at(-5) }, { starts_at: at(60), ends_at: at(90) }] };
+    const record = shiftRecordFromClock(stopped, base + 505 * 60_000);
+    expect(record).toMatchObject({ startsAt: at(0), endsAt: at(480), early: { startsAt: at(-20), endsAt: at(0) }, after: { startsAt: at(480), endsAt: at(505) } });
+    expect(record?.breaks).toEqual([{ starts_at: at(60), ends_at: at(90) }]);
+    expect(shiftRecordFromClock({ ...open(5, 480), stopped_at: at(300), breaks: [] }, base + 300 * 60_000)).toMatchObject({ startsAt: at(5), early: null, after: null });
+    expect(shiftRecordFromClock({ ...open(-30), stopped_at: null, breaks: [] }, base)).toBeNull();
   });
 });

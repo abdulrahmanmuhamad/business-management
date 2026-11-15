@@ -198,6 +198,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
 
     await managerPage.goto(`/workforce?location=${locationId}`);
     await expect(managerPage.getByRole("heading", { name: "Hours", exact: true })).toBeVisible();
+    await managerPage.getByRole("navigation", { name: "Hours sections" }).getByRole("button", { name: "Exact times", exact: true }).click();
     await expect(managerPage.getByRole("heading", { name: "Location Time Logs", exact: true })).toBeVisible();
     await expect(managerPage.getByRole("heading", { name: "Manager Time Entry", exact: true })).toHaveCount(0);
     await expect(managerPage.getByRole("heading", { name: "Effective Hourly Rate", exact: true })).toHaveCount(0);

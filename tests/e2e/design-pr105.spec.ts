@@ -157,29 +157,25 @@ test('Cash settings: owner renames the Safe Drop categories and sets the alert a
   } finally { await pool.end(); }
 });
 
-test('Hours: the week at a glance cards and one Add manager record button that opens the entry form', async ({ browser }) => {
+test('Hours: the team week totals and one Add a record button that opens the entry form in a pop-up', async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Hours cards'), location = target.locations[0];
   try {
     const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/workforce?location=${location}`);
-    const cards = page.getByRole('region', { name: 'Week at a glance' });
+    const cards = page.getByLabel('Week totals');
     await expect(cards).toBeVisible();
-    await expect(cards.getByText('Planned', { exact: true })).toBeVisible();
-    await expect(cards.getByText('Published shifts')).toBeVisible();
-    await expect(cards.getByText('Recorded', { exact: true })).toBeVisible();
-    await expect(cards.getByText('Actual time minus breaks')).toBeVisible();
-    await expect(cards.getByText('Needs review', { exact: true })).toBeVisible();
-    await expect(cards.getByText('Pending work stays separate')).toBeVisible();
-    // The manager entry form is behind the one button.
+    for (const label of ['Planned', 'Recorded', 'Paid time', 'Late arrivals', 'To review']) await expect(cards.getByText(label, { exact: true })).toBeVisible();
+    // The manager entry form is behind the one button, in a pop-up.
     await expect(page.getByRole('heading', { name: 'Manager Time Entry' })).toHaveCount(0);
-    const add = page.getByRole('button', { name: 'Add manager record' });
-    await expect(add).toHaveAttribute('aria-expanded', 'false');
-    await add.click();
-    await expect(add).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('heading', { name: 'Manager Time Entry' })).toBeVisible();
-    await add.click();
+    await page.getByRole('button', { name: '+ Add a record' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Manager Time Entry' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(page.getByRole('heading', { name: 'Manager Time Entry' })).toHaveCount(0);
+    // The exact comparison (to the second) is still one tab away, with its own Add manager record button.
+    await page.getByRole('navigation', { name: 'Hours sections' }).getByRole('button', { name: 'Exact times' }).click();
+    await expect(page.getByRole('region', { name: 'Week at a glance' })).toBeVisible();
     await owner.close();
   } finally { await pool.end(); }
 });

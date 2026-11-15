@@ -3,6 +3,7 @@ import { useCashLabels } from './cash-labels';
 import { OutlineIcon } from '@bm/ui';
 import { useState } from 'react';
 import { useAuthorizedRead } from './use-authorized-read';
+import { ClockReminder } from './workforce/clock-reminder';
 import { usePersonalSchedule } from './employee-schedule';
 import { dashboardModules, summaryLabels, type Dashboard } from './dashboard-model';
 import { displayMoney, type ApiRecord, type PageResult } from './module-client-utils';
@@ -67,6 +68,7 @@ export function EmployeeHome({ now, timezone, locationId, businessDate, canViewO
   const actions = (canCreate ? 2 : 0) + (locationId && showPos ? 1 : 0) + (locationId && showPnc ? 1 : 0);
   return <div className="employee-workspace module-stack">
     <header className="employee-page-heading"><p className="kicker">Your day, simplified</p><h1>My day</h1><p>Everything you need for your day.</p></header>
+    <ClockReminder />
     {!locationId && <p className="field-note">No active locations are available.</p>}
     <section className="hero-shift employee-today" aria-labelledby="today-shift-heading"><div className="hero-shift__top"><span className="kicker" id="today-shift-heading">Today’s published shift</span>{featuredShift && <span className="status-pill">{live ? 'Shift in progress' : Date.parse(featuredShift.starts_at) > Date.parse(now) ? 'Starts later today' : 'Shift ended'}</span>}</div>
       {schedule.loading && <p role="status">Loading your shifts…</p>}{schedule.error && <p role="alert">{schedule.error}</p>}

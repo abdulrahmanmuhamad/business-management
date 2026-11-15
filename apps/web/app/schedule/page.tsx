@@ -3,6 +3,7 @@ import { BusinessShell, RequireLocation, type BusinessShellState } from "../busi
 import { ScheduleClient } from "./schedule-client";
 import { policyPool } from "../../lib/server-context";
 import { EmployeeSchedule } from '../employee-schedule';
+import { GuestShifts } from "./guest-shifts";
 
 interface SchedulePageProps {
   readonly searchParams: Promise<{ readonly location?: string | readonly string[]; readonly date?: string; readonly builder?: string }>;
@@ -33,11 +34,12 @@ async function ScheduleForLocation({current,locationId,locationName,initialDate,
       && current.policy.support.publicActions.includes(action)
       && (current.policy.support.publicFields.includes("*")||fields.every(field=>current.policy.support?.publicFields.includes(field)));
   const canViewLocation=allowed("view");
-  return <ScheduleClient showLegacyBuilder={showLegacyBuilder} initialDate={initialDate} key={`${locationId}:${JSON.stringify(current.policy.grants.filter(grant => grant.locationId === null || grant.locationId === locationId))}`} locationId={locationId} locationName={locationName}
+  const manager=['manager', 'primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')&&current.policy.support===undefined;
+  return <>{manager&&<GuestShifts locationId={locationId} timezone={about?.timezone??"UTC"} manage />}<ScheduleClient showLegacyBuilder={showLegacyBuilder} initialDate={initialDate} key={`${locationId}:${JSON.stringify(current.policy.grants.filter(grant => grant.locationId === null || grant.locationId === locationId))}`} locationId={locationId} locationName={locationName}
     managerPresentation={['manager', 'primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')}
     canCleanSchedule={!current.policy.support && ['primary_owner', 'partner'].includes(current.policy.membership?.role ?? '')}
     timezone={about?.timezone??"UTC"} canViewLocation={canViewLocation}
     canBuildSchedule={allowed("create")} canPublishSchedule={allowed("approve")}
     canOverrideAssignment={allowed("edit")} canGrantCoverage={allowed("approve",["operations.*"],true)}
-    canViewCoverage={allowed("view",["schedule"],true)} canRevokeCoverage={allowed("cancel")}/>;
+    canViewCoverage={allowed("view",["schedule"],true)} canRevokeCoverage={allowed("cancel")}/></>;
 }

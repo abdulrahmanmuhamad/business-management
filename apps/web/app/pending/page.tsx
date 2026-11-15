@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { authenticatedContext } from "../../lib/server-context";
+import { readMyGuestAccess } from "@bm/database";
+import { authenticatedContext, policyPool } from "../../lib/server-context";
 import { AuthFrame } from "../auth-frame";
 import { SupportBootstrapClient } from "./support-bootstrap-client";
 
@@ -8,6 +9,13 @@ export default async function PendingPage() {
   const current = await authenticatedContext();
   if (current === null) redirect("/sign-in");
   if (!current.policy.pending) redirect("/");
+  // A guest whose access ended (owner, 15 Nov 2026).
+  const guest = (await readMyGuestAccess(policyPool(), current.session.session.id).catch(() => ({ guest: null }))).guest;
+  if (guest?.status === "ended") return <AuthFrame><main className="pending-shell">
+    <p className="eyebrow">Guest access</p>
+    <h1>Your guest access ended</h1>
+    <p>Your guest access at {guest.location_name} ended on {new Date(guest.ended_at ?? guest.ends_at).toLocaleDateString("en-US", { timeZone: guest.timezone, month: "short", day: "numeric", year: "numeric" })}. Ask the manager if you need more time.</p>
+  </main></AuthFrame>;
   return (
     <AuthFrame><main className="pending-shell">
       <p className="eyebrow">Welcome</p>

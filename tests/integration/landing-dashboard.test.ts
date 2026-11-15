@@ -3,9 +3,9 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, applyLocationOperationsPreset, assignLocation, configureLottery, createDatabasePool, createTenantFoundation, listSalesHistoryUploads,
+  addTenantMembership, applyLocationOperationsPreset, assignLocation, commitEntryPhotoContent, configureLottery, createDatabasePool, createTenantFoundation, listSalesHistoryUploads,
   provisionIdentity, provisionTenantPrimaryOwner, readLandingLocationInfo, readLotteryDay, readSalesHistory, saveFuelLedgerDay,
-  saveFuelLedgerSettings, saveLotteryDay, setFuelLedgerStart, undoSalesHistoryUpload, uploadSalesHistory
+  saveFuelLedgerSettings, saveLotteryDay, setFuelLedgerStart, startEntryPhotoIntake, undoSalesHistoryUpload, uploadSalesHistory
 } from "@bm/database";
 import { landingAdvances, landingLocation } from "../../apps/web/lib/landing";
 import { salesChart } from "../../apps/web/lib/landing-sales";
@@ -34,6 +34,16 @@ async function member(name: string, role: "manager" | "employee"): Promise<strin
   return session(user);
 }
 
+async function photo(sessionId: string): Promise<string> {
+  const checksum = "e".repeat(64);
+  const intake = await startEntryPhotoIntake(pool, { sessionId, locationId: location, originalFilename: "report.jpg", declaredMediaType: "image/jpeg",
+    declaredByteSize: 4, declaredChecksumSha256: checksum, idempotencyKey: randomUUID() });
+  await commitEntryPhotoContent(pool, { sessionId, evidenceId: intake.id, expectedEvidenceVersion: 1, objectVersion: 1, actualMediaType: "image/jpeg",
+    actualByteSize: 4, actualChecksumSha256: checksum, storageProvider: "local-private",
+    storageKey: `tenants/${tenant}/evidence/${intake.id}/versions/1/original`, idempotencyKey: randomUUID() });
+  return intake.id;
+}
+
 beforeAll(async () => {
   await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: legalEntity, locationId: location, tenantName: "Synthetic landing",
     legalEntityName: "Synthetic entity", locationName: "Synthetic landing station", locationType: "gas_station", timezone: "UTC", currency: "USD",
@@ -58,8 +68,9 @@ describe("landing page", () => {
 
   it("keeps today in progress, lists missed days until they are done, and shows over / short", async () => {
     const save = (businessDate: string, lotto: [number, number]) => readLotteryDay(pool, { sessionId: owner, locationId: location, businessDate })
-      .then((view) => saveLotteryDay(pool, { sessionId: owner, locationId: location, businessDate, expectedVersion: view.day?.version ?? 0,
-        lottoRegister: lotto[0], lottoActual: lotto[1], scratchRegister: null, payoutRegister: 1000, payoutActual: 1000 }));
+      .then(async (view) => saveLotteryDay(pool, { sessionId: owner, locationId: location, businessDate, expectedVersion: view.day?.version ?? 0,
+        lottoRegister: lotto[0], lottoActual: lotto[1], scratchRegister: null, payoutRegister: 1000, payoutActual: 1000,
+        ...(view.day ? {} : { machinePhotos: [await photo(owner)], registerPhotos: [await photo(owner)] }) }));
     await save(day(-3), [10_000, 10_000]);
     await save(day(-1), [123_600, 124_000]);
     const advances = await landingAdvances(pool, owner, true);
@@ -69,7 +80,8 @@ describe("landing page", () => {
     expect(view.entries.find((entry) => entry.key === "pos")?.state).toBe("soon");
     const missed = view.needs.find((need) => need.key === "lottery");
     expect(missed).toMatchObject({ tone: "missing", since: day(-2), days: 1 });
-    expect(view.needs.find((need) => need.key === "lottery_photos")).toMatchObject({ days: 2, since: day(-3) });
+    // Photos come with the numbers now, so saved days have them.
+    expect(view.needs.find((need) => need.key === "lottery_photos")).toBeUndefined();
     expect(view.money_date).toBe(day(-1));
     expect(view.money?.rows.find((row) => row.key === "lotto")).toMatchObject({ register_cents: 123_600, actual_cents: 124_000, diff_cents: 400 });
     expect(view.money?.rows.find((row) => row.key === "pos")?.soon).toBe(true);

@@ -18,6 +18,8 @@ export function authorizedNavigation(items: readonly ShellNavigationItem[], role
         case "pnc": case "vendors": return allowed(id, "operations", "view", ["operations.*"]) && (item.id === "pnc" || role !== "employee");
         case "locations": return allowed(id, "about", "view", ["locations.settings"]);
         case "people": return allowed(id, "memberships", "manage_assignments") || allowed(id, "location_assignments", "manage_assignments");
+        // Guests: whoever may give someone a place at the location (owner, partner, its managers).
+        case "guests": return role !== "employee" && (allowed(id, "memberships", "manage_assignments") || allowed(id, "location_assignments", "manage_assignments"));
         case "operations": return allowed(id, "operations", "view", ["operations.*"]);
         case "pos": return allowed(id, "operations", "view", ["operations.*"]) ||
           (role !== "employee" && allowed(id, "evidence", "create", ["evidence"]));

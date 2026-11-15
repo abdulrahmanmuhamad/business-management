@@ -102,8 +102,15 @@ describe("Lottery redesign", () => {
   });
 
   it("saves the day lines; a saved value is changed only by its saver, a manager within 36 hours, or the owner", async () => {
-    await saveLotteryDay(pool, { ...base(alice), businessDate: today, expectedVersion: 0, lottoRegister: 123600, lottoActual: 124000, scratchRegister: 85000, payoutRegister: null, payoutActual: null });
+    // The report photos come with the numbers (owner, 15 Nov 2026).
+    await expect(saveLotteryDay(pool, { ...base(alice), businessDate: today, expectedVersion: 0, lottoRegister: 123600, lottoActual: 124000, scratchRegister: 85000, payoutRegister: null, payoutActual: null }))
+      .rejects.toEqual(refused("lottery_photo_required_machine"));
+    await expect(saveLotteryDay(pool, { ...base(alice), businessDate: today, expectedVersion: 0, lottoRegister: 123600, lottoActual: 124000, scratchRegister: 85000, payoutRegister: null, payoutActual: null,
+      machinePhotos: [await photo(alice)] })).rejects.toEqual(refused("lottery_photo_required_register"));
+    await saveLotteryDay(pool, { ...base(alice), businessDate: today, expectedVersion: 0, lottoRegister: 123600, lottoActual: 124000, scratchRegister: 85000, payoutRegister: null, payoutActual: null,
+      machinePhotos: [await photo(alice)], registerPhotos: [await photo(alice)] });
     let now = await view(bob);
+    expect(now.photos.map((item) => item.kind)).toEqual(["machine", "register"]);
     expect(now.lines.lotto).toEqual({ register: 123600, actual: 124000 });
     expect(now.day).toMatchObject({ created_by: "Alice", can_change: false });
     // Bob fills the blank lines but cannot change Alice's values.
@@ -122,16 +129,18 @@ describe("Lottery redesign", () => {
       .rejects.toEqual(refused("lottery_future"));
   });
 
-  it("adds report photos (up to 5 of each), which everyone at the location can open", async () => {
+  it("adds report photos (up to 5 of each), which everyone at the location can open; the last one stays while there are numbers", async () => {
     const machine = await photo(alice), register = await photo(alice);
     await addLotteryPhotos(pool, { ...base(alice), businessDate: today, kind: "machine", photos: [machine] });
     await addLotteryPhotos(pool, { ...base(alice), businessDate: today, kind: "register", photos: [register] });
     const now = await view(bob);
-    expect(now.photos.map((item) => [item.kind, item.added_by, item.can_remove])).toEqual([["machine", "Alice", false], ["register", "Alice", false]]);
+    expect(now.photos.map((item) => [item.kind, item.added_by, item.can_remove]).sort()).toEqual([["machine", "Alice", false], ["machine", "Alice", false], ["register", "Alice", false], ["register", "Alice", false]]);
     expect(await getEntryPhotoRecord(pool, { sessionId: bob, evidenceId: machine })).not.toBeNull();
     await expect(removeLotteryPhoto(pool, { ...base(bob), evidenceId: machine })).rejects.toEqual(refused("lottery_not_yours"));
     await removeLotteryPhoto(pool, { ...base(alice), evidenceId: register });
-    expect((await view(owner)).photos.map((item) => item.kind)).toEqual(["machine"]);
+    const last = (await view(owner)).photos.find((item) => item.kind === "register") ?? fail();
+    await expect(removeLotteryPhoto(pool, { ...base(owner), evidenceId: last.evidence_id })).rejects.toEqual(refused("lottery_photo_last"));
+    expect((await view(owner)).photos.map((item) => item.kind).sort()).toEqual(["machine", "machine", "register"]);
   });
 
   it("with Carry over a missed day off, the day before must be entered first", async () => {
@@ -156,7 +165,7 @@ describe("Lottery redesign", () => {
     await expect(readLotteryPeriod(pool, { ...base(alice), fromDate: day(-6), throughDate: today })).rejects.toBeDefined();
     const period = await readLotteryPeriod(pool, { ...base(owner), fromDate: day(-6), throughDate: today });
     const last = period.days.at(-1) ?? fail();
-    expect(last).toMatchObject({ date: today, entered: true, machine_photos: 1, register_photos: 0, saved_by: "Alice", lines: { lotto: { register: 123500, actual: 124000 } } });
+    expect(last).toMatchObject({ date: today, entered: true, machine_photos: 2, register_photos: 1, saved_by: "Alice", lines: { lotto: { register: 123500, actual: 124000 } } });
     expect(period.days[0]?.date).toBe(day(-3));
   });
 });

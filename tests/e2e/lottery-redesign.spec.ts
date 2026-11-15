@@ -45,9 +45,25 @@ test('Lottery redesign: scratch-off table, day totals with over / short, owner m
     await lottery.getByLabel('Scratch-off register').fill('35.00');
     await expect(lottery.getByRole('row', { name: /Lotto sales/u })).toContainText('+$4.00');
     await expect(lottery.getByRole('row', { name: /Scratch-off/u })).toContainText('−$5.00');
+    // The report photos come with the numbers (owner, 15 Nov 2026).
+    await lottery.getByRole('button', { name: 'Save day' }).click();
+    await expect(page.getByText('Add a photo of the lottery machine report with the numbers.')).toBeVisible();
+    const jpeg = Buffer.from(await page.evaluate(async () => {
+      const canvas = document.createElement('canvas'); canvas.width = 200; canvas.height = 300;
+      const paint = canvas.getContext('2d'); if (paint === null) throw new Error('No canvas');
+      paint.fillStyle = '#fbfbf8'; paint.fillRect(0, 0, 200, 300); paint.fillStyle = '#222'; paint.font = '20px sans-serif'; paint.fillText('REPORT', 20, 60);
+      const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.8); });
+      if (blob === null) throw new Error('No JPEG');
+      return Array.from(new Uint8Array(await blob.arrayBuffer()));
+    }));
+    await lottery.getByRole('form', { name: 'Lottery and scratch-off' }).getByLabel('Lottery machine report: choose photos', { exact: true }).setInputFiles([{ name: 'machine.jpg', mimeType: 'image/jpeg', buffer: jpeg }]);
+    await lottery.getByRole('button', { name: 'Save day' }).click();
+    await expect(page.getByText('Add a photo of the register report with the numbers.')).toBeVisible();
+    await lottery.getByRole('form', { name: 'Lottery and scratch-off' }).getByLabel('Register report: choose photos', { exact: true }).setInputFiles([{ name: 'register.jpg', mimeType: 'image/jpeg', buffer: jpeg }]);
+    await expect(lottery.getByRole('form', { name: 'Lottery and scratch-off' }).getByRole('status').filter({ hasText: '✓ Ready' })).toHaveCount(2, { timeout: 60_000 });
     await lottery.getByRole('button', { name: 'Save day' }).click();
     await expect(page.getByText('Lottery day saved.')).toBeVisible();
-    await expect(lottery.getByRole('region', { name: 'Report photos' })).toContainText('Still needed');
+    await expect(lottery.getByRole('region', { name: 'Report photos' })).toContainText('Both added');
     await page.screenshot({ path: info.outputPath('day-totals.png'), fullPage: true });
     expect(await noSideScroll(page)).toBe(true);
 

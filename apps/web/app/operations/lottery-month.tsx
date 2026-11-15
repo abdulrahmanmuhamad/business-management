@@ -81,9 +81,9 @@ export function LotteryMonth({ root, today, onDate }: { readonly root: string; r
             <button key={key} type="button" className="lottery-month__toggle" aria-pressed={shown.has(key)} style={shown.has(key) ? { background: color, borderColor: color, color: "#fff" } : { borderColor: color }}
               onClick={() => setShown((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; })}>{label}</button>)}</div></div>
         {days.length === 0 ? <p className="field-note">Nothing entered this month.</p>
-          : <div className="lottery-month__chart-box"><svg className="lottery-month__chart" viewBox={`0 0 ${Math.max(days.length, 1) * 30} 200`} role="img"
+          : <div className="lottery-month__chart-box"><svg className="lottery-month__chart" viewBox={`0 0 ${Math.max(days.length, 31) * 30} 200`} role="img"
               aria-label={`Over / short per day in ${monthName(month)}. Bars above the middle line are over, below are short.`} preserveAspectRatio="none">
-            <line x1="0" x2={days.length * 30} y1="100" y2="100" stroke="currentColor" strokeOpacity="0.35" />
+            <line x1="0" x2={Math.max(days.length, 31) * 30} y1="100" y2="100" stroke="currentColor" strokeOpacity="0.35" />
             {days.map((day, index) => {
               const keys = LINES.filter(({ key }) => shown.has(key)), width = 24 / Math.max(keys.length, 1);
               return <g key={day.date}>{keys.map(({ key, color }, k) => {

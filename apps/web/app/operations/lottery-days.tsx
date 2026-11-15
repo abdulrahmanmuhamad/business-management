@@ -235,9 +235,9 @@ function LotterySettings({ root, locationId, enabled, version, carryOver, canCar
     catch { setMessage({ ok: false, text: "The setting changed or access was lost. Reload and try again." }); } finally { setBusy(false); }
   }
   async function saveCarry(next: boolean) {
-    setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/settings`, "PUT", { carry_over: next }, idempotencyKey("lottery-carry")); setCarry(next); onCarry(); setMessage({ ok: true, text: "Lottery settings saved." }); }
-    catch (error) { setMessage({ ok: false, text: errorText(error) }); } finally { setBusy(false); }
+    setBusy(true); setMessage(null); setCarry(next);
+    try { await apiSend(`${root}/settings`, "PUT", { carry_over: next }, idempotencyKey("lottery-carry")); onCarry(); setMessage({ ok: true, text: "Lottery settings saved." }); }
+    catch (error) { setCarry(!next); setMessage({ ok: false, text: errorText(error) }); } finally { setBusy(false); }
   }
   return <section className="module-card lottery-settings" aria-label="Lottery settings">
     <h2>Lottery settings</h2>

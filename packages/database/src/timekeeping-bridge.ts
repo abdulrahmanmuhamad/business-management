@@ -230,9 +230,14 @@ export function listReviewableUnscheduledWork(pool: DatabasePool, input: Workfor
 }
 export function listOwnEmployeeLocationsBridge(pool: DatabasePool, input: PersonalWorkforceListInput): Promise<WorkforcePage<OwnEmployeeLocationProjection>> {
   const [limit,cursor] = pageArgs(input);
-  return withApplicationTransaction(pool, (client) => queryJson(client,
-    "SELECT bm.list_employee_locations_bridge($1,NULL,NULL,true,$2::jsonb,$3) AS result",
-    [input.sessionId,cursor,limit]));
+  return withApplicationTransaction(pool, async (client) => {
+    const page = await queryJson<WorkforcePage<OwnEmployeeLocationProjection>>(client,
+      "SELECT bm.list_employee_locations_bridge($1,NULL,NULL,true,$2::jsonb,$3) AS result",
+      [input.sessionId,cursor,limit]);
+    // One row per place (owner, 15 Nov 2026): an ended duplicate work record is not a second place.
+    const kept = page.items.filter((item) => item.status === "active" || !page.items.some((other) => other.location_id === item.location_id && other.status === "active"));
+    return { ...page, items: kept.filter((item, index) => kept.findIndex((other) => other.location_id === item.location_id) === index) };
+  });
 }
 export function listLocationEmployeeLocationsBridge(pool: DatabasePool, input: LocationWorkforceListInput): Promise<WorkforcePage<EmployeeLocationProjection> | null> {
   id(input.locationId,"locationId"); const [limit,cursor] = pageArgs(input);

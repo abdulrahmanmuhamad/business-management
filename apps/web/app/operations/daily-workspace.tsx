@@ -5,7 +5,7 @@ import { OperationsClient } from "./operations-client";
 import { PosClient, type PosCapabilities } from "../pos/pos-client";
 import { PncDays } from "./pnc-days";
 import { EbtShifts } from "./ebt-shifts";
-import { LotteryCard } from "./lottery-card";
+import { LotteryDays } from "./lottery-days";
 import { FuelLedger } from "./fuel-ledger";
 
 type Props = { readonly operations: ComponentProps<typeof OperationsClient>; readonly initialDate: string;
@@ -80,7 +80,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       {selected === "pos" && <PosClient authorityContext={posAuthorityContext} locationId={operations.locationId} locationName={operations.locationName} capabilities={pos} businessDate={date} />}
       {selected === "fuel" && <FuelLedger locationId={operations.locationId} businessDate={date} onDate={(next) => navigate(next, "fuel")} />}
       {selected === "ebt" && <EbtShifts locationId={operations.locationId} businessDate={date} timezone={operations.timezone} />}
-      {selected === "lottery" && <LotteryCard canConfirmLarge={!operations.isEmployee} locationId={operations.locationId} businessDate={date} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} />}
+      {selected === "lottery" && <LotteryDays locationId={operations.locationId} businessDate={date} timezone={operations.timezone} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} onDate={(next) => navigate(next, "lottery")} />}
       {selected === "pnc" && <PncDays locationId={operations.locationId} timezone={operations.timezone} />}
     </div>}
   </div>;

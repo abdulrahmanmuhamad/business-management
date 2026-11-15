@@ -107,7 +107,7 @@ export async function teamPayGET(request: Request, context: Params<{ locationId:
   } catch (error) { return payrollDatabaseError(error); }
 }
 export async function ownAdvancesGET(request: Request) {
-  const value = await current(request, true); if (isResponse(value)) return value; const refusedManager = managerRefused(value); if (refusedManager) return refusedManager;
+  const value = await current(request, true); if (isResponse(value)) return value;
   const limited = readLimit(value, "payroll.advance.read", tenantId(value)); if (limited) return limited;
   const base = scope(value, "own_advances"), input = await cursorInput(request, base);
   if (input === null) return payrollError("INVALID_REQUEST", 400, "Advance query is invalid.");
@@ -163,7 +163,7 @@ export async function payAllocationsPOST(request: Request, context: Params<{ loc
   catch (error) { return payrollDatabaseError(error); }
 }
 export async function advancesGET(request: Request) {
-  const value = await current(request, true); if (isResponse(value)) return value;
+  const value = await current(request, true); if (isResponse(value)) return value; const refusedManager = managerRefused(value); if (refusedManager) return refusedManager;
   const limited = readLimit(value, "payroll.advance.read", tenantId(value)); if (limited) return limited;
   const base = scope(value, "authorized_advances"), input = await cursorInput(request, base);
   if (input === null) return payrollError("INVALID_REQUEST", 400, "Advance query is invalid.");

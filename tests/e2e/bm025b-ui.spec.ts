@@ -19,16 +19,14 @@ for (const width of [1280, 390]) {
       const history = async () => (await inspect.query('SELECT to_jsonb(d) AS snapshot FROM bm.business_days d WHERE tenant_id=$1 AND location_id=$2 ORDER BY id', [f.tenantId, loc])).rows;
       const before = await history(); expect(before.length).toBeGreaterThan(0);
       const page = await context.newPage(); await page.setViewportSize({ width, height: 900 });
-      const restaurantRead = page.waitForResponse(response => response.url().includes(`/locations/${f.locations[2]}/dashboard-period?from_date=`));
+      const landingRead = page.waitForResponse(response => response.url().includes('/api/v1/landing?location=all'));
       await page.goto('/?location=all');
-      await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeEnabled();
-      await expect(page.getByRole('heading', { name: 'The whole business. One clear view.' })).toBeVisible();
-      const restaurant = page.getByRole('row').filter({ hasText: 'Synthetic BM025B owner location C' });
-      await expect(restaurant).toContainText('Restaurant');
-      // Assert every daily item from the real bounded restaurant period response.
-      const restaurantResponse = await restaurantRead; expect(restaurantResponse.status()).toBe(200);
-      const restaurantDay = await restaurantResponse.json();
-      expect(restaurantDay.items.length).toBeGreaterThan(0); expect(restaurantDay.items.every((day: {fuel:{state:string}}) => day.fuel.state === 'not_applicable')).toBe(true);
+      await expect(page.getByRole('heading', { name: 'Your business today', level: 1 })).toBeVisible();
+      // The restaurant is listed with its own card or row and has no fuel.
+      const landing = await (await landingRead).json();
+      const restaurantItem = landing.locations.find((item: { name: string }) => item.name === 'Synthetic BM025B owner location C');
+      expect(restaurantItem).toMatchObject({ type: 'restaurant', fuel: null });
+      await expect(page.getByText('Synthetic BM025B owner location C').filter({ visible: true }).first()).toBeVisible();
       await page.screenshot({ path: info.outputPath(`owner-dashboard-${width}.png`), fullPage: true });
       await settled(page, root, () => page.goto(`/settings?location=${loc}`));
       await page.getByLabel('Location name', { exact: true }).fill('Synthetic BM025B renamed');
@@ -89,39 +87,6 @@ test('BM-025B settings conflict, retained proposal, uncertain committed save and
     await expect(page.getByText('Settings saved and verified from the server. Historical records are preserved.')).toBeVisible(); expect(keys[1]).toBe(keys[0]); expect(payloads[1]).toBe(payloads[0]);
     expect(Number((await inspect.query('SELECT count(*) FROM bm.location_settings_revisions WHERE tenant_id=$1', [f.tenantId])).rows[0]?.count)).toBe(before + 1);
     expect(await (await context.request.get(root, { headers })).json()).toMatchObject({ name: 'My retained proposal' });
-  } finally { await context.close(); await pool.end(); await inspect.end(); }
-});
-
-test('BM-025B transient reads, date/location/navigation races and authoritative dashboard loss', async ({ browser }) => {
-  const pool = runtimePool(), inspect = inspectionPool(), f = await createHttpTenant(pool, 'Synthetic BM025B recovery');
-  const employee = await createTenantActor(pool, f, 'manager', [f.locations[0], f.locations[1]], 'Synthetic BM025B recovery manager');
-  for (const locationId of f.locations.slice(0, 2)) await grantPermission(pool, f, employee, locationId, 'operations', ['view'], ['operations.*']);
-  const context = await actorContext(browser, employee), loc = f.locations[0], endpoint = `/api/v1/locations/${loc}/dashboard?business_date=${date()}`;
-  try {
-    const page = await context.newPage();
-    const overviewAlerts = page.locator('main p[role=alert]').filter({ hasText: /^(Temporarily unavailable|Access denied or revoked)/u }); await settled(page, endpoint, () => page.goto(`/?location=${loc}`));
-    await page.route(`**${endpoint}`, route => route.fulfill({ status: 503, json: { code: 'UNAVAILABLE' } }), { times: 1 });
-    await settled(page, endpoint, () => page.getByRole('button', { name: 'Refresh overview' }).click(), 'GET', 503);
-    await expect(page.getByRole('region', { name: /location A overview/u })).toBeVisible(); await expect(overviewAlerts).toContainText('Temporarily unavailable');
-    await settled(page, endpoint, () => page.getByRole('button', { name: 'Refresh overview' }).click()); await expect(overviewAlerts).toHaveCount(0);
-    let release: () => void = () => {}; let started: () => void = () => {};
-    const blocked = new Promise<void>(resolve => { release = resolve; }), triggered = new Promise<void>(resolve => { started = resolve; });
-    await page.route('**/dashboard?business_date=2026-01-02', async route => { const response = await route.fetch(); started(); await blocked; await route.fulfill({ response }); }, { times: 1 });
-    await page.getByLabel('Business date', { exact: true }).fill('2026-01-02'); await triggered;
-    await settled(page, `/api/v1/locations/${loc}/dashboard?business_date=2026-01-03`, () => page.getByLabel('Business date', { exact: true }).fill('2026-01-03'));
-    const oldSettled = page.waitForResponse(r => r.url().endsWith('/dashboard?business_date=2026-01-02')); release(); await (await oldSettled).finished();
-    await expect(page.getByRole('region', { name: /location A overview/u })).toContainText('2026-01-03'); await expect(page.getByRole('region', { name: /location A overview/u })).not.toContainText('2026-01-02');
-    let releaseLocation: () => void = () => {}; let locationStarted: () => void = () => {};
-    const locationBlocked = new Promise<void>(resolve => { releaseLocation = resolve; }), locationTriggered = new Promise<void>(resolve => { locationStarted = resolve; });
-    await page.route('**/dashboard?business_date=2026-01-04', async route => { const response = await route.fetch(); locationStarted(); await locationBlocked; await route.fulfill({ response }); }, { times: 1 });
-    await page.getByLabel('Business date', { exact: true }).fill('2026-01-04'); await locationTriggered;
-    await page.getByLabel('Location', { exact: true }).selectOption(f.locations[1]);
-    await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Apply', exact: true }).click()); releaseLocation();
-    await expect(page.getByRole('region', { name: /location B overview/u })).toBeVisible(); await expect(page.getByRole('region', { name: /location A overview/u })).toHaveCount(0);
-    await inspect.query("UPDATE bm.employee_location_assignments SET status='inactive',version=version+1 WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3", [f.tenantId, employee.membershipId, f.locations[1]]);
-    await settled(page, `/api/v1/locations/${f.locations[1]}/dashboard?business_date=${date()}`, () => page.getByRole('button', { name: 'Refresh overview' }).click(), 'GET', 404);
-    await expect(page.getByRole('region', { name: /location B overview/u })).toHaveCount(0); await expect(overviewAlerts).toContainText('Access denied or revoked');
-    await page.goto(`/settings?location=${loc}`); await expect(page.getByRole('button', { name: 'Review & save settings', exact: true })).toHaveCount(0);
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 

@@ -22,8 +22,6 @@
     }
   },
   "files": [
-    "tests/e2e/fe04-overview-navigation.spec.ts",
-    "tests/unit/overview-read-coordinator.test.ts",
     "tests/e2e/fe04-support-approval.spec.ts",
     "tests/e2e/fe04-owner.spec.ts",
     "tests/integration/pos-void-lock-compatibility.test.ts",
@@ -45,7 +43,6 @@
     "tests/e2e/v1-configuration-browser.spec.ts",
     "tests/e2e/v1-operations-admin-ux.spec.ts",
     "tests/integration/dashboard-period.test.ts",
-    "tests/unit/dashboard-period.test.ts",
     "tests/integration/permission-ancestry.test.ts",
     "tests/integration/query-cancellation.test.ts",
     "tests/integration/day-heads.test.ts",

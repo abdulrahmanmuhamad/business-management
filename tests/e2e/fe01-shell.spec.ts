@@ -17,17 +17,15 @@ for (const role of ['employee', 'manager', 'owner', 'support'] as const) {
       for (const width of [390, 768, 1280, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         if (page.url() === 'about:blank') await page.goto(`/?location=${role === 'owner' ? 'all' : locationId}`);
-        await expect(page.getByRole('heading', { name: role === 'manager' ? 'Your location, at a glance' : role === 'owner' ? 'The whole business. One clear view.' : /Welcome back|My day/u })).toBeVisible();
+        await expect(page.getByRole('heading', { level: 1, name: role === 'manager' ? /location A/u : role === 'owner' ? 'Your business today' : /Welcome back|My day/u })).toBeVisible();
         if (role === 'employee') {
           await expect(page.getByText('Operational source details', { exact: true })).toHaveCount(0);
           await expect(page.getByRole('heading', { name: 'Your next steps', exact: true })).toBeVisible();
           await expect(page.getByRole('button', { name: 'Refresh tasks', exact: true })).toBeVisible();
         } else if (role === 'manager') {
-          await expect(page.getByRole('button', { name: 'Refresh overview', exact: true })).toBeVisible();
-          await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toBeVisible();
+          await expect(page.getByRole('heading', { name: "Today's entries" })).toBeVisible();
         } else if (role === 'owner') {
-          await expect(page.getByRole('button', { name: 'Refresh overview' })).toBeVisible();
-          await expect(page.getByRole('heading', { name: 'Location comparison' })).toBeVisible();
+          await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
         } else {
           await expect(page.getByRole('button', { name: 'Refresh dashboard' })).toBeVisible();
           await expect(page.locator('.dashboard-location, .module-message--error').first()).toBeVisible();

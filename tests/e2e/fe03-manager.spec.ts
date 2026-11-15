@@ -28,10 +28,10 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
     await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, idempotencyKey: randomUUID(), assignments: [['08:00:00', '08:15:00'], ['08:15:00', '09:00:00'], ['09:00:00', '10:00:00'], ['15:00:00', '16:00:00'], ['23:00:00', '01:00:00']].map(([start, end]) => ({ employeeLocationId: relation, localDate: date, localStartAt: `${date}T${start}`, localEndAt: `${start === '23:00:00' ? moveDate(date, 1) : date}T${end}`, resolvedStartAt: `${date}T${start}Z`, resolvedEndAt: `${start === '23:00:00' ? moveDate(date, 1) : date}T${end}Z`, startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0, responsibilities: ['operations'], overlapApproved: false })) });
     await createSafeDrop(pool, { sessionId: target.owner.sessionId, locationId: a, category: 'Reg Safe', occurredAt: new Date().toISOString(), pncMachineId: null, amount: { currency: 'USD', minorUnits: '12345' }, idempotencyKey: randomUUID() });
     await page.goto(`/?location=${a}`);
-    await expect(page.getByRole('heading', { name: 'Your location, at a glance' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Daily submissions' })).toBeVisible();
-    await expect(page.getByText('Loading operational sources…')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1, name: 'Synthetic FE03 location A' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: "Today's entries" })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'People today' })).toBeVisible();
+    await expect(page.getByText('Loading your overview…')).toHaveCount(0);
     for (const [index, route] of ['/', '/operations', '/schedule', '/workforce', '/pay', '/settings', '/reports', '/workspace'].entries()) {
       await page.goto(`${route}?location=${a}`); await expect(page.locator('main h1').first()).toBeVisible();
       await page.waitForLoadState('networkidle');
@@ -73,34 +73,27 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 
-test('FE03 overview preserves transient data, fences location races and clears actual revocation', async ({ browser }) => {
+test('FE03 landing recovers from an unavailable read, follows the location switch and clears revoked access', async ({ browser }) => {
   const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Synthetic FE03 recovery');
   const manager = await createTenantActor(pool, target, 'manager', target.locations.slice(0, 2), 'Recovery manager');
   const context = await actorContext(browser, manager), page = await context.newPage();
   const [a, b] = target.locations;
   try {
     await grantOperations(pool, target, manager, a, ['view']); await grantOperations(pool, target, manager, b, ['view']);
-    await page.goto(`/?location=${a}`); await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toBeVisible();
-    await page.route(`**/locations/${a}/dashboard?*`, route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'UNAVAILABLE' } }) }), { times: 1 });
-    await page.getByRole('button', { name: 'Refresh overview', exact: true }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'Temporarily unavailable' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toBeVisible();
-    await page.getByRole('button', { name: 'Refresh overview', exact: true }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'Temporarily unavailable' })).toHaveCount(0);
-    let release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
-    let finished = () => {}; const completed = new Promise<void>(resolve => { finished = resolve; });
-    await page.route(`**/locations/${a}/dashboard?*`, async route => { const response = await route.fetch(); await held; try { await route.fulfill({ response }); } catch { /* Old navigation can abort this task-controlled response. */ } finally { finished(); } }, { times: 1 });
-    const requested = page.waitForRequest(request => request.url().includes(`/locations/${a}/dashboard?`));
-    await page.getByRole('button', { name: 'Refresh overview', exact: true }).click(); await requested;
-    await page.locator('#shell-location').selectOption(b); await page.getByRole('form', { name: 'Location selection' }).getByRole('button', { name: 'Apply', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Synthetic FE03 recovery location B', exact: true })).toBeVisible();
-    release(); await completed;
-    await expect(page.getByRole('heading', { name: 'Synthetic FE03 recovery location A', exact: true })).toHaveCount(0);
+    await page.route('**/api/v1/landing?*', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ code: 'UNAVAILABLE' }) }), { times: 1 });
+    await page.goto(`/?location=${a}`);
+    await expect(page.getByRole('alert').filter({ hasText: 'The overview is unavailable right now.' })).toBeVisible();
+    await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(page.getByRole('heading', { name: "Today's entries" })).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: 'The overview is unavailable right now.' })).toHaveCount(0);
+    await page.locator('#shell-location').selectOption(b ?? ''); await page.getByRole('form', { name: 'Location selection' }).getByRole('button', { name: 'Apply', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Synthetic FE03 recovery location B', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Synthetic FE03 recovery location A', exact: true })).toHaveCount(0);
     const grants = await inspect.query<{ id: string; version: number }>("SELECT id,version FROM bm.permission_grants WHERE tenant_id=$1 AND membership_id=$2 AND location_id=$3 AND feature='operations' AND revoked_at IS NULL", [target.tenantId, manager.membershipId, b]);
     for (const grant of grants.rows) await revokePermission(pool, { tenantId: target.tenantId, actorUserId: target.owner.userId, grantId: grant.id, expectedVersion: grant.version, idempotencyKey: randomUUID() });
-    await page.getByRole('button', { name: 'Refresh overview', exact: true }).click();
-    await expect(page.getByRole('alert').filter({ hasText: 'Protected information has been cleared.' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /^Today.s checklist$/u })).toHaveCount(0);
+    const denied = await page.evaluate(async (url) => { const response = await fetch(url); return { ok: response.ok, text: await response.text() }; }, `/api/v1/landing?location=${b}&date=${new Date().toISOString().slice(0, 10)}`);
+    expect(denied.ok).toBe(false);
+    expect(denied.text).not.toContain('Synthetic FE03 recovery location B');
   } finally { await context.close(); await pool.end(); await inspect.end(); }
 });
 

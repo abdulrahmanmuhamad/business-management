@@ -248,11 +248,11 @@ test("owner shell switches only among authorized locations and preserves URL his
 
   await page.setViewportSize({ width: 1366, height: 820 });
   await signInWithOtp(page, request, fixture.ownerEmail);
-  await expect(page.getByRole("heading", { name: "The whole business. One clear view." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your business today", level: 1 })).toBeVisible();
   await expect(page.getByText("Primary Owner", { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Location", { exact: true })).toHaveValue("all");
-  await expect(page.getByRole("option", { name: fixture.locationAName, exact: true })).toHaveCount(1);
-  await expect(page.getByRole("option", { name: fixture.locationBName, exact: true })).toHaveCount(1);
+  await expect(page.locator(".top-bar").getByRole("option", { name: fixture.locationAName, exact: true })).toHaveCount(1);
+  await expect(page.locator(".top-bar").getByRole("option", { name: fixture.locationBName, exact: true })).toHaveCount(1);
   await expect(page.getByText(foreignLocationName, { exact: true })).toHaveCount(0);
 
   await page.getByLabel("Location", { exact: true }).selectOption(fixture.locationAId);
@@ -289,7 +289,7 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
   await page.setViewportSize({ width: 1366, height: 820 });
   await signInWithOtp(page, request, fixture.ownerEmail);
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "The whole business. One clear view." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your business today", level: 1 })).toBeVisible();
 
   const skipLink = page.getByRole("link", { name: "Skip to main content" });
   await page.keyboard.press("Tab");
@@ -301,7 +301,7 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
   await expect(page.locator("#main-content")).toBeFocused();
   expect(await page.locator("#main-content").evaluate((element) => element.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("combobox", { name: "Period", exact: true })).toBeFocused();
+  await expect(page.getByRole("combobox", { name: "Show location", exact: true })).toBeFocused();
 
   const sidebarHome = page.getByRole("link", { name: "Overview", exact: true }).first();
   await expectFocusContrast(sidebarHome, page.locator(".sidebar"));
@@ -316,14 +316,9 @@ test("skip link transfers focus and shell focus and muted colors meet contrast",
     page.getByRole("button", { name: /Account menu for/u }),
     page.locator(".top-bar")
   );
-  await expectFocusContrast(page.getByRole('link', { name: 'View reports', exact: true }), page.locator('.owner-overview'));
-  await expectFocusContrast(
-    page.getByRole("link", { name: "Invite user", exact: true }),
-    page.locator(".owner-overview")
-  );
-
-  await expectTextContrast(page.locator(".owner-heading .field-note").first(), page.locator(".owner-overview"));
-  await expectTextContrast(page.locator('.owner-heading p:not(.field-note)').first(), page.locator('.owner-overview'));
+  await expectFocusContrast(page.getByRole("link", { name: /^Needs you/u }), page.locator("#needs"));
+  await expectTextContrast(page.locator("#needs .ld-card__head span").first(), page.locator("#needs"));
+  await expectTextContrast(page.locator(".ld-tile:not(.ld-tile--dark) span").first(), page.locator(".ld-tile:not(.ld-tile--dark)").first());
   await expectTextContrast(page.locator('.sidebar-profile__copy span'), page.locator('.sidebar'));
   await expectTextContrast(page.locator(".top-bar-profile__copy span"), page.locator(".top-bar"));
 });
@@ -379,8 +374,8 @@ test("partner receives the delegated role label and All Managed location behavio
   expect(await page.getByRole("option", { name: "All Managed Locations" }).evaluate((option) =>
     (option as HTMLOptionElement).selected
   )).toBe(true);
-  await expect(page.getByRole("option", { name: fixture.locationAName, exact: true })).toHaveCount(1);
-  await expect(page.getByRole("option", { name: fixture.locationBName, exact: true })).toHaveCount(1);
+  await expect(page.locator(".top-bar").getByRole("option", { name: fixture.locationAName, exact: true })).toHaveCount(1);
+  await expect(page.locator(".top-bar").getByRole("option", { name: fixture.locationBName, exact: true })).toHaveCount(1);
 });
 
 test("employee shell is reduced and revoked locations disappear on the next request", async ({ page, request }) => {

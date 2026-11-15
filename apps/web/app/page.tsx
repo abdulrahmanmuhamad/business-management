@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { readAuthorizedLocationAbout } from '@bm/database';
 import { BusinessShell, type BusinessShellState } from './business-shell';
 import { DashboardClient } from './dashboard-client';
@@ -7,8 +6,8 @@ import { RoleBadge, WelcomePanel } from '@bm/ui';
 import { EmployeeHome } from './employee-home';
 import { authorize } from '@bm/domain';
 import { employeeReportDuties } from '../lib/report-duties';
-import { ManagerOverview } from './manager-overview';
-import { OwnerOverview } from './owner-overview';
+import { LandingPage } from './landing/landing-page';
+import { canSelectAllManagedLocations } from '../lib/ui-shell';
 
 async function Overview({ state }: { readonly state: BusinessShellState }) {
   const { selection, current, role } = state;
@@ -18,11 +17,10 @@ async function Overview({ state }: { readonly state: BusinessShellState }) {
     ...(current.policy.supportGrantId ? { supportGrantId: current.policy.supportGrantId } : {})
   }) : null;
   const initialDate = about?.current_business_date ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  if (role === 'manager') return <ManagerOverview key={selection.value} selection={selection.value} initialDate={initialDate} />;
-  if (role === 'primary_owner' || role === 'partner') {
-    const readScope = createHash('sha256').update(JSON.stringify([current.session.user.id, current.policy.tenantId, current.session.session.id])).digest('hex');
-    const authority = createHash('sha256').update(JSON.stringify(current.policy)).digest('hex');
-    return <OwnerOverview key={`${selection.value}:${authority}`} readScope={readScope} selection={selection.value} initialDate={initialDate} locationIds={state.locations.map(location => location.locationId)} />;
+  if (role === 'manager' || role === 'primary_owner' || role === 'partner') {
+    const owner = role !== 'manager';
+    return <LandingPage key={selection.value} selection={selection.value} initialDate={initialDate} owner={owner} userName={state.userName}
+      canPickAll={canSelectAllManagedLocations(state.locations)} locations={state.locations.map(location => ({ id: location.locationId, name: location.name }))} />;
   }
   if (role === 'employee') {
     const locationId = selection.kind === 'location' ? selection.location.locationId : '';

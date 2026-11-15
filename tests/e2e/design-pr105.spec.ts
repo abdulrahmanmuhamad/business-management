@@ -27,7 +27,7 @@ test('Design PR105: management reaches PNC reports from the menu and Back return
       const labels = await menu.getByRole('link').allInnerTexts();
       expect(labels[labels.indexOf('POS reports') + 1]).toBe('PNC reports');
       await expect(page.getByRole('navigation', { name: 'Page return navigation' })).toContainText('Workspace home');
-      if (actor === manager) await expect(page.getByText('Recorded payouts')).toBeVisible();
+      if (actor === manager) await expect(page.getByRole('heading', { name: 'People today' })).toBeVisible();
       await menu.getByRole('link', { name: 'PNC reports' }).click();
       await expect(page).toHaveURL(/module=pnc/u);
       await expect(page.getByRole('heading', { level: 2, name: 'PNC', exact: true })).toBeVisible();
@@ -274,18 +274,17 @@ test('Administration has no section tab bar; Vendors is highlighted on the vendo
   } finally { await pool.end(); }
 });
 
-test('Owner overview: a single location shows the Recorded payouts figure beside the other numbers', async ({ browser }) => {
+test('Landing: a single location shows the full breakdown; All locations shows one short card each', async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Owner overview payouts'), location = target.locations[0];
   try {
     const owner = await actorContext(browser, target.owner, 'UTC'), page = await owner.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/?location=${location}`);
-    const card = page.locator('.owner-stats article').filter({ has: page.getByRole('heading', { name: 'Recorded payouts' }) });
-    await expect(card).toBeVisible();
-    await expect(card.locator('strong')).toHaveText(/USD \d/u);
-    await expect(card.getByText('Includes authorized Payroll', { exact: false })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Money out' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Money out' })).toContainText('$0.00');
     await page.goto('/?location=all');
-    await expect(page.getByRole('heading', { name: 'Recorded payouts' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Money out' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Locations' }).getByRole('row')).toHaveCount(4);
     await owner.close();
   } finally { await pool.end(); }
 });

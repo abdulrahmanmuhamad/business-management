@@ -426,7 +426,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await decisionForm.getByLabel("Notes").fill("Approved in browser acceptance");
     await decisionForm.getByRole("button", { name: "Save Decision" }).click();
     await expect(reviewQueue.getByText("approved", { exact: true })).toBeVisible();
-    await ownerPage.getByRole("button", { name: "Weekly hours", exact: true }).click();
+    await ownerPage.getByRole("button", { name: "Exact times", exact: true }).click();
     const locationLogs = ownerPage.locator("section.record-panel").filter({
       has: ownerPage.getByRole("heading", { name: "Location Time Logs", exact: true })
     });

@@ -75,7 +75,7 @@ describe("server-side clock", () => {
   });
 
   it("refuses a start before the shift or in the future", async () => {
-    for (const startedAt of [iso(liveStart - 60_000), iso(Date.now() + 600_000)]) {
+    for (const startedAt of [iso(liveStart - 3 * 3600_000), iso(Date.now() + 600_000)]) {
       await expect(startWorkClock(pool, { sessionId: workerSession, locationId: location, kind: "shift", sourceId: liveShift, startedAt }))
         .rejects.toMatchObject({ code: "BM422" });
     }

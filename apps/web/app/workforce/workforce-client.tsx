@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import {
   apiGet,
   apiSend,
@@ -17,8 +18,11 @@ import {
 import { authorizedWorkBreaks, editedWorkInstant } from '../../lib/work-record-edit';
 import { locationLocalDateTimeToInstant } from '../../lib/location-local-time';
 import { WorkCorrectionFields } from './work-correction-fields';
-import { ClockedInNow } from './clocked-in-now';
-import { ClockCard } from "./clock-card";
+import { ClockPanel } from "./clock-panel";
+import { MyWeek } from "./my-week";
+import { TeamHours } from "./team-hours";
+import { useWorkClock } from "./use-work-clock";
+import { ModalDialog } from "../modal-dialog";
 import { useConfirm } from "../confirm-dialog";
 import { Field, focusFirstInvalid } from "../form-field";
 import { readWorkTimes, type WorkTimeErrors } from "../../lib/work-times-form";
@@ -68,12 +72,21 @@ const selfCapabilities: WorkforceCapabilities = { canViewAssignments: false, can
 
 export function WorkforceClient({ locationId, locationName, timezone, capabilities: suppliedCapabilities, personal = false, teamOnly = false, initialDate = "" }: WorkforceClientProps) {
   const confirm = useConfirm();
+  const router = useRouter();
   // The personal workspace reads purpose-specific self APIs. A generic Operations
   // grant does not establish management workforce or private detail authority.
   const capabilities = personal ? selfCapabilities : suppliedCapabilities;
-  const [tab, setTab] = useState<'hours' | 'requests' | 'rates' | 'paydays'>('hours');
+  const [tab, setTab] = useState<'hours' | 'exact' | 'requests' | 'rates' | 'paydays'>('hours');
+  const [exactOpen, setExactOpen] = useState(false);
+  const [ownDialog, setOwnDialog] = useState<'time' | 'extra' | null>(null);
+  const [weekKey, setWeekKey] = useState(0);
+  const clockControls = useWorkClock(personal && !teamOnly);
+  // Old deep links to the exact weekly comparison (?workforce_week=…) open it directly.
+  useEffect(() => { const handle = window.setTimeout(() => { if (new URLSearchParams(window.location.search).has('workforce_week')) { setTab('exact'); setExactOpen(true); } }, 0); return () => window.clearTimeout(handle); }, []);
   const [recordOpen, setRecordOpen] = useState(false);
   useEffect(() => { if (recordOpen) document.getElementById('manager-time-entry')?.scrollIntoView({ block: 'center' }); }, [recordOpen]);
+  const [selectedScroll, setSelectedScroll] = useState(0);
+  useEffect(() => { if (selectedScroll > 0) document.querySelector('.record-detail')?.scrollIntoView({ block: 'start' }); }, [selectedScroll]);
   const tabbed = !personal;
   const on = (name: typeof tab) => !tabbed || tab === name;
   const [assignments, setAssignments] = useState<readonly ApiRecord[]>([]);
@@ -172,7 +185,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
           const page: PageResult = await apiGet<PageResult>(`${path}?limit=100${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`);
           const record = (page.items ?? []).find(item => String(item.id) === id);
           if (g !== detailEpoch.current) return;
-          if (record) { setSelected({ ...selection, record }); return; }
+          if (record) { setSelected({ ...selection, record }); setSelectedScroll((n) => n + 1); return; }
           cursor = page.next_cursor ?? null;
         } while (cursor !== null);
         throw new Error("The linked record is unavailable under the current detail policy.");
@@ -210,7 +223,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       const shift = ownTimeAssignments.find(item => String(item.id) === String(form.get("shift_assignment_id") ?? ""));
       if (shift !== undefined && (Date.parse(times.startsAt) < Date.parse(String(shift.starts_at)) || Date.parse(times.endsAt) > Date.parse(String(shift.ends_at)))) {
         const text = (value: unknown) => new Date(String(value)).toLocaleString("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-        const message = `Your shift is ${text(shift.starts_at)} to ${text(shift.ends_at)}. Enter times inside it; use Record extra hours for time outside it.`;
+        const message = `Your shift is ${text(shift.starts_at)} to ${text(shift.ends_at)}. Enter times inside it; use Ask for extra time for time outside it.`;
         setTimeErrors(current => ({ ...current, [`time-${scope}`]: Date.parse(times.startsAt) < Date.parse(String(shift.starts_at)) ? { starts_at: message } : { ends_at: message } }));
         return;
       }
@@ -229,6 +242,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       formElement.reset();
       await load();
       setStatus({ tone: "success", message: scope === "own" ? "Own time log submitted." : "Selected-employee time log submitted." });
+      if (scope === "own") { setOwnDialog(null); setWeekKey((key) => key + 1); void clockControls.refresh(); }
     } catch (error) {
       submitRefused(error, scope === "own"); setStatus({ tone: "error", message: refusedText(error, "Time log was not submitted.") });
     } finally {
@@ -257,6 +271,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
       formElement.reset();
       await load();
       setStatus({ tone: "success", message: scope === "own" ? "Unscheduled-work request submitted for review." : "Manager unscheduled work submitted." });
+      if (scope === "own") { setOwnDialog(null); setWeekKey((key) => key + 1); }
     } catch (error) {
       submitRefused(error, scope === "own"); setStatus({ tone: "error", message: refusedText(error, "Unscheduled work was not submitted.") });
     } finally {
@@ -346,24 +361,66 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   const ownTimeAssignments = personal ? assignments.filter(item => ownTimeLocation !== undefined &&
     item.state === 'published' && item.location_id === ownTimeLocation.location_id) : assignments;
 
+  const ownTimeForm = (
+        <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
+          <h2>{personal ? 'Enter your time' : 'Own Time Log'}</h2>
+          {personal && <p className="field-note">Choose your shift, then enter when you started and finished and any break.</p>}
+          <Field label="Work location"><select name="employee_location_id" value={personal ? String(ownTimeLocation?.id ?? '') : undefined} onChange={event => { if (personal) setOwnTimeLocationSelection(event.target.value); }}>{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
+          <Field label={personal ? 'Shift' : 'Shift assignment'}><select name="shift_assignment_id" key={personal ? String(ownTimeLocation?.id ?? '') : 'management-own-time'} required={personal}>{ownTimeAssignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{personal ? `${String(item.location_label ?? ownTimeLocation?.location_name ?? 'Authorized location')} · ${new Date(String(item.starts_at)).toLocaleString('en-US', { timeZone: String(item.timezone ?? timezone) })} · ${String(item.timezone ?? timezone)}` : `${valueOf(item, "local_date")} ${displayDateTime(item.starts_at)}`}</option>)}</select></Field>
+          {personal && ownTimeAssignments.length === 0 && <p className="field-note">You have no shift to log right now. For time outside your shifts, use Ask for extra time.</p>}
+          <Field label="Start" error={timeErrors["time-own"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
+          <Field label="End" error={timeErrors["time-own"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
+          <Field label="Notes"><textarea name="notes" rows={3} /></Field>
+          <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">{personal ? 'Save my time' : 'Submit Own Time'}</button>
+        </form>
+  );
+  const managerTimeForm = (
+        <form id="manager-time-entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
+          <h2>Manager Time Entry</h2>
+          <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
+          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
+          <Field label="Shift assignment"><select name="shift_assignment_id">{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "local_date")} {displayDateTime(item.starts_at)}</option>)}</select></Field>
+          <Field label="Start" error={timeErrors["time-location"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
+          <Field label="End" error={timeErrors["time-location"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-location"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-location"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
+          <Field label="Notes"><textarea name="notes" rows={3} /></Field>
+          <button className="module-button" disabled={busy} type="submit">Submit Selected Employee Time</button>
+        </form>
+  );
+  const ownExtraForm = (
+        <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "own")}>
+          <h2>{personal ? 'Record extra hours' : 'Own Unscheduled Work'}</h2>
+          {personal && <p className="field-note">Add hours you worked outside your scheduled shift. They are sent for review.</p>}
+          <Field label="Work location"><select name="employee_location_id">{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
+          <Field label="Start" error={timeErrors["unscheduled-own"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
+          <Field label="End" error={timeErrors["unscheduled-own"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
+          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["unscheduled-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["unscheduled-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
+          <Field label={personal ? 'What did you work on?' : 'Reason'}><textarea name="reason" rows={3} /></Field>
+          <button className="module-button" disabled={busy} type="submit">{personal ? 'Send for review' : 'Submit For Review'}</button>
+        </form>
+  );
+
+  const teamWeek = teamOnly && tab === 'hours' && capabilities.canViewWeeklyManagement;
   if (denied) return <section className="module-card"><h1>{personal ? 'My Hours' : 'Hours'}</h1><p role="alert">Access denied or revoked. Protected hours information and submission controls have been cleared.</p><a className="text-link" href="/workforce">Reload current hours access</a></section>;
   return (
     <div className="module-stack">
-      <section className="module-hero" aria-labelledby="workforce-heading">
+      {teamWeek ? null : <section className="module-hero" aria-labelledby="workforce-heading">
         <p className="module-eyebrow">{locationName}</p>
         <h1 id="workforce-heading">{personal ? 'My hours' : 'Hours'}</h1>
-        <p>{personal ? `Your planned shifts, the time you recorded and your requests. Times are in ${timezone}.` : 'Use published assignments and employee-location records to submit time, unscheduled work, rates and payday configuration. These records are not physical attendance claims.'}</p>
-      </section>
+        <p>{personal ? `Your shifts, the time you recorded and your extra-time requests. Times are in ${timezone}.` : 'Use published assignments and employee-location records to submit time, unscheduled work, rates and payday configuration. These records are not physical attendance claims.'}</p>
+      </section>}
       {tabbed ? <nav className="daily-navigation hours-tabs" aria-label="Hours sections">
-        {([['hours', 'Weekly hours', true], ['requests', 'Work requests', capabilities.canReviewUnscheduled || !teamOnly], ['rates', 'Rates', capabilities.canManageEmployeeLocations || capabilities.canManageRates], ['paydays', 'Paydays', capabilities.canManagePaydays]] as const)
+        {([['hours', 'Weekly hours', true], ['exact', 'Exact times', teamOnly && capabilities.canViewWeeklyManagement], ['requests', 'Work requests', capabilities.canReviewUnscheduled || !teamOnly], ['rates', 'Rates', capabilities.canManageEmployeeLocations || capabilities.canManageRates], ['paydays', 'Paydays', capabilities.canManagePaydays]] as const)
           .filter(([, , visible]) => visible).map(([id, label]) => <button key={id} type="button" className="module-button module-button--secondary" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>)}
       </nav> : null}
-      <div className="module-toolbar">
+      {teamWeek || personal ? null : <div className="module-toolbar">
         <button className="module-button module-button--secondary" type="button" onClick={() => void load(true)}>Refresh</button>
-      </div>
-      <Notice state={status} />{personal ? null : <p className="field-note">New work and rate times use the selected work location’s timezone ({timezone} for this location). Ambiguous or nonexistent local times are not accepted.</p>}{teamOnly && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
-      {on('hours') && !personal && capabilities.canViewWeeklyManagement && <ClockedInNow locationId={locationId} timezone={timezone} />}
-      {on('hours') && (!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
+      </div>}
+      <Notice state={status} />{personal || teamWeek ? null : <p className="field-note">New work and rate times use the selected work location’s timezone ({timezone} for this location). Ambiguous or nonexistent local times are not accepted.</p>}{teamOnly && !teamWeek && <p className="field-note">Review team work at {locationName}. <a href="/workspace?view=hours">Open my personal hours and unscheduled-work requests →</a></p>}
+      {teamWeek && <TeamHours initialLocationId={locationId} initialWeek={initialDate} {...(capabilities.canCreateManagerTime ? { addRecord: managerTimeForm } : {})}
+        onFix={(where, record) => { if (where === locationId) { setTab('exact'); void openWeeklyRecord({ kind: 'manager-log', record: { id: record.id } }); } else router.push(`/workforce?location=${where}`); }} />}
+      {(personal ? exactOpen : teamOnly ? tab === 'exact' : on('hours')) && (!teamOnly || capabilities.canViewWeeklyManagement) && <WeeklyWorkforceComparison initialDate={initialDate} locationId={locationId} timezone={timezone}
         managementScope={!personal && capabilities.canViewWeeklyManagement}
         headerAction={!personal && capabilities.canViewWeeklyManagement && capabilities.canCreateManagerTime
           ? <button type="button" className="module-button module-button--secondary" aria-expanded={recordOpen} aria-controls="manager-time-entry"
@@ -376,47 +433,22 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
         <section className="module-card"><h2>{teamOnly ? 'Team workforce access' : 'Personal workforce access'}</h2><p className="field-note">Management controls are hidden because the current server policy does not authorize them. {teamOnly ? 'Your own time logs and unscheduled-work requests remain in My Workspace.' : 'Your own time logs and unscheduled-work records remain available below.'}</p></section>
       ) : null}
 
-      {personal && !teamOnly && ownTimeLocation !== undefined && <ClockCard employeeLocationId={String(ownTimeLocation.id)}
-        locationId={String(ownTimeLocation.location_id)} timezone={String(ownTimeLocation.timezone ?? timezone)}
-        assignments={assignments} onSaved={() => load()} />}
-      <div className="module-grid module-grid--two" hidden={!on('hours')}>
-        {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "own")}>
-          <h2>{personal ? 'Enter your time' : 'Own Time Log'}</h2>
-          {personal && <p className="field-note">Choose your shift, then enter when you started and finished and any break.</p>}
-          <Field label="Work location"><select name="employee_location_id" value={personal ? String(ownTimeLocation?.id ?? '') : undefined} onChange={event => { if (personal) setOwnTimeLocationSelection(event.target.value); }}>{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
-          <Field label={personal ? 'Shift' : 'Shift assignment'}><select name="shift_assignment_id" key={personal ? String(ownTimeLocation?.id ?? '') : 'management-own-time'} required={personal}>{ownTimeAssignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{personal ? `${String(item.location_label ?? ownTimeLocation?.location_name ?? 'Authorized location')} · ${new Date(String(item.starts_at)).toLocaleString('en-US', { timeZone: String(item.timezone ?? timezone) })} · ${String(item.timezone ?? timezone)}` : `${valueOf(item, "local_date")} ${displayDateTime(item.starts_at)}`}</option>)}</select></Field>
-          {personal && ownTimeAssignments.length === 0 && <p className="field-note">You have no shift to log right now. For time outside your shifts, use Record extra hours.</p>}
-          <Field label="Start" error={timeErrors["time-own"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End" error={timeErrors["time-own"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
-          <Field label="Notes"><textarea name="notes" rows={3} /></Field>
-          <button className="module-button" disabled={busy || personal && ownTimeAssignments.length === 0} type="submit">{personal ? 'Save my time' : 'Submit Own Time'}</button>
-        </form>}
+      {personal && !teamOnly && <>
+        <ClockPanel controls={clockControls} />
+        <MyWeek reloadKey={weekKey + (clockControls.clock === null ? 0 : 1000)} onAskExtra={() => setOwnDialog('extra')} onForgot={() => setOwnDialog('time')} />
+        <div className="my-week__tools"><button type="button" className="text-link pnc-days__csv my-week__exact" aria-expanded={exactOpen} onClick={() => setExactOpen((open) => !open)}>{exactOpen ? 'Hide exact times' : 'Show exact times (to the second)'}</button>
+          <button className="module-button module-button--secondary" type="button" onClick={() => { void load(true); setWeekKey((key) => key + 1); void clockControls.refresh(); }}>Refresh</button></div>
+        {ownDialog === 'time' && <ModalDialog title="I forgot to clock in or out" sub="Enter when you started and finished a shift." onClose={() => setOwnDialog(null)}><Notice state={status} />{ownTimeForm}</ModalDialog>}
+        {ownDialog === 'extra' && <ModalDialog title="Ask for extra time" sub="Time outside your shift. A manager approves it." onClose={() => setOwnDialog(null)}><Notice state={status} />{ownExtraForm}</ModalDialog>}
+      </>}
+      <div className="module-grid module-grid--two" hidden={!(on('hours') || on('exact'))}>
+        {!teamOnly && !personal && ownTimeForm}
 
-        {capabilities.canCreateManagerTime && (recordOpen || personal || !capabilities.canViewWeeklyManagement) ? <form id="manager-time-entry" className="module-card module-form" onSubmit={(event) => void submitTimeLog(event, "location")}>
-          <h2>Manager Time Entry</h2>
-          <DiscoveryControls controller={peopleDiscovery} label="Search employees" />
-          <Field label="Employee"><select name="employee_location_id">{employeeLocations.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item,"label")} · {valueOf(item, "payroll_state")}</option>)}</select></Field>
-          <Field label="Shift assignment"><select name="shift_assignment_id">{assignments.map((item) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "local_date")} {displayDateTime(item.starts_at)}</option>)}</select></Field>
-          <Field label="Start" error={timeErrors["time-location"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End" error={timeErrors["time-location"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["time-location"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["time-location"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
-          <Field label="Notes"><textarea name="notes" rows={3} /></Field>
-          <button className="module-button" disabled={busy} type="submit">Submit Selected Employee Time</button>
-        </form> : null}
+        {capabilities.canCreateManagerTime && (recordOpen || personal || !capabilities.canViewWeeklyManagement) ? managerTimeForm : null}
       </div>
 
       <div className="module-grid module-grid--two" hidden={!on('requests')}>
-        {!teamOnly && <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "own")}>
-          <h2>{personal ? 'Record extra hours' : 'Own Unscheduled Work'}</h2>
-          {personal && <p className="field-note">Add hours you worked outside your scheduled shift. They are sent for review.</p>}
-          <Field label="Work location"><select name="employee_location_id">{ownLocations.map((item, index) => <option key={String(item.id)} value={String(item.id)}>{valueOf(item, "location_name") || `Authorized location ${index + 1}`}</option>)}</select></Field>
-          <Field label="Start" error={timeErrors["unscheduled-own"]?.starts_at}><input name="starts_at" type="datetime-local" /></Field>
-          <Field label="End" error={timeErrors["unscheduled-own"]?.ends_at}><input name="ends_at" type="datetime-local" /></Field>
-          <div className="segmented-fields"><Field label="Break start (optional)" error={timeErrors["unscheduled-own"]?.break_starts_at}><input name="break_starts_at" type="datetime-local" /></Field><Field label="Break end (optional)" error={timeErrors["unscheduled-own"]?.break_ends_at}><input name="break_ends_at" type="datetime-local" /></Field></div>
-          <Field label={personal ? 'What did you work on?' : 'Reason'}><textarea name="reason" rows={3} /></Field>
-          <button className="module-button" disabled={busy} type="submit">{personal ? 'Send for review' : 'Submit For Review'}</button>
-        </form>}
+        {!teamOnly && !personal && ownExtraForm}
 
         {capabilities.canCreateManagerUnscheduled ? <form className="module-card module-form" onSubmit={(event) => void submitUnscheduled(event, "location")}>
           <h2>Manager Unscheduled Entry</h2>
@@ -458,7 +490,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
 
       <div className="module-grid module-grid--two">
         {on('hours') && !teamOnly && <WorkList title={personal ? 'Your time records' : 'Own Time Logs'} items={ownTimeLogs} kind="own-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
-        {on('hours') && capabilities.canViewLocationRecords ? <WorkList title="Location Time Logs" items={locationTimeLogs} kind="manager-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
+        {((on('hours') && !teamWeek) || (teamOnly && tab === 'exact')) && capabilities.canViewLocationRecords ? <WorkList title="Location Time Logs" items={locationTimeLogs} kind="manager-log" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
         {on('requests') && !teamOnly && <WorkList title={personal ? 'Your extra-hours requests' : 'Own Unscheduled Work'} items={ownExceptions} kind="own-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} />}
         {on('requests') && capabilities.canReviewUnscheduled ? <WorkList title="Review Queue" items={reviewExceptions} kind="review-exception" onSelect={selection => { detailEpoch.current++; setSelected(selection); }} /> : null}
       </div>

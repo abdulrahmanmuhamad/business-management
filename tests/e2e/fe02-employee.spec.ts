@@ -144,7 +144,7 @@ test('FE02 own Hours and private advance request complete through employee perso
   const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'fe02-own-work-pay-worker'); await published(pool, target, employee); await published(pool, target, employee);
   const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
   try {
-    await page.goto(`/workforce?location=${loc}`); const time = form(page, 'Enter your time');
+    await page.goto(`/workforce?location=${loc}`); await page.getByRole('button', { name: 'I forgot to clock in or out' }).click(); const time = form(page, 'Enter your time');
     await expect(form(page, 'Manager Time Entry')).toHaveCount(0); await expect(form(page, 'Effective Hourly Rate')).toHaveCount(0);
     await expect(time.getByLabel('Work location').locator('option')).toHaveCount(2);
     const assignments = await (await context.request.get('/api/v1/me/schedule', { headers })).json() as { items: { id: string; location_id: string; state: string }[] };
@@ -163,7 +163,7 @@ test('FE02 own Hours and private advance request complete through employee perso
     await time.getByLabel('Start', { exact: true }).fill(start); await time.getByLabel('End', { exact: true }).fill(end);
     await time.getByLabel('Break start (optional)').fill(new Date(now - 25 * 60_000).toISOString().slice(0, 16)); await time.getByLabel('Break end (optional)').fill(new Date(now - 20 * 60_000).toISOString().slice(0, 16));
     const timeSaved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/time-logs' && response.request().method() === 'POST'); await time.getByRole('button', { name: 'Save my time' }).click(); expect((await timeSaved).status()).toBe(201);
-    await expect(page.getByRole('button').filter({ hasText: 'Time log' }).first()).toBeVisible(); await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
+    await expect(page.getByRole('button').filter({ hasText: 'Time log' }).first()).toBeVisible(); await page.getByRole('button', { name: 'Show exact times (to the second)' }).click(); await page.getByRole('button', { name: 'Refresh comparison', exact: true }).click();
     const totals = page.getByLabel('Complete filtered weekly totals', { exact: true }); await expect(totals.getByText('30m', { exact: true })).toBeVisible(); await expect(totals.getByText('5m', { exact: true })).toBeVisible(); await expect(totals.getByText('25m', { exact: true })).toBeVisible();
     await page.getByRole('button').filter({ hasText: 'Time log' }).first().click(); const timeProposal = form(page, 'Correct Record'); await timeProposal.getByRole('textbox', { name: 'Notes', exact: true }).fill('Retained synthetic hours proposal');
     await page.route(url => url.pathname === '/api/v1/me/time-logs', intercepted => intercepted.fulfill({ status: 503, json: { message: 'Synthetic hours transport failure' } }), { times: 1 });
@@ -318,7 +318,7 @@ for (const route of ['pay', 'workforce'] as const) test(`FE02 confirmed session 
   const held = new Promise<void>(resolve => { release = resolve; }), ready = new Promise<void>(resolve => { fetched = resolve; }), delivered = new Promise<void>(resolve => { finished = resolve; });
   try {
     await page.goto(`/${route}?location=${loc}`);
-    const action = route === 'pay' ? 'Send request' : 'Save my time';
+    const action = route === 'pay' ? 'Send request' : 'I forgot to clock in or out';
     const refresh = route === 'pay' ? 'Refresh' : 'Refresh';
     await expect(page.getByRole('button', { name: action, exact: true })).toBeVisible();
     await page.waitForLoadState('networkidle');
@@ -347,23 +347,24 @@ test('FE02 5c clock in and out keeps breaks inside the running shift', async ({ 
   const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
   try {
     await page.goto(`/workforce?location=${loc}`);
-    const clock = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Clock in / Clock out', exact: true }) });
-    await expect(clock.getByText('Your shift is on now')).toBeVisible();
+    const clock = page.getByRole('region', { name: 'Clock in / Clock out' });
+    await expect(clock.getByText(/Started .* ago/u)).toBeVisible();
     await clock.getByRole('button', { name: 'Clock in', exact: true }).click();
-    await expect(clock.getByText('Clocked in since')).toBeVisible();
+    await expect(clock.getByText(/On shift ·/u)).toBeVisible();
     await expect(clock.getByRole('button', { name: 'Clock in', exact: true })).toHaveCount(0);
     await page.reload();
-    await expect(clock.getByText('Clocked in since')).toBeVisible();
+    await expect(clock.getByText(/On shift ·/u)).toBeVisible();
     await clock.getByRole('button', { name: 'Start break', exact: true }).click();
     await expect(clock.getByText('On break since')).toBeVisible();
     await clock.getByRole('button', { name: 'End break', exact: true }).click();
-    await expect(clock.getByText('Breaks taken: 0')).toHaveCount(0);
+    await expect(clock.getByText(/On shift ·/u)).toBeVisible();
     await page.waitForTimeout(1500);
     const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/time-logs' && response.request().method() === 'POST');
     await clock.getByRole('button', { name: 'Clock out', exact: true }).click();
     expect((await saved).status()).toBe(201);
     await expect(page.getByRole('status').filter({ hasText: 'Clocked out. Your time is saved.' })).toBeVisible();
-    await expect(clock.getByRole('button', { name: 'Clock in', exact: true })).toBeVisible();
+    // The shift now has its time, so it is not offered again.
+    await expect(clock.getByText('Not clocked in')).toBeVisible();
     const logs = await (await context.request.get('/api/v1/me/time-logs', { headers })).json() as { items: unknown[] };
     expect(logs.items.length).toBeGreaterThan(0);
   } finally { await context.close(); await pool.end(); }
@@ -374,7 +375,7 @@ test('FE02 5d hours form shows the problem beside the field', async ({ browser }
   const employee = await createTenantActor(pool, target, 'employee', target.locations.slice(0, 2), 'fe02-field-errors-worker'); await published(pool, target, employee);
   const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
   try {
-    await page.goto(`/workforce?location=${loc}`); const time = form(page, 'Enter your time');
+    await page.goto(`/workforce?location=${loc}`); await page.getByRole('button', { name: 'I forgot to clock in or out' }).click(); const time = form(page, 'Enter your time');
     await time.getByLabel('Start', { exact: true }).fill('2026-11-07T09:00'); await time.getByLabel('End', { exact: true }).fill('2026-11-07T08:00');
     await time.getByRole('button', { name: 'Save my time' }).click();
     const end = time.getByLabel('End', { exact: true });
@@ -395,10 +396,10 @@ test('FE02 clock in and out under temporary coverage sends an unscheduled-work r
   const context = await actorContext(browser, employee, 'UTC'), page = await context.newPage();
   try {
     await page.goto(`/workforce?location=${loc}`);
-    const clock = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Clock in / Clock out', exact: true }) });
+    const clock = page.getByRole('region', { name: 'Clock in / Clock out' });
     await expect(clock.getByText('Your temporary coverage is on now')).toBeVisible();
     await clock.getByRole('button', { name: 'Clock in', exact: true }).click();
-    await expect(clock.getByText('Clocked in since')).toBeVisible();
+    await expect(clock.getByText(/On shift ·/u)).toBeVisible();
     await page.waitForTimeout(1500);
     const sent = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/me/unscheduled-work' && response.request().method() === 'POST');
     await clock.getByRole('button', { name: 'Clock out', exact: true }).click();

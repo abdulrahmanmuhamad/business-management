@@ -117,22 +117,22 @@ test('The clock is kept on the server: another device sees it, the start can be 
   try {
     const page = await phone.newPage();
     await page.goto(`/workforce?location=${location}`);
-    const clock = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Clock in / Clock out', exact: true }) });
+    const clock = page.getByRole('region', { name: 'Clock in / Clock out' });
     await clock.getByRole('button', { name: 'I started earlier' }).click();
     const earlier = new Date(Date.now() - 3600_000).toISOString().slice(0, 16);
     await clock.getByLabel('I started at').fill(earlier);
     await clock.getByRole('button', { name: 'Clock in', exact: true }).click();
-    await expect(clock.getByText('Clocked in since')).toBeVisible();
+    await expect(clock.getByText(/On shift ·/u)).toBeVisible();
     expect((await inspect.query<{ started_at: Date }>('SELECT started_at FROM bm.work_clocks WHERE membership_id=$1', [employee.membershipId])).rows[0]?.started_at.toISOString().slice(0, 16)).toBe(earlier);
 
     // Another device shows the same running clock.
     const other = await laptop.newPage();
     await other.goto(`/workforce?location=${location}`);
-    const otherClock = other.locator('section').filter({ has: other.getByRole('heading', { name: 'Clock in / Clock out', exact: true }) });
-    await expect(otherClock.getByText('Clocked in since')).toBeVisible();
+    const otherClock = other.getByRole('region', { name: 'Clock in / Clock out' });
+    await expect(otherClock.getByText(/On shift ·/u)).toBeVisible();
     await otherClock.getByRole('button', { name: 'Change start time' }).click();
     const later = new Date(Date.now() - 1800_000).toISOString().slice(0, 16);
-    await otherClock.getByRole('form', { name: 'Change start time' }).getByLabel('Start time').fill(later);
+    await otherClock.getByRole('form', { name: 'Change start time' }).getByLabel('I started at').fill(later);
     await otherClock.getByRole('button', { name: 'Save start time' }).click();
     await expect(other.getByRole('status').filter({ hasText: 'Start time changed.' })).toBeVisible();
 
@@ -141,7 +141,7 @@ test('The clock is kept on the server: another device sees it, the start can be 
     await ownerPage.goto(`/workforce?location=${location}`);
     const now = ownerPage.getByRole('region', { name: 'Clocked in now' });
     await expect(now).toContainText('clock-worker employee');
-    await expect(now).toContainText('Working');
+    await expect(now).toContainText('since');
 
     // Clock out on the phone (its copy is stale: it refreshes and still saves the time).
     await page.reload();
@@ -150,7 +150,8 @@ test('The clock is kept on the server: another device sees it, the start can be 
     expect((await saved).status()).toBe(201);
     await expect(page.getByRole('status').filter({ hasText: 'Clocked out. Your time is saved.' })).toBeVisible();
     await ownerPage.reload();
-    await expect(ownerPage.getByRole('region', { name: 'Clocked in now' })).toContainText('Nobody is clocked in right now.');
+    await expect(ownerPage.getByRole('table')).toBeVisible();
+    await expect(ownerPage.getByRole('region', { name: 'Clocked in now' })).toHaveCount(0);
   } finally {
     await Promise.all([phone.close(), laptop.close(), owner.close()]);
     await Promise.all([pool.end(), inspect.end()]);
@@ -167,12 +168,13 @@ test('Own time outside the shift is explained on the form; Lottery stays hidden 
   try {
     const page = await context.newPage();
     await page.goto(`/workforce?location=${location}`);
+    await page.getByRole('button', { name: 'I forgot to clock in or out' }).click();
     const time = page.locator('form').filter({ has: page.getByRole('heading', { name: 'Enter your time', exact: true }) });
     const start = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 16), end = new Date(Date.now() - 1800_000).toISOString().slice(0, 16);
     await time.getByLabel('Start', { exact: true }).fill(start);
     await time.getByLabel('End', { exact: true }).fill(end);
     await time.getByRole('button', { name: 'Save my time' }).click();
-    await expect(time.locator('.field-error')).toContainText('Enter times inside it; use Record extra hours for time outside it.');
+    await expect(time.locator('.field-error')).toContainText('Enter times inside it; use Ask for extra time for time outside it.');
     await expect(page.getByText('Access denied or revoked')).toHaveCount(0);
 
     // Lottery is off at this location: no tab, and no switch for an employee even by its own address.

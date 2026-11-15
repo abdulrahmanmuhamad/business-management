@@ -116,3 +116,86 @@ export function saveClock(storage: Pick<Storage, "setItem" | "removeItem"> | nul
     else storage?.setItem(storageKey(employeeLocationId), JSON.stringify(state));
   } catch { /* the clock then lives only on this page */ }
 }
+
+/* ---- Hours redesign (owner, 14 Nov 2026): clock in early, reminders on My day. ---- */
+
+/** Clock in opens this long before a shift starts (migration 141 enforces the same). */
+export const EARLY_CLOCK_IN_MS = 2 * 3600_000;
+
+/** One of the person's own published shifts, as the My hours read returns it. */
+export interface PlannedShift {
+  readonly id: string;
+  readonly locationId: string;
+  readonly locationName: string;
+  readonly timezone: string;
+  readonly employeeLocationId: string;
+  readonly startsAt: string;
+  readonly endsAt: string;
+  /** Time is already saved for this shift. */
+  readonly recorded: boolean;
+}
+
+/** The shift a clock-in would be for: one running now first, else the next one within the early window. */
+export function clockableShift(shifts: readonly PlannedShift[], now: number): PlannedShift | null {
+  const open = shifts.filter((shift) => !shift.recorded && Date.parse(shift.startsAt) - EARLY_CLOCK_IN_MS <= now && now < Date.parse(shift.endsAt));
+  const running = open.filter((shift) => Date.parse(shift.startsAt) <= now).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+  return running[0] ?? [...open].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0] ?? null;
+}
+
+export interface OpenClockLike {
+  readonly kind: ClockKind;
+  readonly source_id: string;
+  readonly source_starts_at: string;
+  readonly source_ends_at: string;
+  readonly started_at: string;
+  readonly break_started_at: string | null;
+  readonly stopped_at: string | null;
+  readonly location_id: string;
+}
+export interface ReminderMinutes { readonly clockIn: number; readonly clockOut: number }
+export type ClockReminder =
+  | { readonly kind: "clock_in_soon"; readonly shift: PlannedShift; readonly minutes: number }
+  | { readonly kind: "late"; readonly shift: PlannedShift; readonly minutes: number }
+  | { readonly kind: "on_shift"; readonly endsAt: string; readonly minutes: number }
+  | { readonly kind: "clock_out_soon"; readonly endsAt: string; readonly minutes: number }
+  | { readonly kind: "still_clocked_in"; readonly endsAt: string; readonly minutes: number };
+
+/**
+ * What the top card on My day should say now. minutes: until the start (clock_in_soon), late by (late), worked so far
+ * (on_shift), until the end (clock_out_soon) or past the end (still_clocked_in). Null when there is nothing to remind.
+ */
+export function clockReminder(shifts: readonly PlannedShift[], clock: OpenClockLike | null, now: number,
+  settings: (locationId: string) => ReminderMinutes): ClockReminder | null {
+  const whole = (ms: number) => Math.max(0, Math.floor(ms / 60_000));
+  if (clock !== null && clock.stopped_at === null) {
+    const end = Date.parse(clock.source_ends_at), minutes = settings(clock.location_id).clockOut;
+    if (now >= end) return { kind: "still_clocked_in", endsAt: clock.source_ends_at, minutes: whole(now - end) };
+    if (now >= end - minutes * 60_000) return { kind: "clock_out_soon", endsAt: clock.source_ends_at, minutes: Math.max(1, Math.ceil((end - now) / 60_000)) };
+    return { kind: "on_shift", endsAt: clock.source_ends_at, minutes: whole(now - Date.parse(clock.started_at)) };
+  }
+  if (clock !== null) return null;
+  const next = shifts.filter((shift) => !shift.recorded && now < Date.parse(shift.endsAt))
+    .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
+  if (next === undefined) return null;
+  const start = Date.parse(next.startsAt);
+  if (now >= start) return { kind: "late", shift: next, minutes: whole(now - start) };
+  if (now >= start - settings(next.locationId).clockIn * 60_000) return { kind: "clock_in_soon", shift: next, minutes: Math.max(1, Math.ceil((start - now) / 60_000)) };
+  return null;
+}
+
+/**
+ * Turns a stopped clock into the time record for its shift: the record runs from the shift start (or the real start if
+ * later) to the stop; minutes before the start and after the end are extra time to ask for.
+ */
+export function shiftRecordFromClock(clock: OpenClockLike & { readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[] },
+  stoppedAtNow: number): { readonly startsAt: string; readonly endsAt: string; readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[];
+    readonly early: { readonly startsAt: string; readonly endsAt: string } | null; readonly after: { readonly startsAt: string; readonly endsAt: string } | null } | null {
+  if (clock.stopped_at === null) return null;
+  const shiftStart = Date.parse(clock.source_starts_at), shiftEnd = Date.parse(clock.source_ends_at), real = Date.parse(clock.started_at);
+  const start = Math.max(real, shiftStart), end = Date.parse(clock.stopped_at);
+  if (!(end > start)) return null;
+  const breaks = clock.breaks.filter((item) => Date.parse(item.starts_at) >= start && Date.parse(item.ends_at) <= end && Date.parse(item.ends_at) > Date.parse(item.starts_at));
+  const early = shiftStart - real >= 60_000 ? { startsAt: instant(real), endsAt: instant(shiftStart) } : null;
+  const after = stoppedAtNow - shiftEnd >= 60_000 && end >= shiftEnd ? { startsAt: instant(shiftEnd), endsAt: instant(Math.floor(stoppedAtNow / 1000) * 1000) } : null;
+  return { startsAt: instant(start), endsAt: instant(end), breaks, early, after };
+}

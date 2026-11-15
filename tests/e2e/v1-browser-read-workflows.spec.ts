@@ -431,7 +431,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       has: ownerPage.getByRole("heading", { name: "Location Time Logs", exact: true })
     });
     await expect(locationLogs.locator(".record-row")).toHaveCount(1);
-    await ownerPage.getByRole("button", { name: "Rates", exact: true }).click();
+    await ownerPage.getByRole("button", { name: "Work locations", exact: true }).click();
     const relationshipForm=formWithHeading(ownerPage,"Add Employee To Location");
     await searchDiscovery(ownerPage,relationshipForm,"Search tenant members","Later-page relationship member","/api/v1/administration/discovery","membership");
     await selectFormOption(ownerPage,"Add Employee To Location","membership_id","Later-page relationship member · employee");
@@ -450,20 +450,19 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
       [target.tenantId,locationId,relationshipMembershipId]
     );
     expect(relationshipStored.rows).toEqual([{version:2,status:"active",payroll_state:"configured"}]);
-    await ownerPage.getByRole("button", { name: "Paydays", exact: true }).click();
-    const paydayForm=formWithHeading(ownerPage,"Payday Configuration");
-    await searchDiscovery(ownerPage,paydayForm,"Search employees","v1-browser-worker",`/api/v1/locations/${locationId}/discovery`,"person");
-    await selectFormOption(ownerPage,"Payday Configuration","employee_location_id","v1-browser-worker employee");
-    await paydayForm.getByLabel("Period start").fill("2026-09-22");await paydayForm.getByLabel("Period end").fill("2026-09-28");await paydayForm.getByLabel("Pay date").fill("2026-09-30");await paydayForm.getByLabel("Schedule label").fill("Weekly payroll");
-    await paydayForm.getByRole("button",{name:"Save Payday"}).click();await expect(ownerPage.getByText("Payday configuration accepted.",{exact:true})).toBeVisible();
-    await ownerPage.getByRole("button", { name: "Rates", exact: true }).click();
-    const rateForm=formWithHeading(ownerPage,"Effective Hourly Rate");await searchDiscovery(ownerPage,rateForm,"Search employees","v1-browser-worker",`/api/v1/locations/${locationId}/discovery`,"person");await selectFormOption(ownerPage,"Effective Hourly Rate","employee_location_id","v1-browser-worker employee");await expect(rateForm.getByText("V1 hourly earnings",{exact:true})).toBeVisible();await rateForm.getByLabel("Hourly rate").fill("18.500000");await rateForm.getByLabel("Effective at").fill("2026-09-25T00:00");await rateForm.getByRole("button",{name:"Save Rate"}).click();await expect(ownerPage.getByText("Effective rate configuration saved.",{exact:true})).toBeVisible();
-
-    await ownerPage.goto(`/pay?location=${locationId}`);await ownerPage.getByRole("button",{name:"Apply a payment",exact:true}).click();const allocationForm=formWithHeading(ownerPage,"Allocate Recorded Payroll Payment");await selectFormOption(ownerPage,"Allocate Recorded Payroll Payment","payout_id","v1-browser-worker employee · USD 50.00 · USD 50.00 remaining");await selectFormOption(ownerPage,"Allocate Recorded Payroll Payment","target","v1-browser-worker employee · Weekly payroll · 2026-09-22 to 2026-09-28");await allocationForm.getByLabel("Amount to allocate").fill("50.00");const allocationResponsePromise=ownerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pay-allocations`);await allocationForm.getByRole("button",{name:"Save Allocation"}).click();const allocationResponse=await allocationResponsePromise;expect(allocationResponse.status(),JSON.stringify(await allocationResponse.json())).toBe(201);
+    // Rates and pay schedules moved to the Pay page (owner, 14 Nov 2026).
+    await ownerPage.goto(`/pay?location=${locationId}`);
+    await expect(ownerPage.getByRole("heading", { name: "Pay", level: 1 })).toBeVisible();
+    await ownerPage.getByRole("navigation", { name: "Pay sections" }).getByRole("button", { name: "Pay setup", exact: true }).click();
+    const paySetup = ownerPage.getByRole("region", { name: "Pay setup" });
+    await paySetup.getByLabel("How often").selectOption("weekly");
+    await paySetup.getByLabel("Pay day").selectOption("4");
+    await paySetup.getByRole("button", { name: "Save pay settings" }).click();
+    await expect(ownerPage.getByText("Pay settings saved.", { exact: true })).toBeVisible();
 
     await workerPage.setViewportSize({ width: 390, height: 844 });
     await workerPage.goto(`/pay?location=${locationId}`);
-    await expect(workerPage.getByRole("heading", { name: "Your pay", exact: true })).toBeVisible();
+    await expect(workerPage.getByRole("heading", { name: "My pay", exact: true })).toBeVisible();
     const advanceForm = formWithHeading(workerPage, "Request an advance");
     await expect(advanceForm.getByLabel("Work location").locator("option")).toHaveCount(1);
     await advanceForm.getByLabel("Amount").fill("45.67");

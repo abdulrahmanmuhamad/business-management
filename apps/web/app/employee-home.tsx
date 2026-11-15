@@ -22,15 +22,15 @@ function Tasks({ locationId, date, showPos, showPnc }: { readonly locationId: st
 }
 
 function MyPay() {
-  const read = useAuthorizedRead<PageResult>('/api/v1/me/pay?limit=50');
-  const rows = (read.data?.items ?? []).filter(item => item.earned && item.due);
-  const sum = (key: 'earned' | 'paid' | 'due') => rows.reduce((total, item) => total + BigInt(String((item[key] as ApiRecord | undefined)?.minor_units ?? '0')), 0n);
-  const money = (key: 'earned' | 'paid' | 'due') => displayMoney({ currency: String((rows[0]?.[key] as ApiRecord | undefined)?.currency ?? 'USD'), minor_units: sum(key).toString() });
-  const next = rows.map(item => String(item.next_pay_date ?? '')).filter(Boolean).sort()[0];
+  // Pay redesign (owner, 14 Nov 2026): this pay period at each place, from hours × rate.
+  const read = useAuthorizedRead<{ readonly items?: readonly { readonly current: { readonly is_period: boolean; readonly earned_minor: string; readonly paid_minor: string; readonly due_minor: string; readonly period_end: string } }[] }>('/api/v1/me/pay-periods');
+  const rows = (read.data?.items ?? []).map(item => item.current).filter(item => item.is_period);
+  const money = (key: 'earned_minor' | 'paid_minor' | 'due_minor') => displayMoney({ currency: 'USD', minor_units: rows.reduce((total, item) => total + BigInt(item[key]), 0n).toString() });
+  const next = rows.map(item => item.period_end).sort()[0];
   return <section className="module-card" aria-labelledby="home-pay-heading"><div className="section-heading-row"><h2 id="home-pay-heading">My pay</h2><a className="text-link" href="/pay">Details →</a></div>
     {read.loading && <p role="status">Loading your pay…</p>}{read.error && <p role="alert">{read.error}</p>}
-    {read.data && (rows.length === 0 ? <p className="field-note">Your pay isn’t set up yet.</p> : <><p className="employee-pay-due"><span>Due this period</span><strong>{money('due')}</strong></p>
-      <dl className="metric-list"><div><dt>Earned</dt><dd>{money('earned')}</dd></div><div><dt>Payment recorded</dt><dd>{money('paid')}</dd></div>{next && <div><dt>Next payday</dt><dd>{next}</dd></div>}</dl></>)}
+    {read.data && (rows.length === 0 ? <p className="field-note">Your pay isn’t set up yet.</p> : <><p className="employee-pay-due"><span>Due this period</span><strong>{money('due_minor')}</strong></p>
+      <dl className="metric-list"><div><dt>Earned</dt><dd>{money('earned_minor')}</dd></div><div><dt>Payment recorded</dt><dd>{money('paid_minor')}</dd></div>{next && <div><dt>Next payday</dt><dd>{next}</dd></div>}</dl></>)}
   </section>;
 }
 

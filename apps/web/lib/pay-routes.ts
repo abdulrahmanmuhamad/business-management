@@ -1,0 +1,179 @@
+import {
+  databaseErrorCode, databaseErrorConstraint, decideAdvance, readMyPay, readPayAdvances, readPayPerson, readPaySettings, readTeamPay,
+  recordAdvancePaidBack, recordPay, savePaySettings, setPayRate, setPaySchedule, type PayFrequency, type PayMode
+} from "@bm/database";
+import { randomUUID } from "node:crypto";
+import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
+import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
+import { posJsonRequest, readPosJson } from "./pos-api";
+import { authenticatedContext, policyPool } from "./server-context";
+
+/** Pay redesign (owner, 14 Nov 2026), migration 142. Routes under /api/v1/pay and /api/v1/locations/:id/pay-settings. */
+const headers = { "cache-control": "no-store, private", pragma: "no-cache" };
+const success = (value: unknown, status = 200) => Response.json(value, { status, headers });
+const error = (code: string, status: number, message = "Pay is unavailable right now.") => success({ code, request_id: randomUUID(), message }, status);
+const invalid = () => error("INVALID_REQUEST", 400, "Check the values and try again.");
+const DATE = /^\d{4}-\d{2}-\d{2}$/u;
+const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
+  new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+const isId = (value: unknown): value is string => typeof value === "string" && uuidString(value) !== null;
+const minor = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}$/u.test(value);
+const frequencies: readonly PayFrequency[] = ["weekly", "biweekly", "semimonthly", "monthly"];
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+const keys = (value: object, expected: string) => Object.keys(value).sort().join(",") === expected;
+
+function refused(value: unknown): Response {
+  const code = databaseErrorCode(value), constraint = databaseErrorConstraint(value);
+  if (constraint === "pay_more_than_due") return error("STATE_CONFLICT", 409, "That is more than is still due for this pay period. Reload and check the amount.");
+  if (constraint === "pay_advance_overage") return error("STATE_CONFLICT", 409, "That is more than is left on the advance.");
+  if (constraint === "pay_advance_not_open") return error("STATE_CONFLICT", 409, "This advance is not open any more. Reload.");
+  if (constraint === "pay_settings_version_conflict") return error("STATE_CONFLICT", 409, "Someone else changed these settings. Reload and try again.");
+  if (code === "BM403" || code === "42501") return error("FORBIDDEN", 403, "You can't do this here. Ask the owner.");
+  if (code === "BM404") return error("NOT_FOUND", 404, "This is not available to you.");
+  if (["BM409", "40001", "23505"].includes(code)) return error("STATE_CONFLICT", 409, "Something changed. Reload and try again.");
+  if (["BM422", "22003", "22007", "22008", "22P02", "23514"].includes(code)) return error("INVALID_FIELDS", 422, "Check the values and try again.");
+  return error("UNAVAILABLE", 503);
+}
+
+async function context(request: Request, mutation: boolean) {
+  if (!(mutation ? requireSameOrigin(request) : requireSameOriginRead(request))) return error("FORBIDDEN", 403);
+  const value = await authenticatedContext().catch(() => undefined);
+  if (value === undefined) return error("UNAVAILABLE", 503);
+  if (value === null) return error("UNAUTHENTICATED", 401);
+  if (value.policy.tenantId === undefined || (value.policy.supportGrantId ?? null) !== null) return error("NOT_FOUND", 404);
+  const limited = mutation
+    ? consumeBusinessMutationRateLimit({ actorUserId: value.session.user.id, tenantId: value.policy.tenantId, operation: "payroll.pay.mutate" })
+    : consumeBusinessReadRateLimit({ actorUserId: value.session.user.id, tenantId: value.policy.tenantId, sessionId: value.session.session.id,
+        supportGrantId: null, locationId: "00000000-0000-0000-0000-000000000000", operation: "payroll.pay.read" });
+  if (!limited.allowed) return error("RATE_LIMITED", 429);
+  return { sessionId: value.session.session.id };
+}
+async function body(request: Request): Promise<Record<string, unknown> | null> {
+  if (new URL(request.url).searchParams.size !== 0 || !posJsonRequest(request)) return null;
+  const value = await readPosJson(request).catch(() => null);
+  return record(value) ? value : null;
+}
+const only = (query: URLSearchParams, allowed: readonly string[]) => [...query.keys()].every((key) => allowed.includes(key));
+
+/** GET /api/v1/pay/team?mode=payday|current|last|range&from=&through=[&location=] */
+export async function teamPayGET(request: Request) {
+  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, mode = query.get("mode"), from = query.get("from"), through = query.get("through"), raw = query.get("location");
+  const location = raw === null || raw === "" ? null : uuidString(raw);
+  if (!["payday", "current", "last", "range"].includes(mode ?? "") || !isDate(from) || !isDate(through) || from > through ||
+      (raw !== null && raw !== "" && location === null) || !only(query, ["mode", "from", "through", "location"])) return invalid();
+  try { return success(await readTeamPay(policyPool(), { sessionId: ctx.sessionId, locationId: location, mode: mode as PayMode, from, through })); }
+  catch (e) { return refused(e); }
+}
+
+/** GET /api/v1/pay/person?employee_location=&from=&through= */
+export async function payPersonGET(request: Request) {
+  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, rel = query.get("employee_location"), from = query.get("from"), through = query.get("through");
+  if (!isId(rel) || !isDate(from) || !isDate(through) || from > through || !only(query, ["employee_location", "from", "through"])) return invalid();
+  try { return success(await readPayPerson(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: rel, from, through })); }
+  catch (e) { return refused(e); }
+}
+
+/** POST /api/v1/pay/record (idempotency-key) { employee_location_id, from, through, amount_minor, method, check_number, evidence_ids, advance_id, advance_minor } */
+export async function payRecordPOST(request: Request) {
+  const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
+  const key = idempotencyKey(request), input = await body(request);
+  if (key === null || input === null || !keys(input, "advance_id,advance_minor,amount_minor,check_number,employee_location_id,evidence_ids,from,method,through") ||
+      !isId(input.employee_location_id) || !isDate(input.from) || !isDate(input.through) || !minor(input.amount_minor) ||
+      !(input.method === null || input.method === "Cash" || input.method === "Check") ||
+      !(input.check_number === null || (typeof input.check_number === "string" && input.check_number.length <= 40)) ||
+      !Array.isArray(input.evidence_ids) || input.evidence_ids.length > 5 || !input.evidence_ids.every(isId) ||
+      !(input.advance_id === null || isId(input.advance_id)) || !(input.advance_minor === null || minor(input.advance_minor))) return invalid();
+  try {
+    return success(await recordPay(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: input.employee_location_id, from: input.from, through: input.through,
+      amountMinor: input.amount_minor, method: input.method as "Cash" | "Check" | null, checkNumber: input.check_number as string | null,
+      evidenceIds: input.evidence_ids as string[], advanceId: input.advance_id as string | null, advanceMinor: input.advance_minor as string | null, key }), 201);
+  } catch (e) { return refused(e); }
+}
+
+/** POST /api/v1/pay/rate { employee_location_id, hourly_rate, effective_from } */
+export async function payRatePOST(request: Request) {
+  const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (input === null || !keys(input, "effective_from,employee_location_id,hourly_rate") || !isId(input.employee_location_id) ||
+      typeof input.hourly_rate !== "string" || !/^\d{1,5}(\.\d{1,4})?$/u.test(input.hourly_rate) || !isDate(input.effective_from)) return invalid();
+  try { return success(await setPayRate(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: input.employee_location_id, hourlyRate: input.hourly_rate, effectiveFrom: input.effective_from })); }
+  catch (e) { return refused(e); }
+}
+
+/** POST /api/v1/pay/schedule { employee_location_ids, frequency|null, pay_weekday|null, anchor|null } */
+export async function paySchedulePOST(request: Request) {
+  const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (input === null || !keys(input, "anchor,employee_location_ids,frequency,pay_weekday") || !Array.isArray(input.employee_location_ids) ||
+      input.employee_location_ids.length === 0 || input.employee_location_ids.length > 500 || !input.employee_location_ids.every(isId) ||
+      !(input.frequency === null || frequencies.includes(input.frequency as PayFrequency)) ||
+      !(input.pay_weekday === null || (Number.isSafeInteger(input.pay_weekday) && Number(input.pay_weekday) >= 1 && Number(input.pay_weekday) <= 7)) ||
+      !(input.anchor === null || isDate(input.anchor))) return invalid();
+  try {
+    return success(await setPaySchedule(policyPool(), { sessionId: ctx.sessionId, employeeLocationIds: input.employee_location_ids as string[],
+      frequency: input.frequency as PayFrequency | null, payWeekday: input.pay_weekday as number | null, anchor: input.anchor as string | null }));
+  } catch (e) { return refused(e); }
+}
+
+/** GET / POST /api/v1/locations/:id/pay-settings */
+export async function paySettingsRoute(request: Request, route: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await route.params;
+  if (uuidString(locationId) === null) return error("NOT_FOUND", 404);
+  const mutation = request.method === "POST";
+  const ctx = await context(request, mutation); if (ctx instanceof Response) return ctx;
+  if (!mutation) {
+    try { return success(await readPaySettings(policyPool(), { sessionId: ctx.sessionId, locationId })); } catch (e) { return refused(e); }
+  }
+  const input = await body(request);
+  if (input === null || !keys(input, "default_anchor,default_frequency,default_pay_weekday,expected_version,overtime_after_hours,overtime_enabled,overtime_multiplier,rate_managers") ||
+      typeof input.overtime_enabled !== "boolean" || typeof input.overtime_after_hours !== "string" || !/^\d{1,3}(\.\d{1,2})?$/u.test(input.overtime_after_hours) ||
+      typeof input.overtime_multiplier !== "string" || !/^\d(\.\d{1,2})?$/u.test(input.overtime_multiplier) ||
+      !(input.default_frequency === null || frequencies.includes(input.default_frequency as PayFrequency)) ||
+      !(input.default_pay_weekday === null || (Number.isSafeInteger(input.default_pay_weekday) && Number(input.default_pay_weekday) >= 1 && Number(input.default_pay_weekday) <= 7)) ||
+      !(input.default_anchor === null || isDate(input.default_anchor)) ||
+      !(input.rate_managers === null || (Array.isArray(input.rate_managers) && input.rate_managers.length <= 200 && input.rate_managers.every(isId))) ||
+      !Number.isSafeInteger(input.expected_version) || Number(input.expected_version) < 0) return invalid();
+  try {
+    return success(await savePaySettings(policyPool(), { sessionId: ctx.sessionId, locationId, overtimeEnabled: input.overtime_enabled,
+      overtimeAfterHours: input.overtime_after_hours, overtimeMultiplier: input.overtime_multiplier, defaultFrequency: input.default_frequency as PayFrequency | null,
+      defaultPayWeekday: input.default_pay_weekday as number | null, defaultAnchor: input.default_anchor as string | null,
+      rateManagers: input.rate_managers as string[] | null, expectedVersion: Number(input.expected_version) }));
+  } catch (e) { return refused(e); }
+}
+
+/** GET /api/v1/pay/advances (owner only) */
+export async function payAdvancesGET(request: Request) {
+  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  if (new URL(request.url).searchParams.size !== 0) return invalid();
+  try { return success(await readPayAdvances(policyPool(), { sessionId: ctx.sessionId })); } catch (e) { return refused(e); }
+}
+
+/** POST /api/v1/pay/advances/decide (idempotency-key) { advance_id, approve } (owner only) */
+export async function payAdvanceDecidePOST(request: Request) {
+  const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
+  const key = idempotencyKey(request), input = await body(request);
+  if (key === null || input === null || !keys(input, "advance_id,approve") || !isId(input.advance_id) || typeof input.approve !== "boolean") return invalid();
+  try { return success(await decideAdvance(policyPool(), { sessionId: ctx.sessionId, advanceId: input.advance_id, approve: input.approve, key })); }
+  catch (e) { return refused(e); }
+}
+
+/** POST /api/v1/pay/advances/paid-back (idempotency-key) { advance_id, amount_minor, paid_on, how, note } (owner only) */
+export async function payAdvancePaidBackPOST(request: Request) {
+  const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
+  const key = idempotencyKey(request), input = await body(request);
+  if (key === null || input === null || !keys(input, "advance_id,amount_minor,how,note,paid_on") || !isId(input.advance_id) || !minor(input.amount_minor) ||
+      !isDate(input.paid_on) || (input.how !== "cash" && input.how !== "pay") || !(input.note === null || (typeof input.note === "string" && input.note.length <= 400))) return invalid();
+  try {
+    return success(await recordAdvancePaidBack(policyPool(), { sessionId: ctx.sessionId, advanceId: input.advance_id, amountMinor: input.amount_minor,
+      paidOn: input.paid_on, how: input.how, note: input.note as string | null, key }), 201);
+  } catch (e) { return refused(e); }
+}
+
+/** GET /api/v1/me/pay-periods: my pay, per place I work. */
+export async function myPayPeriodsGET(request: Request) {
+  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  if (new URL(request.url).searchParams.size !== 0) return invalid();
+  try { return success(await readMyPay(policyPool(), { sessionId: ctx.sessionId })); } catch (e) { return refused(e); }
+}

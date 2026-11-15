@@ -950,3 +950,51 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
   .team-hours__actions { width: 100%; }
   .team-hours__actions .module-button { flex: 1 1 auto; }
 }
+
+/* Pay redesign (owner, 14 Nov 2026). */
+.pay-due-box { background: var(--navy) !important; color: #fff; border-color: var(--navy) !important; }
+.pay-due-box span { color: rgba(255, 255, 255, .85) !important; }
+.pay-row__action { white-space: nowrap; }
+.pay-row__action .module-button { min-height: 40px; padding: 0 14px; }
+.pay-sum { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; background: var(--surface-2); border-radius: 12px; padding: 12px 14px; font-variant-numeric: tabular-nums; }
+.pay-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -6px; }
+.pay-chip { min-height: 40px; padding: 0 12px; border: 1px solid var(--control-border); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.pay-advance-take { display: flex; gap: 10px; align-items: flex-start; background: var(--warning-bg); border: 1px solid var(--warning-border); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+.pay-advance-take input { width: 22px; height: 22px; margin: 0; flex: none; }
+.pay-advance-take small { display: block; color: var(--muted-text); font-size: 12px; }
+.pay-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.pay-after { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); font-size: 14px; }
+.pay-total-line { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding: 8px 0; font-variant-numeric: tabular-nums; }
+.pay-advance { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.pay-advance .field-note { margin: 0; }
+.my-pay__hero { border-radius: var(--radius-card); background: var(--navy); color: #fff; padding: var(--space-4); display: grid; gap: 6px; }
+.my-pay__hero h2 { margin: 0; font-size: 14px; font-weight: 600; opacity: .9; color: inherit; }
+.my-pay__big { font-size: 2rem; font-variant-numeric: tabular-nums; }
+.my-pay__pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.my-pay__pair > div { background: rgba(255, 255, 255, .14); border-radius: 10px; padding: 8px 10px; display: grid; }
+.my-pay__pair span { font-size: 12px; opacity: .9; }
+.my-pay__pair .my-pay__due { background: #fff; color: var(--navy); }
+.my-pay__card { border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); padding: var(--space-4); display: grid; gap: 6px; }
+.my-pay__card h2 { margin: 0 0 4px; font-size: 1.05rem; }
+.my-pay__days { list-style: none; margin: 0; padding: 0; display: grid; }
+.my-pay__days li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.my-pay__payment { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.my-pay__past-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.my-pay__past-row > span { display: grid; gap: 2px; }
+.my-pay__past-row > span:last-child { text-align: right; justify-items: end; }
+.my-pay__past-row small { color: var(--muted-text); font-size: 12px; }
+@media (max-width: 720px) {
+  .pay-table, .pay-table tbody, .pay-table tfoot { display: block; }
+  .pay-table thead { display: none; }
+  .pay-table tbody tr, .pay-table tfoot tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 10px 14px; margin-bottom: 8px; }
+  .pay-table th, .pay-table td { border: 0; padding: 0; background: none; text-align: left; }
+  .pay-table tbody td[data-label="Pay period"], .pay-table tbody td[data-label="Rate"], .pay-table tbody td[data-label="Hours"], .pay-table tbody td[data-label="Earned"], .pay-table tbody td[data-label="Paid"] { display: none; }
+  .pay-table tbody td[data-label="Still due"] { grid-column: 2; grid-row: 1; text-align: right; }
+  .pay-table tbody td[data-label="Location"] { grid-column: 1 / -1; font-size: 13px; color: var(--muted-text); }
+  .pay-table tbody td.pay-row__action { grid-column: 2; }
+  .pay-table tfoot tr { grid-template-columns: repeat(2, auto); justify-content: space-between; font-weight: 700; }
+  .pay-table tfoot th { grid-column: 1 / -1; }
+  .pay-table tfoot td:nth-of-type(1), .pay-table tfoot td:nth-of-type(2), .pay-table tfoot td:nth-of-type(3) { display: none; }
+  .pay-table tfoot td:empty { display: none; }
+}

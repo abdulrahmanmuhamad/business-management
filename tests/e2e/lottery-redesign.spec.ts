@@ -44,7 +44,7 @@ test('Lottery redesign: scratch-off table, day totals with over / short, owner m
     await expect(lottery.getByLabel('Lotto sales register')).toHaveAttribute('placeholder', 'Register');
     await expect(lottery.getByLabel('Lotto sales actual')).toHaveAttribute('placeholder', 'Actual');
     await expect(lottery.locator('.lottery-day__cap').first()).toBeVisible();
-    await expect(lottery.getByRole('region', { name: 'Report photos' }).getByLabel('Lottery machine report: choose photos')).toHaveCount(0);
+    await expect(lottery.getByRole('region', { name: 'Report photos' })).toHaveCount(0);
     await lottery.getByLabel('Lotto sales register').fill('1236.00');
     await lottery.getByLabel('Lotto sales actual').fill('1240.00');
     await lottery.getByLabel('Scratch-off register').fill('35.00');
@@ -68,7 +68,8 @@ test('Lottery redesign: scratch-off table, day totals with over / short, owner m
     await expect(lottery.getByRole('form', { name: 'Lottery and scratch-off' }).getByRole('status').filter({ hasText: '✓ Ready' })).toHaveCount(2, { timeout: 60_000 });
     await lottery.getByRole('button', { name: 'Save day' }).click();
     await expect(page.getByText('Lottery day saved.')).toBeVisible();
-    await expect(lottery.getByRole('region', { name: 'Report photos' })).toContainText('Both added');
+    await expect(lottery.getByRole('region', { name: 'Report photos' })).toHaveCount(0);
+    await expect(lottery.getByRole('group', { name: 'Register report', exact: true })).toContainText('1 saved');
     await page.screenshot({ path: info.outputPath('day-totals.png'), fullPage: true });
     expect(await noSideScroll(page)).toBe(true);
 

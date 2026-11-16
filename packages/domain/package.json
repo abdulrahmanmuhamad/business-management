@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./dist/index.js"
+    },
+    "./fuel-ledger": {
+      "types": "./src/fuel-ledger.ts",
+      "import": "./dist/fuel-ledger.js"
     }
   },
   "types": "./src/index.ts",

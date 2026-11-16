@@ -88,6 +88,8 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   // PNC reports sit directly after POS reports for every role that has them.
   const pnc: ShellNavigationItem = { id: "pnc", label: "PNC reports", href: `${moduleHref("/operations", selection)}${selection ? "&" : "?"}module=pnc` };
   const grouped = (group: NonNullable<ShellNavigationItem['group']>, item: ShellNavigationItem): ShellNavigationItem => ({ ...item, group });
+  // Documents (owner, 16 Nov 2026): every location's files and the Company area, for everyone.
+  const documents: ShellNavigationItem = { id: "documents", label: "Documents", href: moduleHref("/documents", selection) };
   if (role === "employee") {
     return [
       grouped('Today', home),
@@ -96,6 +98,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
       grouped('Me', schedule),
       grouped('Me', { id: "workforce", label: "My hours", href: moduleHref("/workforce", selection) }),
       grouped('Me', pay),
+      grouped('Me', documents),
       grouped('Reports', pos),
       grouped('Reports', pnc),
       notifications
@@ -122,7 +125,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   if (role === 'manager') return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
-    grouped('Business', reports), grouped('Business', vendors),
+    grouped('Business', reports), grouped('Business', vendors), grouped('Business', documents),
     grouped('Setup', settings), grouped('Setup', administration),
     grouped('Me', workspace),
     notifications
@@ -130,7 +133,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
-    grouped('Business', reports), grouped('Business', vendors),
+    grouped('Business', reports), grouped('Business', vendors), grouped('Business', documents),
     grouped('Business', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` }),
     grouped('Business', { id: 'people', label: 'People & access', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
     grouped('Setup', settings), grouped('Setup', administration),

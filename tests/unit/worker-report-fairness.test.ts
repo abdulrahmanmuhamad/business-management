@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 const mocks = vi.hoisted(() => {
   const idle = () => vi.fn(async () => ({ status: 'idle' }));
   return {
-    foundation: idle(), notification: idle(), voidSummary: idle(), posReminder: idle(), guests: idle(), enqueue: idle(),
+    foundation: idle(), notification: idle(), voidSummary: idle(), posReminder: idle(), guests: idle(), cash: vi.fn(async () => 0), enqueue: idle(),
     verificationEnqueue: idle(), verification: idle(), evidence: idle(),
     reconciliation: idle(), reporting: idle(), pnc: idle(), end: vi.fn(async () => {})
   };
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('@bm/database', () => ({
   createDatabasePool: () => ({ end: mocks.end }), databaseErrorCode: () => 'UNKNOWN',
   processOneFoundationDelivery: mocks.foundation, processOneNotificationEvent: mocks.notification,
-  scheduleOneVoidSummary: mocks.voidSummary, scheduleOnePosReportReminder: mocks.posReminder, endDueGuests: mocks.guests, processOneEvidenceJobEnqueue: mocks.enqueue,
+  scheduleOneVoidSummary: mocks.voidSummary, scheduleOnePosReportReminder: mocks.posReminder, endDueGuests: mocks.guests, convertDueWeekendCash: mocks.cash, processOneEvidenceJobEnqueue: mocks.enqueue,
   processOneEvidenceVerificationJobEnqueue: mocks.verificationEnqueue,
   processOneEvidenceNoopJob: mocks.evidence, processOnePncReconciliation: mocks.reconciliation,
   processOneOperationalReport: mocks.reporting, notificationDispatchHealthy: async () => true,

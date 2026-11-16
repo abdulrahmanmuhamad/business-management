@@ -22,6 +22,7 @@ export type BusinessMutationOperation =
   | "documents.write"
   | "documents.upload"
   | "documents.part"
+  | "cash.write"
   | "pnc.reconciliation.mutate"
   | "operations.lottery.mutate"
   | "operations.ebt.mutate"

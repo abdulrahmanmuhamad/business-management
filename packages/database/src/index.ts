@@ -60,6 +60,7 @@ export * from "./lottery-days.js";
 export * from "./sales-history.js";
 export * from "./guests.js";
 export * from "./documents.js";
+export * from "./cash.js";
 export * from "./pnc-days.js";
 export * from "./vendors.js";
 export * from "./hours.js";

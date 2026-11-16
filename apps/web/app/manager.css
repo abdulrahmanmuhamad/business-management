@@ -65,5 +65,8 @@
   .shift-panel { position: static; }
 }
 .shift-bulk { margin-bottom: var(--space-3); }
+.shift-autocopy { margin-bottom: var(--space-3); }
+.shift-autocopy__row { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; cursor: pointer; }
+.shift-autocopy__row input { width: 1.25rem; height: 1.25rem; flex: none; }
 .shift-need { border: 1px solid var(--border, var(--control-border)); border-radius: .5rem; margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); }
 .shift-need legend { font-size: var(--text-sm); padding: 0 var(--space-1); }

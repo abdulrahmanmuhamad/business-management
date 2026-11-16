@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   databaseErrorCode, discardCalendarDrafts, copyCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, removeShiftAssignment, endDuplicateLocationRecord, listShiftsOutsideCalendar, removeShiftsOutsideCalendar, saveCalendarDraft,
-  setCalendarDayNeed, setCalendarPattern, type CalendarShiftInput
+  setCalendarDayNeed, setCalendarPattern, readCalendarAutocopy, setCalendarAutocopy, type CalendarShiftInput
 } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
@@ -248,4 +248,18 @@ export async function outsideCalendarRemoveRoute(request: Request, context: { pa
     if (['BM409', '40001'].includes(databaseErrorCode(e))) return error('STATE_CONFLICT', 409, 'The schedule changed. Refresh and try again.');
     return failure(e);
   }
+}
+
+/** GET reads the automatic "copy last week" switch; PUT { enabled } turns it on or off for this location. */
+export async function calendarAutocopyRoute(request: Request, context: { params: Promise<{ locationId: string }> }) {
+  const { locationId } = await context.params;
+  if (uuidString(locationId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  try {
+    if (request.method === 'GET') return response(await readCalendarAutocopy(policyPool(), { sessionId: c.session.session.id, locationId }));
+    if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+    const body = await readPosJson(request).catch(() => null);
+    if (!record(body) || !keysAre(body, 'enabled') || typeof body.enabled !== 'boolean') return error('INVALID_REQUEST', 400);
+    return response(await setCalendarAutocopy(policyPool(), { sessionId: c.session.session.id, locationId, enabled: body.enabled }));
+  } catch (e) { return failure(e); }
 }

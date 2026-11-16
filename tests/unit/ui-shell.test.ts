@@ -81,8 +81,9 @@ describe("BM-023 role labels and navigation", () => {
     expect(new Set(navigation.map(item => item.id)).size).toBe(navigation.length);
     expect(navigation.filter(item => item.id !== 'notifications').map(item => `${item.group}: ${item.label}`)).toEqual([
       'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay', 'Team: Guests',
-      'Business: Reports', 'Business: Vendors', 'Business: Locations', 'Business: People & access', 'Setup: Location settings', 'Setup: Operational setup', 'Me: My workspace']);
-    expect(navigation.some(item => item.id === 'documents')).toBe(false);
+      'Business: Reports', 'Business: Vendors', 'Business: Documents', 'Business: Locations', 'Business: People & access', 'Setup: Location settings', 'Setup: Operational setup', 'Me: My workspace']);
+    // Documents (owner, 16 Nov 2026).
+    expect(navigation.find(item => item.id === 'documents')?.href).toBe('/documents?location=all');
   });
   it("formats every approved shell role", () => {
     expect(roleLabel("primary_owner")).toBe("Primary Owner");
@@ -95,7 +96,7 @@ describe("BM-023 role labels and navigation", () => {
   it("keeps employee navigation reduced and excludes administration", () => {
     const labels = shellNavigation("employee").map((item) => item.label);
     expect(labels).toEqual([
-      "Home", "Transactions", "My entries", "My schedule", "My hours", "My pay", "POS reports", "PNC reports", "Notifications"
+      "Home", "Transactions", "My entries", "My schedule", "My hours", "My pay", "Documents", "POS reports", "PNC reports", "Notifications"
     ]);
     expect(shellNavigation("employee").find((item) => item.id === "my_entries")?.href).toBe("/my-entries");
     expect(labels).not.toContain("Administration");
@@ -108,13 +109,13 @@ describe("BM-023 role labels and navigation", () => {
     expect(navigation.find((item) => item.id === "operations")?.href).toBe("/operations?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "workforce")?.href).toBe("/workforce?location=00000000-0000-4000-8000-000000000101");
     expect(navigation.find((item) => item.id === "reports")?.href).toBe("/reports?location=00000000-0000-4000-8000-000000000101");
-    expect(navigation.some((item) => item.id === "documents")).toBe(false);
+    expect(navigation.find((item) => item.id === "documents")?.href).toBe("/documents?location=00000000-0000-4000-8000-000000000101");
   });
   it('keeps the manager location hierarchy and personal workspace distinct', () => {
     const navigation = shellNavigation('manager', 'location-a');
     expect(navigation.slice(0, 7).map(item => item.label)).toEqual(['Overview', 'Operations', 'POS reports', 'PNC reports', 'Schedule', 'Hours', 'Pay']);
     expect(navigation.find(item => item.id === 'my_entries')?.href).toBe('/workspace?location=location-a');
-    expect(navigation.some(item => item.id === 'documents')).toBe(false);
+    expect(navigation.find(item => item.id === 'documents')?.href).toBe('/documents?location=location-a');
     expect(shellNavigation('partner').find(item => item.id === 'administration')?.href).toBe('/administration');
   });
 });

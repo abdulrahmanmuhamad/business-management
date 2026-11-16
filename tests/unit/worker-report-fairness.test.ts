@@ -24,6 +24,9 @@ vi.mock('@bm/integrations', () => ({
 vi.mock('../../apps/worker/src/evidence-verification.js', () => ({
   processOneEvidenceVerificationWork: mocks.verification
 }));
+vi.mock('../../apps/worker/src/fuel-reconciliation.js', () => ({
+  saveDueFuelReconciliations: vi.fn(async () => 0)
+}));
 vi.mock('../../apps/worker/src/pnc-ingestion.js', () => ({
   processOnePncIngestionWork: mocks.pnc, syntheticPncAdapter: { kind: 'synthetic' }
 }));

@@ -21,6 +21,7 @@ import { createLocalPrivateObjectStorage,createCaptureNotificationTransport,crea
 import { processOneNotificationDispatch } from './notifications.js';
 import type { WorkerConfig } from "./config.js";
 import { processOneEvidenceVerificationWork } from "./evidence-verification.js";
+import { saveDueFuelReconciliations } from "./fuel-reconciliation.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
   // Delivery failures retain QA-06 semantics; database recovery cannot clear them.
@@ -33,6 +34,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let polling: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  let nextFuelCheck = 0;
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
   const evidenceStorage = config.enabled
     ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
@@ -79,6 +81,12 @@ export function createWorkerRuntime(config: WorkerConfig) {
       await scheduleOnePosReportReminder(pool);
       // Guest employees whose end time has passed lose their access.
       await endDueGuests(pool);
+      // Documents: last month's fuel table, saved once and again when it changes (checked every 10 minutes).
+      if (evidenceStorage !== undefined && Date.now() >= nextFuelCheck) {
+        nextFuelCheck = Date.now() + 10 * 60_000;
+        await saveDueFuelReconciliations(pool, evidenceStorage).catch((error: unknown) =>
+          console.error("BM worker fuel reconciliation failed", { code: databaseErrorCode(error) }));
+      }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await processOneNotificationDispatch(pool,notificationTransport):{status:'idle'};
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);

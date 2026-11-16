@@ -12,7 +12,7 @@ import {
   type StoredPrivateObject
 } from "../private-object-storage.js";
 
-const maximumByteSize = BigInt(maximumEvidenceByteSize);
+const defaultMaximumByteSize = BigInt(maximumEvidenceByteSize);
 export const localPrivateObjectStorageProvider = "local-private";
 
 export class PrivateObjectIntegrityError extends Error {
@@ -38,7 +38,7 @@ function privatePath(root: string, key: string): string {
   return candidate;
 }
 
-async function digestFile(path: string): Promise<{ readonly byteSize: bigint; readonly sha256: string }> {
+async function digestFile(path: string, maximumByteSize: bigint = defaultMaximumByteSize): Promise<{ readonly byteSize: bigint; readonly sha256: string }> {
   const digest = createHash("sha256");
   let byteSize = 0n;
   for await (const chunk of createReadStream(path)) {
@@ -66,7 +66,7 @@ async function writeChunkFully(
   return position + offset;
 }
 
-async function putLocal(root: string, input: PrivateObjectWrite): Promise<StoredPrivateObject> {
+async function putLocal(root: string, input: PrivateObjectWrite, maximumByteSize: bigint): Promise<StoredPrivateObject> {
   if (input.expectedByteSize < 1n || input.expectedByteSize > maximumByteSize ||
       !isCanonicalSha256(input.expectedSha256)) {
     throw new TypeError("Expected private object integrity metadata is invalid.");
@@ -104,7 +104,7 @@ async function putLocal(root: string, input: PrivateObjectWrite): Promise<Stored
       await link(temporary, destination);
     } catch (error) {
       if (error === null || typeof error !== "object" || !("code" in error) || error.code !== "EEXIST") throw error;
-      const existing = await digestFile(destination);
+      const existing = await digestFile(destination, maximumByteSize);
       if (existing.byteSize !== byteSize || existing.sha256 !== sha256) throw new PrivateObjectConflictError();
     }
     return {
@@ -123,11 +123,11 @@ async function putLocal(root: string, input: PrivateObjectWrite): Promise<Stored
   }
 }
 
-async function openLocal(root: string, key: string): Promise<PrivateObjectRead> {
+async function openLocal(root: string, key: string, maximumByteSize: bigint): Promise<PrivateObjectRead> {
   const path = privatePath(root, key);
   const file = await stat(path);
   if (!file.isFile()) throw new PrivateObjectIntegrityError("Private object reference is not a regular file.");
-  const integrity = await digestFile(path);
+  const integrity = await digestFile(path, maximumByteSize);
   if (integrity.byteSize < 1n) throw new PrivateObjectIntegrityError("Private object is empty.");
   return {
     mediaType: "application/octet-stream",
@@ -137,11 +137,13 @@ async function openLocal(root: string, key: string): Promise<PrivateObjectRead> 
 }
 
 /** Local development/test storage only. No durability, backup, or production claim is made. */
-export function createLocalPrivateObjectStorage(rootDirectory: string): PrivateObjectStorage {
+export function createLocalPrivateObjectStorage(rootDirectory: string, options: { readonly maximumByteSize?: number } = {}): PrivateObjectStorage {
   if (!isAbsolute(rootDirectory)) throw new TypeError("Local private object root must be absolute.");
   const root = resolve(rootDirectory);
+  // Documents (migration 148) allow files up to 50 MB; evidence keeps its own limit.
+  const maximumByteSize = options.maximumByteSize === undefined ? defaultMaximumByteSize : BigInt(options.maximumByteSize);
   return createPrivateObjectStorage({
-    put: (input) => putLocal(root, input),
-    open: (key) => openLocal(root, key)
+    put: (input) => putLocal(root, input, maximumByteSize),
+    open: (key) => openLocal(root, key, maximumByteSize)
   });
 }

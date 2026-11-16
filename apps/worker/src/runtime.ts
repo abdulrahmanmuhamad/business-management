@@ -13,6 +13,7 @@ import {
   scheduleOnePosReportReminder,
   endDueGuests,
   convertDueWeekendCash,
+  runCalendarAutocopy,
   notificationDispatchHealthy,
   processOnePncReconciliation,
   processOneOperationalReport,
@@ -37,6 +38,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let stopped = false;
   let nextFuelCheck = 0;
   let nextCashCheck = 0;
+  let nextAutocopyCheck = 0;
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
   const evidenceStorage = config.enabled
     ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
@@ -94,6 +96,12 @@ export function createWorkerRuntime(config: WorkerConfig) {
         nextCashCheck = Date.now() + 2 * 60_000;
         await convertDueWeekendCash(pool).catch((error: unknown) =>
           console.error("BM worker weekend cash conversion failed", { code: databaseErrorCode(error) }));
+      }
+      // Schedule: from Friday, an empty coming week is filled from last week and published (checked every 10 minutes).
+      if (Date.now() >= nextAutocopyCheck) {
+        nextAutocopyCheck = Date.now() + 10 * 60_000;
+        await runCalendarAutocopy(pool).catch((error: unknown) =>
+          console.error("BM worker schedule autocopy failed", { code: databaseErrorCode(error) }));
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await processOneNotificationDispatch(pool,notificationTransport):{status:'idle'};

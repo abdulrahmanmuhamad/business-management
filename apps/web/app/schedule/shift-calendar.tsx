@@ -29,6 +29,7 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
   const [data, setData] = useState<CalendarList | null>(null);
   const [notice, setNotice] = useState<Notice>({ tone: 'idle', message: '' });
   const [busy, setBusy] = useState(false);
+  const [autocopy, setAutocopy] = useState<{ readonly enabled: boolean; readonly last: { readonly week_start: string; readonly copied: number } | null } | null>(null);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [choice, setChoice] = useState('');
   const [needed, setNeeded] = useState('');
@@ -50,6 +51,20 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
       });
     return () => { current = false; };
   }, [endpoint, range.from, range.through, tick]);
+
+  const canEditNow = data?.can_edit === true;
+  useEffect(() => {
+    if (!canEditNow) return;
+    let current = true;
+    apiGet<{ enabled: boolean; last: { week_start: string; copied: number } | null }>(`${endpoint}/calendar-autocopy`)
+      .then((result) => { if (current) setAutocopy(result); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [endpoint, canEditNow]);
+  const toggleAutocopy = (enabled: boolean) => run(async () => {
+    await apiSend(`${endpoint}/calendar-autocopy`, 'PUT', { enabled }, idempotencyKey('calendar-autocopy'));
+    setAutocopy((value) => ({ enabled, last: value?.last ?? null }));
+    return enabled ? 'Automatic copy is on.' : 'Automatic copy is off.';
+  });
 
   const label = useCallback((assignmentId: string | null | undefined, fallback?: string | null) => {
     if (!assignmentId) return '';
@@ -193,6 +208,14 @@ export function ShiftCalendar({ locationId, timezone, initialDate, locationName,
         <button type="button" className="module-button module-button--quiet" disabled={busy || draftCount === 0} onClick={() => void clearDrafts()}>Clear drafts in view</button>
       </div> : null}
     </div>
+    {canEdit && autocopy !== null ? <div className="shift-autocopy">
+      <label className="shift-autocopy__row">
+        <input type="checkbox" checked={autocopy.enabled} disabled={busy} onChange={(event) => void toggleAutocopy(event.target.checked)} />
+        <span><strong>Copy last week automatically</strong></span>
+      </label>
+      <p className="field-note">If next week is still empty 3 days before it starts (Friday), last week is copied into it and published. People no longer at this location are skipped and their spot stays empty.
+        {autocopy.last ? ` Last automatic copy: week of ${autocopy.last.week_start}, ${autocopy.last.copied} spot${autocopy.last.copied === 1 ? '' : 's'}.` : ''}</p>
+    </div> : null}
     {notice.message !== '' ? <p className={`module-message module-message--${notice.tone}`} role="status">{notice.message}</p> : null}
     {data === null ? <p>Loading the calendar…</p> : data.days.every((day) => day.shifts.length === 0)
       ? <p>No shifts are set up for this range. <a className="text-link" href={`/administration?location=${locationId}&view=modules`}>Set the shift pattern in Administration →</a></p>

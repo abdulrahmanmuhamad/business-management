@@ -1,4 +1,4 @@
-import { withApplicationTransaction, type DatabasePool } from "./pool.js";
+import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } from "./pool.js";
 
 /** D-45: the per-location shift pattern behind the shift calendar. */
 export type CalendarDuty = "pos_report" | "pnc_report";
@@ -284,4 +284,24 @@ export function removeShiftsOutsideCalendar(pool: DatabasePool, input: {
   return call<{ readonly status: "done"; readonly removed_shifts: number; readonly kept_shifts: number }>(pool,
     "SELECT bm.remove_shifts_outside_calendar($1,$2,$3::uuid[],$4) AS result",
     [input.sessionId, input.locationId, [...input.assignmentIds], input.idempotencyKey]);
+}
+
+/** Owner, 16 Nov 2026 (migration 150): the automatic "copy last week" switch (on by default) and the worker that does the copy. */
+export interface CalendarAutocopy {
+  readonly enabled: boolean;
+  /** The last week filled automatically, if any. */
+  readonly last: { readonly week_start: string; readonly copied: number; readonly skipped: number } | null;
+}
+export function readCalendarAutocopy(pool: DatabasePool, input: { sessionId: string; locationId: string }) {
+  return call<CalendarAutocopy>(pool, "SELECT bm.calendar_autocopy_read($1,$2) AS result", [input.sessionId, input.locationId]);
+}
+export function setCalendarAutocopy(pool: DatabasePool, input: { sessionId: string; locationId: string; enabled: boolean }) {
+  return call<{ readonly enabled: boolean }>(pool, "SELECT bm.calendar_autocopy_set($1,$2,$3) AS result", [input.sessionId, input.locationId, input.enabled]);
+}
+/** Worker: from Friday, an empty coming week (Monday start) gets last week's people, published. Returns how many locations were filled. */
+export async function runCalendarAutocopy(pool: DatabasePool, asOf?: string): Promise<number> {
+  return withWorkerTransaction(pool, async (client) => {
+    const row = (await client.query<{ result: number }>("SELECT bm.calendar_autocopy($1::timestamptz) AS result", [asOf ?? null])).rows[0];
+    return row?.result ?? 0;
+  });
 }

@@ -33,6 +33,8 @@ interface DayDetail {
   readonly date: string; readonly today: string; readonly starts_at: string; readonly ends_at: string; readonly receipt: Receipt | null;
   readonly drops_cents: number; readonly difference_cents: number | null;
   readonly drops: readonly { readonly at: string; readonly cents: number; readonly person: string }[];
+  /** Cash reconciliation (16 Nov 2026): weekend money and transfers that joined PNC on this day. */
+  readonly additions?: readonly { readonly kind: string; readonly cents: number; readonly label: string; readonly by: string; readonly at: string }[];
   readonly people: readonly { readonly person: string; readonly printed_name: string | null; readonly receipt_cents: number | null; readonly drops_cents: number }[];
   readonly cashiers_read: boolean;
   readonly reason: { readonly text: string; readonly by: string; readonly at: string; readonly version: number } | null;
@@ -273,6 +275,12 @@ function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved }: {
         {detail.drops.length === 0 ? <p className="field-note">No PNC Safe drops.</p> : <ul className="pnc-drops">{detail.drops.map((drop, index) =>
           <li key={`${drop.at}:${index}`}><span>{at(drop.at, timezone)} · {drop.person}</span><strong>{pncMoney(drop.cents)}</strong></li>)}</ul>}
       </section>
+      {(detail.additions ?? []).length > 0 && <section className="pnc-section" aria-label="Added to PNC from cash reconciliation">
+        <h3>Added to PNC from cash reconciliation</h3>
+        <ul className="pnc-drops">{(detail.additions ?? []).map((item, index) =>
+          <li key={`${item.at}:${index}`}><span>{item.label} · {item.by}</span><strong>{pncMoney(item.cents)}</strong></li>)}</ul>
+        <p className="field-note">Included in the Drops total above.</p>
+      </section>}
       {detail.receipt && <section className="pnc-section" aria-label="Receipt photo"><h3>Receipt photo</h3><ReceiptPhoto receipt={detail.receipt} timezone={timezone} /></section>}
       {detail.earlier.length > 0 && <p className="field-note">Other receipts for this day: {detail.earlier.map((receipt) => `${receipt.state === "duplicate" ? "not used" : "replaced"} (${receipt.submitted_by}${receipt.total_cents === null ? "" : `, ${pncMoney(receipt.total_cents)}`})`).join("; ")}.</p>}
       {detail.can_write && detail.receipt && (detail.difference_cents !== 0 || detail.reason) && <form className="pnc-section pnc-reason" onSubmit={(event) => void save(event)}>

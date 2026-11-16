@@ -12,6 +12,7 @@ import {
   scheduleOneVoidSummary,
   scheduleOnePosReportReminder,
   endDueGuests,
+  convertDueWeekendCash,
   notificationDispatchHealthy,
   processOnePncReconciliation,
   processOneOperationalReport,
@@ -35,6 +36,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let nextFuelCheck = 0;
+  let nextCashCheck = 0;
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
   const evidenceStorage = config.enabled
     ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
@@ -86,6 +88,12 @@ export function createWorkerRuntime(config: WorkerConfig) {
         nextFuelCheck = Date.now() + 10 * 60_000;
         await saveDueFuelReconciliations(pool, evidenceStorage).catch((error: unknown) =>
           console.error("BM worker fuel reconciliation failed", { code: databaseErrorCode(error) }));
+      }
+      // Cash reconciliation: weekend money still on hand on Monday at 9 PM joins Monday's PNC (checked every 2 minutes).
+      if (Date.now() >= nextCashCheck) {
+        nextCashCheck = Date.now() + 2 * 60_000;
+        await convertDueWeekendCash(pool).catch((error: unknown) =>
+          console.error("BM worker weekend cash conversion failed", { code: databaseErrorCode(error) }));
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await processOneNotificationDispatch(pool,notificationTransport):{status:'idle'};

@@ -7,7 +7,7 @@ export interface ShellLocation {
 }
 
 export interface ShellNavigationItem {
-  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "pnc" | "vendors" | "reports" | "documents" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people" | "guests";
+  readonly id: "home" | "operations" | "my_entries" | "schedule" | "pay" | "pos" | "pnc" | "vendors" | "reports" | "documents" | "cash" | "transfers" | "workforce" | "administration" | "settings" | "notifications" | "locations" | "people" | "guests";
   readonly label: string;
   readonly href?: string;
   readonly supportingText?: string;
@@ -122,10 +122,13 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   const workspace: ShellNavigationItem = { id: 'my_entries', label: 'My workspace', href: moduleHref('/workspace', selection) };
   const vendors: ShellNavigationItem = { id: 'vendors', label: 'Vendors', href: moduleHref('/vendors', selection) };
   const guests: ShellNavigationItem = { id: 'guests', label: 'Guests', href: moduleHref('/guests', selection) };
+  // Cash reconciliation and Money transfers (owner, 16 Nov 2026): owners and the managers the owner allows.
+  const cash: ShellNavigationItem = { id: 'cash', label: 'Cash reconciliation', href: moduleHref('/cash', selection) };
+  const transfers: ShellNavigationItem = { id: 'transfers', label: 'Money transfers', href: '/transfers' };
   if (role === 'manager') return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
-    grouped('Business', reports), grouped('Business', vendors), grouped('Business', documents),
+    grouped('Business', reports), grouped('Business', cash), grouped('Business', transfers), grouped('Business', vendors), grouped('Business', documents),
     grouped('Setup', settings), grouped('Setup', administration),
     grouped('Me', workspace),
     notifications
@@ -133,7 +136,7 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
-    grouped('Business', reports), grouped('Business', vendors), grouped('Business', documents),
+    grouped('Business', reports), grouped('Business', cash), grouped('Business', transfers), grouped('Business', vendors), grouped('Business', documents),
     grouped('Business', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` }),
     grouped('Business', { id: 'people', label: 'People & access', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
     grouped('Setup', settings), grouped('Setup', administration),

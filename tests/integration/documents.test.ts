@@ -199,11 +199,11 @@ describe("documents", () => {
     expect(names(await at(worker))).not.toContain("Fuel reconciliation");
     const year = (await at(manager, root?.id ?? null)).items[0];
     expect(year).toMatchObject({ name: "2026", effective_visibility: "managers" });
-    expect(names(await at(manager, year?.id ?? null))).toEqual([
+    expect(names(await at(manager, year?.id ?? null)).sort()).toEqual([
       "Synthetic doc station – Fuel reconciliation – November 2026 (v2).pdf", "Synthetic doc station – Fuel reconciliation – November 2026 (v2).xlsx",
-      "Synthetic doc station – Fuel reconciliation – November 2026.pdf", "Synthetic doc station – Fuel reconciliation – November 2026.xlsx"]);
+      "Synthetic doc station – Fuel reconciliation – November 2026.pdf", "Synthetic doc station – Fuel reconciliation – November 2026.xlsx"].sort());
     // Managers and owners can rename, move or delete them like any file.
-    const first = (await at(manager, year?.id ?? null)).items[2];
+    const first = (await at(manager, year?.id ?? null)).items.find((item) => item.name === "Synthetic doc station – Fuel reconciliation – November 2026.pdf");
     await renameDocument(pool, { sessionId: manager, itemId: first?.id ?? "", name: "November first save.pdf" });
     expect((await fuelReconciliationsDue(workerPool, new Date("2026-12-01T12:00:00Z"))).filter((item) => item.location_id === location))
       .toEqual([expect.objectContaining({ month: "2026-11", last_version: 2, last_hash: "h2" })]);

@@ -1092,3 +1092,4 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .fuel-invoice--compact .fuel-invoice__actions { flex-direction: row; flex-wrap: wrap; min-height: 0; align-self: center; }
 .fuel-invoice--compact .entry-photo__pick { flex: 0 0 auto; min-height: 44px; padding: 0 16px; }
 .fuel-invoice--compact .fuel-invoice__thumbs { gap: 10px; }
+.lottery-photos__saved { color: var(--text-muted); }

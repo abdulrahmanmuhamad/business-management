@@ -73,7 +73,10 @@ BEGIN
   END LOOP;
 END
 $$;
--- Not SECURITY DEFINER: it runs with the rights of whoever changes the membership, like the trigger that calls it.
+-- Not SECURITY DEFINER: it runs with the rights of whoever changes the membership (the app, or a definer function
+-- owned by the queue executor), like the trigger that calls it. The worker may not run it.
+REVOKE ALL ON FUNCTION bm.grant_location_role_preset(uuid, uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION bm.grant_location_role_preset(uuid, uuid, uuid, text) TO bm_app, bm_queue_executor;
 
 CREATE OR REPLACE FUNCTION bm.reconcile_membership_authority()
 RETURNS trigger

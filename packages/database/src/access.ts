@@ -530,8 +530,8 @@ export async function changeMembership(
       tenantId: input.tenantId, actorId: input.actorUserId, operation: "membership.change",
       idempotencyKey: input.idempotencyKey, payload: input
     }, async () => {
-      const current = await client.query<{ version: number; role: TenantRole; protected_primary: boolean }>(
-        "SELECT version, role, protected_primary FROM bm.tenant_memberships WHERE id = $1 FOR UPDATE",
+      const current = await client.query<{ version: number; role: TenantRole; status: string; protected_primary: boolean }>(
+        "SELECT version, role, status, protected_primary FROM bm.tenant_memberships WHERE id = $1 FOR UPDATE",
         [input.membershipId]
       );
       const row = current.rows[0];
@@ -549,7 +549,11 @@ export async function changeMembership(
       );
       const version = result.rows[0]?.version;
       if (version === undefined) throw new Error("Membership mutation did not persist.");
-      if (row.role !== input.role || input.status !== "active") {
+      // Employee <-> Manager while staying active: the database keeps the person at their locations with the
+      // new role and the standard preset for it (migration 153), so nothing is deactivated here.
+      const carriedOver = row.status === "active" && input.status === "active" && row.role !== input.role &&
+        (row.role === "employee" || row.role === "manager") && (input.role === "employee" || input.role === "manager");
+      if (!carriedOver && (row.role !== input.role || input.status !== "active")) {
         await client.query(
           `UPDATE bm.permission_grants AS grant_row
            SET revoked_at = transaction_timestamp(), version = grant_row.version + 1

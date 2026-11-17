@@ -28,12 +28,14 @@ describe("V1 staging deployment package", () => {
     expect(compose).toMatch(/data:\s*\n\s+internal: true/u);
   });
 
-  it("reattaches only web to the persistent external mail-egress bridge",()=>{
+  it("reattaches web and the worker (Claude receipt reading, 17 Nov 2026) to the persistent external egress bridge",()=>{
     const web=compose.split("  web:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
     const worker=compose.split("  worker:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
     const postgres=compose.split("  postgres:")[1]?.split(/^  [a-z][a-z-]+:/mu)[0]??"";
     expect(web).toContain("- mail-egress");
-    expect(worker).not.toContain("mail-egress");
+    expect(worker).toContain("- mail-egress");
+    expect(worker).toContain("ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}");
+    expect(web).not.toContain("ANTHROPIC_API_KEY");
     expect(postgres).not.toContain("mail-egress");
     expect(compose).toContain("name: ${BM_MAIL_EGRESS_NETWORK:-laila26-staging-mail-egress}");
     expect(compose).toMatch(/mail-egress:\s*\n\s+name:[^\n]+\n\s+external: true/u);

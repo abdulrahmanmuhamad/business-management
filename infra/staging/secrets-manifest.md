@@ -17,6 +17,7 @@ bytes; base64url is acceptable).
 | `OBSERVABILITY_DATABASE_PASSWORD` / `OBSERVABILITY_DATABASE_URL` | database owner | provisioner, read-only migration status | distinct 32-byte CSPRNG and matching `bm_observer` URL | rotate login, update URL, prove SELECT-only migration status |
 | `BETTER_AUTH_SECRET` | security owner | web | 32-byte CSPRNG encoded base64url | planned session/invitation invalidation window |
 | `RESEND_API_KEY` | mail owner | web | Resend restricted API key | create replacement, deploy, verify one login, revoke old key |
+| `ANTHROPIC_API_KEY` (optional) | business owner | worker | Anthropic Console API key with a monthly spend limit; reads PNC receipts with Claude Haiku 5.5 | create replacement, update `staging.env`, redeploy worker, revoke old key; unset falls back to the local reader |
 | `BACKUP_AGE_RECIPIENT` | recovery owner | backup job | public recipient from an offline-held age identity | dual-recipient transition, restore proof, then retire old identity |
 | `BM_BOOTSTRAP_DATABASE_URL` | database owner | one-shot bootstrap only | temporary login with only `bm_bootstrap_executor` | revoke membership, terminate sessions, disable/drop login, delete file immediately |
 | `BM_FIRST_OWNER_EMAIL` | deployment operator | one-shot first-owner enrollment only | exact normalized recipient input; never a verification assertion | delete with the one-time bootstrap file immediately after revocation |

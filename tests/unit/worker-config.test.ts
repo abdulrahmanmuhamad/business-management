@@ -8,6 +8,14 @@ const enabled = {
   PRIVATE_OBJECT_STORAGE_ROOT: resolve(".local/synthetic-worker-evidence")
 };
 describe("explicit worker configuration", () => {
+  it('takes an optional Anthropic key for PNC reading and ignores a malformed one without failing or disclosing it',()=>{
+    const key='sk-ant-api03-'+'a'.repeat(40);
+    expect(parseWorkerConfig({...enabled,ANTHROPIC_API_KEY:key})).toMatchObject({pncClaudeApiKey:key});
+    expect(parseWorkerConfig({...enabled,ANTHROPIC_API_KEY:`"${key}"`})).toMatchObject({pncClaudeApiKey:key});
+    expect(parseWorkerConfig({...enabled})).not.toHaveProperty('pncClaudeApiKey');
+    expect(parseWorkerConfig({...enabled,ANTHROPIC_API_KEY:''})).not.toHaveProperty('pncClaudeApiKey');
+    expect(parseWorkerConfig({...enabled,ANTHROPIC_API_KEY:'not-a-key do-not-disclose'})).not.toHaveProperty('pncClaudeApiKey');
+  });
   it('requires packaged OCR paths in deployed workers without disclosing supplied values',()=>{
     const paths={PNC_OCR_PYTHON:'/usr/local/bin/python3.12',PNC_OCR_PACKAGES:'/opt/pnc-ocr/packages'};
     expect(parseWorkerConfig({...enabled,BM_ENV:'staging',...paths})).toMatchObject({pncOcrPython:paths.PNC_OCR_PYTHON,pncOcrPackages:paths.PNC_OCR_PACKAGES});

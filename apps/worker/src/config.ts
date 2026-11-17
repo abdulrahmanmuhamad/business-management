@@ -5,7 +5,7 @@ export type WorkerConfig = {
   readonly pollInterval: number;
 } & (
   | { readonly enabled: false }
-  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly notificationCapture?:{readonly mode:string;readonly directory:string}; readonly notificationEmail?:{readonly from:string;readonly apiKey:string}; readonly notificationPush?:{readonly publicKey:string;readonly privateKey:string;readonly subject:string;readonly origins:readonly string[]}; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string }
+  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly pncClaudeApiKey?: string; readonly notificationCapture?:{readonly mode:string;readonly directory:string}; readonly notificationEmail?:{readonly from:string;readonly apiKey:string}; readonly notificationPush?:{readonly publicKey:string;readonly privateKey:string;readonly subject:string;readonly origins:readonly string[]}; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string }
 );
 
 export function parseWorkerConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
@@ -47,5 +47,10 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  const pushValues=[env.NOTIFICATION_PUSH_PUBLIC_KEY,env.NOTIFICATION_PUSH_PRIVATE_KEY,env.NOTIFICATION_PUSH_SUBJECT,env.NOTIFICATION_PUSH_ORIGINS];
  if(env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&pushValues.some(Boolean)&&!pushValues.every(Boolean))throw Error('Incomplete notification push configuration.');
  const notificationPush=env.NOTIFICATION_EXTERNAL_ENABLED==='true'&&pushValues.every(Boolean)?{publicKey:(pushValues[0]??''),privateKey:(pushValues[1]??''),subject:(pushValues[2]??''),origins:(pushValues[3]??'').split(',')}:undefined;
- return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot, ...(notificationEmail?{notificationEmail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
+ // Owner, 17 Nov 2026: PNC receipts are read by Claude Haiku 5.5 when this key is set; the local reader stays as backup.
+ // A badly pasted key must not stop the worker: it is ignored (with a warning) and the local reader is used.
+ const suppliedKey=env.ANTHROPIC_API_KEY?.trim().replace(/^(['"])(.*)\1$/u,'$2')||undefined;
+ const pncClaudeApiKey=suppliedKey!==undefined&&/^sk-ant-[A-Za-z0-9_-]{20,300}$/u.test(suppliedKey)?suppliedKey:undefined;
+ if(suppliedKey!==undefined&&pncClaudeApiKey===undefined)console.warn('BM worker ANTHROPIC_API_KEY is not a valid Anthropic API key; PNC receipts use the local reader.');
+ return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
 }

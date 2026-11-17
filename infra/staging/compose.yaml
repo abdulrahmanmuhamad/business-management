@@ -180,6 +180,8 @@ services:
       WORKER_DATABASE_URL: ${WORKER_DATABASE_URL:?set WORKER_DATABASE_URL}
       PNC_OCR_PYTHON: ${PNC_OCR_PYTHON:?set PNC_OCR_PYTHON}
       PNC_OCR_PACKAGES: ${PNC_OCR_PACKAGES:?set PNC_OCR_PACKAGES}
+      # Owner, 17 Nov 2026: Claude Haiku 5.5 reads PNC receipts. Optional: without it the local reader is used.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -202,6 +204,8 @@ services:
           create_host_path: false
     networks:
       - data
+      # Outbound HTTPS to api.anthropic.com for reading PNC receipts (owner approved, 17 Nov 2026).
+      - mail-egress
     deploy:
       resources:
         limits:

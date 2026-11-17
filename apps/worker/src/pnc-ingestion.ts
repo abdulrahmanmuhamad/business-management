@@ -11,7 +11,8 @@ export async function processOnePncIngestionWork(pool:DatabasePool, adapter?:Pnc
  if(claim.status!=='claimed')return {status:claim.status};
  let outcome:PncFoundationOutcome='adapter_unavailable';
  if(adapter?.kind==='local_image'&&storage){
-  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),20000);
+  const controller=new AbortController();// The hosted reader gets 14 s, then the local reader the rest; the job lease is 30 s.
+  const timer=setTimeout(()=>controller.abort(),27000);
   try {
    const source=await readPncImageSource(pool,claim);
    if(!source)return settlePncFoundationJob(pool,claim,'adapter_unavailable');

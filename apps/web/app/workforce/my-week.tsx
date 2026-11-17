@@ -43,7 +43,7 @@ export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey
     {data && people.length === 0 && <p className="field-note">No shifts or time this week.</p>}
     {people.map((person) => <div key={person.employee_location_id} className="my-week__location">
       {people.length > 1 && <h3>{person.location_name}</h3>}
-      <DayList person={person} />
+      <DayList person={person} onLonger={onAskExtra} />
       {person.requests.length > 0 && <ul className="hours-requests">{person.requests.map((ask) => <li key={ask.id}>
         <span className="hours-badge hours-badge--quiet">Waiting</span> {dayLabel(ask.starts_at, person.timezone)} {clockTime(ask.starts_at, person.timezone)} – {clockTime(ask.ends_at, person.timezone)} · {duration(ask.seconds)} · “{ask.reason}”
       </li>)}</ul>}

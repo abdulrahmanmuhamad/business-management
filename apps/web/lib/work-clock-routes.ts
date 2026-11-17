@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { databaseErrorCode, getMyWorkClock, listClockedIn, startWorkClock, updateWorkClock, type WorkClockAction } from '@bm/database';
+import { databaseErrorCode, forceWorkClock, getMyWorkClock, listClockedIn, startWorkClock, updateWorkClock, type WorkClockAction } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
 import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from './business-rate-limit';
@@ -73,4 +73,19 @@ export async function clockedInRoute(request: Request, context: { params: Promis
   const c = await current(request, locationId); if (c instanceof Response) return c;
   try { return response(await listClockedIn(policyPool(), { sessionId: c.session.session.id, locationId })); }
   catch (e) { return failure(e); }
+}
+
+/** POST { end_at, reason|null } closes someone's open clock (owners, partners, managers). The end is between the clock-in and the shift end. */
+export async function forceClockRoute(request: Request, context: { params: Promise<{ locationId: string; clockId: string }> }) {
+  const { locationId, clockId } = await context.params;
+  if (uuidString(locationId) === null || uuidString(clockId) === null) return error('NOT_FOUND', 404);
+  const c = await current(request, locationId); if (c instanceof Response) return c;
+  if (!posJsonRequest(request)) return error('INVALID_REQUEST', 400);
+  const body = await readPosJson(request).catch(() => null);
+  if (!record(body) || Object.keys(body).sort().join(',') !== 'end_at,reason' || !instant(body.end_at) ||
+      !(body.reason === null || (typeof body.reason === 'string' && body.reason.length <= 400))) return error('INVALID_REQUEST', 400);
+  try {
+    return response(await forceWorkClock(policyPool(), { sessionId: c.session.session.id, locationId, clockId, endAt: body.end_at,
+      reason: body.reason as string | null }));
+  } catch (e) { return failure(e); }
 }

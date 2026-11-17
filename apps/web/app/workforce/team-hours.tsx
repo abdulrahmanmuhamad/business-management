@@ -8,6 +8,7 @@ import { useToast } from "../toast";
 import { clockTime, duration } from "./clock-panel";
 import { DayList, dayLabel } from "./hours-days";
 import { mondayOf } from "./use-work-clock";
+import { zonedInstant } from "../cash/cash-format";
 
 const shiftWeek = (week: string, days: number) => { const date = new Date(`${week}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); };
 const pastStatuses = new Set(["recorded", "missing", "extra"]);
@@ -115,6 +116,7 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix }: 
   const [show, setShow] = useState<"all" | "attention">("all");
   const [open, setOpen] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"review" | "settings" | "add" | null>(null);
+  const [forcing, setForcing] = useState<HoursPerson | null>(null);
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((value) => value + 1), []);
   useEffect(() => {
@@ -165,7 +167,8 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix }: 
     {clocked.length > 0 && <section className="hours-now" aria-labelledby="hours-now-h"><h2 id="hours-now-h">Clocked in now</h2>
       <div className="hours-now__list">{clocked.map((item) => item.clock && <span key={item.employee_location_id} className={`hours-now__chip${item.clock.overdue ? " hours-now__chip--late" : ""}`}>
         <strong>{item.name}</strong> · {item.location_name} · {item.clock.overdue ? `still clocked in — shift ended ${clockTime(item.clock.shift_ends_at, item.timezone)}`
-          : item.clock.on_break ? "on break" : `since ${clockTime(item.clock.started_at, item.timezone)}`}</span>)}</div></section>}
+          : item.clock.on_break ? "on break" : `since ${clockTime(item.clock.started_at, item.timezone)}`}
+        {item.clock.id && <> · <button type="button" className="text-link" onClick={() => setForcing(item)}>Force clock out</button></>}</span>)}</div></section>}
     {data && <div className="pnc-stats" aria-label="Week totals">
       <div><span>Planned</span><strong>{duration(sum((item) => Number(item.planned_seconds)))}</strong></div>
       <div><span>Recorded</span><strong>{duration(sum((item) => Number(item.worked_seconds)))}</strong></div>
@@ -204,10 +207,51 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix }: 
       {detail.requests.length > 0 && <section className="pnc-section" aria-label="Extra-time requests"><h3>Extra-time requests</h3>
         <ul className="hours-asks">{detail.requests.map((ask) => <RequestRow key={ask.id} ask={ask} person={detail} onDecided={refresh} />)}</ul></section>}
     </ModalDialog>}
+    {forcing !== null && forcing.clock !== null && <ForceClockOut person={forcing} onClose={() => setForcing(null)} onDone={() => { setForcing(null); refresh(); }} />}
     {dialog === "review" && <ModalDialog title="Extra-time requests" sub={asks.length === 0 ? "Nothing is waiting." : `${asks.length} waiting this week.`} onClose={() => setDialog(null)}>
       {asks.length === 0 ? <p>No extra-time requests are waiting for this week.</p> : <ul className="hours-asks">{asks.map(({ ask, person: who }) => <RequestRow key={ask.id} ask={ask} person={who} onDecided={refresh} />)}</ul>}
     </ModalDialog>}
     {dialog === "settings" && <SettingsForm locations={locations} initial={location} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); refresh(); }} />}
     {dialog === "add" && addRecord && <ModalDialog title="Add a record" sub="Time for someone who could not clock in." onClose={() => { setDialog(null); refresh(); }} wide>{addRecord}</ModalDialog>}
   </section>;
+}
+
+/** "YYYY-MM-DDTHH:MM" wall time of an instant in a time zone, for a datetime-local field. */
+function localInput(iso: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(iso));
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
+  return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
+}
+
+/** A manager or owner closes someone's clock (owner, 16 Nov 2026): the end is between the clock-in and the end of the shift. */
+function ForceClockOut({ person, onClose, onDone }: { readonly person: HoursPerson; readonly onClose: () => void; readonly onDone: () => void }) {
+  const toast = useToast();
+  const clock = person.clock;
+  const tz = person.timezone;
+  const [end, setEnd] = useState(() => localInput(clock?.shift_ends_at ?? new Date().toISOString(), tz)), [reason, setReason] = useState("Forgot to clock out");
+  const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  if (clock === null || !clock.id) return null;
+  const clockId = clock.id;
+  const min = localInput(clock.started_at, tz), max = localInput(clock.shift_ends_at, tz);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const instant = zonedInstant(end, tz);
+    if (instant === null || end <= min || end > max) { setProblem("Pick a time after the clock-in and no later than the end of the shift."); return; }
+    setBusy(true); setProblem(null);
+    try {
+      await apiSend(`/api/v1/locations/${person.location_id}/clocked-in/${clockId}/force`, "POST", { end_at: instant, reason: reason.trim() || null }, idempotencyKey("clock-force"));
+      toast.success(`${person.name} was clocked out.`); onDone();
+    } catch (error) { setProblem(error instanceof Error ? error.message : "The clock could not be closed."); }
+    finally { setBusy(false); }
+  }
+  return <ModalDialog title={`Force clock out · ${person.name}`} sub={`Clocked in ${clockTime(clock.started_at, tz)} · shift ends ${clockTime(clock.shift_ends_at, tz)}`} onClose={onClose}>
+    <form className="module-form" onSubmit={(event) => void submit(event)}>
+      <label className="form-field">End time<input type="datetime-local" required value={end} min={min} max={max} onChange={(event) => setEnd(event.target.value)} /></label>
+      <p className="field-note">Choose a time after the clock-in and no later than the end of the shift. The end of the shift is filled in for you. If {person.name} stayed longer, they can ask for the extra time and you approve it.</p>
+      <label className="form-field">Reason (optional)<input maxLength={400} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+      {problem && <p role="alert" className="module-message module-message--error">{problem}</p>}
+      <div className="module-toolbar"><button type="submit" className="module-button" disabled={busy}>Clock out</button>
+        <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={onClose}>Cancel</button></div>
+    </form>
+  </ModalDialog>;
 }

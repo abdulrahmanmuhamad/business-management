@@ -1,7 +1,12 @@
 /** Shared helpers for Cash reconciliation and Money transfers (owner, 16 Nov 2026). */
 export type CashKind = "ones" | "weekend";
 export type CashTarget = CashKind | "pnc";
-export interface CashSide { readonly location_id: string; readonly location: string; readonly type: CashTarget; readonly type_name: string }
+export type TransferFrom = CashKind | "owner" | "bank";
+export type TransferTo = CashTarget | "owner" | "bank";
+/** One end of a movement. The Owner has no location (migration 151). */
+export interface CashSide { readonly location_id: string | null; readonly location: string | null; readonly type: TransferTo; readonly type_name: string; readonly bank_id?: string | null }
+/** "Owner" or "Station A · 1's and 5's" for one end. */
+export const sideName = (side: CashSide | null): string => side === null ? "" : side.type === "owner" ? "Owner" : `${side.location ?? ""} · ${side.type_name}`;
 export interface CashMovement {
   readonly id: string; readonly kind: "pickup" | "convert" | "transfer"; readonly side: "out" | "in"; readonly cents: number;
   readonly at: string; readonly on: string; readonly saved_at: string; readonly by: string; readonly auto: boolean; readonly full: boolean;

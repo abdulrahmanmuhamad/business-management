@@ -27,6 +27,8 @@ export interface HoursDay {
   readonly recorded_start: string | null;
   readonly recorded_end: string | null;
   readonly clock_started_at: string | null;
+  /** How the clock for this shift was closed when the person did not do it: by the system or by a manager (migration 151). */
+  readonly auto_stop?: "auto" | "forced" | null;
   readonly planned_seconds: string;
   readonly break_seconds: string;
   readonly worked_seconds: string;
@@ -58,7 +60,7 @@ export interface HoursPerson {
   readonly missing_count: number;
   readonly request_count: number;
   readonly still_clocked_in: boolean;
-  readonly clock: { readonly started_at: string; readonly on_break: boolean; readonly shift_ends_at: string; readonly kind: string; readonly overdue: boolean } | null;
+  readonly clock: { readonly id?: string; readonly started_at: string; readonly on_break: boolean; readonly shift_ends_at: string; readonly kind: string; readonly overdue: boolean } | null;
   readonly days: readonly HoursDay[];
   readonly requests: readonly HoursRequest[];
 }

@@ -59,3 +59,9 @@ export function updateWorkClock(pool: DatabasePool, input: {
 export function listClockedIn(pool: DatabasePool, input: { sessionId: string; locationId: string }) {
   return call<{ items: readonly ClockedInPerson[] }>(pool, "SELECT bm.work_clock_location($1,$2) AS result", [input.sessionId, input.locationId]);
 }
+
+/** Managers and owners: close someone's open clock with an end time between the clock-in and the shift end (migration 151). */
+export function forceWorkClock(pool: DatabasePool, input: { sessionId: string; locationId: string; clockId: string; endAt: string; reason: string | null }) {
+  return call<{ status: "stopped" }>(pool, "SELECT bm.work_clock_force($1,$2,$3,$4::timestamptz,$5) AS result",
+    [input.sessionId, input.locationId, input.clockId, input.endAt, input.reason]);
+}

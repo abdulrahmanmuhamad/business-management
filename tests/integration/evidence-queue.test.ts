@@ -692,7 +692,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
       "OR procedure.proname IN ('calendar_autocopy','cash_weekend_autoconvert','doc_fuel_due','doc_fuel_save','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
-      "'reporting_claim','reporting_schedule','reporting_settle')) ORDER BY procedure.proname"
+      "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop')) ORDER BY procedure.proname"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
       // Cash reconciliation: weekend money joins PNC on Monday at 9 PM (owner, 16 Nov 2026).
@@ -711,7 +711,9 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "queue_settle_evidence_verify_failure", "queue_settle_evidence_verify_success",
       "queue_settle_foundation_delivery_failure",
       "queue_settle_foundation_delivery_success", "queue_worker_principal",
-      "reporting_claim", "reporting_schedule", "reporting_settle"
+      "reporting_claim", "reporting_schedule", "reporting_settle",
+      // Forgotten clock-outs are closed an hour after the shift ends (owner, 16 Nov 2026).
+      "work_clock_autostop"
     ]);
     for (const routine of routines.rows) {
       expect(routine).toMatchObject({

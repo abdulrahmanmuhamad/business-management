@@ -14,6 +14,7 @@ import {
   endDueGuests,
   convertDueWeekendCash,
   runCalendarAutocopy,
+  closeForgottenClocks,
   notificationDispatchHealthy,
   processOnePncReconciliation,
   processOneOperationalReport,
@@ -39,6 +40,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextFuelCheck = 0;
   let nextCashCheck = 0;
   let nextAutocopyCheck = 0;
+  let nextClockStopCheck = 0;
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
   const evidenceStorage = config.enabled
     ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
@@ -102,6 +104,12 @@ export function createWorkerRuntime(config: WorkerConfig) {
         nextAutocopyCheck = Date.now() + 10 * 60_000;
         await runCalendarAutocopy(pool).catch((error: unknown) =>
           console.error("BM worker schedule autocopy failed", { code: databaseErrorCode(error) }));
+      }
+      // Clocks: one hour after a shift ends, a forgotten clock is closed at the planned end and the time is saved (every 5 minutes).
+      if (Date.now() >= nextClockStopCheck) {
+        nextClockStopCheck = Date.now() + 5 * 60_000;
+        await closeForgottenClocks(pool).catch((error: unknown) =>
+          console.error("BM worker clock autostop failed", { code: databaseErrorCode(error) }));
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await processOneNotificationDispatch(pool,notificationTransport):{status:'idle'};

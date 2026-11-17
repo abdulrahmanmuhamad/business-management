@@ -112,7 +112,7 @@ function intakeInput(
     declaredMediaType: "application/pdf",
     declaredByteSize: 5,
     declaredChecksumSha256: checksum,
-    purpose: "pnc_report",
+    purpose: "pos_report",
     idempotencyKey: randomUUID(),
     ...overrides
   };
@@ -318,7 +318,7 @@ async function insertAuthoritativeVerificationFixture(
       `INSERT INTO bm.evidence_objects
         (tenant_id,id,location_id,purpose,source_kind,sensitivity,status,
           current_object_version,created_by_actor_id,version)
-       VALUES ($1,$2,$3,'pnc_report','manual_upload','operational','quarantined',$4,$5,$6)`,
+       VALUES ($1,$2,$3,'pos_report','manual_upload','operational','quarantined',$4,$5,$6)`,
       [selected.tenantId, evidenceId, selected.locationId, objectVersion, selected.ownerId,
         aggregateVersion]
     );

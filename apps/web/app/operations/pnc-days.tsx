@@ -53,7 +53,9 @@ const monthOf = (date: string) => date.slice(0, 7);
 const shiftMonth = (month: string, delta: number) => { const d = new Date(`${month}-15T12:00:00Z`); d.setUTCMonth(d.getUTCMonth() + delta); return d.toISOString().slice(0, 7); };
 const monthName = (month: string) => new Date(`${month}-15T12:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 const photoUrl = (evidenceId: string) => `/api/v1/evidence/${evidenceId}/download?view=1`;
-const errorText = (error: unknown) => error instanceof Error && error.message ? error.message : "Something went wrong. Try again.";
+// A dropped connection shows as "Failed to fetch" (Chrome) or "Load failed" (Safari): say what it means.
+const errorText = (error: unknown) => error instanceof TypeError ? "The connection dropped while sending. Check the signal and try again."
+  : error instanceof Error && error.message ? error.message : "Something went wrong. Try again.";
 export function parsePncCents(text: string): number | undefined {
   const value = text.replace(/[$,\s]/gu, "");
   if (!/^\d{1,9}(\.\d{1,2})?$/u.test(value)) return undefined;
@@ -360,7 +362,8 @@ function PncUpload({ base, manage, onClose, onDone, onType }: {
       const put = await fetch(`/api/v1/evidence/${id}/content`, { method: "PUT", headers: { "content-type": "application/octet-stream", "idempotency-key": idempotencyKey("pnc-receipt-content") }, body: prepared });
       if (!put.ok) { const body = await put.json().catch(() => ({})) as { message?: unknown }; throw new ApiRequestError(typeof body.message === "string" ? body.message : "The photo could not be uploaded.", put.status); }
       setStep("Checking the photo…");
-      let state = "";
+      const uploaded = await put.json().catch(() => ({})) as { status?: unknown };
+      let state = uploaded.status === "clean" ? "clean" : "";
       for (let tries = 0; tries < 45 && state !== "clean" && live.current; tries++) {
         state = String((await apiGet<ApiRecord>(`/api/v1/evidence/${id}`)).status ?? "");
         if (["rejected", "infected", "failed"].includes(state)) throw new Error("The photo did not pass the check. Take a clearer photo and try again.");

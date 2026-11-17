@@ -1,5 +1,6 @@
 import { processOnePncIngestionWork, syntheticPncAdapter } from './pnc-ingestion.js';
 import { localPncImageAdapter } from './pnc-local-ocr.js';
+import { claudePncImageAdapter } from './pnc-ai-reader.js';
 import { createServer } from "node:http";
 import {
   createDatabasePool,
@@ -51,7 +52,10 @@ export function createWorkerRuntime(config: WorkerConfig) {
     ...(config.enabled&&config.notificationEmail?{email:createEmailNotificationTransport(config.notificationEmail)}:{}),
     ...(config.enabled&&config.notificationPush?{push:createPushNotificationTransport(config.notificationPush)}:{})
   });
-  const pncAdapter=config.enabled&&config.pncOcrPython&&config.pncOcrPackages?localPncImageAdapter({pythonExecutable:config.pncOcrPython,packagesDirectory:config.pncOcrPackages}):config.enabled&&config.pncSynthetic?syntheticPncAdapter:undefined;
+  const localReader=config.enabled&&config.pncOcrPython&&config.pncOcrPackages?localPncImageAdapter({pythonExecutable:config.pncOcrPython,packagesDirectory:config.pncOcrPackages}):undefined;
+  // Claude Haiku 5.5 reads receipts when a key is configured; the local reader is its backup.
+  const pncAdapter=config.enabled&&config.pncClaudeApiKey?claudePncImageAdapter({apiKey:config.pncClaudeApiKey,...(localReader?{fallback:localReader}:{})})
+    :localReader??(config.enabled&&config.pncSynthetic?syntheticPncAdapter:undefined);
   if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
 
   function failDatabase(reason: string, error?: unknown): void {

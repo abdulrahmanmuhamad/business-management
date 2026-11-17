@@ -68,7 +68,7 @@ test("owner ingests, verifies, reads, and downloads private evidence while anoth
     media_type: "image/jpeg",
     byte_size: jpegBytes.byteLength,
     sha256: jpegSha256,
-    purpose: "pnc_report"
+    purpose: "pos_report"
   };
   const intake = await page.request.post(`/api/v1/locations/${locationId}/evidence`, {
     headers: {
@@ -326,7 +326,7 @@ test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean
           media_type: sample.mediaType,
           byte_size: sample.bytes.byteLength,
           sha256: sampleHash,
-          purpose: sample.mediaType === "image/jpeg" ? "pnc_report" : "entry_attachment"
+          purpose: sample.mediaType === "image/jpeg" ? "pos_report" : "entry_attachment"
         }
       });
       expect(intake.status()).toBe(200);
@@ -381,7 +381,7 @@ test("valid formats verify while malformed PDF, JPEG, and PNG never commit clean
           media_type: sample.mediaType,
           byte_size: sample.bytes.byteLength,
           sha256: createHash("sha256").update(sample.bytes).digest("hex"),
-          purpose: sample.mediaType === "image/jpeg" ? "pnc_report" : "entry_attachment"
+          purpose: sample.mediaType === "image/jpeg" ? "pos_report" : "entry_attachment"
         }
       });
       expect(intake.status()).toBe(200);

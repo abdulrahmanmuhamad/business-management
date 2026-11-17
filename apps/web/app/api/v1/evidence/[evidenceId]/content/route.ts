@@ -205,12 +205,15 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
         request_id: randomUUID()
       }, { status: 200, headers: { "cache-control": "no-store, private", pragma: "no-cache" } });
     }
+    // PNC receipt photos are checked during this request too (migration 152); everything else is queued.
+    const clean = (committed as { status?: unknown }).status === "clean";
     return Response.json({
       operation_id: committed.operation_id,
-      state: "queued",
+      state: clean ? "ready" : "queued",
+      ...(clean ? { status: "clean" } : {}),
       request_id: randomUUID()
     }, {
-      status: 202,
+      status: clean ? 200 : 202,
       headers: { "cache-control": "no-store, private", pragma: "no-cache" }
     });
   } catch (error) {

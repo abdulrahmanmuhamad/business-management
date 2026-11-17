@@ -200,7 +200,7 @@ async function start(
     declaredMediaType: sample.mediaType,
     declaredByteSize: sample.byteSize,
     declaredChecksumSha256: sample.sha256,
-    purpose: "pnc_report",
+    purpose: "pos_report",
     idempotencyKey: randomUUID(),
     ...overrides
   });
@@ -222,7 +222,7 @@ async function storeOriginal(
     mediaType: sample.mediaType,
     byteSize: sample.byteSize,
     sha256: sample.sha256,
-    purpose: "pnc_report"
+    purpose: "pos_report"
   });
   const stored = await selectedStorage.put({
     tenantId: selected.tenantId,
@@ -447,7 +447,7 @@ describe("BM-008 private evidence ingestion", () => {
       ...actor(tenantA), locationId: tenantA.locationId,
       originalFilename: pdfSample.filename, declaredMediaType: pdfSample.mediaType,
       declaredByteSize: pdfSample.byteSize, declaredChecksumSha256: pdfSample.sha256,
-      purpose: "pnc_report" as const, idempotencyKey: intakeKey
+      purpose: "pos_report" as const, idempotencyKey: intakeKey
     };
     const intake = await startEvidenceIntake(pool, input);
     await expect(startEvidenceIntake(pool, input)).resolves.toEqual(intake);

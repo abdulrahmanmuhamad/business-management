@@ -72,7 +72,7 @@ describe("Hours redesign", () => {
     const small = day(people, "late3"), big = day(await team("late15"), "late15");
     expect(small).toMatchObject({ status: "recorded", late_seconds: "180", worked_seconds: String(8 * 3600 - 180), paid_seconds: String(8 * 3600) });
     expect(big).toMatchObject({ status: "recorded", late_seconds: "900", paid_seconds: String(8 * 3600 - 900) });
-    expect(person(people)?.requests).toEqual([expect.objectContaining({ seconds: "1800", reason: "Covered until the next shift" })]);
+    expect(person((await readTeamHours(pool, { sessionId: ownerSession, locationId: null, weekStart: monday(shifts.late3?.end ?? 0) })).people)?.requests).toEqual([expect.objectContaining({ seconds: "1800", reason: "Covered until the next shift" })]);
     expect(day(await team("missing"), "missing")?.status).toBe("missing");
     expect(day(await team("soon"), "soon")?.status).toBe("planned");
   });

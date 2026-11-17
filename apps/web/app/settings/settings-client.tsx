@@ -5,6 +5,7 @@ import { apiSend, ApiRequestError, idempotencyKey } from '../module-client-utils
 import { authorityLost, useAuthorizedRead } from '../use-authorized-read';
 import { OperationalConfiguration } from './operational-configuration';
 import { PncSetupCard } from '../administration/pnc-setup-card';
+import { BankAccounts } from './bank-accounts';
 import { useRouter } from 'next/navigation';
 import { useSupportAuthority } from '../support-context';
 
@@ -109,6 +110,7 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
       <p className="field-note">Each workflow checks its own location permissions. View access here does not authorize changes elsewhere.</p>
     </section></div>}
     {visible && <OperationalConfiguration key={`${locationId}:${canConfigureOperations}`} locationId={locationId} gas={visible.type === 'gas_station'} canManage={canConfigureOperations} />}
+    {visible && <BankAccounts key={`bank:${locationId}`} locationId={locationId} />}
     {visible?.type === 'gas_station' && canConfigureOperations && <div id="pnc-source"><PncSetupCard key={`pnc:${locationId}`} locationId={locationId} /></div>}
   </div>;
 }

@@ -5,7 +5,7 @@ import { useConfirm } from '../confirm-dialog';
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from '../operations/entry-photo-field';
 import {
-  centsText, dayName, deadlineText, dollars, newId, toCents, when, zonedInstant, zonedNow, type CashKind, type CashMovement
+  centsText, dayName, deadlineText, dollars, newId, sideName, toCents, when, zonedInstant, zonedNow, type CashKind, type CashMovement
 } from './cash-format';
 import '../landing/landing.css';
 import '../documents/documents.css';
@@ -160,7 +160,7 @@ export function movementLine(item: CashMovement): string {
   if (item.kind === 'convert') return `${item.auto ? '' : `By ${item.by} · `}Added to ${dayName(item.pnc_date ?? item.on)} PNC total`;
   const other = item.side === 'out' ? item.to : item.from;
   const type = item.side === 'out' ? other?.type_name : item.from.type_name;
-  return `${item.side === 'out' ? 'To' : 'From'} ${other?.location ?? ''} · ${type ?? ''}${item.to?.type === 'pnc' && item.pnc_date ? ` (${dayName(item.pnc_date)})` : ''} · by ${item.by}`;
+  return `${item.side === 'out' ? 'To' : 'From'} ${other?.type === 'owner' ? 'Owner' : `${other?.location ?? ''} · ${type ?? ''}`}${item.to?.type === 'pnc' && item.pnc_date ? ` (${dayName(item.pnc_date)})` : ''} · by ${item.by}`;
 }
 function HistoryRow({ item, tz, onOpen }: { readonly item: CashMovement; readonly tz: string; readonly onOpen: () => void }) {
   const [label, tone] = badge(item), undone = item.state === 'undone';
@@ -179,8 +179,8 @@ export function MovementSheet({ movement, tz, owner, busy, onClose, onUndo }: {
   const rows: [string, string][] = [
     ['Amount', dollars(movement.cents)],
     ['When', transfer ? dayName(movement.on) : when(movement.at, tz)],
-    ['From', `${movement.from.location} · ${movement.from.type_name}`],
-    ...(movement.to ? [['To', `${movement.to.location} · ${movement.to.type_name}`] as [string, string]] : []),
+    ['From', sideName(movement.from)],
+    ...(movement.to ? [['To', sideName(movement.to)] as [string, string]] : []),
     ...(movement.pnc_date ? [['Counts in PNC on', dayName(movement.pnc_date)] as [string, string]] : []),
     ...(movement.kind === 'pickup' ? [['Amount picked up', movement.full ? 'Full amount' : 'Part of it'] as [string, string]] : []),
     ...(movement.before !== null ? [['Balance', `${dollars(movement.before)} → ${dollars(movement.after)}`] as [string, string]] : []),

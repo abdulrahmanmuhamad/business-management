@@ -6,7 +6,10 @@ import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } 
  */
 export type CashKind = "ones" | "weekend";
 export type CashTarget = CashKind | "pnc";
-export interface CashSide { readonly location_id: string; readonly location: string; readonly type: CashTarget; readonly type_name: string }
+/** Money transfers also start or end at the Owner or a Bank account (migration 151); those are tracking only. */
+export type TransferFrom = CashKind | "owner" | "bank";
+export type TransferTo = CashTarget | "owner" | "bank";
+export interface CashSide { readonly location_id: string | null; readonly location: string | null; readonly type: TransferTo; readonly type_name: string; readonly bank_id?: string | null }
 export interface CashMovement {
   readonly id: string; readonly kind: "pickup" | "convert" | "transfer"; readonly side: "out" | "in"; readonly cents: number;
   readonly at: string; readonly on: string; readonly saved_at: string; readonly by: string; readonly auto: boolean; readonly full: boolean;
@@ -30,7 +33,15 @@ export interface CashPlace {
   readonly id: string; readonly name: string; readonly timezone: string; readonly today: string; readonly setup: boolean;
   readonly start_date: string | null; readonly ones: number | null; readonly weekend: number | null;
 }
-export interface CashTransfers { readonly owner: boolean; readonly places: readonly CashPlace[]; readonly transfers: readonly CashMovement[] }
+export type BankAccountType = "checking" | "savings" | "other";
+export interface BankAccount {
+  readonly id: string; readonly location_id: string; readonly location: string; readonly bank_name: string; readonly account_type: BankAccountType;
+  readonly last4: string; readonly number: string | null; readonly active: boolean;
+}
+export interface CashTransfers { readonly owner: boolean; readonly places: readonly CashPlace[]; readonly banks: readonly BankAccount[]; readonly transfers: readonly CashMovement[] }
+export interface OwedParty { readonly key: string; readonly name: string }
+export interface OwedCell { readonly debtor: string; readonly creditor: string; readonly cents: number; readonly transfers: readonly CashMovement[] }
+export interface OwedMatrix { readonly parties: readonly OwedParty[]; readonly cells: readonly OwedCell[] }
 
 async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<T> {
   return withApplicationTransaction(pool, async (client) => {
@@ -64,15 +75,33 @@ export const undoCashMovement = (pool: DatabasePool, input: Session & { readonly
   call<{ status: "undone"; id: string }>(pool, "SELECT bm.cash_undo($1,$2,$3) AS result", [input.sessionId, input.movementId, input.reason]);
 export const readCashTransfers = (pool: DatabasePool, input: Session & { readonly from: string; readonly to: string; readonly cancelled: boolean }) =>
   call<CashTransfers>(pool, "SELECT bm.cash_transfers_read($1,$2::date,$3::date,$4) AS result", [input.sessionId, input.from, input.to, input.cancelled]);
-export const recordCashTransfer = (pool: DatabasePool, input: Session & { readonly requestId: string; readonly fromLocationId: string; readonly fromKind: CashKind;
-  readonly toLocationId: string; readonly toKind: CashTarget; readonly cents: number; readonly date: string; readonly note: string | null; readonly photo: string | null }) =>
-  call<{ status: "saved"; id: string }>(pool, "SELECT bm.cash_transfer($1,$2,$3,$4,$5,$6,$7,$8::date,$9,$10) AS result",
-    [input.sessionId, input.requestId, input.fromLocationId, input.fromKind, input.toLocationId, input.toKind, input.cents, input.date, input.note, input.photo]);
+export const recordCashTransfer = (pool: DatabasePool, input: Session & { readonly requestId: string; readonly fromLocationId: string | null; readonly fromKind: TransferFrom;
+  readonly fromAccountId?: string | null; readonly toLocationId: string | null; readonly toKind: TransferTo; readonly toAccountId?: string | null;
+  readonly cents: number; readonly date: string; readonly note: string | null; readonly photo: string | null }) =>
+  call<{ status: "saved"; id: string }>(pool, "SELECT bm.cash_transfer($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12) AS result",
+    [input.sessionId, input.requestId, input.fromLocationId, input.fromKind, input.fromAccountId ?? null, input.toLocationId, input.toKind, input.toAccountId ?? null,
+      input.cents, input.date, input.note, input.photo]);
+export const readOwedMatrix = (pool: DatabasePool, input: Session) =>
+  call<OwedMatrix>(pool, "SELECT bm.cash_owed_read($1) AS result", [input.sessionId]);
+export const readBankAccounts = (pool: DatabasePool, input: Place) =>
+  call<{ items: readonly BankAccount[] }>(pool, "SELECT bm.bank_accounts_read($1,$2) AS result", [input.sessionId, input.locationId]);
+export const saveBankAccount = (pool: DatabasePool, input: Place & { readonly accountId: string | null; readonly name: string; readonly accountType: BankAccountType;
+  readonly number: string; readonly active: boolean | null }) =>
+  call<{ status: "saved"; item: BankAccount }>(pool, "SELECT bm.bank_account_save($1,$2,$3,$4,$5,$6,$7) AS result",
+    [input.sessionId, input.locationId, input.accountId, input.name, input.accountType, input.number, input.active]);
 
 /** Worker: weekend money still on hand at Monday 9 PM (location time) joins Monday's PNC. Returns how many locations converted. */
 export async function convertDueWeekendCash(pool: DatabasePool, asOf?: string): Promise<number> {
   return withWorkerTransaction(pool, async (client) => {
     const row = (await client.query<{ result: number }>("SELECT bm.cash_weekend_autoconvert($1::timestamptz) AS result", [asOf ?? null])).rows[0];
+    return row?.result ?? 0;
+  });
+}
+
+/** Worker: one hour after a shift ends an open clock is closed at the planned end (stuck clocks too). Returns how many were closed. */
+export async function closeForgottenClocks(pool: DatabasePool, asOf?: string): Promise<number> {
+  return withWorkerTransaction(pool, async (client) => {
+    const row = (await client.query<{ result: number }>("SELECT bm.work_clock_autostop($1::timestamptz) AS result", [asOf ?? null])).rows[0];
     return row?.result ?? 0;
   });
 }

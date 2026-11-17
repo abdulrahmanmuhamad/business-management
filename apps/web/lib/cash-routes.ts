@@ -1,6 +1,7 @@
 import {
-  convertCashWeekend, databaseErrorCode, databaseErrorConstraint, readCash, readCashTransfers, recordCashPickup, recordCashTransfer,
-  saveCashManagerAccess, saveCashStart, saveCashWeekendSettings, undoCashMovement, type CashKind, type CashTarget
+  convertCashWeekend, databaseErrorCode, databaseErrorConstraint, readBankAccounts, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
+  saveBankAccount, saveCashManagerAccess, saveCashStart, saveCashWeekendSettings, undoCashMovement,
+  type BankAccountType, type CashKind, type CashTarget, type TransferFrom, type TransferTo
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { requireSameOrigin, uuidString } from "./api-security";
@@ -27,6 +28,8 @@ const optionalId = (value: unknown): string | null | undefined =>
 const uid = (value: unknown): string | undefined => typeof value === "string" ? uuidString(value) ?? undefined : undefined;
 const kind = (value: unknown): CashKind | undefined => value === "ones" || value === "weekend" ? value : undefined;
 const target = (value: unknown): CashTarget | undefined => value === "pnc" ? "pnc" : kind(value);
+const transferFrom = (value: unknown): TransferFrom | undefined => value === "owner" || value === "bank" ? value : kind(value);
+const transferTo = (value: unknown): TransferTo | undefined => value === "owner" || value === "bank" ? value : target(value);
 
 function refused(value: unknown): Response {
   const plain: Record<string, [number, string]> = {
@@ -47,7 +50,10 @@ function refused(value: unknown): Response {
     cash_undone: [409, "This was already undone."],
     cash_target_short: [422, "The money was already taken from where it went, so this can't be undone."],
     cash_missing: [404, "This entry is no longer here. Reload and try again."],
-    cash_manager: [422, "Pick a manager."]
+    cash_manager: [422, "Pick a manager."],
+    bank_fields: [422, "Check the bank name, the type and the account number (digits only)."],
+    bank_duplicate: [409, "This bank account is already added."],
+    bank_missing: [404, "Pick a bank account that is still active."]
   };
   const constraint = databaseErrorConstraint(value), hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) return error(hit[0] === 409 ? "STATE_CONFLICT" : hit[0] === 404 ? "NOT_FOUND" : hit[0] === 403 ? "FORBIDDEN" : "INVALID_FIELDS", hit[0], hit[1]);
@@ -161,14 +167,42 @@ export async function cashTransfersGET(request: Request): Promise<Response> {
   return run(() => readCashTransfers(policyPool(), { ...who, from, to, cancelled: params.get("cancelled") === "1" }));
 }
 
-/** POST /api/v1/cash/transfers {request_id, from_location_id, from_kind, to_location_id, to_kind, cents, date, note, photo} */
+/** POST /api/v1/cash/transfers {request_id, from_location_id|null, from_kind, from_account_id|null, to_location_id|null, to_kind, to_account_id|null, cents, date, note, photo} */
 export async function cashTransfersPOST(request: Request): Promise<Response> {
   const who = await session(request, true); if (who instanceof Response) return who;
   const input = await body(request); if (input === null) return invalid();
-  const requestId = uid(input.request_id), fromLocationId = uid(input.from_location_id);
-  const toLocationId = uid(input.to_location_id), fromKind = kind(input.from_kind), toKind = target(input.to_kind);
+  const requestId = uid(input.request_id), fromLocationId = optionalId(input.from_location_id), toLocationId = optionalId(input.to_location_id);
+  const fromKind = transferFrom(input.from_kind), toKind = transferTo(input.to_kind), fromAccountId = optionalId(input.from_account_id), toAccountId = optionalId(input.to_account_id);
   const amount = cents(input.cents), date = day(input.date), text = note(input.note), photo = optionalId(input.photo);
   if (requestId === undefined || fromLocationId === undefined || toLocationId === undefined || fromKind === undefined || toKind === undefined
-    || amount === undefined || date === undefined || text === undefined || photo === undefined) return invalid();
-  return run(() => recordCashTransfer(policyPool(), { ...who, requestId, fromLocationId, fromKind, toLocationId, toKind, cents: amount, date, note: text, photo }), 201);
+    || fromAccountId === undefined || toAccountId === undefined || amount === undefined || date === undefined || text === undefined || photo === undefined) return invalid();
+  return run(() => recordCashTransfer(policyPool(), { ...who, requestId, fromLocationId, fromKind, fromAccountId, toLocationId, toKind, toAccountId,
+    cents: amount, date, note: text, photo }), 201);
+}
+
+/** GET /api/v1/cash/owed (owners and partners): who owes whom. */
+export async function cashOwedGET(request: Request): Promise<Response> {
+  const who = await session(request, false); if (who instanceof Response) return who;
+  return run(() => readOwedMatrix(policyPool(), who));
+}
+
+/** GET /api/v1/cash/banks?location=<id> (owners and partners). */
+export async function bankAccountsGET(request: Request): Promise<Response> {
+  const who = await session(request, false); if (who instanceof Response) return who;
+  const locationId = uid(new URL(request.url).searchParams.get("location"));
+  if (locationId === undefined) return invalid();
+  return run(() => readBankAccounts(policyPool(), { ...who, locationId }));
+}
+
+/** POST /api/v1/cash/banks {location_id, account_id|null, bank_name, account_type, account_number, active|null} */
+export async function bankAccountsPOST(request: Request): Promise<Response> {
+  const who = await session(request, true); if (who instanceof Response) return who;
+  const input = await body(request); if (input === null) return invalid();
+  const locationId = uid(input.location_id), accountId = optionalId(input.account_id);
+  const type: BankAccountType | undefined = input.account_type === "checking" || input.account_type === "savings" || input.account_type === "other" ? input.account_type : undefined;
+  const active = input.active === undefined || input.active === null ? null : typeof input.active === "boolean" ? input.active : undefined;
+  if (locationId === undefined || accountId === undefined || type === undefined || active === undefined || typeof input.bank_name !== "string"
+    || input.bank_name.length > 80 || typeof input.account_number !== "string" || input.account_number.length > 60) return invalid();
+  return run(() => saveBankAccount(policyPool(), { ...who, locationId, accountId, name: input.bank_name as string, accountType: type,
+    number: input.account_number as string, active }), 201);
 }

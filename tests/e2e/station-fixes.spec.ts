@@ -69,7 +69,10 @@ test('A duplicated shift no longer blocks the PNC upload; the owner ends the ext
     const duplicates = panel.getByRole('region', { name: 'Duplicate work records' });
     await expect(duplicates).toContainText('2 active work records');
     await duplicates.getByRole('listitem').filter({ hasText: 'Record from 2021-01-01' }).getByRole('button', { name: 'End this record' }).click();
-    await expect(duplicates.getByRole('status').or(panel.getByText(/Extra record ended/u))).toContainText(/Extra record ended\. 1 duplicate shift removed\./u);
+    await expect(duplicates.getByRole('status').or(panel.getByText(/Extra record ended/u))).toContainText(
+      // The PNC photo is now ready at once (migration 152), so the receipt may already be on one of the copies:
+      // that copy is kept, which is the right answer; otherwise the copy is removed.
+      /Extra record ended\. (1 duplicate shift removed\.|0 duplicate shifts removed\. 1 shift was kept because saved time or reports are on it\.)/u);
     expect((await inspect.query<{ status: string }>('SELECT status FROM bm.employee_location_assignments WHERE id=$1', [second])).rows[0]?.status).toBe('inactive');
     await expect(panel.getByRole('region', { name: 'Duplicate work records' })).toHaveCount(0);
   } finally {

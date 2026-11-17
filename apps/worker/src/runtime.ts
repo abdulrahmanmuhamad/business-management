@@ -41,6 +41,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextCashCheck = 0;
   let nextAutocopyCheck = 0;
   let nextClockStopCheck = 0;
+  // Quiet ticks in a row. A worker with nothing to do slows to one check a second so it does not keep the
+  // database busy (owner, 17 Nov 2026: the app felt slow); any work brings it straight back to full speed.
+  let quietTicks = 0;
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
   const evidenceStorage = config.enabled
     ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
@@ -73,7 +76,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   function schedule(): void {
     clearTimeout(timer);
     if (stopped || !config.enabled) return;
-    timer = setTimeout(() => void poll(), Math.max(config.pollInterval, retryAt - Date.now()));
+    timer = setTimeout(() => void poll(), Math.max(quietTicks >= 8 ? Math.max(config.pollInterval, 1000) : config.pollInterval, retryAt - Date.now()));
     timer.unref();
   }
 
@@ -141,6 +144,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
         if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
         if(result.status==='idle'||Date.now()-pncStarted>=10000)break;
       }
+      const busy = [foundation, notification, dispatch, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...reportingResults, ...pncResults]
+        .some((result) => (result as { status?: unknown }).status !== "idle");
+      quietTicks = busy ? 0 : quietTicks + 1;
       recoverDatabase(revision);
       const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...reportingResults, ...pncResults]
         .find((result) => result.status === "retryable" || result.status === "quarantined");

@@ -50,26 +50,31 @@ export async function PUT(request: Request, context: { params: Promise<{ evidenc
   let personal = false;
   let draft = false;
   try {
-    uploadContext = await getEvidenceUploadContext(policyPool(), {
-      sessionId: current.session.session.id,
-      ...(current.policy.supportGrantId === undefined ? {} : {
-        supportGrantId: current.policy.supportGrantId
-      }),
-      evidenceId
-    });
-    if (uploadContext === null && current.policy.supportGrantId === undefined) {
-      uploadContext = await getPersonalEntryEvidenceUploadContext(policyPool(), {
-        sessionId: current.session.session.id, evidenceId
-      });
-      personal = uploadContext !== null;
-    }
-    if (uploadContext === null && current.policy.supportGrantId === undefined) {
+    // A Safe Drop / Payout photo is checked during this request and ready at once (migration 125). Look for it
+    // first: an owner or manager may also upload ordinary evidence, and taking that path sent their photos through
+    // the background check queue, so they waited seconds for every photo (owner, 17 Nov 2026).
+    if (current.policy.supportGrantId === undefined) {
       uploadContext = await getEntryPhotoUploadContext(policyPool(), {
         sessionId: current.session.session.id, evidenceId
       });
       draft = uploadContext !== null;
     }
-    if (uploadContext === null) {
+    if (!draft) {
+      uploadContext = await getEvidenceUploadContext(policyPool(), {
+        sessionId: current.session.session.id,
+        ...(current.policy.supportGrantId === undefined ? {} : {
+          supportGrantId: current.policy.supportGrantId
+        }),
+        evidenceId
+      });
+    }
+    if ((uploadContext ?? null) === null && current.policy.supportGrantId === undefined) {
+      uploadContext = await getPersonalEntryEvidenceUploadContext(policyPool(), {
+        sessionId: current.session.session.id, evidenceId
+      });
+      personal = uploadContext !== null;
+    }
+    if (uploadContext === null || uploadContext === undefined) {
       return evidenceError("NOT_FOUND", 404, "Evidence was not found.");
     }
   } catch {

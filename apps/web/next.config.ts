@@ -11,7 +11,11 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
   serverExternalPackages: ["pdfjs-dist", "pdfkit", "exceljs"],
   outputFileTracingIncludes: { '/api/v1/reports/*/download': ['./assets/report-font/*'] },
-  transpilePackages: ["@bm/database", "@bm/ui"]
+  transpilePackages: ["@bm/database", "@bm/ui"],
+  // Fonts never change under the same name: let the phone keep them instead of asking again on every page.
+  async headers() {
+    return [{ source: "/fonts/:file*", headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] }];
+  }
 };
 
 export default nextConfig;

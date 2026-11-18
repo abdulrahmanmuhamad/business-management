@@ -1,5 +1,5 @@
 import {
-  convertCashWeekend, databaseErrorCode, databaseErrorConstraint, readBankAccounts, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
+  convertCashWeekend, databaseErrorCode, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
   saveBankAccount, saveCashManagerAccess, saveCashStart, saveCashWeekendSettings, undoCashMovement,
   type BankAccountType, type CashKind, type CashTarget, type TransferFrom, type TransferTo
 } from "@bm/database";
@@ -53,7 +53,9 @@ function refused(value: unknown): Response {
     cash_manager: [422, "Pick a manager."],
     bank_fields: [422, "Check the bank name, the type and the account number (digits only)."],
     bank_duplicate: [409, "This bank account is already added."],
-    bank_missing: [404, "Pick a bank account that is still active."]
+    bank_missing: [404, "Pick a bank account that is still active."],
+    manager_access: [404, "This person is not an active manager at this location."],
+    manager_access_area: [422, "Pick an area to switch."]
   };
   const constraint = databaseErrorConstraint(value), hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) return error(hit[0] === 409 ? "STATE_CONFLICT" : hit[0] === 404 ? "NOT_FOUND" : hit[0] === 403 ? "FORBIDDEN" : "INVALID_FIELDS", hit[0], hit[1]);
@@ -205,4 +207,23 @@ export async function bankAccountsPOST(request: Request): Promise<Response> {
     || input.bank_name.length > 80 || typeof input.account_number !== "string" || input.account_number.length > 60) return invalid();
   return run(() => saveBankAccount(policyPool(), { ...who, locationId, accountId, name: input.bank_name as string, accountType: type,
     number: input.account_number as string, active }), 201);
+}
+
+const areas = ["operations", "schedules", "pay", "cash", "reports", "team", "settings"] as const;
+/** GET /api/v1/manager-access?location=<id>&membership=<id> — owners and partners. */
+export async function managerAccessGET(request: Request): Promise<Response> {
+  const who = await session(request, false); if (who instanceof Response) return who;
+  const params = new URL(request.url).searchParams;
+  const locationId = uid(params.get("location")), membershipId = uid(params.get("membership"));
+  if (locationId === undefined || membershipId === undefined) return invalid();
+  return run(() => readManagerAccess(policyPool(), { ...who, locationId, membershipId }));
+}
+/** PUT /api/v1/manager-access {location_id, membership_id, area, on} — owners and partners. */
+export async function managerAccessPUT(request: Request): Promise<Response> {
+  const who = await session(request, true); if (who instanceof Response) return who;
+  const input = await body(request); if (input === null) return invalid();
+  const locationId = uid(input.location_id), membershipId = uid(input.membership_id);
+  const area = areas.find((value) => value === input.area);
+  if (locationId === undefined || membershipId === undefined || area === undefined || typeof input.on !== "boolean") return invalid();
+  return run(() => setManagerAccess(policyPool(), { ...who, locationId, membershipId, area, on: input.on as boolean }));
 }

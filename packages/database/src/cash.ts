@@ -105,3 +105,11 @@ export async function closeForgottenClocks(pool: DatabasePool, asOf?: string): P
     return row?.result ?? 0;
   });
 }
+
+// Owner, 17 Nov 2026: a manager has everything the owner has at their stores; the owner switches areas off (migration 154).
+export type ManagerArea = "operations" | "schedules" | "pay" | "cash" | "reports" | "team" | "settings";
+export interface ManagerAccess { readonly areas: readonly { readonly area: ManagerArea; readonly on: boolean }[] }
+export const readManagerAccess = (pool: DatabasePool, input: Place & { readonly membershipId: string }) =>
+  call<ManagerAccess>(pool, "SELECT bm.manager_access_read($1,$2,$3) AS result", [input.sessionId, input.locationId, input.membershipId]);
+export const setManagerAccess = (pool: DatabasePool, input: Place & { readonly membershipId: string; readonly area: ManagerArea; readonly on: boolean }) =>
+  call<ManagerAccess>(pool, "SELECT bm.manager_access_set($1,$2,$3,$4,$5) AS result", [input.sessionId, input.locationId, input.membershipId, input.area, input.on]);

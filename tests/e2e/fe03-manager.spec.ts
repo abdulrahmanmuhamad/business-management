@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { createScheduleVersion, publishScheduleVersion, createSafeDrop, revokePermission } from '@bm/database';
-import { actorContext, createHttpTenant, createTenantActor, grantOperations, grantPermission, inspectionPool, runtimePool } from './bm013-http-helpers';
+import { managerStartsNarrow, actorContext, createHttpTenant, createTenantActor, grantOperations, grantPermission, inspectionPool, runtimePool } from './bm013-http-helpers';
 import { moveDate } from '../../apps/web/lib/employee-presentation';
 
 for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location authority and presentation ${width}`, async ({ browser }, info) => {
   const pool = runtimePool(), inspect = inspectionPool();
   const target = await createHttpTenant(pool, 'Synthetic FE03');
   const manager = await createTenantActor(pool, target, 'manager', target.locations.slice(0, 2), 'Synthetic manager with a long display name');
+  await managerStartsNarrow(target, manager);
   const [a, b, c] = target.locations;
   const context = await actorContext(browser, manager);
   const page = await context.newPage();
@@ -76,6 +77,7 @@ for (const width of [390, 440, 768, 1280, 1440]) test(`FE03 manager location aut
 test('FE03 landing recovers from an unavailable read, follows the location switch and clears revoked access', async ({ browser }) => {
   const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Synthetic FE03 recovery');
   const manager = await createTenantActor(pool, target, 'manager', target.locations.slice(0, 2), 'Recovery manager');
+  await managerStartsNarrow(target, manager);
   const context = await actorContext(browser, manager), page = await context.newPage();
   const [a, b] = target.locations;
   try {
@@ -100,6 +102,7 @@ test('FE03 landing recovers from an unavailable read, follows the location switc
 test('FE03 manager Pay shows team pay without advances, and drops it when payroll access is revoked', async ({ browser }) => {
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Synthetic FE03 private recovery');
   const manager = await createTenantActor(pool, target, 'manager', target.locations.slice(0, 1), 'Private recovery manager');
+  await managerStartsNarrow(target, manager);
   const location = target.locations[0];
   await grantOperations(pool, target, manager, location, ['view', 'create']);
   const privateGrant = await grantPermission(pool, target, manager, location, 'operations', ['view', 'create'], ['operations.*', 'payroll']);
@@ -126,6 +129,7 @@ test('FE03 legacy builder gap preserves authorized assignments and rechecks revo
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Synthetic FE03 legacy scope');
   const location = target.locations[0];
   const manager = await createTenantActor(pool, target, 'manager', [location], 'Synthetic legacy manager');
+  await managerStartsNarrow(target, manager);
   await grantOperations(pool, target, manager, location, ['view']);
   const grant = await grantPermission(pool, target, manager, location, 'schedules', ['view', 'create', 'edit'], ['schedule']);
   const relation = manager.employeeLocationIds[0]; if (!relation) throw Error('Missing synthetic relationship');

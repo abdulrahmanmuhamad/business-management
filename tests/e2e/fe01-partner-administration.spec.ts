@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import * as db from '@bm/database';
-import { actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers.js';
+import { managerStartsNarrow, actorContext, createHttpTenant, createSupportActor, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers.js';
 
 const headers = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' };
 const endpoint = (location: string) => `/api/v1/locations/${location}/access-setup?collection=assignments&limit=100`;
@@ -84,6 +84,7 @@ for (const width of [1280, 390]) {
     const pool = runtimePool(), inspect = inspectionPool();
     try {
       const fixture = await createHttpTenant(pool, 'Synthetic R1 manager'), manager = await createTenantActor(pool, fixture, 'manager', fixture.locations.slice(0, 2), 'Synthetic R1 manager');
+      await managerStartsNarrow(fixture, manager);
       if (!manager.membershipId) throw Error('Manager membership missing');
       const context = await actorContext(browser, manager);
       try {

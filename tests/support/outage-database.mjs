@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { databaseAddress, isLoopback } from "../../scripts/environment.mjs";
 import { cleanupDisposableDatabase } from "./disposable-database.mjs";
+import { narrowManagersSql } from "./narrow-managers.mjs";
 
 // The runner owns this lifecycle before setup starts, including failed migrations.
 // Credentials/role memberships are reused; only the database name changes.
@@ -34,6 +35,11 @@ export function outageDatabase(environment, createDatabasePool) {
         stdio: "inherit", timeout: 15_000, windowsHide: true
       });
       if (migration.error !== undefined || migration.status !== 0) throw new Error("Outage database migration failed.");
+      // Integration suites only (vitest.integration.config.ts sets the flag): managers start narrow, see narrow-managers.mjs.
+      if (environment.BM_TEST_NARROW_MANAGERS === "1") {
+        const own = createDatabasePool(dedicated[0]);
+        try { await own.query(narrowManagersSql); } finally { await own.end(); }
+      }
       console.log(`Outage database prepared: ${name}`);
     },
     async close() {

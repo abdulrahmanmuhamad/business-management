@@ -32,8 +32,8 @@ const grants = async (membership: string) => (await inspect.query<{ feature: str
   "SELECT feature, actions FROM bm.permission_grants WHERE membership_id=$1 AND location_id=$2 AND revoked_at IS NULL ORDER BY feature", [membership, location])).rows;
 
 beforeAll(async () => {
-  await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: legalEntity, locationId: location, tenantName: "Synthetic roles", legalEntityName: "Synthetic entity",
-    locationName: "Role station", locationType: "gas_station", timezone: "UTC", currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
+  await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: legalEntity, locationId: location, tenantName: "Synthetic roles [full managers]", legalEntityName: "Synthetic entity",
+    locationName: "Role station [full managers]", locationType: "gas_station", timezone: "UTC", currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
   ownerUser = await provisionIdentity(pool, { email: `rc-owner-${randomUUID()}@example.test`, name: "Synthetic owner", emailVerified: true });
   await provisionTenantPrimaryOwner(pool, tenant, ownerUser);
 });
@@ -44,11 +44,14 @@ describe("changing between Employee and Manager keeps the person at their locati
     const promoted = await person("promoted", "employee");
     await change(promoted.membership, "manager");
     expect(await assignment(promoted.relation)).toEqual({ status: "active", location_role: "manager" });
+    // Migration 154: a manager holds every module the owner holds at the store (not Platform support).
     expect((await grants(promoted.membership)).map((grant) => grant.feature)).toEqual(
-      ["about", "employee_rates", "evidence", "financial_reports", "location_assignments", "operations", "schedules"]);
-    expect((await grants(promoted.membership)).find((grant) => grant.feature === "operations")?.actions).toEqual(["view", "create", "edit", "cancel", "approve"]);
+      ["about", "advances", "bank_card_data", "employee_rates", "evidence", "financial_reports", "integration_settings", "location_assignments",
+        "margins", "memberships", "operations", "payroll", "permissions", "profitability", "retention", "sales_categories", "schedules", "tax_review_flags"]);
+    expect((await grants(promoted.membership)).find((grant) => grant.feature === "operations")?.actions).toEqual(
+      ["view", "create", "edit", "cancel", "approve", "export", "manage_settings", "manage_assignments"]);
     const about = await readAuthorizedLocationAbout(pool, { tenantId: tenant, actorUserId: promoted.user, locationId: location });
-    expect(about?.name).toBe("Role station");
+    expect(about?.name).toBe("Role station [full managers]");
     const audit = await inspect.query("SELECT 1 FROM bm.audit_events WHERE record_id=$1 AND action='membership.role_carried_to_locations'", [promoted.membership]);
     expect(audit.rowCount).toBe(1);
   });

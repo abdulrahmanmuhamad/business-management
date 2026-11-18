@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { preparePhotoForUpload } from "../photo-upload";
+import { SmallPhoto } from "../small-photo";
 import { apiGet, apiSend, ApiRequestError, idempotencyKey, sha256Hex, type ApiRecord } from "../module-client-utils";
 
 /**
@@ -233,8 +234,8 @@ function Dialog({ title, sub, onClose, children }: { readonly title: string; rea
 function ReceiptPhoto({ receipt, timezone }: { readonly receipt: Receipt; readonly timezone: string }) {
   return <div className="pnc-photo">
     <a href={photoUrl(receipt.evidence_id)} target="_blank" rel="noreferrer" aria-label="Open the receipt photo full size">
-      {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated file served by the app */}
-      <img src={photoUrl(receipt.evidence_id)} alt="PNC receipt" loading="lazy" />
+      {/* Owner, 18 Nov 2026: a small copy on the page; tapping opens the full photo. */}
+      <SmallPhoto src={photoUrl(receipt.evidence_id)} alt="PNC receipt" />
     </a>
     <p className="field-note">Uploaded by {receipt.submitted_by}, {at(receipt.submitted_at, timezone)}.{receipt.typed_by ? ` Total typed by ${receipt.typed_by}.` : ""} Tap the photo to open it full size.</p>
   </div>;
@@ -359,11 +360,16 @@ function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onT
   const live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
-  function pick(event: ChangeEvent<HTMLInputElement>) {
+  async function pick(event: ChangeEvent<HTMLInputElement>) {
     const chosen = event.target.files?.[0];
     event.target.value = "";
     if (!chosen) return;
-    setFile(chosen); setPreview(URL.createObjectURL(chosen)); setResult(null); setFailure(null); setSlow(false);
+    setResult(null); setFailure(null); setSlow(false);
+    // Owner, 18 Nov 2026: the preview and the upload use the same prepared copy, never the full camera original
+    // (a 50 MP photo shown on screen took about 200 MB of phone memory).
+    const prepared = await preparePhotoForUpload(chosen, 3200, 0.92);
+    if (!live.current) return;
+    setFile(prepared); setPreview(URL.createObjectURL(prepared));
   }
   function retake() { setFile(null); setPreview(null); setResult(null); setFailure(null); setSlow(false); }
   async function submit() {
@@ -371,7 +377,7 @@ function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onT
     setFailure(null); setResult(null); setSlow(false);
     try {
       setStep("Uploading the photo…");
-      const prepared = await preparePhotoForUpload(file, 3200, 0.92);
+      const prepared = file; // prepared when it was picked
       const checksum = await sha256Hex(prepared);
       const intake = await apiSend<ApiRecord>(`${base}/evidence`, "POST", { filename: prepared.name, media_type: prepared.type, byte_size: prepared.size, sha256: checksum, purpose: "pnc_report" }, idempotencyKey("pnc-receipt-photo"));
       const id = String(intake.id);
@@ -419,9 +425,9 @@ function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onT
       {preview && <img className="pnc-upload__preview" src={preview} alt="The receipt photo you picked" />}
       <div className="pnc-upload__pick">
         <label className="module-button module-button--secondary entry-photo__pick">{file ? "Retake photo" : "Take photo"}
-          <input className="entry-photo__input" type="file" accept="image/jpeg,image/png" capture="environment" aria-label="PNC receipt: take photo" onChange={pick} disabled={step !== null} /></label>
+          <input className="entry-photo__input" type="file" accept="image/jpeg,image/png" capture="environment" aria-label="PNC receipt: take photo" onChange={(event) => void pick(event)} disabled={step !== null} /></label>
         <label className="module-button module-button--secondary entry-photo__pick">Choose from gallery
-          <input className="entry-photo__input" type="file" accept="image/jpeg,image/png" aria-label="PNC receipt photo" onChange={pick} disabled={step !== null} /></label>
+          <input className="entry-photo__input" type="file" accept="image/jpeg,image/png" aria-label="PNC receipt photo" onChange={(event) => void pick(event)} disabled={step !== null} /></label>
         {file && step === null && <button type="button" className="module-button module-button--quiet" onClick={retake}>Cancel this photo</button>}
       </div>
       {file && <button type="button" className="module-button pnc-upload__submit" disabled={step !== null} onClick={() => void submit()}>Submit receipt</button>}

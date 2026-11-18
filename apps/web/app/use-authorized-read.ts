@@ -28,10 +28,14 @@ export function useAuthorizedRead<T>(url: string,notificationContext?:string) {
   useEffect(() => {
     void refresh();
     const focus = () => { void refresh(); };
-    const timer = window.setInterval(focus, 30_000);
+    // Owner, 18 Nov 2026: a page that is open but not on screen (another tab, the phone locked) does not keep asking
+    // the server; it checks again as soon as it is back on screen.
+    const tick = () => { if (document.visibilityState === 'visible') focus(); };
+    const timer = window.setInterval(tick, 30_000);
     window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', tick);
     const ref = generation;
-    return () => { ref.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); };
+    return () => { ref.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', tick); };
   }, [refresh]);
   return { ...(result.url === url ? result : { data: null, error: '', denied: false, loading: true }), refresh };
 }

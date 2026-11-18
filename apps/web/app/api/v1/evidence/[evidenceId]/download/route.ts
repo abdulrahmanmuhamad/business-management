@@ -1,5 +1,6 @@
 import { uuidString } from "../../../../../../lib/api-security";
 import { authenticatedContext } from "../../../../../../lib/server-context";
+import { photoThumbnail, thumbnailable, thumbnailResponse, wantsThumbnail } from "../../../../../../lib/photo-thumbnail";
 import {
   contentDisposition,
   evidenceError,
@@ -36,6 +37,19 @@ export async function GET(request: Request, context: { params: Promise<{ evidenc
     });
     if (opened.byteSize !== BigInt(record.byteSize) || opened.sha256 !== record.sha256) {
       return evidenceError("UNAVAILABLE", 503, "Private evidence integrity verification failed.");
+    }
+    // ?thumb=1 on a photo: a small copy for lists (owner, 18 Nov 2026). Access is checked again before every chunk,
+    // as for the full file.
+    if (wantsThumbnail(request) && thumbnailable(record.mediaType)) {
+      const small = await photoThumbnail(opened.body, async () => {
+        const latestContext = await refreshEvidencePolicyContext(current);
+        const latest = await loadAuthorizedEvidenceRecord(latestContext, evidenceId);
+        if (latest === undefined || latest.status !== "clean" || latest.objectVersion !== record.objectVersion) {
+          throw new Error("Evidence access was revoked during streaming.");
+        }
+      });
+      if (small === null) return evidenceError("UNAVAILABLE", 503, "Private evidence could not be opened.");
+      return thumbnailResponse(small, { "cache-control": "no-store, private, max-age=0", pragma: "no-cache", expires: "0" });
     }
     const iterator = opened.body[Symbol.asyncIterator]();
     const body = new ReadableStream<Uint8Array>({

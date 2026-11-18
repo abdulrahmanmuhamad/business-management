@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { useConfirm } from '../confirm-dialog';
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 import { preparePhotoForUpload } from '../photo-upload';
+import { SmallPhoto } from '../small-photo';
 import { PdfPages } from './pdf-pages';
 import '../landing/landing.css';
 import './documents.css';
@@ -322,8 +323,7 @@ function Crumbs({ place, data, archived, search, company, onGo }: {
 function Thumb({ item, url }: { readonly item: Item; readonly url: string }) {
   if (item.kind === 'folder') return <span className="dc-thumb dc-thumb--fo"><FolderIcon /></span>;
   const [label, tone] = kindOf(item.name, item.media_type);
-  // eslint-disable-next-line @next/next/no-img-element -- a private file streamed by the app, not a static asset
-  if (tone === 'img') return <span className="dc-thumb dc-thumb--img"><img src={`${url}?view=1`} alt="" loading="lazy" /></span>;
+  if (tone === 'img') return <SmallPhoto className="dc-thumb dc-thumb--img" src={`${url}?view=1`} alt="" />;
   return <span className={`dc-thumb dc-thumb--${tone}`} aria-hidden="true">{label}</span>;
 }
 
@@ -351,8 +351,7 @@ function OpsView({ location, ops, place, view, onGo, onPhoto, onMore }: {
         {ops.items.length === 0 && <p className="dc-empty">No photos yet.</p>}</section>
       : <div className="dc-grid">{photos.map((photo) => <div key={photo.evidence_id} className="dc-tile">
           <button type="button" className="dc-tile__open" onClick={() => onPhoto(photo)}>
-            {/* eslint-disable-next-line @next/next/no-img-element -- a private photo streamed by the app */}
-            <span className="dc-thumb dc-thumb--img">{photo.media_type.startsWith('image/') ? <img src={`${API}/operations/${photo.evidence_id}/content?scope=${location}&view=1`} alt="" loading="lazy" /> : 'PDF'}</span>
+            {photo.media_type.startsWith('image/') ? <SmallPhoto className="dc-thumb dc-thumb--img" src={`${API}/operations/${photo.evidence_id}/content?scope=${location}&view=1`} alt="" /> : <span className="dc-thumb dc-thumb--img">PDF</span>}
             <strong>{photo.name}</strong><span className="dc-sub">{[size(photo.byte_size), photo.created_by].filter(Boolean).join(' · ')}</span></button>
           <button type="button" className="dc-more" aria-label={`More for ${photo.name}`} onClick={() => onMore(photo)}>⋯</button></div>)}</div>}
     {depth === 0 && <section className="dc-card"><h2 style={{ margin: 0, fontSize: 16 }}>Inside Operations</h2>

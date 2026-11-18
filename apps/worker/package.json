@@ -16,7 +16,7 @@
     "@bm/integrations": "workspace:*",
     "exceljs": "4.4.0",
     "pdfkit": "0.17.2",
-    "sharp": "0.35.4"
+    "sharp": "0.35.5"
   },
   "devDependencies": {
     "@types/pdfkit": "0.17.3"

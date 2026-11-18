@@ -15,6 +15,8 @@ describe("explicit worker configuration", () => {
     expect(parseWorkerConfig({...enabled})).not.toHaveProperty('pncClaudeApiKey');
     expect(parseWorkerConfig({...enabled,ANTHROPIC_API_KEY:''})).not.toHaveProperty('pncClaudeApiKey');
     expect(parseWorkerConfig({...enabled,ANTHROPIC_API_KEY:'not-a-key do-not-disclose'})).not.toHaveProperty('pncClaudeApiKey');
+    // Personal keys from the Claude Console start with sk-ant-usr- (18 Nov 2026).
+    expect(parseWorkerConfig({...enabled,ANTHROPIC_API_KEY:'sk-ant-usr-'+'b'.repeat(90)})).toMatchObject({pncClaudeApiKey:'sk-ant-usr-'+'b'.repeat(90)});
   });
   it('requires packaged OCR paths in deployed workers without disclosing supplied values',()=>{
     const paths={PNC_OCR_PYTHON:'/usr/local/bin/python3.12',PNC_OCR_PACKAGES:'/opt/pnc-ocr/packages'};

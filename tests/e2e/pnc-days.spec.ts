@@ -14,9 +14,11 @@ async function fixture() {
   const f = await pncFixture(runtime, inspector, db, { timezone: "America/New_York" });
   return { runtime, inspector, f, close: () => Promise.all([runtime.end(), inspector.end()]) };
 }
-async function upload(page: Page, buffer: Buffer) {
+async function upload(page: Page, buffer: Buffer, day?: string) {
   const section = page.getByRole("region", { name: "Add receipt photo" });
   if (await section.count() === 0) await page.getByRole("button", { name: "Add receipt photo" }).click();
+  // 18 Nov 2026: the uploader picks the receipt day (the date printed as Period Ended).
+  if (day !== undefined) await page.getByLabel("Receipt day (the date printed as Period Ended)").fill(day);
   await page.getByLabel("PNC receipt photo", { exact: true }).setInputFiles({ name: "receipt.jpg", mimeType: "image/jpeg", buffer });
   await expect(page.getByRole("img", { name: "The receipt photo you picked" })).toBeVisible();
   await page.getByRole("button", { name: "Submit receipt" }).click();
@@ -42,9 +44,13 @@ for (const width of [1280, 390]) test(`PNC: owner sets up the safe, the receipt 
     }
     await page.goto(`/operations?location=${f.location}&module=pnc`);
     await expect(page.getByRole("heading", { level: 2, name: "PNC", exact: true })).toBeVisible();
-    await upload(page, await syntheticPncImage("TEST_SITE", "D000012", "1234.56", "jpeg"));
+    await upload(page, await syntheticPncImage("TEST_SITE", "D000012", "1234.56", "jpeg"), "2026-10-14");
     await expect(page.getByText("Saved for Wednesday, October 14, 2026")).toBeVisible({ timeout: 120_000 });
-    await expect(page.getByText(/Day total \$1,234\.56 · Report D000012/u)).toBeVisible();
+    // What was read, and the comparison with the drops (owners and managers see the amounts).
+    const result = page.getByRole("region", { name: "Add receipt photo" });
+    await expect(result.getByText("D000012", { exact: true })).toBeVisible();
+    await expect(result.getByText("$1,234.56", { exact: true })).toBeVisible();
+    await expect(result.getByText(/PNC Safe drops \$1,234\.16 · difference −\$0\.40/u)).toBeVisible();
 
     await page.getByRole("button", { name: "Previous month" }).click();
     await expect(page.getByText("October 2026", { exact: true })).toBeVisible();

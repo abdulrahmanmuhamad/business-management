@@ -45,6 +45,26 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // Quiet ticks in a row. A worker with nothing to do slows to one check a second so it does not keep the
   // database busy (owner, 17 Nov 2026: the app felt slow); any work brings it straight back to full speed.
   let quietTicks = 0;
+  // Staging, 18 Nov 2026: one step (the void summary) failed on every poll for ten days and every step after it, PNC
+  // receipts and photo checks included, never ran. An application error now stops only its own step; it is logged
+  // at most once a minute per step and shown on /ready. Connection errors still stop the poll and back off.
+  const stepFailures = new Map<string, number>();
+  let stepFailure: string | undefined;
+  async function isolated<T>(name: string, run: () => Promise<T>, idle: T): Promise<T> {
+    try {
+      const result = await run();
+      if (stepFailures.delete(name) && stepFailure === name) stepFailure = [...stepFailures.keys()][0];
+      return result;
+    } catch (error) {
+      const code = databaseErrorCode(error);
+      if (!/^(BM\d{3}|P0\d{3}|22\d{3}|23\d{3}|40001|40P01)$/u.test(code)) throw error;
+      if ((stepFailures.get(name) ?? 0) <= Date.now()) console.error(`BM worker step failed: ${name}`, { code });
+      stepFailures.set(name, Date.now() + 60_000);
+      stepFailure ??= name;
+      return idle;
+    }
+  }
+  const idle = { status: "idle" as const };
   const pool = config.enabled ? createDatabasePool(config.databaseUrl, () => failDatabase("pool_error")) : undefined;
   const evidenceStorage = config.enabled
     ? createLocalPrivateObjectStorage(config.privateObjectStorageRoot) : undefined;
@@ -88,12 +108,12 @@ export function createWorkerRuntime(config: WorkerConfig) {
     if (!config.enabled || pool === undefined) return;
     const revision = failureRevision;
     try {
-      const foundation = await processOneFoundationDelivery(pool);
-      const notification = await processOneNotificationEvent(pool);
-      await scheduleOneVoidSummary(pool);
-      await scheduleOnePosReportReminder(pool);
+      const foundation = await isolated("foundation", () => processOneFoundationDelivery(pool), idle);
+      const notification = await isolated("notification", () => processOneNotificationEvent(pool), idle);
+      await isolated("void_summary", () => scheduleOneVoidSummary(pool), idle);
+      await isolated("pos_reminders", () => scheduleOnePosReportReminder(pool), idle);
       // Guest employees whose end time has passed lose their access.
-      await endDueGuests(pool);
+      await isolated("guests", () => endDueGuests(pool), undefined);
       // Documents: last month's fuel table, saved once and again when it changes (checked every 10 minutes).
       if (evidenceStorage !== undefined && Date.now() >= nextFuelCheck) {
         nextFuelCheck = Date.now() + 10 * 60_000;
@@ -119,22 +139,22 @@ export function createWorkerRuntime(config: WorkerConfig) {
           console.error("BM worker clock autostop failed", { code: databaseErrorCode(error) }));
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
-      const dispatch = deliveryEnabled?await processOneNotificationDispatch(pool,notificationTransport):{status:'idle'};
+      const dispatch = deliveryEnabled?await isolated("notification_dispatch", () => processOneNotificationDispatch(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneNotificationDispatch>>):{status:'idle'};
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);
-      const enqueue = await processOneEvidenceJobEnqueue(pool);
-      const verificationEnqueue = await processOneEvidenceVerificationJobEnqueue(pool);
+      const enqueue = await isolated("evidence_enqueue", () => processOneEvidenceJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceJobEnqueue>>);
+      const verificationEnqueue = await isolated("verification_enqueue", () => processOneEvidenceVerificationJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceVerificationJobEnqueue>>);
       const verification = evidenceStorage === undefined
         ? { status: "idle" as const }
-        : await processOneEvidenceVerificationWork(pool, evidenceStorage);
-      const evidence = await processOneEvidenceNoopJob(pool);
-      const reconciliation = await processOnePncReconciliation(pool);
+        : await isolated("evidence_verification", () => processOneEvidenceVerificationWork(pool, evidenceStorage), idle as Awaited<ReturnType<typeof processOneEvidenceVerificationWork>>);
+      const evidence = await isolated("evidence", () => processOneEvidenceNoopJob(pool), idle as Awaited<ReturnType<typeof processOneEvidenceNoopJob>>);
+      const reconciliation = await isolated("pnc_reconciliation", () => processOnePncReconciliation(pool), idle as Awaited<ReturnType<typeof processOnePncReconciliation>>);
       const reportingResults: Awaited<ReturnType<typeof processOneOperationalReport>>[] = [];
       const reportingStarted = performance.now();
       // Drain cheap reports without adding a poll delay after every claim.
       // Each job keeps its existing independent transaction/lease. Yield after
       // eight jobs or one second between jobs so other consumers remain fair.
       for (let count = 0; count < 8 && !stopped; count++) {
-        const result = await processOneOperationalReport(pool);
+        const result = await isolated("reports", () => processOneOperationalReport(pool), idle as Awaited<ReturnType<typeof processOneOperationalReport>>);
         reportingResults.push(result);
         if (result.status !== 'succeeded' || performance.now() - reportingStarted >= 1000) break;
       }
@@ -143,7 +163,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
       // Bound cheap backlog draining; each job still claims/settles independently.
       // Stop between jobs after ten seconds; a single image retains its 20s bound.
       for(let count=0;count<8&&!stopped;count++){
-        const result=await processOnePncIngestionWork(pool,pncAdapter,evidenceStorage);
+        const result=await isolated("pnc_receipts",()=>processOnePncIngestionWork(pool,pncAdapter,evidenceStorage),idle as Awaited<ReturnType<typeof processOnePncIngestionWork>>);
         pncResults.push(result);
         if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
         if(result.status==='idle'||Date.now()-pncStarted>=10000)break;
@@ -196,14 +216,14 @@ export function createWorkerRuntime(config: WorkerConfig) {
           recoverDatabase(revision);
         } catch (error) { failDatabase("readiness_failed", error); }
       }
-      const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined && notificationFailure === undefined;
+      const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined && notificationFailure === undefined && stepFailure === undefined;
       response.statusCode = ready ? 200 : 503;
       response.end(JSON.stringify({
         service: "worker",
         status: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         processing: !config.enabled ? "disabled" : ready ? "ready" : "unavailable",
         database: !config.enabled ? "not_checked" : databaseReady ? "ready" : "unavailable",
-        lastFailure: databaseFailure ?? lastFailure ?? notificationFailure ?? null
+        lastFailure: databaseFailure ?? lastFailure ?? notificationFailure ?? (stepFailure ? `step_failed:${stepFailure}` : null)
       }));
       return;
     }

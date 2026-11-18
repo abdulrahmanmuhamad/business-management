@@ -45,6 +45,7 @@ describe('PNC receipts read by Claude Haiku 5.5', () => {
       const request = JSON.parse(String((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].body));
       expect(request.model).toBe('claude-haiku-5-5');
       expect(request.tool_choice).toEqual({ type: 'tool', name: 'pnc_day_report' });
+      expect(request).not.toHaveProperty('temperature'); // Haiku 5.5 refuses it (live check, 18 Nov 2026)
       expect(request.messages[0].content.filter((part: { type: string }) => part.type === 'image')).toHaveLength(3);
     });
   }

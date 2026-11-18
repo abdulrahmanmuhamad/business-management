@@ -191,8 +191,11 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
     throw new ApiRequestError(message, response.status);
   }
   commands.delete(command);
+  // Setup boxes show who changed them last (owner, 18 Nov 2026); they reload after any saved change.
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(savedChangeEvent));
   return payload as T;
 }
+export const savedChangeEvent = "bm:saved-change";
 
 export async function uploadEvidenceContent(path: string, file: File, key: string): Promise<unknown> {
   const response = await fetch(path, {

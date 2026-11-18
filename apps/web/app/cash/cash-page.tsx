@@ -18,7 +18,7 @@ interface Book {
   readonly history: readonly CashMovement[];
 }
 interface Data {
-  readonly location_id: string; readonly location: string; readonly timezone: string; readonly owner: boolean; readonly today: string;
+  readonly location_id: string; readonly location: string; readonly timezone: string; readonly owner: boolean; readonly manage?: boolean; readonly today: string;
   readonly setup: { readonly start_date: string; readonly ones_opening: number; readonly weekend_opening: number; readonly weekend_mode: 'all' | 'sat_sun';
     readonly auto_convert: boolean; readonly version: number; readonly set_by: string; readonly set_at: string } | null;
   readonly next_convert: string; readonly ones: Book | null; readonly weekend: Book | null;
@@ -129,8 +129,8 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
             <strong>{dollars(tab === 'ones' ? data.setup.ones_opening : data.setup.weekend_opening)}</strong></li>
         </ul>
       </section>
-      <p className="dc-sub">Tap an entry to see its details and photo.{data.owner ? ' Owners can undo a pickup with a reason; it stays in the history, crossed out.' : ''}</p>
-      {data.owner && <section className="dc-card" aria-label="Starting balance">
+      <p className="dc-sub">Tap an entry to see its details and photo.{data.manage ? ' Owners and managers can undo a pickup with a reason; it stays in the history, crossed out.' : ''}</p>
+      {data.manage && <section className="dc-card" aria-label="Starting balance">
         <h2>Starting balance</h2>
         <p className="dc-sub">From {dayName(data.setup.start_date)} · 1&apos;s and 5&apos;s {dollars(data.setup.ones_opening)} · Weekend {dollars(data.setup.weekend_opening)}</p>
         <button type="button" className="dc-btn dc-btn--outline" onClick={() => setSheet({ kind: 'start' })}>Change starting balance</button>
@@ -144,7 +144,7 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
     {sheet?.kind === 'start' && data?.setup && <Sheet label="Change starting balance" onClose={() => setSheet(null)}>
       <StartForm data={data} busy={busy} change onSave={(body) => act(() => apiSend<Data>('/api/v1/cash/start', 'POST', body, idempotencyKey('cash-start')), 'Starting balance changed.')} />
     </Sheet>}
-    {sheet?.kind === 'detail' && <MovementSheet movement={sheet.movement} tz={tz} owner={data?.owner ?? false} busy={busy} onClose={() => setSheet(null)}
+    {sheet?.kind === 'detail' && <MovementSheet movement={sheet.movement} tz={tz} owner={data?.manage ?? false} busy={busy} onClose={() => setSheet(null)}
       onUndo={(reason) => act(() => apiSend(`/api/v1/cash/movements/${sheet.movement.id}/undo`, 'POST', { reason }, idempotencyKey('cash-undo')),
         sheet.movement.kind === 'transfer' ? 'Transfer cancelled.' : 'Undone.')} />}
   </div>;
@@ -202,7 +202,7 @@ export function MovementSheet({ movement, tz, owner, busy, onClose, onUndo }: {
 }
 
 function StartCard({ data, busy, onSave }: { readonly data: Data; readonly busy: boolean; readonly onSave: (body: Record<string, unknown>) => void }) {
-  if (!data.owner) return <section className="dc-card"><h2>Not set up yet</h2><p className="dc-sub">The owner needs to set the starting balance for {data.location} first.</p></section>;
+  if (!data.manage) return <section className="dc-card"><h2>Not set up yet</h2><p className="dc-sub">The owner needs to set the starting balance for {data.location} first.</p></section>;
   return <section className="dc-card" aria-label="Set the starting balance">
     <h2>Set the starting balance</h2>
     <p className="cr-lead">Count what is on hand today. Only drops from this date on are added; older drops are not counted.</p>
@@ -229,7 +229,7 @@ function StartForm({ data, busy, change, onSave }: { readonly data: Data; readon
     {change && <label className="cr-field">Reason (required)<input className="dc-input" value={reason} maxLength={500} placeholder="e.g. Recounted the drawer" onChange={(event) => setReason(event.target.value)} /></label>}
     {error && <p className="dc-error" role="alert">{error}</p>}
     <button type="submit" className="dc-btn" disabled={busy}>{change ? 'Save starting balance' : 'Start tracking'}</button>
-    <p className="dc-sub">Owners only. It shows in the history as &quot;Starting balance&quot;.{change ? ' Changing it moves both balances by the difference.' : ' An owner can change it later with a reason.'}</p>
+    <p className="dc-sub">Owners and managers. It shows in the history as &quot;Starting balance&quot;.{change ? ' Changing it moves both balances by the difference.' : ' It can be changed later with a reason.'}</p>
   </form>;
 }
 

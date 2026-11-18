@@ -1,10 +1,10 @@
 import {
-  convertCashWeekend, databaseErrorCode, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
+  convertCashWeekend, createManagerInvite, databaseErrorCode, readManagerInvites, readSetupChanges, revokeManagerInvite, databaseErrorConstraint, readBankAccounts, readManagerAccess, setManagerAccess, readCash, readCashTransfers, readOwedMatrix, recordCashPickup, recordCashTransfer,
   saveBankAccount, saveCashManagerAccess, saveCashStart, saveCashWeekendSettings, undoCashMovement,
   type BankAccountType, type CashKind, type CashTarget, type TransferFrom, type TransferTo
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
-import { requireSameOrigin, uuidString } from "./api-security";
+import { idempotencyKey, requireSameOrigin, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit } from "./business-rate-limit";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { authenticatedContext, policyPool } from "./server-context";
@@ -43,7 +43,7 @@ function refused(value: unknown): Response {
     cash_photo_used: [409, "That photo is already used. Take a new one."],
     cash_note: [422, "Keep the note under 500 characters."],
     cash_reason: [422, "Write a reason."],
-    cash_setup_missing: [422, "The owner hasn't set the starting balance for this location yet."],
+    cash_setup_missing: [422, "The starting balance for this location isn't set yet."],
     cash_version: [409, "Someone changed this just now. Reload and try again."],
     cash_nothing: [422, "There is no weekend money on hand."],
     cash_same: [422, "Pick a different place or kind of money to move it to."],
@@ -55,7 +55,12 @@ function refused(value: unknown): Response {
     bank_duplicate: [409, "This bank account is already added."],
     bank_missing: [404, "Pick a bank account that is still active."],
     manager_access: [404, "This person is not an active manager at this location."],
-    manager_access_area: [422, "Pick an area to switch."]
+    manager_access_area: [422, "Pick an area to switch."],
+    setup_changes: [404, "Setup is not available here."],
+    manager_invite: [404, "You can't invite people to this location. Ask the owner to turn on Invite people for you."],
+    manager_invite_changed: [409, "This invitation changed. Reload and try again."],
+    user_enrollment_existing_membership: [409, "This person is already in the business."],
+    user_enrollment_idempotency_conflict: [409, "This invitation was already sent with different details. Reload and try again."]
   };
   const constraint = databaseErrorConstraint(value), hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) return error(hit[0] === 409 ? "STATE_CONFLICT" : hit[0] === 404 ? "NOT_FOUND" : hit[0] === 403 ? "FORBIDDEN" : "INVALID_FIELDS", hit[0], hit[1]);
@@ -209,7 +214,7 @@ export async function bankAccountsPOST(request: Request): Promise<Response> {
     number: input.account_number as string, active }), 201);
 }
 
-const areas = ["operations", "schedules", "pay", "cash", "reports", "team", "settings"] as const;
+const areas = ["operations", "schedules", "pay", "cash", "reports", "team", "settings", "invite"] as const;
 /** GET /api/v1/manager-access?location=<id>&membership=<id> — owners and partners. */
 export async function managerAccessGET(request: Request): Promise<Response> {
   const who = await session(request, false); if (who instanceof Response) return who;
@@ -226,4 +231,39 @@ export async function managerAccessPUT(request: Request): Promise<Response> {
   const area = areas.find((value) => value === input.area);
   if (locationId === undefined || membershipId === undefined || area === undefined || typeof input.on !== "boolean") return invalid();
   return run(() => setManagerAccess(policyPool(), { ...who, locationId, membershipId, area, on: input.on as boolean }));
+}
+
+/** GET /api/v1/locations/{id}/setup-changes — who changed each setup box last (owners, partners, the store's managers). */
+export async function setupChangesGET(request: Request, context: { params: Promise<{ locationId: string }> }): Promise<Response> {
+  const who = await session(request, false); if (who instanceof Response) return who;
+  const locationId = uid((await context.params).locationId); if (locationId === undefined) return invalid();
+  return run(() => readSetupChanges(policyPool(), { ...who, locationId }));
+}
+
+/** GET /api/v1/manager-invites — a manager's invite stores and the invitations they sent. */
+export async function managerInvitesGET(request: Request): Promise<Response> {
+  const who = await session(request, false); if (who instanceof Response) return who;
+  return run(() => readManagerInvites(policyPool(), who.sessionId));
+}
+/** POST /api/v1/manager-invites {email, role, location_id, expires_in_hours} — the private link is returned once. */
+export async function managerInvitesPOST(request: Request): Promise<Response> {
+  const who = await session(request, true); if (who instanceof Response) return who;
+  const key = idempotencyKey(request), input = await body(request); if (input === null || key === null) return invalid();
+  const locationId = uid(input.location_id), hours = input.expires_in_hours;
+  const role = input.role === "employee" || input.role === "manager" ? input.role : undefined;
+  if (locationId === undefined || role === undefined || typeof input.email !== "string" || input.email.length > 254 ||
+      typeof hours !== "number" || !Number.isInteger(hours) || hours < 1 || hours > 168) return invalid();
+  const email = input.email;
+  return run(async () => {
+    const created = await createManagerInvite(policyPool(), { sessionId: who.sessionId, email, role, locationId, expiresInHours: hours, idempotencyKey: key });
+    return { id: created.id, version: created.version, expires_at: created.expires_at, redeem_url: `/enroll#token=${encodeURIComponent(created.secret)}` };
+  }, 201);
+}
+/** POST /api/v1/manager-invites/{id}/revoke {expected_version} */
+export async function managerInviteRevokePOST(request: Request, context: { params: Promise<{ invitationId: string }> }): Promise<Response> {
+  const who = await session(request, true); if (who instanceof Response) return who;
+  const id = uid((await context.params).invitationId), input = await body(request);
+  const version = input?.expected_version;
+  if (id === undefined || typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) return invalid();
+  return run(() => revokeManagerInvite(policyPool(), { sessionId: who.sessionId, id, version }));
 }

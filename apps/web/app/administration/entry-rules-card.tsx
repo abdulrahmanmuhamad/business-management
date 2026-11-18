@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey, moneyMinorUnits } from '../module-client-utils';
 
 interface ShiftAccess { readonly shift_only: boolean; readonly grace_minutes: number; readonly version: number; readonly can_edit: boolean }
@@ -80,5 +81,6 @@ export function EntryRulesCard({ locationId, locationName }: { readonly location
       <label className="setup-toggle"><input type="checkbox" name="required" defaultChecked={rules.photo.required} aria-label="Require a photo with employee Safe Drops and Payouts" /></label></div>}
     <div className="setup-actions"><button className="module-button" disabled={busy}>Save entry rules</button></div>
     {message !== '' && <p role="status">{message}</p>}
+    <LastChanged locationId={locationId} box="entry_rules" />
   </form>;
 }

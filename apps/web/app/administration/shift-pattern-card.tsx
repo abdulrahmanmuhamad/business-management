@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey, today } from '../module-client-utils';
 
 type Duty = 'pos_report' | 'pnc_report';
@@ -56,7 +57,7 @@ export function ShiftPatternCard({ locationId, locationName, timezone }: { reado
   return <section id="shift-pattern" className="module-card setup-card" aria-label={`Shift pattern · ${locationName}`}><h2>Shift pattern · {locationName}</h2>
     {inForce.length === 0 ? <p className="field-note">No shift pattern is set yet.</p> : <ul className="setup-list">{inForce.map(s => <li key={s.position}>{summary({ ...s, staff_needed: s.staff_needed })}</li>)}</ul>}
     {upcoming.length > 0 && <p className="field-note">Already planned: {upcoming.map(p => `from ${p.effective_from} (${p.shifts.length} shift${p.shifts.length === 1 ? '' : 's'})`).join('; ')}.</p>}
-    {view.can_edit && <div className="setup-actions"><a className="module-button module-button--secondary" href={patternHref(locationId)}>Edit future pattern</a></div>}</section>;
+    {view.can_edit && <div className="setup-actions"><a className="module-button module-button--secondary" href={patternHref(locationId)}>Edit future pattern</a></div>}<LastChanged locationId={locationId} box="shift_pattern" /></section>;
 }
 
 /** The Shift pattern screen (owner/partner, D-45): effective date, the day's shifts and one-day staffing. */
@@ -91,7 +92,7 @@ export function ShiftPatternScreen({ locationId, timezone }: { readonly location
   }
   async function cancel() { setEditing(false); setChoice('current'); setNeedCount(''); setNeedReason(''); setNeedDate(''); setMessage(''); await reload(); }
   if (view === null) return <p className="field-note">Loading the shift pattern…</p>;
-  if (!view.can_edit) return <section className="module-card" aria-label="Shift pattern"><h2>Shift pattern</h2><p className="field-note">Only an owner or partner can change the shift pattern.</p></section>;
+  if (!view.can_edit) return <section className="module-card" aria-label="Shift pattern"><h2>Shift pattern</h2><p className="field-note">Only owners and the managers of this location can change the shift pattern.</p></section>;
   const upcoming = view.patterns.filter(p => p.effective_from > view.today);
   return <form className="module-card module-form pattern-screen" aria-label="Shift pattern" onSubmit={event => { event.preventDefault(); void save(); }}>
     <h2>A repeatable day, without repetitive work</h2>

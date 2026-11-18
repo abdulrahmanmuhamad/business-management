@@ -487,3 +487,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .manager-access__row span { display: grid; gap: 2px; min-width: 0; }
 .manager-access__row small { color: var(--muted, #506274); }
 .manager-access__row input { width: 44px; height: 24px; flex: none; accent-color: var(--brand, #0e5560); }
+
+/* Setup boxes: who changed it last (owner, 18 Nov 2026). Highlighted when the other side changed it. */
+.setup-last-change { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--line, #e3e9ed); font-size: 0.8rem; color: var(--muted, #506274); }
+.setup-last-change--other { border-top: 0; padding: 6px 10px; border-radius: 8px; background: #fff4e2; color: #8a4b00; }
+:root[data-theme="dark"] .setup-last-change--other { background: #3a2a12; color: #ffd9a3; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .setup-last-change--other { background: #3a2a12; color: #ffd9a3; } }

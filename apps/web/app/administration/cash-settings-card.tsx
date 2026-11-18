@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey, moneyMinorUnits } from '../module-client-utils';
 import { cashSettingsChanged, defaultCashLabels, type CashLabels } from '../cash-labels';
 
@@ -54,5 +55,6 @@ export function CashSettingsCard({ locationId, locationName }: { readonly locati
     <label className="form-field">Name for cash kept outside the safes<input name="liquid_cash" maxLength={40} placeholder={defaultCashLabels.liquid_cash} defaultValue={named(settings.labels.liquid_cash, defaultCashLabels.liquid_cash)} /></label>
     <button className="module-button" disabled={busy}>Save</button>
     {message !== '' && <p role="status">{message}</p>}
+    <LastChanged locationId={locationId} box="cash_settings" />
   </form>;
 }

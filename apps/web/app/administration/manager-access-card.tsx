@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 
 // Owner, 17 Nov 2026: a manager has everything the owner has at their store. The owner switches areas off here.
-type Area = 'operations' | 'schedules' | 'pay' | 'cash' | 'reports' | 'team' | 'settings';
+type Area = 'operations' | 'schedules' | 'pay' | 'cash' | 'reports' | 'team' | 'settings' | 'invite';
 type Access = { readonly areas: readonly { readonly area: Area; readonly on: boolean }[] };
 const names: Record<Area, [string, string]> = {
   operations: ['Daily operations', 'Entries, Safe Drops, payouts, lottery, fuel, PNC, EBT and photos'],
@@ -12,7 +12,9 @@ const names: Record<Area, [string, string]> = {
   cash: ['Cash & transfers', '1’s and 5’s, weekend money, transfers, bank accounts and who owes whom'],
   reports: ['Reports & profit', 'Reports, profit, margins and tax review'],
   team: ['Team & access', 'Add people, change Employee/Manager roles and their store access'],
-  settings: ['Store settings', 'Store setup, integrations and record keeping']
+  settings: ['Store settings', 'Store setup, integrations and record keeping'],
+  // Owner, 18 Nov 2026: off until the owner turns it on. People the manager invites join the business at this store.
+  invite: ['Invite people', 'Invite employees and managers to this store. Off until you turn it on']
 };
 
 export function ManagerAccessCard({ location, locationName, membership }: { readonly location: string; readonly locationName: string; readonly membership: string }) {
@@ -33,7 +35,7 @@ export function ManagerAccessCard({ location, locationName, membership }: { read
   }
   return <section className="manager-access" aria-label="Manager access">
     <h3>Manager access at {locationName}</h3>
-    <p>A manager has everything you have at this store. Switch off what they should not use.</p>
+    <p>A manager has everything you have at this store. Switch off what they should not use. Invite people stays off until you turn it on.</p>
     <ul className="manager-access__list">
       {access.areas.map(({ area, on }) => <li key={area}>
         <label className="manager-access__row">

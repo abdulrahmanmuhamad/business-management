@@ -38,7 +38,9 @@ test('Documents: folders, upload, who can see, lock, move, archive, viewer, Comp
   await upload.getByLabel('Choose files').setInputFiles([{ name: 'Fuel permit 2026.pdf', mimeType: 'application/pdf', buffer: pdfBytes },
     { name: 'Notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Inspection on Monday.') }]);
   await expect(upload.getByRole('list', { name: 'Files to upload' })).toContainText('✓ Ready');
-  await expect(upload.getByRole('radiogroup', { name: 'Who can see' }).getByRole('radio', { name: /Owners only/u })).toBeDisabled();
+  // Owner, 18 Nov 2026: a manager does not see the Owners only choice at all.
+  await expect(upload.getByRole('radiogroup', { name: 'Who can see' }).getByRole('radio')).toHaveCount(2);
+  await expect(upload.getByRole('radiogroup', { name: 'Who can see' }).getByRole('radio', { name: /Owners only/u })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('upload-sheet.png') });
   await upload.getByRole('button', { name: 'Upload 2 files' }).click();
   await expect(page.getByText('2 files uploaded.')).toBeVisible({ timeout: 30_000 });

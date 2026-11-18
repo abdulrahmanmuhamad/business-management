@@ -11,10 +11,12 @@ import "./design-pr105.css";
 
 export const metadata: Metadata = {
   title: "Business Management",
-  description: "Securely manage authorized business locations and daily work."
+  description: "Securely manage authorized business locations and daily work.",
+  appleWebApp: { capable: true, title: "Business", statusBarStyle: "default" },
+  icons: { icon: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }], apple: "/apple-touch-icon.png" }
 };
 
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', interactiveWidget: 'resizes-content' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover', interactiveWidget: 'resizes-content', themeColor: '#0e5560' };
 
 // Applies a saved Light/Dark choice before the page paints, so it does not flash.
 const themeScript = 'try{var t=localStorage.getItem("bm.theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}';

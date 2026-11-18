@@ -44,7 +44,7 @@ export function ReportsClient(props:Props){
    if(generation===epoch.current){setDocument(presentReport(revision,days,labels));setHistory(revisions);setDenied(false);}
   }catch(error){if(generation===epoch.current)fail(error);}finally{if(generation===epoch.current)setBusy(false);}
  },[revisionId,locationId,authority,fail]);
- useEffect(()=>{const initial=window.setTimeout(()=>{void load();},0);const focus=()=>{void load();};const timer=window.setInterval(focus,30000);window.addEventListener('focus',focus);const counter=epoch,actions=actionEpoch;return()=>{counter.current++;actions.current++;abort.current?.abort();window.clearTimeout(initial);window.clearInterval(timer);window.removeEventListener('focus',focus);};},[load]);
+ useEffect(()=>{const initial=window.setTimeout(()=>{void load();},0);const focus=()=>{void load();};const tick=()=>{if(window.document.visibilityState==='visible')focus();};const timer=window.setInterval(tick,30000);window.addEventListener('focus',focus);window.document.addEventListener('visibilitychange',tick);const counter=epoch,actions=actionEpoch;return()=>{counter.current++;actions.current++;abort.current?.abort();window.clearTimeout(initial);window.clearInterval(timer);window.removeEventListener('focus',focus);window.document.removeEventListener('visibilitychange',tick);};},[load]);
  useEffect(()=>{if(catalog.denied){epoch.current++;actionEpoch.current++;abort.current?.abort();queueMicrotask(()=>fail(new ApiRequestError('Access ended.',404)));}},[catalog.denied,fail]);
  useEffect(()=>{
   if(!operation||operationPaused)return;let active=true;let timer:number|undefined;

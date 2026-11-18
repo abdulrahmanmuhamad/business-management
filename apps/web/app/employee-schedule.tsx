@@ -33,9 +33,11 @@ export function usePersonalSchedule() {
   useEffect(() => {
     const initial = window.setTimeout(() => { void refresh(); }, 0), epoch = generation;
     const focus = () => { void refresh(); };
-    const timer = window.setInterval(focus, 30_000);
+    const tick = () => { if (document.visibilityState === 'visible') focus(); }; // not while the page is off screen
+    const timer = window.setInterval(tick, 30_000);
     window.addEventListener('focus', focus);
-    return () => { epoch.current++; clearTimeout(initial); clearInterval(timer); window.removeEventListener('focus', focus); };
+    document.addEventListener('visibilitychange', tick);
+    return () => { epoch.current++; clearTimeout(initial); clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', tick); };
   }, [refresh]);
   return { items, loading, error, refresh };
 }

@@ -128,6 +128,8 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
   if (role === 'manager') return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
+    // Owner, 18 Nov 2026: managers reach People (roles, Manage access, Invitations) from the menu.
+    grouped('Team', { id: 'people', label: 'People & invites', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
     grouped('Business', reports), grouped('Business', cash), grouped('Business', transfers), grouped('Business', vendors), grouped('Business', documents),
     grouped('Setup', settings), grouped('Setup', administration),
     grouped('Me', workspace),

@@ -16,7 +16,7 @@ async function promote(page: Page, location: string, name: string) {
 
 test('A promoted manager sees what the owner sees, the owner switches areas off and on, and the switch stays', async ({ browser }, info) => {
   test.setTimeout(240_000);
-  const pool = runtimePool(), target = await createHttpTenant(pool, 'Full access'), location = target.locations[0];
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Full access [full managers]'), location = target.locations[0];
   const person = await createTenantActor(pool, target, 'employee', [location], 'Mohamed');
   const helper = await createTenantActor(pool, target, 'employee', [location], 'Helper');
   const ownerContext = await actorContext(browser, target.owner), owner = await ownerContext.newPage();

@@ -7,7 +7,7 @@ import { actorContext, createHttpTenant, createTenantActor, runtimePool } from '
 // store, every page loads, and on a shift they clock in and out from the top of the home page like an employee.
 test('An employee promoted to Manager keeps the store, sees every page and clocks in on a shift', async ({ browser }, info) => {
   test.setTimeout(180_000);
-  const pool = runtimePool(), target = await createHttpTenant(pool, 'Promotion'), location = target.locations[0];
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Promotion [full managers]'), location = target.locations[0];
   const person = await createTenantActor(pool, target, 'employee', [location], 'Promoted');
   const owner = await actorContext(browser, target.owner), op = await owner.newPage();
   try {
@@ -17,7 +17,7 @@ test('An employee promoted to Manager keeps the store, sees every page and clock
     await panel.getByLabel('Business role').selectOption('manager');
     await panel.getByRole('button', { name: 'Review membership change' }).click();
     await panel.getByRole('button', { name: 'Save reviewed change' }).click();
-    await expect(panel.getByText(/Promotion location A · manager · active/u)).toBeVisible();
+    await expect(panel.getByText(/Promotion \[full managers\] location A · manager · active/u)).toBeVisible();
 
     const now = Math.floor(Date.now() / 1000) * 1000, start = new Date(now - 10 * 60_000).toISOString(), end = new Date(now + 4 * 3600_000).toISOString();
     const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId: location, label: 'Manager shift', idempotencyKey: randomUUID() });

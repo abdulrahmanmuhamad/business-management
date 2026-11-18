@@ -2,7 +2,7 @@ import { openOwnerPerson, saveOwnerReview } from './owner-access-helpers';
 import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { changeLocationAssignment, revokePermission } from "@bm/database";
-import {
+import { managerStartsNarrow,
   actorContext,
   createHttpTenant,
   createTenantActor,
@@ -50,6 +50,7 @@ test("owner delegates bounded setup and manager completes an overnight recurring
   const managerEmployee = await createTenantActor(runtime, target, "employee", [locationId], "ux-manager-employee");
   await createTenantActor(runtime, target, "employee", [otherLocationId], "ux-location-b-only");
   const manager = await createTenantActor(runtime, target, "manager", [locationId], "ux-bounded-manager");
+  await managerStartsNarrow(target, manager);
   const ownerEmployeeAssignment = ownerEmployee.employeeLocationIds[0];
   const managerEmployeeAssignment = managerEmployee.employeeLocationIds[0];
   if (!ownerEmployeeAssignment || !managerEmployeeAssignment || !ownerEmployee.membershipId ||

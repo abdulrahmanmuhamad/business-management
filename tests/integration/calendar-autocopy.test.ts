@@ -65,6 +65,15 @@ const view = (from: string, through: string) => listCalendar(pool, { sessionId: 
 const spot = async (date: string, position: number, n: number) => (await view(date, date)).days[0]?.shifts.find((s) => s.position === position)?.spots.find((s) => s.spot === n);
 const notices = async () => (await listPersonalNotifications(pool, { sessionId: ownerSession })).items.filter((item) => item.kind === "schedule_autocopy");
 let monday1 = "";
+// The worker copies every business in the database at once; count only this test's business so other suites'
+// published weeks (calendar-copy runs in the same database) cannot change the result.
+async function copiedHere(asOf: string): Promise<number> {
+  const count = async () => Number((await inspect.query<{ n: string }>(
+    "SELECT count(*)::text AS n FROM bm.calendar_autocopy_runs WHERE tenant_id = $1 AND outcome = 'copied'", [tenant])).rows[0]?.n ?? 0);
+  const before = await count();
+  await runCalendarAutocopy(workerPool, asOf);
+  return (await count()) - before;
+}
 
 beforeAll(async () => {
   await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: legalEntity, locationId: location, tenantName: "Synthetic calendar autocopy", legalEntityName: "Synthetic entity",
@@ -98,12 +107,12 @@ describe("automatic copy of last week", () => {
     // cy stops working at this location before the coming week starts
     await inspect.query("UPDATE bm.employee_location_assignments SET active_until = $2 WHERE id = $1", [rel("cy"), addDays(monday1, 6)]);
     const week2 = addDays(monday1, 7);
-    expect(await runCalendarAutocopy(workerPool, `${addDays(week2, -4)}T12:00:00Z`)).toBe(0);   // Thursday: too early
-    expect(await runCalendarAutocopy(workerPool, fridayBefore(week2))).toBe(1);
+    expect(await copiedHere(`${addDays(week2, -4)}T12:00:00Z`)).toBe(0);   // Thursday: too early
+    expect(await copiedHere(fridayBefore(week2))).toBe(1);
     expect((await spot(week2, 1, 1))?.published?.employee_location_assignment_id).toBe(rel("ann"));
     expect((await spot(week2, 1, 2))?.published?.employee_location_assignment_id).toBe(rel("bob"));
     expect((await spot(addDays(week2, 1), 2, 1))?.published).toBeNull();   // cy's spot stays empty
-    expect(await runCalendarAutocopy(workerPool, `${addDays(week2, -2)}T08:00:00Z`)).toBe(0);   // already done for this week
+    expect(await copiedHere(`${addDays(week2, -2)}T08:00:00Z`)).toBe(0);   // already done for this week
     expect((await notices()).length).toBeGreaterThan(0);
     const run = await inspect.query("SELECT outcome, copied, skipped FROM bm.calendar_autocopy_runs WHERE tenant_id = $1 AND week_start = $2", [tenant, week2]);
     expect(run.rows[0]).toMatchObject({ outcome: "copied", copied: 2, skipped: 1 });
@@ -113,14 +122,14 @@ describe("automatic copy of last week", () => {
   it("leaves a week alone when the manager already started it, and when the switch is off", async () => {
     const week3 = addDays(monday1, 14), week4 = addDays(monday1, 21);
     await draft(addDays(week3, 2), 1, 1, rel("bob"));
-    expect(await runCalendarAutocopy(workerPool, fridayBefore(week3))).toBe(0);
+    expect(await copiedHere(fridayBefore(week3))).toBe(0);
     expect((await spot(week3, 1, 1))?.published).toBeNull();
     await publishAll();   // the manager's own week 3 goes live; week 4 is empty
     await setCalendarAutocopy(pool, { sessionId: ownerSession, locationId: location, enabled: false });
     expect((await readCalendarAutocopy(pool, { sessionId: ownerSession, locationId: location })).enabled).toBe(false);
-    expect(await runCalendarAutocopy(workerPool, fridayBefore(week4))).toBe(0);
+    expect(await copiedHere(fridayBefore(week4))).toBe(0);
     await setCalendarAutocopy(pool, { sessionId: ownerSession, locationId: location, enabled: true });
-    expect(await runCalendarAutocopy(workerPool, fridayBefore(week4))).toBe(1);
+    expect(await copiedHere(fridayBefore(week4))).toBe(1);
     expect((await spot(addDays(week4, 2), 1, 1))?.published?.employee_location_assignment_id).toBe(rel("bob"));
   });
 });

@@ -12,6 +12,8 @@ export default defineConfig({
   },
   test: {
     include: ["tests/integration/**/*.test.ts"],
+    globalSetup: ["./tests/support/integration-global-setup.ts"],
+    env: { BM_TEST_NARROW_MANAGERS: "1" },
     testTimeout: 20_000,
     hookTimeout: 20_000
   }

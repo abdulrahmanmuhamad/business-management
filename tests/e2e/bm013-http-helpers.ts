@@ -492,3 +492,24 @@ export async function operationCounts(inspector: DatabasePool, tenantId: string)
   );
   return result.rows[0] ?? {};
 }
+
+/**
+ * Owner, 17 Nov 2026 (migration 154): a manager now starts with everything the owner has at their stores. Tests of
+ * narrow, step-by-step delegation first switch every area off (except Team & access, the old manager default), as the
+ * owner can on the People page, and then grant exactly what they test.
+ */
+export async function managerStartsNarrow(target: HttpTenant, manager: HttpActor): Promise<void> {
+  if (manager.membershipId === undefined) throw new Error("Manager membership missing");
+  const inspect = inspectionPool();
+  try {
+    await inspect.query(
+      `INSERT INTO bm.manager_access_off (tenant_id, location_id, membership_id, area, set_by)
+       SELECT $1, a.location_id, $2, area, $3 FROM bm.employee_location_assignments a,
+              unnest(ARRAY['operations','schedules','pay','reports','settings']) AS area
+        WHERE a.tenant_id = $1 AND a.employee_membership_id = $2 ON CONFLICT DO NOTHING`,
+      [target.tenantId, manager.membershipId, target.owner.userId]);
+    // Fixture only: remove what the full-access sync added for those areas, as switching them off on the People page does.
+    await inspect.query(`DELETE FROM bm.permission_grants WHERE tenant_id = $1 AND membership_id = $2
+       AND bm.manager_area_of(feature) IN ('operations','schedules','pay','reports','settings')`, [target.tenantId, manager.membershipId]);
+  } finally { await inspect.end(); }
+}

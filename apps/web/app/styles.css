@@ -477,3 +477,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .shift-lock__previous { display: grid; gap: var(--space-1); border-top: 1px solid var(--border); padding-top: var(--space-3); }
 .shift-window-notice { margin: 0 0 var(--space-3); color: var(--muted-text); font-size: var(--text-sm); }
 @media (prefers-reduced-motion: no-preference) { .shift-lock__veil { transition: opacity .2s ease; } }
+
+/* Owner, 17 Nov 2026: manager access switches in Manage access. */
+.manager-access { border: 1px solid var(--line, #dfe6ea); border-radius: 14px; padding: 14px 16px; display: grid; gap: 10px; }
+.manager-access h3 { margin: 0; }
+.manager-access p { margin: 0; }
+.manager-access__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.manager-access__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; cursor: pointer; }
+.manager-access__row span { display: grid; gap: 2px; min-width: 0; }
+.manager-access__row small { color: var(--muted, #506274); }
+.manager-access__row input { width: 44px; height: 24px; flex: none; accent-color: var(--brand, #0e5560); }

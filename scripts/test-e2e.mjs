@@ -129,6 +129,10 @@ const isolated = outageDatabase(process.env, createDatabasePool);
 // importing those into a newly started polling worker can block unrelated jobs.
 // Never reset the configured database or any existing review data.
 const browserDatabase = outageDatabase(process.env, createDatabasePool);
+// Owner, 17 Nov 2026 (migration 154): managers now start with full access. Older browser suites prove narrow,
+// step-by-step delegation, so the browser test database starts each new manager with areas switched off (test
+// database only; see tests/support/narrow-managers.mjs). Suites testing the default name their store "[full managers]".
+process.env.BM_TEST_NARROW_MANAGERS = "1";
 let privateObjectStorageRoot;
 try {
   await assertE2ePortsAvailable();

@@ -522,7 +522,24 @@ export async function changeMembership(
 ): Promise<AccessMutationResult> {
   return withPolicyTransaction(pool, { actorId: input.actorUserId, tenantId: input.tenantId }, async (client) => {
     const actor = await lockAndLoadActor(client, input.actorUserId);
-    requireGrants(actor.grants, { feature: "memberships", action: "manage_assignments", mutation: true });
+    if (actor.membership.role === "manager") {
+      // Owner, 17 Nov 2026: a manager may move people at their own stores between Employee and Manager, nothing more.
+      if (input.status !== "active" || (input.role !== "employee" && input.role !== "manager")) {
+        throw new Error("Permission denied: managers only switch people between Employee and Manager.");
+      }
+      const reachable = await client.query<{ location_id: string; role: TenantRole; status: string }>(
+        `SELECT a.location_id, m.role, m.status FROM bm.employee_location_assignments a
+           JOIN bm.tenant_memberships m ON m.tenant_id = a.tenant_id AND m.id = a.employee_membership_id
+          WHERE a.employee_membership_id = $1 AND a.status = 'active'`, [input.membershipId]);
+      const subject = reachable.rows[0];
+      if (subject === undefined || subject.status !== "active" || (subject.role !== "employee" && subject.role !== "manager") ||
+          !reachable.rows.some((row) => authorize({ grants: actor.grants }, {
+            feature: "location_assignments", action: "manage_assignments", locationId: row.location_id, mutation: true }).allowed)) {
+        throw new Error("Permission denied: denied_by_default.");
+      }
+    } else {
+      requireGrants(actor.grants, { feature: "memberships", action: "manage_assignments", mutation: true });
+    }
     if (actor.membership.membershipId === input.membershipId) {
       throw new Error("Self-service privilege changes are forbidden.");
     }

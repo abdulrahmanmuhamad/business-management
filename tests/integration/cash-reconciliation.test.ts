@@ -70,16 +70,15 @@ afterAll(async () => { await Promise.all([pool.end(), workerPool.end()]); });
 describe("cash reconciliation", () => {
   let pickedPhoto = "", firstPickup = "";
 
-  it("is for owners and the location's managers; only owners set the starting balance", async () => {
+  // Owner, 17 Nov 2026 (migration 154): a manager has what the owner has at their store, so they can set the start too.
+  it("is for owners and the location's managers, who can both set the starting balance", async () => {
     expect((await read()).setup).toBeNull();
     expect((await read(manager)).owner).toBe(false);
     await expect(read(worker)).rejects.toEqual(refused("cash_access"));
-    await expect(saveCashStart(pool, { sessionId: manager, locationId: location, startDate: start, ones: 1, weekend: 1, expectedVersion: 0, reason: null }))
-      .rejects.toEqual(refused("cash_owner"));
     await expect(pickup(owner, 100)).rejects.toEqual(refused("cash_setup_missing"));
-    const saved = await saveCashStart(pool, { sessionId: owner, locationId: location, startDate: start, ones: 10_000, weekend: 5_000, expectedVersion: 0, reason: null });
+    const saved = await saveCashStart(pool, { sessionId: manager, locationId: location, startDate: start, ones: 10_000, weekend: 5_000, expectedVersion: 0, reason: null });
     expect(saved.setup).toMatchObject({ start_date: start, ones_opening: 10_000, weekend_opening: 5_000, weekend_mode: "all", auto_convert: true, version: 1 });
-    expect(saved.managers).toEqual([expect.objectContaining({ membership_id: managerMembership, name: "Manny", on: true })]);
+    expect((await read()).managers).toEqual([expect.objectContaining({ membership_id: managerMembership, name: "Manny", on: true })]);
     // A later change needs a reason.
     await expect(saveCashStart(pool, { sessionId: owner, locationId: location, startDate: start, ones: 10_000, weekend: 5_000, expectedVersion: 1, reason: null }))
       .rejects.toEqual(refused("cash_reason"));
@@ -111,14 +110,15 @@ describe("cash reconciliation", () => {
     expect(full.ones?.drops).toEqual([]);
   });
 
-  it("lets only owners undo a pickup, with a reason, keeping it in the history", async () => {
-    await expect(undoCashMovement(pool, { sessionId: manager, movementId: firstPickup, reason: "Counted twice" })).rejects.toEqual(refused("cash_owner"));
-    await expect(undoCashMovement(pool, { sessionId: owner, movementId: firstPickup, reason: " " })).rejects.toEqual(refused("cash_reason"));
-    await undoCashMovement(pool, { sessionId: owner, movementId: firstPickup, reason: "Counted twice" });
+  // Owner, 17 Nov 2026 (migration 154): the store's manager can undo too; employees cannot.
+  it("lets owners and the store's manager undo a pickup, with a reason, keeping it in the history", async () => {
+    await expect(undoCashMovement(pool, { sessionId: worker, movementId: firstPickup, reason: "Counted twice" })).rejects.toEqual(refused("cash_owner"));
+    await expect(undoCashMovement(pool, { sessionId: manager, movementId: firstPickup, reason: " " })).rejects.toEqual(refused("cash_reason"));
+    await undoCashMovement(pool, { sessionId: manager, movementId: firstPickup, reason: "Counted twice" });
     await expect(undoCashMovement(pool, { sessionId: owner, movementId: firstPickup, reason: "Again" })).rejects.toEqual(refused("cash_undone"));
     const data = await read();
     expect(data.ones?.balance).toBe(5_000);
-    expect(data.ones?.history.find((item) => item.id === firstPickup)).toMatchObject({ state: "undone", undone_by: "Synthetic owner", undo_reason: "Counted twice" });
+    expect(data.ones?.history.find((item) => item.id === firstPickup)).toMatchObject({ state: "undone", undone_by: "Manny", undo_reason: "Counted twice" });
   });
 
   it("weekend settings: which drops count and the Monday switch (managers too)", async () => {

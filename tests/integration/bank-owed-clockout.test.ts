@@ -84,8 +84,9 @@ describe("managers are payable like employees", () => {
 
 describe("bank accounts", () => {
   let chaseA = "", wellsA = "", bofaB = "";
-  it("are added by the owner, with the full number shown to the owner only", async () => {
-    await expect(bank(manager, locA, "Chase", "000012344821")).rejects.toEqual(refused("cash_access"));
+  // Owner, 17 Nov 2026 (migration 154): the store's manager has the owner's access there, banks included.
+  it("are added by the owner or the store's manager, with the full number shown to them only at their stores", async () => {
+    await expect(bank(manager, locB, "Chase", "000012344821")).rejects.toEqual(refused("cash_access"));
     await expect(bank(owner, locA, "", "000012344821")).rejects.toEqual(refused("bank_fields"));
     await expect(bank(owner, locA, "Chase", "12")).rejects.toEqual(refused("bank_fields"));
     chaseA = (await bank(owner, locA, "Chase", "0000-1234-4821")).item.id;
@@ -97,7 +98,8 @@ describe("bank accounts", () => {
       expect.objectContaining({ bank_name: "Chase", account_type: "checking", last4: "4821", number: "000012344821", active: true }),
       expect.objectContaining({ bank_name: "Wells Fargo", account_type: "savings", last4: "9033", number: "559019033" })
     ]);
-    await expect(readBankAccounts(pool, { sessionId: manager, locationId: locA })).rejects.toEqual(refused("cash_access"));
+    expect((await readBankAccounts(pool, { sessionId: manager, locationId: locA })).items.map((b) => b.bank_name)).toEqual(["Chase", "Wells Fargo"]);
+    await expect(readBankAccounts(pool, { sessionId: manager, locationId: locB })).rejects.toEqual(refused("cash_access"));
   });
   it("are listed to transfers without the full number, and an archived one is not offered", async () => {
     await saveCashStart(pool, { sessionId: owner, locationId: locA, startDate: start, ones: 100_000, weekend: 0, expectedVersion: 0, reason: null });
@@ -105,15 +107,16 @@ describe("bank accounts", () => {
     const page = await readCashTransfers(pool, { sessionId: owner, from: start, to: today, cancelled: false });
     expect(page.banks.map((b) => b.bank_name)).toEqual(expect.arrayContaining(["Chase", "Wells Fargo", "Bank of America"]));
     expect(page.banks.every((b) => b.number === null)).toBe(true);
-    expect((await readCashTransfers(pool, { sessionId: manager, from: start, to: today, cancelled: false })).banks).toEqual([]);
+    expect((await readCashTransfers(pool, { sessionId: manager, from: start, to: today, cancelled: false })).banks.map((b) => b.bank_name).sort()).toEqual(["Chase", "Wells Fargo"]);
     await bank(owner, locA, "Wells Fargo", "559019033", "savings", wellsA, false);
     await expect(transfer(owner, { from: "bank", fromAccount: wellsA, to: "owner", cents: 100 })).rejects.toEqual(refused("bank_missing"));
     expect(bofaB).not.toBe("");
   });
 
   describe("and transfers with the owner and banks", () => {
-    it("are for owners; they are tracked without a balance limit; cash still cannot go below zero", async () => {
-      await expect(transfer(manager, { from: "owner", to: "ones", toLocation: locA, cents: 100 })).rejects.toEqual(refused("cash_owner"));
+    it("are for owners and managers at their stores; tracked without a balance limit; cash still cannot go below zero", async () => {
+      await expect(transfer(worker, { from: "owner", to: "ones", toLocation: locA, cents: 100 })).rejects.toEqual(refused("cash_owner"));
+      await expect(transfer(manager, { from: "owner", to: "ones", toLocation: locB, cents: 100 })).rejects.toEqual(refused("cash_access"));
       await expect(transfer(owner, { from: "owner", to: "owner", cents: 100 })).rejects.toEqual(refused("cash_same"));
       await expect(transfer(owner, { fromLocation: locA, from: "ones", to: "ones", toLocation: locA, cents: 100 })).rejects.toEqual(refused("cash_same"));
       await expect(transfer(owner, { fromLocation: locA, from: "ones", to: "bank", toAccount: bofaB, cents: 100_001 })).rejects.toEqual(refused("cash_over_balance"));
@@ -132,7 +135,12 @@ describe("bank accounts", () => {
       expect(owed(locB, locA)).toBe(9_999_900 + 1_000);          // B received A's bank money and A's cash
       expect(owed(locA, "owner")).toBe(2_000 - 700);               // the owner put in 2,000 and took 700 back
       expect(owed("owner", locA)).toBeUndefined();
-      await expect(readOwedMatrix(pool, { sessionId: manager })).rejects.toEqual(refused("cash_access"));
+      // The store's manager sees only the owner and their own stores.
+      const theirs = await readOwedMatrix(pool, { sessionId: manager });
+      expect(theirs.parties.map((p) => p.name).sort()).toEqual(["Bank station A", "Owner"]);
+      expect(theirs.cells.every((c) => c.debtor !== locB && c.creditor !== locB)).toBe(true);
+      expect(theirs.cells.find((c) => c.debtor === locA && c.creditor === "owner")?.cents).toBe(2_000 - 700);
+      await expect(readOwedMatrix(pool, { sessionId: worker })).rejects.toEqual(refused("cash_access"));
     });
 
     it("pay back with a transfer the other way, and a cancelled transfer stops counting", async () => {

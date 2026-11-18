@@ -34,10 +34,17 @@ test('Documents thumbnails are small copies and several photos upload together',
     const thumbs = page.locator('.dc-thumb--img img');
     await expect(thumbs).toHaveCount(3);
     for (const thumb of await thumbs.all()) {
-      await expect(thumb).toHaveAttribute('src', /^blob:/u);
-      // The small copy is at most 480 px on its longest side; the uploaded photo is 2000 px.
+      await expect(thumb).toHaveAttribute('src', /[?&]thumb=1$/u);
+      // The small copy from the server is at most 480 px on its longest side; the uploaded photo is 2000 px.
+      await expect.poll(() => thumb.evaluate((image: HTMLImageElement) => image.complete ? Math.max(image.naturalWidth, image.naturalHeight) : 0)).toBeGreaterThan(0);
       expect(await thumb.evaluate((image: HTMLImageElement) => Math.max(image.naturalWidth, image.naturalHeight))).toBeLessThanOrEqual(480);
+      const response = await page.request.get(String(await thumb.getAttribute('src')));
+      expect(response.headers()['content-type']).toBe('image/jpeg');
+      expect((await response.body()).byteLength).toBeLessThan(60_000);
     }
+    // The full photo still opens as before.
+    const full = await page.request.get(String(await thumbs.first().getAttribute('src')).replace(/[?&]thumb=1$/u, ''));
+    expect(full.status()).toBe(200);
   } finally {
     await context.close(); await pool.end();
   }

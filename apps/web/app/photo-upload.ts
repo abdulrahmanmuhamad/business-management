@@ -81,38 +81,3 @@ async function prepare(file: File, maxSide: number, quality: number): Promise<Fi
   }
 }
 
-/**
- * A small copy of a photo for lists and thumbnails (owner, 18 Nov 2026). The full photo is opened once, in the same
- * one-at-a-time queue, shrunk to `maxSide` and released, so a page of 30 thumbnails keeps about 30 small pictures
- * in memory instead of 30 full ones. Returns null when the browser cannot read it (the caller shows the original).
- */
-export function smallPhoto(blob: Blob, maxSide = 480): Promise<Blob | null> {
-  const turn = queue.then(() => shrink(blob, maxSide), () => shrink(blob, maxSide));
-  queue = turn.catch(() => undefined);
-  return turn;
-}
-
-async function shrink(blob: Blob, maxSide: number): Promise<Blob | null> {
-  if (typeof document === "undefined") return null;
-  let picture;
-  try { picture = await decode(new File([blob], "photo", { type: blob.type })); } catch { return null; }
-  try {
-    if (picture.width < 1 || picture.height < 1) return null;
-    const scale = Math.min(1, maxSide / Math.max(picture.width, picture.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(picture.width * scale));
-    canvas.height = Math.max(1, Math.round(picture.height * scale));
-    const context = canvas.getContext("2d");
-    if (context === null) return null;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(picture.source, 0, 0, canvas.width, canvas.height);
-    const small = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, "image/jpeg", 0.8); });
-    canvas.width = 0; canvas.height = 0;
-    return small !== null && small.size > 0 ? small : null;
-  } catch {
-    return null;
-  } finally {
-    picture.close();
-  }
-}

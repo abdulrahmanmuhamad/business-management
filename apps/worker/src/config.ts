@@ -50,6 +50,7 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  // Owner, 17 Nov 2026: PNC receipts are read by Claude Haiku 5.5 when this key is set; the local reader stays as backup.
  // A badly pasted key must not stop the worker: it is ignored (with a warning) and the local reader is used.
  const suppliedKey=env.ANTHROPIC_API_KEY?.trim().replace(/^(['"])(.*)\1$/u,'$2')||undefined;
+ // Console keys start with sk-ant- (legacy sk-ant-api03-, personal sk-ant-usr-, service account keys).
  const pncClaudeApiKey=suppliedKey!==undefined&&/^sk-ant-[A-Za-z0-9_-]{20,300}$/u.test(suppliedKey)?suppliedKey:undefined;
  if(suppliedKey!==undefined&&pncClaudeApiKey===undefined)console.warn('BM worker ANTHROPIC_API_KEY is not a valid Anthropic API key; PNC receipts use the local reader.');
  return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };

@@ -13,8 +13,10 @@ import { apiGet, apiSend, ApiRequestError, idempotencyKey, sha256Hex, type ApiRe
 type ReceiptState = "reading" | "saved" | "unreadable" | "sent" | "duplicate" | "replaced";
 interface Receipt {
   readonly id: string; readonly version: number; readonly state: ReceiptState; readonly problem: string | null;
-  readonly receipt_date: string | null; readonly report_number: string | null; readonly total_cents: number | null;
+  readonly receipt_date: string | null; readonly chosen_date?: string | null; readonly report_number: string | null; readonly total_cents: number | null;
   readonly cashiers: readonly { readonly name: string; readonly cents: number }[]; readonly evidence_id: string;
+  readonly period_started?: string | null; readonly period_ended?: string | null; readonly matches?: boolean | null;
+  readonly drops_cents?: number | null; readonly difference_cents?: number | null;
   readonly submitted_by: string; readonly submitted_at: string; readonly typed_by: string | null; readonly sent_at: string | null;
   readonly unreadable_tries?: number; readonly can_send?: boolean; readonly can_type?: boolean;
 }
@@ -67,16 +69,18 @@ const problemText: Record<string, string> = {
   other_safe: "The safe serial on this receipt doesn't match this station's PNC safe.",
   not_cutoff: "This receipt doesn't cover 10:00 PM to 10:00 PM. Use the daily closing report.",
   future: "This receipt's day isn't over yet.",
-  setup: "The PNC setup changed while this photo was being read. Take the photo again."
+  setup: "The PNC setup changed while this photo was being read. Take the photo again.",
+  other_day: "This receipt is for a different day than the one you picked.",
+  slow: "The receipt reader didn't answer. Try again in a minute, or a manager can type the total from the photo."
 };
 const stateText = (receipt: Receipt): string => {
   switch (receipt.state) {
     case "reading": return "Reading the receipt…";
-    case "saved": return `Saved for ${dayName(receipt.receipt_date ?? "")}${receipt.total_cents === null ? "" : ` · ${pncMoney(receipt.total_cents)}`}${receipt.typed_by ? ` · total typed by ${receipt.typed_by}` : ""}`;
+    case "saved": return `Saved for ${dayName(receipt.receipt_date ?? "")}${receipt.total_cents === null ? "" : ` · ${pncMoney(receipt.total_cents)}`}${receipt.report_number ? ` · ${receipt.report_number}` : ""}${receipt.typed_by ? ` · total typed by ${receipt.typed_by}` : ""}${receipt.matches === true ? " · matches the drops" : receipt.matches === false ? " · doesn't match the drops" : ""}`;
     case "duplicate": return `Not used: ${dayName(receipt.receipt_date ?? "")} already has a receipt`;
     case "replaced": return `Replaced by a newer receipt for ${dayName(receipt.receipt_date ?? "")}`;
     case "sent": return "Sent to the managers to type the total";
-    default: return "Couldn't be read";
+    default: return receipt.problem === "slow" ? "The reader didn't answer" : receipt.problem === "other_day" ? `Shows ${dayName(receipt.receipt_date ?? "")}, not ${dayName(receipt.chosen_date ?? "")}` : "Couldn't be read";
   }
 };
 
@@ -134,6 +138,13 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
     }).catch(() => undefined);
   }, [base]);
   async function saved(text: string) { setMessage(text); setTyping(null); await load(month); }
+  // While one of your uploads is still being read, check again every 5 seconds.
+  const reading = data?.mine.some((receipt) => receipt.state === "reading") ?? false;
+  useEffect(() => {
+    if (!reading) return;
+    const again = window.setTimeout(() => void load(month), 5000);
+    return () => window.clearTimeout(again);
+  }, [reading, data, load, month]);
 
   if (failed !== null && data === null) return <p className="module-message module-message--error" role="alert">{failed}</p>;
   if (data === null) return <p className="field-note">Loading PNC…</p>;
@@ -152,7 +163,7 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
       : "Ask the owner to set the Site Name and safe serial."}</p>}
     {data.setup && !data.can_upload && !data.manage && <p className="field-note">You can add the PNC receipt during your shift that sends the PNC report.</p>}
     {message && <p className="module-message" role="status">{message}</p>}
-    {uploading && <PncUpload base={base} manage={data.manage} onClose={() => setUploading(false)} onDone={() => void load(month)} onType={setTyping} />}
+    {uploading && <PncUpload base={base} manage={data.manage} today={data.today} cutoff={data.cutoff} timezone={timezone} onClose={() => setUploading(false)} onDone={() => void load(month)} onType={setTyping} />}
     {data.waiting.length > 0 && <section className="module-card pnc-waiting" aria-label="Receipts waiting for a total">
       <h3>Receipts waiting for a total</h3>
       {data.waiting.map((receipt) => <div key={receipt.id} className="pnc-waiting__row">
@@ -334,9 +345,14 @@ function PncTypeDialog({ base, receipt, today, timezone, onClose, onSaved }: {
 }
 
 /** Take or choose the photo, retake freely, then submit: upload, the private photo check, then the receipt reader. */
-function PncUpload({ base, manage, onClose, onDone, onType }: {
-  readonly base: string; readonly manage: boolean; readonly onClose: () => void; readonly onDone: () => void; readonly onType: (receipt: Receipt) => void;
+function PncUpload({ base, manage, today, cutoff, timezone, onClose, onDone, onType }: {
+  readonly base: string; readonly manage: boolean; readonly today: string; readonly cutoff: string; readonly timezone: string;
+  readonly onClose: () => void; readonly onDone: () => void; readonly onType: (receipt: Receipt) => void;
 }) {
+  // The receipt prints at the cutoff and is usually uploaded after it: the PNC day that ended last.
+  const lastDay = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const earliest = new Date(Date.parse(`${today}T12:00:00Z`) - 366 * 86_400_000).toISOString().slice(0, 10);
+  const [day, setDay] = useState(lastDay);
   const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState<string | null>(null);
   const [step, setStep] = useState<string | null>(null), [result, setResult] = useState<Receipt | null>(null), [failure, setFailure] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
@@ -371,7 +387,7 @@ function PncUpload({ base, manage, onClose, onDone, onType }: {
       }
       if (state !== "clean") throw new Error("The photo check is taking longer than expected. Try again in a moment.");
       setStep("Reading the receipt…");
-      let receipt = await apiSend<Receipt>(`${base}/pnc-receipts`, "POST", { evidence_id: id, evidence_version: 1 }, idempotencyKey("pnc-receipt"));
+      let receipt = await apiSend<Receipt>(`${base}/pnc-receipts`, "POST", { evidence_id: id, evidence_version: 1, receipt_date: day }, idempotencyKey("pnc-receipt"));
       for (let tries = 0; tries < 45 && receipt.state === "reading" && live.current; tries++) {
         await new Promise((resolve) => window.setTimeout(resolve, 2000));
         receipt = await apiGet<Receipt>(`${base}/pnc-receipts/${receipt.id}`);
@@ -393,8 +409,12 @@ function PncUpload({ base, manage, onClose, onDone, onType }: {
   return <section className="module-card pnc-upload" aria-label="Add receipt photo">
     <div className="section-heading-row"><h3>Add receipt photo</h3>
       <button type="button" className="module-button module-button--secondary" onClick={onClose}>Close</button></div>
-    <p className="field-note">Take one clear photo of the whole closing receipt, top to bottom. It prints at 10:00 PM.</p>
+    <p className="field-note">Take one clear photo of the whole closing receipt, top to bottom. It prints at {clock(cutoff)}.</p>
     {result === null && <>
+      <label className="form-field"><span>Receipt day (the date printed as Period Ended)</span>
+        <input type="date" min={earliest} max={lastDay} value={day} required disabled={step !== null}
+          onChange={(event) => setDay(event.target.value || lastDay)} /></label>
+      <p className="field-note">{longDay(day)}: from {clock(cutoff)} the night before to {clock(cutoff)}.</p>
       {/* eslint-disable-next-line @next/next/no-img-element -- a local preview of the picked photo */}
       {preview && <img className="pnc-upload__preview" src={preview} alt="The receipt photo you picked" />}
       <div className="pnc-upload__pick">
@@ -408,9 +428,12 @@ function PncUpload({ base, manage, onClose, onDone, onType }: {
     </>}
     {step && <p className="module-message" role="status">{step}</p>}
     {failure && <p className="module-message module-message--error" role="alert">{failure}</p>}
-    {result && result.state === "saved" && <div className="pnc-result pnc-result--ok" role="status">
+    {result && result.state === "saved" && <div className={`pnc-result ${result.matches === false ? "pnc-result--warn" : "pnc-result--ok"}`} role="status">
       <strong>Saved for {longDay(result.receipt_date ?? "")}</strong>
-      <span>Day total {pncMoney(result.total_cents ?? 0)}{result.report_number ? ` · Report ${result.report_number}` : ""}.{manage ? " See the day below for the comparison with the drops." : " It is compared with the PNC Safe drops automatically."}</span>
+      <ReadValues receipt={result} timezone={timezone} />
+      {manage && typeof result.drops_cents === "number"
+        ? <span>PNC Safe drops {pncMoney(result.drops_cents)} · difference {pncDifference(result.difference_cents ?? 0)}{result.matches ? " · matches" : " · managers and the owner were told"}</span>
+        : <span>{result.matches ? "Matches the PNC Safe drops entered for this day." : "Doesn't match the PNC Safe drops entered for this day. The managers were told."}</span>}
     </div>}
     {result && result.state === "duplicate" && <div className="pnc-result pnc-result--warn" role="status">
       <strong>{longDay(result.receipt_date ?? "")} already has a receipt</strong>
@@ -419,12 +442,28 @@ function PncUpload({ base, manage, onClose, onDone, onType }: {
     {result && slow && <div className="pnc-result" role="status"><strong>Still reading the receipt</strong><span>It will show in Your uploads in a minute.</span></div>}
     {result && (result.state === "unreadable" || result.state === "sent") && <div className="pnc-result pnc-result--warn" role="status">
       <strong>{result.state === "sent" ? "Sent to the managers" : `We couldn't read the receipt${tries > 0 ? ` (try ${Math.min(tries, 2)} of 2)` : ""}`}</strong>
-      <span>{result.state === "sent" ? "Managers and the owner got a notice. They will look at the photo and type the total." : problemText[result.problem ?? "unreadable"] ?? problemText.unreadable}</span>
+      <span>{result.state === "sent" ? "Managers and the owner got a notice. They will look at the photo and type the total."
+        : result.problem === "other_day" ? `The receipt's Period Ended is ${longDay(result.receipt_date ?? "")}, but you picked ${longDay(result.chosen_date ?? day)}. Pick the right day and submit again.`
+        : problemText[result.problem ?? "unreadable"] ?? problemText.unreadable}</span>
+      {result.state === "unreadable" && result.total_cents !== null && <ReadValues receipt={result} timezone={timezone} />}
       {result.state === "unreadable" && <div className="fuel-ledger__actions pnc-result__actions">
         {manage && result.can_type && <button type="button" className="module-button module-button--secondary" onClick={() => onType(result)}>Type the total</button>}
         {result.can_send && <button type="button" className="module-button module-button--secondary" disabled={step !== null} onClick={() => void send()}>Send to manager to check</button>}
+        {result.problem === "other_day" && result.receipt_date && <button type="button" className="module-button module-button--secondary"
+          onClick={() => { setDay(result.receipt_date ?? lastDay); setResult(null); setFailure(null); }}>Use {dayName(result.receipt_date)}</button>}
         <button type="button" className="module-button" onClick={retake}>Retake photo</button>
       </div>}
     </div>}
   </section>;
+}
+
+/** What the reader took from the receipt: period, report number, Day Totals total and the cashier lines. */
+function ReadValues({ receipt, timezone }: { readonly receipt: Receipt; readonly timezone: string }) {
+  const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: timezone });
+  return <dl className="pnc-read">
+    {receipt.period_started && receipt.period_ended && <div><dt>Period</dt><dd>{when(receipt.period_started)} → {when(receipt.period_ended)}</dd></div>}
+    {receipt.report_number && <div><dt>Report</dt><dd>{receipt.report_number}</dd></div>}
+    {receipt.total_cents !== null && <div><dt>Day Totals</dt><dd>{pncMoney(receipt.total_cents)}</dd></div>}
+    {receipt.cashiers.map((cashier) => <div key={cashier.name}><dt>Cashier {cashier.name}</dt><dd>{pncMoney(cashier.cents)}</dd></div>)}
+  </dl>;
 }

@@ -105,7 +105,8 @@ export function claudePncImageAdapter(config: {
       method: 'POST', signal: AbortSignal.any([signal, timeout]),
       headers: { 'content-type': 'application/json', 'x-api-key': config.apiKey, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
-        model: PNC_AI_MODEL, max_tokens: 1024, temperature: 0, system: instructions,
+        // No temperature: Haiku 5.5 refuses it ("`temperature` is deprecated for this model", live check 18 Nov 2026).
+        model: PNC_AI_MODEL, max_tokens: 1024, system: instructions,
         tools: [tool], tool_choice: { type: 'tool', name: tool.name },
         messages: [{ role: 'user', content: [
           ...images.map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })),

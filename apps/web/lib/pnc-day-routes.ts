@@ -27,6 +27,7 @@ function refused(value: unknown): Response {
     pnc_receipt_not_your_shift: [422, "You can add the PNC receipt during your shift that sends the PNC report. Ask a manager."],
     pnc_receipt_send: [422, "Take the photo again first. After two photos that can't be read you can send it to a manager."],
     pnc_receipt_future: [422, "That day is not over yet. A PNC day ends at 10:00 PM."],
+    pnc_receipt_day: [422, "Pick the day printed as Period Ended: a day that is over, within the last year."],
     pnc_receipt_total: [422, "Enter a total from 0.00 to 100,000,000.00."],
     pnc_receipt_version: [409, "Someone changed this receipt. Reload and try again."],
     pnc_receipt_typeable: [409, "This receipt was already saved. Reload to see it."],
@@ -94,14 +95,16 @@ export async function pncReasonPUT(request: Request, { params }: Params) {
   catch (e) { return refused(e); }
 }
 
-/** POST { evidence_id, evidence_version } with an idempotency-key header: add a checked receipt photo. */
+/** POST { evidence_id, evidence_version, receipt_date? } with an idempotency-key header: add a checked receipt photo for the picked day. */
 export async function pncReceiptsPOST(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const key = idempotencyKey(request), input = await body(request);
-  if (key === null || input === null || !keys(input, "evidence_id,evidence_version") || uuidString(input.evidence_id) === null
-    || !Number.isSafeInteger(input.evidence_version) || Number(input.evidence_version) < 1) return invalid();
+  const dated = input !== null && "receipt_date" in input;
+  if (key === null || input === null || !keys(input, dated ? "evidence_id,evidence_version,receipt_date" : "evidence_id,evidence_version")
+    || uuidString(input.evidence_id) === null || !Number.isSafeInteger(input.evidence_version) || Number(input.evidence_version) < 1
+    || dated && !isDate(input.receipt_date)) return invalid();
   try { return success(await submitPncReceipt(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, evidenceId: String(input.evidence_id),
-    evidenceVersion: Number(input.evidence_version), key }), 201); }
+    evidenceVersion: Number(input.evidence_version), key, receiptDate: dated ? String(input.receipt_date) : null }), 201); }
   catch (e) { return refused(e); }
 }
 

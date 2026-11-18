@@ -5,7 +5,8 @@ import { withApplicationTransaction, type DatabasePool } from "./pool.js";
  * before to 10:00 PM. Migration 139.
  */
 export type PncReceiptState = "reading" | "saved" | "unreadable" | "sent" | "duplicate" | "replaced";
-export type PncReceiptProblem = "unreadable" | "other_site" | "other_safe" | "not_cutoff" | "future" | "setup";
+/** "other_day": the printed Period Ended is not the picked day. "slow": the reader did not answer (migration 155). */
+export type PncReceiptProblem = "unreadable" | "other_site" | "other_safe" | "not_cutoff" | "future" | "setup" | "other_day" | "slow";
 
 export interface PncReceipt {
   readonly id: string;
@@ -13,9 +14,15 @@ export interface PncReceipt {
   readonly state: PncReceiptState;
   readonly problem: PncReceiptProblem | null;
   readonly receipt_date: string | null;
+  /** The day the uploader picked (migration 155). */
+  readonly chosen_date: string | null;
   readonly report_number: string | null;
   readonly total_cents: number | null;
   readonly cashiers: readonly { readonly name: string; readonly cents: number }[];
+  readonly period_started: string | null;
+  readonly period_ended: string | null;
+  /** Saved receipts: whether the day's PNC Safe drops equal the Day Totals total. */
+  readonly matches: boolean | null;
   readonly evidence_id: string;
   readonly submitted_by: string;
   readonly submitted_at: string;
@@ -27,6 +34,9 @@ export interface PncReceiptDetail extends PncReceipt {
   readonly unreadable_tries: number;
   readonly can_send: boolean;
   readonly can_type: boolean;
+  /** Managers and owners, saved receipts only. */
+  readonly drops_cents: number | null;
+  readonly difference_cents: number | null;
 }
 
 export type PncDayStatus = "open" | "matched" | "difference" | "explained" | "no_receipt";
@@ -95,9 +105,10 @@ export const readPncMonth = (pool: DatabasePool, input: { sessionId: string; sup
 export const readPncDay = (pool: DatabasePool, input: { sessionId: string; supportGrantId?: string | null; locationId: string; date: string }) =>
   call<PncDayDetail>(pool, "SELECT bm.pnc_day_read($1,$2,$3,$4::date) AS result", [input.sessionId, input.supportGrantId ?? null, input.locationId, input.date]);
 
-export const submitPncReceipt = (pool: DatabasePool, input: { sessionId: string; locationId: string; evidenceId: string; evidenceVersion: number; key: string }) =>
-  call<PncReceipt>(pool, "SELECT bm.pnc_receipt_submit($1,$2,$3,$4,$5) AS result",
-    [input.sessionId, input.locationId, input.evidenceId, input.evidenceVersion, input.key]);
+export const submitPncReceipt = (pool: DatabasePool, input: {
+  sessionId: string; locationId: string; evidenceId: string; evidenceVersion: number; key: string; receiptDate?: string | null;
+}) => call<PncReceipt>(pool, "SELECT bm.pnc_receipt_submit($1,$2,$3,$4,$5,$6::date) AS result",
+  [input.sessionId, input.locationId, input.evidenceId, input.evidenceVersion, input.key, input.receiptDate ?? null]);
 
 export const readPncReceipt = (pool: DatabasePool, input: { sessionId: string; locationId: string; receiptId: string }) =>
   call<PncReceiptDetail>(pool, "SELECT bm.pnc_receipt_read($1,$2,$3) AS result", [input.sessionId, input.locationId, input.receiptId]);

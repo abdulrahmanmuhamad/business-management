@@ -25,7 +25,15 @@ const proposalOf = (s: LocationSettings): Proposal => ({ name: s.name, timezone:
 export function SettingsClient({ locationId, canConfigureOperations }: { readonly locationId: string; readonly canConfigureOperations: boolean }) {
   const router = useRouter();
   const authority = useSupportAuthority();
-  useEffect(() => { const refresh = () => router.refresh(); const timer = window.setInterval(refresh, 30_000); window.addEventListener('focus', refresh); return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); }; }, [router]);
+  // Owner, 18 Nov 2026: the whole page was redrawn every 30 seconds. Now: when you come back to it, and every
+  // 2 minutes while it is on screen (the boxes on it still check their own data every 30 seconds).
+  useEffect(() => {
+    const refresh = () => router.refresh();
+    const tick = () => { if (document.visibilityState === 'visible') refresh(); };
+    const timer = window.setInterval(tick, 120_000);
+    window.addEventListener('focus', refresh); document.addEventListener('visibilitychange', tick);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', tick); };
+  }, [router]);
   const url = `/api/v1/locations/${locationId}/settings`;
   const read = useAuthorizedRead<LocationSettings>(url);
   const [proposal, setProposal] = useState<Partial<Proposal> | null>(null), [base, setBase] = useState<LocationSettings | null>(null);

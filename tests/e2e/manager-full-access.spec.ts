@@ -24,7 +24,9 @@ test('A promoted manager sees what the owner sees, the owner switches areas off 
   try {
     let panel = await promote(owner, location, 'Mohamed');
     const switches = panel.getByRole('region', { name: 'Manager access' });
-    await expect(switches.getByRole('switch')).toHaveCount(7);
+    await expect(switches.getByRole('switch')).toHaveCount(8);
+    // Owner, 18 Nov 2026: Invite people stays off until the owner turns it on.
+    await expect(switches.getByRole('switch', { name: 'Invite people' })).not.toBeChecked();
     for (const name of ['Daily operations', 'Schedules & hours', 'Pay & payroll', 'Cash & transfers', 'Reports & profit', 'Team & access', 'Store settings']) {
       await expect(switches.getByRole('switch', { name })).toBeChecked();
     }

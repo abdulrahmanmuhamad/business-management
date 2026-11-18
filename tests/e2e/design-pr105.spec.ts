@@ -223,7 +223,7 @@ test('Operational setup: one Entry rules form, modules toggle, the PNC safe setu
     await expect(rules.getByRole('status')).toContainText(/Entry rules saved|No changes/u);
     await expect(page.getByRole('heading', { name: 'Available modules' })).toBeVisible();
     await expect(page.getByLabel('Enable EBT')).toBeVisible();
-    await expect(page.getByText('Settings are individually authorized')).toBeVisible();
+    await expect(page.getByText('Owners and managers share this page')).toBeVisible();
     await page.getByText('PNC safe: Site Name, serial and cashier names', { exact: true }).click();
     await expect(page.locator('#pnc-source-setup')).toHaveJSProperty('open', true);
     await expect(page.locator('#pnc-source-setup').getByRole('button', { name: 'Save PNC setup' })).toBeVisible();

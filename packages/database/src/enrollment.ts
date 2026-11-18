@@ -135,3 +135,21 @@ export async function redeemEnrollmentInvitation(pool: DatabasePool, sessionId: 
     return query.rows[0]?.value ?? { state: "unavailable" };
   });
 }
+
+/** A manager invites someone to one of their stores (owner, 18 Nov 2026, migration 157). The link is shown once. */
+export async function createManagerInvite(pool: DatabasePool, input: {
+  readonly sessionId: string; readonly email: string; readonly role: "employee" | "manager"; readonly locationId: string;
+  readonly expiresInHours: number; readonly idempotencyKey: string;
+}): Promise<{ readonly id: string; readonly version: number; readonly expires_at: string; readonly secret: string }> {
+  const secret = commandEnrollmentSecret({ ...input, role: `${input.role}@${input.locationId}` });
+  const result = await withApplicationTransaction(pool, async (client) => {
+    const query = await client.query<{ value: { id: string; version: number; expires_at: string } }>(
+      "SELECT bm.manager_invite_create($1::uuid,$2::text,$3::text,$4::uuid,$5::integer,$6::text) AS value",
+      [input.sessionId, input.email, input.role, input.locationId, input.expiresInHours, hashEnrollmentSecret(secret)]
+    );
+    const value = query.rows[0]?.value;
+    if (value === undefined) throw new Error("Invitation was not created.");
+    return value;
+  });
+  return { ...result, secret };
+}

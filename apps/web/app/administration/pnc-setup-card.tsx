@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
 
 /**
@@ -50,7 +51,7 @@ export function PncSetupCard({ locationId }: { readonly locationId: string }) {
   const edit = setup.owner;
   return <section className="module-card pnc-setup" id="pnc-setup" aria-labelledby="pnc-setup-h">
     <h2 id="pnc-setup-h">PNC safe</h2>
-    <p className="field-note">Copy these from the top of any PNC closing receipt.{edit ? "" : " Only owners can change them."}</p>
+    <p className="field-note">Copy these from the top of any PNC closing receipt.{edit ? "" : " Only owners and managers can change them."}</p>
     <form className="module-stack" onSubmit={(event) => void save(event)}>
       <div className="pnc-setup__fields">
         <label className="form-field"><span>Site Name</span><input value={site} readOnly={!edit} required maxLength={200} autoCapitalize="characters" onChange={(event) => setSite(event.target.value)} placeholder="BELC2" /></label>
@@ -74,5 +75,6 @@ export function PncSetupCard({ locationId }: { readonly locationId: string }) {
       {edit && <div className="fuel-ledger__actions"><button type="submit" className="module-button" disabled={busy || site.trim() === ""}>Save PNC setup</button></div>}
       {message && <p className="module-message" role="status">{message}</p>}
     </form>
+    <LastChanged locationId={locationId} box="pnc_setup" />
   </section>;
 }

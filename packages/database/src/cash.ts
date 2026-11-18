@@ -23,7 +23,7 @@ export interface CashBook {
   readonly history: readonly CashMovement[];
 }
 export interface CashPage {
-  readonly location_id: string; readonly location: string; readonly timezone: string; readonly owner: boolean; readonly today: string;
+  readonly location_id: string; readonly location: string; readonly timezone: string; readonly owner: boolean; readonly manage?: boolean; readonly today: string;
   readonly setup: { readonly start_date: string; readonly ones_opening: number; readonly weekend_opening: number; readonly weekend_mode: "all" | "sat_sun";
     readonly auto_convert: boolean; readonly version: number; readonly set_by: string; readonly set_at: string } | null;
   readonly next_convert: string; readonly ones: CashBook | null; readonly weekend: CashBook | null;
@@ -107,9 +107,27 @@ export async function closeForgottenClocks(pool: DatabasePool, asOf?: string): P
 }
 
 // Owner, 17 Nov 2026: a manager has everything the owner has at their stores; the owner switches areas off (migration 154).
-export type ManagerArea = "operations" | "schedules" | "pay" | "cash" | "reports" | "team" | "settings";
+export type ManagerArea = "operations" | "schedules" | "pay" | "cash" | "reports" | "team" | "settings" | "invite";
 export interface ManagerAccess { readonly areas: readonly { readonly area: ManagerArea; readonly on: boolean }[] }
 export const readManagerAccess = (pool: DatabasePool, input: Place & { readonly membershipId: string }) =>
   call<ManagerAccess>(pool, "SELECT bm.manager_access_read($1,$2,$3) AS result", [input.sessionId, input.locationId, input.membershipId]);
 export const setManagerAccess = (pool: DatabasePool, input: Place & { readonly membershipId: string; readonly area: ManagerArea; readonly on: boolean }) =>
   call<ManagerAccess>(pool, "SELECT bm.manager_access_set($1,$2,$3,$4,$5) AS result", [input.sessionId, input.locationId, input.membershipId, input.area, input.on]);
+
+// Owner, 18 Nov 2026 (migration 157): who changed each setup box last, and when.
+export type SetupBox = "entry_rules" | "shift_pattern" | "cash_settings" | "modules" | "sales_categories" | "pnc_setup" | "location_settings";
+export interface SetupChange { readonly by: string; readonly role: string; readonly at: string }
+export interface SetupChanges { readonly mine: string; readonly changes: Partial<Record<SetupBox, SetupChange>> }
+export const readSetupChanges = (pool: DatabasePool, input: Place) =>
+  call<SetupChanges>(pool, "SELECT bm.setup_last_changes($1,$2) AS result", [input.sessionId, input.locationId]);
+
+// Managers invite people to the stores where the owner turned Invite people on (migration 157).
+export interface ManagerInvites {
+  readonly stores: readonly { readonly location_id: string; readonly name: string }[];
+  readonly items: readonly { readonly id: string; readonly version: number; readonly recipient_label: string; readonly intended_role: "employee" | "manager";
+    readonly location: string | null; readonly created_at: string; readonly expires_at: string; readonly state: "pending" | "redeemed" | "expired" | "revoked" }[];
+}
+export const readManagerInvites = (pool: DatabasePool, sessionId: string) =>
+  call<ManagerInvites>(pool, "SELECT bm.manager_invites_read($1) AS result", [sessionId]);
+export const revokeManagerInvite = (pool: DatabasePool, input: { readonly sessionId: string; readonly id: string; readonly version: number }) =>
+  call<ManagerInvites>(pool, "SELECT bm.manager_invite_revoke($1,$2,$3) AS result", [input.sessionId, input.id, input.version]);

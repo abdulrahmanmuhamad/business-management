@@ -1,5 +1,6 @@
 'use client';
 import { useAuthorizedRead } from '../use-authorized-read';
+import { LastChanged } from './last-changed';
 import { useConfigurationCommand } from '../settings/operational-configuration';
 
 function ModuleRow({ locationId, module, title, note }: {
@@ -21,5 +22,6 @@ export function ModulesCard({ locationId }: { readonly locationId: string }) {
     <ModuleRow locationId={locationId} module="ebt" title="EBT" note="Payment/tender breakdown only; never additive sales." />
     <ModuleRow locationId={locationId} module="lottery" title="Lottery" note="Keep each Actual − Registered comparison separate." />
     {fuel.data && <div className="setup-actions"><a className="module-button module-button--secondary" href={`/settings?location=${locationId}#fuel-setup`}>Fuel setup</a></div>}
+    <LastChanged locationId={locationId} box="modules" />
   </section>;
 }

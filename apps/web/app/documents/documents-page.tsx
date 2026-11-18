@@ -368,7 +368,8 @@ function Visibilities({ name, value, onChange, level, floor, areaName }: {
     ['everyone', `Everyone at ${areaName}`, 'Employees, managers and owners'], ['managers', 'Managers and owners', 'Hidden from employees'],
     ['owners', 'Owners only', 'Hidden from managers and employees · owners and partners can choose this']];
   return <div role="radiogroup" aria-label="Who can see" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-    {options.map(([key, title, sub]) => <label key={key} className="dc-rad">
+    {/* Owner, 18 Nov 2026: a choice above the person's own level is not shown at all (managers never see "Owners only"). */}
+    {options.filter(([key]) => RANK[key] <= level).map(([key, title, sub]) => <label key={key} className="dc-rad">
       <input type="radio" name={name} value={key} checked={value === key} disabled={RANK[key] > level || RANK[key] < RANK[floor]} onChange={() => onChange(key)} />
       <span className="dc-rad__o" aria-hidden="true" /><span><strong>{title}</strong><br /><span className="dc-sub">{sub}</span></span></label>)}
   </div>;

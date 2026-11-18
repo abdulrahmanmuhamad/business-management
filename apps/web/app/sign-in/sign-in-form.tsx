@@ -10,6 +10,9 @@ export function SignInForm() {
   const [otp, setOtp] = useState("");
   const [sent, setSent] = useState(false);
   const [message, setMessage] = useState("");
+  // Owner, 18 Nov 2026: the server always takes about 4.5 s to answer (so nobody can tell which emails have an
+  // account). The code box opens straight away and says the code is on its way instead of the screen looking stuck.
+  const [sending, setSending] = useState(false);
 
   async function passkeySignIn() {
     setMessage("");
@@ -20,10 +23,14 @@ export function SignInForm() {
 
   async function sendCode(event: FormEvent) {
     event.preventDefault();
-    setMessage("");
-    const result = await authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
-    if (result.error !== null) setMessage(result.error.message ?? "Unable to send a code.");
-    else { setSent(true); setMessage("A one-time code was sent if this account is eligible."); }
+    if (sending) return;
+    setSent(true); setSending(true); setMessage("Sending your code…");
+    try {
+      const result = await authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in" });
+      if (result.error !== null) { setSent(false); setMessage(result.error.message ?? "Unable to send a code."); }
+      else setMessage("A one-time code was sent if this account is eligible.");
+    } catch { setSent(false); setMessage("Unable to send a code. Check your connection and try again."); }
+    finally { setSending(false); }
   }
 
   async function verifyCode(event: FormEvent) {
@@ -52,7 +59,7 @@ export function SignInForm() {
           <label htmlFor="otp">One-time code</label>
           <input id="otp" name="otp" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={6}
             required value={otp} onChange={(event) => setOtp(event.target.value)} />
-          <button type="submit">Verify and sign in</button>
+          <button type="submit" disabled={sending}>Verify and sign in</button>
           <button type="button" className="text-button" onClick={() => { setSent(false); setOtp(""); }}>Use another email</button>
         </form>
       )}

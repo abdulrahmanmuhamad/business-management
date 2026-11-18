@@ -39,9 +39,21 @@ function jpegName(name: string): string {
   return `${base}.jpg`;
 }
 
+/**
+ * Owner, 18 Nov 2026 ("low memory" on phones): an opened camera photo takes 50-200 MB of memory, so several photos
+ * picked together are prepared one after another, never at the same time. Each caller still gets its own result.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+
 /** Returns a clean JPEG copy of a photo, or the original file when it is not a photo or cannot be read. */
-export async function preparePhotoForUpload(file: File, maxSide: number = PHOTO_MAX_SIDE, quality: number = QUALITY): Promise<File> {
-  if (!isPhoto(file) || typeof document === "undefined") return file;
+export function preparePhotoForUpload(file: File, maxSide: number = PHOTO_MAX_SIDE, quality: number = QUALITY): Promise<File> {
+  if (!isPhoto(file) || typeof document === "undefined") return Promise.resolve(file);
+  const turn = queue.then(() => prepare(file, maxSide, quality), () => prepare(file, maxSide, quality));
+  queue = turn.catch(() => undefined);
+  return turn;
+}
+
+async function prepare(file: File, maxSide: number, quality: number): Promise<File> {
   let picture;
   try { picture = await decode(file); } catch { return file; }
   try {
@@ -59,6 +71,7 @@ export async function preparePhotoForUpload(file: File, maxSide: number = PHOTO_
     context.fillRect(0, 0, width, height);
     context.drawImage(picture.source, 0, 0, width, height);
     const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, "image/jpeg", quality); });
+    canvas.width = 0; canvas.height = 0; // give the picture's memory back now, not when the page is closed
     if (blob === null || blob.size === 0) return file;
     return new File([blob], jpegName(file.name), { type: "image/jpeg", lastModified: file.lastModified });
   } catch {
@@ -67,3 +80,4 @@ export async function preparePhotoForUpload(file: File, maxSide: number = PHOTO_
     picture.close();
   }
 }
+

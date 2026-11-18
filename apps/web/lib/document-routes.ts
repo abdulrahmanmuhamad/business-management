@@ -1,3 +1,4 @@
+import { photoThumbnail, thumbnailable, thumbnailResponse, wantsThumbnail } from "./photo-thumbnail";
 import {
   createDocumentFolder, databaseErrorCode, databaseErrorConstraint, documentUploadReady, finishDocumentUpload, listDocumentFolders, listDocuments,
   listOperationsPhotos, manageDocument, moveDocument, readDocumentFile, readDocumentUploadPart, readOperationsPhoto, renameDocument,
@@ -207,6 +208,13 @@ async function serve(request: Request, file: StoredDocumentFile): Promise<Respon
     key: file.storage_key as Parameters<typeof store.open>[0]["key"], ...(file.provider_object_version === null ? {} : { providerObjectVersion: file.provider_object_version }) });
   const total = Number(file.byte_size);
   if (opened.byteSize !== BigInt(total) || opened.sha256 !== file.sha256) return error("UNAVAILABLE", 503, "This file could not be opened.");
+  // ?thumb=1 on a photo: a small copy for lists (owner, 18 Nov 2026). Anything that is not a JPEG/PNG/WebP photo, or
+  // cannot be read, falls through to the file itself.
+  if (wantsThumbnail(request) && thumbnailable(file.media_type)) {
+    const small = await photoThumbnail(opened.body);
+    if (small !== null) return thumbnailResponse(small, { ...headers, expires: "0" });
+    return error("UNAVAILABLE", 503, "This file could not be opened.");
+  }
   const view = new URL(request.url).searchParams.get("view") === "1" && documentViewable(file.media_type);
   // Videos ask for parts of the file (needed to play on iPhones).
   const range = /^bytes=(\d*)-(\d*)$/u.exec(request.headers.get("range") ?? "");

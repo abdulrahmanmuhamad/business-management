@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
   agentRules: false,
   output: "standalone",
   outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
-  serverExternalPackages: ["pdfjs-dist", "pdfkit", "exceljs"],
+  serverExternalPackages: ["pdfjs-dist", "pdfkit", "exceljs", "sharp"],
   outputFileTracingIncludes: { '/api/v1/reports/*/download': ['./assets/report-font/*'] },
   transpilePackages: ["@bm/database", "@bm/ui"],
   // Fonts never change under the same name: let the phone keep them instead of asking again on every page.

@@ -35,6 +35,12 @@ export function useInvoicePhotos(locationId: string) {
     const current = () => epoch === generation.current;
     const file = await preparePhotoForUpload(picked);
     if (!current()) return;
+    // Owner, 18 Nov 2026: the small preview shows the prepared copy, not the full camera original.
+    if (file.type.startsWith("image/")) {
+      const url = URL.createObjectURL(file), old = urls.current.get(key);
+      if (old !== undefined) URL.revokeObjectURL(old);
+      urls.current.set(key, url); patch(key, { previewUrl: url });
+    }
     if (!accepted.includes(file.type)) { patch(key, { status: "failed", message: "Choose a JPEG or PNG photo, or a PDF." }); return; }
     if (file.size > 20 * 1024 * 1024) { patch(key, { status: "failed", message: "Larger than 20 MB. Take it again at a lower size." }); return; }
     try {
@@ -72,9 +78,7 @@ export function useInvoicePhotos(locationId: string) {
     for (const picked of Array.from(files)) {
       if (picked.size === 0) continue;
       const key = `photo-${++counter.current}`;
-      const url = picked.type.startsWith("image/") ? URL.createObjectURL(picked) : null;
-      if (url !== null) urls.current.set(key, url);
-      setPhotos((current) => [...current, { key, status: "uploading", evidenceId: null, previewUrl: url, fileName: picked.name, message: "Uploading…" }]);
+      setPhotos((current) => [...current, { key, status: "uploading", evidenceId: null, previewUrl: null, fileName: picked.name, message: "Uploading…" }]);
       void upload(key, picked, epoch);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

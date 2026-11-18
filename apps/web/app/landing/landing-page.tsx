@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiGet } from '../module-client-utils';
@@ -41,6 +41,11 @@ function clock(instant: string | null, timezone: string, withMinutes = false) {
   return withMinutes ? `${hour}:${minute}` : `${hour}${minute === '00' ? '' : `:${minute}`} ${period}`;
 }
 function greeting() { const hour = new Date().getHours(); return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'; }
+// Owner, 18 Nov 2026: the server's clock (UTC) and the phone's clock gave different greetings, so the phone threw away
+// the server's page and drew it again (slow, and it lost the light/dark choice). The greeting now appears once the
+// page is on the phone, from the phone's own clock.
+const noChange = () => () => undefined;
+function useGreeting(): string { return useSyncExternalStore(noChange, greeting, () => ''); }
 function entryText(state: string, detail: string) {
   if (state === 'done') return detail === 'Done' ? '✓ Done' : `✓ ${detail}`;
   if (state === 'attention') return detail;
@@ -265,13 +270,14 @@ export function LandingPage(props: Props) {
   const gallonsSold = (data?.locations ?? []).map((place) => place.fuel?.sold_gallons ?? null).filter((value): value is number => value !== null);
   const pay = data?.locations.reduce((sum, place) => sum + (place.pay?.earned_cents ?? 0), 0) ?? 0;
   const firstName = props.userName.trim().split(/\s+/u)[0] ?? '';
+  const hello = useGreeting();
   const moneyLabel = date >= today ? 'Yesterday ±' : `${longDay(date)} ±`;
 
   return <div className="ld">
     <div className="ld-top">
       <div className="ld-head">
         {!all && props.canPickAll && <Link className="ld-back" href="/?location=all">‹ All locations</Link>}
-        <p className="ld-eyebrow">{longDay(date)} · {greeting()}{props.owner || !firstName ? '' : `, ${firstName}`}</p>
+        <p className="ld-eyebrow">{longDay(date)}{hello ? ` · ${hello}${props.owner || !firstName ? '' : `, ${firstName}`}` : ''}</p>
         <h1>{all ? 'Your business today' : item?.name ?? props.locations.find((place) => place.id === props.selection)?.name ?? 'Your location'}</h1>
       </div>
       <Pickers props={props} date={date} today={today} onDate={setDate} />

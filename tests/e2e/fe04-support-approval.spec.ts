@@ -90,7 +90,10 @@ test('FE04-QA-01 unauthorized manager and bounded partner cannot revoke support 
   try {
     for (const actor of [manager, partner]) {
       const context = await actorContext(browser, actor), page = await context.newPage();
-      try { await page.goto(`/administration?location=${f.target.locations[0]}&view=people`); await expect(page.getByRole('button', { name: 'Manage access' })).toHaveCount(0);
+      try { await page.goto(`/administration?location=${f.target.locations[0]}&view=people`);
+        // Owner, 17-18 Nov 2026: managers manage the people at their stores (Manage access on their rows), so only the
+        // bounded partner must see no Manage access; neither may revoke the support approval permission.
+        if (actor === partner) await expect(page.getByRole('button', { name: 'Manage access' })).toHaveCount(0);
         const response = await context.request.post(`/api/v1/permission-grants/${f.grantId}/revoke`, { headers: { ...readHeaders, 'idempotency-key': randomUUID() }, data: { expectedVersion: 1 } }); expect(response.status()).toBe(403);
       } finally { await context.close(); }
     }

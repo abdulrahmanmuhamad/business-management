@@ -109,7 +109,8 @@ it('an earlier start time makes a shorter transition day; listing a later date b
  await update({business_day_cutoff:'03:00'});
  const listed=await db.listSafeDrops(runtime,{...scope,businessDate:'2026-03-13'});
  expect(listed.businessDay.businessDate).toBe('2026-03-13');
- expect((await create('2026-03-13T02:00:00Z')).businessDate).toBe('2026-03-12');
+ // 02:00 is after the saved 12 Mar (ends 01:00) and before the new 03:00 start: it opens 13 Mar.
+ expect((await create('2026-03-13T02:00:00Z')).businessDate).toBe('2026-03-13');
 });
 
 it('R1 competing settings changes commit one version; dependent writes serialize with settings in both orders',async()=>{

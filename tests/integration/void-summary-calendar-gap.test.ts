@@ -12,7 +12,7 @@ const worker = db.createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "")
 afterAll(async () => { await Promise.all([runtime.end(), inspector.end(), worker.end()]); });
 
 describe("void summary calendar around a change of the day start", () => {
-  it("skips the day the calendar refuses instead of failing every poll", async () => {
+  it("resolves the gap day between stored days and keeps polling", async () => {
     const f = await pncFixture(runtime, inspector, db, { timezone: "America/New_York" });
     const client = await inspector.connect();
     try {
@@ -31,10 +31,12 @@ describe("void summary calendar around a change of the day start", () => {
         ON CONFLICT (tenant_id,location_id) DO UPDATE SET next_date=EXCLUDED.next_date`, [f.tenant, f.location]);
       await client.query("COMMIT");
     } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
-    // The refused day itself still raises in the calendar...
-    await expect(inspector.query("SELECT bm.operations_business_day_for_date($1,$2,'2026-11-07',true)", [f.tenant, f.location]))
-      .rejects.toMatchObject({ code: "BM422" });
-    // ...but the scheduler moves past it.
+    // 19 Nov 2026 (migration 163): the gap day now resolves, joining the stored days on both sides.
+    const gap = await inspector.query<{ starts_at: Date; ends_at: Date }>("SELECT starts_at, ends_at FROM bm.operations_business_day_for_date($1,$2,'2026-11-07',false)", [f.tenant, f.location]);
+    const stored = await inspector.query<{ business_date: string; starts_at: Date; ends_at: Date }>("SELECT business_date::text, starts_at, ends_at FROM bm.business_days WHERE tenant_id=$1 AND location_id=$2 AND business_date IN ('2026-11-06','2026-11-08') ORDER BY 1", [f.tenant, f.location]);
+    expect(gap.rows[0]?.starts_at).toEqual(stored.rows[0]?.ends_at);
+    expect(gap.rows[0]?.ends_at).toEqual(stored.rows[1]?.starts_at);
+    // ...and the scheduler moves past it.
     for (let n = 0; n < 50; n++) {
       const next = await inspector.query<{ next_date: string }>("SELECT next_date::text FROM bm.notification_calendars WHERE tenant_id=$1 AND location_id=$2", [f.tenant, f.location]);
       if ((next.rows[0]?.next_date ?? "") > "2026-11-07") break;

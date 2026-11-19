@@ -95,7 +95,7 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     {missingStarts.length > 0 && <StartingInventory root={root} products={missingStarts} canManage={data.can_manage} today={data.today} onSaved={load} />}
     {started && <Tanks data={data} date={date} />}
     {started && <DayEntry key={`${businessDate}:${data.days.filter((day) => day.business_date === businessDate).map((day) => `${day.product}${day.updated_at}`).join()}`}
-      root={root} data={data} date={businessDate} onSaved={load} />}
+      root={root} locationId={locationId} data={data} date={businessDate} onSaved={load} />}
     {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs}
       onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
     {started && data.can_change_start === true && <ChangeStart root={root} data={data} onSaved={load} />}
@@ -195,7 +195,7 @@ function Tanks({ data, date }: { readonly data: LedgerData; readonly date: strin
   </section>;
 }
 
-function DayEntry({ root, data, date, onSaved }: { readonly root: string; readonly data: LedgerData; readonly date: string; readonly onSaved: () => Promise<void> }) {
+function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: string; readonly locationId: string; readonly data: LedgerData; readonly date: string; readonly onSaved: () => Promise<void> }) {
   const toast = useToast();
   const locked = !data.can_enter || date > data.today || (!data.can_manage && date < addDays(data.today, -6));
   const row = (product: FuelProduct) => data.days.find((day) => day.business_date === date && day.product === product);
@@ -205,6 +205,27 @@ function DayEntry({ root, data, date, onSaved }: { readonly root: string; readon
   ]) as Record<string, string>);
   const [values, setValues] = useState(initial);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
+  // Owner, 18 Nov 2026: gallons from the day's checked POS day report fill the empty "Gallons sold" boxes (rounded to
+  // whole gallons). A box that already has a number is never changed; it shows what the day report says instead.
+  const [report, setReport] = useState<Partial<Record<FuelProduct, number>> | null>(null);
+  const [filled, setFilled] = useState<readonly string[]>([]), [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    apiGet<{ report: boolean; gallons: Partial<Record<FuelProduct, number>> }>(`/api/v1/locations/${locationId}/pos/gallons?date=${date}`).then((result) => {
+      if (!live || !result.report) return;
+      setReport(result.gallons);
+      if (locked) return;
+      const keys = data.sold_products.filter((product) => result.gallons[product] !== undefined && (initial[`sold:${product}`] ?? "") === "").map((product) => `sold:${product}`);
+      setValues((current) => {
+        const next = { ...current };
+        for (const key of keys) if ((next[key] ?? "") === "") next[key] = gallons(result.gallons[key.slice(5) as FuelProduct] ?? 0);
+        return next;
+      });
+      setFilled(keys);
+    }).catch(() => undefined);
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once per day shown
+  }, [locationId, date]);
   const last = data.days.filter((day) => day.business_date === date).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
   const value = (key: string) => parseGallons(values[key] ?? "");
   const split = data.settings.mid_mode === "split";
@@ -224,11 +245,23 @@ function DayEntry({ root, data, date, onSaved }: { readonly root: string; readon
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
-  const field = (key: string, label: string, placeholder?: string) => locked
-    ? <p key={key} className="fuel-ledger__field"><span>{label}</span><strong className="fuel-ledger__value">{values[key] || "—"}</strong></p>
-    : <label key={key} className="fuel-ledger__field">{label}
+  /** The day report's number beside a box that differs from it (tap or hover to see it). */
+  const differs = (key: string, label: string) => {
+    const said = key.startsWith("sold:") ? report?.[key.slice(5) as FuelProduct] : undefined;
+    const typed = value(key);
+    if (said === undefined || (values[key] ?? "") === "" || typed === said) return null;
+    const text = `The day report says ${gallons(said)} gal`;
+    return <span className="fuel-ledger__differs-wrap">
+      <button type="button" className="fuel-ledger__differs" title={text} aria-label={`${label}: differs from the day report. ${text}.`}
+        aria-expanded={shown === key} onClick={() => setShown((current) => current === key ? null : key)}>≠ day report</button>
+      {shown === key && <span className="fuel-ledger__differs-text" role="status">{text}</span>}
+    </span>;
+  };
+  const field = (key: string, label: string, placeholder?: string) => <div key={key} className="fuel-ledger__field-box">{locked
+    ? <p className="fuel-ledger__field"><span>{label}</span><strong className="fuel-ledger__value">{values[key] || "—"}</strong></p>
+    : <label className="fuel-ledger__field">{label}
       <input inputMode="numeric" autoComplete="off" value={values[key] ?? ""} placeholder={placeholder}
-        onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} /></label>;
+        onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} /></label>}{differs(key, label)}</div>;
   const isToday = date === data.today;
   return <section className="module-card" aria-labelledby="fuel-day-h">
     <div className="fuel-ledger__section-head"><h2 id="fuel-day-h">{isToday ? "Today's sales and closing" : "Sales and closing"} · {shortDate(date)}</h2>
@@ -238,6 +271,8 @@ function DayEntry({ root, data, date, onSaved }: { readonly root: string; readon
       <div className="fuel-ledger__entry">
         <fieldset className="fuel-ledger__group"><legend>Gallons sold</legend>
           {data.sold_products.map((product) => field(`sold:${product}`, PRODUCT_LABEL[product]))}
+          <p className="field-note fuel-ledger__round">Whole gallons only: .5 or more rounds up, under .5 rounds down.</p>
+          {filled.length > 0 && <p className="field-note fuel-ledger__filled" role="status">Filled from the day report. Check the numbers and save.</p>}
           {split && <p className="fuel-ledger__split">Goes into the table as: <strong>Regular {gallons((value("sold:regular") ?? 0) + share.regular)}</strong> ({gallons(value("sold:regular") ?? 0)} + ⅔ of {gallons(mid)}) · <strong>Premium {gallons((value("sold:premium") ?? 0) + share.premium)}</strong> ({gallons(value("sold:premium") ?? 0)} + ⅓ of {gallons(mid)}){data.sold_products.includes("diesel") ? <> · <strong>Diesel {gallons(value("sold:diesel") ?? 0)}</strong></> : null}</p>}
         </fieldset>
         <fieldset className="fuel-ledger__group"><legend>Closing inventory (gallons in the tank)</legend>

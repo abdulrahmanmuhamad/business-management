@@ -3,7 +3,7 @@ import {
   applyLocationOperationsPreset, claimPosReading, createDatabasePool, createScheduleVersion, failPosReading, publishScheduleVersion, setCalendarPattern,
   settlePosReading, type PosReading
 } from '../../packages/database/dist/index.js';
-import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+import { actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 
 // Owner, 18 Nov 2026: POS day reports and shift tills replace the old POS page (migration 160). The photo reader
 // (Claude Haiku 5.5) does not run in tests: the test settles what it would return, through the worker's own functions.
@@ -107,6 +107,25 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await report.getByRole('button', { name: 'Looks right · Save' }).click();
     await expect(report.getByText('Saved', { exact: true })).toBeVisible();
     await expect(report.getByRole('button', { name: 'Looks right · Save' })).toHaveCount(0);
+
+    // Fuel: the empty "Gallons sold" boxes are filled from the checked day report, rounded to whole gallons; a box
+    // that differs shows what the report says.
+    const ownerHeaders = { origin: 'http://localhost:3100', 'sec-fetch-site': 'same-origin' }, ledger = `/api/v1/locations/${location}/fuel-ledger`;
+    const fuelToday = (await (await owner.request.get(`${ledger}?through=2026-01-01`, { headers: ownerHeaders })).json() as { today: string }).today;
+    expect((await owner.request.post(`${ledger}/start`, { headers: { ...mutationHeaders(crypto.randomUUID()), ...ownerHeaders },
+      data: { starts: [{ product: 'regular', start_date: fuelToday, opening: 9000 }, { product: 'premium', start_date: fuelToday, opening: 3000 }] } })).status()).toBe(200);
+    await owner.goto(`/operations?location=${location}&module=fuel`);
+    const sold = owner.getByRole('group', { name: 'Gallons sold' });
+    await expect(sold.getByLabel('Regular', { exact: true })).toHaveValue('3,375');
+    await expect(sold.getByLabel('Premium', { exact: true })).toHaveValue('549');
+    await expect(sold.getByText('Filled from the day report. Check the numbers and save.')).toBeVisible();
+    await expect(sold.getByText('Whole gallons only: .5 or more rounds up, under .5 rounds down.')).toBeVisible();
+    await sold.getByLabel('Regular', { exact: true }).fill('3,300');
+    await sold.getByRole('button', { name: /Regular: differs from the day report/u }).click();
+    await expect(sold.getByText('The day report says 3,375 gal')).toBeVisible();
+    await owner.setViewportSize(phone.viewport);
+    await sold.screenshot({ path: info.outputPath('fuel-from-day-report.png') });
+    await owner.setViewportSize({ width: 1280, height: 900 });
 
     // A cashier sees only the shift tills; register 1 is read and flagged, register 2 was not used.
     await moatazPage.goto(`/pos?location=${location}`);

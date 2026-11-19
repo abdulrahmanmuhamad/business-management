@@ -5,7 +5,7 @@ import { shellNavigation } from "../../apps/web/lib/ui-shell";
 
 const view = { locationId: "a", feature: "operations" as const, actions: ["view" as const], fields: ["operations.*"], canDelegate: false };
 
-// The POS report duty is decided on the server from the schedule (migration 159, tests/integration/pos-day-reports.test.ts).
+// The POS report duty is decided on the server from the schedule (migration 160, tests/integration/pos-day-reports.test.ts).
 
 describe("Design PR105: navigation", () => {
   it("puts PNC reports directly after POS reports for managers, owners and partners", () => {

@@ -275,6 +275,7 @@ a.navigation-item:hover { background: var(--inverse); color: var(--on-accent); }
 .module-message--idle { border: 1px solid var(--info-border); background: var(--surface-3); color: var(--info-text); }
 .module-message--success { border: 1px solid var(--success-border); background: var(--surface-3); color: var(--success-text); }
 .module-message--error { border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger-text); }
+.module-message--warning { border: 1px solid var(--warning-border); background: var(--warning-bg); color: var(--warning-text); }
 .record-list { display: grid; gap: var(--space-2); }
 .notification-list { list-style: none; padding: 0; margin: 0; }
 .notification-list .module-card { display: grid; gap: var(--space-3); justify-items: start; }

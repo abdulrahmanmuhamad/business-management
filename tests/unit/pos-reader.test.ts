@@ -7,7 +7,7 @@ import { dayCheck, shortOverLabel, tillCheck, typedCents } from "../../apps/web/
 // sharp is a worker dependency; load it from there.
 const sharp = createRequire(new URL("../../apps/worker/package.json", import.meta.url))("sharp") as typeof SharpType;
 
-// Owner, 18 Nov 2026: one general reader for POS day and till reports (migration 159).
+// Owner, 18 Nov 2026: one general reader for POS day and till reports (migration 160).
 describe("POS reader", () => {
   it("turns printed amounts into cents and gallons into text", () => {
     expect(cents("15,718.82")).toBe(1571882);

@@ -79,7 +79,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   const pncAdapter=config.enabled&&config.pncClaudeApiKey?claudePncImageAdapter({apiKey:config.pncClaudeApiKey,...(localReader?{fallback:localReader}:{})})
     :localReader??(config.enabled&&config.pncSynthetic?syntheticPncAdapter:undefined);
   if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
-  // POS day and till reports (migration 159) are read by Claude Haiku 5.5 when a key is configured. Without a key no
+  // POS day and till reports (migration 160) are read by Claude Haiku 5.5 when a key is configured. Without a key no
   // report is claimed, so nothing is marked as failed. A reading runs beside the poll loop so it never delays other work.
   const posReader=config.enabled&&config.pncClaudeApiKey?claudePosReader({apiKey:config.pncClaudeApiKey}):undefined;
   let posReading:Promise<unknown>|undefined;

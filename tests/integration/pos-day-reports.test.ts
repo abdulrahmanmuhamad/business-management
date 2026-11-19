@@ -9,7 +9,7 @@ import {
   type PosReading
 } from "@bm/database";
 
-// Owner, 18 Nov 2026: POS day reports and tills (migration 159).
+// Owner, 18 Nov 2026: POS day reports and tills (migration 160).
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const runtimeUrl = process.env.TEST_DATABASE_URL, migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL, workerUrl = process.env.TEST_WORKER_DATABASE_URL;

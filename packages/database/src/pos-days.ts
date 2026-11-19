@@ -1,7 +1,7 @@
 import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } from "./pool.js";
 
 /**
- * POS day reports and tills (owner, 18 Nov 2026, migration 159). Amounts are whole cents; gallons are text
+ * POS day reports and tills (owner, 18 Nov 2026, migration 160). Amounts are whole cents; gallons are text
  * with up to three decimals. A till's short_over is signed: over is positive, short is negative.
  */
 export type PosGrade = "regular" | "mid" | "premium" | "diesel" | "not_fuel";

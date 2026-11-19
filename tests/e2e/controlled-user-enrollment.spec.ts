@@ -43,7 +43,7 @@ for (const [width, height] of releaseViewports) {
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       await page.getByRole("button", { name: "Continue", exact: true }).click();
       await page.getByRole("button", { name: "Create Invitation" }).click();
-      await expect(page.getByText("Invitation created. This private link is shown once.")).toBeVisible();
+      await expect(page.getByText("Invitation created and emailed. The private link is also shown here once, as a backup.")).toBeVisible();
       const invitationUrl = await page.getByLabel("Private invitation link — copy now").inputValue();
       const secret = new URL(invitationUrl).hash.slice("#token=".length);
       expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/u);

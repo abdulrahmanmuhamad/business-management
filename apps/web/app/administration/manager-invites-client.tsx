@@ -13,7 +13,8 @@ interface Invites {
 }
 
 export function ManagerInvitesClient() {
-  const [data, setData] = useState<Invites | null>(null), [link, setLink] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
+  const [data, setData] = useState<Invites | null>(null), [link, setLink] = useState(''), [message, setMessage] = useState(''), [tone, setTone] = useState<'success' | 'warning' | 'error'>('success'), [busy, setBusy] = useState(false);
+  const say = (text: string, kind: 'success' | 'warning' | 'error' = 'success') => { setMessage(text); setTone(kind); };
   const [step, setStep] = useState(1), [filter, setFilter] = useState('all');
   const alive = useRef(true);
   async function load() {
@@ -27,20 +28,23 @@ export function ManagerInvitesClient() {
     const form = new FormData(event.currentTarget);
     setBusy(true); setLink(''); setMessage('');
     try {
-      const result = await apiSend<{ redeem_url: string }>('/api/v1/manager-invites', 'POST', {
+      const result = await apiSend<{ redeem_url: string; email_sent?: boolean }>('/api/v1/manager-invites', 'POST', {
         email: String(form.get('email') ?? '').trim(), role: String(form.get('role')), location_id: String(form.get('location')),
         expires_in_hours: Number(form.get('expiry'))
       }, idempotencyKey('manager-invite'));
       setLink(`${window.location.origin}${result.redeem_url}`);
-      setMessage('Invitation created. This private link is shown once.'); setStep(1);
+      say(result.email_sent === true
+        ? 'Invitation created and emailed. The private link is also shown here once, as a backup.'
+        : 'Invitation created, but the email could not be sent. Copy this private link now and send it to them yourself.',
+      result.email_sent === true ? 'success' : 'warning'); setStep(1);
       await load();
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Invitation could not be created.'); }
+    } catch (error) { say(error instanceof Error ? error.message : 'Invitation could not be created.', 'error'); }
     finally { setBusy(false); }
   }
   async function revoke(id: string, version: number) {
     setBusy(true); setLink(''); setMessage('');
-    try { setData(await apiSend<Invites>(`/api/v1/manager-invites/${id}/revoke`, 'POST', { expected_version: version }, idempotencyKey('manager-invite-revoke'))); setMessage('Invitation revoked.'); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Invitation could not be updated.'); }
+    try { setData(await apiSend<Invites>(`/api/v1/manager-invites/${id}/revoke`, 'POST', { expected_version: version }, idempotencyKey('manager-invite-revoke'))); say('Invitation revoked.'); }
+    catch (error) { say(error instanceof Error ? error.message : 'Invitation could not be updated.', 'error'); }
     finally { setBusy(false); }
   }
   const pending = data.items.filter(item => item.state === 'pending').length;
@@ -48,9 +52,10 @@ export function ManagerInvitesClient() {
     <summary>Invitations — {pending} pending</summary>
     <p className="module-eyebrow">Controlled enrollment</p><h2 id="manager-invite-heading">Invite user</h2>
     {data.stores.length === 0
-      ? <p>The owner has turned off inviting for you. Your earlier invitations are listed below.</p>
+      ? <><p>The owner has turned off inviting for you. Your earlier invitations are listed below.</p>{message ? <p className={`module-message module-message--${tone}`} role="status">{message}</p> : null}</>
       : <>
         <p>Invite an exact recipient to a location you manage. When they verify the email and open the link, they join the business and start at that location with the normal employee or manager access. The owner sees them on the People list.</p>
+        {message ? <p className={`module-message module-message--${tone}`} role="status">{message}</p> : null}
         <form className="module-form" onSubmit={(event) => void create(event)}>
           <p>Step {step} of 3 · {step === 1 ? 'Email and role' : step === 2 ? 'Location' : 'Review and submit'}</p>
           <div hidden={step === 2}>
@@ -66,8 +71,7 @@ export function ManagerInvitesClient() {
           <div className="button-cluster">{step > 1 && <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setStep(step - 1)}>Back</button>}<button className="module-button" disabled={busy}>{step < 3 ? 'Continue' : 'Create Invitation'}</button></div>
         </form>
       </>}
-    {link ? <div className="module-form"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}
-    {message ? <p className="module-message" role="status">{message}</p> : null}
+    {link ? <div className="module-form module-form--inline"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}
     <h3>Invitation history</h3><label className="form-field">Invitation status<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{['pending', 'redeemed', 'expired', 'revoked'].map(state => <option key={state}>{state}</option>)}</select></label>
     {data.items.length === 0 ? <p className="empty-inline">No invitations.</p> : <div className="record-list">{data.items.filter(item => filter === 'all' || item.state === filter).map(item =>
       <div className="record-row record-row--static" key={item.id}><span><strong>{item.recipient_label}</strong><small>{item.intended_role} · {item.location ?? ''} · {item.state} · expires {item.expires_at}</small></span>

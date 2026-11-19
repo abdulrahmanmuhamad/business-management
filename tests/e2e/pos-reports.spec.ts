@@ -5,7 +5,7 @@ import {
 } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 
-// Owner, 18 Nov 2026: POS day reports and shift tills replace the old POS page (migration 159). The photo reader
+// Owner, 18 Nov 2026: POS day reports and shift tills replace the old POS page (migration 160). The photo reader
 // (Claude Haiku 5.5) does not run in tests: the test settles what it would return, through the worker's own functions.
 const worker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? '');
 const half = (ms: number) => Math.floor(ms / 1_800_000) * 1_800_000;

@@ -18,7 +18,7 @@ on:
         description: Runbook step to run
         required: true
         type: choice
-        options: [probe, logs, stage-helper, receive, status, backup, verify-backup, build, preflight, deploy, health]
+        options: [probe, logs, diagnose, stage-helper, receive, status, backup, verify-backup, build, preflight, deploy, health]
       sha:
         description: Approved commit (full 40-character SHA; required for every step except probe and stage-helper)
         required: false
@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$STEP" in
-            probe|logs|stage-helper) ;;
+            probe|logs|diagnose|stage-helper) ;;
             *) [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be the full 40-character approved commit"; exit 1; } ;;
           esac
           if [ "$STEP" = deploy ] && [ "$CONFIRM" != "DEPLOY $SHA" ]; then echo "confirm must be exactly: DEPLOY $SHA"; exit 1; fi
@@ -112,6 +112,21 @@ jobs:
             docker logs --since 6h --timestamps "$c" 2>&1 | grep -iE 'error|fatal|warn|BM4|BM5|exception|denied|invalid|violat|out of memory|killed' | tail -n 200
           done
           echo "===== memory ====="; free -m; docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          EOF2
+              ;;
+            diagnose)
+              # Read-only database check (default_transaction_read_only=on). Changes nothing.
+              remote <<'EOF2'
+          set -u
+          docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' laila26-staging-postgres-1 sh -c 'psql -U postgres -d "$POSTGRES_DB" -X -P pager=off' <<'SQL'
+          SELECT id, name, timezone, business_day_cutoff, version, updated_at FROM bm.locations WHERE name ILIKE '%belair%';
+          SELECT d.business_date, d.starts_at, d.ends_at, d.business_day_cutoff_snapshot, d.location_configuration_version, d.timezone_snapshot
+            FROM bm.business_days d JOIN bm.locations l ON l.id=d.location_id
+           WHERE l.name ILIKE '%belair%' AND d.business_date >= date '2026-11-14' ORDER BY 1;
+          SELECT d.business_date, count(*) AS safe_drop_revisions FROM bm.safe_drop_revisions r JOIN bm.business_days d ON d.id=r.business_day_id
+            JOIN bm.locations l ON l.id=r.location_id WHERE l.name ILIKE '%belair%' AND d.business_date >= date '2026-11-14' GROUP BY 1 ORDER BY 1;
+          SELECT * FROM (SELECT table_name FROM information_schema.tables WHERE table_schema='bm' AND table_name ILIKE '%location%') t;
+          SQL
           EOF2
               ;;
             stage-helper)

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   applyLocationOperationsPreset, claimPosReading, createDatabasePool, createScheduleVersion, failPosReading, publishScheduleVersion, setCalendarPattern,
-  settlePosReading, type PosReading
+  savePosSetup, settlePosReading, type PosReading
 } from '../../packages/database/dist/index.js';
 import { actorContext, createHttpTenant, createTenantActor, inspectionPool, mutationHeaders, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
 
@@ -39,7 +39,7 @@ async function read(target: HttpTenant, kind: 'day' | 'till', reading: PosReadin
     throw new Error('report never claimed');
   } finally { await inspect.end(); }
 }
-const dayReading: PosReading = { ok: true, problem: null, paper_date: null, period: null, values: {
+const dayReading: PosReading = { ok: true, problem: null, paper_date: null, period: 'PERIOD FROM 11/15 11:58 PM TO 11/16 11:52 PM', values: {
   total_sales: 1571882, fuel_sales: 1371680, merch_sales: 196010, taxes: 4192, discounts: null, payment_out: 496400,
   grades: [{ name: 'UNLD-1', grade: 'regular', gallons: '3375.268', cents: 1148685 }, { name: 'PREM', grade: 'premium', gallons: '549.181', cents: 222995 }] } };
 const tillReading: PosReading = { ok: true, problem: null, paper_date: null, period: null, values: {
@@ -93,20 +93,29 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await samPage.goto(`/pos?location=${location}`);
     await expect(samPage.getByRole('navigation', { name: 'POS reports' }).getByRole('button')).toHaveText(['Day report', 'Shift tills']);
     await expect(samPage.getByText('Who sees this:')).toHaveCount(0);
+    await expect(samPage.getByText('You close tonight. Take photos of the whole day report. A long receipt usually needs 2–3 photos.')).toBeVisible();
+    await expect(samPage.getByText('Add photo')).toBeVisible();
+    await expect(samPage.getByRole('button', { name: 'Read the report' })).toBeDisabled();
     await samPage.getByLabel('Day report: choose photos').setInputFiles([{ name: 'top.jpg', mimeType: 'image/jpeg', buffer: await photo(samPage, 'CLOSE Day REPORT top') },
       { name: 'bottom.jpg', mimeType: 'image/jpeg', buffer: await photo(samPage, 'CLOSE Day REPORT bottom') }]);
     await expect(samPage.getByRole('status').filter({ hasText: '✓ Ready' })).toHaveCount(2, { timeout: 60_000 });
     await samPage.getByRole('button', { name: 'Read the report' }).click();
     await expect(samPage.getByText('Reading the report…')).toBeVisible();
     await read(target, 'day', dayReading);
-    const report = samPage.getByRole('region', { name: 'Day report' });
-    await expect(report.getByText('$15,718.82')).toBeVisible({ timeout: 15_000 });
-    await expect(report.getByText('Adds up: fuel + non-fuel + taxes = total sales.')).toBeVisible();
-    await expect(report.getByText('UNLD-1 → Regular')).toBeVisible();
+    const report = samPage.getByRole('region', { name: 'Day report', exact: true }), numbers = samPage.getByRole('region', { name: 'Day report numbers' });
+    await expect(numbers.getByText('$15,718.82')).toBeVisible({ timeout: 15_000 });
+    await expect(numbers.getByRole('heading', { name: 'Check these numbers' })).toBeVisible();
+    await expect(numbers.getByText('Adds up: fuel + non-fuel + taxes = total sales.')).toBeVisible();
+    await expect(numbers.getByText('Gas by grade (Tank Report)')).toBeVisible();
+    await expect(numbers.getByText('UNLD-1 → Regular')).toBeVisible();
+    await expect(report.getByText('✓ Read · PERIOD FROM 11/15 11:58 PM TO 11/16 11:52 PM')).toBeVisible();
     await samPage.screenshot({ path: info.outputPath('employee-day-report.png'), fullPage: true });
-    await report.getByRole('button', { name: 'Looks right · Save' }).click();
+    await samPage.getByRole('button', { name: 'Looks right · Save' }).click();
     await expect(report.getByText('Saved', { exact: true })).toBeVisible();
-    await expect(report.getByRole('button', { name: 'Looks right · Save' })).toHaveCount(0);
+    await expect(report.getByText(/^Saved by Sam employee · /u)).toBeVisible();
+    await expect(samPage.getByRole('region', { name: 'Day report numbers' }).getByRole('heading', { name: 'Numbers', exact: true })).toBeVisible();
+    await expect(samPage.getByText('Saved numbers can only be changed by a manager or the owner.')).toBeVisible();
+    await expect(samPage.getByRole('button', { name: 'Looks right · Save' })).toHaveCount(0);
 
     // Fuel: the empty "Gallons sold" boxes are filled from the checked day report, rounded to whole gallons; a box
     // that differs shows what the report says.
@@ -118,11 +127,16 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     const sold = owner.getByRole('group', { name: 'Gallons sold' });
     await expect(sold.getByLabel('Regular', { exact: true })).toHaveValue('3,375');
     await expect(sold.getByLabel('Premium', { exact: true })).toHaveValue('549');
-    await expect(sold.getByText('Filled from the day report. Check the numbers and save.')).toBeVisible();
+    await expect(sold.getByText('Gallons sold were filled in from today’s day report. Check them, add the closing tank readings, and save.')).toBeVisible();
+    await expect(sold.getByText('From the day report: 3,375.268 gal')).toBeVisible();
     await expect(sold.getByText('Whole gallons only: .5 or more rounds up, under .5 rounds down.')).toBeVisible();
     await sold.getByLabel('Regular', { exact: true }).fill('3,300');
     await sold.getByRole('button', { name: /Regular: differs from the day report/u }).click();
-    await expect(sold.getByText('The day report says 3,375 gal')).toBeVisible();
+    await expect(sold.getByText('Entered by hand: 3,300 gal. The day report says 3,375 gal (3375.268).')).toBeVisible();
+    await sold.getByRole('button', { name: 'Use 3,375' }).click();
+    await expect(sold.getByLabel('Regular', { exact: true })).toHaveValue('3,375');
+    await sold.getByLabel('Regular', { exact: true }).fill('3,300');
+    await sold.getByRole('button', { name: /Regular: differs from the day report/u }).click();
     await owner.setViewportSize(phone.viewport);
     await sold.screenshot({ path: info.outputPath('fuel-from-day-report.png') });
     await owner.setViewportSize({ width: 1280, height: 900 });
@@ -142,7 +156,8 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await till.getByRole('button', { name: 'Something’s wrong' }).click();
     await till.getByLabel('What looks wrong? (optional)').fill('Short looks too big');
     await till.getByRole('button', { name: 'Send to the manager' }).click();
-    await expect(till.getByText('Marked “Something’s wrong”: Short looks too big.')).toBeVisible();
+    await expect(till.getByText(/^Flagged by Moataz employee · .* · “Short looks too big”\. The manager and owner were told\.$/u)).toBeVisible();
+    await expect(till.getByText('Waiting for a fix')).toBeVisible();
     await reg1.getByRole('button', { name: 'Not used today (records $0)' }).click();
     const mine = moatazPage.getByRole('region', { name: 'My tills' });
     await expect(mine.getByText('Not used', { exact: true })).toBeVisible();
@@ -156,14 +171,17 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await monaPage.goto(`/pos?location=${location}&tab=tills`);
     await expect(monaPage.getByText('Who sees this:')).toBeVisible();
     const flagged = monaPage.getByRole('region', { name: 'Register 1 · POS #1 · required' });
+    await expect(flagged.getByText(/^Needs checking · flagged by Moataz employee at .* · “Short looks too big”$/u)).toBeVisible();
     await flagged.getByRole('button', { name: 'Fix the numbers' }).click();
     await flagged.getByLabel('Amount').fill('4.52');
+    await flagged.getByLabel('Note (optional)').fill('Counted the drawer again');
     await flagged.getByRole('button', { name: 'Save the fix' }).click();
-    await expect(flagged.getByText('Short $4.52')).toBeVisible();
-    await expect(flagged.getByText(/Fixed by Mona manager/u)).toBeVisible();
+    await expect(flagged.getByText('Short $4.52', { exact: true })).toBeVisible();
+    await expect(flagged.getByText('Short / over: read Short $24.52 · fixed to Short $4.52')).toBeVisible();
+    await expect(flagged.getByText(/Both values are kept · fixed by Mona manager, .* · “Counted the drawer again”/u)).toBeVisible();
     await monaPage.screenshot({ path: info.outputPath('manager-tills.png'), fullPage: true });
     await monaPage.goto(`/pos?location=${location}`);
-    await expect(monaPage.getByRole('region', { name: 'Day report' }).getByText('$15,718.82')).toBeVisible();
+    await expect(monaPage.getByRole('region', { name: 'Day report numbers' }).getByText('$15,718.82')).toBeVisible();
 
     // Dashboard: total sales in dollars with the scale on the left; tapping a day shows each station's number.
     await monaPage.goto(`/?location=${location}`);
@@ -176,13 +194,15 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
 
     // Reports: POS sales and tills for a period, with downloads.
     await monaPage.goto(`/reports?location=${location}`);
-    const posReport = monaPage.getByRole('region', { name: 'POS reports' });
-    await posReport.getByRole('button', { name: 'Generate POS report' }).click();
+    await monaPage.getByRole('group', { name: 'Report' }).getByRole('button', { name: 'POS sales' }).click();
+    const posReport = monaPage.locator('.pos-report');
+    await expect(posReport.getByLabel('Locations')).toHaveValue('POS [full managers] location A');
+    await posReport.getByRole('button', { name: 'Generate report' }).click();
     const salesReport = posReport.getByRole('region', { name: 'POS sales report' });
     await expect(salesReport).toContainText('$15,718.82');
     await expect(salesReport).toContainText('Regular');
-    await posReport.getByRole('button', { name: 'Tills · short / over' }).click();
-    await posReport.getByRole('button', { name: 'Generate POS report' }).click();
+    await monaPage.getByRole('group', { name: 'Report' }).getByRole('button', { name: 'Tills · short / over' }).click();
+    await posReport.getByRole('button', { name: 'Generate report' }).click();
     const tillReport = posReport.getByRole('region', { name: 'Tills short and over report' });
     await expect(tillReport).toContainText('Moataz');
     await expect(tillReport).toContainText('Short $4.52');
@@ -201,5 +221,44 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await setup.screenshot({ path: info.outputPath('pos-setup.png') });
   } finally {
     await ownerContext.close(); await pool.end();
+  }
+});
+
+test('POS cases from the canvas: till off for managers (J), nothing to send (G), not on a shift (F)', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'POS off [full managers]'), location = target.locations[0];
+  const worker1 = await createTenantActor(pool, target, 'employee', [location], 'Nora');
+  await applyLocationOperationsPreset(pool, { sessionId: target.owner.sessionId, locationId: location, membershipId: worker1.membershipId ?? '', kind: 'employee',
+    includeCancel: false, expectedAssignmentVersion: 1, idempotencyKey: crypto.randomUUID() });
+  const manager = await createTenantActor(pool, target, 'manager', [location], 'Mike');
+  const next = half(Date.now() + 26 * 3_600_000);
+  const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId: location, label: 'Tomorrow', idempotencyKey: crypto.randomUUID() });
+  await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, idempotencyKey: crypto.randomUUID(),
+    assignments: [{ employeeLocationId: worker1.employeeLocationIds[0] ?? '', localDate: new Date(next).toISOString().slice(0, 10),
+      localStartAt: new Date(next).toISOString().slice(0, 19), localEndAt: new Date(next + 4 * 3_600_000).toISOString().slice(0, 19),
+      resolvedStartAt: new Date(next).toISOString(), resolvedEndAt: new Date(next + 4 * 3_600_000).toISOString(), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0,
+      responsibilities: [], overlapApproved: false }] });
+  const mikeContext = await actorContext(browser, manager), mike = await mikeContext.newPage();
+  const noraContext = await actorContext(browser, worker1), nora = await noraContext.newPage();
+  for (const page of [mike, nora]) await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    // J: the till is off, but managers and owners still see Shift tills and are told how to turn it on.
+    await mike.goto(`/pos?location=${location}`);
+    await mike.getByRole('navigation', { name: 'POS reports' }).getByRole('button', { name: 'Shift tills' }).click();
+    const off = mike.getByRole('region', { name: 'POS till is off' });
+    await expect(off.getByRole('heading', { name: 'POS till is off at POS off [full managers] location A' })).toBeVisible();
+    await expect(off.getByRole('link', { name: 'Turn on in Operational setup' })).toHaveAttribute('href', `/administration?location=${location}`);
+    // G: an employee who is not sending the day report at a store with the till off.
+    await nora.goto(`/pos?location=${location}`);
+    await expect(nora.getByText('Nothing for you to send today.')).toBeVisible();
+    await expect(nora.getByText('POS till is off at this store.', { exact: false })).toBeVisible();
+    // F: the till is on, and the employee is not on a shift: when the next one starts.
+    await savePosSetup(pool, { sessionId: target.owner.sessionId, locationId: location, command: { expected_version: 0, till_on: true, alert_minor_units: null, registers: [] } });
+    await nora.reload();
+    await expect(nora.getByRole('navigation', { name: 'POS reports' })).toHaveCount(0);
+    await expect(nora.getByText('You’re not on a shift now. Tills are sent during your shift, or within your grace time after clock-out.')).toBeVisible();
+    await expect(nora.getByText(/^Next shift: /u)).toBeVisible();
+  } finally {
+    await mikeContext.close(); await noraContext.close(); await pool.end();
   }
 });

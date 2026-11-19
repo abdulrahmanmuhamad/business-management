@@ -284,7 +284,7 @@ function moneyBlock(gas: boolean, date: string, lottery: readonly LotteryPeriod[
   // POS tills of the day (owner, 18 Nov 2026): each register's short (−) or over (+) as printed on its till report.
   for (const till of pos?.manage ? pos.tills : []) {
     if (till.date !== date || till.not_used || till.review === "open" || till.values === null) continue;
-    rows.push({ key: `pos_till:${till.id}`, label: `POS till · ${till.shift_label ?? "Shift"} · Reg ${till.register_no} · ${till.person}`,
+    rows.push({ key: `pos_till:${till.id}`, label: `POS till · ${(till.shift_label ?? "Shift").replace(/ shift$/iu, "")} · Reg ${till.register_no} · ${till.person}`,
       register_cents: null, actual_cents: null, diff_cents: till.values.short_over, soon: false });
   }
   const diffs = rows.map((row) => row.diff_cents).filter((value): value is number => value !== null);

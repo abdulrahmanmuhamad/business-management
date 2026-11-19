@@ -208,12 +208,13 @@ function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: st
   // Owner, 18 Nov 2026: gallons from the day's checked POS day report fill the empty "Gallons sold" boxes (rounded to
   // whole gallons). A box that already has a number is never changed; it shows what the day report says instead.
   const [report, setReport] = useState<Partial<Record<FuelProduct, number>> | null>(null);
+  const [exact, setExact] = useState<Partial<Record<FuelProduct, string>>>({});
   const [filled, setFilled] = useState<readonly string[]>([]), [shown, setShown] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    apiGet<{ report: boolean; gallons: Partial<Record<FuelProduct, number>> }>(`/api/v1/locations/${locationId}/pos/gallons?date=${date}`).then((result) => {
+    apiGet<{ report: boolean; gallons: Partial<Record<FuelProduct, number>>; exact?: Partial<Record<FuelProduct, string>> }>(`/api/v1/locations/${locationId}/pos/gallons?date=${date}`).then((result) => {
       if (!live || !result.report) return;
-      setReport(result.gallons);
+      setReport(result.gallons); setExact(result.exact ?? {});
       if (locked) return;
       const keys = data.sold_products.filter((product) => result.gallons[product] !== undefined && (initial[`sold:${product}`] ?? "") === "").map((product) => `sold:${product}`);
       setValues((current) => {
@@ -229,6 +230,7 @@ function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: st
   const last = data.days.filter((day) => day.business_date === date).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
   const value = (key: string) => parseGallons(values[key] ?? "");
   const split = data.settings.mid_mode === "split";
+  const isToday = date === data.today;
   const mid = split ? value("sold:mid") ?? 0 : 0, share = midShare(typeof mid === "number" ? mid : 0);
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -245,24 +247,32 @@ function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: st
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
-  /** The day report's number beside a box that differs from it (tap or hover to see it). */
+  /** Canvas screen 5: a box that differs from the day report gets a "differs" mark; tap it (or hover) for the report's number. */
   const differs = (key: string, label: string) => {
-    const said = key.startsWith("sold:") ? report?.[key.slice(5) as FuelProduct] : undefined;
+    const product = key.slice(5) as FuelProduct;
+    const said = key.startsWith("sold:") ? report?.[product] : undefined;
     const typed = value(key);
     if (said === undefined || (values[key] ?? "") === "" || typed === said) return null;
-    const text = `The day report says ${gallons(said)} gal`;
+    const text = `The day report says ${gallons(said)} gal${exact[product] ? ` (${exact[product]})` : ""}`;
     return <span className="fuel-ledger__differs-wrap">
       <button type="button" className="fuel-ledger__differs" title={text} aria-label={`${label}: differs from the day report. ${text}.`}
-        aria-expanded={shown === key} onClick={() => setShown((current) => current === key ? null : key)}>≠ day report</button>
-      {shown === key && <span className="fuel-ledger__differs-text" role="status">{text}</span>}
+        aria-expanded={shown === key} onClick={() => setShown((current) => current === key ? null : key)}>differs</button>
+      {shown === key && <span className="fuel-ledger__differs-text" role="status">Entered by hand: {values[key]} gal. {text}.
+        {!locked && <> <button type="button" className="fuel-ledger__use" onClick={() => { setValues((current) => ({ ...current, [key]: gallons(said) })); setShown(null); }}>Use {gallons(said)}</button></>}</span>}
     </span>;
+  };
+  /** "From the day report: 2,416.730 gal" under a box the report filled or speaks about. */
+  const fromReport = (key: string) => {
+    const product = key.slice(5) as FuelProduct;
+    if (!key.startsWith("sold:") || exact[product] === undefined) return null;
+    const amount = Number(exact[product]).toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+    return <span className="fuel-ledger__from">From the day report: {amount} gal{product === "mid" && split ? " · split into Regular and Premium as today" : ""}</span>;
   };
   const field = (key: string, label: string, placeholder?: string) => <div key={key} className="fuel-ledger__field-box">{locked
     ? <p className="fuel-ledger__field"><span>{label}</span><strong className="fuel-ledger__value">{values[key] || "—"}</strong></p>
     : <label className="fuel-ledger__field">{label}
-      <input inputMode="numeric" autoComplete="off" value={values[key] ?? ""} placeholder={placeholder}
-        onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} /></label>}{differs(key, label)}</div>;
-  const isToday = date === data.today;
+      <span className={`fuel-ledger__input${differs(key, label) === null ? "" : " fuel-ledger__input--differs"}`}><input inputMode="numeric" autoComplete="off" value={values[key] ?? ""} placeholder={placeholder}
+        onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} /></span></label>}{differs(key, label)}{fromReport(key)}</div>;
   return <section className="module-card" aria-labelledby="fuel-day-h">
     <div className="fuel-ledger__section-head"><h2 id="fuel-day-h">{isToday ? "Today's sales and closing" : "Sales and closing"} · {shortDate(date)}</h2>
       <span className="field-note">{last ? `Last saved ${new Date(last.updated_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} by ${last.updated_by} · ` : ""}editable — later days update automatically</span></div>
@@ -270,16 +280,18 @@ function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: st
     <form onSubmit={(event) => void save(event)} className="module-stack">
       <div className="fuel-ledger__entry">
         <fieldset className="fuel-ledger__group"><legend>Gallons sold</legend>
-          {data.sold_products.map((product) => field(`sold:${product}`, PRODUCT_LABEL[product]))}
+          {filled.length > 0 && <p className="fuel-ledger__filled" role="status">Gallons sold were filled in from {isToday ? "today’s" : "this day’s"} day report. Check them, add the closing tank readings, and save.</p>}
           <p className="field-note fuel-ledger__round">Whole gallons only: .5 or more rounds up, under .5 rounds down.</p>
-          {filled.length > 0 && <p className="field-note fuel-ledger__filled" role="status">Filled from the day report. Check the numbers and save.</p>}
+          {data.sold_products.map((product) => field(`sold:${product}`, PRODUCT_LABEL[product]))}
           {split && <p className="fuel-ledger__split">Goes into the table as: <strong>Regular {gallons((value("sold:regular") ?? 0) + share.regular)}</strong> ({gallons(value("sold:regular") ?? 0)} + ⅔ of {gallons(mid)}) · <strong>Premium {gallons((value("sold:premium") ?? 0) + share.premium)}</strong> ({gallons(value("sold:premium") ?? 0)} + ⅓ of {gallons(mid)}){data.sold_products.includes("diesel") ? <> · <strong>Diesel {gallons(value("sold:diesel") ?? 0)}</strong></> : null}</p>}
         </fieldset>
         <fieldset className="fuel-ledger__group"><legend>Closing inventory (gallons in the tank)</legend>
+          <p className="field-note fuel-ledger__round">Whole gallons only: .5 or more rounds up, under .5 rounds down.</p>
           {data.tank_products.map((product) => field(`closing:${product}`, PRODUCT_LABEL[product], "Enter at closing"))}
           <p className="field-note">{split ? "No Mid grade here: it has no tank. " : ""}Closing becomes tomorrow&apos;s opening.</p>
         </fieldset>
       </div>
+      {report !== null && <p className="field-note">A box someone already filled is never changed by the report. It only gets the “differs” mark; tap it (or hover on a computer) to see the report’s number.</p>}
       {!locked && <div className="fuel-ledger__actions"><button type="submit" className="module-button" disabled={busy}>{isToday ? "Save today's numbers" : "Save this day's numbers"}</button></div>}
       {message && <p className="module-message module-message--error" role="alert">{message}</p>}
     </form>

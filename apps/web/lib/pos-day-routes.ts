@@ -128,16 +128,17 @@ export async function posDocReviewPOST(request: Request, { params }: Params) {
   catch (e) { return refused(e); }
 }
 
-/** PUT { kind, values, expected_version }: a manager or owner fixes the numbers. */
+/** PUT { kind, values, expected_version, note? }: a manager or owner fixes the numbers, with an optional note. */
 export async function posDocFixPUT(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const input = await body(request);
-  if (ctx.docId === undefined || input === null || !keys(input, "expected_version,kind,values") || (input.kind !== "day" && input.kind !== "till")
-    || !Number.isSafeInteger(input.expected_version)) return invalid();
+  if (ctx.docId === undefined || input === null || !(keys(input, "expected_version,kind,values") || keys(input, "expected_version,kind,note,values"))
+    || (input.kind !== "day" && input.kind !== "till") || !Number.isSafeInteger(input.expected_version)
+    || !(input.note === undefined || input.note === null || typeof input.note === "string" && input.note.length <= 500)) return invalid();
   const values = posValues(input.kind, input.values);
   if (values === null) return invalid();
   try { return success(await fixPosDoc(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, docId: ctx.docId, values,
-    expectedVersion: Number(input.expected_version) })); }
+    expectedVersion: Number(input.expected_version), note: typeof input.note === "string" && input.note.trim() !== "" ? input.note.trim() : null })); }
   catch (e) { return refused(e); }
 }
 

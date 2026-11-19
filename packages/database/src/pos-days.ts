@@ -24,7 +24,8 @@ export interface PosDoc {
   readonly submitted_by: string; readonly submitted_at: string;
   /** Only for the person who sent it, managers and owners (and the day report's sender). */
   readonly values?: PosValues | null; readonly read_values?: PosValues | null; readonly fixed?: boolean;
-  readonly fixed_by?: string | null; readonly fixed_at?: string | null; readonly flag_note?: string | null;
+  readonly fixed_by?: string | null; readonly fixed_at?: string | null; readonly flag_note?: string | null; readonly fix_note?: string | null;
+  readonly reviewed_by?: string | null; readonly reviewed_at?: string | null;
   readonly paper_date?: string | null; readonly period?: string | null; readonly photos?: readonly string[];
   readonly current?: boolean; readonly ops_payment_out?: number | null;
 }
@@ -34,7 +35,7 @@ export interface PosPage {
   readonly manage: boolean; readonly role: string; readonly today: string; readonly date: string;
   readonly till_on: boolean; readonly alert_minor_units: number | null; readonly can_day: boolean;
   readonly day: PosDoc | null; readonly ops_payment_out: number | null;
-  readonly live_shift: { readonly business_date: string; readonly position: number; readonly label: string; readonly starts_at: string; readonly ends_at: string; readonly sends_day: boolean } | null;
+  readonly live_shift: { readonly business_date: string; readonly position: number; readonly label: string; readonly starts_at: string; readonly ends_at: string; readonly sends_day: boolean } | null; readonly next_shift?: string | null;
   readonly shifts: readonly PosShift[]; readonly registers: readonly PosRegister[]; readonly till_date: string;
   readonly tills: readonly PosDoc[]; readonly my_tills: readonly PosDoc[];
 }
@@ -66,9 +67,9 @@ export const submitPosDoc = (pool: DatabasePool, input: Place & { readonly key: 
 export const reviewPosDoc = (pool: DatabasePool, input: Place & { readonly docId: string; readonly action: "save" | "flag"; readonly note: string | null; readonly expectedVersion: number }) =>
   call<PosDoc>(pool, "SELECT bm.pos_doc_review($1,$2,$3,$4,$5,$6) AS result",
     [input.sessionId, input.locationId, input.docId, input.action, input.note, input.expectedVersion]);
-export const fixPosDoc = (pool: DatabasePool, input: Place & { readonly docId: string; readonly values: PosValues; readonly expectedVersion: number }) =>
-  call<PosDoc>(pool, "SELECT bm.pos_doc_fix($1,$2,$3,$4::jsonb,$5) AS result",
-    [input.sessionId, input.locationId, input.docId, JSON.stringify(input.values), input.expectedVersion]);
+export const fixPosDoc = (pool: DatabasePool, input: Place & { readonly docId: string; readonly values: PosValues; readonly expectedVersion: number; readonly note?: string | null }) =>
+  call<PosDoc>(pool, "SELECT bm.pos_doc_fix($1,$2,$3,$4::jsonb,$5,$6) AS result",
+    [input.sessionId, input.locationId, input.docId, JSON.stringify(input.values), input.expectedVersion, input.note ?? null]);
 export const readPosSetup = (pool: DatabasePool, input: Place) =>
   call<PosSetup>(pool, "SELECT bm.pos_setup_read($1,$2) AS result", [input.sessionId, input.locationId]);
 export const savePosSetup = (pool: DatabasePool, input: Place & { readonly command: {
@@ -109,7 +110,7 @@ export const failPosReading = (pool: DatabasePool, docId: string, token: string)
   worker<{ readonly status: string }>(pool, "SELECT bm.pos_read_fail($1,$2) AS result", [docId, token]);
 
 /** The checked day report's gallons per grade, rounded to whole gallons (.5 or more up). Migration 161. */
-export interface PosDayGallons { readonly report: boolean; readonly doc_id?: string; readonly gallons: Partial<Record<"regular" | "mid" | "premium" | "diesel", number>> }
+export interface PosDayGallons { readonly report: boolean; readonly doc_id?: string; readonly gallons: Partial<Record<"regular" | "mid" | "premium" | "diesel", number>>; readonly exact?: Partial<Record<"regular" | "mid" | "premium" | "diesel", string>> }
 export const readPosDayGallons = (pool: DatabasePool, input: Place & { readonly date: string }) =>
   call<PosDayGallons>(pool, "SELECT bm.pos_day_gallons($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.date]);
 

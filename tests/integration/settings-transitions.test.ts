@@ -70,15 +70,47 @@ it('R1 populated days, exact amounts, source evidence, deadlines and original co
  expect(new Date(fallDay.endsAt).toISOString()).toBe('2026-11-01T06:30:00.000Z');
 });
 
-it('R1 D-20 containing history wins, non-containing label and adjacent cutoff conflicts reject atomically',async()=>{
+it('R1 D-20 containing history wins; a later start time makes a longer transition day instead of refusing (19 Nov 2026)',async()=>{
  const {scope,update,facts}=await fixture();
  const create=(occurredAt:string)=>db.createSafeDrop(runtime,{...scope,occurredAt,category:'Reg Safe',pncMachineId:null,amount:{currency:'USD',minorUnits:'1'},idempotencyKey:randomUUID()});
- await create('2026-01-10T12:00:00Z');await update({business_day_cutoff:'01:00'});
+ await create('2026-01-10T12:00:00Z');
+ const saved=(await facts())[0].days;
+ await update({business_day_cutoff:'01:00'});
  expect((await create('2026-01-10T00:00:00Z')).businessDate).toBe('2026-01-10');
- const before=await facts();
- await expect(create('2026-01-11T00:30:00Z')).rejects.toMatchObject({code:'BM422'});
- await expect(create('2026-01-11T12:00:00Z')).rejects.toMatchObject({code:'BM422'});
- expect(await facts()).toEqual(before);
+ // Between the saved day's end (00:00) and the new start (01:00): next label, not a refusal.
+ expect((await create('2026-01-11T00:30:00Z')).businessDate).toBe('2026-01-11');
+ expect((await create('2026-01-11T12:00:00Z')).businessDate).toBe('2026-01-11');
+ expect((await create('2026-01-12T00:30:00Z')).businessDate).toBe('2026-01-11');
+ expect((await create('2026-01-12T01:00:00Z')).businessDate).toBe('2026-01-12');
+ const days=(await facts())[0].days as {business_date:string;starts_at:string;ends_at:string}[];
+ const byDate=Object.fromEntries(days.map(d=>[d.business_date,d]));
+ expect(new Date(byDate['2026-01-11']?.starts_at??'').toISOString()).toBe('2026-01-11T00:00:00.000Z');
+ expect(new Date(byDate['2026-01-11']?.ends_at??'').toISOString()).toBe('2026-01-12T01:00:00.000Z');
+ expect(new Date(byDate['2026-01-12']?.starts_at??'').toISOString()).toBe('2026-01-12T01:00:00.000Z');
+ // The saved day is never rewritten.
+ expect(days.find(d=>d.business_date==='2026-01-10')).toEqual(saved.find((d:{business_date:string})=>d.business_date==='2026-01-10'));
+ expect((await db.listSafeDrops(runtime,{...scope,businessDate:'2026-01-10'})).businessDay.businessDate).toBe('2026-01-10');
+ expect((await db.listSafeDrops(runtime,{...scope,businessDate:'2026-01-11'})).businessDay.businessDate).toBe('2026-01-11');
+});
+
+it('an earlier start time makes a shorter transition day; listing a later date before any entry also works',async()=>{
+ const {scope,update,facts}=await fixture();
+ const create=(occurredAt:string)=>db.createSafeDrop(runtime,{...scope,occurredAt,category:'Reg Safe',pncMachineId:null,amount:{currency:'USD',minorUnits:'1'},idempotencyKey:randomUUID()});
+ await update({business_day_cutoff:'02:00'});
+ expect((await create('2026-03-10T12:00:00Z')).businessDate).toBe('2026-03-10');
+ await update({business_day_cutoff:'01:00'});
+ expect((await create('2026-03-11T01:30:00Z')).businessDate).toBe('2026-03-10');
+ expect((await create('2026-03-11T02:00:00Z')).businessDate).toBe('2026-03-11');
+ expect((await create('2026-03-12T01:00:00Z')).businessDate).toBe('2026-03-12');
+ const days=(await facts())[0].days as {business_date:string;starts_at:string;ends_at:string}[];
+ const d11=days.find(d=>d.business_date==='2026-03-11');
+ expect(new Date(d11?.starts_at??'').toISOString()).toBe('2026-03-11T02:00:00.000Z');
+ expect(new Date(d11?.ends_at??'').toISOString()).toBe('2026-03-12T01:00:00.000Z');
+ await update({business_day_cutoff:'03:00'});
+ const listed=await db.listSafeDrops(runtime,{...scope,businessDate:'2026-03-13'});
+ expect(listed.businessDay.businessDate).toBe('2026-03-13');
+ // 02:00 is after the saved 12 Mar (ends 01:00) and before the new 03:00 start: it opens 13 Mar.
+ expect((await create('2026-03-13T02:00:00Z')).businessDate).toBe('2026-03-13');
 });
 
 it('R1 competing settings changes commit one version; dependent writes serialize with settings in both orders',async()=>{

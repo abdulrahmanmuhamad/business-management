@@ -1247,7 +1247,7 @@ describe("MG-04 Operations Foundation business-day model", () => {
     });
   });
 
-  it("honors containing persisted days and fails closed on same-label configuration collisions", async () => {
+  it("honors containing persisted days and joins the next day to them after a configuration change", async () => {
     const target = await fixture("business-config-change");
     const original = await queueQuery<{
       id: string;
@@ -1314,18 +1314,15 @@ describe("MG-04 Operations Foundation business-day model", () => {
       location_configuration_version: 1
     });
 
-    await assertRejectedCode(queueQuery(
-      `SELECT * FROM bm.operations_business_day_for_instant(
-         $1,$2,'2026-09-18T20:00:00-04:00',true
+    // 19 Nov 2026: a time after the saved day under the new start belongs to the next day, which starts where the
+    // saved day ends (transition day), instead of refusing every entry.
+    const transition = await queueQuery<{ business_date: string; starts_at: Date }>(
+      `SELECT business_date::text, starts_at FROM bm.operations_business_day_for_instant(
+         $1,$2,'2026-09-18T20:00:00-04:00',false
        )`,
       [target.tenantId, target.locationId]
-    ), "BM422");
-    await assertRejectedCode(createSafeDrop(pool, createInput(target, {
-      occurredAt: "2026-09-18T20:00:00-04:00",
-      category: "Reg Safe",
-      amount: { currency: "EUR", minorUnits: "100" },
-      pncMachineId: null
-    })), "BM422");
+    );
+    expect(transition.rows[0]).toEqual({ business_date: "2026-09-18", starts_at: original.rows[0]?.ends_at });
     await withTenantTransaction(pool, target.tenantId, (client) => client.query(
       `UPDATE bm.locations
           SET timezone='UTC',version=version+1,updated_at=statement_timestamp()
@@ -1343,12 +1340,13 @@ describe("MG-04 Operations Foundation business-day model", () => {
       id: original.rows[0]?.id,
       timezone_snapshot: "America/New_York"
     });
-    await assertRejectedCode(queueQuery(
-      `SELECT * FROM bm.operations_business_day_for_instant(
-         $1,$2,'2026-09-18T23:00:00Z',true
+    const afterTimezone = await queueQuery<{ business_date: string; starts_at: Date }>(
+      `SELECT business_date::text, starts_at FROM bm.operations_business_day_for_instant(
+         $1,$2,'2026-09-18T23:00:00Z',false
        )`,
       [target.tenantId, target.locationId]
-    ), "BM422");
+    );
+    expect(afterTimezone.rows[0]).toEqual({ business_date: "2026-09-18", starts_at: original.rows[0]?.ends_at });
     const unchanged = await queueQuery<{
       count: number;
       starts_at: Date;

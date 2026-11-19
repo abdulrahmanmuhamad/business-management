@@ -18,7 +18,7 @@ on:
         description: Runbook step to run
         required: true
         type: choice
-        options: [probe, stage-helper, receive, status, backup, verify-backup, build, preflight, deploy, health]
+        options: [probe, logs, stage-helper, receive, status, backup, verify-backup, build, preflight, deploy, health]
       sha:
         description: Approved commit (full 40-character SHA; required for every step except probe and stage-helper)
         required: false
@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$STEP" in
-            probe|stage-helper) ;;
+            probe|logs|stage-helper) ;;
             *) [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sha must be the full 40-character approved commit"; exit 1; } ;;
           esac
           if [ "$STEP" = deploy ] && [ "$CONFIRM" != "DEPLOY $SHA" ]; then echo "confirm must be exactly: DEPLOY $SHA"; exit 1; fi
@@ -102,6 +102,17 @@ jobs:
           done
           ls -d /opt/laila26/secrets /opt/laila26/config /opt/laila26/backups 2>/dev/null
           EOF
+              ;;
+            logs)
+              # Read-only: recent container logs. Changes nothing on the server.
+              remote <<'EOF2'
+          set -u
+          for c in laila26-staging-web-1 laila26-staging-postgres-1 laila26-staging-worker-1; do
+            echo "===== $c (last 6h, errors) ====="
+            docker logs --since 6h --timestamps "$c" 2>&1 | grep -iE 'error|fatal|warn|BM4|BM5|exception|denied|invalid|violat|out of memory|killed' | tail -n 200
+          done
+          echo "===== memory ====="; free -m; docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          EOF2
               ;;
             stage-helper)
               ssh -i ~/.ssh/staging -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes "$USER_NAME@$HOST" \

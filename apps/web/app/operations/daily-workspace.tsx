@@ -2,18 +2,18 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import { dailyDate, dailyModule, type DailyModule } from "../../lib/daily-context";
 import { OperationsClient } from "./operations-client";
-import { PosClient, type PosCapabilities } from "../pos/pos-client";
+import { PosReports } from "../pos/pos-reports";
 import { PncDays } from "./pnc-days";
 import { EbtShifts } from "./ebt-shifts";
 import { LotteryDays } from "./lottery-days";
 import { FuelLedger } from "./fuel-ledger";
 
 type Props = { readonly operations: ComponentProps<typeof OperationsClient>; readonly initialDate: string;
-  readonly initialModule: DailyModule; readonly restaurant: boolean; readonly pos: PosCapabilities;
+  readonly initialModule: DailyModule; readonly restaurant: boolean;
   /** Employees only: report pages their published shifts give them. Others see every module they may view. */
   readonly reportDuties?: { readonly pos: boolean; readonly pnc: boolean } | undefined;
   readonly canApprove: boolean; readonly fuelCreate: boolean; readonly fuelShift: string | null;
-  readonly actorId:string; readonly posAuthorityContext: string; readonly fuelLateCorrection:boolean; readonly ebtAvailable: boolean };
+  readonly actorId:string; readonly fuelLateCorrection:boolean; readonly ebtAvailable: boolean };
 
 /** The date one day before or after a YYYY-MM-DD business date. */
 function shiftDate(value: string, days: number): string {
@@ -32,13 +32,13 @@ export function businessDayNote(cutoff: string): string {
     : `The business day starts at ${label}. Entries made before ${label} count for the previous day.`;
 }
 
-export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, pos, reportDuties, posAuthorityContext, ebtAvailable }: Props) {
+export function DailyWorkspace({ operations, initialDate, initialModule, restaurant, reportDuties, ebtAvailable }: Props) {
   const [date, setDate] = useState(initialDate), [module, setModule] = useState(initialModule);
   const [lottery, setLottery] = useState({ enabled: operations.lotteryEnabled, version: operations.lotterySettingsVersion });
   const employee = operations.isEmployee;
-  // Without the report duty the POS and PNC tabs leave the employee's page; a page opened by its own address still works.
+  // Without the report duty (or POS till at the store) the POS and PNC tabs leave the employee's page; a page opened by its own address still works.
   const modules: { id: DailyModule; label: string }[] = [{ id: "cash", label: "Safe Drops & Payouts" },
-    ...(!employee || reportDuties?.pos !== false || initialModule === "pos" ? [{ id: "pos" as const, label: employee ? "POS report" : "POS & Sales" }] : []),
+    ...(!employee || reportDuties?.pos !== false || initialModule === "pos" ? [{ id: "pos" as const, label: "POS reports" }] : []),
     ...(!restaurant ? [{ id: "fuel" as const, label: "Fuel" }] : []),
     ...(ebtAvailable && operations.ebtEnabled ? [{ id: "ebt" as const, label: "EBT" }] : []),
     // Lottery shows only where it is switched on (Operational setup → Available modules). Someone who may switch it
@@ -77,7 +77,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     {!operations.lotteryAvailable && <p role="alert">Lottery configuration is unavailable. Reload to retry.</p>}
     {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>
       {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} />}
-      {selected === "pos" && <PosClient authorityContext={posAuthorityContext} locationId={operations.locationId} locationName={operations.locationName} capabilities={pos} businessDate={date} />}
+      {selected === "pos" && <PosReports locationId={operations.locationId} date={date} />}
       {selected === "fuel" && <FuelLedger locationId={operations.locationId} businessDate={date} onDate={(next) => navigate(next, "fuel")} />}
       {selected === "ebt" && <EbtShifts locationId={operations.locationId} businessDate={date} timezone={operations.timezone} />}
       {selected === "lottery" && <LotteryDays locationId={operations.locationId} businessDate={date} timezone={operations.timezone} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} onDate={(next) => navigate(next, "lottery")} />}

@@ -1,0 +1,229 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  addTenantMembership, applyLocationOperationsPreset, assignLocation, claimPosReading, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
+  createTenantFoundation, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDoc, readPosPage,
+  readPosSetup, readSetupChanges, reviewPosDoc, savePosFuelNames, savePosSetup, settlePosReading, setManagerAccess, startEntryPhotoIntake, submitPosDoc,
+  type PosReading
+} from "@bm/database";
+
+// Owner, 18 Nov 2026: POS day reports and tills (migration 159).
+const envFile = resolve(process.cwd(), ".env");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+const runtimeUrl = process.env.TEST_DATABASE_URL, migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL, workerUrl = process.env.TEST_WORKER_DATABASE_URL;
+if (runtimeUrl === undefined || migrationUrl === undefined || workerUrl === undefined) throw new Error("Tests require isolated test database URLs.");
+const pool = createDatabasePool(runtimeUrl), inspect = createDatabasePool(migrationUrl), workerPool = createDatabasePool(workerUrl);
+const tenant = randomUUID(), location = randomUUID();
+interface Person { readonly user: string; readonly member: string; readonly relation: string; readonly session: string }
+let owner: Person, manager: Person, closer: Person, cashier: Person, other: Person;
+
+// A fixed-offset zone where it is about midday now, so shifts around "now" stay on one local date.
+const zoneHours = (() => { const h = (12 - new Date().getUTCHours() + 24) % 24; return h > 12 ? h - 24 : h; })();
+const zoneName = zoneHours === 0 ? "UTC" : `Etc/GMT${zoneHours > 0 ? "-" : "+"}${Math.abs(zoneHours)}`;
+const localIso = (ms: number): string => new Date(ms + zoneHours * 3_600_000).toISOString().slice(0, 19);
+const today = localIso(Date.now()).slice(0, 10);
+const yesterday = localIso(Date.now() - 86_400_000).slice(0, 10);
+
+async function session(userId: string): Promise<string> {
+  const id = randomUUID();
+  await pool.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+    VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','email_otp',statement_timestamp(),$4)`, [id, userId, randomUUID().replaceAll("-", ""), tenant]);
+  return id;
+}
+async function person(name: string, role: "manager" | "employee"): Promise<Person> {
+  const user = await provisionIdentity(pool, { email: `pos-${name.toLowerCase()}-${randomUUID()}@example.test`, name, emailVerified: true });
+  const member = await addTenantMembership(pool, { tenantId: tenant, actorUserId: owner.user, subjectUserId: user, role, idempotencyKey: randomUUID() });
+  const relation = await assignLocation(pool, { tenantId: tenant, actorUserId: owner.user, membershipId: member, locationId: location, role, activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+  // Managers hold everything at their store already (migration 154); employees get the standard employee access.
+  if (role === "employee") await applyLocationOperationsPreset(pool, { sessionId: owner.session, locationId: location, membershipId: member, kind: role,
+    includeCancel: false, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
+  return { user, member, relation, session: await session(user) };
+}
+async function publish(shifts: readonly { readonly who: Person; readonly duties: readonly string[] }[]): Promise<void> {
+  const now = Math.floor(Date.now() / 1000) * 1000;
+  const draft = await createScheduleVersion(pool, { sessionId: owner.session, locationId: location, label: `POS ${randomUUID().slice(0, 6)}`, idempotencyKey: randomUUID() });
+  const start = now - 3_600_000, end = now + 3_600_000;
+  await publishScheduleVersion(pool, { sessionId: owner.session, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, idempotencyKey: randomUUID(),
+    assignments: shifts.map((shift) => ({ employeeLocationId: shift.who.relation, localDate: localIso(start).slice(0, 10), localStartAt: localIso(start), localEndAt: localIso(end),
+      resolvedStartAt: new Date(start).toISOString(), resolvedEndAt: new Date(end).toISOString(), startUtcOffsetSeconds: zoneHours * 3600,
+      endUtcOffsetSeconds: zoneHours * 3600, responsibilities: [...shift.duties], overlapApproved: false })) });
+}
+async function photo(who: Person): Promise<string> {
+  const checksum = randomUUID().replaceAll("-", "").padEnd(64, "0").slice(0, 64);
+  const intake = await startEntryPhotoIntake(pool, { sessionId: who.session, locationId: location, originalFilename: "report.jpg", declaredMediaType: "image/jpeg",
+    declaredByteSize: 4, declaredChecksumSha256: checksum, idempotencyKey: randomUUID() });
+  await commitEntryPhotoContent(pool, { sessionId: who.session, evidenceId: intake.id, expectedEvidenceVersion: 1, objectVersion: 1, actualMediaType: "image/jpeg",
+    actualByteSize: 4, actualChecksumSha256: checksum, storageProvider: "local-private",
+    storageKey: `tenants/${tenant}/evidence/${intake.id}/versions/1/original`, idempotencyKey: randomUUID() });
+  return intake.id;
+}
+const day = (who: Person, date: string, photos: string[]) => submitPosDoc(pool, { sessionId: who.session, locationId: location, key: randomUUID(),
+  command: { kind: "day", business_date: date, shift_position: null, register_no: null, photos, not_used: false } });
+const till = (who: Person, date: string, position: number, register: number, photos: string[], notUsed = false) => submitPosDoc(pool, {
+  sessionId: who.session, locationId: location, key: randomUUID(), command: { kind: "till", business_date: date, shift_position: position, register_no: register, photos, not_used: notUsed } });
+/** The worker claims until it gets this report (other tests' leftovers are released), then settles what the reader returned. */
+async function readAs(docId: string, reading: PosReading | "fail") {
+  for (let i = 0; i < 50; i++) {
+    const claim = await claimPosReading(workerPool, 30);
+    if (claim.status !== "claimed") throw new Error("report not claimable");
+    if (claim.doc_id !== docId) { await failPosReading(workerPool, claim.doc_id, claim.token); continue; }
+    expect(claim.photos.length).toBeGreaterThan(0);
+    return reading === "fail" ? failPosReading(workerPool, claim.doc_id, claim.token) : settlePosReading(workerPool, claim.doc_id, claim.token, reading);
+  }
+  throw new Error("report never claimed");
+}
+const dayReading: PosReading = { ok: true, problem: null, paper_date: today, period: "PERIOD FROM 11/15 TO 11/16", values: {
+  total_sales: 1571882, fuel_sales: 1371680, merch_sales: 196010, taxes: 4192, discounts: null, payment_out: 496400,
+  grades: [{ name: "unld-1", grade: "regular", gallons: "3375.268", cents: 1148685 }, { name: "PREM", grade: "premium", gallons: "549.181", cents: 222995 }] } };
+const tillReading = (shortOver: number): PosReading => ({ ok: true, problem: null, paper_date: null, period: null, values: {
+  sales: 331220, tax: 1304, total_sales: 332524, fuel_sales: 244434, merch_sales: 88090, short_over: shortOver } });
+const inbox = async (who: Person, kind: string) => Number((await inspect.query<{ n: string }>(
+  "SELECT count(*) AS n FROM bm.notification_inbox WHERE tenant_id=$1 AND recipient_id=$2 AND kind=$3", [tenant, who.member, kind])).rows[0]?.n ?? 0);
+
+beforeAll(async () => {
+  await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: randomUUID(), locationId: location, tenantName: "Synthetic POS", legalEntityName: "Synthetic entity",
+    locationName: "POS station [full managers]", locationType: "gas_station", timezone: zoneName, currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
+  const ownerUser = await provisionIdentity(pool, { email: `pos-owner-${randomUUID()}@example.test`, name: "Olivia Owner", emailVerified: true });
+  const ownerMember = await provisionTenantPrimaryOwner(pool, tenant, ownerUser);
+  owner = { user: ownerUser, member: ownerMember, relation: "", session: await session(ownerUser) };
+  manager = await person("Mona", "manager");
+  closer = await person("Sam", "employee");
+  cashier = await person("Moataz", "employee");
+  other = await person("Nora", "employee");
+  await publish([{ who: closer, duties: ["pos_report"] }, { who: cashier, duties: [] }, { who: other, duties: [] }]);
+});
+afterAll(async () => { await Promise.all([pool.end(), inspect.end(), workerPool.end()]); });
+
+describe("POS day report", () => {
+  let docId = "";
+  it("is sent by the shift that sends the POS report, read by the worker and saved after checking", async () => {
+    await expect(day(cashier, today, [await photo(cashier)])).rejects.toMatchObject({ constraint: "pos_not_your_shift" });
+    await expect(day(closer, localIso(Date.now() - 3 * 86_400_000).slice(0, 10), [await photo(closer)])).rejects.toMatchObject({ constraint: "pos_date" });
+    const sent = await day(closer, today, [await photo(closer), await photo(closer)]);
+    expect(sent).toMatchObject({ kind: "day", state: "reading", review: "open", mine: true });
+    docId = sent.id;
+    expect((await readAs(docId, dayReading))).toMatchObject({ status: "succeeded", read: true });
+    const read = await readPosDoc(pool, { sessionId: closer.session, locationId: location, docId });
+    expect(read).toMatchObject({ state: "read", paper_date: today });
+    expect(read.values).toMatchObject({ total_sales: 1571882, grades: [{ name: "UNLD-1", grade: "regular" }, { name: "PREM", grade: "premium" }] });
+    expect(read.photos).toHaveLength(2);
+    // Other employees do not see the day report.
+    expect((await readPosPage(pool, { sessionId: cashier.session, locationId: location, date: today })).day).toBeNull();
+    await expect(readPosDoc(pool, { sessionId: cashier.session, locationId: location, docId })).rejects.toMatchObject({ code: "BM404" });
+    const saved = await reviewPosDoc(pool, { sessionId: closer.session, locationId: location, docId, action: "save", note: null, expectedVersion: read.version });
+    expect(saved.review).toBe("saved");
+    // After saving, only a manager or owner sends it again.
+    await expect(day(closer, today, [await photo(closer)])).rejects.toMatchObject({ constraint: "pos_already_saved" });
+    // The fuel names read are remembered for the store.
+    expect((await readPosSetup(pool, { sessionId: manager.session, locationId: location })).fuel_names)
+      .toEqual([{ printed: "PREM", grade: "premium" }, { printed: "UNLD-1", grade: "regular" }]);
+  });
+
+  it("a flag tells managers and the owner; a manager fixes it and both numbers are kept", async () => {
+    const sent = await day(manager, yesterday, [await photo(manager)]);
+    await readAs(sent.id, { ...dayReading, paper_date: yesterday });
+    const flagged = await reviewPosDoc(pool, { sessionId: manager.session, locationId: location, docId: sent.id, action: "flag", note: "Taxes look wrong", expectedVersion: 2 });
+    expect(flagged).toMatchObject({ review: "flagged", flag_note: "Taxes look wrong" });
+    expect(await inbox(owner, "pos_flag")).toBe(1);
+    expect(await inbox(closer, "pos_flag")).toBe(0);
+    await expect(fixPosDoc(pool, { sessionId: closer.session, locationId: location, docId: sent.id, values: dayReading.values as NonNullable<PosReading["values"]>, expectedVersion: flagged.version }))
+      .rejects.toMatchObject({ code: "BM404" });
+    const values = { ...(dayReading.values as object), taxes: 4200 } as typeof dayReading.values & object;
+    const fixed = await fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id, values, expectedVersion: flagged.version });
+    expect(fixed).toMatchObject({ review: "fixed", fixed: true, fixed_by: "Olivia Owner" });
+    expect(fixed.values).toMatchObject({ taxes: 4200 });
+    expect(fixed.read_values).toMatchObject({ taxes: 4192 });
+    // Bad numbers are refused.
+    await expect(fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id, values: { ...values, total_sales: -1 }, expectedVersion: fixed.version }))
+      .rejects.toMatchObject({ constraint: "pos_values" });
+  });
+
+  it("a report the reader cannot read, or that is not a day report, shows as not read and can still be flagged", async () => {
+    const wrong = await day(owner, localIso(Date.now() - 2 * 86_400_000).slice(0, 10), [await photo(owner)]);
+    await readAs(wrong.id, { ok: false, problem: "wrong_paper", values: null, paper_date: null, period: null });
+    const read = await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: wrong.id });
+    expect(read).toMatchObject({ state: "unreadable", problem: "wrong_paper" });
+    await expect(reviewPosDoc(pool, { sessionId: owner.session, locationId: location, docId: wrong.id, action: "save", note: null, expectedVersion: read.version }))
+      .rejects.toMatchObject({ constraint: "pos_not_read" });
+    // The reader failing three times also ends as not read.
+    const slow = await day(owner, localIso(Date.now() - 4 * 86_400_000).slice(0, 10), [await photo(owner)]);
+    for (let i = 0; i < 3; i++) await readAs(slow.id, "fail");
+    expect(await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: slow.id })).toMatchObject({ state: "unreadable", problem: "reader" });
+  });
+
+  it("the day report counts for the POS report reminder", async () => {
+    const result = await inspect.query<{ in: boolean }>("SELECT bm.pos_report_in($1,$2,$3::date) AS in", [tenant, location, today]);
+    expect(result.rows[0]?.in).toBe(true);
+  });
+});
+
+describe("POS tills", () => {
+  it("are off until an owner or manager switches them on and sets the registers", async () => {
+    await expect(till(cashier, today, 1, 1, [await photo(cashier)])).rejects.toMatchObject({ constraint: "pos_till_off" });
+    await expect(savePosSetup(pool, { sessionId: cashier.session, locationId: location, command: { expected_version: 0, till_on: true, alert_minor_units: 2000, registers: [] } }))
+      .rejects.toMatchObject({ code: "BM404" });
+    const setup = await savePosSetup(pool, { sessionId: manager.session, locationId: location, command: { expected_version: 0, till_on: true, alert_minor_units: 2000,
+      registers: [{ shift_position: 1, register_no: 1, pos_number: "1", required: true }, { shift_position: 1, register_no: 2, pos_number: null, required: false }] } });
+    expect(setup).toMatchObject({ till_on: true, alert_minor_units: 2000, version: 1 });
+    expect(setup.registers).toHaveLength(2);
+    expect((await readSetupChanges(pool, { sessionId: owner.session, locationId: location })).changes).toHaveProperty("pos_setup");
+    await expect(savePosSetup(pool, { sessionId: owner.session, locationId: location, command: { expected_version: 0, till_on: false, alert_minor_units: null, registers: [] } }))
+      .rejects.toMatchObject({ constraint: "pos_setup_version" });
+  });
+
+  it("an employee sends the tills of the shift they work; they see only their own", async () => {
+    const page = await readPosPage(pool, { sessionId: cashier.session, locationId: location, date: today });
+    expect(page).toMatchObject({ till_on: true, can_day: false, manage: false });
+    expect(page.live_shift).toMatchObject({ position: 1, business_date: today });
+    await expect(till(cashier, today, 1, 1, [], true)).rejects.toMatchObject({ constraint: "pos_register_required" });
+    await expect(till(cashier, today, 1, 3, [await photo(cashier)])).rejects.toMatchObject({ constraint: "pos_register" });
+    await expect(till(cashier, today, 2, 1, [await photo(cashier)])).rejects.toMatchObject({ constraint: "pos_not_your_shift" });
+    const first = await till(cashier, today, 1, 1, [await photo(cashier)]);
+    await readAs(first.id, tillReading(-452));
+    const unused = await till(cashier, today, 1, 2, [], true);
+    expect(unused).toMatchObject({ state: "read", review: "saved", not_used: true, values: { total_sales: 0 } });
+    // Another employee on the same shift sees that the registers are sent, not their numbers, and cannot replace them.
+    const theirs = await readPosPage(pool, { sessionId: other.session, locationId: location, date: today });
+    expect(theirs.tills).toHaveLength(2);
+    expect(theirs.tills[0]).not.toHaveProperty("values");
+    expect(theirs.my_tills).toHaveLength(0);
+    await expect(till(other, today, 1, 1, [await photo(other)])).rejects.toMatchObject({ constraint: "pos_someone_else" });
+    const mine = await readPosPage(pool, { sessionId: cashier.session, locationId: location, date: today });
+    expect(mine.my_tills.map((t) => t.register_no).sort()).toEqual([1, 2]);
+    expect(mine.my_tills.find((t) => t.register_no === 1)?.values).toMatchObject({ short_over: -452 });
+  });
+
+  it("a till short or over by more than the alert amount tells managers and the owner", async () => {
+    await savePosSetup(pool, { sessionId: owner.session, locationId: location, command: { expected_version: 1, till_on: true, alert_minor_units: 2000,
+      registers: [{ shift_position: 1, register_no: 1, pos_number: "1", required: true }, { shift_position: 1, register_no: 2, pos_number: null, required: false },
+        { shift_position: 1, register_no: 3, pos_number: "3", required: false }] } });
+    const small = await readPosPage(pool, { sessionId: cashier.session, locationId: location, date: today });
+    const first = small.my_tills.find((t) => t.register_no === 1);
+    if (first === undefined) throw new Error("till missing");
+    await reviewPosDoc(pool, { sessionId: cashier.session, locationId: location, docId: first.id, action: "save", note: null, expectedVersion: first.version });
+    expect(await inbox(manager, "pos_till_alert")).toBe(0);
+    const big = await till(cashier, today, 1, 3, [await photo(cashier)]);
+    await readAs(big.id, tillReading(-2410));
+    const read = await readPosDoc(pool, { sessionId: cashier.session, locationId: location, docId: big.id });
+    await reviewPosDoc(pool, { sessionId: cashier.session, locationId: location, docId: big.id, action: "save", note: null, expectedVersion: read.version });
+    expect(await inbox(manager, "pos_till_alert")).toBe(1);
+    expect(await inbox(owner, "pos_till_alert")).toBe(1);
+    expect(await inbox(cashier, "pos_till_alert")).toBe(0);
+    // A manager with Daily operations off is not told.
+    await setManagerAccess(pool, { sessionId: owner.session, locationId: location, membershipId: manager.member, area: "operations", on: false });
+    await expect(readPosPage(pool, { sessionId: manager.session, locationId: location, date: today })).resolves.toMatchObject({ manage: false });
+    await setManagerAccess(pool, { sessionId: owner.session, locationId: location, membershipId: manager.member, area: "operations", on: true });
+    // Managers see every till.
+    const all = await readPosPage(pool, { sessionId: manager.session, locationId: location, date: today });
+    expect(all.tills).toHaveLength(3);
+    expect(all.tills.every((t) => "values" in t)).toBe(true);
+  });
+
+  it("owners change which grade a printed fuel name is", async () => {
+    const setup = await savePosFuelNames(pool, { sessionId: owner.session, locationId: location, names: [{ printed: "PREM", grade: "diesel" }] });
+    expect(setup.fuel_names).toContainEqual({ printed: "PREM", grade: "diesel" });
+    expect((await readSetupChanges(pool, { sessionId: owner.session, locationId: location })).changes).toHaveProperty("pos_setup");
+  });
+});

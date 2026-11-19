@@ -1,6 +1,5 @@
 import { DailyWorkspace } from "./daily-workspace";
 import { dailyDate, dailyModule } from "../../lib/daily-context";
-import { loadReportDuty, posCapabilities } from "../../lib/pos-capabilities";
 import { employeeReportDuties } from "../../lib/report-duties";
 import { evidenceLocationActionAllowed } from "../../lib/evidence-security";
 
@@ -74,11 +73,9 @@ async function OperationsForLocation({ query, current, locationId, locationName 
   const shift = employee && current.policy.supportGrantId === undefined
     ? await getMyShiftStatus(policyPool(), { sessionId: current.session.session.id, locationId }).catch(() => null) : null;
   if (shift?.locked === true) return <ShiftLocked status={shift} locationName={locationName} timezone={timezone} />;
-  const reportDuty = await loadReportDuty(current, locationId);
   const reportDuties = employee && current.policy.supportGrantId === undefined ? await employeeReportDuties(current.session.session.id, [locationId]) : undefined;
   return <>{shift?.shift_only === true && <ShiftWindowNotice status={shift} timezone={timezone} />}<DailyWorkspace key={locationId} initialDate={dailyDate(query.date, defaultDate)} initialModule={dailyModule(query.module)}
-    posAuthorityContext={`${current.session.user.id}:${current.session.session.id}:${current.policy.supportGrantId ?? "member"}`}
-    restaurant={about?.location_type === "restaurant"} pos={posCapabilities(current.policy, locationId, reportDuty)} reportDuties={reportDuties}
+    restaurant={about?.location_type === "restaurant"} reportDuties={reportDuties}
     actorId={current.session.user.id} fuelLateCorrection={current.policy.membership?.role === "primary_owner" || current.policy.membership?.role === "partner" || current.policy.support?.mode === "FULL"}
     canApprove={baseAllows("approve")} fuelCreate={canCreate && (!employee || live?.allowed === true && live.authority === "published_assignment")}
     fuelShift={live?.authority === "published_assignment" ? live.authorityId : null} ebtAvailable={!("error" in ebt)}

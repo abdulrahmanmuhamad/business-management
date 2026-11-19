@@ -6,7 +6,7 @@ import { apiGet, savedChangeEvent } from '../module-client-utils';
  * Owner, 18 Nov 2026: every setup box shows who changed it last and when. The line is highlighted when the
  * other side made the change (an owner sees a manager's change, a manager sees an owner's).
  */
-export type SetupBox = 'entry_rules' | 'shift_pattern' | 'cash_settings' | 'modules' | 'sales_categories' | 'pnc_setup' | 'location_settings';
+export type SetupBox = 'entry_rules' | 'shift_pattern' | 'cash_settings' | 'modules' | 'sales_categories' | 'pnc_setup' | 'location_settings' | 'pos_setup';
 interface Change { readonly by: string; readonly role: string; readonly at: string }
 interface Changes { readonly mine: string; readonly changes: Partial<Record<SetupBox, Change>> }
 

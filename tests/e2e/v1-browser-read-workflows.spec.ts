@@ -477,65 +477,7 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await expect(workerPage.getByRole("heading", { name: "Authorized Advance Queue", exact: true })).toHaveCount(0);
     await workerPage.screenshot({ path: testInfo.outputPath("v1-pay-persisted-phone.png"), fullPage: true });
 
-    await ownerPage.goto(`/pos?location=${locationId}`);
-    const evidenceForm = formWithHeading(ownerPage, "Upload or replace a POS report"), reportForm = evidenceForm;
-    await evidenceForm.getByLabel("POS report file").setInputFiles({
-      name: "pos-browser-acceptance.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from("category,amount\ngross,100.00\nvoid,1.00\n")
-    });
-    await reportForm.getByLabel("Business date").fill("2026-09-25");
-    await reportForm.getByLabel("Override note").fill("Owner browser acceptance override");
-    const reportResponsePromise = ownerPage.waitForResponse((response) =>
-      response.request().method() === "POST" && new URL(response.url()).pathname === `/api/v1/locations/${locationId}/pos-reports`, { timeout: 60_000 }
-    );
-    // One button uploads, waits for the file check and submits.
-    await evidenceForm.getByRole("button", { name: "Upload & submit report" }).click();
-    const reportResponse = await reportResponsePromise;
-    const reportPayload = await reportResponse.json() as { id: string };
-    await expect(ownerPage.getByRole("heading", { name: "POS report detail", exact: true })).toBeVisible();
-    await expect(ownerPage.getByText("clean", { exact: true })).toBeVisible();
-    const reportRead = await ownerPage.evaluate(async (path) => {
-      const response = await fetch(path);
-      return { status: response.status, body: await response.json() as unknown };
-    }, `/api/v1/locations/${locationId}/pos-reports/${reportPayload.id}`);
-    expect(reportRead.status).toBe(200);
-    expect(reportRead.body).toMatchObject({ id: reportPayload.id });
-    const salesForm = formWithHeading(ownerPage, "Evidenced Sales");
-    await salesForm.getByLabel("Business date").fill("2026-09-25");
-    await salesForm.getByLabel("Gross sales").fill("100.00");
-    await salesForm.getByLabel("Void total").fill("1.00");
-    await salesForm.getByLabel("Fuel").fill("99.00");
-    await salesForm.getByRole("button", { name: "Record Sales" }).click();
-    await expect(ownerPage.getByText("Evidenced sales accepted.", { exact: false })).toBeVisible();
-    await ownerPage.reload();await expect(ownerPage.getByRole("heading",{name:"Uploaded POS reports",exact:true})).toBeVisible();await ownerPage.getByRole("button",{name:/View uploaded report/u}).first().click();await expect(ownerPage.getByText("reopened.",{exact:false})).toBeVisible();
-    const freshSessionId=randomUUID(),freshToken=randomUUID().replaceAll("-","")+randomUUID().replaceAll("-","");await pool.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`,[freshSessionId,target.owner.userId,freshToken,target.tenantId]);const freshOwner=await actorContext(browser,{...target.owner,sessionId:freshSessionId,sessionToken:freshToken});const freshPage=await freshOwner.newPage();watchBrowser(freshPage,browserIssues);await freshPage.goto(`/pos?location=${locationId}`);await freshPage.getByRole("button",{name:/View uploaded report/u}).first().click();await expect(freshPage.getByRole("heading",{name:"POS report detail",exact:true})).toBeVisible();await freshOwner.close();
-    await evidenceForm.getByLabel("POS report file").setInputFiles({
-      name:"pos-browser-replacement.csv",mimeType:"text/csv",
-      buffer:Buffer.from("category,amount\ngross,102.00\nvoid,1.00\n")
-    });
-    await reportForm.getByLabel("Business date").fill("2026-09-25");
-    await reportForm.getByLabel("Replace the currently open report").check();
-    await reportForm.getByLabel("Override note").fill("Corrected source uploaded in browser acceptance");
-    const replacementResponsePromise=ownerPage.waitForResponse((response)=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/pos-reports`,{timeout:60_000});
-    await evidenceForm.getByRole("button",{name:"Upload & submit report"}).click();
-    const replacementResponse=await replacementResponsePromise;
-    const replacementPayload=await replacementResponse.json() as {id:string;version:number;supersedes_id:string};
-    expect(replacementResponse.status(),JSON.stringify(replacementPayload)).toBe(201);
-    expect(replacementPayload).toMatchObject({version:2,supersedes_id:reportPayload.id});
-    const replacementStored=await inspector.query<{id:string;version:number;supersedes_id:string|null;is_current:boolean;receipt:string}>(
-      `SELECT id,version,supersedes_id,is_current,receipt FROM bm.pos_reports
-        WHERE tenant_id=$1 AND location_id=$2 AND business_date='2026-09-25' ORDER BY version`,
-      [target.tenantId,locationId]
-    );
-    expect(replacementStored.rows).toEqual([
-      {id:reportPayload.id,version:1,supersedes_id:null,is_current:false,receipt:"replaced"},
-      {id:replacementPayload.id,version:2,supersedes_id:reportPayload.id,is_current:true,receipt:"received"}
-    ]);
-    const reportRecovery=ownerPage.locator("section.module-card").filter({has:ownerPage.getByRole("heading",{name:"Uploaded POS reports",exact:true})});
-    await expect(reportRecovery.getByText("Version 1 · Replaced",{exact:true})).toBeVisible();
-    await expect(reportRecovery.getByText("Version 2 · Current",{exact:true})).toBeVisible();
-    await ownerPage.screenshot({ path: testInfo.outputPath("v1-pos-persisted-desktop.png"), fullPage: true });
+    // The old POS page (report file + typed Evidenced Sales) was replaced by POS reports (tests/e2e/pos-reports.spec.ts).
 
     await ownerPage.goto(`/administration?location=${locationId}`);
     await expect(ownerPage.getByRole('heading', { name: 'Operational setup', exact: true })).toBeVisible();

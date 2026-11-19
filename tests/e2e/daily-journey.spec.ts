@@ -78,10 +78,10 @@ for (const width of [1280, 390]) test(`BM-024B persisted Fuel, date context and 
     await invoice.getByRole("button", { name: "Close", exact: true }).click();
     await page.screenshot({ path: info.outputPath(`daily-fuel-${width}.png`), fullPage: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await page.getByRole("link", { name: "POS & Sales", exact: true }).click();
+    await page.getByRole("navigation", { name: "Daily modules" }).getByRole("link", { name: "POS reports", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`date=${date}.*module=pos`));
     await page.reload();
-    await expect(page.getByRole("heading", { name: "POS reports", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Day report · /u })).toBeVisible();
     for (const input of await page.getByLabel("Business date", { exact: true }).all()) await expect(input).toHaveValue(date);
     await page.getByRole("navigation", { name: "Daily modules" }).getByRole("link", { name: "PNC", exact: true }).click();
     await expect(page.getByRole("region", { name: "PNC", exact: true })).toContainText("Each PNC day runs from 10:00 PM the night before");
@@ -95,7 +95,7 @@ for (const width of [1280, 390]) test(`BM-024B persisted Fuel, date context and 
     await expect(page.getByRole("navigation", { name: "Daily modules" }).getByRole("link", { name: "PNC", exact: true })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Lottery", exact: true })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "EBT coverage" })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "POS & Sales", exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Daily modules" }).getByRole("link", { name: "POS reports", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath(`daily-restaurant-${width}.png`), fullPage: true });
   } finally { await context.close(); await pool.end(); }
@@ -112,8 +112,8 @@ test("BM-024B delayed persisted Fuel response cannot restore a closed module", a
       const response = await route.fetch(); entered(); await held; await route.fulfill({ response });
     });
     await page.goto(`/operations?location=${location}&module=fuel`); await requested;
-    await page.getByRole("link", { name: "POS & Sales", exact: true }).click(); release();
-    await expect(page.getByRole("heading", { name: "POS reports", exact: true })).toBeVisible();
+    await page.getByRole("navigation", { name: "Daily modules" }).getByRole("link", { name: "POS reports", exact: true }).click(); release();
+    await expect(page.getByRole("heading", { name: /^Day report · /u })).toBeVisible();
     await expect(page.getByRole("region", { name: "Fuel", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Save today's numbers" })).toHaveCount(0);
   } finally { release(); await context.close(); await pool.end(); }

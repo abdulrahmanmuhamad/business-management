@@ -1,0 +1,160 @@
+import { expect, test, type Page } from '@playwright/test';
+import {
+  applyLocationOperationsPreset, claimPosReading, createDatabasePool, createScheduleVersion, failPosReading, publishScheduleVersion, setCalendarPattern,
+  settlePosReading, type PosReading
+} from '../../packages/database/dist/index.js';
+import { actorContext, createHttpTenant, createTenantActor, inspectionPool, runtimePool, type HttpActor, type HttpTenant } from './bm013-http-helpers';
+
+// Owner, 18 Nov 2026: POS day reports and shift tills replace the old POS page (migration 159). The photo reader
+// (Claude Haiku 5.5) does not run in tests: the test settles what it would return, through the worker's own functions.
+const worker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? '');
+const half = (ms: number) => Math.floor(ms / 1_800_000) * 1_800_000;
+const hhmm = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+
+async function photo(page: Page, text: string) {
+  return Buffer.from(await page.evaluate(async (label) => {
+    const canvas = document.createElement('canvas'); canvas.width = 300; canvas.height = 600;
+    const paint = canvas.getContext('2d'); if (paint === null) throw new Error('No canvas');
+    paint.fillStyle = '#fbfbf8'; paint.fillRect(0, 0, 300, 600); paint.fillStyle = '#222'; paint.font = '22px monospace'; paint.fillText(label, 20, 60);
+    const blob = await new Promise<Blob | null>((resolve) => { canvas.toBlob(resolve, 'image/jpeg', 0.8); });
+    if (blob === null) throw new Error('No JPEG');
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  }, text));
+}
+/** What the reader would return for the report waiting at this store. */
+async function read(target: HttpTenant, kind: 'day' | 'till', reading: PosReading) {
+  const inspect = inspectionPool();
+  try {
+    await expect.poll(async () => Number((await inspect.query<{ n: string }>("SELECT count(*) AS n FROM bm.pos_docs WHERE tenant_id=$1 AND kind=$2 AND read_state='reading' AND is_current",
+      [target.tenantId, kind])).rows[0]?.n ?? 0)).toBeGreaterThan(0);
+    const doc = (await inspect.query<{ id: string }>("SELECT id FROM bm.pos_docs WHERE tenant_id=$1 AND kind=$2 AND read_state='reading' AND is_current ORDER BY submitted_at DESC LIMIT 1",
+      [target.tenantId, kind])).rows[0]?.id;
+    for (let i = 0; i < 50; i++) {
+      const claim = await claimPosReading(worker, 30);
+      if (claim.status !== 'claimed') throw new Error('nothing to read');
+      if (claim.doc_id !== doc) { await failPosReading(worker, claim.doc_id, claim.token); continue; }
+      await settlePosReading(worker, claim.doc_id, claim.token, reading);
+      return;
+    }
+    throw new Error('report never claimed');
+  } finally { await inspect.end(); }
+}
+const dayReading: PosReading = { ok: true, problem: null, paper_date: null, period: null, values: {
+  total_sales: 1571882, fuel_sales: 1371680, merch_sales: 196010, taxes: 4192, discounts: null, payment_out: 496400,
+  grades: [{ name: 'UNLD-1', grade: 'regular', gallons: '3375.268', cents: 1148685 }, { name: 'PREM', grade: 'premium', gallons: '549.181', cents: 222995 }] } };
+const tillReading: PosReading = { ok: true, problem: null, paper_date: null, period: null, values: {
+  sales: 331220, tax: 1304, total_sales: 332524, fuel_sales: 244434, merch_sales: 88090, short_over: -2452 } };
+
+test('Day report and shift tills: sent, read, checked, flagged and fixed; set up in Operational setup', async ({ browser }, info) => {
+  test.setTimeout(240_000);
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'POS [full managers]'), location = target.locations[0];
+  const now = Date.now(), start = half(now - 3_600_000), end = start + 4 * 3_600_000;
+  const people: HttpActor[] = [];
+  for (const name of ['Sam', 'Moataz']) {
+    const actor = await createTenantActor(pool, target, 'employee', [location], name);
+    await applyLocationOperationsPreset(pool, { sessionId: target.owner.sessionId, locationId: location, membershipId: actor.membershipId ?? '', kind: 'employee',
+      includeCancel: false, expectedAssignmentVersion: 1, idempotencyKey: crypto.randomUUID() });
+    people.push(actor);
+  }
+  const [sam, moataz] = people as [HttpActor, HttpActor];
+  const manager = await createTenantActor(pool, target, 'manager', [location], 'Mona');
+  const draft = await createScheduleVersion(pool, { sessionId: target.owner.sessionId, locationId: location, label: 'POS shifts', idempotencyKey: crypto.randomUUID() });
+  await publishScheduleVersion(pool, { sessionId: target.owner.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version, idempotencyKey: crypto.randomUUID(),
+    assignments: [[sam, ['pos_report']], [moataz, []]].map(([who, duties]) => ({ employeeLocationId: (who as HttpActor).employeeLocationIds[0] ?? '',
+      localDate: new Date(start).toISOString().slice(0, 10), localStartAt: new Date(start).toISOString().slice(0, 19), localEndAt: new Date(end).toISOString().slice(0, 19),
+      resolvedStartAt: new Date(start).toISOString(), resolvedEndAt: new Date(end).toISOString(), startUtcOffsetSeconds: 0, endUtcOffsetSeconds: 0,
+      responsibilities: duties as string[], overlapApproved: false })) });
+  // Shift pattern (set after the shifts are published; the old schedule builder refuses a store with a pattern): the Day shift starts when the published shift starts; the Night shift covers the rest of the day.
+  await setCalendarPattern(pool, { sessionId: target.owner.sessionId, locationId: location, effectiveFrom: new Date(now).toISOString().slice(0, 10), expectedVersion: 0,
+    shifts: [{ label: 'Day shift', start: hhmm(start), end: hhmm(start + 12 * 3_600_000), staff_needed: 2, duties: [] },
+      { label: 'Night shift', start: hhmm(start + 12 * 3_600_000), end: hhmm(start), staff_needed: 1, duties: ['pos_report'] }] });
+  const phone = { viewport: { width: 390, height: 844 } };
+  const ownerContext = await actorContext(browser, target.owner), owner = await ownerContext.newPage();
+  const samPage = await (await actorContext(browser, sam)).newPage(), moatazPage = await (await actorContext(browser, moataz)).newPage();
+  const monaPage = await (await actorContext(browser, manager)).newPage();
+  for (const page of [samPage, moatazPage, monaPage]) await page.setViewportSize(phone.viewport);
+  try {
+    // Operational setup: POS till on, two registers on the Day shift, alert above $20.
+    await owner.goto(`/administration?location=${location}`);
+    const setup = owner.getByRole('region', { name: /^POS reports ·/u });
+    await expect(setup.getByText('Always on. Sent by whoever has “Sends the POS report” ticked')).toBeVisible();
+    await setup.getByLabel('POS till (shift summary)').check();
+    const day = setup.getByRole('group', { name: 'Day shift registers' });
+    await day.getByRole('button', { name: '+ Add a register' }).click();
+    await day.getByRole('button', { name: '+ Add a register' }).click();
+    await day.getByLabel('Day shift register 1 POS number').fill('1');
+    await expect(day.getByLabel('Day shift register 2 required or optional')).toHaveValue('optional');
+    await setup.getByLabel(/Short \/ over alert/u).fill('20.00');
+    await setup.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(setup.getByRole('status')).toHaveText('Saved.');
+    await expect(setup.getByTestId('last-change-pos_setup')).toContainText('POS [full managers] owner (owner)');
+
+    // The closer sends the day report; no "Who sees this" note for employees.
+    await samPage.goto(`/pos?location=${location}`);
+    await expect(samPage.getByRole('navigation', { name: 'POS reports' }).getByRole('button')).toHaveText(['Day report', 'Shift tills']);
+    await expect(samPage.getByText('Who sees this:')).toHaveCount(0);
+    await samPage.getByLabel('Day report: choose photos').setInputFiles([{ name: 'top.jpg', mimeType: 'image/jpeg', buffer: await photo(samPage, 'CLOSE Day REPORT top') },
+      { name: 'bottom.jpg', mimeType: 'image/jpeg', buffer: await photo(samPage, 'CLOSE Day REPORT bottom') }]);
+    await expect(samPage.getByRole('status').filter({ hasText: '✓ Ready' })).toHaveCount(2, { timeout: 60_000 });
+    await samPage.getByRole('button', { name: 'Read the report' }).click();
+    await expect(samPage.getByText('Reading the report…')).toBeVisible();
+    await read(target, 'day', dayReading);
+    const report = samPage.getByRole('region', { name: 'Day report' });
+    await expect(report.getByText('$15,718.82')).toBeVisible({ timeout: 15_000 });
+    await expect(report.getByText('Adds up: fuel + non-fuel + taxes = total sales.')).toBeVisible();
+    await expect(report.getByText('UNLD-1 → Regular')).toBeVisible();
+    await samPage.screenshot({ path: info.outputPath('employee-day-report.png'), fullPage: true });
+    await report.getByRole('button', { name: 'Looks right · Save' }).click();
+    await expect(report.getByText('Saved', { exact: true })).toBeVisible();
+    await expect(report.getByRole('button', { name: 'Looks right · Save' })).toHaveCount(0);
+
+    // A cashier sees only the shift tills; register 1 is read and flagged, register 2 was not used.
+    await moatazPage.goto(`/pos?location=${location}`);
+    await expect(moatazPage.getByRole('heading', { name: 'Tills · Day shift' })).toBeVisible();
+    await expect(moatazPage.getByRole('button', { name: 'Day report' })).toHaveCount(0);
+    const reg1 = moatazPage.getByRole('region', { name: 'Tills · Day shift' });
+    await reg1.getByLabel('Register 1 till report: choose photos').setInputFiles([{ name: 'till.jpg', mimeType: 'image/jpeg', buffer: await photo(moatazPage, 'Till Report') }]);
+    await expect(reg1.getByRole('status').filter({ hasText: '✓ Ready' })).toHaveCount(1, { timeout: 60_000 });
+    await reg1.getByRole('button', { name: 'Read the report' }).first().click();
+    await read(target, 'till', tillReading);
+    const till = moatazPage.getByRole('region', { name: 'Register 1 · POS #1 · required' });
+    await expect(till.getByText('Short $24.52')).toBeVisible({ timeout: 15_000 });
+    await expect(till.getByText('Adds up: sales + tax = total sales, and fuel + merchandise = total sales.')).toBeVisible();
+    await till.getByRole('button', { name: 'Something’s wrong' }).click();
+    await till.getByLabel('What looks wrong? (optional)').fill('Short looks too big');
+    await till.getByRole('button', { name: 'Send to the manager' }).click();
+    await expect(till.getByText('Marked “Something’s wrong”: Short looks too big.')).toBeVisible();
+    await reg1.getByRole('button', { name: 'Not used today (records $0)' }).click();
+    const mine = moatazPage.getByRole('region', { name: 'My tills' });
+    await expect(mine.getByText('Not used', { exact: true })).toBeVisible();
+    await expect(mine.getByText('Short $24.52')).toBeVisible();
+    await moatazPage.screenshot({ path: info.outputPath('employee-tills.png'), fullPage: true });
+
+    // The manager is told, sees every till with the "Who sees this" note, and fixes the numbers.
+    await monaPage.goto('/notifications');
+    await expect(monaPage.getByText('A POS report needs checking').first()).toBeVisible();
+    await expect(monaPage.getByText('A till is short or over').first()).toBeVisible();
+    await monaPage.goto(`/pos?location=${location}&tab=tills`);
+    await expect(monaPage.getByText('Who sees this:')).toBeVisible();
+    const flagged = monaPage.getByRole('region', { name: 'Register 1 · POS #1 · required' });
+    await flagged.getByRole('button', { name: 'Fix the numbers' }).click();
+    await flagged.getByLabel('Amount').fill('4.52');
+    await flagged.getByRole('button', { name: 'Save the fix' }).click();
+    await expect(flagged.getByText('Short $4.52')).toBeVisible();
+    await expect(flagged.getByText(/Fixed by Mona manager/u)).toBeVisible();
+    await monaPage.screenshot({ path: info.outputPath('manager-tills.png'), fullPage: true });
+    await monaPage.goto(`/pos?location=${location}`);
+    await expect(monaPage.getByRole('region', { name: 'Day report' }).getByText('$15,718.82')).toBeVisible();
+
+    // The fuel names read are listed in setup.
+    await owner.reload();
+    await expect(setup.getByLabel('PREM fuel', { exact: true })).toHaveValue('premium');
+    await setup.getByLabel('PREM fuel', { exact: true }).selectOption('diesel');
+    await setup.getByRole('button', { name: 'Save fuel names' }).click();
+    await expect(setup.getByText('Saved. Reports read from now on use these fuels.')).toBeVisible();
+    await owner.setViewportSize(phone.viewport);
+    await setup.screenshot({ path: info.outputPath('pos-setup.png') });
+  } finally {
+    await ownerContext.close(); await pool.end();
+  }
+});

@@ -1,6 +1,8 @@
 import { processOnePncIngestionWork, syntheticPncAdapter } from './pnc-ingestion.js';
 import { localPncImageAdapter } from './pnc-local-ocr.js';
 import { claudePncImageAdapter } from './pnc-ai-reader.js';
+import { claudePosReader } from './pos-ai-reader.js';
+import { processOnePosReading } from './pos-reading.js';
 import { createServer } from "node:http";
 import {
   createDatabasePool,
@@ -77,6 +79,10 @@ export function createWorkerRuntime(config: WorkerConfig) {
   const pncAdapter=config.enabled&&config.pncClaudeApiKey?claudePncImageAdapter({apiKey:config.pncClaudeApiKey,...(localReader?{fallback:localReader}:{})})
     :localReader??(config.enabled&&config.pncSynthetic?syntheticPncAdapter:undefined);
   if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
+  // POS day and till reports (migration 159) are read by Claude Haiku 5.5 when a key is configured. Without a key no
+  // report is claimed, so nothing is marked as failed. A reading runs beside the poll loop so it never delays other work.
+  const posReader=config.enabled&&config.pncClaudeApiKey?claudePosReader({apiKey:config.pncClaudeApiKey}):undefined;
+  let posReading:Promise<unknown>|undefined;
 
   function failDatabase(reason: string, error?: unknown): void {
     databaseFailure = reason;
@@ -168,6 +174,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
         if(pncAdapter?.kind==='local_image')pncAdapter.warm?.();
         if(result.status==='idle'||Date.now()-pncStarted>=10000)break;
       }
+      if(posReader!==undefined&&evidenceStorage!==undefined&&posReading===undefined&&!stopped){
+        posReading=isolated("pos_reports",()=>processOnePosReading(pool,posReader,evidenceStorage),idle).finally(()=>{posReading=undefined;});
+      }
       const busy = [foundation, notification, dispatch, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...reportingResults, ...pncResults]
         .some((result) => (result as { status?: unknown }).status !== "idle");
       quietTicks = busy ? 0 : quietTicks + 1;
@@ -235,6 +244,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
     stopped = true;
     clearTimeout(timer);
     await polling;
+    await posReading;
     if(pncAdapter?.kind==='local_image')await pncAdapter.close?.();
     if (server.listening) {
       await new Promise<void>((resolveClose, rejectClose) => {

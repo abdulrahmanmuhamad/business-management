@@ -47,7 +47,7 @@ for (const width of [390, 440, 768, 1280]) test(`FE02 visual acceptance navigati
       if (route === '/pos') {
         // An employee on a POS shift uploads without choosing a shift: the schedule assigns the duty.
         await expect(page.getByText('The requested schedule scope was not found.')).toHaveCount(0);
-        await expect(page.getByLabel(/Responsible/u)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Upload & submit report' })).toBeVisible();
+        await expect(page.getByLabel(/Responsible/u)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Read the report' })).toBeVisible();
       }
       if (route === '/operations') {
         await expect(page.getByRole('heading', { name: 'New Vendor', exact: true })).toHaveCount(0);

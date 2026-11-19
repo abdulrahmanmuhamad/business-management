@@ -94,7 +94,6 @@ export function PosReports({ locationId, locationName, date: givenDate, standalo
     {page === null ? <p className="field-note">Loading POS reports…</p> : tabs.length === 0
       // Case G: an employee who is not sending the day report, at a store with the till off.
       ? <div className="module-stack">
-        <header className="pos-heading"><h2>POS reports</h2></header>
         <section className="module-card pos-card"><p className="pos-lead">Nothing for you to send today.</p>
           <p className="field-note">The day report is sent by the person whose shift has “Sends the POS report”.{page.till_on ? "" : " POS till is off at this store."}</p></section>
       </div>

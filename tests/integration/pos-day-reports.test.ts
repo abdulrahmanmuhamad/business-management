@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, claimPosReading, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
-  createTenantFoundation, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDoc, readPosPage,
+  createTenantFoundation, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDayGallons, readPosDoc, readPosPage,
   readPosSetup, readSetupChanges, reviewPosDoc, savePosFuelNames, savePosSetup, settlePosReading, setManagerAccess, startEntryPhotoIntake, submitPosDoc,
   type PosReading
 } from "@bm/database";
@@ -151,6 +151,25 @@ describe("POS day report", () => {
     const slow = await day(owner, localIso(Date.now() - 4 * 86_400_000).slice(0, 10), [await photo(owner)]);
     for (let i = 0; i < 3; i++) await readAs(slow.id, "fail");
     expect(await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: slow.id })).toMatchObject({ state: "unreadable", problem: "reader" });
+  });
+
+  it("gives the Fuel page the checked report's gallons per grade, rounded to whole gallons", async () => {
+    // Saved: UNLD-1 3,375.268 → Regular 3,375; PREM 549.181 → Premium 549. Any employee at the store may read them.
+    await expect(readPosDayGallons(pool, { sessionId: cashier.session, locationId: location, date: today }))
+      .resolves.toMatchObject({ report: true, gallons: { regular: 3375, premium: 549 } });
+    // Fixed by the owner: two names for one grade add up, .5 rounds up, "Not fuel" lines are left out.
+    const fixedDay = await readPosDayGallons(pool, { sessionId: owner.session, locationId: location, date: yesterday });
+    expect(fixedDay).toMatchObject({ report: true, gallons: { regular: 3375, premium: 549 } });
+    const sent = await day(owner, localIso(Date.now() - 5 * 86_400_000).slice(0, 10), [await photo(owner)]);
+    await readAs(sent.id, dayReading);
+    const date = localIso(Date.now() - 5 * 86_400_000).slice(0, 10);
+    // Not checked yet: nothing to fill.
+    await expect(readPosDayGallons(pool, { sessionId: owner.session, locationId: location, date })).resolves.toMatchObject({ report: false });
+    const read = await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id });
+    await fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id, expectedVersion: read.version, values: {
+      ...(dayReading.values as object), grades: [{ name: "UNLD-1", grade: "regular", gallons: "100.25", cents: 1 }, { name: "UNLD", grade: "regular", gallons: "50.25", cents: 1 },
+        { name: "MID", grade: "mid", gallons: "10.4", cents: 1 }, { name: "KERO", grade: "not_fuel", gallons: "9", cents: 1 }] } as NonNullable<PosReading["values"]> });
+    expect(await readPosDayGallons(pool, { sessionId: owner.session, locationId: location, date })).toEqual(expect.objectContaining({ gallons: { regular: 151, mid: 10 } }));
   });
 
   it("the day report counts for the POS report reminder", async () => {

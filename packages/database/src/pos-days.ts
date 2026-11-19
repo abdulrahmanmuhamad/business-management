@@ -107,3 +107,8 @@ export const settlePosReading = (pool: DatabasePool, docId: string, token: strin
   worker<{ readonly status: string }>(pool, "SELECT bm.pos_read_settle($1,$2,$3::jsonb) AS result", [docId, token, JSON.stringify(reading)]);
 export const failPosReading = (pool: DatabasePool, docId: string, token: string) =>
   worker<{ readonly status: string }>(pool, "SELECT bm.pos_read_fail($1,$2) AS result", [docId, token]);
+
+/** The checked day report's gallons per grade, rounded to whole gallons (.5 or more up). Migration 161. */
+export interface PosDayGallons { readonly report: boolean; readonly doc_id?: string; readonly gallons: Partial<Record<"regular" | "mid" | "premium" | "diesel", number>> }
+export const readPosDayGallons = (pool: DatabasePool, input: Place & { readonly date: string }) =>
+  call<PosDayGallons>(pool, "SELECT bm.pos_day_gallons($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.date]);

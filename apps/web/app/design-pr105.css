@@ -1156,3 +1156,12 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
   .pos-setup__register { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .pos-setup__register > span { grid-column: 1 / -1; padding-bottom: 0; font-weight: 700; }
 }
+
+/* Fuel: gallons from the POS day report (owner, 18 Nov 2026) */
+.fuel-ledger__round { margin: 4px 0 0; font-weight: 600; }
+.fuel-ledger__filled { margin: 0; color: var(--success-text); }
+.fuel-ledger__field-box { display: grid; gap: 4px; min-width: 0; }
+.fuel-ledger__differs-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.fuel-ledger__differs-text { overflow-wrap: anywhere; }
+.fuel-ledger__differs { border: 0; border-radius: 999px; padding: 2px 8px; background: var(--warning-bg); color: var(--warning-text); font-size: 12px; font-weight: 700; cursor: pointer; min-height: 0; }
+.fuel-ledger__differs-text { font-size: 12px; color: var(--warning-text); font-weight: 600; }

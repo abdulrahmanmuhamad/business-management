@@ -1,5 +1,5 @@
 import {
-  databaseErrorCode, databaseErrorConstraint, fixPosDoc, readPosDoc, readPosPage, readPosSetup, reviewPosDoc, savePosFuelNames,
+  databaseErrorCode, databaseErrorConstraint, fixPosDoc, readPosDayGallons, readPosDoc, readPosPage, readPosSetup, reviewPosDoc, savePosFuelNames,
   savePosSetup, submitPosDoc, type PosGrade, type PosRegister, type PosValues
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
@@ -169,5 +169,14 @@ export async function posFuelNamesPUT(request: Request, { params }: Params) {
       && GRADES.includes(item.grade as PosGrade))) return invalid();
   try { return success(await savePosFuelNames(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
     names: input.names as { printed: string; grade: PosGrade }[] })); }
+  catch (e) { return refused(e); }
+}
+
+/** GET ?date=YYYY-MM-DD: the checked day report's gallons per grade, for the Fuel page's "Gallons sold" boxes. */
+export async function posGallonsGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, date = query.get("date");
+  if (query.size !== 1 || !isDate(date)) return invalid();
+  try { return success(await readPosDayGallons(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, date })); }
   catch (e) { return refused(e); }
 }

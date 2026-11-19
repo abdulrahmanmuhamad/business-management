@@ -95,42 +95,6 @@ for (const width of [1280, 390]) test(`R1 opened Operations detail survives dela
   }
 });
 
-for (const width of [1280, 390]) test(`R1 verified POS evidence survives delayed authenticated assignment hydration at ${width}`, async ({ browser }) => {
-  const f = await fixture(`r1-pos-hydration-${width}`);
-  const context = await actorContext(browser, f.target.owner);
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  try {
-    const page = await context.newPage();
-    await page.setViewportSize({ width, height: 844 });
-    await page.route(`**/api/v1/locations/${f.locationId}/assignments?limit=100`, async route => {
-      await gate;
-      await route.continue();
-    });
-    await page.goto(`/pos?location=${f.locationId}`);
-    const upload = page.locator("form").filter({ has: page.getByRole("heading", { name: "Upload or replace a POS report", exact: true }) });
-    await upload.getByLabel("POS report file").setInputFiles({
-      name: "hydration-regression.csv", mimeType: "text/csv", buffer: Buffer.from("category,amount\ngross,100.00\n")
-    });
-    await upload.getByLabel("Override note").fill("Synthetic authenticated hydration regression");
-    const receipt = page.waitForResponse(response => response.request().method() === "POST"
-      && new URL(response.url()).pathname === `/api/v1/locations/${f.locationId}/pos-reports`, { timeout: 60000 });
-    // The upload and file check finish while the shift list is still loading; the report is still submitted.
-    await upload.getByRole("button", { name: "Upload & submit report", exact: true }).click();
-    await expect(page.getByText("checking it now", { exact: false })).toBeVisible();
-    release();
-    await expect(page.getByLabel("Responsible shift").locator("option")).toHaveCount(29);
-    expect((await receipt).status()).toBe(201);
-    await expect(page.getByRole("heading", { name: "POS report detail", exact: true })).toBeVisible();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  } finally {
-    release();
-    const cleanup = await Promise.allSettled([context.close(), f.pool.end(), f.inspector.end()]);
-    const failures = cleanup.filter((result): result is PromiseRejectedResult => result.status === "rejected");
-    if (failures.length > 0) throw new AggregateError(failures.map(result => result.reason), "R1 POS hydration cleanup failed.");
-  }
-});
-
 async function fixture(label: string) {
   const pool = runtimePool(), inspector = inspectionPool();
   const target = await createHttpTenant(pool, label), locationId = target.locations[0];

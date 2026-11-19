@@ -7,7 +7,7 @@ import {
   databaseErrorConstraint, provisionIdentity, provisionTenantPrimaryOwner, revokeManagerInvite, setManagerAccess
 } from "@bm/database";
 
-// Owner, 18 Nov 2026: one open invitation per email in a business (migration 159). Two open invitations for one
+// Owner, 18 Nov 2026: one open invitation per email in a business (migration 160). Two open invitations for one
 // person (one per store) could never both be accepted, and the list showed the person twice.
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);

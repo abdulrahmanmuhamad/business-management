@@ -690,7 +690,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "FROM pg_proc AS procedure JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
       "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
-      "OR procedure.proname IN ('calendar_autocopy','cash_weekend_autoconvert','doc_fuel_due','doc_fuel_save','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job'," +
+      "OR procedure.proname IN ('calendar_autocopy','cash_weekend_autoconvert','doc_fuel_due','doc_fuel_save','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
       "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop')) ORDER BY procedure.proname"
     );
@@ -704,6 +704,8 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "guest_end_due",
       "notification_dispatch_claim", "notification_dispatch_healthy", "notification_dispatch_settle", "notification_process_event", "notification_schedule_pos_reminders", "notification_schedule_void",
       "pnc_claim_next_job", "pnc_comparison_claim", "pnc_comparison_settle", "pnc_image_source", "pnc_settle_image", "pnc_settle_job",
+      // POS day and till reports are read by the worker (owner, 18 Nov 2026).
+      "pos_read_claim", "pos_read_fail", "pos_read_settle",
       "queue_claim_next_evidence_noop_job", "queue_claim_next_evidence_verify_job",
       "queue_claim_next_foundation_delivery",
       "queue_enqueue_next_evidence_noop", "queue_enqueue_next_evidence_verify",

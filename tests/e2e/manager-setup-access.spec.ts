@@ -84,7 +84,7 @@ test('A manager has the owner\'s setup pages, change notes show both ways, and i
     await expect(manager.locator('#invitations').getByRole('combobox', { name: /^Location/u })).toBeVisible();
     await manager.getByRole('button', { name: 'Continue' }).click();
     await manager.getByRole('button', { name: 'Create Invitation' }).click();
-    await expect(manager.getByText('Invitation created. This private link is shown once.')).toBeVisible();
+    await expect(manager.getByText('Invitation created and emailed. The private link is also shown here once, as a backup.')).toBeVisible();
     await manager.screenshot({ path: info.outputPath('manager-invite.png'), fullPage: true });
 
     // The owner's invitation list says who invited the person.

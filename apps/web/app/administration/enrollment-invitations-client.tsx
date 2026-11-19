@@ -8,6 +8,8 @@ export function EnrollmentInvitationsClient() {
   const [items, setItems] = useState<readonly ApiRecord[]>([]);
   const [link, setLink] = useState("");
   const [message, setMessage] = useState("");
+  const [tone, setTone] = useState<"success" | "warning" | "error">("success");
+  const say = (text: string, kind: "success" | "warning" | "error" = "success") => { setMessage(text); setTone(kind); };
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(1), [filter, setFilter] = useState('all'), [loaded, setLoaded] = useState(false);
   const alive = useRef(true), generation = useRef(0);
@@ -16,7 +18,7 @@ export function EnrollmentInvitationsClient() {
     const epoch = ++generation.current;
     try { const result = await apiGet<{ items: ApiRecord[] }>("/api/v1/enrollment-invitations");
       if (alive.current && epoch === generation.current) { setItems(result.items ?? []); setLoaded(true); }
-    } catch (error) { if (alive.current && epoch === generation.current) { if (authorityLost(error)) { setItems([]); setLoaded(false); setLink(''); } setMessage('Invitations unavailable. Refresh to recheck current access.'); } }
+    } catch (error) { if (alive.current && epoch === generation.current) { if (authorityLost(error)) { setItems([]); setLoaded(false); setLink(''); } setMessage('Invitations unavailable. Refresh to recheck current access.'); setTone('error'); } }
   }
   useEffect(() => { alive.current = true; const epoch = generation; const timer = window.setTimeout(() => void load(), 0); return () => { alive.current = false; epoch.current++; window.clearTimeout(timer); }; }, []);
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -28,11 +30,12 @@ export function EnrollmentInvitationsClient() {
         expiresInHours: Number(form.get("expiry"))
       }, idempotencyKey("user-enrollment-create"));
       setLink(`${window.location.origin}${String(result.redeem_url ?? "")}`);
-      setMessage(result.email_sent === true
+      say(result.email_sent === true
         ? "Invitation created and emailed. The private link is also shown here once, as a backup."
-        : "Invitation created, but the email could not be sent. Copy this private link now and send it to them yourself.");
+        : "Invitation created, but the email could not be sent. Copy this private link now and send it to them yourself.",
+      result.email_sent === true ? "success" : "warning");
       await load();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Invitation could not be created."); }
+    } catch (error) { say(error instanceof Error ? error.message : "Invitation could not be created.", "error"); }
     finally { setBusy(false); }
   }
   async function action(item: ApiRecord, operation: "revoke" | "rotate") {
@@ -48,11 +51,11 @@ export function EnrollmentInvitationsClient() {
         operation === "rotate" ? { expectedVersion: Number(item.version), expiresInHours: 24, replacementSecret } : { expectedVersion: Number(item.version) },
         idempotencyKey(`user-enrollment-${operation}`));
       if (operation === "rotate") { setLink(`${window.location.origin}/enroll#token=${encodeURIComponent(replacementSecret)}`); pendingRotation.current.delete(commandId); }
-      setMessage(operation === "rotate" ? "Invitation rotated. The previous link is invalid." : "Invitation revoked.");
+      say(operation === "rotate" ? "Invitation rotated. The previous link is invalid." : "Invitation revoked.");
       await load();
     } catch (error) {
       if (operation === "rotate" && error instanceof ApiRequestError && error.status < 500) pendingRotation.current.delete(`${String(item.id)}:${Number(item.version)}`);
-      setMessage(error instanceof Error ? error.message : "Invitation could not be updated.");
+      say(error instanceof Error ? error.message : "Invitation could not be updated.", "error");
     }
     finally { setBusy(false); }
   }
@@ -60,6 +63,7 @@ export function EnrollmentInvitationsClient() {
     <summary>Invitations — {loaded ? items.length < 50 ? `${items.filter(item => item.state === 'pending').length} pending` : 'pending count unavailable (latest 50)' : 'loading pending count'}</summary>
     <p className="module-eyebrow">Controlled enrollment</p><h2 id="user-enrollment-heading">Invite user</h2>
     <p>Invite an exact recipient. Membership activates only after that recipient verifies the email and redeems this link.</p>
+    {message ? <p className={`module-message module-message--${tone}`} role="status">{message}</p> : null}
     <form className="module-form" onSubmit={(event) => void create(event)}>
       <p>Step {step} of 3 · {step === 1 ? 'Email and role' : step === 2 ? 'Location & access' : 'Review and submit'}</p>
       <div hidden={step !== 1 && step !== 3}><label className="form-field"><span>Exact recipient email</span><input name="email" type="email" required maxLength={254} autoComplete="off" readOnly={step === 3} /></label>
@@ -69,8 +73,7 @@ export function EnrollmentInvitationsClient() {
       {step === 3 && <p>Review the recipient, business role and expiry above. Location access will be configured separately after redemption. This creates a private enrollment link using existing delivery behavior.</p>}
       <div className="button-cluster">{step > 1 && <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setStep(step - 1)}>Back</button>}<button className="module-button" disabled={busy}>{step < 3 ? 'Continue' : 'Create Invitation'}</button></div>
     </form>
-    {link ? <div className="module-form"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}
-    {message ? <p className="module-message" role="status">{message}</p> : null}
+    {link ? <div className="module-form module-form--inline"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}
     <h3>Invitation history</h3><label className="form-field">Invitation status<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{['pending','redeemed','expired','revoked'].map(state => <option key={state}>{state}</option>)}</select></label><button className="module-button module-button--secondary" disabled={busy} onClick={() => void load()}>Refresh invitations</button>
     {items.length === 50 && <p>Only the latest 50 invitations are supplied. A complete pending count and older-history pagination are unavailable.</p>}
     {loaded && items.length === 0 ? <p className="empty-inline">No invitations.</p> : <div className="record-list">{items.filter(item => filter === 'all' || item.state === filter).map((item) =>

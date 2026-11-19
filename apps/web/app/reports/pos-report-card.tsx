@@ -32,8 +32,8 @@ export function PosReportCard({ locationId, locationName, today, canExport }: { 
         <button type="button" aria-pressed={kind === 'sales'} onClick={() => setKind('sales')}>POS sales</button>
         <button type="button" aria-pressed={kind === 'tills'} onClick={() => setKind('tills')}>Tills · short / over</button>
       </div>
-      <label className="form-field">From<input type="date" value={from} max={today} onChange={(event) => setFrom(event.target.value)} required /></label>
-      <label className="form-field">Through<input type="date" value={through} max={today} onChange={(event) => setThrough(event.target.value)} required /></label>
+      <label className="form-field">POS from<input type="date" value={from} max={today} onChange={(event) => setFrom(event.target.value)} required /></label>
+      <label className="form-field">POS through<input type="date" value={through} max={today} onChange={(event) => setThrough(event.target.value)} required /></label>
       <button className="module-button" disabled={busy}>{busy ? 'Generating…' : 'Generate POS report'}</button>
     </form>
     {message !== '' && <p role="alert" className="module-message module-message--error">{message}</p>}

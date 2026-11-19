@@ -1,11 +1,11 @@
-import { readFuelLedger, readLandingLocationInfo, readSalesHistory, type DatabasePool, type FuelLedgerData, type SalesHistoryRow } from "@bm/database";
+import { readFuelLedger, readLandingLocationInfo, readPosRange, readSalesHistory, type DatabasePool, type FuelLedgerData, type PosRangeDay, type SalesHistoryRow } from "@bm/database";
 import { addDays } from "./fuel-ledger";
 
 /**
  * The landing page's sales chart (owner, 15 Nov 2026).
  *  - Gallons come from the Fuel page (each day's sold gallons per grade).
- *  - Inside sales $ and gas sales $ will come from the POS report once it is rebuilt: `posDay` is where it plugs in.
- *    Until then those views say "Coming soon".
+ *  - Total sales $, inside sales $ and gas sales $ come from the POS day reports (owner, 18 Nov 2026): only numbers that
+ *    were checked (saved, or fixed by a manager or owner) count.
  *  - Uploaded past sales fill days (or months) the system has no number for; the system's own number always wins.
  *  - Zoom: days of a month, months of a year, or every year. Days and months can be compared with the year before.
  */
@@ -16,6 +16,7 @@ export interface SalesValue {
   readonly gallons: Readonly<Record<Grade, number | null>> & { readonly total: number | null };
   readonly inside_cents: number | null;
   readonly gas_cents: number | null;
+  readonly total_cents: number | null;
 }
 export interface SalesBucket extends SalesValue { readonly key: string; readonly label: string; readonly uploaded: boolean }
 export interface SalesSeries {
@@ -26,43 +27,52 @@ export interface SalesChart {
   readonly grain: Grain; readonly anchor: string; readonly series: readonly SalesSeries[];
   readonly available: { readonly gallons: boolean; readonly gas_dollars: boolean; readonly inside: boolean };
 }
-export interface DaySource { readonly date: string; readonly gallons: Partial<Record<Grade, number | null>>; readonly inside_cents: number | null; readonly gas_cents: number | null; readonly uploaded: boolean }
+export interface DaySource { readonly date: string; readonly gallons: Partial<Record<Grade, number | null>>; readonly inside_cents: number | null; readonly gas_cents: number | null; readonly total_cents: number | null; readonly uploaded: boolean }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const lastDayOf = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
 const yearBack = (date: string) => `${Number(date.slice(0, 4)) - 1}${date.slice(4)}`;
 const add = (a: number | null, b: number | null | undefined) => (b === null || b === undefined ? a : (a ?? 0) + b);
 
-/** Inside sales $ and gas sales $ for one day, from the POS report. Not built yet: the POS rebuild fills this in. */
-export function posDay(): { readonly inside_cents: number | null; readonly gas_cents: number | null } {
-  return { inside_cents: null, gas_cents: null };
+/** POS dollars of one day from its checked day report (saved or fixed); nothing for a report not checked yet. */
+export function posDay(report: PosRangeDay | undefined): { readonly inside_cents: number | null; readonly gas_cents: number | null; readonly total_cents: number | null } {
+  if (report === undefined || report.values === null || (report.review !== "saved" && report.review !== "fixed")) return { inside_cents: null, gas_cents: null, total_cents: null };
+  return { inside_cents: report.values.merch_sales, gas_cents: report.values.fuel_sales, total_cents: report.values.total_sales };
 }
+const both = (a: number | null, b: number | null) => a === null || b === null ? null : a + b;
 
 /** The days of one location: Fuel first, then the uploaded days it does not have. Uploaded months are kept apart. */
-export function daySources(fuel: FuelLedgerData | null, history: readonly SalesHistoryRow[]): { days: Map<string, DaySource>; months: Map<string, SalesHistoryRow> } {
+export function daySources(fuel: FuelLedgerData | null, history: readonly SalesHistoryRow[], pos: readonly PosRangeDay[] = []): { days: Map<string, DaySource>; months: Map<string, SalesHistoryRow> } {
   const days = new Map<string, DaySource>(), months = new Map<string, SalesHistoryRow>();
+  const reports = new Map(pos.map((report) => [report.date, report]));
   for (const row of fuel?.days ?? []) {
     const value = row.sold_override ?? row.sold;
     if (value === null) continue;
-    const current = days.get(row.business_date) ?? { date: row.business_date, gallons: {}, ...posDay(), uploaded: false };
+    const current = days.get(row.business_date) ?? { date: row.business_date, gallons: {}, ...posDay(reports.get(row.business_date)), uploaded: false };
     days.set(row.business_date, { ...current, gallons: { ...current.gallons, [row.product]: value } });
+  }
+  for (const report of pos) {
+    const dollars = posDay(report);
+    if (dollars.total_cents === null || days.has(report.date)) continue;
+    days.set(report.date, { date: report.date, gallons: {}, ...dollars, uploaded: false });
   }
   for (const row of history) {
     if (row.period === "month") { months.set(row.date.slice(0, 7), row); continue; }
     const own = days.get(row.date);
     const uploaded = { regular: row.gal_regular, mid: row.gal_mid, premium: row.gal_premium, diesel: row.gal_diesel };
-    if (own === undefined) days.set(row.date, { date: row.date, gallons: uploaded, inside_cents: row.inside_cents, gas_cents: row.gas_cents, uploaded: true });
-    else days.set(row.date, { ...own, inside_cents: own.inside_cents ?? row.inside_cents, gas_cents: own.gas_cents ?? row.gas_cents });
+    if (own === undefined) days.set(row.date, { date: row.date, gallons: uploaded, inside_cents: row.inside_cents, gas_cents: row.gas_cents, total_cents: both(row.inside_cents, row.gas_cents), uploaded: true });
+    else days.set(row.date, { ...own, inside_cents: own.inside_cents ?? row.inside_cents, gas_cents: own.gas_cents ?? row.gas_cents,
+      total_cents: own.total_cents ?? both(row.inside_cents, row.gas_cents) });
   }
   return { days, months };
 }
 
 function sum(values: readonly DaySource[], month: SalesHistoryRow | undefined, key: string, label: string): SalesBucket {
   const gallons: Record<Grade, number | null> = { regular: null, mid: null, premium: null, diesel: null };
-  let inside: number | null = null, gas: number | null = null, uploaded = false;
+  let inside: number | null = null, gas: number | null = null, total: number | null = null, uploaded = false;
   for (const day of values) {
     for (const grade of GRADES) gallons[grade] = add(gallons[grade], day.gallons[grade]);
-    inside = add(inside, day.inside_cents); gas = add(gas, day.gas_cents); uploaded ||= day.uploaded;
+    inside = add(inside, day.inside_cents); gas = add(gas, day.gas_cents); total = add(total, day.total_cents); uploaded ||= day.uploaded;
   }
   if (month !== undefined) {
     // An uploaded month fills only what the days of that month do not have.
@@ -70,9 +80,10 @@ function sum(values: readonly DaySource[], month: SalesHistoryRow | undefined, k
     for (const grade of GRADES) if (gallons[grade] === null && fill[grade] !== null) { gallons[grade] = fill[grade]; uploaded = true; }
     if (inside === null && month.inside_cents !== null) { inside = month.inside_cents; uploaded = true; }
     if (gas === null && month.gas_cents !== null) { gas = month.gas_cents; uploaded = true; }
+    if (total === null && month.inside_cents !== null && month.gas_cents !== null) { total = month.inside_cents + month.gas_cents; uploaded = true; }
   }
   const present = GRADES.map((grade) => gallons[grade]).filter((value): value is number => value !== null);
-  return { key, label, uploaded, inside_cents: inside, gas_cents: gas,
+  return { key, label, uploaded, inside_cents: inside, gas_cents: gas, total_cents: total,
     gallons: { ...gallons, total: present.length === 0 ? null : present.reduce((a, b) => a + b, 0) } };
 }
 
@@ -99,7 +110,7 @@ export function buckets(source: ReturnType<typeof daySources>, grain: Grain, anc
     // Months of the year with no daily numbers take the uploaded month.
     const monthly = months.filter(([month]) => !days.some((day) => day.date.startsWith(month))).map(([, row]) => row);
     const extra: DaySource[] = monthly.map((row) => ({ date: row.date, gallons: { regular: row.gal_regular, mid: row.gal_mid, premium: row.gal_premium, diesel: row.gal_diesel },
-      inside_cents: row.inside_cents, gas_cents: row.gas_cents, uploaded: true }));
+      inside_cents: row.inside_cents, gas_cents: row.gas_cents, total_cents: both(row.inside_cents, row.gas_cents), uploaded: true }));
     result.push(sum([...days, ...extra], undefined, String(year), String(year)));
   }
   return result;
@@ -117,15 +128,29 @@ export async function salesChart(pool: DatabasePool, input: { readonly sessionId
     const anchor = input.anchor > info.today ? info.today : input.anchor;
     const from = input.grain === "year" ? "2000-01-01" : input.grain === "month" ? `${Number(anchor.slice(0, 4)) - 1}-01-01` : `${yearBack(anchor).slice(0, 7)}-01`;
     const historyFrom = from < addDays(anchor, -4000) ? addDays(anchor, -4000) : from;
-    const [fuel, history] = await Promise.all([
+    const [fuel, history, pos] = await Promise.all([
       info.type === "gas_station" ? readFuelLedger(pool, { sessionId: input.sessionId, locationId: loc, throughDate: anchor }).catch(() => null) : Promise.resolve(null),
-      readSalesHistory(pool, { sessionId: input.sessionId, locationId: loc, from: historyFrom, through: anchor }).catch(() => ({ rows: [] }))
+      readSalesHistory(pool, { sessionId: input.sessionId, locationId: loc, from: historyFrom, through: anchor }).catch(() => ({ rows: [] })),
+      posDays(pool, input.sessionId, loc, from, anchor)
     ]);
-    const source = daySources(fuel, history.rows), first = firstYearOf(source) ?? Number(anchor.slice(0, 4));
+    const source = daySources(fuel, history.rows, pos), first = firstYearOf(source) ?? Number(anchor.slice(0, 4));
     const own = buckets(source, input.grain, anchor, first);
     const compare = input.compare && input.grain !== "year" ? buckets(source, input.grain, yearBack(anchor), first) : null;
     return { location_id: loc, name: info.name, type: info.type, buckets: own, compare };
   }));
   return { grain: input.grain, anchor: input.anchor, series: series.filter((item): item is SalesSeries => item !== null),
-    available: { gallons: true, gas_dollars: false, inside: false } };
+    available: { gallons: true, gas_dollars: true, inside: true } };
+}
+
+// POS day reports began in Nov 2026; a period is read in windows of at most 400 days.
+const POS_START = "2026-11-01";
+async function posDays(pool: DatabasePool, sessionId: string, loc: string, from: string, through: string): Promise<PosRangeDay[]> {
+  const result: PosRangeDay[] = [];
+  for (let start = from < POS_START ? POS_START : from; start <= through; start = addDays(start, 400)) {
+    const end = addDays(start, 399) < through ? addDays(start, 399) : through;
+    const part = await readPosRange(pool, { sessionId, locationId: loc, from: start, through: end }).catch(() => null);
+    if (part === null) return result;
+    result.push(...part.days);
+  }
+  return result;
 }

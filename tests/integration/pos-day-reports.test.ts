@@ -4,10 +4,13 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, claimPosReading, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
-  createTenantFoundation, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDayGallons, readPosDoc, readPosPage,
+  createTenantFoundation, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDayGallons, readPosDoc, readPosPage, readPosRange,
   readPosSetup, readSetupChanges, reviewPosDoc, savePosFuelNames, savePosSetup, settlePosReading, setManagerAccess, startEntryPhotoIntake, submitPosDoc,
   type PosReading
 } from "@bm/database";
+import { landingLocation } from "../../apps/web/lib/landing";
+import { salesChart } from "../../apps/web/lib/landing-sales";
+import { posSalesReport, posTillsReport } from "../../apps/web/lib/pos-report";
 
 // Owner, 18 Nov 2026: POS day reports and tills (migration 160).
 const envFile = resolve(process.cwd(), ".env");
@@ -244,5 +247,45 @@ describe("POS tills", () => {
     const setup = await savePosFuelNames(pool, { sessionId: owner.session, locationId: location, names: [{ printed: "PREM", grade: "diesel" }] });
     expect(setup.fuel_names).toContainEqual({ printed: "PREM", grade: "diesel" });
     expect((await readSetupChanges(pool, { sessionId: owner.session, locationId: location })).changes).toHaveProperty("pos_setup");
+  });
+});
+
+describe("POS numbers on the dashboard and in reports", () => {
+  const from = localIso(Date.now() - 10 * 86_400_000).slice(0, 10);
+  it("gives managers every day report and till of a period, and an employee only their own tills", async () => {
+    const all = await readPosRange(pool, { sessionId: manager.session, locationId: location, from, through: today });
+    expect(all.manage).toBe(true);
+    expect(all.days.map((d) => d.date)).toContain(today);
+    expect(all.tills.length).toBeGreaterThanOrEqual(3);
+    const mine = await readPosRange(pool, { sessionId: other.session, locationId: location, from, through: today });
+    expect(mine).toMatchObject({ manage: false, days: [], tills: [] });
+    await expect(readPosRange(pool, { sessionId: owner.session, locationId: location, from: "2025-01-01", through: today })).rejects.toMatchObject({ constraint: "pos_range" });
+  });
+
+  it("sums checked day reports and tills for a period; flagged ones wait for a fix", async () => {
+    const range = await readPosRange(pool, { sessionId: owner.session, locationId: location, from, through: today });
+    const sales = posSalesReport(range, from, today);
+    // Today (saved), yesterday and five days ago (fixed) count; unread or wrong-paper reports do not.
+    expect(sales).toMatchObject({ counted: 3, fixed: 2, totals: { total_sales: 3 * 1571882 } });
+    expect(sales.grades.find((grade) => grade.grade === "Regular")?.gallons).toBeCloseTo(3375.268 * 2 + 150.5, 3);
+    expect(sales.grades.find((grade) => grade.grade === "Mid-grade")?.gallons).toBeCloseTo(10.4, 3);
+    const tills = posTillsReport(range, from, today);
+    // Register 1 (short $4.52, saved) and register 3 (short $24.10, saved); register 2 was not used.
+    expect(tills).toMatchObject({ counted: 2, short_cents: 452 + 2410, over_cents: 0, net_cents: -(452 + 2410) });
+    expect(tills.people).toEqual([{ person: "Moataz", tills: 2, short_cents: 2862, over_cents: 0 }]);
+  });
+
+  it("fills the dashboard: sales dollars, tills in over / short, and what needs the owner", async () => {
+    const chart = await salesChart(pool, { sessionId: owner.session, locationIds: [location], grain: "day", anchor: today, compare: false });
+    const bucket = chart.series[0]?.buckets.find((item) => item.key === today);
+    expect(bucket).toMatchObject({ total_cents: 1571882, inside_cents: 196010, gas_cents: 1371680 });
+    const view = await landingLocation(pool, { sessionId: owner.session, locationId: location, date: localIso(Date.now() + 86_400_000).slice(0, 10), owner: true, advances: null });
+    expect(view.entries.find((entry) => entry.key === "pos")).toMatchObject({ state: "done", detail: "Saved" });
+    // Over / short shows the day before today; the tills of an earlier day are shown as POS till rows.
+    await inspect.query("UPDATE bm.pos_docs SET business_date = $3 WHERE tenant_id = $1 AND location_id = $2 AND kind = 'till' AND register_no = 3", [tenant, location, yesterday]);
+    const before = await landingLocation(pool, { sessionId: owner.session, locationId: location, date: yesterday, owner: true, advances: null });
+    expect(before.money?.rows.filter((row) => row.key.startsWith("pos_till:"))).toEqual([expect.objectContaining({ label: "POS till · Shift 1 · Reg 3 · Moataz", diff_cents: -2410 })]);
+    expect(before.needs.find((need) => need.key.startsWith("pos_till_alert_"))).toMatchObject({ label: expect.stringContaining("short $24.10") });
+    expect(view.needs.some((need) => need.key === "pos_missing")).toBe(true);
   });
 });

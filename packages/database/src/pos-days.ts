@@ -112,3 +112,13 @@ export const failPosReading = (pool: DatabasePool, docId: string, token: string)
 export interface PosDayGallons { readonly report: boolean; readonly doc_id?: string; readonly gallons: Partial<Record<"regular" | "mid" | "premium" | "diesel", number>> }
 export const readPosDayGallons = (pool: DatabasePool, input: Place & { readonly date: string }) =>
   call<PosDayGallons>(pool, "SELECT bm.pos_day_gallons($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.date]);
+
+/** Day reports and tills of a period, for the dashboard and the reports (migration 162). */
+export interface PosRangeDay { readonly id: string; readonly date: string; readonly state: PosDoc["state"]; readonly review: PosDoc["review"]; readonly values: PosDayValues | null; readonly submitted_by: string; readonly flag_note: string | null }
+export interface PosRangeTill {
+  readonly id: string; readonly date: string; readonly shift_position: number; readonly shift_label: string | null; readonly register_no: number; readonly pos_number: string | null;
+  readonly person: string; readonly state: PosDoc["state"]; readonly review: PosDoc["review"]; readonly not_used: boolean; readonly values: PosTillValues | null;
+}
+export interface PosRange { readonly manage: boolean; readonly today: string; readonly alert_minor_units: number | null; readonly days: readonly PosRangeDay[]; readonly tills: readonly PosRangeTill[] }
+export const readPosRange = (pool: DatabasePool, input: Place & { readonly from: string; readonly through: string }) =>
+  call<PosRange>(pool, "SELECT bm.pos_range($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.locationId, input.from, input.through]);

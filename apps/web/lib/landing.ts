@@ -1,6 +1,6 @@
 import {
-  listGuests, readEbtHistory, readFuelLedger, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readTeamHours, readTeamPay,
-  readVendorDirectory, type DatabasePool, type EbtHistory, type FuelLedgerData, type LotteryPeriod, type PayAdvances, type PncMonth
+  listGuests, readEbtHistory, readFuelLedger, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readPosRange, readTeamHours, readTeamPay,
+  readVendorDirectory, type DatabasePool, type EbtHistory, type FuelLedgerData, type LotteryPeriod, type PayAdvances, type PncMonth, type PosRange
 } from "@bm/database";
 import { addDays, monthOf, PRODUCT_LABEL, soldForTank, tankNow, type FuelProduct } from "./fuel-ledger";
 
@@ -19,7 +19,8 @@ export interface LandingNeed {
   readonly tone: "missing" | "warning" | "decision"; readonly since: string | null; readonly days: number;
 }
 export interface LandingMoneyRow {
-  readonly key: "lotto" | "scratch" | "payout" | "ebt" | "pnc" | "pos"; readonly label: string;
+  /** "pos_till:<id>" for a POS till (owner, 18 Nov 2026). */
+  readonly key: string; readonly label: string;
   readonly register_cents: number | null; readonly actual_cents: number | null; readonly diff_cents: number | null; readonly soon: boolean;
 }
 export interface LandingTank {
@@ -56,6 +57,7 @@ const shiftMonthStart = (date: string, step: number) => {
 };
 const longDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 const href = (loc: string, date: string, module: string) => `/operations?location=${loc}&date=${date}&module=${module}`;
+const posHref = (loc: string, date: string, tab: "day" | "tills", doc?: string) => `/pos?location=${loc}&date=${date}&tab=${tab}${doc ? `&doc=${doc}` : ""}`;
 const diff = (line: { register: number | null; actual: number | null }) => line.register === null || line.actual === null ? null : line.actual - line.register;
 
 /** Dates of the look-back window (before today) and the chosen day, read with as few calls as the gap allows. */
@@ -93,7 +95,8 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
   const today = info.today, date = input.date > today ? today : input.date, gas = info.type === "gas_station";
   const moneyDate = date < today ? date : addDays(today, -1), ranges = windows(date, today);
   const pncMonths = [monthOf(addDays(today, -LOOK_BACK)), monthOf(today), monthOf(date), monthOf(moneyDate)];
-  const [fuel, lottery, ebt, pnc, hours, pay, monthOut, dayOut, lastOut] = await Promise.all([
+  const posFrom = minDate(addDays(today, -LOOK_BACK), addDays(date, -1));
+  const [fuel, lottery, ebt, pnc, hours, pay, monthOut, dayOut, lastOut, pos] = await Promise.all([
     gas ? settle(readFuelLedger(pool, { sessionId, locationId: loc, throughDate: today })) : Promise.resolve(null),
     gas ? settle(lotteryDays(pool, sessionId, loc, ranges)) : Promise.resolve(null),
     settle(ebtDays(pool, sessionId, loc, ranges)),
@@ -102,7 +105,8 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
     settle(readTeamPay(pool, { sessionId, locationId: loc, mode: "current", from: date, through: date })),
     settle(readVendorDirectory(pool, { sessionId, locationId: loc, from: monthStart(date), through: date, showArchived: true })),
     settle(readVendorDirectory(pool, { sessionId, locationId: loc, from: date, through: date, showArchived: true })),
-    settle(readVendorDirectory(pool, { sessionId, locationId: loc, from: shiftMonthStart(date, -1), through: addDays(monthStart(date), -1), showArchived: true }))
+    settle(readVendorDirectory(pool, { sessionId, locationId: loc, from: shiftMonthStart(date, -1), through: addDays(monthStart(date), -1), showArchived: true })),
+    settle(readPosRange(pool, { sessionId, locationId: loc, from: posFrom < addDays(today, -400) ? addDays(today, -400) : posFrom, through: today }))
   ]);
   const backlog = (d: string) => d < today && d >= addDays(today, -LOOK_BACK);
   const entries: LandingEntry[] = [], groups: Need[] = [];
@@ -163,9 +167,33 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
     groups.push({ key: "pnc_reason", label: "PNC difference needs a reason", module: "pnc",
       dates: pnc.filter((day) => backlog(day.date) && day.receipt !== null && day.status === "difference" && day.reason === null).map((day) => day.date) });
   }
-  entries.push({ key: "pos", label: "POS report", state: "soon", detail: "Coming soon", href: href(loc, date, "pos") });
+  // POS day report (owner, 18 Nov 2026): from the first day report sent, every day needs a checked one.
+  const posNeeds: LandingNeed[] = [];
+  if (pos !== null && pos.manage) {
+    const report = (d: string) => pos.days.find((day) => day.date === d);
+    const checked = (d: string) => { const day = report(d); return day !== undefined && (day.review === "saved" || day.review === "fixed"); };
+    const first = pos.days.map((day) => day.date).sort()[0];
+    const chosen = report(date);
+    if (first !== undefined && date >= first) entries.push({ key: "pos", label: "POS day report", href: posHref(loc, date, "day", chosen?.id),
+      detail: chosen === undefined ? "Not sent yet" : chosen.review === "flagged" ? "Flagged · needs a fix" : chosen.review === "open" ? "Sent · not checked yet" : chosen.review === "fixed" ? "Fixed" : "Saved",
+      state: checked(date) ? "done" : chosen?.review === "flagged" ? "attention" : date < today ? "missing" : "in_progress" });
+    const late = first === undefined ? [] : dateList(today).filter((d) => backlog(d) && d >= first && report(d) === undefined);
+    if (late.length > 0) { const since = [...late].sort()[0] ?? today;
+      posNeeds.push({ key: "pos_missing", label: "POS day report not sent", tone: "missing", since, days: late.length, href: posHref(loc, since, "day"),
+        detail: late.length === 1 ? longDay(since) : `since ${longDay(since)} · ${late.length} days` }); }
+    for (const day of pos.days.filter((item) => item.review === "flagged")) posNeeds.push({ key: `pos_flag_${day.id}`, tone: "warning", since: null, days: 0,
+      label: `Day report ${longDay(day.date)} was flagged`, detail: `by ${day.submitted_by}${day.flag_note ? ` · ${day.flag_note}` : ""}`, href: posHref(loc, day.date, "day", day.id) });
+    for (const till of pos.tills) {
+      const where = `${longDay(till.date)} · ${till.shift_label ?? "Shift"} · Reg ${till.register_no}`, cents = till.values?.short_over ?? null;
+      if (till.review === "flagged") posNeeds.push({ key: `pos_till_flag_${till.id}`, tone: "warning", since: null, days: 0, label: `Till ${where} was flagged`,
+        detail: `by ${till.person}`, href: posHref(loc, till.date, "tills", till.id) });
+      else if ((till.review === "saved" || till.review === "fixed") && cents !== null && pos.alert_minor_units !== null && Math.abs(cents) > pos.alert_minor_units
+        && backlog(till.date)) posNeeds.push({ key: `pos_till_alert_${till.id}`, tone: "warning", since: null, days: 0,
+        label: `Till ${where} · ${cents < 0 ? "short" : "over"} ${money(Math.abs(cents))}`, detail: `${till.person} · over your ${money(pos.alert_minor_units)} alert`, href: posHref(loc, till.date, "tills", till.id) });
+    }
+  }
 
-  const needs: LandingNeed[] = needsFrom(loc, groups);
+  const needs: LandingNeed[] = [...needsFrom(loc, groups), ...posNeeds];
   for (const tank of fuelBlock?.tanks ?? []) if (tank.low) needs.push({ key: `tank_${tank.product}`, label: `${tank.label} tank low · ${tank.percent ?? 0}%`, tone: "warning",
     detail: tank.days_left === null ? "Order fuel" : `about ${tank.days_left} day${tank.days_left === 1 ? "" : "s"} left`, href: href(loc, today, "fuel"), since: null, days: 0 });
 
@@ -221,7 +249,7 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
     location_id: loc, name: info.name, type: info.type, timezone: info.timezone, today, date, money_date: moneyDate,
     entries, done: entries.filter((item) => item.state === "done" || item.state === "attention").length,
     total: entries.filter((item) => item.state !== "soon").length, in_progress: date === today,
-    needs: orderNeeds(needs), money: moneyBlock(gas, moneyDate, lottery, ebt, pnc), fuel: fuelBlock, people, pay: payBlock, advances, money_out: moneyOut
+    needs: orderNeeds(needs), money: moneyBlock(gas, moneyDate, lottery, ebt, pnc, pos), fuel: fuelBlock, people, pay: payBlock, advances, money_out: moneyOut
   };
 }
 
@@ -237,7 +265,7 @@ export function orderNeeds(needs: readonly LandingNeed[]): LandingNeed[] {
 }
 
 function moneyBlock(gas: boolean, date: string, lottery: readonly LotteryPeriod["days"][number][] | null, ebt: { days: EbtHistory["days"] } | null,
-  pnc: PncMonth["days"] | null): LandingLocation["money"] {
+  pnc: PncMonth["days"] | null, pos: PosRange | null = null): LandingLocation["money"] {
   const rows: LandingMoneyRow[] = [];
   const lot = lottery?.find((day) => day.date === date);
   if (gas && lot !== undefined) {
@@ -253,7 +281,12 @@ function moneyBlock(gas: boolean, date: string, lottery: readonly LotteryPeriod[
   const pncDay = pnc?.find((day) => day.date === date);
   if (gas && pncDay !== undefined) rows.push({ key: "pnc", label: "PNC card", register_cents: pncDay.receipt?.total_cents ?? null,
     actual_cents: pncDay.drops_cents, diff_cents: pncDay.difference_cents, soon: false });
-  rows.push({ key: "pos", label: "POS cash", register_cents: null, actual_cents: null, diff_cents: null, soon: true });
+  // POS tills of the day (owner, 18 Nov 2026): each register's short (−) or over (+) as printed on its till report.
+  for (const till of pos?.manage ? pos.tills : []) {
+    if (till.date !== date || till.not_used || till.review === "open" || till.values === null) continue;
+    rows.push({ key: `pos_till:${till.id}`, label: `POS till · ${till.shift_label ?? "Shift"} · Reg ${till.register_no} · ${till.person}`,
+      register_cents: null, actual_cents: null, diff_cents: till.values.short_over, soon: false });
+  }
   const diffs = rows.map((row) => row.diff_cents).filter((value): value is number => value !== null);
   return { rows, total_cents: diffs.length === 0 ? null : diffs.reduce((sum, value) => sum + value, 0) };
 }

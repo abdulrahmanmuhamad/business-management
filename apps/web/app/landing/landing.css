@@ -218,3 +218,17 @@
 .ld .ld-table tbody td { color: var(--ld-ink); }
 .ld .ld-table tbody td.ld-over { color: var(--ld-over); }
 .ld .ld-table tbody td.ld-short { color: var(--ld-short); }
+
+/* Sales chart: scale on the left and the numbers of a tapped day (owner, 18 Nov 2026) */
+.ld-plot { position: relative; }
+.ld-readout { margin-top: 6px; border-radius: 10px; background: var(--ld-text, #10243a); color: #fff; padding: 8px 10px; font-size: 12px; display: grid; gap: 3px; }
+.ld-readout__head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ld-readout__head button { background: transparent; border: 0; color: inherit; font-size: 18px; line-height: 1; min-height: 28px; min-width: 28px; cursor: pointer; }
+.ld-readout__row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.ld-readout__row i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.ld-readout__row span { overflow-wrap: anywhere; }
+.ld-bars-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; }
+.ld-bars__axis { display: flex; flex-direction: column; justify-content: space-between; height: 186px; padding-bottom: 10px; font-size: 10px; color: var(--ld-muted); text-align: right; }
+.ld-bars__group { background: transparent; border: 0; padding: 0; cursor: pointer; border-radius: 4px; }
+.ld-bars__group--on { background: var(--ld-line); }
+.ld-bars__labels { padding-left: 36px; }

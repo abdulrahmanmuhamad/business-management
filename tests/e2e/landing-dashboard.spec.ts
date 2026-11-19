@@ -56,15 +56,15 @@ test('Landing: owner phone and desktop, one location in full, manager without ad
     const todayCard = page.getByRole('region', { name: "Today's entries" });
     await expect(todayCard).toContainText(/In progress · \d of \d/u);
     await expect(todayCard).not.toContainText('Missing');
-    await expect(todayCard).toContainText('POS report');
+    // No POS day report has been sent at this store yet, so there is no POS row (tests/e2e/pos-reports.spec.ts).
+    await expect(todayCard).not.toContainText('POS');
     const money = page.getByRole('region', { name: 'Over / short' });
     await expect(money).toContainText('1,240.00');
     await expect(money).toContainText('+4.00');
-    await expect(money).toContainText('Coming with the POS report');
     await expect(page.getByRole('region', { name: 'Tanks now' }).last()).toContainText('Premium');
     await expect(page.getByRole('region', { name: 'Sales' })).toBeVisible();
     await page.getByRole('region', { name: 'Sales' }).getByRole('button', { name: 'Inside sales' }).click();
-    await expect(page.getByRole('region', { name: 'Sales' })).toContainText('Coming soon');
+    await expect(page.getByRole('region', { name: 'Sales' }).getByRole('img', { name: /Inside sales per day/u })).toBeVisible();
     await expect(page.getByRole('link', { name: /Advances/u })).toBeVisible();
     expect(await noSideScroll(page)).toBe(true);
     await page.screenshot({ path: info.outputPath('owner-one-phone.png'), fullPage: true });
@@ -77,16 +77,19 @@ test('Landing: owner phone and desktop, one location in full, manager without ad
     await expect(page.getByRole('region', { name: 'Money out' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('owner-one-desktop.png'), fullPage: true });
 
-    // The full chart: switches and zoom; dollars are "Coming soon" until the POS report is rebuilt.
+    // The full chart: switches and zoom; dollars come from the POS day reports, gallons from the Fuel page.
     await page.goto(`/sales?location=${a}`);
     const chart = page.getByRole('region', { name: 'Landing location A' });
+    await expect(chart.getByRole('img', { name: /Total sales per day/u })).toBeVisible();
+    await chart.getByRole('button', { name: 'Gas sales' }).click();
+    await chart.getByRole('button', { name: 'Show: Gallons' }).click();
     await expect(chart.getByRole('img', { name: /Gallons sold per day/u })).toBeVisible();
     await chart.getByRole('button', { name: 'Months' }).click();
     await expect(chart.getByRole('img', { name: /Gallons sold per month/u })).toBeVisible();
     await chart.getByRole('button', { name: 'Gallons: By grade' }).click();
     await expect(chart).toContainText('Regular');
     await chart.getByRole('button', { name: 'Show: $' }).click();
-    await expect(chart).toContainText('Coming soon');
+    await expect(chart.getByRole('img', { name: /Gas sales per month/u })).toBeVisible();
 
     // Past sales: check a file, add the rows that are ready, undo.
     await page.goto('/sales-history');

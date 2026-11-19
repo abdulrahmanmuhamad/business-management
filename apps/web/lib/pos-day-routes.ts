@@ -1,5 +1,5 @@
 import {
-  databaseErrorCode, databaseErrorConstraint, fixPosDoc, readPosDayGallons, readPosDoc, readPosPage, readPosSetup, reviewPosDoc, savePosFuelNames,
+  databaseErrorCode, databaseErrorConstraint, fixPosDoc, readPosDayGallons, readPosDoc, readPosPage, readPosRange, readPosSetup, reviewPosDoc, savePosFuelNames,
   savePosSetup, submitPosDoc, type PosGrade, type PosRegister, type PosValues
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
@@ -7,6 +7,9 @@ import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } 
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { authenticatedContext, policyPool } from "./server-context";
+import { posSalesReport, posTillsReport } from "./pos-report";
+import { posReportPdf, posReportTable, posReportXlsx } from "./pos-report-export";
+import { authorize } from "@bm/domain";
 
 /** POS day reports and tills (owner, 18 Nov 2026). Routes under /api/v1/locations/{id}/pos. */
 type Params = { params: Promise<{ locationId: string; docId?: string }> };
@@ -33,7 +36,8 @@ function refused(value: unknown): Response {
     pos_not_read: [422, "The numbers are not read yet. Wait a moment, or use “Something’s wrong”."],
     pos_doc_version: [409, "This report changed. Reload and try again."],
     pos_values: [422, "Check the numbers and try again."],
-    pos_setup_version: [409, "Someone changed the POS setup. Reload and try again."]
+    pos_setup_version: [409, "Someone changed the POS setup. Reload and try again."],
+    pos_range: [422, "Pick a period of at most 400 days."]
   };
   const constraint = databaseErrorConstraint(value), hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) return error(hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", hit[0], hit[1]);
@@ -179,4 +183,34 @@ export async function posGallonsGET(request: Request, { params }: Params) {
   if (query.size !== 1 || !isDate(date)) return invalid();
   try { return success(await readPosDayGallons(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, date })); }
   catch (e) { return refused(e); }
+}
+
+/** GET ?kind=sales|tills&from&through: a POS report for the period (managers and owners; an employee gets only their own tills). */
+export async function posReportGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, kind = query.get("kind"), from = query.get("from"), through = query.get("through");
+  if ([...query.keys()].some((key) => !["kind", "from", "through"].includes(key)) || (kind !== "sales" && kind !== "tills") || !isDate(from) || !isDate(through) || from > through) return invalid();
+  try {
+    const range = await readPosRange(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, from, through });
+    return success(kind === "sales" ? posSalesReport(range, from, through) : posTillsReport(range, from, through));
+  } catch (e) { return refused(e); }
+}
+
+/** GET ?kind=sales|tills&from&through&format=xlsx|pdf: the same report as a file (people who may export reports). */
+export async function posReportExportGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, kind = query.get("kind"), from = query.get("from"), through = query.get("through"), format = query.get("format");
+  if ([...query.keys()].some((key) => !["kind", "from", "through", "format", "place"].includes(key)) || (kind !== "sales" && kind !== "tills") || !isDate(from) || !isDate(through)
+    || from > through || (format !== "xlsx" && format !== "pdf")) return invalid();
+  const current = await authenticatedContext();
+  if (current === null || !authorize(current.policy, { locationId: ctx.locationId, feature: "financial_reports", action: "export", fields: ["reports.*"] }).allowed) return error("NOT_FOUND", 404, "Report downloads are not available for you here.");
+  const place = (query.get("place") ?? "").replace(/[\u0000-\u001f]/gu, "").slice(0, 80) || "Store";
+  try {
+    const range = await readPosRange(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, from, through });
+    const table = posReportTable(kind, place, kind === "sales" ? posSalesReport(range, from, through) : posTillsReport(range, from, through));
+    const file = format === "xlsx" ? await posReportXlsx(table) : await posReportPdf(table);
+    return new Response(new Uint8Array(file), { headers: {
+      "content-type": format === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf",
+      "content-disposition": `attachment; filename="pos-${kind}-${from}-to-${through}.${format}"`, "cache-control": "no-store, private", "x-content-type-options": "nosniff" } });
+  } catch (e) { return refused(e); }
 }

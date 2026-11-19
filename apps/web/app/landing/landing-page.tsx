@@ -102,7 +102,7 @@ function OverShort({ item }: { readonly item: LandingLocation }) {
   return <section id="money" className="ld-card" aria-labelledby={`money-${item.location_id}`} style={{ gap: 8 }}>
     <div className="ld-card__head"><h2 id={`money-${item.location_id}`}>Over / short</h2><span>{item.money_date === shift(item.today, -1) ? 'Yesterday' : 'Day'} · {longDay(item.money_date)}</span></div>
     <div className="ld-money ld-money--head"><span>Line</span><span>Register</span><span>Actual</span><span>±</span></div>
-    {item.money.rows.filter((row) => row.soon || row.register_cents !== null || row.actual_cents !== null).map((row) => row.soon
+    {item.money.rows.filter((row) => row.soon || row.register_cents !== null || row.actual_cents !== null || row.diff_cents !== null).map((row) => row.soon
       ? <div key={row.key} className="ld-money ld-money--soon"><span>{row.label}</span><span>Coming with the POS report</span></div>
       : <div key={row.key} className="ld-money"><span>{row.label}</span><span>{plain(row.register_cents)}</span><span>{plain(row.actual_cents)}</span>
         <strong className={tone(row.diff_cents)}>{signed(row.diff_cents, false)}</strong></div>)}

@@ -166,7 +166,7 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await expect(monaPage.getByRole('region', { name: 'Day report' }).getByText('$15,718.82')).toBeVisible();
 
     // The fuel names read are listed in setup.
-    await owner.reload();
+    await owner.goto(`/administration?location=${location}`);
     await expect(setup.getByLabel('PREM fuel', { exact: true })).toHaveValue('premium');
     await setup.getByLabel('PREM fuel', { exact: true }).selectOption('diesel');
     await setup.getByRole('button', { name: 'Save fuel names' }).click();

@@ -1,0 +1,44 @@
+/* Accountant frame (owner, 19 Nov 2026): desktop first, the menu stacks above the page on a phone. */
+.accountant-shell { display: flex; flex-wrap: wrap; min-height: 100vh; background: var(--canvas); color: var(--text); }
+.accountant-nav { flex: 1 1 220px; max-width: 260px; box-sizing: border-box; padding: 1.5rem 1rem; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: .75rem; }
+.accountant-nav__brand { display: flex; flex-direction: column; padding: 0 .75rem .75rem; }
+.accountant-nav__brand span { color: var(--muted-text); font-size: var(--text-sm); }
+.accountant-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .125rem; }
+.accountant-nav a, .accountant-nav__soon { display: flex; justify-content: space-between; align-items: center; min-height: 44px; padding: 0 .75rem; border-radius: .5rem; color: var(--text); text-decoration: none; }
+.accountant-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.accountant-nav a:hover { background: var(--surface-3); }
+.accountant-nav__soon { color: var(--muted-text); }
+.accountant-nav__soon small { font-size: var(--text-xs); }
+.accountant-nav__account { margin-top: auto; }
+.accountant-main { flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 1.5rem 2rem; display: flex; flex-direction: column; gap: 1rem; max-width: 1200px; }
+.accountant-heading h1 { margin: 0; }
+.accountant-heading p { margin: .25rem 0 0; color: var(--muted-text); }
+.accountant-card h2 { margin-top: 0; font-size: var(--text-lg); }
+.accountant-entity h3 { margin: .75rem 0 .25rem; font-size: var(--text-md); }
+.accountant-entity ul, .accountant-areas { margin: 0; padding-left: 1.25rem; display: flex; flex-direction: column; gap: .25rem; }
+@media (max-width: 720px) {
+  .accountant-nav { max-width: none; border-right: 0; border-bottom: 1px solid var(--border); }
+  .accountant-main { padding: 1rem; }
+}
+
+/* Owner: Accountants page. */
+.accountants-page { display: flex; flex-direction: column; gap: 1rem; max-width: 960px; }
+.accountants-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+.accountants-group { border: 1px solid var(--border); border-radius: .5rem; padding: 1rem; margin: 0; display: flex; flex-direction: column; gap: .25rem; }
+.accountants-group legend { font-weight: 700; padding: 0 .25rem; }
+.accountants-entity { padding: .25rem 0; }
+.accountants-entity__name small { color: var(--muted-text); font-weight: 400; }
+.accountants-entity__locations { padding-left: 1.75rem; display: flex; flex-direction: column; }
+.accountants-area span { display: flex; flex-direction: column; }
+.accountants-area small { color: var(--muted-text); }
+.accountants-area--under { padding-left: 1.75rem; }
+.accountants-item__head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .75rem; align-items: flex-start; }
+.accountants-item__head h2 { margin: 0; font-size: var(--text-lg); }
+.accountants-item__head p { margin: .25rem 0 0; }
+.accountants-summary { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: .75rem 0; }
+.accountants-summary dt { color: var(--muted-text); }
+.accountants-summary dd { margin: 0; }
+.accountants-activity { list-style: none; padding: 0; margin: .5rem 0 0; display: flex; flex-direction: column; gap: .375rem; }
+.accountants-activity li { display: flex; justify-content: space-between; gap: 1rem; }
+.accountants-activity small { color: var(--muted-text); white-space: nowrap; }
+.toggle-field input[type="date"] { margin-left: .5rem; min-height: 40px; }

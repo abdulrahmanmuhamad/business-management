@@ -9,7 +9,7 @@ import { captureAllowed, sendResendEmail } from "./otp-transport";
 interface CapturedInvitation { readonly link: string; readonly capturedAt: number }
 const captured = new Map<string, CapturedInvitation>();
 
-const roleLabel: Readonly<Record<string, string>> = { employee: "an employee", manager: "a manager", partner: "a partner" };
+const roleLabel: Readonly<Record<string, string>> = { employee: "an employee", manager: "a manager", partner: "a partner", accountant: "their accountant (view and download only)" };
 
 export function invitationLink(redeemPath: string): string | undefined {
   try {

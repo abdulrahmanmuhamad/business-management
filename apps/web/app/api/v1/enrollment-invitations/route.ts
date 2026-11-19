@@ -2,6 +2,7 @@ import { createEnrollmentInvitation, listEnrollmentInvitations } from "@bm/datab
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, strictObjectBody } from "../../../../lib/api-security";
 import { authenticatedContext, policyPool } from "../../../../lib/server-context";
 import { canManageEnrollment } from "../../../../lib/enrollment-authority";
+import { sendInvitationEmail } from "../../../../lib/invitation-mail";
 import { enrollmentHeaders as headers, enrollmentMutationError, enrollmentRateLimit } from "../../../../lib/enrollment-http";
 
 
@@ -42,9 +43,12 @@ export async function POST(request: Request) {
       expiresInHours: hours,
       idempotencyKey: key
     });
+    const redeemUrl = `/enroll#token=${encodeURIComponent(created.secret)}`;
+    const emailSent = await sendInvitationEmail({
+      email: body.email, role: String(role), redeemPath: redeemUrl, expiresInHours: hours, inviterName: current.session.user.name || ""
+    });
     return Response.json({
-      id: created.id, version: created.version, expires_at: created.expires_at,
-      redeem_url: `/enroll#token=${encodeURIComponent(created.secret)}`
+      id: created.id, version: created.version, expires_at: created.expires_at, redeem_url: redeemUrl, email_sent: emailSent
     }, { status: 201, headers });
   } catch (error) { return enrollmentMutationError(error); }
 }

@@ -27,12 +27,14 @@ export function ManagerInvitesClient() {
     const form = new FormData(event.currentTarget);
     setBusy(true); setLink(''); setMessage('');
     try {
-      const result = await apiSend<{ redeem_url: string }>('/api/v1/manager-invites', 'POST', {
+      const result = await apiSend<{ redeem_url: string; email_sent?: boolean }>('/api/v1/manager-invites', 'POST', {
         email: String(form.get('email') ?? '').trim(), role: String(form.get('role')), location_id: String(form.get('location')),
         expires_in_hours: Number(form.get('expiry'))
       }, idempotencyKey('manager-invite'));
       setLink(`${window.location.origin}${result.redeem_url}`);
-      setMessage('Invitation created. This private link is shown once.'); setStep(1);
+      setMessage(result.email_sent === true
+        ? 'Invitation created and emailed. The private link is also shown here once, as a backup.'
+        : 'Invitation created, but the email could not be sent. Copy this private link now and send it to them yourself.'); setStep(1);
       await load();
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Invitation could not be created.'); }
     finally { setBusy(false); }

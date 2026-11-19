@@ -28,7 +28,9 @@ export function EnrollmentInvitationsClient() {
         expiresInHours: Number(form.get("expiry"))
       }, idempotencyKey("user-enrollment-create"));
       setLink(`${window.location.origin}${String(result.redeem_url ?? "")}`);
-      setMessage("Invitation created. This private link is shown once.");
+      setMessage(result.email_sent === true
+        ? "Invitation created and emailed. The private link is also shown here once, as a backup."
+        : "Invitation created, but the email could not be sent. Copy this private link now and send it to them yourself.");
       await load();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Invitation could not be created."); }
     finally { setBusy(false); }

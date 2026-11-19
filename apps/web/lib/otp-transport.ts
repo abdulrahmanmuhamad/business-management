@@ -23,7 +23,7 @@ export function withAuthenticationOtpDeliveryTimeout<T>(
   return deliveryDeadline.run({ deadline: now() + Math.max(1, Math.floor(timeoutMilliseconds)), now }, callback);
 }
 
-function captureAllowed(): boolean {
+export function captureAllowed(): boolean {
   return ["development", "test", "ci"].includes(process.env.BM_ENV ?? "");
 }
 
@@ -78,6 +78,27 @@ export async function sendResendAuthenticationOtp(input: {
   readonly endpoint?: string;
   readonly timeoutMs?: number;
 }): Promise<void> {
+  await sendResendEmail({
+    to: input.email,
+    subject: otpSubject(input.type),
+    text: `Use this code to continue signing in to Business Management: ${input.otp}\n\nThis code expires in 5 minutes.`,
+    from: input.from,
+    apiKey: input.apiKey,
+    ...(input.endpoint === undefined ? {} : { endpoint: input.endpoint }),
+    ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs })
+  });
+}
+
+/** One plain-text message through Resend: the same bounded request the sign-in codes use. */
+export async function sendResendEmail(input: {
+  readonly to: string;
+  readonly subject: string;
+  readonly text: string;
+  readonly from: string;
+  readonly apiKey: string;
+  readonly endpoint?: string;
+  readonly timeoutMs?: number;
+}): Promise<void> {
   const endpoint = new URL(input.endpoint ?? defaultResendEndpoint);
   if (!['http:', 'https:'].includes(endpoint.protocol)) {
     throw new Error("Authentication email could not be sent. Please try again shortly.");
@@ -85,9 +106,9 @@ export async function sendResendAuthenticationOtp(input: {
   const timeout = Math.max(1, Math.floor(input.timeoutMs ?? resendTimeoutMs));
   const payload = JSON.stringify({
     from: input.from,
-    to: [input.email],
-    subject: otpSubject(input.type),
-    text: `Use this code to continue signing in to Business Management: ${input.otp}\n\nThis code expires in 5 minutes.`
+    to: [input.to],
+    subject: input.subject,
+    text: input.text
   });
   try {
     await new Promise<void>((resolve, reject) => {

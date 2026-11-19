@@ -143,11 +143,22 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("265fff24a287bac5f464f6e2356ba5dfbf2bc30ed1e49b5c7ba9eab83f84edde");
+      .toBe("eb9825a106d99528dfaff1ff612086f3d4e936532bf3bcc869ca269a242f1313");
+    // Invitation email (owner, 18 Nov 2026) is the only change since 9931868: one optional field on the created-invitation response, and the \"open invitation\" conflict code with its message.
+    const emailParent=execFileSync('git',['show','9931868a15572c90a86f5728da9cd2b5587323f8:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(emailParent).digest('hex')).toBe('265fff24a287bac5f464f6e2356ba5dfbf2bc30ed1e49b5c7ba9eab83f84edde');
+    const withoutEmail=JSON.parse(canonical.toString('utf8'));
+    expect(withoutEmail.components.schemas.UserEnrollmentInvitationCreated.properties.email_sent).toEqual({type:'boolean',description:'True when the link was also emailed to the invited person.'});
+    Reflect.deleteProperty(withoutEmail.components.schemas.UserEnrollmentInvitationCreated.properties,'email_sent');
+    const conflict=withoutEmail.components.responses.EnrollmentConflict.content['application/json'].schema;
+    expect(conflict.properties.error.enum).toEqual(['state_conflict','idempotency_conflict','open_invitation_exists']);
+    conflict.properties.error.enum=['state_conflict','idempotency_conflict'];
+    Reflect.deleteProperty(conflict.properties,'message');
+    expect(withoutEmail).toEqual(JSON.parse(emailParent.toString('utf8')));
     // Team pay (migration 127) is the only change since d825fbb: one read path and its two schemas.
     const teamPayParent=execFileSync('git',['show','d825fbbf397e2265df6910d2f3f8fcf873001167:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(teamPayParent).digest('hex')).toBe('cfc2a045316ff52a6815780945a246fe0e32f55f62028b4d3651b41d6a28adf1');
-    const withoutTeamPay=JSON.parse(canonical.toString('utf8'));
+    const withoutTeamPay=JSON.parse(emailParent.toString('utf8'));
     expect(withoutTeamPay.paths['/locations/{locationId}/team-pay'].get.responses['200'].content['application/json'].schema).toEqual({$ref:'#/components/schemas/TeamPayPage'});
     Reflect.deleteProperty(withoutTeamPay.paths,'/locations/{locationId}/team-pay');
     Reflect.deleteProperty(withoutTeamPay.components.schemas,'TeamPay');

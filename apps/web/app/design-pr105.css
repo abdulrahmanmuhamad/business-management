@@ -214,6 +214,7 @@ td { padding: 1.0625rem .75rem; border-bottom: 1px solid var(--border); vertical
 .module-message, .ui-status, .form-message { padding: 1rem 1.125rem; border: 0; border-radius: .6875rem; background: var(--accent-soft); color: var(--accent); font-size: .75rem; line-height: 1.65; }
 .module-message--error, .ui-status--error, .ui-status--denied { background: var(--danger-bg); color: var(--danger-text); }
 .module-message--success { background: var(--success-bg); color: var(--success-text); }
+.module-message--warning { background: var(--warning-bg); color: var(--warning-text); }
 .module-message--idle { background: transparent; padding: 0; }
 .confirm-dialog { border: 1px solid var(--border); border-radius: 1.125rem; background: var(--surface); color: var(--text); box-shadow: 0 30px 90px rgb(12 37 51 / 27%); }
 .confirm-dialog::backdrop, .employee-shift-dialog::backdrop { background: rgb(13 37 55 / 40%); backdrop-filter: blur(3px); }

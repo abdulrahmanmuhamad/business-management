@@ -25,7 +25,10 @@ export function enrollmentMutationError(error: unknown): Response {
   const constraint = databaseErrorConstraint(error);
   if (code === "BM422") return Response.json({ error: "invalid_request" }, { status: 400, headers: enrollmentHeaders });
   if (code === "BM409") return Response.json({
-    error: constraint === "user_enrollment_idempotency_conflict" ? "idempotency_conflict" : "state_conflict"
+    error: constraint === "user_enrollment_idempotency_conflict" ? "idempotency_conflict"
+      : constraint === "user_enrollment_open_invitation" ? "open_invitation_exists" : "state_conflict",
+    ...(constraint === "user_enrollment_open_invitation"
+      ? { message: "This email already has an open invitation. Revoke it first if you want to send a new link." } : {})
   }, { status: 409, headers: enrollmentHeaders });
   return Response.json({ error: "forbidden" }, { status: 403, headers: enrollmentHeaders });
 }

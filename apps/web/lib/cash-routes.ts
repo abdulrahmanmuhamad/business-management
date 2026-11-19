@@ -6,6 +6,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { idempotencyKey, requireSameOrigin, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit } from "./business-rate-limit";
+import { sendInvitationEmail } from "./invitation-mail";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { authenticatedContext, policyPool } from "./server-context";
 
@@ -59,7 +60,8 @@ function refused(value: unknown): Response {
     setup_changes: [404, "Setup is not available here."],
     manager_invite: [404, "You can't invite people to this location. Ask the owner to turn on Invite people for you."],
     manager_invite_changed: [409, "This invitation changed. Reload and try again."],
-    user_enrollment_existing_membership: [409, "This person is already in the business."],
+    user_enrollment_existing_membership: [409, "This person is already in the business. Add them to the store from People instead."],
+    user_enrollment_open_invitation: [409, "This email already has an open invitation. Revoke it first if you want to send a new link."],
     user_enrollment_idempotency_conflict: [409, "This invitation was already sent with different details. Reload and try again."]
   };
   const constraint = databaseErrorConstraint(value), hit = constraint === undefined ? undefined : plain[constraint];
@@ -82,7 +84,7 @@ async function session(request: Request, write: boolean) {
     const limited = consumeBusinessMutationRateLimit({ actorUserId: value.session.user.id, tenantId: value.policy.tenantId, operation: "cash.write" });
     if (!limited.allowed) return error("RATE_LIMITED", 429, "Too many changes at once. Wait a moment and try again.");
   }
-  return { sessionId: value.session.session.id };
+  return { sessionId: value.session.session.id, inviterName: value.session.user.name || "" };
 }
 async function body(request: Request): Promise<Record<string, unknown> | null> {
   if (!posJsonRequest(request)) return null;
@@ -256,7 +258,9 @@ export async function managerInvitesPOST(request: Request): Promise<Response> {
   const email = input.email;
   return run(async () => {
     const created = await createManagerInvite(policyPool(), { sessionId: who.sessionId, email, role, locationId, expiresInHours: hours, idempotencyKey: key });
-    return { id: created.id, version: created.version, expires_at: created.expires_at, redeem_url: `/enroll#token=${encodeURIComponent(created.secret)}` };
+    const redeemUrl = `/enroll#token=${encodeURIComponent(created.secret)}`;
+    const emailSent = await sendInvitationEmail({ email, role, redeemPath: redeemUrl, expiresInHours: hours, inviterName: who.inviterName });
+    return { id: created.id, version: created.version, expires_at: created.expires_at, redeem_url: redeemUrl, email_sent: emailSent };
   }, 201);
 }
 /** POST /api/v1/manager-invites/{id}/revoke {expected_version} */

@@ -3,7 +3,7 @@ import { withApplicationTransaction } from "./pool.js";
 import { commandEnrollmentSecret, hashEnrollmentSecret } from "./enrollment.js";
 
 /**
- * Accountant access (owner, 19 Nov 2026; migration 162). The accountant is not a business membership: he reads
+ * Accountant access (owner, 19 Nov 2026; migration 165). The accountant is not a business membership: he reads
  * only through the accountant functions, and every other page and function keeps refusing him.
  */
 export const accountantAreas = ["sales", "fuel", "payouts", "receipts", "pay", "cash", "lottery_ebt"] as const;

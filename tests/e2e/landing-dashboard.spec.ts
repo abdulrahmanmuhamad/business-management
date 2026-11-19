@@ -56,7 +56,8 @@ test('Landing: owner phone and desktop, one location in full, manager without ad
     const todayCard = page.getByRole('region', { name: "Today's entries" });
     await expect(todayCard).toContainText(/In progress · \d of \d/u);
     await expect(todayCard).not.toContainText('Missing');
-    await expect(todayCard).toContainText('POS report');
+    // No POS day report has been sent at this store yet, so there is no POS row (tests/e2e/pos-reports.spec.ts).
+    await expect(todayCard).not.toContainText('POS');
     const money = page.getByRole('region', { name: 'Over / short' });
     await expect(money).toContainText('1,240.00');
     await expect(money).toContainText('+4.00');

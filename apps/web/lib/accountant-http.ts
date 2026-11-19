@@ -1,7 +1,7 @@
 import { accountantAreas, databaseErrorCode, databaseErrorConstraint, type AccountantArea, type AccountantScope } from "@bm/database";
 import { enrollmentHeaders } from "./enrollment-http";
 
-/** Owner, 19 Nov 2026: accountant access (migration 162). Only the protected primary owner manages accountants. */
+/** Owner, 19 Nov 2026: accountant access (migration 165). Only the protected primary owner manages accountants. */
 export const accountantHeaders = enrollmentHeaders;
 
 export function canManageAccountants(policy: { readonly membership?: { readonly role: string; readonly protectedPrimary: boolean } | undefined; readonly supportGrantId?: string | undefined }): boolean {

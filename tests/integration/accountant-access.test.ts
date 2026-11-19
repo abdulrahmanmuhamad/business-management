@@ -9,7 +9,7 @@ import {
   type AccountantScope
 } from "@bm/database";
 
-// Owner, 19 Nov 2026: an accountant looks at and downloads the numbers, never changes them (migration 162).
+// Owner, 19 Nov 2026: an accountant looks at and downloads the numbers, never changes them (migration 165).
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const runtimeUrl = process.env.TEST_DATABASE_URL, migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;

@@ -77,7 +77,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
     {!operations.lotteryAvailable && <p role="alert">Lottery configuration is unavailable. Reload to retry.</p>}
     {!operations.canView ? <p role="alert">Daily Operations access is unavailable. Personal history remains a separate path.</p> : <div key={`${operations.locationId}:${selected}:${selected === "pnc" ? "periods" : date}`}>
       {selected === "cash" && <OperationsClient {...operations} pncSafe={!restaurant} dailyBusinessDate={date} />}
-      {selected === "pos" && <PosReports locationId={operations.locationId} date={date} />}
+      {selected === "pos" && <PosReports locationId={operations.locationId} locationName={operations.locationName} date={date} />}
       {selected === "fuel" && <FuelLedger locationId={operations.locationId} businessDate={date} onDate={(next) => navigate(next, "fuel")} />}
       {selected === "ebt" && <EbtShifts locationId={operations.locationId} businessDate={date} timezone={operations.timezone} />}
       {selected === "lottery" && <LotteryDays locationId={operations.locationId} businessDate={date} timezone={operations.timezone} enabled={lottery.enabled} settingsVersion={lottery.version} canSettings={operations.canLotterySettings} onSettings={setLottery} onDate={(next) => navigate(next, "lottery")} />}

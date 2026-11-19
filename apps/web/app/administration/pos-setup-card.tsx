@@ -71,27 +71,35 @@ export function PosSetupCard({ locationId, locationName }: { readonly locationId
       <p className="field-note">Always on. Sent by whoever has “Sends the POS report” ticked in the shift pattern (usually the last shift).</p>
     </div>
     <div className="pos-setup__part">
-      <label className="toggle-field"><input type="checkbox" checked={tillOn} onChange={(event) => setTillOn(event.target.checked)} /> POS till (shift summary)</label>
-      <p className="field-note">Each shift uploads the till report of its registers.</p>
+      <div className="pos-setup__switch">
+        <div><h3 id={`pos-till-${locationId}`}>POS till (shift summary)</h3><p className="field-note">Each shift uploads the till report of its registers</p></div>
+        <input type="checkbox" role="switch" className="pos-switch" checked={tillOn} aria-label="POS till (shift summary)" onChange={(event) => setTillOn(event.target.checked)} />
+      </div>
       {tillOn && <>
+        <h4 className="pos-setup__sub">Registers per shift</h4>
         {setup.shifts.length === 0 && <p className="field-note">Set up the shift pattern first: registers belong to its shifts.</p>}
         {setup.shifts.map((shift) => <div key={shift.position} className="pos-setup__shift" role="group" aria-label={`${shift.label} registers`}>
           <strong>{shift.label} · {clockLabel(shift.start)} – {clockLabel(shift.end)}</strong>
           {ofShift(shift.position).map((item) => <div key={item.register_no} className="pos-setup__register">
             <span>Register {item.register_no}</span>
-            <label className="form-field">POS #<input value={item.pos_number ?? ''} maxLength={20} placeholder="Optional"
-              aria-label={`${shift.label} register ${item.register_no} POS number`} onChange={(event) => change(shift.position, item.register_no, { pos_number: event.target.value })} /></label>
-            <label className="form-field">Upload<select value={item.required ? 'required' : 'optional'} aria-label={`${shift.label} register ${item.register_no} required or optional`}
+            <input value={item.pos_number ?? ''} maxLength={20} placeholder="POS #"
+              aria-label={`${shift.label} register ${item.register_no} POS number`} onChange={(event) => change(shift.position, item.register_no, { pos_number: event.target.value })} />
+            <select value={item.required ? 'required' : 'optional'} aria-label={`${shift.label} register ${item.register_no} required or optional`}
               onChange={(event) => change(shift.position, item.register_no, { required: event.target.value === 'required' })}>
-              <option value="required">Required</option><option value="optional">Optional</option></select></label>
-            <button type="button" className="module-button module-button--secondary pos-setup__remove" onClick={() => remove(shift.position, item.register_no)} aria-label={`Remove ${shift.label} register ${item.register_no}`}>Remove</button>
+              <option value="required">Required</option><option value="optional">Optional</option></select>
+            <button type="button" className="pos-setup__remove" onClick={() => remove(shift.position, item.register_no)} aria-label={`Remove ${shift.label} register ${item.register_no}`}>✕</button>
           </div>)}
-          {ofShift(shift.position).length < 9 && <button type="button" className="module-button module-button--secondary pos-setup__add" onClick={() => add(shift.position)}>+ Add a register</button>}
+          {ofShift(shift.position).length < 9 && <button type="button" className="pos-setup__add" onClick={() => add(shift.position)}>+ Add a register</button>}
         </div>)}
         <p className="field-note">The POS number is optional and only helps people pick the right paper when there is more than one register.</p>
-        <label className="form-field">Short / over alert (USD): tell managers and the owner when a till is short or over by more than
-          <input inputMode="decimal" value={alert} placeholder="No alert" onChange={(event) => setAlert(event.target.value)} /></label>
       </>}
+    </div>
+    {tillOn && <div className="pos-setup__part">
+      <h3>Short / over alert</h3>
+      <p className="field-note">Tell managers and the owner when a till is short or over by more than</p>
+      <span className="pos-setup__money"><span aria-hidden="true">$</span><input inputMode="decimal" value={alert} placeholder="No alert" aria-label="Short / over alert (USD)" onChange={(event) => setAlert(event.target.value)} /></span>
+    </div>}
+    <div className="pos-setup__part pos-setup__save">
       <button type="button" className="module-button" disabled={busy} onClick={() => void save()}>Save</button>
       {message !== '' && <p role="status">{message}</p>}
     </div>

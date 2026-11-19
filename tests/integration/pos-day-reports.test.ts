@@ -129,13 +129,17 @@ describe("POS day report", () => {
     await readAs(sent.id, { ...dayReading, paper_date: yesterday });
     const flagged = await reviewPosDoc(pool, { sessionId: manager.session, locationId: location, docId: sent.id, action: "flag", note: "Taxes look wrong", expectedVersion: 2 });
     expect(flagged).toMatchObject({ review: "flagged", flag_note: "Taxes look wrong" });
+    expect(flagged.reviewed_by).toBeTruthy();
+    expect(flagged.reviewed_at).toMatch(/^\d{4}-\d{2}-\d{2}T/u);
     expect(await inbox(owner, "pos_flag")).toBe(1);
     expect(await inbox(closer, "pos_flag")).toBe(0);
     await expect(fixPosDoc(pool, { sessionId: closer.session, locationId: location, docId: sent.id, values: dayReading.values as NonNullable<PosReading["values"]>, expectedVersion: flagged.version }))
       .rejects.toMatchObject({ code: "BM404" });
     const values = { ...(dayReading.values as object), taxes: 4200 } as typeof dayReading.values & object;
-    const fixed = await fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id, values, expectedVersion: flagged.version });
-    expect(fixed).toMatchObject({ review: "fixed", fixed: true, fixed_by: "Olivia Owner" });
+    await expect(fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id, values, expectedVersion: flagged.version, note: "x".repeat(501) }))
+      .rejects.toMatchObject({ constraint: "pos_values" });
+    const fixed = await fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id, values, expectedVersion: flagged.version, note: "  Taxes were 42.00  " });
+    expect(fixed).toMatchObject({ review: "fixed", fixed: true, fixed_by: "Olivia Owner", fix_note: "Taxes were 42.00", reviewed_by: flagged.reviewed_by });
     expect(fixed.values).toMatchObject({ taxes: 4200 });
     expect(fixed.read_values).toMatchObject({ taxes: 4192 });
     // Bad numbers are refused.
@@ -159,7 +163,7 @@ describe("POS day report", () => {
   it("gives the Fuel page the checked report's gallons per grade, rounded to whole gallons", async () => {
     // Saved: UNLD-1 3,375.268 → Regular 3,375; PREM 549.181 → Premium 549. Any employee at the store may read them.
     await expect(readPosDayGallons(pool, { sessionId: cashier.session, locationId: location, date: today }))
-      .resolves.toMatchObject({ report: true, gallons: { regular: 3375, premium: 549 } });
+      .resolves.toMatchObject({ report: true, gallons: { regular: 3375, premium: 549 }, exact: { regular: "3375.268", premium: "549.181" } });
     // Fixed by the owner: two names for one grade add up, .5 rounds up, "Not fuel" lines are left out.
     const fixedDay = await readPosDayGallons(pool, { sessionId: owner.session, locationId: location, date: yesterday });
     expect(fixedDay).toMatchObject({ report: true, gallons: { regular: 3375, premium: 549 } });
@@ -172,7 +176,7 @@ describe("POS day report", () => {
     await fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id, expectedVersion: read.version, values: {
       ...(dayReading.values as object), grades: [{ name: "UNLD-1", grade: "regular", gallons: "100.25", cents: 1 }, { name: "UNLD", grade: "regular", gallons: "50.25", cents: 1 },
         { name: "MID", grade: "mid", gallons: "10.4", cents: 1 }, { name: "KERO", grade: "not_fuel", gallons: "9", cents: 1 }] } as NonNullable<PosReading["values"]> });
-    expect(await readPosDayGallons(pool, { sessionId: owner.session, locationId: location, date })).toEqual(expect.objectContaining({ gallons: { regular: 151, mid: 10 } }));
+    expect(await readPosDayGallons(pool, { sessionId: owner.session, locationId: location, date })).toEqual(expect.objectContaining({ gallons: { regular: 151, mid: 10 }, exact: { regular: "150.500", mid: "10.400" } }));
   });
 
   it("the day report counts for the POS report reminder", async () => {

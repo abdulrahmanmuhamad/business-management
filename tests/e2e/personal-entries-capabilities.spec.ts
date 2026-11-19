@@ -206,7 +206,7 @@ test("employee My Entries and capability-aware manager controls work on desktop 
     await expect(managerPage.getByRole("heading", { name: "Review Queue", exact: true })).toHaveCount(0);
     await managerPage.goto(`/pos?location=${locationId}`);
     // A manager with Daily operations off at the store cannot send or fix POS reports.
-    await expect(managerPage.getByText("Nothing to send here right now.", { exact: false })).toBeVisible();
+    await expect(managerPage.getByText("Nothing for you to send today.", { exact: true })).toBeVisible();
     await expect(managerPage.getByRole("button", { name: "Read the report" })).toHaveCount(0);
     const bypass = await managerContext.request.post(`/api/v1/locations/${locationId}/sales`, {
       headers: { origin: "http://localhost:3100", "content-type": "application/json", "idempotency-key": randomUUID() },

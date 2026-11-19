@@ -165,6 +165,32 @@ test('Day report and shift tills: sent, read, checked, flagged and fixed; set up
     await monaPage.goto(`/pos?location=${location}`);
     await expect(monaPage.getByRole('region', { name: 'Day report' }).getByText('$15,718.82')).toBeVisible();
 
+    // Dashboard: total sales in dollars with the scale on the left; tapping a day shows each station's number.
+    await monaPage.goto(`/?location=${location}`);
+    const sales = monaPage.getByRole('region', { name: 'Sales', exact: true });
+    await expect(sales.getByRole('img', { name: /Total sales per day/u })).toBeVisible();
+    await expect(sales.getByText(/\$15,718\.82/u).first()).toBeVisible();
+    await sales.getByRole('button', { name: 'Inside sales' }).click();
+    await expect(sales.getByText(/\$1,960\.10/u).first()).toBeVisible();
+    await monaPage.screenshot({ path: info.outputPath('manager-dashboard.png'), fullPage: true });
+
+    // Reports: POS sales and tills for a period, with downloads.
+    await monaPage.goto(`/reports?location=${location}`);
+    const posReport = monaPage.getByRole('region', { name: 'POS reports' });
+    await posReport.getByRole('button', { name: 'Generate POS report' }).click();
+    const salesReport = posReport.getByRole('region', { name: 'POS sales report' });
+    await expect(salesReport).toContainText('$15,718.82');
+    await expect(salesReport).toContainText('Regular');
+    await posReport.getByRole('button', { name: 'Tills · short / over' }).click();
+    await posReport.getByRole('button', { name: 'Generate POS report' }).click();
+    const tillReport = posReport.getByRole('region', { name: 'Tills short and over report' });
+    await expect(tillReport).toContainText('Moataz');
+    await expect(tillReport).toContainText('Short $4.52');
+    const download = monaPage.waitForEvent('download');
+    await posReport.getByRole('link', { name: 'Download Excel' }).click();
+    expect((await download).suggestedFilename()).toMatch(/^pos-tills-.*\.xlsx$/u);
+    await monaPage.screenshot({ path: info.outputPath('manager-reports.png'), fullPage: true });
+
     // The fuel names read are listed in setup.
     await owner.goto(`/administration?location=${location}`);
     await expect(setup.getByLabel('PREM fuel', { exact: true })).toHaveValue('premium');

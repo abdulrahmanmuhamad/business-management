@@ -77,14 +77,14 @@ describe("landing page", () => {
     const view = await landingLocation(pool, { sessionId: owner, locationId: location, date: today, owner: true, advances });
     expect(view.in_progress).toBe(true);
     expect(view.entries.find((entry) => entry.key === "lottery")?.state).toBe("in_progress");
-    expect(view.entries.find((entry) => entry.key === "pos")?.state).toBe("soon");
+    // No POS day report sent here yet: no POS entry (tests/integration/pos-day-reports.test.ts covers it).
+    expect(view.entries.find((entry) => entry.key === "pos")).toBeUndefined();
     const missed = view.needs.find((need) => need.key === "lottery");
     expect(missed).toMatchObject({ tone: "missing", since: day(-2), days: 1 });
     // Photos come with the numbers now, so saved days have them.
     expect(view.needs.find((need) => need.key === "lottery_photos")).toBeUndefined();
     expect(view.money_date).toBe(day(-1));
     expect(view.money?.rows.find((row) => row.key === "lotto")).toMatchObject({ register_cents: 123_600, actual_cents: 124_000, diff_cents: 400 });
-    expect(view.money?.rows.find((row) => row.key === "pos")?.soon).toBe(true);
     expect(view.money?.total_cents).toBe(400);
     expect(view.advances).not.toBeNull();
 
@@ -150,7 +150,7 @@ describe("sales chart and past sales", () => {
     // The Fuel page's own number wins over the uploaded one for the same day.
     expect(series?.buckets.find((bucket) => bucket.key === day(-2))?.gallons.total).toBe(1_200);
     expect(series?.compare?.find((bucket) => bucket.key === lastYear)).toMatchObject({ uploaded: true, gallons: expect.objectContaining({ total: 1_000 }) });
-    expect(chart.available).toEqual({ gallons: true, gas_dollars: false, inside: false });
+    expect(chart.available).toEqual({ gallons: true, gas_dollars: true, inside: true });
     const uploads = await listSalesHistoryUploads(pool, { sessionId: owner, locationId: location });
     expect(uploads.uploads[0]).toMatchObject({ filename: "past.csv", rows: 2 });
     await undoSalesHistoryUpload(pool, { sessionId: owner, locationId: location, uploadId: saved.id });

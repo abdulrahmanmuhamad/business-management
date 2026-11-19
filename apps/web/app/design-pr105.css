@@ -1165,3 +1165,9 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .fuel-ledger__differs-text { overflow-wrap: anywhere; }
 .fuel-ledger__differs { border: 0; border-radius: 999px; padding: 2px 8px; background: var(--warning-bg); color: var(--warning-text); font-size: 12px; font-weight: 700; cursor: pointer; min-height: 0; }
 .fuel-ledger__differs-text { font-size: 12px; color: var(--warning-text); font-weight: 600; }
+
+/* Reports: POS sales and tills (owner, 18 Nov 2026) */
+.pos-report { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.pos-report h2, .pos-report h3 { margin: 0; }
+.pos-report__form { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); align-items: end; }
+.pos-report__form .ld-seg { grid-column: 1 / -1; }

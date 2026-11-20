@@ -690,7 +690,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "FROM pg_proc AS procedure JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
       "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
-      "OR procedure.proname IN ('accountant_mail_claim','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','doc_fuel_due','doc_fuel_save','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle'," +
+      "OR procedure.proname IN ('accountant_mail_claim','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
       "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop')) ORDER BY procedure.proname"
     );
@@ -702,6 +702,8 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "cash_weekend_autoconvert",
       // Documents: the monthly fuel reconciliation (owner, 16 Nov 2026).
       "doc_fuel_due", "doc_fuel_save",
+      // Fuel delivery invoices are read by the worker (owner, 19 Nov 2026).
+      "fuel_invoice_read_claim", "fuel_invoice_read_fail", "fuel_invoice_read_settle",
       // Guest employees whose end time has passed lose their access (owner, 15 Nov 2026).
       "guest_end_due",
       "notification_dispatch_claim", "notification_dispatch_healthy", "notification_dispatch_settle", "notification_process_event", "notification_schedule_pos_reminders", "notification_schedule_void",

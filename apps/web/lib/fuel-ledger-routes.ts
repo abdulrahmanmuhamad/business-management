@@ -1,5 +1,5 @@
 import {
-  readFuelEarnings, saveFuelEarnings, addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
+  readFuelEarnings, saveFuelEarnings, readFuelInvoice, saveFuelInvoice, listFuelInvoices, type FuelInvoiceLine, addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
   changeFuelLedgerStart, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
@@ -10,7 +10,7 @@ import { renderFuelLedgerCsv, renderFuelLedgerPdf } from "./fuel-ledger-export";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { policyPool } from "./server-context";
 
-type Params = { params: Promise<{ locationId: string; deliveryId?: string; photoId?: string }> };
+type Params = { params: Promise<{ locationId: string; deliveryId?: string; photoId?: string; recordId?: string }> };
 const PRODUCTS: readonly FuelProduct[] = ["regular", "premium", "diesel", "mid"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/u, MONTH = /^\d{4}-\d{2}$/u;
 const isProduct = (value: unknown): value is FuelProduct => typeof value === "string" && (PRODUCTS as readonly string[]).includes(value);
@@ -36,7 +36,13 @@ function refused(value: unknown): Response {
     fuel_ledger_last_photo: [422, "A delivery keeps at least one invoice photo. Add the new one first."],
     fuel_model_start: [422, "A change starts on the 1st of a month that is not closed."],
     fuel_rates_start: [422, "Pick when the new rates start."],
-    fuel_rate_value: [422, "A commission is dollars per gallon with up to 4 decimals, for example $0.0800."]
+    fuel_rate_value: [422, "A commission is dollars per gallon with up to 4 decimals, for example $0.0800."],
+    fuel_invoice_total: [422, "The lines do not add up to the total."],
+    fuel_invoice_lines: [422, "Check the invoice lines: each needs a grade or a name, and numbers."],
+    fuel_invoice_amount: [422, "Each line needs its amount."],
+    fuel_invoice_header: [422, "Write the supplier and the invoice number."],
+    fuel_invoice_commission: [422, "This station earns a commission on that day, so the delivery has no cost."],
+    fuel_invoice_conflict: [409, "Someone saved this invoice meanwhile. Reload and check it."]
   };
   const hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) return success({ code: hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", request_id: randomUUID(), message: hit[1] }, hit[0]);
@@ -45,11 +51,12 @@ function refused(value: unknown): Response {
 
 async function context(request: Request, params: Params["params"]) {
   const value = await current(request); if (value instanceof Response) return value;
-  const { locationId, deliveryId, photoId } = await params;
-  if (uuidString(locationId) === null || (deliveryId !== undefined && uuidString(deliveryId) === null) || (photoId !== undefined && uuidString(photoId) === null)) return failure({ code: "BM404" });
+  const { locationId, deliveryId, photoId, recordId } = await params;
+  if (uuidString(locationId) === null || (deliveryId !== undefined && uuidString(deliveryId) === null) || (photoId !== undefined && uuidString(photoId) === null)
+    || (recordId !== undefined && uuidString(recordId) === null)) return failure({ code: "BM404" });
   if (value.policy.supportGrantId !== undefined) return failure({ code: "BM404" });
   const role = value.policy.membership?.role;
-  return { sessionId: value.session.session.id, locationId, deliveryId, photoId, owner: role === "primary_owner" || role === "partner" };
+  return { sessionId: value.session.session.id, locationId, deliveryId, photoId, recordId, owner: role === "primary_owner" || role === "partner" };
 }
 async function body(request: Request): Promise<Record<string, unknown> | null> {
   if (new URL(request.url).searchParams.size !== 0 || !posJsonRequest(request)) return null;
@@ -282,5 +289,52 @@ export async function fuelEarningsPUT(request: Request, { params }: Params) {
     return success(await saveFuelEarnings(policyPool(), ctx.sessionId, ctx.locationId, {
       model: input.model as "buy_sell" | "commission", model_starts_on: input.model_starts_on as string | null,
       rates: rates as { product: FuelProduct; rate_e4: number }[], rates_start_on: input.rates_start_on as string | null }));
+  } catch (e) { return refused(e); }
+}
+
+/** GET ?from&through: each delivery record's cost at a buy-and-sell station ("Cost missing"). Migration 169. */
+export async function fuelInvoicesGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, from = query.get("from"), through = query.get("through");
+  if ([...query.keys()].some((key) => key !== "from" && key !== "through") || !isDate(from) || !isDate(through)) return invalid();
+  try { return success(await listFuelInvoices(policyPool(), ctx.sessionId, ctx.locationId, from, through)); }
+  catch (e) { return refused(e); }
+}
+
+/** GET one delivery invoice (owner, partner or a manager of the station). */
+export async function fuelInvoiceGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  if (new URL(request.url).searchParams.size !== 0 || ctx.recordId === undefined) return invalid();
+  try { return success(await readFuelInvoice(policyPool(), ctx.sessionId, ctx.locationId, ctx.recordId)); }
+  catch (e) { return refused(e); }
+}
+
+const whole = (value: unknown, max: number) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max;
+const optionalWhole = (value: unknown, max: number) => value === undefined || value === null || whole(value, max);
+function invoiceLine(value: unknown): FuelInvoiceLine | null {
+  if (!record(value) || !["fuel", "tax"].includes(String(value.kind))) return null;
+  const allowed = new Set(["kind", "product", "label", "gallons_e3", "price_e6", "amount_cents"]);
+  if (Object.keys(value).some((key) => !allowed.has(key)) || !whole(value.amount_cents, 100_000_000_000)
+    || !optionalWhole(value.gallons_e3, 100_000_000_000) || !optionalWhole(value.price_e6, 100_000_000_000)) return null;
+  if (value.kind === "fuel" && !isProduct(value.product)) return null;
+  if (value.kind === "tax" && (typeof value.label !== "string" || value.label.trim().length < 1 || value.label.length > 80)) return null;
+  return value as unknown as FuelInvoiceLine;
+}
+
+/** PUT { expected_version, supplier, invoice_number, due_date, lines, total_cents, note }: save the invoice cost. */
+export async function fuelInvoicePUT(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (input === null || ctx.recordId === undefined || !keys(input, "due_date,expected_version,invoice_number,lines,note,supplier,total_cents")
+    || !Number.isSafeInteger(input.expected_version) || typeof input.supplier !== "string" || input.supplier.length > 120
+    || typeof input.invoice_number !== "string" || input.invoice_number.length > 60 || !(input.due_date === null || isDate(input.due_date))
+    || typeof input.note !== "string" || input.note.length > 2000 || !whole(input.total_cents, 100_000_000_000)
+    || !Array.isArray(input.lines) || input.lines.length > 30) return invalid();
+  const lines = input.lines.map(invoiceLine);
+  if (lines.some((line) => line === null)) return invalid();
+  try {
+    return success(await saveFuelInvoice(policyPool(), ctx.sessionId, ctx.locationId, ctx.recordId, {
+      expected_version: Number(input.expected_version), supplier: input.supplier, invoice_number: input.invoice_number,
+      due_date: input.due_date as string | null, lines: lines as FuelInvoiceLine[], total_cents: Number(input.total_cents), note: input.note }));
   } catch (e) { return refused(e); }
 }

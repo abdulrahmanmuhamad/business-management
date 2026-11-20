@@ -54,6 +54,8 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
   const [problem, setProblem] = useState<string | null>(null);
   const [deliveryOpen, setDeliveryOpen] = useState(false);
   const [invoice, setInvoice] = useState<{ readonly date: string; readonly product: FuelProduct } | null>(null);
+  // Delivery invoice cost (owner, 19 Nov 2026; migration 169): "Cost missing" until a manager or the owner adds it.
+  const [costs, setCosts] = useState<DeliveryCosts | null>(null);
 
   const through = useMemo(() => [businessDate, lastDay(month)].sort()[1] ?? businessDate, [businessDate, month]);
   // Only the newest request may change the page: a slow answer for an earlier day never replaces the current one.
@@ -70,6 +72,11 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     }
   }, [root, through]);
   useEffect(() => { const first = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(first); }, [load]);
+  const costsFrom = [`${month}-01`, `${monthOf(businessDate)}-01`].sort()[0] ?? `${month}-01`;
+  const loadCosts = useCallback(async () => {
+    try { setCosts(await apiGet<DeliveryCosts>(`/api/v1/locations/${locationId}/fuel-invoices?from=${costsFrom}&through=${through}`)); } catch { setCosts(null); }
+  }, [locationId, costsFrom, through]);
+  useEffect(() => { const first = window.setTimeout(() => void loadCosts(), 0); return () => window.clearTimeout(first); }, [loadCosts, data]);
 
   if (problem !== null && data === null) return <section className="module-card" aria-label="Fuel"><h2>Fuel</h2><p role="alert">{problem}</p>
     <button type="button" className="module-button module-button--secondary" onClick={() => void load()}>Try again</button></section>;
@@ -92,6 +99,7 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
       </div>
     </div>
 
+    {costs !== null && costs.can_manage && <CostMissing locationId={locationId} costs={costs} />}
     {missingStarts.length > 0 && <StartingInventory root={root} products={missingStarts} canManage={data.can_manage} today={data.today} onSaved={load} />}
     {started && <Tanks data={data} date={date} />}
     {started && <DayEntry key={`${businessDate}:${data.days.filter((day) => day.business_date === businessDate).map((day) => `${day.product}${day.updated_at}`).join()}`}
@@ -99,10 +107,29 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs}
       onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
     {started && data.can_change_start === true && <ChangeStart root={root} data={data} onSaved={load} />}
-    {invoice !== null && <InvoiceViewer root={root} data={data} date={invoice.date} product={invoice.product} onClose={() => setInvoice(null)} onSaved={load} />}
+    {invoice !== null && <InvoiceViewer root={root} data={data} date={invoice.date} product={invoice.product} costs={costs} locationId={locationId} onClose={() => setInvoice(null)} onSaved={load} />}
     {deliveryOpen && <DeliveryDialog root={root} locationId={locationId} data={data} date={businessDate} onClose={() => setDeliveryOpen(false)}
       onSaved={async () => { await load(); toast.success("Delivery recorded."); }} />}
     {problem !== null && <p className="module-message module-message--error" role="alert">{problem}</p>}
+  </section>;
+}
+
+interface DeliveryCosts {
+  readonly can_manage: boolean;
+  readonly items: readonly { readonly record_id: string; readonly business_date: string; readonly cost_state: "missing" | "saved"; readonly total_cents: number | null; readonly read_state: string }[];
+}
+const invoiceHref = (locationId: string, record: string) => `/operations/invoice?location=${locationId}&record=${record}`;
+const money = (cents: number) => `$${Math.trunc(cents / 100).toLocaleString("en-US")}.${String(cents % 100).padStart(2, "0")}`;
+
+/** Deliveries whose invoice cost is not added yet (owner and managers, buy-and-sell stations). */
+function CostMissing({ locationId, costs }: { readonly locationId: string; readonly costs: DeliveryCosts }) {
+  const missing = costs.items.filter((item) => item.cost_state === "missing");
+  if (missing.length === 0) return null;
+  return <section className="module-card fuel-ledger__costs" aria-labelledby="fuel-costs-h">
+    <h2 id="fuel-costs-h">Cost missing</h2>
+    <p className="field-note">Upload the invoice and add the cost of {missing.length === 1 ? "this delivery" : `these ${missing.length} deliveries`}.</p>
+    <ul>{missing.map((item) => <li key={item.record_id}><span>Delivery {longDate(item.business_date)}{item.read_state === "reading" ? " · reading the invoice photo…" : ""}</span>
+      <a className="text-link" href={invoiceHref(locationId, item.record_id)}>Add the invoice cost</a></li>)}</ul>
   </section>;
 }
 
@@ -378,8 +405,9 @@ function DeliveryDialog({ root, locationId, data, date, onClose, onSaved }: {
 }
 
 /** The invoice behind a number in column B: its photos, what was entered, and what an owner or manager changed. */
-function InvoiceViewer({ root, data, date, product, onClose, onSaved }: {
+function InvoiceViewer({ root, data, date, product, costs, locationId, onClose, onSaved }: {
   readonly root: string; readonly data: LedgerData; readonly date: string; readonly product: FuelProduct;
+  readonly costs: DeliveryCosts | null; readonly locationId: string;
   readonly onClose: () => void; readonly onSaved: () => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -430,7 +458,11 @@ function InvoiceViewer({ root, data, date, product, onClose, onSaved }: {
     {records.map((record) => {
       const inRecord = deliveries.filter((item) => (item.record_id ?? item.id) === record);
       const photos = data.photos.filter((item) => item.record_id === record);
+      const cost = costs?.items.find((item) => item.record_id === record);
       return <section key={record} className="fuel-ledger__invoice-record" aria-label="Invoice">
+        {cost !== undefined && <p className="fuel-ledger__cost">{cost.cost_state === "saved" && cost.total_cents !== null
+          ? <>Invoice cost <strong>{money(cost.total_cents)}</strong>{costs?.can_manage ? <> · <a className="text-link" href={invoiceHref(locationId, record)}>Open the invoice</a></> : null}</>
+          : <><span className="fuel-ledger__cost-missing">Cost missing</span>{costs?.can_manage ? <> · <a className="text-link" href={invoiceHref(locationId, record)}>Add the invoice cost</a></> : null}</>}</p>}
         <p className="field-note">{inRecord.map((item) => `${PRODUCT_LABEL[item.product]} net ${gallons(item.net)}`).join(" · ")}{" "}
           {data.deliveries.filter((item) => item.record_id === record && item.id !== inRecord[0]?.id && !(item.business_date === date && item.product === product)).map((item) => `· same invoice: ${PRODUCT_LABEL[item.product]} net ${gallons(item.net)}`).join(" ")}</p>
         {photos.length === 0 ? <p className="module-message" role="status">No invoice photo on file for this delivery.{data.can_manage ? " Add one below." : " Ask a manager to add it."}</p>

@@ -25,6 +25,7 @@ export function pageTitle(pathname: string, search: string, role: ShellRole): st
   if (pathname === "/vendors") return "Vendors";
   if (pathname === "/operations") return operationsModules[query.get("module") ?? ""] ?? (employee ? "Transactions" : "Operations");
   if (pathname === "/administration") return query.get("screen") === "pattern" ? "Shift pattern" : administrationViews[query.get("view") ?? ""] ?? "Administration";
+  if (pathname === "/operations/invoice") return "Delivery invoice";
   if (pathname === "/pos") return "POS reports";
   if (pathname === "/my-entries") return "My entries";
   if (pathname === "/schedule") return employee ? "My schedule" : "Schedule";

@@ -1,5 +1,5 @@
 import {
-  addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
+  readFuelEarnings, saveFuelEarnings, addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
   changeFuelLedgerStart, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
@@ -33,7 +33,10 @@ function refused(value: unknown): Response {
     fuel_ledger_photo_required: [422, "Attach a photo of the delivery invoice."],
     fuel_ledger_photo: [422, "An invoice photo is not ready yet. Wait until it finishes uploading, or take it again."],
     fuel_ledger_photo_used: [409, "That photo is already attached to a delivery."],
-    fuel_ledger_last_photo: [422, "A delivery keeps at least one invoice photo. Add the new one first."]
+    fuel_ledger_last_photo: [422, "A delivery keeps at least one invoice photo. Add the new one first."],
+    fuel_model_start: [422, "A change starts on the 1st of a month that is not closed."],
+    fuel_rates_start: [422, "Pick when the new rates start."],
+    fuel_rate_value: [422, "A commission is dollars per gallon with up to 4 decimals, for example $0.0800."]
   };
   const hit = constraint === undefined ? undefined : plain[constraint];
   if (hit) return success({ code: hit[0] === 409 ? "STATE_CONFLICT" : "INVALID_FIELDS", request_id: randomUUID(), message: hit[1] }, hit[0]);
@@ -254,5 +257,30 @@ export async function fuelLedgerExportGET(request: Request, { params }: Params) 
       "content-type": format === "csv" ? "text/csv; charset=utf-8" : "application/pdf",
       "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store, private", "x-content-type-options": "nosniff"
     } });
+  } catch (e) { return refused(e); }
+}
+
+/** Settings → Fuel (owner, 19 Nov 2026; migration 168): how this station earns from gas. */
+export async function fuelEarningsGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  if (new URL(request.url).searchParams.size !== 0) return invalid();
+  try { return success(await readFuelEarnings(policyPool(), ctx.sessionId, ctx.locationId)); }
+  catch (e) { return refused(e); }
+}
+
+/** PUT { model, model_starts_on: "YYYY-MM-01" | null, rates: [{ product, rate_e4 }], rates_start_on: date | null } */
+export async function fuelEarningsPUT(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  const rates = input?.rates;
+  if (input === null || !keys(input, "model,model_starts_on,rates,rates_start_on") || !["buy_sell", "commission"].includes(String(input.model))
+    || !(input.model_starts_on === null || isDate(input.model_starts_on)) || !(input.rates_start_on === null || isDate(input.rates_start_on))
+    || !Array.isArray(rates) || rates.length > 4 || !rates.every((item) => record(item) && keys(item, "product,rate_e4") && isProduct(item.product)
+      && typeof item.rate_e4 === "number" && Number.isInteger(item.rate_e4) && item.rate_e4 >= 0 && item.rate_e4 <= 99_999)
+    || new Set(rates.map((item) => (item as { product: string }).product)).size !== rates.length) return invalid();
+  try {
+    return success(await saveFuelEarnings(policyPool(), ctx.sessionId, ctx.locationId, {
+      model: input.model as "buy_sell" | "commission", model_starts_on: input.model_starts_on as string | null,
+      rates: rates as { product: FuelProduct; rate_e4: number }[], rates_start_on: input.rates_start_on as string | null }));
   } catch (e) { return refused(e); }
 }

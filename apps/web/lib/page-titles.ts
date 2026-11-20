@@ -32,6 +32,7 @@ export function pageTitle(pathname: string, search: string, role: ShellRole): st
   if (pathname === "/pay") return employee ? "My pay" : "Pay";
   if (pathname === "/reports") return "Reports";
   if (pathname === "/settings") return "Location settings";
+  if (pathname === "/settings/fuel") return "Fuel earnings";
   if (pathname === "/workspace") return "My workspace";
   if (pathname === "/notifications") return "Notifications";
   if (pathname === "/account/security") return employee ? "My account" : "Account security";

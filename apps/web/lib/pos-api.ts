@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from "node:crypto";
 import {
   OperationsConflictError,
@@ -143,6 +144,7 @@ export function posRateLimitError(seconds: number) {
 }
 
 export function posDatabaseError(error: unknown, exactNotFound = false): Response {
+  const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
   if (error instanceof OperationsConflictError) {
     return posError(error.conflictKind, 409, error.conflictKind === "STATE_CONFLICT"
       ? "The POS source conflicts with current state." : "The idempotency key conflicts with another request.");

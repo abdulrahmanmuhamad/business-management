@@ -1,0 +1,126 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  addTenantMembership, assignLocation, claimAccountantMail, closeMonthAgain, createDatabasePool, createTenantFoundation, databaseErrorConstraint,
+  inviteAccountant, provisionIdentity, provisionTenantPrimaryOwner, readAccountantChanges, readFuelLedger, readMonthChanges, readMonthsOverview,
+  redeemEnrollmentInvitation, reopenMonth, saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, settleAccountantMail, startMonthClosing
+} from "@bm/database";
+
+// Owner, 19 Nov 2026: a month closes 36 h after its last day; only the owner reopens it (migration 166).
+const envFile = resolve(process.cwd(), ".env");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+const runtimeUrl = process.env.TEST_DATABASE_URL, migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+if (runtimeUrl === undefined || migrationUrl === undefined) throw new Error("Tests require isolated test database URLs.");
+process.env.BETTER_AUTH_SECRET ??= "synthetic-test-secret-synthetic-test-secret";
+const workerUrl = process.env.TEST_WORKER_DATABASE_URL;
+if (workerUrl === undefined) throw new Error("Tests require the isolated worker database URL.");
+const pool = createDatabasePool(runtimeUrl), inspect = createDatabasePool(migrationUrl), worker = createDatabasePool(workerUrl);
+const tenant = randomUUID(), llc = randomUUID(), station = randomUUID();
+let ownerUser = "", ownerPasskey = "", ownerOtp = "", managerSession = "", accountantSession = "";
+let closedDay = "", closedMonth = "", today = "";
+afterAll(async () => { await Promise.all([pool.end(), inspect.end(), worker.end()]); });
+
+async function session(userId: string, method: "passkey" | "email_otp", selected: string | null = tenant): Promise<string> {
+  const id = randomUUID();
+  await pool.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+    VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours',$4,statement_timestamp(),$5)`, [id, userId, randomUUID().replaceAll("-", ""), method, selected]);
+  return id;
+}
+async function refused(work: Promise<unknown>): Promise<string | undefined> {
+  try { await work; } catch (caught) { return databaseErrorConstraint(caught) ?? (caught as { code?: string }).code; }
+  return undefined;
+}
+const sold = (sessionId: string, value: number) => saveFuelLedgerDay(pool, { sessionId, locationId: station, businessDate: closedDay, entries: [{ product: "regular", field: "sold", value }] });
+const monthOf = (offset: number) => { const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + offset); return d.toISOString().slice(0, 10); };
+
+beforeAll(async () => {
+  await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: llc, locationId: station, tenantName: "Synthetic month close", legalEntityName: "LLC [month]",
+    locationName: "Liberty [month]", locationType: "gas_station", timezone: "America/New_York", currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
+  ownerUser = await provisionIdentity(pool, { email: `month-owner-${randomUUID()}@example.test`, name: "Olivia Owner", emailVerified: true });
+  await provisionTenantPrimaryOwner(pool, tenant, ownerUser);
+  ownerPasskey = await session(ownerUser, "passkey");
+  ownerOtp = await session(ownerUser, "email_otp");
+  const managerUser = await provisionIdentity(pool, { email: `month-manager-${randomUUID()}@example.test`, name: "Mohamed", emailVerified: true });
+  const manager = await addTenantMembership(pool, { tenantId: tenant, actorUserId: ownerUser, subjectUserId: managerUser, role: "manager", idempotencyKey: randomUUID() });
+  await assignLocation(pool, { tenantId: tenant, actorUserId: ownerUser, membershipId: manager, locationId: station, role: "manager", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+  managerSession = await session(managerUser, "passkey");
+  today = (await readFuelLedger(pool, { sessionId: ownerPasskey, locationId: station, throughDate: "2026-01-01" })).today;
+  closedMonth = monthOf(-2); closedDay = closedMonth;
+  await saveFuelLedgerSettings(pool, { sessionId: ownerPasskey, locationId: station, expectedVersion: 0, dieselEnabled: false, midMode: "split", capacities: { regular: 12000, premium: 10000, diesel: null, mid: null } });
+  await setFuelLedgerStart(pool, { sessionId: ownerPasskey, locationId: station, starts: (["regular", "premium"] as const).map(product => ({ product, start_date: monthOf(-3), opening: 5000 })) });
+  // The accountant for this station.
+  const to = `month-acct-${randomUUID()}@example.test`;
+  const invited = await inviteAccountant(pool, { sessionId: ownerPasskey, email: to, expiresInHours: 24, idempotencyKey: randomUUID(),
+    scope: { legal_entities: [llc], locations: [], areas: ["fuel", "sales"], show_pay_rates: false, ends_on: null } });
+  const user = await pool.query<{ id: string }>("UPDATE bm_auth.users SET email_verified = true WHERE email = $1 RETURNING id", [to]);
+  accountantSession = await session(user.rows[0]?.id ?? "", "email_otp", null);
+  await redeemEnrollmentInvitation(pool, accountantSession, invited.secret, randomUUID());
+});
+
+describe("closing months", () => {
+  it("a business without a closing start is never closed; starting closes from this month on", async () => {
+    await sold(ownerPasskey, 100);
+    expect((await readMonthsOverview(pool, ownerPasskey)).starts_with).toBeNull();
+    expect((await startMonthClosing(pool, ownerPasskey)).starts_with).toBe(monthOf(0));
+    await sold(ownerPasskey, 101);
+    // Move the start back (as the migration did for existing businesses) so older months close.
+    const c = await inspect.connect();
+    try {
+      await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+      await c.query("UPDATE bm.month_close_settings SET starts_with = $1::date WHERE tenant_id = $2", [monthOf(-3), tenant]);
+      await c.query("COMMIT");
+    } finally { c.release(); }
+  });
+
+  it("closes 36 hours after the last day ends, in the station's time zone", async () => {
+    const value = await inspect.query<{ at: Date }>("SELECT bm.month_closes_at($1, $2, DATE '2026-10-01') AS at", [tenant, station]);
+    expect(value.rows[0]?.at.toISOString()).toBe("2026-11-02T17:00:00.000Z");
+  });
+
+  it("nobody can change a closed month, the owner included", async () => {
+    expect(await refused(sold(ownerPasskey, 102))).toBe("month_closed");
+    const overview = await readMonthsOverview(pool, ownerPasskey);
+    const cell = overview.months.find(month => month.month === closedMonth)?.cells[0];
+    expect(cell).toMatchObject({ location_id: station, closed: true, reopening: null });
+    expect(overview.months.find(month => month.month === monthOf(0))?.cells[0]?.closed).toBe(false);
+  });
+
+  it("only the owner reopens, with a fresh passkey sign-in and a reason", async () => {
+    expect(await refused(reopenMonth(pool, { sessionId: managerSession, locationId: station, month: closedMonth, reason: "Fix", managersMayFix: false }))).toBe("BM403");
+    expect(await refused(reopenMonth(pool, { sessionId: ownerOtp, locationId: station, month: closedMonth, reason: "Invoice typed wrong", managersMayFix: false }))).toBe("month_reopen_passkey");
+    expect(await refused(reopenMonth(pool, { sessionId: ownerPasskey, locationId: station, month: closedMonth, reason: " ", managersMayFix: false }))).toBe("BM422");
+    expect(await refused(reopenMonth(pool, { sessionId: ownerPasskey, locationId: station, month: monthOf(0), reason: "Not closed yet", managersMayFix: false }))).toBe("month_not_closed");
+    const opened = await reopenMonth(pool, { sessionId: ownerPasskey, locationId: station, month: closedMonth, reason: "Invoice typed wrong", managersMayFix: false });
+    expect(opened.reopened).toHaveLength(1);
+    await sold(ownerPasskey, 104);
+    await sold(ownerPasskey, 105);
+    const cell = (await readMonthsOverview(pool, ownerPasskey)).months.find(month => month.month === closedMonth)?.cells[0];
+    expect(cell?.reopening).toMatchObject({ reason: "Invoice typed wrong", managers_may_fix: false });
+    expect(cell?.reopening?.changes).toBeGreaterThanOrEqual(2);
+    const changes = await readMonthChanges(pool, ownerPasskey, station, closedMonth);
+    expect(changes.items[0]).toMatchObject({ who: "Olivia Owner", why: "Invoice typed wrong", business_date: closedDay });
+
+    // The accountant sees the change and gets one email for the reopening.
+    const seen = await readAccountantChanges(pool, accountantSession);
+    expect(seen.items[0]).toMatchObject({ location: "Liberty [month]", month: closedMonth, why: "Invoice typed wrong" });
+    // Other test businesses may have emails waiting too: drain the queue and count this business's.
+    const ours: string[] = [];
+    for (let mail = await claimAccountantMail(worker); mail !== null; mail = await claimAccountantMail(worker)) {
+      if (mail.tenant_id === tenant) ours.push(mail.email);
+      expect(await settleAccountantMail(worker, { id: mail.id, token: mail.token, outcome: "accepted" })).toBe(true);
+    }
+    expect(ours).toHaveLength(1);
+    expect(ours[0]).toMatch(/^month-acct-/u);
+
+    // Closing again locks it at once.
+    expect(await closeMonthAgain(pool, ownerPasskey, opened.reopened[0]?.id ?? "")).toEqual({ state: "closed" });
+    expect(await refused(sold(ownerPasskey, 106))).toBe("month_closed");
+
+    // A second reopening (all stations) records whether managers may fix too.
+    await reopenMonth(pool, { sessionId: ownerPasskey, locationId: null, month: closedMonth, reason: "Late delivery", managersMayFix: true });
+    expect((await readMonthsOverview(pool, ownerPasskey)).months.find(month => month.month === closedMonth)?.cells[0]?.reopening)
+      .toMatchObject({ reason: "Late delivery", managers_may_fix: true, changes: 0 });
+  });
+});

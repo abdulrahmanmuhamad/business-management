@@ -55,6 +55,7 @@ function refused(value: unknown): Response {
     bank_fields: [422, "Check the bank name, the type and the account number (digits only)."],
     bank_duplicate: [409, "This bank account is already added."],
     bank_missing: [404, "Pick a bank account that is still active."],
+    month_closed: [409, "This month is closed. Only the owner can reopen it (Reports, Months)."],
     manager_access: [404, "This person is not an active manager at this location."],
     manager_access_area: [422, "Pick an area to switch."],
     setup_changes: [404, "Setup is not available here."],

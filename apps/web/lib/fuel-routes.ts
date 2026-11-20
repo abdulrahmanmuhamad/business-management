@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { largeAmountConfirmed } from "./operations-api";
 import { randomUUID } from "node:crypto";
 import { configureFuel, databaseErrorCode,databaseErrorConstraint, discoverFuel, getFuelDay, getFuelTankCapacities, getFuelWorksheet, mutateFuel, saveFuelDay, setFuelTankCapacity, type FuelAction, type FuelCollection } from "@bm/database";
@@ -13,6 +14,7 @@ const headers={"cache-control":"no-store, private",pragma:"no-cache"};
 export const success=(value:unknown,status=200)=>Response.json(value,{status,headers});
 export const error=(code:string,status:number)=>success({code,request_id:randomUUID(),message:"The requested Fuel operation is unavailable."},status);
 export function failure(value:unknown){
+  const monthClosed = monthClosedResponse(value); if (monthClosed) return monthClosed;
   const code=databaseErrorCode(value);
   if(databaseErrorConstraint(value)==="fuel_idempotency_conflict")return error("IDEMPOTENCY_CONFLICT",409);
   if(["BM404","42501","23503"].includes(code))return error("NOT_FOUND",404);

@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   OperationsConflictError,
@@ -138,6 +139,7 @@ export function payrollRateLimitError(seconds: number) {
   return payrollError("RATE_LIMITED", 429, "Too many payroll requests.", { "retry-after": Math.max(1, Math.ceil(seconds)).toString() });
 }
 export function payrollDatabaseError(error: unknown, detail = false): Response {
+  const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
   if (error instanceof OperationsConflictError) return payrollError(error.conflictKind, 409, "The request conflicts with current payroll state.");
   if (error instanceof TypeError || error instanceof RangeError) return payrollError("INVALID_FIELDS", 422, "Payroll fields are not semantically valid.");
   switch (databaseErrorCode(error)) {

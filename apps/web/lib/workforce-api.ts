@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   OperationsConflictError,
@@ -177,6 +178,7 @@ function timeRefusal(error: unknown): Response | null {
 }
 
 export function workforceDatabaseError(error: unknown, detail = false): Response {
+  const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
   const refusal = timeRefusal(error);
   if (refusal !== null) return refusal;
   if (error instanceof TimekeepingAuthorizationError) return workforceError("FORBIDDEN", 403, "Workforce access is not authorized.");

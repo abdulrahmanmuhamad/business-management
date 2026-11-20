@@ -3,11 +3,19 @@ import {BusinessShell,RequireLocation,type BusinessShellState} from '../business
 import {ReportsClient} from './reports-client';
 import {readAuthorizedLocationAbout} from '@bm/database';
 import {policyPool} from '../../lib/server-context';
-type Parameters={readonly location?:string|readonly string[];readonly period?:string;readonly from?:string;readonly through?:string;readonly revision?:string};
+import {canManageAccountants} from '../../lib/accountant-http';
+import {MonthsClient} from './months-client';
+import './months.css';
+type Parameters={readonly location?:string|readonly string[];readonly view?:string;readonly period?:string;readonly from?:string;readonly through?:string;readonly revision?:string};
 export default async function ReportsPage({searchParams}:{readonly searchParams:Promise<Parameters>}){
  const parameters=await searchParams;
  return <BusinessShell active="reports" searchParams={searchParams}>{({selection,current})=>{
-  if(selection.kind!=='location')return <RequireLocation selection={selection}/>;
+  // Reports → Months (owner, 19 Nov 2026): every station's months, for the owner only.
+  const owner=canManageAccountants(current.policy),months=owner&&parameters.view==='months';
+  const loc=typeof parameters.location==='string'?`location=${encodeURIComponent(parameters.location)}&`:'';
+  const tabs=owner?<nav className="reports-tabs" aria-label="Reports"><a href={`/reports${loc?'?'+loc.slice(0,-1):''}`} aria-current={months?undefined:'page'}>Period reports</a><a href={`/reports?${loc}view=months`} aria-current={months?'page':undefined}>Months</a></nav>:null;
+  if(months)return <>{tabs}<MonthsClient/></>;
+  if(selection.kind!=='location')return <>{tabs}<RequireLocation selection={selection}/></>;
   const locationId=selection.location.locationId;
   const canView=current.policy.membership?.role!=='employee'&&['financial_reports','operations'].every(feature=>authorize(current.policy,{locationId,feature:feature as 'financial_reports'|'operations',action:'view',fields:[feature==='financial_reports'?'reports.*':'operations.*']}).allowed);
   if(!canView)return <section className="module-hero"><h1>Reports unavailable</h1><p>Your current access does not include operational reports for this location.</p></section>;
@@ -15,7 +23,7 @@ export default async function ReportsPage({searchParams}:{readonly searchParams:
   const date=/^\d{4}-\d{2}-\d{2}$/u,from=date.test(parameters.from??'')?parameters.from??'':'',through=date.test(parameters.through??'')?parameters.through??'':'';
   const revision=/^[0-9a-f-]{36}$/u.test(parameters.revision??'')?parameters.revision??'':'';
   const canExport=authorize(current.policy,{locationId,feature:'financial_reports',action:'export',fields:['reports.*']}).allowed;
-  return <Reports current={current} locationId={locationId} locationName={selection.location.name} period={period} from={from} through={through} revision={revision} canExport={canExport}/>;
+  return <>{tabs}<Reports current={current} locationId={locationId} locationName={selection.location.name} period={period} from={from} through={through} revision={revision} canExport={canExport}/></>;
  }}</BusinessShell>;
 }
 

@@ -7,6 +7,7 @@ export * from "./evidence.js";
 export * from "./evidence-verification.js";
 export * from "./enrollment.js";
 export * from "./accountant.js";
+export * from "./months.js";
 export * from "./first-business-bootstrap.js";
 export * from "./foundation.js";
 export * from "./identity.js";

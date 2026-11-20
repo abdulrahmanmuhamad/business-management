@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from 'node:crypto';
 import {
   databaseErrorCode, discardCalendarDrafts, copyCalendarDrafts, getCalendarPattern, listCalendar, publishCalendar, removeShiftAssignment, endDuplicateLocationRecord, listShiftsOutsideCalendar, removeShiftsOutsideCalendar, saveCalendarDraft,
@@ -14,6 +15,7 @@ const response = (value: unknown, status = 200) => Response.json(value, { status
 const error = (code: string, status: number, message = 'The calendar is unavailable. Please retry.') =>
   response({ code, request_id: randomUUID(), message }, status);
 function failure(e: unknown) {
+  const monthClosed = monthClosedResponse(e); if (monthClosed) return monthClosed;
   const code = databaseErrorCode(e);
   if (['BM404', '42501', '23503'].includes(code)) return error('NOT_FOUND', 404);
   if (['BM409', '23505', '40001', '40P01'].includes(code)) {

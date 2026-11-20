@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from 'node:crypto';
 import { capturePncOperation, discoverPnc, getPncOperationStatus, resolveAndPostPncCandidate, pncSiteSettings, databaseErrorCode, type PncPage } from '@bm/database';
 import { requireSameOrigin, requireSameOriginRead, uuidString } from './api-security';
@@ -9,6 +10,7 @@ import { boundedCursorSecret } from './bounded-cursor';
 import { encodePncCursor, parsePncCursor, type PncCursorScope } from './pnc-cursor';
 type Params={params:Promise<{locationId?:string;candidateId?:string;reportId?:string;operationId?:string}>};
 function failure(error:unknown, read:boolean) {
+  const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
  const code=databaseErrorCode(error);
  if(code==='BM403'||code==='BM404')return posError(read?'NOT_FOUND':'FORBIDDEN',read?404:403,'PNC scope is unavailable under current access.');
  if(['BM409','40001','55000'].includes(code??''))return posError('STATE_CONFLICT',409,'PNC state changed. Refresh before continuing.');

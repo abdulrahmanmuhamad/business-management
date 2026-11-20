@@ -1,0 +1,61 @@
+import type { DatabasePool } from "./pool.js";
+import { withApplicationTransaction, withWorkerTransaction } from "./pool.js";
+
+/**
+ * Closing months (owner, 19 Nov 2026; migration 166). A month closes 36 hours after its last business day ends; only
+ * the owner reopens it, with a reason and a fresh passkey sign-in.
+ */
+export interface MonthCell {
+  readonly location_id: string;
+  readonly closes_at: string;
+  readonly closed: boolean;
+  readonly reopening: { readonly id: string; readonly ends_at: string; readonly reason: string; readonly managers_may_fix: boolean; readonly changes: number } | null;
+  readonly changes_after_close: number;
+}
+export interface MonthsOverview {
+  readonly starts_with: string | null;
+  readonly locations: readonly { readonly id: string; readonly name: string; readonly timezone: string }[];
+  readonly months: readonly { readonly month: string; readonly cells: readonly MonthCell[] }[];
+}
+export interface MonthChange {
+  readonly id: string; readonly record_type: string; readonly operation: "INSERT" | "UPDATE" | "DELETE";
+  readonly business_date: string; readonly changed_at: string; readonly who: string | null; readonly why: string | null;
+}
+export interface AccountantChange extends MonthChange { readonly location: string; readonly month: string }
+
+async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<T> {
+  return withApplicationTransaction(pool, async (client) => (await client.query<{ value: T }>(sql, [...values])).rows[0]?.value as T);
+}
+
+export function readMonthsOverview(pool: DatabasePool, sessionId: string): Promise<MonthsOverview> {
+  return call(pool, "SELECT bm.months_overview($1::uuid) AS value", [sessionId]);
+}
+export function startMonthClosing(pool: DatabasePool, sessionId: string): Promise<{ readonly starts_with: string }> {
+  return call(pool, "SELECT bm.month_close_start($1::uuid) AS value", [sessionId]);
+}
+export function reopenMonth(pool: DatabasePool, input: {
+  readonly sessionId: string; readonly locationId: string | null; readonly month: string; readonly reason: string; readonly managersMayFix: boolean;
+}): Promise<{ readonly reopened: readonly { readonly id: string; readonly location_id: string }[] }> {
+  return call(pool, "SELECT bm.month_reopen($1::uuid,$2::uuid,$3::date,$4::text,$5::boolean) AS value",
+    [input.sessionId, input.locationId, input.month, input.reason, input.managersMayFix]);
+}
+export function closeMonthAgain(pool: DatabasePool, sessionId: string, reopeningId: string): Promise<{ readonly state: "closed" | "already_closed" }> {
+  return call(pool, "SELECT bm.month_close_again($1::uuid,$2::uuid) AS value", [sessionId, reopeningId]);
+}
+export function readMonthChanges(pool: DatabasePool, sessionId: string, locationId: string, month: string): Promise<{ readonly items: readonly MonthChange[] }> {
+  return call(pool, "SELECT bm.month_changes_read($1::uuid,$2::uuid,$3::date) AS value", [sessionId, locationId, month]);
+}
+export function readAccountantChanges(pool: DatabasePool, sessionId: string, limit = 20): Promise<{ readonly items: readonly AccountantChange[] }> {
+  return call(pool, "SELECT bm.accountant_changes($1::uuid,$2::integer) AS value", [sessionId, limit]);
+}
+
+/** Worker: one accountant email at a time (constant text; the details are behind sign-in). */
+export async function claimAccountantMail(pool: DatabasePool): Promise<{ readonly id: string; readonly tenant_id: string; readonly email: string; readonly token: string } | null> {
+  return withWorkerTransaction(pool, async (client) =>
+    (await client.query<{ id: string; tenant_id: string; email: string; token: string }>("SELECT * FROM bm.accountant_mail_claim()")).rows[0] ?? null);
+}
+export async function settleAccountantMail(pool: DatabasePool, input: { readonly id: string; readonly token: string; readonly outcome: string }): Promise<boolean> {
+  return withWorkerTransaction(pool, async (client) =>
+    (await client.query<{ value: boolean }>("SELECT bm.accountant_mail_settle($1::uuid,$2::uuid,$3::text) AS value",
+      [input.id, input.token, input.outcome])).rows[0]?.value === true);
+}

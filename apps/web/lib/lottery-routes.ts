@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { largeAmountConfirmed } from "./operations-api";
 import { randomUUID } from "node:crypto";
 import { configureLottery, databaseErrorCode, databaseErrorConstraint, discoverLottery, getLotteryDay, mutateLottery, type LotteryAction } from "@bm/database";
@@ -15,6 +16,7 @@ const headers = {"cache-control":"no-store, private",pragma:"no-cache"};
 const response = (value:unknown,status=200)=>Response.json(value,{status,headers});
 const error = (code:string,status:number)=>response({code,request_id:randomUUID(),message:"The requested Lottery operation is unavailable."},status);
 function failure(e:unknown) {
+  const monthClosed = monthClosedResponse(e); if (monthClosed) return monthClosed;
   const code=databaseErrorCode(e);
   if(databaseErrorConstraint(e)==="lottery_idempotency_conflict")return error("IDEMPOTENCY_CONFLICT",409);
   if(["BM404","42501","23503"].includes(code))return error("NOT_FOUND",404);

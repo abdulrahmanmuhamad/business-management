@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from 'node:crypto';
 import { databaseErrorCode, forceWorkClock, getMyWorkClock, listClockedIn, startWorkClock, updateWorkClock, type WorkClockAction } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
@@ -11,6 +12,7 @@ const response = (value: unknown, status = 200) => Response.json(value, { status
 const error = (code: string, status: number, message = 'The clock is unavailable. Please retry.') =>
   response({ code, request_id: randomUUID(), message }, status);
 function failure(e: unknown) {
+  const monthClosed = monthClosedResponse(e); if (monthClosed) return monthClosed;
   const code = databaseErrorCode(e), text = e instanceof Error ? e.message : '';
   if (['42501'].includes(code)) return error('FORBIDDEN', 403, 'The clock is not available to you.');
   if (code === 'BM404') return error('NOT_FOUND', 404, text || 'Not found.');

@@ -24,7 +24,7 @@ import {
   withWorkerTransaction
 } from "@bm/database";
 import { createLocalPrivateObjectStorage,createCaptureNotificationTransport,createNotificationTransport,createEmailNotificationTransport,createPushNotificationTransport } from "@bm/integrations";
-import { processOneNotificationDispatch } from './notifications.js';
+import { processOneAccountantMail,processOneNotificationDispatch } from './notifications.js';
 import type { WorkerConfig } from "./config.js";
 import { processOneEvidenceVerificationWork } from "./evidence-verification.js";
 import { saveDueFuelReconciliations } from "./fuel-reconciliation.js";
@@ -146,6 +146,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await isolated("notification_dispatch", () => processOneNotificationDispatch(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneNotificationDispatch>>):{status:'idle'};
+      if(deliveryEnabled)await isolated("accountant_mail", () => processOneAccountantMail(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneAccountantMail>>);
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);
       const enqueue = await isolated("evidence_enqueue", () => processOneEvidenceJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceJobEnqueue>>);
       const verificationEnqueue = await isolated("verification_enqueue", () => processOneEvidenceVerificationJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceVerificationJobEnqueue>>);

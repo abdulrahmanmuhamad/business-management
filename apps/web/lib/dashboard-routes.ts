@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from "node:crypto";
 import { databaseErrorCode, dashboardPeriodDates, getLocationDashboardPeriod, getLocationDashboard, getManagedDashboard, getLocationSettings, updateLocationSettings, getTechnicalDashboard } from "@bm/database";
 import { requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
@@ -18,6 +19,7 @@ const headers={"cache-control":"no-store, private",pragma:"no-cache"};
 const response=(value:unknown,status=200)=>Response.json(value,{status,headers});
 const error=(code:string,status:number)=>response({code,request_id:randomUUID(),message:"The requested dashboard or settings are unavailable."},status);
 function failure(e:unknown) {
+  const monthClosed = monthClosedResponse(e); if (monthClosed) return monthClosed;
   const code=databaseErrorCode(e);
   if(["BM404","42501","23503"].includes(code))return error("NOT_FOUND",404);
   if(["BM409","23505","40001","40P01"].includes(code))return error("STATE_CONFLICT",409);

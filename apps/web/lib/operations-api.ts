@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { createHash } from "node:crypto";
 import { databaseErrorCode, OperationsConflictError, type OperationStatusFilter } from "@bm/database";
 import { OperationsProjectionConflictError, SafeDropProjectionConflictError } from "./operations";
@@ -106,6 +107,7 @@ export function operationsDatabaseError(
 }
 
 export function payoutDatabaseError(error: unknown, operation: "create" | "correct" | "cancel" | "get" | "list" | "history"): Response {
+  const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
   if (error instanceof OperationsConflictError) {
     return error.conflictKind === "IDEMPOTENCY_CONFLICT"
       ? operationsError("IDEMPOTENCY_CONFLICT", 409, "The idempotency key conflicts with another request.")

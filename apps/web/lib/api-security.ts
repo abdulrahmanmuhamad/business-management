@@ -69,6 +69,7 @@ export function uuidString(value: unknown): string | null {
 }
 
 export function commandErrorResponse(error: unknown, defaultError: "forbidden" | "invalid_request" = "forbidden") {
+  const monthClosed = monthClosedResponse(error); if (monthClosed) return monthClosed;
   if (error instanceof OptimisticConflictError) {
     return Response.json({
       error: "optimistic_conflict", expectedVersion: error.expectedVersion, actualVersion: error.actualVersion
@@ -80,4 +81,5 @@ export function commandErrorResponse(error: unknown, defaultError: "forbidden" |
   if (error instanceof TypeError) return Response.json({ error: "invalid_request" }, { status: 400 });
   return Response.json({ error: defaultError }, { status: defaultError === "forbidden" ? 403 : 400 });
 }
+import { monthClosedResponse } from "./month-closed";
 import { IdempotencyConflictError, OptimisticConflictError } from "@bm/domain";

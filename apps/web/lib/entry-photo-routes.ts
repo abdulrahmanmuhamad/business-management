@@ -1,3 +1,4 @@
+import { monthClosedResponse } from "./month-closed";
 import { randomUUID } from 'node:crypto';
 import { databaseErrorCode, getEntryPhotoRule, setEntryPhotoRule } from '@bm/database';
 import { authenticatedContext, policyPool } from './server-context';
@@ -10,6 +11,7 @@ const response = (value: unknown, status = 200) => Response.json(value, { status
 const error = (code: string, status: number) =>
   response({ code, request_id: randomUUID(), message: 'The photo rule is unavailable. Please retry.' }, status);
 function failure(e: unknown) {
+  const monthClosed = monthClosedResponse(e); if (monthClosed) return monthClosed;
   const code = databaseErrorCode(e);
   return ['BM404', '42501', '23503'].includes(code) ? error('NOT_FOUND', 404)
     : ['BM409', '23505', '40001', '40P01'].includes(code) ? error('STATE_CONFLICT', 409)

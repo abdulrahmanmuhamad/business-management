@@ -42,3 +42,11 @@
 .accountants-activity li { display: flex; justify-content: space-between; gap: 1rem; }
 .accountants-activity small { color: var(--muted-text); white-space: nowrap; }
 .toggle-field input[type="date"] { margin-left: .5rem; min-height: 40px; }
+
+/* Changes in closed months (canvas: the yellow change banner). */
+.accountant-changes { background: #fff8df; border: 1px solid #e5c46e; border-radius: 8px; padding: 12px 16px; }
+.accountant-changes h2 { margin: 0 0 8px; font-size: var(--text-md); }
+.accountant-changes ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.accountant-changes li { display: flex; flex-direction: column; }
+.accountant-changes li span { font-size: var(--text-sm); }
+.accountant-changes p { margin: 8px 0 0; }

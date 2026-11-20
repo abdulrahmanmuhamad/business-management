@@ -8,6 +8,8 @@ export type NotificationOutcome='accepted'|'retryable'|'invalid_endpoint'|'unkno
 export interface NotificationEnvelope {
   readonly id:string;readonly channel:'push'|'email';readonly email:string|null;
   readonly subscription:{readonly endpoint:string;readonly keys:{readonly p256dh:string;readonly auth:string}}|null;
+  /** Only the accountant's closed-month email carries its own text (owner, 19 Nov 2026). Every other notice uses notificationPreview. */
+  readonly message?:{readonly subject:string;readonly text:string;readonly html:string};
 }
 export interface NotificationTransport {send(envelope:NotificationEnvelope):Promise<NotificationOutcome>}
 export type NotificationFetch=(url:string,init:RequestInit)=>Promise<Response>;
@@ -40,7 +42,7 @@ export function createEmailNotificationTransport(input:{from:string;apiKey:strin
     if(envelope.channel!=='email'||!envelope.email)return 'unconfigured';
     try{
       const r=await request('https://api.resend.com/emails',{method:'POST',redirect:'error',headers:{authorization:`Bearer ${input.apiKey}`,'content-type':'application/json','idempotency-key':envelope.id},
-        body:JSON.stringify({from:input.from,to:[envelope.email],subject:notificationPreview.title,text:notificationPreview.body}),signal:AbortSignal.timeout(5000)});
+        body:JSON.stringify(envelope.message?{from:input.from,to:[envelope.email],subject:envelope.message.subject,text:envelope.message.text,html:envelope.message.html}:{from:input.from,to:[envelope.email],subject:notificationPreview.title,text:notificationPreview.body}),signal:AbortSignal.timeout(5000)});
       // Provider IDs/diagnostics never enter logs, inboxes or failure codes.
       await r.body?.cancel();
       return r.status>=200&&r.status<300?'accepted':r.status===429?'retryable':r.status===401||r.status===403?'unconfigured':'unknown';
@@ -63,7 +65,7 @@ export function createCaptureNotificationTransport(input:{mode:string;directory:
     // Never resolves or contacts a recipient/endpoint. Deterministic local receipt.
     if(!/^[a-f0-9-]{36}$/u.test(envelope.id))return 'unconfigured';
     await mkdir(input.directory,{recursive:true});
-    await writeFile(join(input.directory,`${envelope.id}.json`),JSON.stringify({id:envelope.id,channel:envelope.channel,preview:notificationPreview,acceptance:'synthetic_capture'}),'utf8');
+    await writeFile(join(input.directory,`${envelope.id}.json`),JSON.stringify({id:envelope.id,channel:envelope.channel,preview:notificationPreview,...(envelope.message?{message:envelope.message}:{}),acceptance:'synthetic_capture'}),'utf8');
     return 'accepted';
   }};
 }

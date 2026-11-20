@@ -74,6 +74,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
     ...(config.enabled&&config.notificationEmail?{email:createEmailNotificationTransport(config.notificationEmail)}:{}),
     ...(config.enabled&&config.notificationPush?{push:createPushNotificationTransport(config.notificationPush)}:{})
   });
+  // The accountant's email: its own switch, else whatever local capture or notice email is configured.
+  const accountantMailTransport=config.enabled&&config.accountantMail?createEmailNotificationTransport(config.accountantMail):notificationTransport;
+  const accountantMailOrigin=config.enabled&&config.accountantMail?config.accountantMail.origin:'';
   const localReader=config.enabled&&config.pncOcrPython&&config.pncOcrPackages?localPncImageAdapter({pythonExecutable:config.pncOcrPython,packagesDirectory:config.pncOcrPackages}):undefined;
   // Claude Haiku 5.5 reads receipts when a key is configured; the local reader is its backup.
   const pncAdapter=config.enabled&&config.pncClaudeApiKey?claudePncImageAdapter({apiKey:config.pncClaudeApiKey,...(localReader?{fallback:localReader}:{})})
@@ -146,7 +149,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await isolated("notification_dispatch", () => processOneNotificationDispatch(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneNotificationDispatch>>):{status:'idle'};
-      if(deliveryEnabled)await isolated("accountant_mail", () => processOneAccountantMail(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneAccountantMail>>);
+      if(deliveryEnabled||config.accountantMail!==undefined)await isolated("accountant_mail", () => processOneAccountantMail(pool,accountantMailTransport,accountantMailOrigin), {status:'idle'} as Awaited<ReturnType<typeof processOneAccountantMail>>);
       const notificationHealthy=!deliveryEnabled||await notificationDispatchHealthy(pool);
       const enqueue = await isolated("evidence_enqueue", () => processOneEvidenceJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceJobEnqueue>>);
       const verificationEnqueue = await isolated("verification_enqueue", () => processOneEvidenceVerificationJobEnqueue(pool), idle as Awaited<ReturnType<typeof processOneEvidenceVerificationJobEnqueue>>);

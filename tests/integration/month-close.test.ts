@@ -105,14 +105,35 @@ describe("closing months", () => {
     // The accountant sees the change and gets one email for the reopening.
     const seen = await readAccountantChanges(pool, accountantSession);
     expect(seen.items[0]).toMatchObject({ location: "Liberty [month]", month: closedMonth, why: "Invoice typed wrong" });
-    // Other test businesses may have emails waiting too: drain the queue and count this business's.
-    const ours: string[] = [];
-    for (let mail = await claimAccountantMail(worker); mail !== null; mail = await claimAccountantMail(worker)) {
-      if (mail.tenant_id === tenant) ours.push(mail.email);
-      expect(await settleAccountantMail(worker, { id: mail.id, token: mail.token, outcome: "accepted" })).toBe(true);
-    }
+    // Changes made close together wait 5 minutes and share one email, which lists them (migration 167).
+    const drain = async () => {
+      await inspect.query("UPDATE bm.accountant_mail_queue SET available_at = clock_timestamp() WHERE tenant_id = $1 AND settled_at IS NULL", [tenant]);
+      // Other test businesses may have emails waiting too: drain the queue and keep this business's.
+      const mails: NonNullable<Awaited<ReturnType<typeof claimAccountantMail>>>[] = [];
+      for (let mail = await claimAccountantMail(worker); mail !== null; mail = await claimAccountantMail(worker)) {
+        if (mail.tenant_id === tenant) mails.push(mail);
+        expect(await settleAccountantMail(worker, { id: mail.id, token: mail.token, outcome: "accepted" })).toBe(true);
+      }
+      return mails;
+    };
+    const queued = await inspect.query<{ waits: boolean }>(
+      "SELECT available_at > clock_timestamp() + interval '4 minutes' AS waits FROM bm.accountant_mail_queue WHERE tenant_id = $1 AND settled_at IS NULL", [tenant]);
+    expect(queued.rows).toEqual([{ waits: true }]);
+    const ours = await drain();
     expect(ours).toHaveLength(1);
-    expect(ours[0]).toMatch(/^month-acct-/u);
+    expect(ours[0]?.email).toMatch(/^month-acct-/u);
+    expect(ours[0]?.content).toMatchObject({ location: "Liberty [month]", reason: "Invoice typed wrong" });
+    expect(ours[0]?.content.month).toMatch(/^[A-Z][a-z]+ \d{4}$/u);
+    expect(ours[0]?.content.total).toBeGreaterThanOrEqual(2);
+    expect(ours[0]?.content.items.at(-1)).toMatchObject({ label: "Fuel · Regular (87)", after: "Sold 105 gal", who: "Owner" });
+    expect(ours[0]?.content.items.at(-1)?.before).toMatch(/^(Sold 104 gal|New record)$/u);
+
+    // A later change in the same reopening gets its own email with only what is new.
+    await sold(ownerPasskey, 107);
+    const later = await drain();
+    expect(later).toHaveLength(1);
+    expect(later[0]?.content.items.every(item => item.after !== "Sold 105 gal")).toBe(true);
+    expect(later[0]?.content.items.some(item => item.after === "Sold 107 gal")).toBe(true);
 
     // Closing again locks it at once.
     expect(await closeMonthAgain(pool, ownerPasskey, opened.reopened[0]?.id ?? "")).toEqual({ state: "closed" });

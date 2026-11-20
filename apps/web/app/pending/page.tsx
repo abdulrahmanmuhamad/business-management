@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { readMyGuestAccess } from "@bm/database";
+import { readAccountantMe, readMyGuestAccess } from "@bm/database";
 import { authenticatedContext, policyPool } from "../../lib/server-context";
 import { AuthFrame } from "../auth-frame";
 import { SupportBootstrapClient } from "./support-bootstrap-client";
@@ -9,6 +9,8 @@ export default async function PendingPage() {
   const current = await authenticatedContext();
   if (current === null) redirect("/sign-in");
   if (!current.policy.pending) redirect("/");
+  // An accountant has no membership: he has his own pages (owner, 19 Nov 2026).
+  if ((await readAccountantMe(policyPool(), current.session.session.id).catch(() => ({ accountant: false }))).accountant) redirect("/accountant");
   // A guest whose access ended (owner, 15 Nov 2026).
   const guest = (await readMyGuestAccess(policyPool(), current.session.session.id).catch(() => ({ guest: null }))).guest;
   if (guest?.status === "ended") return <AuthFrame><main className="pending-shell">

@@ -12,7 +12,7 @@ export function newEnrollmentSecret(): string {
   return randomBytes(32).toString("base64url");
 }
 
-function commandEnrollmentSecret(input: {
+export function commandEnrollmentSecret(input: {
   readonly sessionId: string; readonly email: string; readonly role: string;
   readonly expiresInHours: number; readonly idempotencyKey: string;
 }): string {
@@ -30,7 +30,7 @@ export async function enrollFirstOwner(pool: DatabasePool, email: string): Promi
 export interface EnrollmentInvitationItem {
   readonly id: string;
   readonly recipient_label: string;
-  readonly intended_role: EnrollmentRole;
+  readonly intended_role: EnrollmentRole | "accountant";
   readonly created_at: string;
   readonly expires_at: string;
   readonly version: number;

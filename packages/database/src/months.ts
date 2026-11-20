@@ -50,9 +50,12 @@ export function readAccountantChanges(pool: DatabasePool, sessionId: string, lim
 }
 
 /** Worker: one accountant email at a time (constant text; the details are behind sign-in). */
-export async function claimAccountantMail(pool: DatabasePool): Promise<{ readonly id: string; readonly tenant_id: string; readonly email: string; readonly token: string } | null> {
+export interface AccountantMailItem { readonly label: string; readonly before: string; readonly after: string; readonly day: string; readonly who: string; readonly when: string }
+export interface AccountantMailContent { readonly month: string; readonly location: string; readonly reason: string; readonly total: number; readonly items: readonly AccountantMailItem[] }
+export interface AccountantMailClaim { readonly id: string; readonly tenant_id: string; readonly email: string; readonly token: string; readonly content: AccountantMailContent }
+export async function claimAccountantMail(pool: DatabasePool): Promise<AccountantMailClaim | null> {
   return withWorkerTransaction(pool, async (client) =>
-    (await client.query<{ id: string; tenant_id: string; email: string; token: string }>("SELECT * FROM bm.accountant_mail_claim()")).rows[0] ?? null);
+    (await client.query<AccountantMailClaim>("SELECT * FROM bm.accountant_mail_claim()")).rows[0] ?? null);
 }
 export async function settleAccountantMail(pool: DatabasePool, input: { readonly id: string; readonly token: string; readonly outcome: string }): Promise<boolean> {
   return withWorkerTransaction(pool, async (client) =>

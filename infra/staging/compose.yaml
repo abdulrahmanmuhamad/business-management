@@ -182,6 +182,11 @@ services:
       PNC_OCR_PACKAGES: ${PNC_OCR_PACKAGES:?set PNC_OCR_PACKAGES}
       # Owner, 17 Nov 2026: Claude Haiku 5.5 reads PNC receipts. Optional: without it the local reader is used.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Owner, 19 Nov 2026: the accountant's closed-month email (its own switch; other notice emails stay off).
+      ACCOUNTANT_MAIL_ENABLED: "true"
+      ACCOUNTANT_MAIL_FROM: ${ACCOUNTANT_MAIL_FROM:-Laila 26 - Business Management <no-reply@auth.laila26.com>}
+      RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY}
+      APP_ORIGIN: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}
     depends_on:
       postgres:
         condition: service_healthy

@@ -3,6 +3,7 @@ import { localPncImageAdapter } from './pnc-local-ocr.js';
 import { claudePncImageAdapter } from './pnc-ai-reader.js';
 import { claudePosReader } from './pos-ai-reader.js';
 import { processOnePosReading } from './pos-reading.js';
+import { claudeInvoiceReader, processOneFuelInvoiceReading } from './fuel-invoice-reader.js';
 import { createServer } from "node:http";
 import {
   createDatabasePool,
@@ -86,6 +87,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // report is claimed, so nothing is marked as failed. A reading runs beside the poll loop so it never delays other work.
   const posReader=config.enabled&&config.pncClaudeApiKey?claudePosReader({apiKey:config.pncClaudeApiKey}):undefined;
   let posReading:Promise<unknown>|undefined;
+  // Fuel delivery invoices (migration 169) are read the same way, with the same key.
+  const invoiceReader=config.enabled&&config.pncClaudeApiKey?claudeInvoiceReader({apiKey:config.pncClaudeApiKey}):undefined;
+  let invoiceReading:Promise<unknown>|undefined;
 
   function failDatabase(reason: string, error?: unknown): void {
     databaseFailure = reason;
@@ -181,6 +185,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
       if(posReader!==undefined&&evidenceStorage!==undefined&&posReading===undefined&&!stopped){
         posReading=isolated("pos_reports",()=>processOnePosReading(pool,posReader,evidenceStorage),idle).finally(()=>{posReading=undefined;});
       }
+      if(invoiceReader!==undefined&&evidenceStorage!==undefined&&invoiceReading===undefined&&!stopped){
+        invoiceReading=isolated("fuel_invoices",()=>processOneFuelInvoiceReading(pool,invoiceReader,evidenceStorage),idle).finally(()=>{invoiceReading=undefined;});
+      }
       const busy = [foundation, notification, dispatch, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...reportingResults, ...pncResults]
         .some((result) => (result as { status?: unknown }).status !== "idle");
       quietTicks = busy ? 0 : quietTicks + 1;
@@ -249,6 +256,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
     clearTimeout(timer);
     await polling;
     await posReading;
+    await invoiceReading;
     if(pncAdapter?.kind==='local_image')await pncAdapter.close?.();
     if (server.listening) {
       await new Promise<void>((resolveClose, rejectClose) => {

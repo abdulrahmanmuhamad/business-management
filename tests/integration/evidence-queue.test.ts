@@ -690,7 +690,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "FROM pg_proc AS procedure JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
       "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
-      "OR procedure.proname IN ('accountant_mail_claim','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle'," +
+      "OR procedure.proname IN ('accountant_mail_claim','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle','qb_entry_saved','qb_send_end','qb_tokens_saved','qb_worker_due','qb_worker_month'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
       "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop')) ORDER BY procedure.proname"
     );
@@ -710,6 +710,8 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "pnc_claim_next_job", "pnc_comparison_claim", "pnc_comparison_settle", "pnc_image_source", "pnc_settle_image", "pnc_settle_job",
       // POS day and till reports are read by the worker (owner, 18 Nov 2026).
       "pos_read_claim", "pos_read_fail", "pos_read_settle",
+      // QuickBooks: closed months go to connected companies by themselves (owner, 21 Nov 2026).
+      "qb_entry_saved", "qb_send_end", "qb_tokens_saved", "qb_worker_due", "qb_worker_month",
       "queue_claim_next_evidence_noop_job", "queue_claim_next_evidence_verify_job",
       "queue_claim_next_foundation_delivery",
       "queue_enqueue_next_evidence_noop", "queue_enqueue_next_evidence_verify",

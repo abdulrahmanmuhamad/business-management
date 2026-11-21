@@ -187,6 +187,8 @@ services:
       ACCOUNTANT_MAIL_FROM: ${ACCOUNTANT_MAIL_FROM:-Laila 26 - Business Management <no-reply@auth.laila26.com>}
       RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY}
       APP_ORIGIN: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL}
+      # Owner, 21 Nov 2026: QuickBooks tokens are encrypted with the web app's secret; the worker needs it to send closed months.
+      QUICKBOOKS_KEY_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
     depends_on:
       postgres:
         condition: service_healthy

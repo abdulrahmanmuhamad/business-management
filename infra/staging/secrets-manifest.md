@@ -15,7 +15,7 @@ bytes; base64url is acceptable).
 | `DATABASE_PASSWORD` / `DATABASE_URL` | application owner | provisioner, web | distinct 32-byte CSPRNG and matching URL | rotate login and web configuration, then replace web |
 | `WORKER_DATABASE_PASSWORD` / `WORKER_DATABASE_URL` | worker owner | provisioner, worker | distinct 32-byte CSPRNG and matching URL | rotate login and worker configuration, then replace worker |
 | `OBSERVABILITY_DATABASE_PASSWORD` / `OBSERVABILITY_DATABASE_URL` | database owner | provisioner, read-only migration status | distinct 32-byte CSPRNG and matching `bm_observer` URL | rotate login, update URL, prove SELECT-only migration status |
-| `BETTER_AUTH_SECRET` | security owner | web | 32-byte CSPRNG encoded base64url | planned session/invitation invalidation window |
+| `BETTER_AUTH_SECRET` | security owner | web; worker as `QUICKBOOKS_KEY_SECRET` | 32-byte CSPRNG encoded base64url | planned session/invitation invalidation window; also encrypts the QuickBooks app secret and company tokens (migration 172), so after a change the owner saves the Intuit keys again and each company is connected again |
 | `RESEND_API_KEY` | mail owner | web | Resend restricted API key | create replacement, deploy, verify one login, revoke old key |
 | `ANTHROPIC_API_KEY` (optional) | business owner | worker | Anthropic Console API key with a monthly spend limit; reads PNC receipts with Claude Haiku 5.5 | create replacement, update `staging.env`, redeploy worker, revoke old key; unset falls back to the local reader |
 | `BACKUP_AGE_RECIPIENT` | recovery owner | backup job | public recipient from an offline-held age identity | dual-recipient transition, restore proof, then retire old identity |

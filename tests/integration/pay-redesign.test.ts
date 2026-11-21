@@ -132,7 +132,10 @@ describe("Pay redesign", () => {
     await setPaySchedule(pool, { sessionId: ownerSession, employeeLocationIds: [worker], frequency: "monthly", payWeekday: null, anchor: null });
     expect(await mine()).toMatchObject({ paid_minor: "12000", due_minor: "0", advance_left_minor: "6000" });
     expect((await mine(managerSession))?.advance_left_minor).toBeNull();
-    await setPaySchedule(pool, { sessionId: ownerSession, employeeLocationIds: [worker], frequency: "biweekly", payWeekday: 7, anchor: "2026-01-04" });
+    // The two-week period ends on the weekly pay day (Thursday) that closes the shift's week, so it always holds that week,
+    // whatever day the test runs on.
+    const weekEnd = new Date(`${shiftDay}T00:00:00Z`); weekEnd.setUTCDate(weekEnd.getUTCDate() + ((4 - weekEnd.getUTCDay() + 7) % 7));
+    await setPaySchedule(pool, { sessionId: ownerSession, employeeLocationIds: [worker], frequency: "biweekly", payWeekday: 4, anchor: weekEnd.toISOString().slice(0, 10) });
     await setPayRate(pool, { sessionId: ownerSession, employeeLocationId: worker, hourlyRate: "30", effectiveFrom: shiftDay });
     const fresh = await mine(); if (!fresh) throw new Error("no row");
     expect(fresh).toMatchObject({ status: "part_paid", earned_minor: "24000", paid_minor: "12000", due_minor: "12000" });

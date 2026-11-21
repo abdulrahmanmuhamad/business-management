@@ -21,6 +21,15 @@ export async function GET(request: Request, context: { params: Promise<{ evidenc
   const photo = await load();
   if (photo === null) return evidenceError("NOT_FOUND", 404, "Photo was not found.");
   if (!ready(photo)) return evidenceError("STATE_CONFLICT", 409, "The photo is not available.");
+  // A PDF invoice has no picture to shrink: its small view is a plain "PDF · tap to open" tile.
+  if (wantsThumbnail(request) && !thumbnailable(photo.media_type)) {
+    const kind = photo.media_type === "application/pdf" ? "PDF" : "File";
+    return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300"><rect width="400" height="300" fill="#eef1f3"/>`
+      + `<text x="200" y="140" text-anchor="middle" font-family="sans-serif" font-size="40" font-weight="700" fill="#075a68">${kind}</text>`
+      + `<text x="200" y="185" text-anchor="middle" font-family="sans-serif" font-size="20" fill="#58677a">Tap to open</text></svg>`,
+    { status: 200, headers: { "cache-control": "no-store, private, max-age=0", "content-type": "image/svg+xml", "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
+  }
   try {
     const storage = privateEvidenceStorage();
     const opened = await storage.open({ tenantId: photo.tenant_id, evidenceId: photo.id, objectVersion: photo.object_version as number,

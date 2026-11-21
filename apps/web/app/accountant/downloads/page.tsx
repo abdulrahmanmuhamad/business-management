@@ -1,4 +1,5 @@
-import type { AccountantArea } from "@bm/database";
+import { readAccountantSummary, type AccountantArea } from "@bm/database";
+import { policyPool } from "../../../lib/server-context";
 import { accountantPage, type AccountantParams } from "../../../lib/accountant-page";
 import { query, whenChoices, whereChoices } from "../../../lib/accountant-view";
 import { AccountantShell } from "../accountant-shell";
@@ -26,12 +27,13 @@ export default async function AccountantDownloadsPage({ searchParams }: { readon
   const { place, period } = ctx;
   const areas = ctx.me.areas ?? [];
   const keep = query(place.value, period);
+  const summary = period.month ? await readAccountantSummary(policyPool(), { sessionId: ctx.sessionId, place: place.value, from: period.from, through: period.through }).catch(() => null) : null;
   return <AccountantShell active="downloads" title="Downloads" areas={areas} unseen={ctx.unseen} keep={keep}>
     <div>
       <h1>Downloads</h1>
       <p className="acct-lead">Excel files for one month, quarter or year. Pick where and when, then download.</p>
     </div>
-    <DownloadList base={keep} label={period.label} month={period.month} places={place.value === "all" || place.value.startsWith("llc:")}
+    <DownloadList base={keep} label={period.label} month={period.month} closed={summary?.month?.closed === true} receipts={areas.includes("receipts")} places={place.value === "all" || place.value.startsWith("llc:")}
       files={files.filter(f => f.area === null || areas.includes(f.area)).map(({ file, name, what }) => ({ file, name, what }))}>
       <AccountantPicker path="/accountant/downloads" where={place.value} when={period.when} from={period.from} through={period.through} labels={false}
         whereChoices={whereChoices(ctx.me)} whenChoices={whenChoices(ctx.today)} />

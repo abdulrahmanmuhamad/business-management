@@ -91,6 +91,9 @@
 .acct-grid tbody tr { border-top: 1px solid var(--border); }
 .acct-grid tbody th[scope="row"] { text-align: left; }
 .acct .acct-grid .acct-plain { font-weight: 400; }
+.acct .acct-grid--dense th, .acct .acct-grid--dense td { padding: 10px 6px; font-size: 13px; }
+.acct .acct-grid--dense th.acct-group { text-align: center; border-left: 1px solid var(--border); }
+.acct .acct-grid--dense .acct-group-start { border-left: 1px solid var(--border); }
 .acct-grid .acct-sum { border-top: 2px solid var(--text); font-weight: 700; }
 .acct-grid .acct-warn-row { background: #fffdf4; }
 .acct-pill { background: var(--warning-bg); color: var(--warning-text); border: 1px solid var(--warning-border); border-radius: 999px; padding: 0 8px; font-size: 12px; }

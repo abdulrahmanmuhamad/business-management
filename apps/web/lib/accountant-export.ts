@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
-import type { AccountantFuel, AccountantPayouts, AccountantSales, AccountantSummary } from "@bm/database";
-import { gradeName, grades, summaryGroups } from "./accountant-view";
+import type { AccountantCash, AccountantFuel, AccountantLottery, AccountantPay, AccountantPayouts, AccountantSales, AccountantSummary } from "@bm/database";
+import { cashMoveName, gradeName, grades, overShort, paymentFor, summaryGroups } from "./accountant-view";
 
 /**
  * The accountant's Excel files (owner, 20 Nov 2026; canvas "Exports"). Money is written as dollars with a $ format,
@@ -84,6 +84,56 @@ export function vendorsSheet(p: AccountantPayouts): Sheet {
   return { name: "Paid per vendor", title: `Paid per vendor · ${p.year} so far (for 1099s)`,
     headers: ["Vendor", "In the vendor list", "Payouts", "Paid"], kinds: ["text", "text", "number", "money"],
     rows: p.vendors_year.map(v => [v.name, v.other ? "No (typed as Other)" : "Yes", v.payouts, dollars(v.cents)]) };
+}
+
+const hours = (seconds: number) => Math.round(seconds / 36) / 100;
+
+/** Employee pay: totals per person (the rate only when the owner allows it) and every payment. */
+export function paySheets(p: AccountantPay, label: string): Sheet[] {
+  const name = new Map(p.locations.map(l => [l.id, l.name]));
+  return [{ name: "Employee pay", title: `Employee pay · ${label}`, locationColumn: 1,
+    headers: ["Person", "Location", "Paid hours", "Overtime hours", ...(p.show_rates ? ["Rate / hour"] : []), "Earned", "Paid", "Note"],
+    kinds: ["text", "text", "number", "number", ...(p.show_rates ? ["money" as const] : []), "money", "money", "text"],
+    rows: p.people.map(x => [x.name, name.get(x.location_id) ?? "", hours(x.paid_seconds), hours(x.overtime_seconds),
+      ...(p.show_rates ? [x.rate === null ? null : Number(x.rate)] : []), dollars(x.earned), dollars(x.paid), x.rate_missing ? "Days with no pay rate set" : null]) },
+  { name: "Pay payments", title: `Employee pay payments · ${label}`, locationColumn: 1,
+    headers: ["Date", "Location", "Person", "For", "Paid by", "Check #", "Amount"], kinds: ["text", "text", "text", "text", "text", "text", "money"],
+    rows: p.payments.map(x => [x.date, name.get(x.location_id) ?? "", x.name, paymentFor(x), x.method, x.check_number, dollars(x.amount)]) }];
+}
+
+/** Cash & bank: safe drops by kind, PNC days, short or over tills, money moved. */
+export function cashSheets(c: AccountantCash, label: string): Sheet[] {
+  const name = new Map(c.locations.map(l => [l.id, l.name]));
+  return [{ name: "Safe drops", title: `Safe drops · ${label}`, locationColumn: 0, headers: ["Location", "Kind", "Drops", "Amount"], kinds: ["text", "text", "number", "money"],
+    rows: c.drops.map(d => [name.get(d.location_id) ?? "", d.kind, d.count, dollars(d.cents)]) },
+  { name: "PNC deposits", title: `PNC: safe drops and deposits · ${label}`, locationColumn: 1,
+    headers: ["PNC day", "Location", "Into the PNC safe", "Deposit (receipt)", "Receipt #", "Difference", "Note"],
+    kinds: ["text", "text", "money", "money", "text", "money", "text"],
+    rows: c.pnc_days.map(d => [d.date, name.get(d.location_id) ?? "", dollars(d.drops), dollars(d.deposit), d.report_number, dollars(d.difference), d.deposit === null ? d.open ? "Day not over" : "No receipt" : d.reason]) },
+  { name: "Tills over short", title: `Tills short or over · ${label}`, locationColumn: 1,
+    headers: ["Date", "Location", "Shift", "Register", "Sent by", "Over / short"], kinds: ["text", "text", "text", "number", "text", "money"],
+    rows: c.tills.map(t => [t.date, name.get(t.location_id) ?? "", t.shift, t.register, t.cashier, dollars(t.short_over)]) },
+  { name: "Money moved", title: `Money moved · ${label}`, locationColumn: 1,
+    headers: ["Date", "Location", "What", "From", "To", "Amount (+ in, − out)", "By", "Note", "Undone"],
+    kinds: ["text", "text", "text", "text", "text", "money", "text", "text", "text"],
+    rows: c.movements.map(m => [m.date, name.get(m.location_id) ?? "", cashMoveName(m), m.from.text, m.to.text,
+      dollars(m.side === "inside" ? m.cents : m.side === "in" ? m.cents : -m.cents), m.by, m.note, m.state === "undone" ? m.undo_reason ?? "Undone" : null]) }];
+}
+
+/** Lottery & EBT: each day (register, actual, over / short = actual − register) and scratch-offs per game. */
+export function lotterySheets(l: AccountantLottery, label: string): Sheet[] {
+  const name = new Map(l.locations.map(x => [x.id, x.name]));
+  return [{ name: "Lottery & EBT", title: `Lottery & EBT · ${label}`, locationColumn: 1,
+    headers: ["Date", "Location", "Lotto register", "Lotto actual", "Lotto over / short", "Scratch-off register", "Scratch-off actual", "Scratch-off over / short",
+      "Paid out register", "Paid out actual", "Paid out over / short", "EBT", "Note"],
+    kinds: ["text", "text", "money", "money", "money", "money", "money", "money", "money", "money", "money", "money", "text"],
+    rows: l.days.map(d => [d.date, name.get(d.location_id) ?? "", dollars(d.lotto_register), dollars(d.lotto_actual), dollars(overShort(d.lotto_register, d.lotto_actual)),
+      dollars(d.scratch_register), dollars(d.scratch_actual), dollars(overShort(d.scratch_register, d.scratch_actual)),
+      dollars(d.payout_register), dollars(d.payout_actual), dollars(overShort(d.payout_register, d.payout_actual)), dollars(d.ebt),
+      !d.entered ? "Not entered" : d.scratch_missing > 0 ? `${d.scratch_missing} scratch-off closing(s) missing` : null]) },
+  { name: "Scratch-offs", title: `Scratch-offs sold by game · ${label}`, locationColumn: 0,
+    headers: ["Location", "Game", "Ticket", "Tickets sold", "Amount"], kinds: ["text", "text", "money", "number", "money"],
+    rows: l.games.map(g => [name.get(g.location_id) ?? "", g.game, dollars(g.ticket), g.tickets, dollars(g.cents)]) }];
 }
 
 /** One sheet per location for sheets that list rows by location. */

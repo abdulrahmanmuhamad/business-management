@@ -22,7 +22,7 @@ const legacy052Recovery = options.has("--recovery") &&
 const required = legacy052Recovery ? legacy052Required : currentRequired;
 if (Object.keys(env).sort().join("\n") !== required.toSorted().join("\n")) throw new Error("Release record has missing or unexpected fields.");
 if (env.BM_RELEASE_FORMAT !== "laila26-staging-release-v2" || !/^[0-9a-f]{40}$/u.test(env.BM_RELEASE_SHA)) throw new Error("Release identity is invalid.");
-const candidateHead = "170_accountant_pages.sql";
+const candidateHead = "171_accountant_pay_cash_lottery.sql";
 const recoveryHeads = new Set([
   "052_v1_controlled_user_enrollment.sql",
   "053_v1_daily_operations_readiness.sql",
@@ -118,6 +118,7 @@ const recoveryHeads = new Set([
   "167_accountant_mail_details.sql",
   "168_station_fuel_model.sql",
   "169_fuel_delivery_invoices.sql",
+  "170_accountant_pages.sql",
   candidateHead
 ]);
 if (options.has("--recovery") ? !recoveryHeads.has(env.BM_MIGRATION_HEAD) : env.BM_MIGRATION_HEAD !== candidateHead) {

@@ -1,4 +1,4 @@
-import type { AccountantArea, AccountantMe, AccountantSummary, FuelProduct } from "@bm/database";
+import type { AccountantArea, AccountantCash, AccountantMe, AccountantPayPayment, AccountantSummary, FuelProduct } from "@bm/database";
 
 /**
  * The accountant's pages (owner, 20 Nov 2026; canvas boards Main, Phone, Payouts, AcctFuel, Changes, Exports):
@@ -90,6 +90,26 @@ export const count = (n: number) => intFormat.format(n);
 /** $0.0800 per gallon from a rate × 10,000. */
 export const rate4 = (e4: number) => `$${(e4 / 10000).toFixed(4)}`;
 
+/** What a pay payment covered: "Pay 1 Nov – 30 Nov", or "Advance". */
+export function paymentFor(p: AccountantPayPayment): string {
+  if (!p.for || p.for.length === 0) return "—";
+  return p.for.map(x => x.advance ? "Advance" : x.start && x.end ? `Pay ${dayText(x.start, false)} – ${dayText(x.end, false)}` : "Pay").join(", ");
+}
+
+type CashMove = AccountantCash["movements"][number];
+/** "Transfer", "Picked up", "Weekend money to PNC" (automatic or not). */
+export function cashMoveName(m: CashMove): string {
+  return m.kind === "pickup" ? "Picked up" : m.kind === "convert" ? `Weekend money to PNC${m.by === "Automatic" ? " (automatic)" : ""}` : "Transfer";
+}
+/** Transfers in minus transfers out of the chosen places (as the Summary's "Transfers in / out"). */
+export const cashNet = (c: AccountantCash) => c.movements.reduce((n, m) =>
+  m.kind !== "transfer" || m.state !== "active" || m.side === "inside" ? n : n + (m.side === "in" ? m.cents : -m.cents), 0);
+
+/** 8.00 hours from seconds. */
+export const hoursText = (seconds: number) => (seconds / 3600).toFixed(2);
+/** Actual − Register (the app's lottery rule); null when either is not typed. */
+export const overShort = (register: number | null, actual: number | null) => register === null || actual === null ? null : actual - register;
+
 export function dayText(value: string, year = true): string {
   return new Date(`${value}T12:00:00Z`).toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", ...(year ? { year: "numeric" } : {}) });
 }
@@ -137,16 +157,16 @@ export function summaryGroups(s: AccountantSummary): readonly SummaryGroup[] {
         row("fuel", "Deliveries missing a cost", "count", locs.map((l, i) => sells(i) ? l.fuel?.missing ?? 0 : null), "fuel")] });
     }
   }
-  if (has("lottery_ebt")) groups.push({ title: "How customers paid", area: "lottery_ebt", rows: [row("paid", "EBT", "money", locs.map(l => l.ebt ?? 0), null)] });
+  if (has("lottery_ebt")) groups.push({ title: "How customers paid", area: "lottery_ebt", rows: [row("paid", "EBT", "money", locs.map(l => l.ebt ?? 0), "lottery")] });
   if (has("payouts")) groups.push({ title: "Money out", area: "payouts", rows: [
     row("out", "Vendors", "money", locs.map(l => l.payouts?.vendors ?? 0), "payouts?kind=vendor"),
     row("out", "Employee pay", "money", locs.map(l => l.payouts?.pay ?? 0), "payouts?kind=pay"),
     row("out", "Owner expenses", "money", locs.map(l => l.payouts?.owner ?? 0), "payouts?kind=owner")] });
   if (has("cash")) groups.push({ title: "Cash", area: "cash", rows: [
-    row("cash", "Safe drops", "money", locs.map(l => l.cash?.safe_drops ?? 0), null),
-    row("cash", "PNC safe (to the bank)", "money", locs.map(l => l.cash?.pnc_drops ?? 0), null),
-    row("cash", "Cash over / short", "signed", locs.map(l => l.cash?.short_over ?? 0), null),
-    row("cash", "Transfers in / out", "signed", locs.map(l => l.cash?.transfers ?? 0), null)] });
+    row("cash", "Safe drops", "money", locs.map(l => l.cash?.safe_drops ?? 0), "cash"),
+    row("cash", "PNC safe (to the bank)", "money", locs.map(l => l.cash?.pnc_drops ?? 0), "cash"),
+    row("cash", "Cash over / short", "signed", locs.map(l => l.cash?.short_over ?? 0), "cash"),
+    row("cash", "Transfers in / out", "signed", locs.map(l => l.cash?.transfers ?? 0), "cash")] });
   return groups;
 }
 
@@ -175,7 +195,9 @@ export const changeTitle = (label: string) => label.replace(/^Vendor payout · /
 /** The accountant page a change opens. */
 export function changeHref(c: { readonly area: string; readonly location_id: string; readonly month: string; readonly record_type: string; readonly record_id: string | null }): string {
   const where = `loc:${c.location_id}`, when = c.month.slice(0, 7);
-  const base = c.area === "payouts" ? "/accountant/payouts" : c.area === "fuel" ? "/accountant/fuel" : c.area === "sales" ? "/accountant/sales" : "/accountant";
+  const pages: Readonly<Record<string, string>> = { payouts: "/accountant/payouts", fuel: "/accountant/fuel", sales: "/accountant/sales",
+    pay: "/accountant/pay", cash: "/accountant/cash", lottery_ebt: "/accountant/lottery" };
+  const base = pages[c.area] ?? "/accountant";
   const p = new URLSearchParams({ where, when, ...(c.area === "payouts" && c.record_id ? { record: c.record_id } : {}) });
   return `${base}?${p.toString()}`;
 }

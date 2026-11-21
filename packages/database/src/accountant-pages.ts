@@ -83,7 +83,50 @@ export interface AccountantPayouts {
 
 export interface AccountantChanges { readonly all: number; readonly unseen: number; readonly items: readonly AccountantChangeItem[] }
 
-export type AccountantFile = "month" | "summary" | "sales" | "fuel" | "payouts" | "vendors";
+export type AccountantFile = "month" | "summary" | "sales" | "fuel" | "payouts" | "vendors" | "pay" | "cash" | "lottery";
+
+/** Employee pay (migration 171): hours and pay per person per location; the rate only with "Show pay rates". */
+export interface AccountantPayPerson {
+  readonly location_id: string; readonly name: string; readonly paid_seconds: number; readonly overtime_seconds: number;
+  readonly earned: number; readonly paid: number; readonly rate_missing: boolean; readonly rate: string | null;
+}
+export interface AccountantPayPayment {
+  readonly record_id: string; readonly location_id: string; readonly date: string; readonly name: string;
+  readonly method: "Cash" | "Check"; readonly amount: number; readonly check_number: string | null;
+  readonly for: readonly { readonly advance: boolean; readonly start: string | null; readonly end: string | null; readonly amount: number }[] | null;
+}
+export interface AccountantPay {
+  readonly from: string; readonly through: string; readonly locations: readonly AccountantLocationRef[]; readonly show_rates: boolean;
+  readonly people: readonly AccountantPayPerson[]; readonly payments: readonly AccountantPayPayment[];
+}
+
+/** Cash & bank (migration 171). A place he may not see is "Another location" / "Bank account". */
+export interface AccountantCashEnd { readonly location_id: string | null; readonly text: string }
+export interface AccountantCash {
+  readonly from: string; readonly through: string; readonly locations: readonly AccountantLocationRef[];
+  readonly drops: readonly { readonly location_id: string; readonly kind: string; readonly cents: number; readonly count: number }[];
+  readonly pnc_days: readonly { readonly location_id: string; readonly date: string; readonly drops: number; readonly deposit: number | null;
+    readonly report_number: string | null; readonly difference: number | null; readonly reason: string | null; readonly open: boolean }[];
+  readonly tills: readonly { readonly location_id: string; readonly date: string; readonly shift: string | null; readonly register: number | null;
+    readonly cashier: string; readonly short_over: number }[];
+  readonly short_over: Readonly<Record<string, number>>;
+  readonly movements: readonly { readonly id: string; readonly kind: "pickup" | "convert" | "transfer"; readonly date: string; readonly cents: number;
+    readonly from: AccountantCashEnd; readonly to: AccountantCashEnd; readonly side: "in" | "out" | "inside"; readonly location_id: string;
+    readonly by: string; readonly note: string | null; readonly state: "active" | "undone"; readonly undo_reason: string | null }[];
+}
+
+/** Lottery & EBT (migration 171): each lottery day (register and actual), scratch-offs per game, EBT per day. */
+export interface AccountantLotteryDay {
+  readonly location_id: string; readonly date: string; readonly entered: boolean;
+  readonly lotto_register: number | null; readonly lotto_actual: number | null;
+  readonly scratch_register: number | null; readonly scratch_actual: number | null; readonly scratch_missing: number;
+  readonly payout_register: number | null; readonly payout_actual: number | null; readonly ebt: number;
+}
+export interface AccountantLottery {
+  readonly from: string; readonly through: string; readonly locations: readonly AccountantLocationRef[];
+  readonly days: readonly AccountantLotteryDay[];
+  readonly games: readonly { readonly location_id: string; readonly game: string; readonly ticket: number; readonly tickets: number; readonly cents: number }[];
+}
 
 export interface AccountantPhoto {
   readonly tenant_id: string; readonly id: string; readonly status: string; readonly object_version: number | null;
@@ -108,6 +151,13 @@ export const readAccountantFuel = (pool: DatabasePool, i: PeriodInput): Promise<
   call(pool, "SELECT bm.accountant_fuel($1::uuid,$2::text,$3::date,$4::date) AS value", [i.sessionId, i.place, i.from, i.through]);
 export const readAccountantPayouts = (pool: DatabasePool, i: PeriodInput): Promise<AccountantPayouts> =>
   call(pool, "SELECT bm.accountant_payouts($1::uuid,$2::text,$3::date,$4::date) AS value", [i.sessionId, i.place, i.from, i.through]);
+
+export const readAccountantPay = (pool: DatabasePool, i: PeriodInput): Promise<AccountantPay> =>
+  call(pool, "SELECT bm.accountant_pay($1::uuid,$2::text,$3::date,$4::date) AS value", [i.sessionId, i.place, i.from, i.through]);
+export const readAccountantCash = (pool: DatabasePool, i: PeriodInput): Promise<AccountantCash> =>
+  call(pool, "SELECT bm.accountant_cash($1::uuid,$2::text,$3::date,$4::date) AS value", [i.sessionId, i.place, i.from, i.through]);
+export const readAccountantLottery = (pool: DatabasePool, i: PeriodInput): Promise<AccountantLottery> =>
+  call(pool, "SELECT bm.accountant_lottery($1::uuid,$2::text,$3::date,$4::date) AS value", [i.sessionId, i.place, i.from, i.through]);
 
 export const readAccountantChangeList = (pool: DatabasePool, sessionId: string, unseen: boolean): Promise<AccountantChanges> =>
   call(pool, "SELECT bm.accountant_changes_list($1::uuid,$2::boolean) AS value", [sessionId, unseen]);

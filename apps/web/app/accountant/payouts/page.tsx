@@ -24,7 +24,8 @@ export default async function AccountantPayoutsPage({ searchParams }: { readonly
       <div className="acct-head__tools">
         <AccountantPicker path="/accountant/payouts" where={place.value} when={period.when} from={period.from} through={period.through} labels={false}
           whereChoices={whereChoices(ctx.me)} whenChoices={whenChoices(ctx.today)} />
-        <a className="acct-button" href={`/api/v1/accountant/download?${query(place.value, period, { file: "payouts" })}`}>Download Excel</a>
+        <a className={ctx.me.areas?.includes("receipts") ? "acct-button acct-button--outline" : "acct-button"} href={`/api/v1/accountant/download?${query(place.value, period, { file: "payouts" })}`}>Download Excel</a>
+        {ctx.me.areas?.includes("receipts") ? <a className="acct-button" href={`/api/v1/accountant/package?${query(place.value, period, { only: "payouts" })}`}>Download with receipts</a> : null}
       </div>
     </div>
     {data === null ? <p role="alert" className="acct-alert">Payouts could not be loaded. Try again in a moment.</p>

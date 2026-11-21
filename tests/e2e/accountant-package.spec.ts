@@ -106,11 +106,12 @@ test('The accountant downloads the month package with every Excel file and the r
     const bytes = readFileSync(await file.path());
     const files = unzip(bytes);
     const photos = 'Receipts and invoices';
-    expect(Object.keys(files)).toEqual(['Summary.xlsx', 'Daily sales.xlsx', 'Fuel.xlsx', 'Payouts.xlsx', 'Paid per vendor.xlsx', 'Cash and bank.xlsx', 'Lottery and EBT.xlsx',
+    // Two photos of one payout saved at the same moment may come in either order.
+    expect(Object.keys(files).sort()).toEqual(['Summary.xlsx', 'Daily sales.xlsx', 'Fuel.xlsx', 'Payouts.xlsx', 'Paid per vendor.xlsx', 'Cash and bank.xlsx', 'Lottery and EBT.xlsx',
       `${photos}/Dolfield/${day(9)}/Fuel delivery - Howard Energy - invoice 271309 - $14,523.00.jpg`,
       `${photos}/Liberty/${day(22)}/Vendor payout - Maintenance - $1,420.00 - invoice INV-20817 - check 1184.jpg`,
       `${photos}/Liberty/${day(22)}/Vendor payout - Maintenance - $1,420.00 - invoice INV-20817 - check 1184.pdf`,
-      'Read me.txt']);
+      'Read me.txt'].sort());
     expect(files[`${photos}/Liberty/${day(22)}/Vendor payout - Maintenance - $1,420.00 - invoice INV-20817 - check 1184.pdf`]).toBe(sha(validPdfBytes));
     expect(files[`${photos}/Dolfield/${day(9)}/Fuel delivery - Howard Energy - invoice 271309 - $14,523.00.jpg`]).toBe(sha(validJpegBytes));
 
@@ -134,9 +135,9 @@ test('The accountant downloads the month package with every Excel file and the r
     await page.getByRole('link', { name: 'Download with receipts' }).click();
     const withReceipts = await waiting2;
     expect(withReceipts.suggestedFilename()).toMatch(/^Payouts-with-receipts-.*\.zip$/u);
-    expect(Object.keys(unzip(readFileSync(await withReceipts.path())))).toEqual(['Payouts.xlsx',
+    expect(Object.keys(unzip(readFileSync(await withReceipts.path()))).sort()).toEqual(['Payouts.xlsx',
       `${photos}/Liberty/${day(22)}/Vendor payout - Maintenance - $1,420.00 - invoice INV-20817 - check 1184.jpg`,
-      `${photos}/Liberty/${day(22)}/Vendor payout - Maintenance - $1,420.00 - invoice INV-20817 - check 1184.pdf`, 'Read me.txt']);
+      `${photos}/Liberty/${day(22)}/Vendor payout - Maintenance - $1,420.00 - invoice INV-20817 - check 1184.pdf`, 'Read me.txt'].sort());
 
     // Both downloads are noted for the owner.
     const noted = await inspect.query<{ subject: string }>("SELECT subject FROM bm.accountant_activity WHERE tenant_id = $1 AND action = 'download' ORDER BY recorded_at", [target.tenantId]);

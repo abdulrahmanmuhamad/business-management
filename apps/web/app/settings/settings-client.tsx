@@ -91,7 +91,9 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
     ['Shift pattern', 'Effective dates, staffing and duties', `/administration?location=${locationId}&view=modules&screen=pattern`],
     ...(gas ? [['Fuel setup', 'Fuel types and tank capacities', '#fuel-setup'] as const] : []),
     // Owner, 19 Nov 2026: buy and sell, or a commission per gallon (Settings → Fuel).
-    ...(gas ? [['How we earn from gas', 'Buy and sell, or commission per gallon', `/settings/fuel?location=${locationId}`] as const] : [])
+    ...(gas ? [['How we earn from gas', 'Buy and sell, or commission per gallon', `/settings/fuel?location=${locationId}`] as const] : []),
+    // Owner, 21 Nov 2026: the Intuit app keys for the accountant's QuickBooks Online companies.
+    ['QuickBooks', 'Your accountant sends closed months to QuickBooks', '/settings/quickbooks']
   ];
   return <div className="module-stack"><header className="owner-heading"><p className="module-eyebrow">Make it yours</p><h1>Location settings</h1><p>{visible ? `${today} · ${visible.name}` : 'Changes apply to future work.'}</p></header>
     {read.loading && <p role="status">Loading current settings…</p>}{read.error && <p role="alert">{read.error}</p>}{message && <p role="status">{message}</p>}

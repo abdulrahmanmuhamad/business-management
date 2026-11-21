@@ -206,3 +206,31 @@
   .acct-chips { align-self: flex-start; }
   .acct-vendors__grid, .acct-files, .acct-change__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* QuickBooks (canvas "Accountant · QuickBooks · connected" and "… files"). */
+.acct-qb-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+.acct-main .acct-qb-card h2 { margin: 0; font-size: 18px; }
+.acct-qb-row { display: flex; flex-wrap: wrap; gap: 8px 12px; justify-content: space-between; align-items: center; border-top: 1px solid var(--border); padding: 10px 0; font-size: 14px; }
+.acct-qb-row--head { border-top: 0; padding: 0; }
+.acct-qb-row--changed { background: var(--warning-bg-soft, #fffdf4); }
+.acct-qb-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.acct-qb-good { color: var(--success-text); }
+.acct-qb-bad { color: var(--danger-text); }
+.acct-qb-warn { color: var(--warning-text); }
+.acct-qb-ok { background: var(--success-bg); border: 1px solid var(--success-border); color: var(--success-text); border-radius: 8px; padding: 12px 16px; margin: 0; }
+.acct-qb-note { background: var(--surface-3); border: 1px dashed var(--muted-text); border-radius: 8px; padding: 10px 14px; font-size: 14px; margin: 0; }
+.acct .acct-qb-danger { background: var(--surface); color: var(--danger-text); border: 1px solid var(--danger-border); }
+.acct .acct-qb-danger:hover { background: var(--danger-bg); color: var(--danger-text); }
+.acct-qb-foot { display: flex; flex-wrap: wrap; gap: 8px 12px; justify-content: space-between; align-items: center; border-top: 1px solid var(--border); padding-top: 10px; }
+.acct-qb-table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+.acct-qb-table thead tr { background: var(--surface-3); text-align: left; }
+.acct-qb-table th, .acct-qb-table td { padding: 6px 12px; text-align: left; vertical-align: middle; }
+.acct-qb-table tbody tr { border-top: 1px solid var(--border); }
+.acct-qb-table tbody th { font-weight: 400; }
+.acct-qb-table td:nth-child(2) { color: var(--muted-text); white-space: nowrap; }
+.acct .acct-qb-input { font: inherit; font-size: 15px; color: var(--text); padding: 8px 10px; border: 1px solid var(--acct-control); border-radius: 8px; background: var(--surface); min-height: 44px; box-sizing: border-box; }
+.acct-qb-table .acct-qb-input { min-width: 260px; width: 100%; }
+.acct-qb-missing .acct-qb-input { border-color: var(--warning-border); background: var(--warning-bg); }
+.acct-qb-options { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
+.acct-qb-options legend { width: 100%; margin-bottom: 2px; color: var(--muted-text); }
+.acct .acct-qb-copy { font: inherit; font-size: 13px; border: 1px solid var(--acct-control); border-radius: 6px; padding: 2px 6px; background: var(--surface); min-height: 0; display: inline-block; width: auto; }

@@ -24,11 +24,12 @@ import {
   processOneOperationalReport,
   withWorkerTransaction
 } from "@bm/database";
-import { createLocalPrivateObjectStorage,createCaptureNotificationTransport,createNotificationTransport,createEmailNotificationTransport,createPushNotificationTransport } from "@bm/integrations";
+import { quickbooksEndpoints,createLocalPrivateObjectStorage,createCaptureNotificationTransport,createNotificationTransport,createEmailNotificationTransport,createPushNotificationTransport } from "@bm/integrations";
 import { processOneAccountantMail,processOneNotificationDispatch } from './notifications.js';
 import type { WorkerConfig } from "./config.js";
 import { processOneEvidenceVerificationWork } from "./evidence-verification.js";
 import { saveDueFuelReconciliations } from "./fuel-reconciliation.js";
+import { sendDueQuickbooks } from "./quickbooks.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
   // Delivery failures retain QA-06 semantics; database recovery cannot clear them.
@@ -90,6 +91,10 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // Fuel delivery invoices (migration 169) are read the same way, with the same key.
   const invoiceReader=config.enabled&&config.pncClaudeApiKey?claudeInvoiceReader({apiKey:config.pncClaudeApiKey}):undefined;
   let invoiceReading:Promise<unknown>|undefined;
+  // QuickBooks (migration 172): closed months go to connected companies by themselves, checked every 10 minutes beside the loop.
+  const quickbooksSecret=config.enabled?config.quickbooksSecret:undefined;
+  const quickbooksUrls=quickbooksSecret!==undefined?quickbooksEndpoints(process.env):undefined;
+  let quickbooksSending:Promise<unknown>|undefined, nextQuickbooksCheck=Date.now()+60_000;
 
   function failDatabase(reason: string, error?: unknown): void {
     databaseFailure = reason;
@@ -185,6 +190,11 @@ export function createWorkerRuntime(config: WorkerConfig) {
       if(posReader!==undefined&&evidenceStorage!==undefined&&posReading===undefined&&!stopped){
         posReading=isolated("pos_reports",()=>processOnePosReading(pool,posReader,evidenceStorage),idle).finally(()=>{posReading=undefined;});
       }
+      if(quickbooksSecret!==undefined&&quickbooksUrls!==undefined&&quickbooksSending===undefined&&!stopped&&Date.now()>=nextQuickbooksCheck){
+        nextQuickbooksCheck=Date.now()+10*60_000;
+        quickbooksSending=sendDueQuickbooks(pool,quickbooksSecret,quickbooksUrls).catch((error:unknown)=>
+          console.error("BM worker QuickBooks check failed",{code:databaseErrorCode(error)})).finally(()=>{quickbooksSending=undefined;});
+      }
       if(invoiceReader!==undefined&&evidenceStorage!==undefined&&invoiceReading===undefined&&!stopped){
         invoiceReading=isolated("fuel_invoices",()=>processOneFuelInvoiceReading(pool,invoiceReader,evidenceStorage),idle).finally(()=>{invoiceReading=undefined;});
       }
@@ -257,6 +267,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
     await polling;
     await posReading;
     await invoiceReading;
+    await quickbooksSending;
     if(pncAdapter?.kind==='local_image')await pncAdapter.close?.();
     if (server.listening) {
       await new Promise<void>((resolveClose, rejectClose) => {

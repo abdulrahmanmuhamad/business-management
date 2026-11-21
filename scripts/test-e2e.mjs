@@ -165,6 +165,8 @@ try {
     WORKER_DATABASE_URL: fixtureEnvironment.TEST_WORKER_DATABASE_URL,
     WORKER_ENABLED: "true",
     PRIVATE_OBJECT_STORAGE_ROOT: privateObjectStorageRoot,
+    // QuickBooks (owner, 21 Nov 2026): Intuit is stood in for by tests/e2e/accountant-quickbooks.spec.ts on this port.
+    QUICKBOOKS_TEST_ORIGIN: "http://127.0.0.1:3199",
     BETTER_AUTH_URL: "http://localhost:3100",
     AUTH_RP_ID: "localhost",
     AUTH_RP_ORIGIN: "http://localhost:3100",

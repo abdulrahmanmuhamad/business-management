@@ -5,7 +5,7 @@ export type WorkerConfig = {
   readonly pollInterval: number;
 } & (
   | { readonly enabled: false }
-  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly pncClaudeApiKey?: string; readonly notificationCapture?:{readonly mode:string;readonly directory:string}; readonly notificationEmail?:{readonly from:string;readonly apiKey:string}; readonly accountantMail?:{readonly from:string;readonly apiKey:string;readonly origin:string}; readonly notificationPush?:{readonly publicKey:string;readonly privateKey:string;readonly subject:string;readonly origins:readonly string[]}; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string }
+  | { readonly enabled: true; readonly databaseUrl: string; readonly privateObjectStorageRoot: string; readonly pncClaudeApiKey?: string; readonly notificationCapture?:{readonly mode:string;readonly directory:string}; readonly notificationEmail?:{readonly from:string;readonly apiKey:string}; readonly accountantMail?:{readonly from:string;readonly apiKey:string;readonly origin:string}; readonly notificationPush?:{readonly publicKey:string;readonly privateKey:string;readonly subject:string;readonly origins:readonly string[]}; readonly pncSynthetic?:true; readonly pncOcrPython?:string; readonly pncOcrPackages?:string; readonly quickbooksSecret?:string }
 );
 
 export function parseWorkerConfig(env: Readonly<Record<string, string | undefined>>): WorkerConfig {
@@ -57,5 +57,8 @@ export function parseWorkerConfig(env: Readonly<Record<string, string | undefine
  // Console keys start with sk-ant- (legacy sk-ant-api03-, personal sk-ant-usr-, service account keys).
  const pncClaudeApiKey=suppliedKey!==undefined&&/^sk-ant-[A-Za-z0-9_-]{20,300}$/u.test(suppliedKey)?suppliedKey:undefined;
  if(suppliedKey!==undefined&&pncClaudeApiKey===undefined)console.warn('BM worker ANTHROPIC_API_KEY is not a valid Anthropic API key; PNC receipts use the local reader.');
- return { ...common, enabled: true, databaseUrl, privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
+ // Owner, 21 Nov 2026: QuickBooks tokens are encrypted with the web app's secret (given to the worker under its own name).
+ const quickbooksSecret=env.QUICKBOOKS_KEY_SECRET?.trim()||undefined;
+ if(quickbooksSecret!==undefined&&quickbooksSecret.length<16)throw Error('QUICKBOOKS_KEY_SECRET is too short.');
+ return { ...common, enabled: true, databaseUrl,...(quickbooksSecret?{quickbooksSecret}:{}), privateObjectStorageRoot, ...(pncClaudeApiKey?{pncClaudeApiKey}:{}), ...(notificationEmail?{notificationEmail}:{}),...(accountantMail?{accountantMail}:{}),...(notificationPush?{notificationPush}:{}),...(env.NOTIFICATION_CAPTURE_ROOT?{notificationCapture:{mode:(env.BM_ENV??''),directory:env.NOTIFICATION_CAPTURE_ROOT}}:{}), ...(env.PNC_SYNTHETIC==='true'?{pncSynthetic:true as const}:{}),...(env.PNC_OCR_PYTHON&&env.PNC_OCR_PACKAGES?{pncOcrPython:env.PNC_OCR_PYTHON,pncOcrPackages:env.PNC_OCR_PACKAGES}:{}) };
 }

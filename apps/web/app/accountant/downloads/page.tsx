@@ -38,6 +38,6 @@ export default async function AccountantDownloadsPage({ searchParams }: { readon
       <AccountantPicker path="/accountant/downloads" where={place.value} when={period.when} from={period.from} through={period.through} labels={false}
         whereChoices={whereChoices(ctx.me)} whenChoices={whenChoices(ctx.today)} />
     </DownloadList>
-    <p className="acct-note">Every download is noted in the owner&apos;s activity list. QuickBooks files: see the QuickBooks page (later).</p>
+    <p className="acct-note">Every download is noted in the owner&apos;s activity list. QuickBooks files: see the <a href="/accountant/quickbooks">QuickBooks page</a>.</p>
   </AccountantShell>;
 }

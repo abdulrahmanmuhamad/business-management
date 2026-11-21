@@ -13,6 +13,8 @@ export const accountantPages: readonly { readonly id: string; readonly label: st
   { id: "cash", label: "Cash & bank", area: "cash", href: "/accountant/cash" },
   { id: "lottery", label: "Lottery & EBT", area: "lottery_ebt", href: "/accountant/lottery" },
   { id: "downloads", label: "Downloads", area: null, href: "/accountant/downloads" },
+  // Owner, 21 Nov 2026: needs Sales, Fuel or Payouts (canvas "Accountant · QuickBooks").
+  { id: "quickbooks", label: "QuickBooks", area: null, href: "/accountant/quickbooks" },
   { id: "changes", label: "Changes", area: null, href: "/accountant/changes" }
 ];
 
@@ -21,7 +23,8 @@ export function AccountantShell({ active, title, areas, unseen, keep, children }
   /** where/when carried from page to page. */
   readonly keep?: string; readonly children: ReactNode;
 }) {
-  const pages = accountantPages.filter(page => page.area === null || areas.includes(page.area));
+  const pages = accountantPages.filter(page => page.id === "quickbooks" ? areas.some(a => a === "sales" || a === "fuel" || a === "payouts")
+    : page.area === null || areas.includes(page.area));
   const carry = (href: string, id: string) => keep && id !== "changes" ? `${href}?${keep}` : href;
   return <div className="acct">
     <header className="acct-phone-head">

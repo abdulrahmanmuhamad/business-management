@@ -9,9 +9,9 @@ export const accountantPages: readonly { readonly id: string; readonly label: st
   { id: "sales", label: "Sales", area: "sales", href: "/accountant/sales" },
   { id: "fuel", label: "Fuel", area: "fuel", href: "/accountant/fuel" },
   { id: "payouts", label: "Payouts", area: "payouts", href: "/accountant/payouts" },
-  { id: "pay", label: "Employee pay", area: "pay", href: null },
-  { id: "cash", label: "Cash & bank", area: "cash", href: null },
-  { id: "lottery", label: "Lottery & EBT", area: "lottery_ebt", href: null },
+  { id: "pay", label: "Employee pay", area: "pay", href: "/accountant/pay" },
+  { id: "cash", label: "Cash & bank", area: "cash", href: "/accountant/cash" },
+  { id: "lottery", label: "Lottery & EBT", area: "lottery_ebt", href: "/accountant/lottery" },
   { id: "downloads", label: "Downloads", area: null, href: "/accountant/downloads" },
   { id: "changes", label: "Changes", area: null, href: "/accountant/changes" }
 ];

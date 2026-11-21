@@ -14,9 +14,9 @@ const files: readonly { readonly file: string | null; readonly name: string; rea
   { file: "fuel", name: "Fuel", what: "Gallons by grade; delivery invoices with taxes, or gallons × commission", area: "fuel" },
   { file: "payouts", name: "Payouts", what: "Every payout with invoice and check numbers", area: "payouts" },
   { file: "vendors", name: "Paid per vendor", what: "Totals per vendor, for 1099s", area: "payouts" },
-  { file: null, name: "Employee pay", what: "Totals per person (rates if allowed)", area: "pay" },
-  { file: null, name: "Cash & bank", what: "Safe drops, deposits, over/short, transfers", area: "cash" },
-  { file: null, name: "Lottery & EBT", what: "Lottery sales, payouts, scratch-offs, EBT", area: "lottery_ebt" }
+  { file: "pay", name: "Employee pay", what: "Totals per person (rates if allowed)", area: "pay" },
+  { file: "cash", name: "Cash & bank", what: "Safe drops, deposits, over/short, transfers", area: "cash" },
+  { file: "lottery", name: "Lottery & EBT", what: "Lottery sales, payouts, scratch-offs, EBT", area: "lottery_ebt" }
 ];
 
 /** Downloads (owner, 20 Nov 2026; canvas "Exports"): Excel files for a month, quarter, year or any dates. */

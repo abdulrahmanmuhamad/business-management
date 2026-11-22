@@ -11,12 +11,12 @@ export function posReportTable(kind: "sales" | "tills", place: string, report: P
   const dollars = (cents: number | null) => cents === null ? null : cents / 100;
   if (kind === "sales") {
     const r = report as PosSalesReport;
-    return { title: `POS sales · ${place}`, headers: ["Day", "Status", "Total sales", "Fuel sales", "Non-fuel (merch)", "Taxes", "Payment out"],
+    return { title: `POS sales · ${place}`, headers: ["Day", "Status", "Total sales", "Fuel sales", "Non-fuel (merch)", "Taxes", ...(r.pay_ok ? ["Payment out"] : [])],
       summary: [["Period", `${r.from} – ${r.through}`], ["Day reports counted", `${r.counted} of ${r.days_in_period} days${r.fixed ? ` · ${r.fixed} fixed` : ""}${r.waiting ? ` · ${r.waiting} waiting for a fix` : ""}`],
         ["Total sales", usd(r.totals.total_sales)], ["Fuel sales", usd(r.totals.fuel_sales)], ["Non-fuel (merch)", usd(r.totals.merch_sales)],
-        ["Taxes", usd(r.totals.taxes)], ["Payment out", usd(r.totals.payment_out)],
+        ["Taxes", usd(r.totals.taxes)], ...(r.pay_ok ? [["Payment out", usd(r.totals.payment_out)] as const] : []),
         ...r.grades.map((grade) => [grade.grade, `${gallonsText(grade.gallons)} · ${usd(grade.cents)}`] as const)],
-      rows: r.rows.map((row) => [row.date, row.status, dollars(row.total_sales), dollars(row.fuel_sales), dollars(row.merch_sales), dollars(row.taxes), dollars(row.payment_out)]) };
+      rows: r.rows.map((row) => [row.date, row.status, dollars(row.total_sales), dollars(row.fuel_sales), dollars(row.merch_sales), dollars(row.taxes), ...(r.pay_ok ? [dollars(row.payment_out)] : [])]) };
   }
   const r = report as PosTillsReport;
   return { title: `Tills · short / over · ${place}`, headers: ["Day", "Shift", "Register", "Person", "Status", "Total sales", "Short (−) / over (+)"],

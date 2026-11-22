@@ -28,6 +28,8 @@ export interface PosDoc {
   readonly reviewed_by?: string | null; readonly reviewed_at?: string | null;
   readonly paper_date?: string | null; readonly period?: string | null; readonly photos?: readonly string[];
   readonly current?: boolean; readonly ops_payment_out?: number | null;
+  /** True when the viewer may not see "Payment out" (it adds payroll): the figure is null and must not be shown. */
+  readonly payment_out_hidden?: boolean;
 }
 export interface PosRegister { readonly shift_position: number; readonly register_no: number; readonly pos_number: string | null; readonly required: boolean }
 export interface PosShift { readonly position: number; readonly label: string; readonly start: string; readonly end: string; readonly sends_day?: boolean }
@@ -120,6 +122,6 @@ export interface PosRangeTill {
   readonly id: string; readonly date: string; readonly shift_position: number; readonly shift_label: string | null; readonly register_no: number; readonly pos_number: string | null;
   readonly person: string; readonly state: PosDoc["state"]; readonly review: PosDoc["review"]; readonly not_used: boolean; readonly values: PosTillValues | null;
 }
-export interface PosRange { readonly manage: boolean; readonly today: string; readonly alert_minor_units: number | null; readonly days: readonly PosRangeDay[]; readonly tills: readonly PosRangeTill[] }
+export interface PosRange { readonly pay_ok: boolean; readonly manage: boolean; readonly today: string; readonly alert_minor_units: number | null; readonly days: readonly PosRangeDay[]; readonly tills: readonly PosRangeTill[] }
 export const readPosRange = (pool: DatabasePool, input: Place & { readonly from: string; readonly through: string }) =>
   call<PosRange>(pool, "SELECT bm.pos_range($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.locationId, input.from, input.through]);

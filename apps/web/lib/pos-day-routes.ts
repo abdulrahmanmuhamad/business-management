@@ -76,8 +76,10 @@ export function posValues(kind: "day" | "till", value: unknown): PosValues | nul
     if (!keys(value, "fuel_sales,merch_sales,sales,short_over,tax,total_sales")) return null;
     return ["sales", "tax", "total_sales", "fuel_sales", "merch_sales"].every((key) => cents(value[key])) && cents(value.short_over, true) ? value as unknown as PosValues : null;
   }
-  if (!keys(value, "discounts,fuel_sales,grades,merch_sales,payment_out,taxes,total_sales")) return null;
-  if (!["total_sales", "fuel_sales", "merch_sales", "taxes", "payment_out"].every((key) => cents(value[key])) || !cents(value.discounts, true)) return null;
+  // Someone who may not see "Payment out" sends the report without it; the database keeps the stored figure (SEC-06).
+  const withPay = "payment_out" in value;
+  if (!keys(value, withPay ? "discounts,fuel_sales,grades,merch_sales,payment_out,taxes,total_sales" : "discounts,fuel_sales,grades,merch_sales,taxes,total_sales")) return null;
+  if (!["total_sales", "fuel_sales", "merch_sales", "taxes", ...(withPay ? ["payment_out"] : [])].every((key) => cents(value[key])) || !cents(value.discounts, true)) return null;
   const grades = value.grades;
   if (!Array.isArray(grades) || grades.length > 12 || !grades.every((line) => record(line) && keys(line, "cents,gallons,grade,name")
     && typeof line.name === "string" && line.name.length >= 1 && line.name.length <= 40 && GRADES.includes(line.grade as PosGrade)

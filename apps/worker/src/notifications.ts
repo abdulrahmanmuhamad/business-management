@@ -1,4 +1,4 @@
-import { claimAccountantMail,claimNotificationDispatch,settleAccountantMail,settleNotificationDispatch,type AccountantMailContent,type DatabasePool } from '@bm/database';
+import { claimAccountantMail,claimNotificationDispatch,recheckAccountantMail,settleAccountantMail,settleNotificationDispatch,type AccountantMailContent,type DatabasePool } from '@bm/database';
 import type { NotificationTransport,NotificationOutcome } from '@bm/integrations';
 
 export async function processOneNotificationDispatch(pool:DatabasePool,transport:NotificationTransport) {
@@ -14,6 +14,8 @@ export async function processOneNotificationDispatch(pool:DatabasePool,transport
 export async function processOneAccountantMail(pool:DatabasePool,transport:NotificationTransport,origin:string) {
   const claim=await claimAccountantMail(pool);
   if(claim===null)return {status:'idle' as const};
+  // Authorization is read again right before the send; an accountant who lost access in the meantime gets nothing.
+  if(!await recheckAccountantMail(pool,{id:claim.id,token:claim.token}))return {status:'not_authorized' as const};
   let outcome:NotificationOutcome;
   try{outcome=await transport.send({id:claim.id,channel:'email',email:claim.email,subscription:null,message:accountantMailMessage(claim.content,origin)});}catch{outcome='unknown';}
   await settleAccountantMail(pool,{id:claim.id,token:claim.token,outcome});

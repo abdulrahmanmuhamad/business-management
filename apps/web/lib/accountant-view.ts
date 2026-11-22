@@ -160,7 +160,8 @@ export function summaryGroups(s: AccountantSummary): readonly SummaryGroup[] {
   if (has("lottery_ebt")) groups.push({ title: "How customers paid", area: "lottery_ebt", rows: [row("paid", "EBT", "money", locs.map(l => l.ebt ?? 0), "lottery")] });
   if (has("payouts")) groups.push({ title: "Money out", area: "payouts", rows: [
     row("out", "Vendors", "money", locs.map(l => l.payouts?.vendors ?? 0), "payouts?kind=vendor"),
-    row("out", "Employee pay", "money", locs.map(l => l.payouts?.pay ?? 0), "payouts?kind=pay"),
+    // Employee pay only with that switch (migration 173): a total can show one person's pay at a small station.
+    ...(has("pay") ? [row("out", "Employee pay", "money", locs.map(l => l.payouts?.pay ?? 0), "payouts?kind=pay")] : []),
     row("out", "Owner expenses", "money", locs.map(l => l.payouts?.owner ?? 0), "payouts?kind=owner")] });
   if (has("cash")) groups.push({ title: "Cash", area: "cash", rows: [
     row("cash", "Safe drops", "money", locs.map(l => l.cash?.safe_drops ?? 0), "cash"),

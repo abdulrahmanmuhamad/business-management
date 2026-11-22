@@ -13,7 +13,7 @@ const paidBy = (p: AccountantPayout) => p.method === "Check" ? `Check${p.check_n
 export function PayoutsClient({ data, initialKind, initialRecord, vendorsHref }: {
   readonly data: AccountantPayouts; readonly initialKind: Kind; readonly initialRecord: string | null; readonly vendorsHref: string;
 }) {
-  const [kind, setKind] = useState<Kind>(initialKind);
+  const [kind, setKind] = useState<Kind>(initialKind === "pay" && !data.pay_allowed ? "all" : initialKind);
   const [vendor, setVendor] = useState(""), [method, setMethod] = useState(""), [search, setSearch] = useState("");
   const [selected, setSelected] = useState<string | null>(initialRecord ?? data.items[0]?.record_id ?? null);
   const name = new Map(data.locations.map(l => [l.id, l.name]));
@@ -24,11 +24,12 @@ export function PayoutsClient({ data, initialKind, initialRecord, vendorsHref }:
     && (needle === "" || p.paid_to.toLowerCase().includes(needle) || (p.invoice_number ?? "").toLowerCase().includes(needle) || (p.note ?? "").toLowerCase().includes(needle)));
   const n = (k: Kind) => data.items.filter(p => k === "all" || p.purpose === purposeOf[k]).length;
   const pick = shown.find(p => p.record_id === selected) ?? data.items.find(p => p.record_id === selected) ?? null;
-  const filters: [Kind, string][] = [["all", "All"], ["vendor", "Vendors"], ["pay", "Employee pay"], ["owner", "Owner expenses"]];
+  const filters: [Kind, string][] = [["all", "All"], ["vendor", "Vendors"], ...(data.pay_allowed ? [["pay", "Employee pay"] as [Kind, string]] : []), ["owner", "Owner expenses"]];
   const others = data.vendors_year.filter(v => v.other);
   const year = [...data.vendors_year.filter(v => !v.other).map(v => ({ name: v.name, cents: v.cents })),
     ...(others.length > 0 ? [{ name: "\"Other\" (not in list)", cents: others.reduce((t, v) => t + v.cents, 0) }] : [])];
   return <>
+    {data.pay_allowed ? null : <p className="acct-small acct-muted" role="note">Employee pay payouts are not shown: your access does not include Employee pay.</p>}
     <div className="acct-filters">
       {filters.map(([k, label]) => <button key={k} type="button" className="acct-filter" aria-pressed={kind === k} onClick={() => setKind(k)}>{label} · {count(n(k))}</button>)}
       <select aria-label="Vendor" value={vendor} onChange={e => setVendor(e.target.value)}><option value="">Any vendor</option>{vendors.map(v => <option key={v}>{v}</option>)}</select>

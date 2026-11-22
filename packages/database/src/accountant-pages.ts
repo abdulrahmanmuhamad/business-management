@@ -26,7 +26,7 @@ export interface AccountantLocationSummary {
     readonly counted: number; readonly incomplete: number; readonly missing_days: readonly string[] };
   readonly gallons?: Partial<Record<FuelProduct, number>>;
   readonly fuel?: { readonly bought: number; readonly fuel: number; readonly taxes: number; readonly deliveries: number; readonly missing: number };
-  readonly payouts?: { readonly vendors: number; readonly pay: number; readonly owner: number; readonly count: number };
+  readonly payouts?: { readonly vendors: number; /** Only with the Employee pay switch. */ readonly pay?: number; readonly owner: number; readonly count: number };
   readonly ebt?: number;
   readonly cash?: { readonly safe_drops: number; readonly pnc_drops: number; readonly short_over: number; readonly transfers: number };
 }
@@ -77,6 +77,8 @@ export interface AccountantPayout {
 }
 export interface AccountantPayouts {
   readonly from: string; readonly through: string; readonly locations: readonly AccountantLocationRef[]; readonly photos_allowed: boolean;
+  /** Payroll payouts are listed only with the Employee pay switch (migration 173). */
+  readonly pay_allowed: boolean;
   readonly year: number; readonly items: readonly AccountantPayout[];
   readonly vendors_year: readonly { readonly name: string; readonly other: boolean; readonly cents: number; readonly payouts: number }[];
 }

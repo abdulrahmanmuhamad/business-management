@@ -68,7 +68,8 @@ function SummaryBody({ s, keep, label, download, month }: { readonly s: Accounta
       lines: [["Regular", count(gallons("regular"))], ["Mid / Premium", `${count(gallons("mid"))} / ${count(gallons("premium"))}`], ["Diesel", count(gallons("diesel"))]] });
   }
   if (s.areas.includes("payouts")) cards.push({ title: "Money out", total: usd(add(x => (x.payouts?.vendors ?? 0) + (x.payouts?.pay ?? 0) + (x.payouts?.owner ?? 0))),
-    lines: [["Vendors", usd(add(x => x.payouts?.vendors ?? 0))], ["Employee pay", usd(add(x => x.payouts?.pay ?? 0))], ["Owner expenses", usd(add(x => x.payouts?.owner ?? 0))]] });
+    lines: [["Vendors", usd(add(x => x.payouts?.vendors ?? 0))],
+      ...(s.areas.includes("pay") ? [["Employee pay", usd(add(x => x.payouts?.pay ?? 0))] as [string, string]] : []), ["Owner expenses", usd(add(x => x.payouts?.owner ?? 0))]] });
   if (s.areas.includes("cash")) cards.push({ title: "Cash", total: usd(add(x => x.cash?.safe_drops ?? 0)),
     lines: [["Safe drops", usd(add(x => x.cash?.safe_drops ?? 0))], ["Over / short", signed(add(x => x.cash?.short_over ?? 0))]] });
   if (s.areas.includes("lottery_ebt")) cards.push({ title: "EBT", total: usd(add(x => x.ebt ?? 0)), lines: [] });

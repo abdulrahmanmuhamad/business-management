@@ -80,6 +80,10 @@ export async function sendForAccountant(sessionId: string, locationId: string, m
 /** The journal-entry file for a location and month (or only the change since his last file). */
 export async function fileForAccountant(sessionId: string, locationId: string, month: string, change: boolean) {
   const source = await monthSource(sessionId, locationId, month);
+  // An imported file must not leave employee pay out without saying so (migration 173).
+  if (source.payroll_left_out === true) {
+    throw new QuickbooksError(`${source.location}: this month has Employee pay payouts and your access does not include Employee pay, so the file would be incomplete. Ask the owner to turn on Employee pay for you.`, 409, "refused");
+  }
   const settings = settingsOf(source), journal = buildJournal(source, settings);
   if (journal.needed.length > 0) throw new QuickbooksError(`Type your account names first: ${journal.needed.map(n => n.label).join(", ")}.`, 422, "refused");
   const resolved = resolveEntries(journal.entries, key => ({ name: settings.accounts[key]?.name.trim() ?? "", id: null }));
@@ -100,6 +104,7 @@ export function failureText(error: unknown): string {
   const code = databaseErrorCode(error), constraint = databaseErrorConstraint(error);
   if (code === "BM403") return "Your access does not include this.";
   if (code === "BM404") return "That location is not yours to see.";
+  if (constraint === "qb_paused") return "Sending to QuickBooks and change-only files are paused for now. The full month's file still works.";
   if (constraint === "qb_month_open") return "This month is not over yet. It can be sent 36 hours after its last day.";
   if (constraint === "qb_month_reopened") return "This month is reopened. Send it after the owner closes it again.";
   if (constraint === "qb_busy") return "This month is being sent already. Try again in a few minutes.";

@@ -24,6 +24,8 @@ export interface QbLocationView {
 }
 export interface QbAccountantPage {
   readonly month: string; readonly areas: readonly string[]; readonly app: { readonly environment: QbEnvironmentName } | null;
+  /** Sending and change-only files are paused until sending is rebuilt (migration 173). */
+  readonly sending_paused: boolean;
   readonly locations: readonly QbLocationView[];
 }
 export interface QbKeys {

@@ -20,9 +20,9 @@ async function post(url: string, body: object): Promise<{ ok: boolean; data: Rec
 }
 
 /** The QuickBooks page (canvas "Accountant · QuickBooks · connected" and "… files"). */
-export function QuickbooksClient({ month, monthLabel, months, environment, locations, selected, flash }: {
+export function QuickbooksClient({ month, monthLabel, months, environment, paused, locations, selected, flash }: {
   readonly month: string; readonly monthLabel: string; readonly months: readonly { readonly value: string; readonly label: string }[];
-  readonly environment: "sandbox" | "production" | null; readonly locations: readonly QbLocationRow[]; readonly selected: string | null;
+  readonly environment: "sandbox" | "production" | null; readonly paused: boolean; readonly locations: readonly QbLocationRow[]; readonly selected: string | null;
   readonly flash: { readonly kind: "ok" | "error"; readonly text: string } | null;
 }) {
   const router = useRouter();
@@ -53,7 +53,7 @@ export function QuickbooksClient({ month, monthLabel, months, environment, locat
     <div className="acct-head">
       <div>
         <h1>QuickBooks</h1>
-        <p className="acct-lead">Closed months go into QuickBooks for you, matched to your own accounts. Each location goes to its own QuickBooks company.</p>
+        <p className="acct-lead">{paused ? "Each month's journal entries as a file to import, matched to your own accounts." : "Closed months go into QuickBooks for you, matched to your own accounts."} Each location goes to its own QuickBooks company.</p>
       </div>
       <div className="acct-head__tools">
         <select aria-label="When" className="acct-qb-input" value={month} onChange={e => go({ month: e.target.value })}>
@@ -62,6 +62,9 @@ export function QuickbooksClient({ month, monthLabel, months, environment, locat
       </div>
     </div>
     {message ? <p role={message.kind === "error" ? "alert" : "status"} className={message.kind === "error" ? "acct-alert" : "acct-qb-ok"}>{message.text}</p> : null}
+    {paused ? <p className="acct-qb-note" role="note">Sending to QuickBooks is paused for now, so nothing goes into a company by itself or from here, and
+      change-only files are off. Download the full month&apos;s file below instead. Importing a month&apos;s file twice adds its entries twice: if you already
+      imported that month, delete those entries in QuickBooks first.</p> : null}
     {environment === null ? <p className="acct-qb-note" role="note">The owner has not set up QuickBooks yet, so companies cannot be connected. You can still download the files below.</p>
       : environment === "sandbox" ? <p className="acct-qb-note" role="note">Test companies only (Intuit sandbox) until the owner switches to real companies.</p> : null}
 
@@ -87,12 +90,12 @@ export function QuickbooksClient({ month, monthLabel, months, environment, locat
       })}
     </section>
 
-    {pick ? <MatchSection key={pick.id} pick={pick} locations={locations} onPick={id => go({ location: id })} onSaved={text => { setMessage({ kind: "ok", text }); router.refresh(); }}
+    {pick ? <MatchSection key={pick.id} pick={pick} locations={locations} paused={paused} onPick={id => go({ location: id })} onSaved={text => { setMessage({ kind: "ok", text }); router.refresh(); }}
       onError={text => setMessage({ kind: "error", text })} /> : null}
 
     <section className="acct-qb-card" aria-labelledby="qb-send">
       <h2 id="qb-send">3 · Sending {monthLabel}</h2>
-      {locations.map(l => <MonthRow key={l.id} l={l} month={month} monthLabel={monthLabel} busy={busy !== null} onSend={kind => void send(l, kind)} onNames={() => go({ location: l.id })} />)}
+      {locations.map(l => <MonthRow key={l.id} l={l} month={month} monthLabel={monthLabel} busy={busy !== null} paused={paused} onSend={kind => void send(l, kind)} onNames={() => go({ location: l.id })} />)}
       <div className="acct-qb-foot">
         <span className="acct-small">Files: in each location&apos;s QuickBooks Online company, Settings ⚙ → Import data → Journal entries.</span>
         <a className="acct-button acct-button--outline" href={`/api/v1/accountant/quickbooks/file?all=1&month=${month}`}>Download the ready files (.zip)</a>
@@ -120,14 +123,15 @@ function counts(c: Record<string, unknown>): string {
   return `${entriesText(n("entries"))} · ${n("created")} added · ${n("updated")} updated · ${n("deleted")} removed`;
 }
 
-function MonthRow({ l, month, monthLabel, busy, onSend, onNames }: {
-  readonly l: QbLocationRow; readonly month: string; readonly monthLabel: string; readonly busy: boolean;
+function MonthRow({ l, month, monthLabel, busy, paused, onSend, onNames }: {
+  readonly l: QbLocationRow; readonly month: string; readonly monthLabel: string; readonly busy: boolean; readonly paused: boolean;
   readonly onSend: (kind: "month" | "change") => void; readonly onNames: () => void;
 }) {
   const sent = l.sends.find(s => s.month === month);
   const changed = sent?.status === "sent" && (sent.changed_after?.length ?? 0) > 0;
   const fileChanged = (l.export?.changed_after.length ?? 0) > 0;
-  const connected = l.connection?.status === "active";
+  // While sending is paused a connected company is treated like one that gets files.
+  const connected = !paused && l.connection?.status === "active";
   const file = `/api/v1/accountant/quickbooks/file?location=${l.id}&month=${month}`;
   let state: string, tone = "acct-muted";
   if (!l.month.over) state = `${monthLabel} is not over yet · ${connected && l.settings?.auto_send ? "sends by itself" : "can be sent"} after it closes, ${when(l.month.closes_at)}`;
@@ -150,15 +154,15 @@ function MonthRow({ l, month, monthLabel, busy, onSend, onNames }: {
         {connected ? changed ? <button type="button" className="acct-button" disabled={busy} onClick={() => onSend("change")}>Send the change</button>
           : sent?.status === "sent" ? null
             : <button type="button" className="acct-button" disabled={busy} onClick={() => onSend("month")}>{sent?.status === "failed" ? "Try again" : "Send to QuickBooks"}</button> : null}
-        {!connected && fileChanged ? <a className="acct-button" href={`${file}&change=1`}>The change only (.csv)</a> : null}
+        {!connected && fileChanged && !paused ? <a className="acct-button" href={`${file}&change=1`}>The change only (.csv)</a> : null}
         <a className={connected ? "acct-small" : "acct-button acct-button--outline"} href={file}>{connected ? "File (.csv)" : "Journal entries (.csv)"}</a>
       </>}
     </div>
   </div>;
 }
 
-function MatchSection({ pick, locations, onPick, onSaved, onError }: {
-  readonly pick: QbLocationRow; readonly locations: readonly QbLocationRow[]; readonly onPick: (id: string) => void;
+function MatchSection({ pick, locations, paused, onPick, onSaved, onError }: {
+  readonly pick: QbLocationRow; readonly locations: readonly QbLocationRow[]; readonly paused: boolean; readonly onPick: (id: string) => void;
   readonly onSaved: (text: string) => void; readonly onError: (text: string) => void;
 }) {
   const connected = pick.connection?.status === "active";
@@ -233,7 +237,7 @@ function MatchSection({ pick, locations, onPick, onSaved, onError }: {
       <legend className="acct-small">Sales, lottery and over/short go in as</legend>
       <label className="acct-check"><input type="radio" name="per" checked={entryPer === "day"} onChange={() => setEntryPer("day")} /> One entry per day</label>
       <label className="acct-check"><input type="radio" name="per" checked={entryPer === "month"} onChange={() => setEntryPer("month")} /> One entry for the month</label>
-      <label className="acct-check"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} /> Send automatically when a month closes</label>
+      <label className="acct-check"><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} /> Send automatically when a month closes{paused ? " (paused for now)" : ""}</label>
     </fieldset>
     <div className="acct-qb-foot"><span className="acct-small acct-muted">Payouts and fuel invoices always go one by one, each with its date.</span>
       <button type="button" className="acct-button" disabled={saving} onClick={() => void save()}>Save</button></div>

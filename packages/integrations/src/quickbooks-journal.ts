@@ -26,6 +26,8 @@ export interface QbSource {
   readonly vendors?: readonly { readonly id: string; readonly name: string }[];
   readonly lottery?: readonly { readonly date: string; readonly lotto: number | null; readonly scratch: number | null; readonly paid: number | null }[];
   readonly tills?: readonly { readonly date: string; readonly cents: number }[];
+  /** Payroll payouts exist that this accountant may not see (no Employee pay switch); they are not in payouts. */
+  readonly payroll_left_out?: boolean;
 }
 export interface QbAccount { readonly name: string; readonly id?: string | null }
 export type QbAccounts = Readonly<Record<string, QbAccount>>;
@@ -185,6 +187,7 @@ export function buildJournal(source: QbSource, settings: QbSettings): Journal {
   }
 
   // Payouts: vendor (his account for that vendor, else Vendor payouts), employee pay or owner expense; cash or check.
+  if (source.payroll_left_out === true) notes.push("Employee pay payouts are not shown: your access does not include Employee pay. Ask the owner to turn it on before importing this month.");
   for (const p of source.payouts ?? []) {
     const debitKey = p.purpose === "Payroll" ? "payroll" : p.purpose === "Owner Expense" ? "owner_expense"
       : p.vendor_id && name(a, vendorKey(p.vendor_id)) !== "" ? vendorKey(p.vendor_id) : "vendor_payouts";

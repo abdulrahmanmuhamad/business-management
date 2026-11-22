@@ -15,7 +15,16 @@ if (existsSync(".env")) process.loadEnvFile(".env");
 const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? "");
 const inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
 const workerPool = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "");
-afterAll(async () => { await Promise.all([pool.end(), inspect.end(), workerPool.end()]); });
+/** Sending is paused by migration 173; these tests turn it back on to check the send routines themselves. */
+async function sendingPaused(paused: boolean): Promise<void> {
+  const c = await inspect.connect();
+  try {
+    await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+    await c.query("UPDATE bm.qb_switches SET sending_paused = $1, changed_at = clock_timestamp()", [paused]);
+    await c.query("COMMIT");
+  } finally { c.release(); }
+}
+afterAll(async () => { await sendingPaused(true); await Promise.all([pool.end(), inspect.end(), workerPool.end()]); });
 
 const tenant = randomUUID(), llcA = randomUUID(), llcB = randomUUID(), liberty = randomUUID(), dolfield = randomUUID();
 const hex = () => randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
@@ -81,6 +90,7 @@ beforeAll(async () => {
       { kind: "tax", label: "MD motor fuel tax", gallons_e3: 6_000_000, price_e6: 567_200, amount_cents: 340_320 }])]);
   // Months close from January 2026 for this business, so September is closed.
   await inspect.query("INSERT INTO bm.month_close_settings (tenant_id,starts_with) VALUES ($1,'2026-01-01')", [tenant]);
+  await sendingPaused(false);
 });
 
 describe("QuickBooks", () => {

@@ -130,7 +130,8 @@ describe("accountant summary", () => {
     expect(pk?.sales).toMatchObject({ inside: 40000, gas: 0, taxes: 2000, commission: 1000 * 8 + 500 * 9 + 300 * 10 });
     expect(lib?.gallons).toEqual({ regular: 1000, premium: 200 });
     expect(lib?.fuel).toEqual({ bought: 1786620, fuel: 1452300, taxes: 334320, deliveries: 2, missing: 1 });
-    expect(lib?.payouts).toEqual({ vendors: 151600, pay: 0, owner: 18000, count: 3 });
+    // No Employee pay switch: no Employee pay total (migration 173).
+    expect(lib?.payouts).toEqual({ vendors: 151600, owner: 18000, count: 3 });
     expect(lib?.ebt).toBe(1500);
     expect(lib?.cash).toMatchObject({ safe_drops: 0, short_over: 0, transfers: 0 });
     expect(s.month).toMatchObject({ month: "2026-09-01", downloaded_at: null, after_download: [] });

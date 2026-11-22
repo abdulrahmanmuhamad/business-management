@@ -2,15 +2,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, assignLocation, beginQuickbooksSend, beginQuickbooksWorkerSend, createDatabasePool, createPayout, createTenantFoundation,
+  addTenantMembership, approveQuickbooksCompany, assignLocation, beginQuickbooksSend, endQuickbooksSend, beginQuickbooksWorkerSend, createDatabasePool, createPayout, createTenantFoundation,
   finishQuickbooksConnect, inviteAccountant, noteQuickbooksExport, provisionIdentity, provisionTenantPrimaryOwner, readAccountantChangeList,
   readAccountantPayouts, readAccountantSummary, readAccountantUnseen, readQuickbooksDue, readQuickbooksExport, readQuickbooksPage, readQuickbooksSource,
   redeemEnrollmentInvitation, saveQuickbooksApp, saveQuickbooksConnection, saveQuickbooksSettings, startQuickbooksConnect, type AccountantArea
 } from "@bm/database";
 import { buildJournal, type QbSource } from "@bm/integrations";
 
-// Audit containment, 22 Nov 2026 (migration 173): QuickBooks sending and change-only files are paused, and payroll
-// payouts stay private from an accountant without the Employee pay switch.
+// Audit containment, 22 Nov 2026 (migration 173): payroll payouts stay private from an accountant without the Employee pay
+// switch. Migration 176 turned sending back on with an owner-approved company; change-only files stay paused.
 if (existsSync(".env")) process.loadEnvFile(".env");
 const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? "");
 const inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
@@ -126,7 +126,7 @@ describe("payroll stays private without the Employee pay switch", () => {
   });
 });
 
-describe("QuickBooks sending is paused", () => {
+describe("QuickBooks sending (migration 176 turned the pause off)", () => {
   beforeAll(async () => {
     await saveQuickbooksApp(pool, { sessionId: ownerSession, environment: "sandbox", clientId: "ABcdef123456", secretEnc: "v1." + "s".repeat(40) });
     const state = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
@@ -136,20 +136,43 @@ describe("QuickBooks sending is paused", () => {
       accessEnc: "v1.access", refreshEnc: "v1.refresh", accessExpires: new Date(Date.now() + 3600_000), refreshExpires: null });
     await saveQuickbooksSettings(pool, { sessionId: withPay, locationId: liberty, accounts: {}, entryPer: "day", autoSend: true });
     await inspect.query("UPDATE bm.qb_locations SET send_from = '2026-09-01' WHERE tenant_id = $1 AND location_id = $2", [tenant, liberty]);
+    await inspect.query("INSERT INTO bm.month_close_settings (tenant_id, starts_with) VALUES ($1, '2026-01-01') ON CONFLICT DO NOTHING", [tenant]);
+  });
+  const conn = async () => (await inspect.query<{ id: string }>("SELECT id FROM bm.qb_connections WHERE tenant_id = $1 AND status = 'active'", [tenant])).rows[0]?.id ?? "";
+
+  it("sending is on; only the change-only files stay paused", async () => {
+    expect((await inspect.query("SELECT sending_paused, change_files_paused FROM bm.qb_switches")).rows).toEqual([{ sending_paused: false, change_files_paused: true }]);
+    expect(await readQuickbooksPage(pool, withPay, "2026-09-01")).toMatchObject({ sending_paused: false, change_files_paused: true });
   });
 
-  it("is switched on by the migration and shown on the page", async () => {
-    expect((await inspect.query<{ sending_paused: boolean }>("SELECT sending_paused FROM bm.qb_switches")).rows).toEqual([{ sending_paused: true }]);
-    expect((await readQuickbooksPage(pool, withPay, "2026-09-01")).sending_paused).toBe(true);
-  });
-
-  it("refuses a manual send and gives the worker nothing to send", async () => {
-    expect(await refused(beginQuickbooksSend(pool, withPay, liberty, "2026-09-01", "month"))).toBe("BM409:qb_paused");
-    expect(await refused(beginQuickbooksSend(pool, withPay, liberty, "2026-09-01", "change"))).toBe("BM409:qb_paused");
+  it("a company the owner has not approved gets nothing, from the page or the worker", async () => {
+    expect(await refused(beginQuickbooksSend(pool, withPay, liberty, "2026-09-01", "month"))).toBe("BM409:qb_company_not_approved");
     expect((await readQuickbooksDue(workerPool)).filter(d => d.tenant_id === tenant)).toEqual([]);
-    const conn = (await inspect.query<{ id: string }>("SELECT id FROM bm.qb_connections WHERE tenant_id = $1 AND status = 'active'", [tenant])).rows[0]?.id ?? "";
-    expect(await refused(beginQuickbooksWorkerSend(workerPool, tenant, conn, "2026-09-01"))).toBe("BM409:qb_paused");
+    expect(await refused(beginQuickbooksWorkerSend(workerPool, tenant, await conn(), "2026-09-01"))).toBe("BM409:qb_company_not_approved");
     expect((await inspect.query("SELECT 1 FROM bm.qb_sends WHERE tenant_id = $1", [tenant])).rowCount).toBe(0);
+  });
+
+  it("only the owner approves, and only the company he was shown", async () => {
+    expect(await refused(approveQuickbooksCompany(pool, withPay, liberty, "9130351"))).toBe("BM403");
+    expect(await refused(approveQuickbooksCompany(pool, ownerSession, liberty, "5550001"))).toBe("BM409:qb_company_changed");
+    await approveQuickbooksCompany(pool, ownerSession, liberty, "9130351");
+    expect((await readQuickbooksPage(pool, withPay, "2026-09-01")).locations[0]?.approval).toMatchObject({ approved: true, approved_company: "Liberty LLC" });
+  });
+
+  it("stops a month whose Employee pay the accountant may not see, instead of leaving the books short", async () => {
+    // With Employee pay the month starts; the snapshot is read in the same statement.
+    const ok = await beginQuickbooksSend(pool, withPay, liberty, "2026-09-01", "month");
+    expect(ok.source).toMatchObject({ payroll_left_out: false });
+    await endQuickbooksSend(pool, withPay, liberty, ok.send_id, false, {}, "test");
+    // Without it the snapshot refuses (checked as the database role that starts the send).
+    const c = await inspect.connect();
+    try {
+      await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+      const begun = await c.query<{ b: { send_id: string } }>("SELECT bm.qb_send_begin($1,$2,'2026-09-01','month',NULL) b", [tenant, await conn()]);
+      await expect(c.query("SELECT bm.qb_frozen_source($1, ARRAY['sales','payouts']::text[], $2, '2026-09-01', $3)", [tenant, liberty, begun.rows[0]?.b.send_id]))
+        .rejects.toMatchObject({ code: "BM409", constraint: "qb_payroll_hidden" });
+    } finally { await c.query("ROLLBACK"); c.release(); }
+    expect((await inspect.query("SELECT 1 FROM bm.qb_sends WHERE tenant_id = $1 AND status = 'sending'", [tenant])).rowCount).toBe(0);
   });
 
   it("refuses change-only files and keeps full-month files", async () => {
@@ -160,9 +183,10 @@ describe("QuickBooks sending is paused", () => {
     expect(kinds.rows).toEqual([{ kind: "month" }]);
   });
 
-  it("is not writable by the web or worker roles", async () => {
+  it("the switches are not writable by the web or worker roles", async () => {
     for (const p of [pool, workerPool]) {
-      expect(await refused(p.query("UPDATE bm.qb_switches SET sending_paused = false"))).toBe("42501");
+      expect(await refused(p.query("UPDATE bm.qb_switches SET sending_paused = true"))).toBe("42501");
+      expect(await refused(p.query("UPDATE bm.qb_locations SET approved_realm_id = '1'"))).toBe("42501");
     }
   });
 });

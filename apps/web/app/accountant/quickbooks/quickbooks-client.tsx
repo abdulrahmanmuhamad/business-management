@@ -20,9 +20,9 @@ async function post(url: string, body: object): Promise<{ ok: boolean; data: Rec
 }
 
 /** The QuickBooks page (canvas "Accountant · QuickBooks · connected" and "… files"). */
-export function QuickbooksClient({ month, monthLabel, months, environment, paused, locations, selected, flash }: {
+export function QuickbooksClient({ month, monthLabel, months, environment, paused, changeFilesPaused, locations, selected, flash }: {
   readonly month: string; readonly monthLabel: string; readonly months: readonly { readonly value: string; readonly label: string }[];
-  readonly environment: "sandbox" | "production" | null; readonly paused: boolean; readonly locations: readonly QbLocationRow[]; readonly selected: string | null;
+  readonly environment: "sandbox" | "production" | null; readonly paused: boolean; readonly changeFilesPaused: boolean; readonly locations: readonly QbLocationRow[]; readonly selected: string | null;
   readonly flash: { readonly kind: "ok" | "error"; readonly text: string } | null;
 }) {
   const router = useRouter();
@@ -39,11 +39,15 @@ export function QuickbooksClient({ month, monthLabel, months, environment, pause
     setMessage(r.ok ? { kind: "ok", text: "Disconnected. Nothing already in QuickBooks was changed." } : { kind: "error", text: String(r.data.message ?? "That did not work.") });
     router.refresh();
   }
-  async function send(l: QbLocationRow, kind: "month" | "change") {
+  async function send(l: QbLocationRow, kind: "month" | "change", approvedPlanHash?: string) {
     setBusy(`send:${l.id}`); setMessage({ kind: "ok", text: `Sending ${monthLabel} for ${l.name}…` });
-    const r = await post("/api/v1/accountant/quickbooks/send", { location_id: l.id, month, kind });
+    const r = await post("/api/v1/accountant/quickbooks/send", { location_id: l.id, month, kind, ...(approvedPlanHash ? { approved_plan_hash: approvedPlanHash } : {}) });
     setBusy(null);
-    const d = r.data as { created?: number; updated?: number; deleted?: number; unchanged?: number; message?: string };
+    const d = r.data as { created?: number; updated?: number; deleted?: number; unchanged?: number; message?: string; needs_approval?: boolean };
+    if (r.ok && d.needs_approval === true) {
+      setMessage({ kind: "error", text: `${l.name}: nothing was sent. Some entries already in QuickBooks would change. Check the list below and approve it.` });
+      router.refresh(); return;
+    }
     setMessage(r.ok ? { kind: "ok", text: `${l.name}: ${d.created ?? 0} added, ${d.updated ?? 0} updated, ${d.deleted ?? 0} removed, ${d.unchanged ?? 0} already there.` }
       : { kind: "error", text: `${l.name}: ${d.message ?? "That did not work."}` });
     router.refresh();
@@ -95,7 +99,7 @@ export function QuickbooksClient({ month, monthLabel, months, environment, pause
 
     <section className="acct-qb-card" aria-labelledby="qb-send">
       <h2 id="qb-send">3 · Sending {monthLabel}</h2>
-      {locations.map(l => <MonthRow key={l.id} l={l} month={month} monthLabel={monthLabel} busy={busy !== null} paused={paused} onSend={kind => void send(l, kind)} onNames={() => go({ location: l.id })} />)}
+      {locations.map(l => <MonthRow key={l.id} l={l} month={month} monthLabel={monthLabel} busy={busy !== null} paused={paused} changeFilesPaused={changeFilesPaused} onSend={(kind, hash) => void send(l, kind, hash)} onNames={() => go({ location: l.id })} />)}
       <div className="acct-qb-foot">
         <span className="acct-small">Files: in each location&apos;s QuickBooks Online company, Settings ⚙ → Import data → Journal entries.</span>
         <a className="acct-button acct-button--outline" href={`/api/v1/accountant/quickbooks/file?all=1&month=${month}`}>Download the ready files (.zip)</a>
@@ -123,18 +127,21 @@ function counts(c: Record<string, unknown>): string {
   return `${entriesText(n("entries"))} · ${n("created")} added · ${n("updated")} updated · ${n("deleted")} removed`;
 }
 
-function MonthRow({ l, month, monthLabel, busy, paused, onSend, onNames }: {
-  readonly l: QbLocationRow; readonly month: string; readonly monthLabel: string; readonly busy: boolean; readonly paused: boolean;
-  readonly onSend: (kind: "month" | "change") => void; readonly onNames: () => void;
+function MonthRow({ l, month, monthLabel, busy, paused, changeFilesPaused, onSend, onNames }: {
+  readonly l: QbLocationRow; readonly month: string; readonly monthLabel: string; readonly busy: boolean; readonly paused: boolean; readonly changeFilesPaused: boolean;
+  readonly onSend: (kind: "month" | "change", approvedPlanHash?: string) => void; readonly onNames: () => void;
 }) {
   const sent = l.sends.find(s => s.month === month);
   const changed = sent?.status === "sent" && (sent.changed_after?.length ?? 0) > 0;
   const fileChanged = (l.export?.changed_after.length ?? 0) > 0;
   // While sending is paused a connected company is treated like one that gets files.
   const connected = !paused && l.connection?.status === "active";
+  const approved = l.approval.approved, waiting = l.waiting;
   const file = `/api/v1/accountant/quickbooks/file?location=${l.id}&month=${month}`;
   let state: string, tone = "acct-muted";
   if (!l.month.over) state = `${monthLabel} is not over yet · ${connected && l.settings?.auto_send ? "sends by itself" : "can be sent"} after it closes, ${when(l.month.closes_at)}`;
+  else if (connected && !approved) { state = "Waiting for the owner to approve this QuickBooks company (Settings → QuickBooks). Nothing is sent until then."; tone = "acct-qb-warn"; }
+  else if (connected && waiting !== null) { state = "Nothing was sent. Some entries already in QuickBooks would change. Approve the list below to go ahead."; tone = "acct-qb-warn"; }
   else if (l.entries === 0 && !sent) state = `Nothing to send for ${monthLabel}${l.notes.length > 0 ? "" : ": no checked sales, invoices or payouts you can see"}.`;
   else if (l.needed.length > 0) { state = `${l.needed.length} account name${l.needed.length === 1 ? "" : "s"} not set yet`; tone = "acct-qb-warn"; }
   else if (changed) { state = `Changed after sending: ${sent?.changed_after?.map(c => c.effect ?? day(c.date)).join("; ")}`; tone = "acct-qb-warn"; }
@@ -147,14 +154,23 @@ function MonthRow({ l, month, monthLabel, busy, paused, onSend, onNames }: {
     <div>
       <strong>{l.name}</strong> <span className="acct-small acct-muted">· {connected ? `QuickBooks company "${l.connection?.company_name ?? "connected"}"` : "file to import"}</span>
       <div className={tone}>{state}</div>
+      {connected && waiting !== null && waiting.plan !== null ? <div className="acct-small" role="group" aria-label="Corrections waiting for your approval">
+        <div>These entries are already in QuickBooks and would be changed or removed:</div>
+        <ul>
+          {waiting.plan.update.map(k => <li key={`u${k}`}>Change {k}</li>)}
+          {waiting.plan.remove.map(k => <li key={`d${k}`}>Remove {k}</li>)}
+        </ul>
+        {waiting.plan.create.length > 0 ? <div>{entriesText(waiting.plan.create.length)} would be added.</div> : null}
+      </div> : null}
       {l.month.over && l.notes.length > 0 ? <div className="acct-small acct-muted">{l.notes.join(" ")}</div> : null}
     </div>
     <div className="acct-qb-actions">
       {!l.month.over || (l.entries === 0 && !sent) ? null : l.needed.length > 0 ? <button type="button" className="acct-button acct-button--outline" onClick={onNames}>Set the names</button> : <>
-        {connected ? changed ? <button type="button" className="acct-button" disabled={busy} onClick={() => onSend("change")}>Send the change</button>
+        {connected && !approved ? null : connected && waiting !== null ? <button type="button" className="acct-button" disabled={busy} onClick={() => onSend("change", waiting.plan_hash)}>Approve and send</button>
+          : connected ? changed ? <button type="button" className="acct-button" disabled={busy} onClick={() => onSend("change")}>Send the change</button>
           : sent?.status === "sent" ? null
             : <button type="button" className="acct-button" disabled={busy} onClick={() => onSend("month")}>{sent?.status === "failed" ? "Try again" : "Send to QuickBooks"}</button> : null}
-        {!connected && fileChanged && !paused ? <a className="acct-button" href={`${file}&change=1`}>The change only (.csv)</a> : null}
+        {!connected && fileChanged && !changeFilesPaused ? <a className="acct-button" href={`${file}&change=1`}>The change only (.csv)</a> : null}
         <a className={connected ? "acct-small" : "acct-button acct-button--outline"} href={file}>{connected ? "File (.csv)" : "Journal entries (.csv)"}</a>
       </>}
     </div>

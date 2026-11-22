@@ -37,7 +37,11 @@ const labelOf = (key: string, source: QbSource) =>
 
 /** Builds the month's entries, matches them to his accounts in that company and sends what changed. */
 export async function sendMonth(api: QuickbooksApi, source: QbSource, settings: QbSettings, before: Readonly<Record<string, SentBefore>>,
-  save: (key: string, qbId: string | null, sync: string, hash: string) => Promise<void>): Promise<SendCounts & { entries: number; notes: readonly string[] }> {
+  save: (key: string, qbId: string | null, sync: string, hash: string, doc: string | null) => Promise<void>, approvedPlan?: string):
+  Promise<SendCounts & { entries: number; notes: readonly string[] }> {
+  if (source.payroll_left_out === true) {
+    throw new QuickbooksError("This month has Employee pay payouts your access does not include, so it would be incomplete in QuickBooks. Ask the owner to turn on Employee pay for you.", 409, "refused");
+  }
   const journal = buildJournal(source, settings);
   if (journal.needed.length > 0) {
     throw new QuickbooksError(`Match these lines to your accounts first: ${journal.needed.map(n => n.label).join(", ")}.`, 422, "refused");
@@ -48,6 +52,6 @@ export async function sendMonth(api: QuickbooksApi, source: QbSource, settings: 
     throw new QuickbooksError(`These accounts were not found in QuickBooks, are inactive, or are Accounts Payable/Receivable: ${problems.map(k => labelOf(k, source)).join(", ")}.`, 422, "refused");
   }
   const resolved = resolveEntries(journal.entries, k => { const r = found.get(k); return { name: r?.fullName ?? "", id: r?.id ?? null }; });
-  const counts = await sendEntries(api, resolved, before, save);
+  const counts = await sendEntries(api, resolved, before, save, approvedPlan);
   return { ...counts, entries: resolved.length, notes: journal.notes };
 }

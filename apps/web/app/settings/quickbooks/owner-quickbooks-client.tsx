@@ -89,7 +89,15 @@ export function OwnerQuickbooksClient({ initial, addresses }: { readonly initial
           <div className={l.connection === null ? "muted" : l.connection.status === "reconnect" ? "qb-owner__bad" : "qb-owner__good"}>
             {l.connection === null ? "Not connected" : l.connection.status === "reconnect" ? `Reconnect needed: ${l.connection.last_error ?? "QuickBooks sign-in expired"}`
               : `Connected to "${l.connection.company_name ?? "QuickBooks company"}" · ${l.last_sent ? `last sent ${monthOf(l.last_sent.month)} on ${when(l.last_sent.finished_at)}` : "nothing sent yet"}`}
-          </div></div>
+          </div>
+          {l.connection === null || l.connection.status !== "active" ? null : <div className={l.approval.approved ? "qb-owner__good" : "qb-owner__bad"}>
+            {l.approval.approved ? `Approved: nothing but "${l.approval.approved_company ?? "this company"}" (company ${l.approval.approved_realm ?? ""}) gets entries.`
+              : `Not approved yet: nothing is sent. Check that "${l.connection.company_name ?? "this company"}" (company ${l.approval.connected_realm ?? ""}) is the right books for ${l.name}, then approve it.`}
+          </div>}</div>
+        {l.connection === null || l.connection.status !== "active" ? null : l.approval.approved
+          ? <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void call("/api/v1/quickbooks/owner/withdraw", { location_id: l.id }, `Approval withdrawn for ${l.name}.`)}>Withdraw approval</button>
+          : l.approval.connected_realm === null ? null
+            : <button type="button" className="module-button" disabled={busy} onClick={() => void call("/api/v1/quickbooks/owner/approve", { location_id: l.id, realm_id: l.approval.connected_realm }, `${l.name}: company approved.`)}>Approve this company</button>}
         {l.connection === null ? null : confirm === l.id
           ? <div className="button-cluster"><button type="button" className="module-button module-button--secondary" onClick={() => setConfirm(null)}>Keep</button>
             <button type="button" className="module-button module-button--danger" disabled={busy} onClick={() => void call("/api/v1/quickbooks/owner/disconnect", { location_id: l.id }, `${l.name} disconnected.`)}>Disconnect</button></div>

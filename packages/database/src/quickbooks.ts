@@ -19,13 +19,14 @@ export interface QbLocationView {
     readonly accounts: Record<string, { readonly name: string; readonly id: string | null }>; readonly updated_at: string } | null;
   readonly connection: QbConnectionView | null;
   readonly month: { readonly month: string; readonly over: boolean; readonly closed: boolean; readonly closes_at: string };
+  readonly approval: QbApprovalView; readonly waiting: QbWaitingView | null;
   readonly sends: readonly QbSendView[];
   readonly export: { readonly downloaded_at: string; readonly kind: string; readonly changed_after: readonly QbChangeView[] } | null;
 }
 export interface QbAccountantPage {
   readonly month: string; readonly areas: readonly string[]; readonly app: { readonly environment: QbEnvironmentName } | null;
   /** Sending and change-only files are paused until sending is rebuilt (migration 173). */
-  readonly sending_paused: boolean;
+  readonly sending_paused: boolean; readonly change_files_paused: boolean;
   readonly locations: readonly QbLocationView[];
 }
 export interface QbKeys {
@@ -36,9 +37,14 @@ export interface QbRevoke { readonly refresh_enc: string | null; readonly enviro
 export interface QbOwnerPage {
   readonly app: { readonly environment: QbEnvironmentName; readonly client_id_hint: string; readonly updated_at: string; readonly updated_by: string | null } | null;
   readonly locations: readonly { readonly id: string; readonly name: string; readonly connection: QbConnectionView | null;
+    readonly approval: { readonly approved: boolean; readonly connected_realm: string | null; readonly approved_realm: string | null; readonly approved_company: string | null; readonly approved_at: string | null };
     readonly last_sent: { readonly month: string; readonly finished_at: string } | null }[];
 }
-export interface QbSendStart { readonly send_id: string; readonly connection_id?: string; readonly entries: Record<string, { readonly qb_id: string; readonly sync_token: string; readonly hash: string }> }
+export interface QbSendStart { readonly send_id: string; readonly connection_id?: string; readonly entries: Record<string, { readonly qb_id: string; readonly sync_token: string; readonly hash: string; readonly doc?: string | null }> }
+/** The corrections a send would make, waiting for the accountant (migration 176). */
+export interface QbPlanView { readonly hash?: string; readonly create: readonly string[]; readonly update: readonly string[]; readonly remove: readonly string[]; readonly unchanged: number }
+export interface QbApprovalView { readonly approved: boolean; readonly approved_company: string | null; readonly approved_at: string | null }
+export interface QbWaitingView { readonly send_id: string; readonly plan_hash: string; readonly plan: QbPlanView | null; readonly at: string; readonly automatic: boolean }
 export interface QbTokenSave { readonly access_enc: string | null; readonly refresh_enc: string | null; readonly access_expires: Date | null; readonly refresh_expires: Date | null; readonly broken: string | null }
 
 async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<T> {
@@ -77,12 +83,19 @@ export async function saveQuickbooksTokens(pool: DatabasePool, sessionId: string
 export const disconnectQuickbooks = (pool: DatabasePool, sessionId: string, locationId: string) =>
   call<Partial<QbRevoke>>(pool, "SELECT bm.accountant_qb_disconnect($1::uuid,$2::uuid) AS value", [sessionId, locationId]);
 export const beginQuickbooksSend = (pool: DatabasePool, sessionId: string, locationId: string, month: string, kind: "month" | "change") =>
-  call<QbSendStart & { readonly connection_id: string }>(pool, "SELECT bm.accountant_qb_send_begin($1::uuid,$2::uuid,$3::date,$4::text) AS value", [sessionId, locationId, month, kind]);
+  call<QbSendStart & { readonly connection_id: string; readonly source: Record<string, unknown> }>(pool, "SELECT bm.accountant_qb_send_begin($1::uuid,$2::uuid,$3::date,$4::text) AS value", [sessionId, locationId, month, kind]);
 export async function saveQuickbooksEntry(pool: DatabasePool, i: { readonly sessionId: string; readonly locationId: string; readonly connectionId: string; readonly month: string;
-  readonly key: string; readonly qbId: string | null; readonly sync: string; readonly hash: string }): Promise<void> {
-  await call(pool, "SELECT bm.accountant_qb_entry_saved($1::uuid,$2::uuid,$3::uuid,$4::date,$5::text,$6::text,$7::text,$8::text) AS value",
-    [i.sessionId, i.locationId, i.connectionId, i.month, i.key, i.qbId, i.sync, i.hash]);
+  readonly key: string; readonly qbId: string | null; readonly sync: string; readonly hash: string; readonly doc: string | null }): Promise<void> {
+  await call(pool, "SELECT bm.accountant_qb_entry_saved($1::uuid,$2::uuid,$3::uuid,$4::date,$5::text,$6::text,$7::text,$8::text,$9::text) AS value",
+    [i.sessionId, i.locationId, i.connectionId, i.month, i.key, i.qbId, i.sync, i.hash, i.doc]);
 }
+/** Notes that the running send's list of corrections was shown (waiting) or approved by the accountant who sent it. */
+export async function noteQuickbooksPlan(pool: DatabasePool, sessionId: string, locationId: string, sendId: string, planHash: string, waiting: boolean): Promise<void> {
+  await call(pool, "SELECT bm.accountant_qb_send_plan($1::uuid,$2::uuid,$3::uuid,$4::text,$5::boolean) AS value", [sessionId, locationId, sendId, planHash, waiting]);
+}
+/** True when this accountant was shown exactly this list in the last hour. */
+export const quickbooksPlanShown = (pool: DatabasePool, sessionId: string, locationId: string, month: string, planHash: string) =>
+  call<boolean>(pool, "SELECT bm.accountant_qb_plan_shown($1::uuid,$2::uuid,$3::date,$4::text) AS value", [sessionId, locationId, month, planHash]);
 export async function endQuickbooksSend(pool: DatabasePool, sessionId: string, locationId: string, sendId: string, ok: boolean, counts: object, error: string | null): Promise<void> {
   await call(pool, "SELECT bm.accountant_qb_send_end($1::uuid,$2::uuid,$3::uuid,$4::boolean,$5::jsonb,$6::text) AS value",
     [sessionId, locationId, sendId, ok, JSON.stringify(counts), error]);
@@ -99,6 +112,10 @@ export const readQuickbooksOwner = (pool: DatabasePool, sessionId: string) =>
 export const saveQuickbooksApp = (pool: DatabasePool, i: { readonly sessionId: string; readonly environment: QbEnvironmentName; readonly clientId: string | null; readonly secretEnc: string | null }) =>
   call<{ readonly revoke: readonly QbRevoke[]; readonly page: QbOwnerPage }>(pool, "SELECT bm.qb_owner_save($1::uuid,$2::text,$3::text,$4::text) AS value",
     [i.sessionId, i.environment, i.clientId === "" ? null : i.clientId, i.secretEnc]);
+export const approveQuickbooksCompany = (pool: DatabasePool, sessionId: string, locationId: string, realmId: string) =>
+  call<QbOwnerPage>(pool, "SELECT bm.qb_owner_approve($1::uuid,$2::uuid,$3::text) AS value", [sessionId, locationId, realmId]);
+export const withdrawQuickbooksApproval = (pool: DatabasePool, sessionId: string, locationId: string) =>
+  call<QbOwnerPage>(pool, "SELECT bm.qb_owner_unapprove($1::uuid,$2::uuid) AS value", [sessionId, locationId]);
 export const ownerDisconnectQuickbooks = (pool: DatabasePool, sessionId: string, locationId: string) =>
   call<{ readonly revoke: QbRevoke | null; readonly page: QbOwnerPage }>(pool, "SELECT bm.qb_owner_disconnect($1::uuid,$2::uuid) AS value", [sessionId, locationId]);
 
@@ -109,9 +126,13 @@ export const beginQuickbooksWorkerSend = (pool: DatabasePool, tenantId: string, 
   work<(QbSendStart & { readonly keys: QbKeys; readonly source: Record<string, unknown> }) | null>(pool, "SELECT bm.qb_worker_month($1::uuid,$2::uuid,$3::date) AS value",
     [tenantId, connectionId, month]);
 export async function saveQuickbooksWorkerEntry(pool: DatabasePool, i: { readonly tenantId: string; readonly connectionId: string; readonly month: string;
-  readonly key: string; readonly qbId: string | null; readonly sync: string; readonly hash: string }): Promise<void> {
-  await work(pool, "SELECT bm.qb_entry_saved($1::uuid,$2::uuid,$3::date,$4::text,$5::text,$6::text,$7::text) AS value",
-    [i.tenantId, i.connectionId, i.month, i.key, i.qbId, i.sync, i.hash]);
+  readonly key: string; readonly qbId: string | null; readonly sync: string; readonly hash: string; readonly doc: string | null }): Promise<void> {
+  await work(pool, "SELECT bm.qb_entry_saved($1::uuid,$2::uuid,$3::date,$4::text,$5::text,$6::text,$7::text,$8::text) AS value",
+    [i.tenantId, i.connectionId, i.month, i.key, i.qbId, i.sync, i.hash, i.doc]);
+}
+/** The worker stopped on corrections only the accountant may approve. */
+export async function noteQuickbooksWorkerPlan(pool: DatabasePool, tenantId: string, sendId: string, planHash: string): Promise<void> {
+  await work(pool, "SELECT bm.qb_worker_send_plan($1::uuid,$2::uuid,$3::text) AS value", [tenantId, sendId, planHash]);
 }
 export async function endQuickbooksWorkerSend(pool: DatabasePool, tenantId: string, sendId: string, ok: boolean, counts: object, error: string | null): Promise<void> {
   await work(pool, "SELECT bm.qb_send_end($1::uuid,$2::uuid,$3::boolean,$4::jsonb,$5::text) AS value", [tenantId, sendId, ok, JSON.stringify(counts), error]);

@@ -61,7 +61,7 @@ function fakeIntuit() {
 
 // Owner, 21 Nov 2026: QuickBooks Online, one company per location (canvas boards "Owner · Settings → QuickBooks",
 // "Accountant · QuickBooks · connected" and "… files").
-test('The owner saves the Intuit keys; the accountant connects a company and matches his accounts; sending is paused, so he downloads files', async ({ browser }, info) => {
+test('The owner saves the Intuit keys; the accountant connects a company and matches his accounts; sending waits for the owner to approve the company, then books the closed month', async ({ browser }, info) => {
   test.setTimeout(240_000);
   const intuit = fakeIntuit();
   await new Promise<void>(resolve => intuit.server.listen(3199, '127.0.0.1', resolve));
@@ -111,8 +111,8 @@ test('The owner saves the Intuit keys; the accountant connects a company and mat
     await page.goto(`/accountant/quickbooks?month=${month}`);
     await expect(page.getByRole('heading', { level: 1, name: 'QuickBooks' })).toBeVisible();
     await expect(page.getByRole('note').filter({ hasText: 'The owner has not set up QuickBooks yet' })).toBeVisible();
-    // Migration 173: sending and change-only files are paused.
-    await expect(page.getByRole('note').filter({ hasText: 'Sending to QuickBooks is paused for now' })).toBeVisible();
+    // Migration 176: sending is on (change-only files stay paused), so there is no "paused" note.
+    await expect(page.getByRole('note').filter({ hasText: 'paused for now' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Connect QuickBooks' })).toHaveCount(0);
 
     // The owner: Settings → QuickBooks, the addresses for Intuit, test keys.
@@ -153,16 +153,34 @@ test('The owner saves the Intuit keys; the accountant connects a company and mat
     await expect(page.getByRole('status')).toHaveText('Saved for Liberty.');
     await shot(page, 'accountant-connected');
 
-    // Sending is paused: no send button even for the connected company, and the server refuses a send.
+    // The owner has not approved the company yet: no send button, and the server refuses a send.
     const sending = page.getByRole('region', { name: `3 · Sending ${monthLabel}` });
+    await expect(sending.locator('.acct-qb-row', { hasText: 'Liberty' }).getByText(/Waiting for the owner to approve this QuickBooks company/u)).toBeVisible();
     await expect(sending.getByRole('button', { name: 'Send to QuickBooks' })).toHaveCount(0);
-    await expect(sending.locator('.acct-qb-row', { hasText: 'Liberty' }).getByRole('link', { name: 'Journal entries (.csv)' })).toBeVisible();
+    await expect(sending.locator('.acct-qb-row', { hasText: 'Liberty' }).getByRole('link', { name: 'File (.csv)' })).toBeVisible();
+    await inspect.query('INSERT INTO bm.month_close_settings (tenant_id, starts_with) VALUES ($1, $2) ON CONFLICT (tenant_id) DO UPDATE SET starts_with = EXCLUDED.starts_with', [target.tenantId, month]);
     const refused = await page.request.post('/api/v1/accountant/quickbooks/send', { data: { location_id: liberty, month, kind: 'month' },
       headers: { origin: 'http://localhost:3100' } });
     expect(refused.status()).toBe(409);
-    expect((await refused.json() as { message?: string }).message).toContain('paused');
+    expect((await refused.json() as { message?: string }).message).toContain('approved');
     expect(intuit.entries.size).toBe(0);
     expect(intuit.calls.some(c => c.includes('journalentry'))).toBe(false);
+
+    // The owner looks at the company the accountant connected and approves it; then the accountant sends the closed month.
+    await ownerPage.reload();
+    await expect(ownerPage.getByText(/Not approved yet: nothing is sent/u)).toBeVisible();
+    await ownerPage.getByRole('button', { name: 'Approve this company' }).click();
+    await expect(ownerPage.getByRole('status')).toHaveText('Liberty: company approved.');
+    await expect(ownerPage.getByText(/Approved: nothing but "Liberty Fuel LLC"/u)).toBeVisible();
+    await page.goto(`/accountant/quickbooks?month=${month}&location=${liberty}`);
+    await sending.locator('.acct-qb-row', { hasText: 'Liberty' }).getByRole('button', { name: 'Send to QuickBooks' }).click();
+    await expect(page.getByRole('status')).toContainText(/Liberty: \d+ added, 0 updated, 0 removed/u);
+    expect(intuit.entries.size).toBeGreaterThan(0);
+    const booked = intuit.entries.size;
+    // Sending again changes nothing.
+    await page.goto(`/accountant/quickbooks?month=${month}&location=${liberty}`);
+    await expect(sending.locator('.acct-qb-row', { hasText: 'Liberty' }).getByRole('button', { name: 'Send to QuickBooks' })).toHaveCount(0);
+    expect(intuit.entries.size).toBe(booked);
 
     // Park is not connected: he types his account names and downloads the file.
     await page.getByRole('combobox', { name: 'Location' }).selectOption({ label: 'Park' });
@@ -184,9 +202,10 @@ test('The owner saves the Intuit keys; the accountant connects a company and mat
 
     // The owner sees the connection and every send in the activity list; then disconnects Liberty.
     const activity = await inspect.query<{ subject: string }>("SELECT subject FROM bm.accountant_activity WHERE tenant_id = $1 AND action IN ('send','download') ORDER BY recorded_at", [target.tenantId]);
-    expect(activity.rows.map(r => r.subject)).toEqual(['Connected QuickBooks · Liberty · Liberty Fuel LLC', `QuickBooks file · ${monthLabel} · Park`]);
+    expect(activity.rows.map(r => r.subject)).toEqual(['Connected QuickBooks · Liberty · Liberty Fuel LLC', 'Owner approved QuickBooks company · Liberty · Liberty Fuel LLC',
+      `Sent to QuickBooks · ${monthLabel} · Liberty`, `QuickBooks file · ${monthLabel} · Park`]);
     await ownerPage.reload();
-    await expect(ownerPage.getByText(/Connected to "Liberty Fuel LLC" · nothing sent yet/u)).toBeVisible();
+    await expect(ownerPage.getByText(/Connected to "Liberty Fuel LLC" · last sent/u)).toBeVisible();
     await ownerPage.getByRole('button', { name: 'Disconnect' }).click();
     await ownerPage.getByRole('button', { name: 'Disconnect' }).click();
     await expect(ownerPage.getByRole('status')).toHaveText('Liberty disconnected.');

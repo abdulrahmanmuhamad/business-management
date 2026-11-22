@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  authorizeUrl, buildJournal, changeOnly, entryHash, journalCsv, locationCode, matchAccounts, openQuickbooks, QuickbooksApi, QuickbooksError,
-  quickbooksEndpoints, resolveEntries, sealQuickbooks, sendEntries, sendMonth, usedLines, type QbSource, type ResolvedEntry
+  authorizeUrl, buildJournal, changeOnly, entryHash, journalCsv, locationCode, matchAccounts, openQuickbooks, QuickbooksApi, QuickbooksError, QuickbooksNeedsApproval,
+  planEntries, quickbooksEndpoints, resolveEntries, sealQuickbooks, sendEntries, sendMonth, usedLines, type QbSource, type ResolvedEntry
 } from "../../packages/integrations/src/index.js";
 import { parseWorkerConfig } from "../../apps/worker/src/config.js";
 
@@ -120,22 +120,23 @@ describe("QuickBooks keys and sign-in", () => {
 function fakeCompany() {
   const entries = new Map<string, { sync: number; body: Record<string, unknown> }>();
   let next = 100;
-  const calls: string[] = [];
+  const calls: string[] = [], rids: string[] = [];
   const f = (async (input: URL | string, init?: RequestInit) => {
     const url = new URL(String(input)), body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
     const path = url.pathname.replace("/v3/company/9130350/", "");
+    if (url.searchParams.get("requestid")) rids.push(url.searchParams.get("requestid") ?? "");
     calls.push(`${init?.method ?? "GET"} ${path}${url.searchParams.get("operation") ? "?delete" : ""}`);
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
     if (path === "query" && (url.searchParams.get("query") ?? "").includes("JournalEntry")) {
       const doc = /DocNumber = '([^']+)'/u.exec(url.searchParams.get("query") ?? "")?.[1];
       const hit = [...entries].find(([, e]) => e.body.DocNumber === doc);
-      return json({ QueryResponse: hit ? { JournalEntry: [{ Id: hit[0], SyncToken: String(hit[1].sync) }] } : {} });
+      return json({ QueryResponse: hit ? { JournalEntry: [{ Id: hit[0], SyncToken: String(hit[1].sync), DocNumber: hit[1].body.DocNumber, TxnDate: hit[1].body.TxnDate, PrivateNote: hit[1].body.PrivateNote }] } : {} });
     }
     if (path === "query") return json({ QueryResponse: { Account: Object.values(all).map((a, i) => ({ Id: String(i + 1), Name: a.name, FullyQualifiedName: a.name, AccountType: "Expense", Active: true }))
       .concat([{ Id: "99", Name: "Accounts Payable (A/P)", FullyQualifiedName: "Accounts Payable (A/P)", AccountType: "Accounts Payable", Active: true }]) } });
     if (path.startsWith("journalentry/")) {
       const e = entries.get(path.split("/")[1] ?? "");
-      return e ? json({ JournalEntry: { Id: path.split("/")[1], SyncToken: String(e.sync) } }) : json({ Fault: { Error: [{ Message: "Object Not Found", code: "610" }] } }, 400);
+      return e ? json({ JournalEntry: { Id: path.split("/")[1], SyncToken: String(e.sync), DocNumber: e.body.DocNumber, TxnDate: e.body.TxnDate, PrivateNote: e.body.PrivateNote } }) : json({ Fault: { Error: [{ Message: "Object Not Found", code: "610" }] } }, 400);
     }
     if (path === "journalentry" && url.searchParams.get("operation") === "delete") { entries.delete(String(body?.Id)); return json({ JournalEntry: { Id: body?.Id, status: "Deleted" } }); }
     if (path === "journalentry" && body?.Id) {
@@ -146,29 +147,60 @@ function fakeCompany() {
     if (path === "journalentry") { const id = String(next++); entries.set(id, { sync: 0, body: body ?? {} }); return json({ JournalEntry: { Id: id, SyncToken: "0" } }); }
     return json({}, 404);
   }) as typeof fetch;
-  return { f, entries, calls };
+  return { f, entries, calls, rids };
 }
 
 describe("Sending to QuickBooks", () => {
-  it("creates, then sends only what changed: updates, adds and deletes", async () => {
+  type Saved = Record<string, { qb_id: string; sync_token: string; hash: string; doc: string | null }>;
+  const keeper = (saved: Saved) => async (key: string, qbId: string | null, sync: string, hash: string, doc: string | null) => {
+    if (qbId === null) Reflect.deleteProperty(saved, key); else saved[key] = { qb_id: qbId, sync_token: sync, hash, doc };
+  };
+  const posts = (c: { calls: string[] }) => c.calls.filter(x => x.startsWith("POST")).length;
+
+  it("books new entries, and changes or deletes only what the accountant approved", async () => {
     const c = fakeCompany(), api = new QuickbooksApi(c.f, "https://qb.test", "9130350", "token");
-    const saved: Record<string, { qb_id: string; sync_token: string; hash: string }> = {};
-    const save = async (key: string, qbId: string | null, sync: string, hash: string) => {
-      if (qbId === null) Reflect.deleteProperty(saved, key); else saved[key] = { qb_id: qbId, sync_token: sync, hash };
-    };
-    const first = await sendMonth(api, source, { entry_per: "day", accounts: all }, {}, save);
+    const saved: Saved = {}, save = keeper(saved), settings = { entry_per: "day" as const, accounts: all };
+    const first = await sendMonth(api, source, settings, {}, save);
     expect(first).toMatchObject({ created: 8, updated: 0, deleted: 0, unchanged: 0, entries: 8 });
     const line = (c.entries.get("100")?.body.Line as { Amount: number; JournalEntryLineDetail: { PostingType: string; AccountRef: { value: string } } }[])[0];
     expect(line).toMatchObject({ Amount: 6108, JournalEntryLineDetail: { PostingType: "Debit", AccountRef: { value: "1" } } });
-    // The owner fixed a payout and cancelled another after reopening.
+    // The owner fixed a payout and cancelled another after reopening: a correction, so nothing is written until he approves the list.
     const fixed: QbSource = { ...source, payouts: [{ ...source.payouts?.[0] as NonNullable<QbSource["payouts"]>[number], cents: 142500 }] };
-    const second = await sendMonth(api, fixed, { entry_per: "day", accounts: all }, { ...saved }, save);
-    expect(second).toMatchObject({ created: 0, updated: 1, deleted: 1, unchanged: 6 });
+    const before = posts(c);
+    const waiting = await sendMonth(api, fixed, settings, { ...saved }, save).catch((e: unknown) => e);
+    expect(waiting).toBeInstanceOf(QuickbooksNeedsApproval);
+    const plan = (waiting as QuickbooksNeedsApproval).plan;
+    expect(plan).toMatchObject({ update: [expect.any(String)], remove: [expect.any(String)], create: [], unchanged: 6 });
+    expect(posts(c)).toBe(before);
+    // Approving some other list does not count.
+    await expect(sendMonth(api, fixed, settings, { ...saved }, save, "0".repeat(64))).rejects.toBeInstanceOf(QuickbooksNeedsApproval);
+    expect(posts(c)).toBe(before);
+    expect(await sendMonth(api, fixed, settings, { ...saved }, save, plan.hash)).toMatchObject({ created: 0, updated: 1, deleted: 1, unchanged: 6 });
     expect(c.entries.size).toBe(7);
-    // An entry deleted inside QuickBooks is added again.
+  });
+
+  it("an entry deleted inside QuickBooks is booked again only after approval", async () => {
+    const c = fakeCompany(), api = new QuickbooksApi(c.f, "https://qb.test", "9130350", "token");
+    const saved: Saved = {}, save = keeper(saved), settings = { entry_per: "day" as const, accounts: all };
+    await sendMonth(api, source, settings, {}, save);
     c.entries.delete(saved["sales:2026-10-01"]?.qb_id ?? "");
-    const changed = { ...saved, "sales:2026-10-01": { ...saved["sales:2026-10-01"] as { qb_id: string; sync_token: string; hash: string }, hash: "0".repeat(64) } };
-    expect(await sendMonth(api, fixed, { entry_per: "day", accounts: all }, changed, save)).toMatchObject({ created: 1, updated: 0 });
+    const changed = { ...saved, "sales:2026-10-01": { ...saved["sales:2026-10-01"] as Saved[string], hash: "0".repeat(64) } };
+    const waiting = await sendMonth(api, source, settings, changed, save).catch((e: unknown) => e);
+    expect((waiting as QuickbooksNeedsApproval).plan).toMatchObject({ update: ["sales:2026-10-01"], create: [], remove: [] });
+    expect(await sendMonth(api, source, settings, changed, save, (waiting as QuickbooksNeedsApproval).plan.hash)).toMatchObject({ created: 1, updated: 0 });
+    // Creates alone never need approval.
+    expect(planEntries(resolveEntries(buildJournal(source, settings).entries, () => ({ name: "x", id: "1" })), {})).toMatchObject({ update: [], remove: [] });
+  });
+
+  it("sends every write with a request id, so a repeated call cannot book it twice", async () => {
+    const c = fakeCompany(), api = new QuickbooksApi(c.f, "https://qb.test", "9130350", "token");
+    await sendMonth(api, source, { entry_per: "day", accounts: all }, {}, async () => undefined);
+    expect(c.rids).toHaveLength(8);
+    expect(new Set(c.rids).size).toBe(8);
+    expect(c.rids.every(r => /^[0-9a-f]{50}$/u.test(r))).toBe(true);
+    const again = fakeCompany(), second = new QuickbooksApi(again.f, "https://qb.test", "9130350", "token");
+    await sendMonth(second, source, { entry_per: "day", accounts: all }, {}, async () => undefined);
+    expect(again.rids).toEqual(c.rids);
   });
 
   it("refuses before sending when an account is missing or is Accounts Payable", async () => {
@@ -183,17 +215,50 @@ describe("Sending to QuickBooks", () => {
     expect(matchAccounts(rows, { fuel_cost: { name: "Other", id: "7" } }, ["fuel_cost"]).problems).toEqual([]);
   });
 
+  it("stops instead of leaving employee pay out of the books", async () => {
+    const c = fakeCompany(), api = new QuickbooksApi(c.f, "https://qb.test", "9130350", "token");
+    await expect(sendMonth(api, { ...source, payroll_left_out: true }, { entry_per: "day", accounts: all }, {}, async () => undefined)).rejects.toThrow("Employee pay");
+    expect(c.calls).toEqual([]);
+  });
+
   it("keeps each saved result, so a send that stops halfway resumes cleanly", async () => {
     const c = fakeCompany(), api = new QuickbooksApi(c.f, "https://qb.test", "9130350", "token");
     const resolved = resolveEntries(buildJournal(source, { entry_per: "day", accounts: all }).entries, () => ({ name: "x", id: "1" }));
-    const saved: Record<string, { qb_id: string; sync_token: string; hash: string }> = {};
+    const saved: Saved = {};
+    const keep = keeper(saved);
     let n = 0;
-    await expect(sendEntries(api, resolved, {}, async (k, id, s, h) => { if (++n === 3) throw new Error("database gone"); if (id) saved[k] = { qb_id: id, sync_token: s, hash: h }; }))
+    await expect(sendEntries(api, resolved, {}, async (k, id, s, h, d) => { if (++n === 3) throw new Error("database gone"); await keep(k, id, s, h, d); }))
       .rejects.toThrow("database gone");
     const resumed = await sendEntries(api, resolved, saved, async () => undefined);
-    // The third entry was saved in QuickBooks but not here: it is found by its number, not added twice.
-    expect(resumed).toMatchObject({ unchanged: 2, updated: 1, created: 5 });
+    // The third entry was saved in QuickBooks but not here: it is found by its number and adopted, not added twice.
+    expect(resumed).toMatchObject({ unchanged: 3, updated: 0, created: 5 });
     expect(c.entries.size).toBe(8);
     expect(entryHash(resolved[0] as ResolvedEntry)).toMatch(/^[0-9a-f]{64}$/u);
+  });
+
+  it("never adopts or overwrites a journal entry that is not ours", async () => {
+    const c = fakeCompany(), api = new QuickbooksApi(c.f, "https://qb.test", "9130350", "token");
+    const resolved = resolveEntries(buildJournal(source, { entry_per: "day", accounts: all }).entries, () => ({ name: "x", id: "1" }));
+    const first = resolved[0] as ResolvedEntry;
+    // The accountant typed his own entry with the same number.
+    c.entries.set("500", { sync: 0, body: { DocNumber: first.doc, TxnDate: first.date, PrivateNote: "typed by hand" } });
+    const before = posts(c);
+    await expect(sendEntries(api, resolved, {}, async () => undefined)).rejects.toThrow("different journal entry");
+    expect(posts(c)).toBe(before);
+    expect(c.entries.get("500")?.body.PrivateNote).toBe("typed by hand");
+    // An entry we booked that was replaced by another with a different number is not updated or deleted.
+    const saved: Saved = {};
+    const other = fakeCompany(), api2 = new QuickbooksApi(other.f, "https://qb.test", "9130350", "token");
+    await sendEntries(api2, resolved, {}, keeper(saved));
+    const id = saved[first.key]?.qb_id ?? "";
+    const row = other.entries.get(id);
+    if (row) row.body = { ...row.body, DocNumber: "SOMETHING-ELSE" };
+    const changed = { ...saved, [first.key]: { ...saved[first.key] as Saved[string], hash: "0".repeat(64) } };
+    const waiting = await sendEntries(api2, resolved, changed, async () => undefined).catch((e: unknown) => e);
+    await expect(sendEntries(api2, resolved, changed, async () => undefined, (waiting as QuickbooksNeedsApproval).plan.hash)).rejects.toThrow("is no longer");
+    const gone = { ...saved }; const fewer = resolved.slice(1);
+    const w2 = await sendEntries(api2, fewer, gone, async () => undefined).catch((e: unknown) => e);
+    await expect(sendEntries(api2, fewer, gone, async () => undefined, (w2 as QuickbooksNeedsApproval).plan.hash)).rejects.toThrow("was not deleted");
+    expect(other.entries.has(id)).toBe(true);
   });
 });

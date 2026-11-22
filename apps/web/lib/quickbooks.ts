@@ -1,9 +1,9 @@
 import {
-  beginQuickbooksSend, databaseErrorCode, databaseErrorConstraint, endQuickbooksSend, noteQuickbooksExport, readQuickbooksExport, readQuickbooksKeys,
-  readQuickbooksSource, saveQuickbooksEntry, saveQuickbooksTokens, type QbRevoke
+  beginQuickbooksSend, databaseErrorCode, databaseErrorConstraint, endQuickbooksSend, noteQuickbooksExport, noteQuickbooksPlan, quickbooksPlanShown, readQuickbooksExport,
+  readQuickbooksKeys, readQuickbooksSource, saveQuickbooksEntry, saveQuickbooksTokens, type QbRevoke
 } from "@bm/database";
 import {
-  buildJournal, changeOnly, connectionApi, journalCsv, openQuickbooks, QuickbooksError, quickbooksEndpoints, resolveEntries, revokeToken,
+  buildJournal, changeOnly, connectionApi, journalCsv, openQuickbooks, QuickbooksError, QuickbooksNeedsApproval, quickbooksEndpoints, resolveEntries, revokeToken,
   sendMonth, type QbSettings, type QbSource, type ResolvedEntry
 } from "@bm/integrations";
 import { policyPool } from "./server-context";
@@ -60,18 +60,29 @@ export async function accountantApi(sessionId: string, locationId: string) {
   return { keys, api: await connectionApi(fetch, quickbooksUrls(), quickbooksSecret(), keys, t => saveQuickbooksTokens(policyPool(), sessionId, keys.connection_id, t)) };
 }
 
-/** "Send" / "Send the change": the month's entries to QuickBooks; only what changed is touched. */
-export async function sendForAccountant(sessionId: string, locationId: string, month: string, kind: "month" | "change") {
+/**
+ * "Send" / "Send the change": the month's entries to QuickBooks, from the snapshot taken when the send started.
+ * A send that would change or delete entries already booked writes nothing and returns the list; it runs when he sends
+ * again with that list's hash (and the database confirms he was shown exactly it).
+ */
+export async function sendForAccountant(sessionId: string, locationId: string, month: string, kind: "month" | "change", approvedPlanHash?: string) {
   const begun = await beginQuickbooksSend(policyPool(), sessionId, locationId, month, kind);
   try {
-    const source = await monthSource(sessionId, locationId, month);
+    const source = begun.source as unknown as SourceWithSettings;
     const { api } = await accountantApi(sessionId, locationId);
-    const result = await sendMonth(api, source, settingsOf(source), begun.entries, (key, qbId, sync, hash) =>
-      saveQuickbooksEntry(policyPool(), { sessionId, locationId, connectionId: begun.connection_id, month, key, qbId, sync, hash }));
+    const approved = approvedPlanHash !== undefined && await quickbooksPlanShown(policyPool(), sessionId, locationId, month, approvedPlanHash) ? approvedPlanHash : undefined;
+    const result = await sendMonth(api, source, settingsOf(source), begun.entries, (key, qbId, sync, hash, doc) =>
+      saveQuickbooksEntry(policyPool(), { sessionId, locationId, connectionId: begun.connection_id, month, key, qbId, sync, hash, doc }), approved);
+    if (approved !== undefined && result.updated + result.deleted > 0) await noteQuickbooksPlan(policyPool(), sessionId, locationId, begun.send_id, approved, false);
     const counts = { created: result.created, updated: result.updated, deleted: result.deleted, unchanged: result.unchanged, entries: result.entries, notes: [...result.notes] };
     await endQuickbooksSend(policyPool(), sessionId, locationId, begun.send_id, true, counts, null);
-    return counts;
+    return { ...counts, needs_approval: false as const };
   } catch (error) {
+    if (error instanceof QuickbooksNeedsApproval) {
+      await noteQuickbooksPlan(policyPool(), sessionId, locationId, begun.send_id, error.plan.hash, true);
+      await endQuickbooksSend(policyPool(), sessionId, locationId, begun.send_id, false, { plan: error.plan }, error.message);
+      return { needs_approval: true as const, plan: error.plan, plan_hash: error.plan.hash };
+    }
     await endQuickbooksSend(policyPool(), sessionId, locationId, begun.send_id, false, {}, failureText(error)).catch(() => undefined);
     throw error;
   }
@@ -104,8 +115,11 @@ export function failureText(error: unknown): string {
   const code = databaseErrorCode(error), constraint = databaseErrorConstraint(error);
   if (code === "BM403") return "Your access does not include this.";
   if (code === "BM404") return "That location is not yours to see.";
-  if (constraint === "qb_paused") return "Sending to QuickBooks and change-only files are paused for now. The full month's file still works.";
-  if (constraint === "qb_month_open") return "This month is not over yet. It can be sent 36 hours after its last day.";
+  if (constraint === "qb_paused") return "Change-only files are paused for now. Sending to QuickBooks and the full month's file still work.";
+  if (constraint === "qb_company_not_approved") return "The owner has not approved this QuickBooks company yet. Ask the owner to approve it in Settings → QuickBooks.";
+  if (constraint === "qb_payroll_hidden") return "This month has Employee pay payouts your access does not include, so it would be incomplete in QuickBooks. Ask the owner to turn on Employee pay for you.";
+  if (constraint === "qb_company_changed") return "The connected company changed. Look again and approve the company shown.";
+  if (constraint === "qb_month_open") return "This month is not closed yet. It can be sent once it is closed (36 hours after its last day).";
   if (constraint === "qb_month_reopened") return "This month is reopened. Send it after the owner closes it again.";
   if (constraint === "qb_busy") return "This month is being sent already. Try again in a few minutes.";
   if (constraint === "qb_not_connected") return "This location is not connected to QuickBooks.";

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { entryHash, type ResolvedEntry } from "./quickbooks-journal.js";
 
 /**
@@ -56,6 +56,11 @@ export class QuickbooksError extends Error {
   constructor(message: string, readonly status: number, readonly kind: "auth" | "refused" | "unavailable" | "not_found") { super(message); }
 }
 
+/** The send would change or delete entries already booked; nothing was written. The accountant approves this exact plan first. */
+export class QuickbooksNeedsApproval extends QuickbooksError {
+  constructor(readonly plan: SendPlan) { super("This send would change or delete entries already in QuickBooks. Check the list and approve it.", 409, "refused"); }
+}
+
 type Fetch = typeof fetch;
 const timeout = () => AbortSignal.timeout(30_000);
 
@@ -108,9 +113,9 @@ export class QuickbooksApi {
   constructor(private readonly f: Fetch, private readonly base: string, private readonly realm: string, private readonly token: string) {
     if (!/^\d{1,30}$/u.test(realm)) throw new Error("Invalid QuickBooks company.");
   }
-  private async call<T>(method: "GET" | "POST", path: string, body?: unknown, query: Record<string, string> = {}): Promise<T> {
+  private async call<T>(method: "GET" | "POST", path: string, body?: unknown, query: Record<string, string> = {}, requestId?: string): Promise<T> {
     const u = new URL(`${this.base}/v3/company/${this.realm}/${path}`);
-    u.search = new URLSearchParams({ minorversion: "75", ...query }).toString();
+    u.search = new URLSearchParams({ minorversion: "75", ...query, ...(requestId === undefined ? {} : { requestid: requestId }) }).toString();
     let res: Response;
     try {
       res = await this.f(u, { method, signal: timeout(), headers: { accept: "application/json", authorization: `Bearer ${this.token}`,
@@ -144,30 +149,36 @@ export class QuickbooksApi {
       Line: e.lines.map(l => ({ Amount: Number((l.cents / 100).toFixed(2)), DetailType: "JournalEntryLineDetail", Description: l.description.slice(0, 4000),
         JournalEntryLineDetail: { PostingType: l.posting, AccountRef: { value: l.accountId ?? "" } } })) };
   }
+  /** A repeated call with the same request id returns QuickBooks' first answer instead of booking the entry again. */
+  private rid(...parts: string[]): string { return createHash("sha256").update([this.realm, ...parts].join("|")).digest("hex").slice(0, 50); }
   async create(e: ResolvedEntry): Promise<{ id: string; sync: string }> {
-    const r = await this.call<{ JournalEntry: { Id: string; SyncToken: string } }>("POST", "journalentry", this.body(e));
+    const r = await this.call<{ JournalEntry: { Id: string; SyncToken: string } }>("POST", "journalentry", this.body(e), {}, this.rid("create", e.doc, entryHash(e)));
     return { id: r.JournalEntry.Id, sync: r.JournalEntry.SyncToken };
   }
   /** The journal entry with this number, if one is already there (a send that stopped after QuickBooks saved it). */
-  async findByDoc(doc: string): Promise<{ id: string; sync: string } | null> {
+  async findByDoc(doc: string): Promise<QbFound | null> {
     if (!/^[A-Za-z0-9-]{1,21}$/u.test(doc)) return null;
-    const r = await this.call<{ QueryResponse?: { JournalEntry?: { Id: string; SyncToken: string }[] } }>("GET", "query", undefined,
-      { query: `select Id, SyncToken from JournalEntry where DocNumber = '${doc}'` });
+    const r = await this.call<{ QueryResponse?: { JournalEntry?: QbRawEntry[] } }>("GET", "query", undefined,
+      { query: `select Id, SyncToken, DocNumber, TxnDate, PrivateNote from JournalEntry where DocNumber = '${doc}'` });
     const row = r.QueryResponse?.JournalEntry?.[0];
-    return row ? { id: row.Id, sync: row.SyncToken } : null;
+    return row ? found(row) : null;
   }
-  async read(id: string): Promise<{ id: string; sync: string }> {
-    const r = await this.call<{ JournalEntry: { Id: string; SyncToken: string } }>("GET", `journalentry/${encodeURIComponent(id)}`);
-    return { id: r.JournalEntry.Id, sync: r.JournalEntry.SyncToken };
+  async read(id: string): Promise<QbFound> {
+    const r = await this.call<{ JournalEntry: QbRawEntry }>("GET", `journalentry/${encodeURIComponent(id)}`);
+    return found(r.JournalEntry);
   }
   async update(id: string, sync: string, e: ResolvedEntry): Promise<{ id: string; sync: string }> {
-    const r = await this.call<{ JournalEntry: { Id: string; SyncToken: string } }>("POST", "journalentry", { ...this.body(e), Id: id, SyncToken: sync, sparse: false });
+    const r = await this.call<{ JournalEntry: { Id: string; SyncToken: string } }>("POST", "journalentry", { ...this.body(e), Id: id, SyncToken: sync, sparse: false }, {},
+      this.rid("update", id, sync, entryHash(e)));
     return { id: r.JournalEntry.Id, sync: r.JournalEntry.SyncToken };
   }
   async remove(id: string, sync: string): Promise<void> {
-    await this.call("POST", "journalentry", { Id: id, SyncToken: sync }, { operation: "delete" });
+    await this.call("POST", "journalentry", { Id: id, SyncToken: sync }, { operation: "delete" }, this.rid("delete", id, sync));
   }
 }
+interface QbRawEntry { Id: string; SyncToken: string; DocNumber?: string; TxnDate?: string; PrivateNote?: string }
+export interface QbFound { readonly id: string; readonly sync: string; readonly doc: string | null; readonly date: string | null; readonly note: string | null }
+const found = (r: QbRawEntry): QbFound => ({ id: r.Id, sync: r.SyncToken, doc: r.DocNumber ?? null, date: r.TxnDate ?? null, note: r.PrivateNote ?? null });
 
 // --- Matching our lines to his accounts -----------------------------------------------------------------------------------
 
@@ -188,47 +199,80 @@ export function matchAccounts(rows: readonly QbAccountRow[], saved: Readonly<Rec
 
 // --- Sending a month ---------------------------------------------------------------------------------------------------------
 
-export interface SentBefore { readonly qb_id: string; readonly sync_token: string; readonly hash: string }
+export interface SentBefore { readonly qb_id: string; readonly sync_token: string; readonly hash: string; readonly doc?: string | null }
 export interface SendCounts { created: number; updated: number; deleted: number; unchanged: number }
+
+/** What a send would do, worked out before anything is written. */
+export interface SendPlan {
+  readonly hash: string;
+  readonly create: readonly string[]; readonly update: readonly string[]; readonly remove: readonly string[]; readonly unchanged: number;
+}
+/** A plan that changes or deletes something already booked needs the accountant's approval. */
+export const needsApproval = (p: SendPlan) => p.update.length > 0 || p.remove.length > 0;
+
+export function planEntries(entries: readonly ResolvedEntry[], before: Readonly<Record<string, SentBefore>>): SendPlan {
+  const keep = new Set(entries.map(e => e.key));
+  const create: string[] = [], update: string[] = [], remove: string[] = [];
+  let unchanged = 0;
+  const parts: string[] = [];
+  for (const e of entries) {
+    const hash = entryHash(e), old = before[e.key];
+    if (old === undefined) { create.push(e.key); parts.push(`c:${e.key}:${hash}`); }
+    else if (old.hash === hash) unchanged += 1;
+    else { update.push(e.key); parts.push(`u:${e.key}:${old.qb_id}:${hash}`); }
+  }
+  for (const [k, old] of Object.entries(before)) if (!keep.has(k)) { remove.push(k); parts.push(`d:${k}:${old.qb_id}:${old.hash}`); }
+  parts.sort();
+  return { hash: createHash("sha256").update(parts.join("\n")).digest("hex"), create, update, remove, unchanged };
+}
+
+const refuse = (text: string) => new QuickbooksError(text, 409, "refused");
+/** An entry QuickBooks already has under our number is ours only when its date and note match what we would send. */
+const isOurs = (there: QbFound, e: ResolvedEntry) => there.doc === e.doc.slice(0, 21) && there.date === e.date && (there.note ?? "") === e.memo.slice(0, 4000);
 
 /**
  * Sends a month's entries: new ones are created, changed ones updated, ones that went away deleted; the same ones are
  * left alone. Each result is saved as soon as QuickBooks confirms it, so a send that stops halfway resumes cleanly.
+ * Updates and deletes are corrections: they run only when `approvedPlan` is the hash of exactly this plan.
  */
 export async function sendEntries(api: QuickbooksApi, entries: readonly ResolvedEntry[], before: Readonly<Record<string, SentBefore>>,
-  save: (key: string, qbId: string | null, sync: string, hash: string) => Promise<void>): Promise<SendCounts> {
-  const counts: SendCounts = { created: 0, updated: 0, deleted: 0, unchanged: 0 };
+  save: (key: string, qbId: string | null, sync: string, hash: string, doc: string | null) => Promise<void>, approvedPlan?: string): Promise<SendCounts> {
+  const plan = planEntries(entries, before);
+  if (needsApproval(plan) && approvedPlan !== plan.hash) throw new QuickbooksNeedsApproval(plan);
+  const counts: SendCounts = { created: 0, updated: 0, deleted: 0, unchanged: plan.unchanged };
   const keep = new Set(entries.map(e => e.key));
   for (const e of entries) {
     const hash = entryHash(e), old = before[e.key];
-    if (old !== undefined && old.hash === hash) { counts.unchanged += 1; continue; }
+    if (old !== undefined && old.hash === hash) continue;
     if (old !== undefined) {
       try {
         const latest = await api.read(old.qb_id);
+        if (latest.doc !== e.doc.slice(0, 21)) throw refuse(`QuickBooks entry ${old.qb_id} is no longer ${e.doc}. Nothing was changed there.`);
         const r = await api.update(latest.id, latest.sync, e);
-        await save(e.key, r.id, r.sync, hash); counts.updated += 1; continue;
+        await save(e.key, r.id, r.sync, hash, e.doc); counts.updated += 1; continue;
       } catch (error) {
         if (!(error instanceof QuickbooksError && error.kind === "not_found")) throw error;
       }
     }
-    // Never twice: an entry QuickBooks saved before a send stopped is found by its number and updated instead.
-    const there = old === undefined ? await api.findByDoc(e.doc) : null;
+    // Never twice: an entry QuickBooks saved before a send stopped is found by its number and adopted only if it is ours.
+    const there = await api.findByDoc(e.doc);
     if (there !== null) {
-      const r = await api.update(there.id, there.sync, e);
-      await save(e.key, r.id, r.sync, hash); counts.updated += 1; continue;
+      if (!isOurs(there, e)) throw refuse(`QuickBooks already has a different journal entry numbered ${e.doc}. Nothing was changed there.`);
+      await save(e.key, there.id, there.sync, hash, e.doc); counts.unchanged += 1; continue;
     }
     const r = await api.create(e);
-    await save(e.key, r.id, r.sync, hash); counts.created += 1;
+    await save(e.key, r.id, r.sync, hash, e.doc); counts.created += 1;
   }
   for (const [k, old] of Object.entries(before)) {
     if (keep.has(k)) continue;
     try {
       const latest = await api.read(old.qb_id);
+      if (old.doc != null && latest.doc !== old.doc) throw refuse(`QuickBooks entry ${old.qb_id} is no longer ${old.doc}. It was not deleted.`);
       await api.remove(latest.id, latest.sync);
     } catch (error) {
       if (!(error instanceof QuickbooksError && error.kind === "not_found")) throw error;
     }
-    await save(k, null, "0", old.hash); counts.deleted += 1;
+    await save(k, null, "0", old.hash, null); counts.deleted += 1;
   }
   return counts;
 }

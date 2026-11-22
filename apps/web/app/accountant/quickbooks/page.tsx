@@ -45,6 +45,6 @@ export default async function AccountantQuickbooksPage({ searchParams }: { reado
   const selected = rows.find(r => r.id === one(params.location))?.id ?? rows[0]?.id ?? null;
   const connected = one(params.connected), error = one(params.error);
   return shell(<QuickbooksClient key={`${month}:${selected ?? ""}`} month={month} monthLabel={monthName(month)} months={months} environment={page.app?.environment ?? null}
-    paused={page.sending_paused} locations={rows} selected={selected} flash={connected ? { kind: "ok", text: `Connected ${rows.find(r => r.id === connected)?.name ?? ""} to QuickBooks.` }
+    paused={page.sending_paused} changeFilesPaused={page.change_files_paused} locations={rows} selected={selected} flash={connected ? { kind: "ok", text: `Connected ${rows.find(r => r.id === connected)?.name ?? ""} to QuickBooks.` }
       : error ? { kind: "error", text: error.slice(0, 300) } : null} />);
 }

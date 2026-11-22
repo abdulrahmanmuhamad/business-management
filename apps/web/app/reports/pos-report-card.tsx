@@ -63,7 +63,7 @@ function Sales({ report, place }: { readonly report: PosSalesReport; readonly pl
     <div className="pos-report__pairs">
       <Pair label="Total sales" value={usd(report.totals.total_sales)} /><Pair label="Fuel sales" value={usd(report.totals.fuel_sales)} />
       <Pair label="Non-fuel (merch)" value={usd(report.totals.merch_sales)} /><Pair label="Taxes" value={usd(report.totals.taxes)} />
-      <Pair label="Payment out" value={usd(report.totals.payment_out)} />
+      {report.pay_ok && <Pair label="Payment out" value={usd(report.totals.payment_out)} />}
       {report.grades.map((grade) => <Pair key={grade.grade} label={grade.grade} value={`${gallonsText(grade.gallons)} · ${usd(grade.cents)}`} />)}
     </div>
     {report.rows.length > 0 && <div className="report-table-scroll"><table className="report-table pos-report__table">

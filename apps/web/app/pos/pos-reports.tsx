@@ -23,6 +23,7 @@ interface Doc {
   readonly values?: Values | null; readonly read_values?: Values | null; readonly fixed?: boolean; readonly fixed_by?: string | null;
   readonly fixed_at?: string | null; readonly flag_note?: string | null; readonly fix_note?: string | null; readonly paper_date?: string | null;
   readonly period?: string | null; readonly reviewed_by?: string | null; readonly reviewed_at?: string | null; readonly photos?: readonly string[];
+  readonly payment_out_hidden?: boolean;
 }
 interface Register { readonly shift_position: number; readonly register_no: number; readonly pos_number: string | null; readonly required: boolean }
 interface Page {
@@ -355,7 +356,7 @@ function DocCard({ doc, title, name, meta, base, manage, opsPaymentOut, reload }
     finally { setBusy(false); }
   }
   const numbersTitle = doc.review === "open" ? "Check these numbers" : doc.review === "flagged" ? "Numbers as read" : "Numbers";
-  const numbers = values !== null && !doc.not_used ? (doc.kind === "day" ? <DayNumbers values={values as PosDayNumbers} opsPaymentOut={opsPaymentOut} />
+  const numbers = values !== null && !doc.not_used ? (doc.kind === "day" ? <DayNumbers values={values as PosDayNumbers} opsPaymentOut={opsPaymentOut} hidePay={doc.payment_out_hidden === true} />
     : <TillNumbers values={values as PosTillNumbers} />) : null;
   const sums = !doc.not_used && check !== null && <>
     {check === "adds_up" && <p className="pos-ok">{doc.kind === "day" ? "Adds up: fuel + non-fuel + taxes = total sales." : "Adds up: sales + tax = total sales, and fuel + merchandise = total sales."}</p>}
@@ -411,14 +412,14 @@ function Row({ label, value, strong = true, note }: { readonly label: string; re
   return <div className="pos-row"><span>{label}{note ? <small> {note}</small> : null}</span>{strong ? <b>{value}</b> : <span>{value}</span>}</div>;
 }
 
-function DayNumbers({ values, opsPaymentOut }: { readonly values: PosDayNumbers; readonly opsPaymentOut: number | null }) {
+function DayNumbers({ values, opsPaymentOut, hidePay }: { readonly values: PosDayNumbers; readonly opsPaymentOut: number | null; readonly hidePay: boolean }) {
   return <div className="pos-numbers" role="group" aria-label="Day report numbers">
     <Row label="Total sales" value={money(values.total_sales)} />
     <Row label="Fuel sales" value={money(values.fuel_sales)} />
     <Row label="Non-fuel (merch) sales" value={money(values.merch_sales)} />
     <Row label="Taxes" value={money(values.taxes)} />
     {values.discounts !== null && <Row label="Discounts" value={money(values.discounts)} />}
-    {values.payment_out !== null ? <Row label="Payment out" value={money(values.payment_out)} />
+    {hidePay ? null : values.payment_out !== null ? <Row label="Payment out" value={money(values.payment_out)} />
       : <Row label="Payment out" value={money(opsPaymentOut)} note="(not printed: Safe drops + cash Payouts from Daily operations)" />}
     {values.grades.length > 0 && <>
       <p className="pos-numbers__sub">Gas by grade (Tank Report)</p>
@@ -453,7 +454,8 @@ function FixForm({ doc, base, opsPaymentOut, onDone }: { readonly doc: Doc; read
   const start = (doc.values ?? null) as Record<string, unknown> | null;
   const read = (doc.read_values ?? doc.values ?? null) as Record<string, unknown> | null;
   const cents = (source: Record<string, unknown> | null, key: string) => typeof source?.[key] === "number" ? source[key] as number : null;
-  const fieldList = (doc.kind === "day" ? DAY_FIELDS : TILL_FIELDS).filter(([key]) => key !== "discounts" || cents(read, key) !== null || cents(start, key) !== null);
+  const fieldList = (doc.kind === "day" ? DAY_FIELDS : TILL_FIELDS).filter(([key]) => (key !== "discounts" || cents(read, key) !== null || cents(start, key) !== null)
+    && (key !== "payment_out" || doc.payment_out_hidden !== true));
   const [fields, setFields] = useState<Record<string, string>>(() => Object.fromEntries(fieldList.map(([key]) => [key, dollars(cents(start, key))])));
   const startSo = cents(start, "short_over");
   const [soKind, setSoKind] = useState<"short" | "over">(startSo !== null && startSo > 0 ? "over" : "short");

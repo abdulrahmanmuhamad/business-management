@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, assignLocation, claimAccountantMail, closeMonthAgain, createDatabasePool, createTenantFoundation, databaseErrorConstraint,
+  addTenantMembership, assignLocation, claimAccountantMail, closeMonthAgain, recheckAccountantMail, createDatabasePool, createTenantFoundation, databaseErrorConstraint,
   inviteAccountant, provisionIdentity, provisionTenantPrimaryOwner, readAccountantChanges, readFuelLedger, readMonthChanges, readMonthsOverview,
   redeemEnrollmentInvitation, reopenMonth, saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, settleAccountantMail, startMonthClosing
 } from "@bm/database";
@@ -143,5 +143,89 @@ describe("closing months", () => {
     await reopenMonth(pool, { sessionId: ownerPasskey, locationId: null, month: closedMonth, reason: "Late delivery", managersMayFix: true });
     expect((await readMonthsOverview(pool, ownerPasskey)).months.find(month => month.month === closedMonth)?.cells[0]?.reopening)
       .toMatchObject({ reason: "Late delivery", managers_may_fix: true, changes: 0 });
+  });
+});
+
+// Hardening before the first close (22 Nov 2026, migration 174): SEC-09 and FIN-07.
+describe("accountant emails are authorized when claimed and again before they are sent", () => {
+  const setAccess = (status: "active" | "lapsed") => inspect.query("UPDATE bm.accountant_access SET status = $2 WHERE tenant_id = $1", [tenant, status]);
+  const outcomes = async () => (await inspect.query<{ outcome: string | null }>(
+    "SELECT outcome FROM bm.accountant_mail_queue WHERE tenant_id = $1 ORDER BY created_at DESC, id", [tenant])).rows.map(row => row.outcome);
+  const claimOurs = async () => {
+    await inspect.query("UPDATE bm.accountant_mail_queue SET available_at = clock_timestamp() WHERE tenant_id = $1 AND settled_at IS NULL", [tenant]);
+    const mine: NonNullable<Awaited<ReturnType<typeof claimAccountantMail>>>[] = [];
+    for (let mail = await claimAccountantMail(worker); mail !== null; mail = await claimAccountantMail(worker)) {
+      if (mail.tenant_id === tenant) mine.push(mail);
+      else await settleAccountantMail(worker, { id: mail.id, token: mail.token, outcome: "accepted" });
+    }
+    return mine;
+  };
+
+  it("an accountant whose access has ended is not emailed at claim time", async () => {
+    await sold(ownerPasskey, 108);
+    await setAccess("lapsed");
+    try {
+      expect(await claimOurs()).toEqual([]);
+      expect((await outcomes())[0]).toBe("not_authorized");
+    } finally { await setAccess("active"); }
+  });
+
+  it("an accountant who loses access after the claim is not emailed: the recheck settles it unsent", async () => {
+    await sold(ownerPasskey, 109);
+    const [mail, ...rest] = await claimOurs();
+    expect(rest).toEqual([]);
+    expect(mail?.email).toMatch(/^month-acct-/u);
+    expect(await recheckAccountantMail(worker, { id: mail?.id ?? "", token: mail?.token ?? "" })).toBe(true);
+    await setAccess("lapsed");
+    try {
+      expect(await recheckAccountantMail(worker, { id: mail?.id ?? "", token: mail?.token ?? "" })).toBe(false);
+      expect((await outcomes())[0]).toBe("not_authorized");
+      // The claim is gone: settling afterwards changes nothing.
+      expect(await settleAccountantMail(worker, { id: mail?.id ?? "", token: mail?.token ?? "", outcome: "accepted" })).toBe(false);
+    } finally { await setAccess("active"); }
+  });
+
+  it("a person who has since become a member of the business is not emailed as an accountant", async () => {
+    await sold(ownerPasskey, 110);
+    const user = (await inspect.query<{ user_id: string }>("SELECT user_id FROM bm.accountant_access WHERE tenant_id = $1", [tenant])).rows[0]?.user_id ?? "";
+    const member = await addTenantMembership(pool, { tenantId: tenant, actorUserId: ownerUser, subjectUserId: user, role: "employee", idempotencyKey: randomUUID() });
+    try {
+      expect(await claimOurs()).toEqual([]);
+      expect((await outcomes())[0]).toBe("not_authorized");
+    } finally { await inspect.query("UPDATE bm.tenant_memberships SET status = 'suspended' WHERE id = $1", [member]); }
+  });
+});
+
+describe("one active reopening per station and month", () => {
+  const active = async () => Number((await inspect.query<{ n: string }>(
+    "SELECT count(*) AS n FROM bm.month_reopenings WHERE tenant_id = $1 AND location_id = $2 AND month = $3 AND closed_at IS NULL", [tenant, station, closedMonth])).rows[0]?.n);
+
+  it("refuses a second reopening while one is running, and the database refuses a second active row", async () => {
+    expect(await active()).toBe(1);
+    expect(await refused(reopenMonth(pool, { sessionId: ownerPasskey, locationId: station, month: closedMonth, reason: "Again", managersMayFix: false }))).toBe("month_not_closed");
+    const insert = inspect.query(
+      "INSERT INTO bm.month_reopenings (tenant_id, location_id, month, reason, opened_by, ends_at) VALUES ($1,$2,$3,'Duplicate',$4,transaction_timestamp() + interval '24 hours')",
+      [tenant, station, closedMonth, ownerUser]);
+    await expect(insert).rejects.toMatchObject({ code: "23505" });
+    expect(await active()).toBe(1);
+  });
+
+  it("a reopening that ran its 24 hours is recorded as ended, and the month can be reopened again", async () => {
+    await inspect.query("UPDATE bm.month_reopenings x SET opened_at = z.t, ends_at = z.t + interval '24 hours' FROM (SELECT clock_timestamp() - interval '25 hours' AS t) z WHERE x.tenant_id = $1 AND x.location_id = $2 AND x.month = $3 AND x.closed_at IS NULL", [tenant, station, closedMonth]);
+    expect(await refused(sold(ownerPasskey, 120))).toBe("month_closed");
+    const again = await reopenMonth(pool, { sessionId: ownerPasskey, locationId: station, month: closedMonth, reason: "After the first ran out", managersMayFix: false });
+    expect(again.reopened).toHaveLength(1);
+    expect(await active()).toBe(1);
+    const ended = await inspect.query<{ closed_by: string | null; same: boolean }>(
+      "SELECT closed_by, closed_at = ends_at AS same FROM bm.month_reopenings WHERE tenant_id = $1 AND location_id = $2 AND month = $3 AND closed_at IS NOT NULL AND reason = 'Late delivery'", [tenant, station, closedMonth]);
+    expect(ended.rows).toEqual([{ closed_by: null, same: true }]);
+  });
+
+  it("two owners reopening at the same moment open it once", async () => {
+    expect(await closeMonthAgain(pool, ownerPasskey, (await inspect.query<{ id: string }>(
+      "SELECT id FROM bm.month_reopenings WHERE tenant_id = $1 AND location_id = $2 AND month = $3 AND closed_at IS NULL", [tenant, station, closedMonth])).rows[0]?.id ?? "")).toEqual({ state: "closed" });
+    const results = await Promise.allSettled([1, 2, 3].map(n => reopenMonth(pool, { sessionId: ownerPasskey, locationId: station, month: closedMonth, reason: `Race ${n}`, managersMayFix: false })));
+    expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+    expect(await active()).toBe(1);
   });
 });

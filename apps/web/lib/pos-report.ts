@@ -12,6 +12,8 @@ const counted = (review: string) => review === "saved" || review === "fixed";
 const add = (a: number | null, b: number | null) => b === null ? a : (a ?? 0) + b;
 
 export interface PosSalesReport {
+  /** False when the viewer may not see "Payment out" (it adds payroll): leave the figure out of every view and export. */
+  readonly pay_ok: boolean;
   readonly from: string; readonly through: string; readonly days_in_period: number; readonly counted: number; readonly fixed: number; readonly waiting: number;
   readonly totals: { readonly total_sales: number | null; readonly fuel_sales: number | null; readonly merch_sales: number | null; readonly taxes: number | null; readonly payment_out: number | null };
   readonly grades: readonly { readonly grade: string; readonly gallons: number; readonly cents: number }[];
@@ -47,7 +49,7 @@ export function posSalesReport(range: PosRange, from: string, through: string): 
       grades.set(line.grade as Grade, { gallons: current.gallons + Number(line.gallons ?? 0), cents: current.cents + (line.cents ?? 0) });
     }
   }
-  return { from, through, days_in_period: dayCount(from, through), counted: used, fixed, waiting, totals,
+  return { pay_ok: range.pay_ok === true, from, through, days_in_period: dayCount(from, through), counted: used, fixed, waiting, totals,
     grades: (Object.keys(GRADE_LABEL) as Grade[]).filter((grade) => grades.has(grade)).map((grade) => ({ grade: GRADE_LABEL[grade], ...(grades.get(grade) ?? { gallons: 0, cents: 0 }) })),
     rows: [...range.days].sort((a, b) => b.date.localeCompare(a.date)).map((day) => ({ date: day.date, status: status(day.review, day.state),
       total_sales: day.values?.total_sales ?? null, fuel_sales: day.values?.fuel_sales ?? null, merch_sales: day.values?.merch_sales ?? null,

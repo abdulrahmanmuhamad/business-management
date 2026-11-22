@@ -185,6 +185,59 @@ describe("POS day report", () => {
   });
 });
 
+// Hardening before the first close (22 Nov 2026, migration 174, SEC-06): "Payment out" adds the day's cash payouts,
+// payroll included, so only an owner, partner or manager holding Pay at the store sees it.
+describe("Payment out is hidden from people who may not see payroll", () => {
+  const dayOf = async (who: Person) => (await readPosPage(pool, { sessionId: who.session, locationId: location, date: today }));
+  it("an employee with the POS duty sees the day report without Payment out; the owner and a manager with Pay see it", async () => {
+    const page = await dayOf(closer);
+    expect(page.day).toMatchObject({ payment_out_hidden: true, values: { payment_out: null, total_sales: 1571882 }, read_values: { payment_out: null } });
+    expect(page.ops_payment_out).toBeNull();
+    const one = await readPosDoc(pool, { sessionId: closer.session, locationId: location, docId: page.day?.id ?? "" });
+    expect(one).toMatchObject({ payment_out_hidden: true, values: { payment_out: null } });
+    expect(one.ops_payment_out).toBeNull();
+    for (const who of [owner, manager]) {
+      const full = await dayOf(who);
+      expect(full.day?.payment_out_hidden).toBeUndefined();
+      expect(full.day?.values).toMatchObject({ payment_out: 496400 });
+      expect(typeof full.ops_payment_out).toBe("number");
+      expect((await readPosDoc(pool, { sessionId: who.session, locationId: location, docId: full.day?.id ?? "" })).values).toMatchObject({ payment_out: 496400 });
+    }
+  });
+
+  it("a manager whose Pay switch is off is treated like an employee, in the page, the period report and fixing", async () => {
+    await setManagerAccess(pool, { sessionId: owner.session, locationId: location, membershipId: manager.member, area: "pay", on: false });
+    try {
+      const page = await dayOf(manager);
+      expect(page.day).toMatchObject({ payment_out_hidden: true, values: { payment_out: null } });
+      expect(page.ops_payment_out).toBeNull();
+      const from = localIso(Date.now() - 5 * 86_400_000).slice(0, 10);
+      const hidden = await readPosRange(pool, { sessionId: manager.session, locationId: location, from, through: today });
+      expect(hidden.pay_ok).toBe(false);
+      expect(hidden.days.length).toBeGreaterThan(0);
+      expect(hidden.days.every((d) => d.values === null || d.values.payment_out === null)).toBe(true);
+      expect(posSalesReport(hidden, from, today).pay_ok).toBe(false);
+      const full = await readPosRange(pool, { sessionId: owner.session, locationId: location, from, through: today });
+      expect(full.pay_ok).toBe(true);
+      expect(full.days.some((d) => d.values?.payment_out === 496400)).toBe(true);
+
+      // Fixing without the figure, or with a forged one, keeps what is stored.
+      const onDay = (who: Person) => readPosPage(pool, { sessionId: who.session, locationId: location, date: yesterday }).then((p) => p.day);
+      const yesterdayDoc = await onDay(manager), docId = yesterdayDoc?.id ?? "", ownerView = await onDay(owner);
+      expect(yesterdayDoc?.payment_out_hidden).toBe(true);
+      const base = { ...(ownerView?.values as unknown as Record<string, unknown>) };
+      const without = { ...base, discounts: 7 } as Record<string, unknown>; delete without.payment_out;
+      const fixed = await fixPosDoc(pool, { sessionId: manager.session, locationId: location, docId, expectedVersion: yesterdayDoc?.version ?? 0, values: without as never });
+      expect(fixed).toMatchObject({ payment_out_hidden: true, values: { payment_out: null, discounts: 7 } });
+      const forged = await fixPosDoc(pool, { sessionId: manager.session, locationId: location, docId, expectedVersion: fixed.version, values: { ...without, payment_out: 1 } as never });
+      expect(forged.values).toMatchObject({ payment_out: null });
+      expect((await onDay(owner))?.values).toMatchObject({ payment_out: 496400, discounts: 7 });
+      // The person who may see it must send it.
+      await expect(fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId, expectedVersion: forged.version, values: without as never })).rejects.toMatchObject({ constraint: "pos_values" });
+    } finally { await setManagerAccess(pool, { sessionId: owner.session, locationId: location, membershipId: manager.member, area: "pay", on: true }); }
+  });
+});
+
 describe("POS tills", () => {
   it("are off until an owner or manager switches them on and sets the registers", async () => {
     await expect(till(cashier, today, 1, 1, [await photo(cashier)])).rejects.toMatchObject({ constraint: "pos_till_off" });

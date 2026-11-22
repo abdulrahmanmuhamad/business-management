@@ -6,7 +6,7 @@ import { posReportPdf, posReportTable, posReportXlsx } from "../../apps/web/lib/
 // Owner, 18 Nov 2026: POS sales and tills for a chosen period, with Excel and PDF downloads.
 const values = (total: number) => ({ total_sales: total, fuel_sales: total - 1000, merch_sales: 900, taxes: 100, discounts: null, payment_out: null,
   grades: [{ name: "UNLD-1", grade: "regular" as const, gallons: "10.5", cents: total - 1000 }, { name: "KERO", grade: "not_fuel" as const, gallons: "3", cents: 1 }] });
-const range: PosRange = { manage: true, today: "2026-11-18", alert_minor_units: 2000,
+const range: PosRange = { pay_ok: true, manage: true, today: "2026-11-18", alert_minor_units: 2000,
   days: [
     { id: "a", date: "2026-11-16", state: "read", review: "saved", values: values(10_000), submitted_by: "Sam", flag_note: null },
     { id: "b", date: "2026-11-17", state: "read", review: "fixed", values: values(20_000), submitted_by: "Sam", flag_note: null },
@@ -22,6 +22,16 @@ const range: PosRange = { manage: true, today: "2026-11-18", alert_minor_units: 
   ] };
 
 describe("POS reports", () => {
+  it("leaves 'Payment out' out of the report and its downloads when the viewer may not see payroll (SEC-06)", () => {
+    const hidden = posSalesReport({ ...range, pay_ok: false }, "2026-11-12", "2026-11-18");
+    const table = posReportTable("sales", "Liberty", hidden);
+    expect(hidden.pay_ok).toBe(false);
+    expect(table.headers).not.toContain("Payment out");
+    expect(table.summary.map(([label]) => label)).not.toContain("Payment out");
+    expect(table.rows.every((row) => row.length === table.headers.length)).toBe(true);
+    const shown = posReportTable("sales", "Liberty", posSalesReport(range, "2026-11-12", "2026-11-18"));
+    expect(shown.headers).toContain("Payment out");
+  });
   it("counts only checked day reports, adds gallons by grade and leaves out lines that are not fuel", () => {
     const report = posSalesReport(range, "2026-11-12", "2026-11-18");
     expect(report).toMatchObject({ days_in_period: 7, counted: 2, fixed: 1, waiting: 1, totals: { total_sales: 30_000, merch_sales: 1800, payment_out: null } });

@@ -57,6 +57,11 @@ export async function claimAccountantMail(pool: DatabasePool): Promise<Accountan
   return withWorkerTransaction(pool, async (client) =>
     (await client.query<AccountantMailClaim>("SELECT * FROM bm.accountant_mail_claim()")).rows[0] ?? null);
 }
+/** Just before sending: false means the accountant may no longer be emailed (the email is settled "not_authorized"). */
+export async function recheckAccountantMail(pool: DatabasePool, input: { readonly id: string; readonly token: string }): Promise<boolean> {
+  return withWorkerTransaction(pool, async (client) =>
+    (await client.query<{ value: boolean }>("SELECT bm.accountant_mail_recheck($1::uuid,$2::uuid) AS value", [input.id, input.token])).rows[0]?.value === true);
+}
 export async function settleAccountantMail(pool: DatabasePool, input: { readonly id: string; readonly token: string; readonly outcome: string }): Promise<boolean> {
   return withWorkerTransaction(pool, async (client) =>
     (await client.query<{ value: boolean }>("SELECT bm.accountant_mail_settle($1::uuid,$2::uuid,$3::text) AS value",

@@ -61,7 +61,7 @@ function fakeIntuit() {
 
 // Owner, 21 Nov 2026: QuickBooks Online, one company per location (canvas boards "Owner · Settings → QuickBooks",
 // "Accountant · QuickBooks · connected" and "… files").
-test('The owner saves the Intuit keys; the accountant connects a company, matches his accounts, sends a month and downloads a file', async ({ browser }, info) => {
+test('The owner saves the Intuit keys; the accountant connects a company and matches his accounts; sending is paused, so he downloads files', async ({ browser }, info) => {
   test.setTimeout(240_000);
   const intuit = fakeIntuit();
   await new Promise<void>(resolve => intuit.server.listen(3199, '127.0.0.1', resolve));
@@ -110,7 +110,9 @@ test('The owner saves the Intuit keys; the accountant connects a company, matche
     // Before the owner sets it up: files only.
     await page.goto(`/accountant/quickbooks?month=${month}`);
     await expect(page.getByRole('heading', { level: 1, name: 'QuickBooks' })).toBeVisible();
-    await expect(page.getByRole('note')).toContainText('The owner has not set up QuickBooks yet');
+    await expect(page.getByRole('note').filter({ hasText: 'The owner has not set up QuickBooks yet' })).toBeVisible();
+    // Migration 173: sending and change-only files are paused.
+    await expect(page.getByRole('note').filter({ hasText: 'Sending to QuickBooks is paused for now' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Connect QuickBooks' })).toHaveCount(0);
 
     // The owner: Settings → QuickBooks, the addresses for Intuit, test keys.
@@ -130,7 +132,7 @@ test('The owner saves the Intuit keys; the accountant connects a company, matche
 
     // The accountant connects Liberty through Intuit's sign-in.
     await page.goto(`/accountant/quickbooks?month=${month}`);
-    await expect(page.getByRole('note')).toContainText('Test companies only');
+    await expect(page.getByRole('note').filter({ hasText: 'Test companies only' })).toBeVisible();
     await page.getByRole('region', { name: '1 · Your QuickBooks companies' }).locator('.acct-qb-row', { hasText: 'Liberty' }).getByRole('link', { name: 'Connect QuickBooks' }).click();
     await expect(page.getByRole('status')).toHaveText('Connected Liberty to QuickBooks.');
     await expect(page.getByText('Connected to "Liberty Fuel LLC"')).toBeVisible();
@@ -151,15 +153,16 @@ test('The owner saves the Intuit keys; the accountant connects a company, matche
     await expect(page.getByRole('status')).toHaveText('Saved for Liberty.');
     await shot(page, 'accountant-connected');
 
-    // Send the month: two sales days and the payout.
-    await page.getByRole('button', { name: 'Send to QuickBooks' }).click();
-    await expect(page.getByRole('status')).toHaveText('Liberty: 3 added, 0 updated, 0 removed, 0 already there.');
-    expect(intuit.entries.size).toBe(3);
-    const payout = [...intuit.entries.values()].find(e => String(e.body.DocNumber).startsWith('LIBE-P'));
-    expect(payout?.body.Line).toEqual([expect.objectContaining({ Amount: 1420, JournalEntryLineDetail: { PostingType: 'Debit', AccountRef: { value: '5' } } }),
-      expect.objectContaining({ Amount: 1420, JournalEntryLineDetail: { PostingType: 'Credit', AccountRef: { value: '7' } } })]);
-    await expect(page.getByText(/^Sent .* · 3 entries · 3 added · 0 updated · 0 removed$/u)).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Sent before · Liberty' })).toBeVisible();
+    // Sending is paused: no send button even for the connected company, and the server refuses a send.
+    const sending = page.getByRole('region', { name: `3 · Sending ${monthLabel}` });
+    await expect(sending.getByRole('button', { name: 'Send to QuickBooks' })).toHaveCount(0);
+    await expect(sending.locator('.acct-qb-row', { hasText: 'Liberty' }).getByRole('link', { name: 'Journal entries (.csv)' })).toBeVisible();
+    const refused = await page.request.post('/api/v1/accountant/quickbooks/send', { data: { location_id: liberty, month, kind: 'month' },
+      headers: { origin: 'http://localhost:3100' } });
+    expect(refused.status()).toBe(409);
+    expect((await refused.json() as { message?: string }).message).toContain('paused');
+    expect(intuit.entries.size).toBe(0);
+    expect(intuit.calls.some(c => c.includes('journalentry'))).toBe(false);
 
     // Park is not connected: he types his account names and downloads the file.
     await page.getByRole('combobox', { name: 'Location' }).selectOption({ label: 'Park' });
@@ -172,7 +175,7 @@ test('The owner saves the Intuit keys; the accountant connects a company, matche
     await expect(page.getByRole('status')).toHaveText('Saved for Park.');
     await shot(page, 'accountant-files');
     const waiting = page.waitForEvent('download');
-    await page.getByRole('link', { name: 'Journal entries (.csv)' }).click();
+    await sending.locator('.acct-qb-row', { hasText: 'Park' }).getByRole('link', { name: 'Journal entries (.csv)' }).click();
     const file = await waiting;
     expect(file.suggestedFilename()).toMatch(/^QuickBooks-Park-.*\.csv$/u);
     const csv = readFileSync(await file.path(), 'utf8').replace(/^﻿/u, '').split('\r\n');
@@ -181,9 +184,9 @@ test('The owner saves the Intuit keys; the accountant connects a company, matche
 
     // The owner sees the connection and every send in the activity list; then disconnects Liberty.
     const activity = await inspect.query<{ subject: string }>("SELECT subject FROM bm.accountant_activity WHERE tenant_id = $1 AND action IN ('send','download') ORDER BY recorded_at", [target.tenantId]);
-    expect(activity.rows.map(r => r.subject)).toEqual(['Connected QuickBooks · Liberty · Liberty Fuel LLC', `Sent to QuickBooks · ${monthLabel} · Liberty`, `QuickBooks file · ${monthLabel} · Park`]);
+    expect(activity.rows.map(r => r.subject)).toEqual(['Connected QuickBooks · Liberty · Liberty Fuel LLC', `QuickBooks file · ${monthLabel} · Park`]);
     await ownerPage.reload();
-    await expect(ownerPage.getByText(/Connected to "Liberty Fuel LLC" · last sent/u)).toBeVisible();
+    await expect(ownerPage.getByText(/Connected to "Liberty Fuel LLC" · nothing sent yet/u)).toBeVisible();
     await ownerPage.getByRole('button', { name: 'Disconnect' }).click();
     await ownerPage.getByRole('button', { name: 'Disconnect' }).click();
     await expect(ownerPage.getByRole('status')).toHaveText('Liberty disconnected.');

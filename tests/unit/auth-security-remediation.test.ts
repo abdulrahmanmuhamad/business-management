@@ -10,15 +10,17 @@ import { isSessionValidAt } from "../../apps/web/lib/session-validity";
 
 describe("BM-007 authentication security remediation", () => {
   it("pins server-side user verification for registration and authentication", () => {
-    const patch = readFileSync("patches/@better-auth__passkey@1.7.4.patch", "utf8");
+    // Since 1.7.27 the library enforces user verification itself whenever the passkey options ask for "required",
+    // so the old local patch is gone; this pins both halves: the app asks for it and the installed library honours it.
     const installed = readFileSync("apps/web/node_modules/@better-auth/passkey/dist/index.mjs", "utf8");
-    expect(patch.match(/\+\s*requireUserVerification: true/gu)).toHaveLength(2);
-    expect(installed.match(/requireUserVerification: true/gu)).toHaveLength(2);
+    const auth = readFileSync("apps/web/lib/auth.ts", "utf8");
+    expect(auth).toMatch(/authenticatorSelection:\s*\{[^}]*userVerification: "required"/u);
+    expect(installed.match(/requireUserVerification: options\.authenticatorSelection\?\.userVerification === "required"/gu)).toHaveLength(2);
     expect(installed).not.toMatch(/requireUserVerification: false/u);
   });
 
   it("patches Better Auth's session boundary to reject exact expiry", () => {
-    const patch = readFileSync("patches/better-auth@1.7.4.patch", "utf8");
+    const patch = readFileSync("patches/better-auth@1.7.27.patch", "utf8");
     const installed = readFileSync("apps/web/node_modules/better-auth/dist/api/routes/session.mjs", "utf8");
     expect(patch).toContain("expiresAt <= /* @__PURE__ */ new Date()");
     expect(installed).toContain("expiresAt <= /* @__PURE__ */ new Date()");

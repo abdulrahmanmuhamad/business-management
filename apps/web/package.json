@@ -10,14 +10,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@better-auth/passkey": "1.7.4",
+    "@better-auth/passkey": "1.7.27",
     "@bm/database": "workspace:*",
     "@bm/domain": "workspace:*",
     "@bm/integrations": "workspace:*",
     "@bm/ui": "workspace:*",
-    "better-auth": "1.7.4",
+    "better-auth": "1.7.27",
     "exceljs": "4.4.0",
-    "next": "16.3.4",
+    "next": "16.4.6",
     "pdfjs-dist": "6.3.289",
     "pdfkit": "0.17.2",
     "react": "19.3.0",

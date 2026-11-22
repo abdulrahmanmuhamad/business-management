@@ -238,6 +238,54 @@ describe("Payment out is hidden from people who may not see payroll", () => {
   });
 });
 
+// Owner, 22 Nov 2026 (migration 175, FIN-04 and FIN-05): the operational report and the dashboard count a day report
+// only when it is accepted (read, and "Looks right" or fixed by a manager), and a change to one marks reports out of date.
+describe("The operational report and the dashboard use accepted POS day reports", () => {
+  const state = async (date: string) => (await inspect.query<{ s: { doc_id?: string; receipt: string; review?: string; accepted?: boolean; values?: { total_sales: number } | null } }>(
+    "SELECT bm.pos_day_state($1,$2,$3::date) AS s", [tenant, location, date])).rows[0]?.s;
+  const reportDay = async (date: string) => (await inspect.query<{ pos: Record<string, unknown>; refs: { kind: string }[] }>(
+    "SELECT r->'pos' AS pos, r->'inputs' AS refs FROM (SELECT bm.reporting_day(NULL, NULL, $2::uuid, $3::date, jsonb_build_object('tenant_id', $1::text, 'payroll', false, 'sales', true)) r) z",
+    [tenant, location, date])).rows[0];
+
+  it("an accepted day report counts with its total; a missing one is missing", async () => {
+    const accepted = await state(today);
+    expect(accepted).toMatchObject({ receipt: "received", accepted: true });
+    expect(accepted?.review === "saved" || accepted?.review === "fixed").toBe(true);
+    expect(accepted?.values?.total_sales).toBe(1571882);
+    const day = await reportDay(today);
+    expect(day?.pos).toMatchObject({ receipt: "received", sales_state: "recorded", gross: { currency: "USD", minor_units: "1571882" }, void: null });
+    expect(day?.refs.some((ref) => ref.kind === "pos_doc")).toBe(true);
+    expect(await state("2020-01-01")).toEqual({ receipt: "missing" });
+    expect((await reportDay("2020-01-01"))?.pos).toMatchObject({ receipt: "missing", sales_state: "missing", gross: null });
+  });
+
+  it("a report that is flagged, unchecked or still being read has no figure in the report", async () => {
+    const doc = (await inspect.query<{ id: string }>("SELECT id FROM bm.pos_docs WHERE tenant_id = $1 AND location_id = $2 AND kind = 'day' AND is_current AND business_date = $3", [tenant, location, today])).rows[0]?.id ?? "";
+    const was = (await inspect.query<{ review: string }>("SELECT review FROM bm.pos_docs WHERE tenant_id = $1 AND id = $2", [tenant, doc])).rows[0]?.review ?? "saved";
+    try {
+      for (const review of ["flagged", "open"]) {
+        await inspect.query("UPDATE bm.pos_docs SET review = $3 WHERE tenant_id = $1 AND id = $2", [tenant, doc, review]);
+        expect(await state(today)).toMatchObject({ receipt: "received", review, accepted: false, values: null });
+        expect((await reportDay(today))?.pos).toMatchObject({ receipt: "received", review, sales_state: "not_accepted", gross: null });
+      }
+    } finally { await inspect.query("UPDATE bm.pos_docs SET review = $3 WHERE tenant_id = $1 AND id = $2", [tenant, doc, was]); }
+  });
+
+  it("a change to a day report marks the operational reports for that day out of date", async () => {
+    const series = randomUUID();
+    await inspect.query(
+      "INSERT INTO bm.reporting_series (tenant_id, id, actor_id, session_id, command, scope) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb)",
+      [tenant, series, owner.user, owner.session, JSON.stringify({ location_ids: [location], from_date: today, through_date: today, test: "fin-04" }),
+        JSON.stringify({ tenant_id: tenant, [location]: { sales: true, payroll: false } })]);
+    const dirty = async () => Number((await inspect.query<{ n: string }>("SELECT count(*) AS n FROM bm.reporting_dirty WHERE tenant_id = $1 AND series_id = $2", [tenant, series])).rows[0]?.n);
+    expect(await dirty()).toBe(0);
+    await inspect.query("UPDATE bm.pos_docs SET version = version WHERE tenant_id = $1 AND location_id = $2 AND kind = 'day' AND is_current AND business_date = $3", [tenant, location, yesterday]);
+    expect(await dirty()).toBe(0); // another day
+    await inspect.query("UPDATE bm.pos_docs SET version = version WHERE tenant_id = $1 AND location_id = $2 AND kind = 'day' AND is_current AND business_date = $3", [tenant, location, today]);
+    expect(await dirty()).toBe(1);
+  });
+});
+
 describe("POS tills", () => {
   it("are off until an owner or manager switches them on and sets the registers", async () => {
     await expect(till(cashier, today, 1, 1, [await photo(cashier)])).rejects.toMatchObject({ constraint: "pos_till_off" });

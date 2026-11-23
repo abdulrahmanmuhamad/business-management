@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addFuelLedgerPhoto, addTenantMembership, applyLocationOperationsPreset, assignLocation, claimFuelInvoiceReading, commitEntryPhotoContent, createDatabasePool, createTenantFoundation,
-  databaseErrorConstraint, failFuelInvoiceReading, listFuelInvoices, provisionIdentity, provisionTenantPrimaryOwner, readFuelInvoice, readFuelLedger,
+  databaseErrorConstraint, failFuelInvoiceReading, getEntryPhotoRecord, removeFuelLedgerPhoto, listFuelInvoices, provisionIdentity, provisionTenantPrimaryOwner, readFuelInvoice, readFuelLedger,
   recordFuelLedgerDelivery, saveFuelEarnings, saveFuelInvoice, saveFuelLedgerSettings, setFuelLedgerStart, settleFuelInvoiceReading, startEntryPhotoIntake,
   startMonthClosing, type FuelInvoiceLine
 } from "@bm/database";
@@ -153,6 +153,42 @@ describe("delivery invoice cost", () => {
     }
     expect(await claimOurs()).toBeNull();
     expect((await readFuelInvoice(pool, owner, station, second)).invoice?.read_state).toBe("unreadable");
+  });
+
+  // Station fixes batch 2 (23 Nov 2026, migration 178): the delivery invoice and the cost invoice are separate photos.
+  it("the cost invoice photo is read for the cost and never reaches employees; the delivery photo does", async () => {
+    const membership = (await inspect.query<{ id: string }>("SELECT m.id FROM bm.tenant_memberships m WHERE m.tenant_id = $1 AND m.role = 'employee'", [tenant])).rows[0]?.id ?? "";
+    await applyLocationOperationsPreset(pool, { sessionId: owner, locationId: station, membershipId: membership, kind: "employee", includeCancel: false,
+      expectedAssignmentVersion: 1, idempotencyKey: randomUUID() }).catch(() => undefined);
+    const record = (await deliver(day(-2))).record_id;
+    const first = await claimOurs();
+    if (first === null || first.status !== "claimed") throw Error("no claim");
+    await failFuelInvoiceReading(worker, record, first.token);
+    const delivery = (await inspect.query<{ id: string }>("SELECT id FROM bm.fuel_ledger_deliveries WHERE tenant_id = $1 AND record_id = $2 LIMIT 1", [tenant, record])).rows[0]?.id ?? "";
+    // Employees cannot add a photo at all; a manager adds the cost invoice.
+    expect(await refused(addFuelLedgerPhoto(pool, { sessionId: employee, locationId: station, deliveryId: delivery, evidenceId: await photo(employee), kind: "cost" }))).toBe("BM404");
+    const costPhoto = await photo(manager);
+    await addFuelLedgerPhoto(pool, { sessionId: manager, locationId: station, deliveryId: delivery, evidenceId: costPhoto, kind: "cost" });
+    // The reader now reads only the cost invoice.
+    const claim = await claimOurs();
+    if (claim === null || claim.status !== "claimed") throw Error("no claim");
+    expect(claim.photos.map((item) => item.evidence_id)).toEqual([costPhoto]);
+    await failFuelInvoiceReading(worker, record, claim.token);
+    // The invoice page (managers) names each photo's kind.
+    expect((await readFuelInvoice(pool, manager, station, record)).photos.map((item) => item.kind)).toEqual(["delivery", "cost"]);
+    // The Fuel page: managers see both, employees only the delivery photo.
+    const forManager = (await readFuelLedger(pool, { sessionId: manager, locationId: station, throughDate: today })).photos.filter((item) => item.record_id === record);
+    expect(forManager.map((item) => item.kind)).toEqual(["delivery", "cost"]);
+    const forEmployee = (await readFuelLedger(pool, { sessionId: employee, locationId: station, throughDate: today })).photos.filter((item) => item.record_id === record);
+    expect(forEmployee.map((item) => item.kind)).toEqual(["delivery"]);
+    // Opening the photo itself: the employee gets the delivery photo, not the cost invoice.
+    expect(await getEntryPhotoRecord(pool, { sessionId: employee, evidenceId: forEmployee[0]?.evidence_id ?? "" })).not.toBeNull();
+    expect(await getEntryPhotoRecord(pool, { sessionId: employee, evidenceId: costPhoto })).toBeNull();
+    expect(await getEntryPhotoRecord(pool, { sessionId: owner, evidenceId: costPhoto })).not.toBeNull();
+    // The last delivery photo stays; the cost invoice photo can be removed.
+    expect(await refused(removeFuelLedgerPhoto(pool, { sessionId: manager, locationId: station, photoId: forManager[0]?.id ?? "" }))).toBe("fuel_ledger_last_photo");
+    await removeFuelLedgerPhoto(pool, { sessionId: manager, locationId: station, photoId: forManager[1]?.id ?? "" });
+    expect((await readFuelInvoice(pool, manager, station, record)).photos.map((item) => item.kind)).toEqual(["delivery"]);
   });
 
   it("a commission station has no delivery cost", async () => {

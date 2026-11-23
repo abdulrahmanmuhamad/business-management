@@ -28,6 +28,9 @@ export interface PosDoc {
   readonly reviewed_by?: string | null; readonly reviewed_at?: string | null;
   readonly paper_date?: string | null; readonly period?: string | null; readonly photos?: readonly string[];
   readonly current?: boolean; readonly ops_payment_out?: number | null;
+  /** A new scan of an accepted report: "pending" until a manager or owner uses it or keeps the old one. */
+  readonly candidate?: "pending" | "used" | "kept_old" | "replaced" | null;
+  readonly decided_by?: string | null; readonly decided_at?: string | null; readonly decide_note?: string | null;
   /** True when the viewer may not see "Payment out" (it adds payroll): the figure is null and must not be shown. */
   readonly payment_out_hidden?: boolean;
 }
@@ -40,6 +43,12 @@ export interface PosPage {
   readonly live_shift: { readonly business_date: string; readonly position: number; readonly label: string; readonly starts_at: string; readonly ends_at: string; readonly sends_day: boolean } | null; readonly next_shift?: string | null;
   readonly shifts: readonly PosShift[]; readonly registers: readonly PosRegister[]; readonly till_date: string;
   readonly tills: readonly PosDoc[]; readonly my_tills: readonly PosDoc[];
+  /** New scans waiting for review: the date's day report, the till date's tills, and (managers, owners) the store's list. */
+  readonly day_pending: PosDoc | null; readonly tills_pending: readonly PosDoc[]; readonly waiting: readonly PosWaiting[];
+}
+export interface PosWaiting {
+  readonly id: string; readonly kind: "day" | "till"; readonly business_date: string; readonly shift_label: string | null;
+  readonly register_no: number | null; readonly submitted_by: string; readonly submitted_at: string;
 }
 export interface PosSetup {
   readonly can_edit: boolean; readonly till_on: boolean; readonly alert_minor_units: number | null; readonly version: number;
@@ -68,6 +77,10 @@ export const submitPosDoc = (pool: DatabasePool, input: Place & { readonly key: 
   [input.sessionId, input.locationId, JSON.stringify(input.command), input.key]);
 export const reviewPosDoc = (pool: DatabasePool, input: Place & { readonly docId: string; readonly action: "save" | "flag"; readonly note: string | null; readonly expectedVersion: number }) =>
   call<PosDoc>(pool, "SELECT bm.pos_doc_review($1,$2,$3,$4,$5,$6) AS result",
+    [input.sessionId, input.locationId, input.docId, input.action, input.note, input.expectedVersion]);
+/** "Use the new scan" (use) or "Keep the one in use" (keep): managers and owners, on a pending scan. */
+export const decidePosDoc = (pool: DatabasePool, input: Place & { readonly docId: string; readonly action: "use" | "keep"; readonly note: string | null; readonly expectedVersion: number }) =>
+  call<PosDoc>(pool, "SELECT bm.pos_doc_decide($1,$2,$3,$4,$5,$6) AS result",
     [input.sessionId, input.locationId, input.docId, input.action, input.note, input.expectedVersion]);
 export const fixPosDoc = (pool: DatabasePool, input: Place & { readonly docId: string; readonly values: PosValues; readonly expectedVersion: number; readonly note?: string | null }) =>
   call<PosDoc>(pool, "SELECT bm.pos_doc_fix($1,$2,$3,$4::jsonb,$5,$6) AS result",

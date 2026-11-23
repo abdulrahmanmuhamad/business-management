@@ -104,7 +104,7 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
     void (async () => {
       try {
         for (const evidenceId of uploads.evidenceIds) {
-          await apiSend(`/api/v1/locations/${locationId}/fuel-ledger/deliveries/${target}/photos`, 'POST', { evidence_id: evidenceId }, idempotencyKey('fuel-invoice-add'));
+          await apiSend(`/api/v1/locations/${locationId}/fuel-ledger/deliveries/${target}/photos`, 'POST', { evidence_id: evidenceId, kind: 'cost' }, idempotencyKey('fuel-invoice-add'));
         }
         uploads.clear(); toast.success('Invoice photo added.'); await onChanged();
       } catch (error) { setMessage(error instanceof Error ? error.message : 'The photo could not be added.'); }
@@ -123,8 +123,22 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
     return () => { live = false; };
   }, [photoKey]);
   const [viewer, setViewer] = useState<number | null>(null);
-  const viewerItems: ViewerItem[] = page.photos.map((photo, index) => ({ id: photo.evidence_id, mediaType: types[photo.evidence_id] ?? '', label: `Invoice page ${index + 1}` }));
-  const first = page.photos[0], firstIsImage = first !== undefined && (types[first.evidence_id] ?? '').startsWith('image/');
+  // Two kinds of photo: the delivery invoice the employee took, and the cost invoice (prices) only managers and owners see.
+  const deliveryPhotos = page.photos.filter((photo) => photo.kind !== 'cost'), costPhotos = page.photos.filter((photo) => photo.kind === 'cost');
+  const ordered = [...costPhotos, ...deliveryPhotos];
+  const viewerItems: ViewerItem[] = ordered.map((photo) => ({ id: photo.evidence_id, mediaType: types[photo.evidence_id] ?? '',
+    label: photo.kind === 'cost' ? `Cost invoice page ${costPhotos.indexOf(photo) + 1}` : `Delivery invoice page ${deliveryPhotos.indexOf(photo) + 1}` }));
+  const open = (photo: { readonly evidence_id: string }) => setViewer(ordered.findIndex((item) => item.evidence_id === photo.evidence_id));
+  const isImage = (photo: { readonly evidence_id: string } | undefined) => photo !== undefined && (types[photo.evidence_id] ?? '').startsWith('image/');
+  const photoTile = (photo: { readonly evidence_id: string } | undefined, label: string, empty: string) => photo === undefined
+    ? <div role="img" aria-label={empty} className="fuel-inv__photo">{empty}</div>
+    : <button type="button" aria-label={`${label}, tap to zoom`} className={`fuel-inv__photo${isImage(photo) ? ' fuel-inv__photo--image' : ''}`} onClick={() => open(photo)}
+        style={isImage(photo) ? { backgroundImage: `url("/api/v1/evidence/${photo.evidence_id}/download?view=1")` } : undefined}>
+        {isImage(photo) ? '' : <>{label}<br />tap to open</>}
+      </button>;
+  const pages = (photos: readonly { readonly id: string; readonly evidence_id: string }[]) => photos.length > 1 && <span className="fuel-inv__more">{photos.map((photo, index) =>
+    <button key={photo.id} type="button" className="fuel-inv__add" onClick={() => open(photo)}>Page {index + 1}</button>)
+    .reduce<React.ReactNode[]>((all, item, index) => index === 0 ? [item] : [...all, ' · ', item], [])}</span>;
 
   const lines = rows.map(toLine);
   const sum = lines.reduce((total, line) => total + (line?.amount_cents ?? 0), 0);
@@ -203,23 +217,28 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
     </div>
 
     <div className="fuel-inv__layout">
-      <section aria-labelledby="fuel-inv-photo" className="fuel-inv__card fuel-inv__photo-card">
-        <h2 id="fuel-inv-photo">Invoice</h2>
-        {first === undefined ? <div role="img" aria-label="No invoice photo yet" className="fuel-inv__photo">No invoice photo yet</div>
-          : <button type="button" aria-label="Invoice photo, tap to zoom" className={`fuel-inv__photo${firstIsImage ? ' fuel-inv__photo--image' : ''}`} onClick={() => setViewer(0)}
-              style={firstIsImage ? { backgroundImage: `url("/api/v1/evidence/${first.evidence_id}/download?view=1")` } : undefined}>
-              {firstIsImage ? '' : <>{invoice?.supplier ?? 'Invoice'}{invoice?.invoice_number ? ` · invoice ${invoice.invoice_number}` : ''}<br />tap to open</>}
-            </button>}
-        {page.photos.length > 1 && <span className="fuel-inv__more">{page.photos.map((photo, index) => <button key={photo.id} type="button" className="fuel-inv__add" onClick={() => setViewer(index)}>Page {index + 1}</button>)
-          .reduce<React.ReactNode[]>((all, item, index) => index === 0 ? [item] : [...all, ' · ', item], [])}</span>}
+      <div className="fuel-inv__photo-col">
+      <section aria-labelledby="fuel-inv-delivery" className="fuel-inv__card fuel-inv__photo-card">
+        <div className="fuel-inv__photo-head"><h2 id="fuel-inv-delivery">Delivery invoice</h2><span className="fuel-inv__who fuel-inv__who--all">Everyone with Fuel access</span></div>
+        <p className="fuel-inv__photo-note">Taken by the employee when the truck came.</p>
+        {photoTile(deliveryPhotos[0], 'Delivery invoice photo', 'No delivery photo')}
+        {pages(deliveryPhotos)}
+      </section>
+      <section aria-labelledby="fuel-inv-photo" className="fuel-inv__card fuel-inv__photo-card fuel-inv__photo-card--cost">
+        <div className="fuel-inv__photo-head"><h2 id="fuel-inv-photo"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg> Cost invoice</h2>
+          <span className="fuel-inv__who">Owner, partners, managers, accountant</span></div>
+        <p className="fuel-inv__photo-note">The supplier’s invoice with prices. Employees never see this photo. {costPhotos.length > 0 ? 'The cost is read from it.' : 'Until one is added, the cost is read from the delivery invoice.'}</p>
+        {photoTile(costPhotos[0], invoice?.supplier ? `${invoice.supplier}${invoice.invoice_number ? ` · invoice ${invoice.invoice_number}` : ''}` : 'Cost invoice photo', 'No cost invoice photo yet')}
+        {pages(costPhotos)}
         {page.can_manage && !page.closed && <div className="fuel-inv__pick">
-          <label>Take photo<input type="file" accept="image/*" capture="environment" aria-label="Invoice: take photo" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
-          <label>Choose file or PDF<input type="file" accept="image/*,application/pdf" multiple aria-label="Invoice: choose file or PDF" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
+          <label>Take photo<input type="file" accept="image/*" capture="environment" aria-label="Cost invoice: take photo" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
+          <label>Choose file or PDF<input type="file" accept="image/*,application/pdf" multiple aria-label="Cost invoice: choose file or PDF" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
         </div>}
         {uploads.busy && <p className="fuel-inv__uploading" role="status">Uploading the photo…</p>}
         {failedUpload && <p className="fuel-inv__message" role="alert">{failedUpload.message} <button type="button" className="fuel-inv__add" onClick={() => uploads.remove(failedUpload.key)}>Dismiss</button></p>}
-        {viewer !== null && <PhotoViewer items={viewerItems} start={viewer} onClose={() => setViewer(null)} />}
       </section>
+      {viewer !== null && <PhotoViewer items={viewerItems} start={viewer} onClose={() => setViewer(null)} />}
+      </div>
 
       <section aria-labelledby="fuel-inv-lines" className="fuel-inv__card fuel-inv__lines-card">
         <div className="fuel-inv__head">

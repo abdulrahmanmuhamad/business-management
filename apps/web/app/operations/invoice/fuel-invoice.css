@@ -59,3 +59,13 @@
 .fuel-inv__message { margin: 0; color: #9b1c1c; }
 .fuel-inv td.fuel-inv__grade { white-space: nowrap; width: 34%; }
 .fuel-inv .fuel-inv__read { font-weight: 400; }
+
+/* PR 2 (23 Nov 2026): delivery invoice and cost invoice photos, side by side in one column. */
+.fuel-inv__photo-col { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.fuel-inv__photo-col > .fuel-inv__photo-card { flex: 0 0 auto; }
+.fuel-inv__photo-card--cost { border: 2px solid var(--primary, #075a68); }
+.fuel-inv__photo-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
+.fuel-inv__photo-head h2 { display: flex; align-items: center; gap: 6px; }
+.fuel-inv__who { font-size: 12px; font-weight: 600; color: #174879; background: #eaf4ff; border-radius: 999px; padding: 3px 10px; }
+.fuel-inv__who--all { color: #215b3c; background: #e7f4ec; }
+.fuel-inv__photo-note { margin: 0; font-size: 13px; color: var(--muted-text, #58677a); }

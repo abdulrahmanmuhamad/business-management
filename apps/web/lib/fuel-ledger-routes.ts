@@ -187,12 +187,15 @@ export async function fuelLedgerDeliveryPATCH(request: Request, { params }: Para
   } catch (e) { return refused(e); }
 }
 
-/** POST an invoice photo to a delivery (owner or manager): { evidence_id } */
+/** POST an invoice photo to a delivery (owner or manager): { evidence_id, kind? } — kind "delivery" (default) or "cost". */
 export async function fuelLedgerPhotoPOST(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const input = await body(request);
-  if (input === null || ctx.deliveryId === undefined || !keys(input, "evidence_id") || typeof input.evidence_id !== "string" || uuidString(input.evidence_id) === null) return invalid();
-  try { return success(await addFuelLedgerPhoto(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, deliveryId: ctx.deliveryId, evidenceId: input.evidence_id }), 201); }
+  if (input === null || ctx.deliveryId === undefined || !(keys(input, "evidence_id") || keys(input, "evidence_id,kind"))
+    || typeof input.evidence_id !== "string" || uuidString(input.evidence_id) === null
+    || !(input.kind === undefined || input.kind === "delivery" || input.kind === "cost")) return invalid();
+  const kind = input.kind === "cost" ? "cost" : "delivery";
+  try { return success(await addFuelLedgerPhoto(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, deliveryId: ctx.deliveryId, evidenceId: input.evidence_id, kind }), 201); }
   catch (e) { return refused(e); }
 }
 

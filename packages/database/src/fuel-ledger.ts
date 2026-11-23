@@ -32,6 +32,8 @@ export interface FuelLedgerPhoto {
   readonly id: string;
   readonly record_id: string;
   readonly evidence_id: string;
+  /** "delivery" (everyone who may view Fuel) or "cost" (sent only to owners, partners and managers). */
+  readonly kind?: "delivery" | "cost";
   readonly added_by: string;
   readonly added_at: string;
 }
@@ -114,9 +116,10 @@ export const recordFuelLedgerDelivery = (pool: DatabasePool, input: {
 }) => call<{ status: string; ids: string[]; record_id: string }>(pool, "SELECT bm.fuel_ledger_record_delivery($1,$2,$3::date,$4::jsonb,$5::uuid[]) AS result",
   [input.sessionId, input.locationId, input.businessDate, JSON.stringify(input.items), [...input.photos]]);
 
-export const addFuelLedgerPhoto = (pool: DatabasePool, input: { sessionId: string; locationId: string; deliveryId: string; evidenceId: string }) =>
-  call<{ status: string; record_id: string }>(pool, "SELECT bm.fuel_ledger_add_photo($1,$2,$3,$4) AS result",
-    [input.sessionId, input.locationId, input.deliveryId, input.evidenceId]);
+/** kind "delivery" (default): the delivery invoice everyone with Fuel sees; "cost": the priced invoice, owners/partners/managers only. */
+export const addFuelLedgerPhoto = (pool: DatabasePool, input: { sessionId: string; locationId: string; deliveryId: string; evidenceId: string; kind?: "delivery" | "cost" }) =>
+  call<{ status: string; record_id: string }>(pool, "SELECT bm.fuel_ledger_add_photo($1,$2,$3,$4,$5) AS result",
+    [input.sessionId, input.locationId, input.deliveryId, input.evidenceId, input.kind ?? "delivery"]);
 
 export const removeFuelLedgerPhoto = (pool: DatabasePool, input: { sessionId: string; locationId: string; photoId: string }) =>
   call<{ status: string }>(pool, "SELECT bm.fuel_ledger_remove_photo($1,$2,$3) AS result", [input.sessionId, input.locationId, input.photoId]);

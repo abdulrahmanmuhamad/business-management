@@ -44,6 +44,12 @@ test('The owner opens a delivery with its cost missing, fixes a line the reader 
 
     const day = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' }).format(new Date(`${today}T00:00:00Z`));
     await expect(owner.getByRole('heading', { level: 1, name: /^Delivery invoice · / })).toBeVisible();
+    // PR 2 (23 Nov 2026): the delivery invoice (everyone with Fuel) and the cost invoice (owners, partners, managers) are kept apart.
+    await expect(owner.getByRole('heading', { level: 2, name: 'Delivery invoice', exact: true })).toBeVisible();
+    await expect(owner.getByText('Everyone with Fuel access')).toBeVisible();
+    await expect(owner.getByRole('heading', { level: 2, name: 'Cost invoice' })).toBeVisible();
+    await expect(owner.getByText('No cost invoice photo yet')).toBeVisible();
+    await expect(owner.getByLabel('Cost invoice: choose file or PDF')).toBeAttached();
     await expect(owner.getByRole('link', { name: 'Back to Fuel' })).toBeVisible();
     await expect(owner.getByText(`A delivery was recorded at Belair Crown location A on ${day} (87: 6,000 gal · 93: 1,300 gal). Upload the invoice and add the cost.`)).toBeVisible();
     await expect(owner.getByLabel('Supplier')).toHaveValue('Howard Energy');

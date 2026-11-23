@@ -30,6 +30,8 @@ export interface PosDoc {
   readonly current?: boolean; readonly ops_payment_out?: number | null;
   /** A new scan of an accepted report: "pending" until a manager or owner uses it or keeps the old one. */
   readonly candidate?: "pending" | "used" | "kept_old" | "replaced" | null;
+  /** The server's rule for "this report counts": saved after reading, or fixed. Use it for every label and total. */
+  readonly accepted?: boolean;
   readonly decided_by?: string | null; readonly decided_at?: string | null; readonly decide_note?: string | null;
   /** True when the viewer may not see "Payment out" (it adds payroll): the figure is null and must not be shown. */
   readonly payment_out_hidden?: boolean;
@@ -130,11 +132,14 @@ export const readPosDayGallons = (pool: DatabasePool, input: Place & { readonly 
   call<PosDayGallons>(pool, "SELECT bm.pos_day_gallons($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.date]);
 
 /** Day reports and tills of a period, for the dashboard and the reports (migration 162). */
-export interface PosRangeDay { readonly id: string; readonly date: string; readonly state: PosDoc["state"]; readonly review: PosDoc["review"]; readonly values: PosDayValues | null; readonly submitted_by: string; readonly flag_note: string | null }
+export interface PosRangeDay { readonly id: string; readonly date: string; readonly state: PosDoc["state"]; readonly review: PosDoc["review"]; readonly values: PosDayValues | null; readonly submitted_by: string; readonly flag_note: string | null; readonly accepted: boolean }
 export interface PosRangeTill {
   readonly id: string; readonly date: string; readonly shift_position: number; readonly shift_label: string | null; readonly register_no: number; readonly pos_number: string | null;
   readonly person: string; readonly state: PosDoc["state"]; readonly review: PosDoc["review"]; readonly not_used: boolean; readonly values: PosTillValues | null;
+  readonly accepted: boolean;
 }
-export interface PosRange { readonly pay_ok: boolean; readonly manage: boolean; readonly today: string; readonly alert_minor_units: number | null; readonly days: readonly PosRangeDay[]; readonly tills: readonly PosRangeTill[] }
+/** A new scan of an accepted report, waiting for a manager or owner (managers and owners only). */
+export interface PosRangeWaiting { readonly id: string; readonly kind: "day" | "till"; readonly date: string; readonly shift_label: string | null; readonly register_no: number | null; readonly person: string; readonly state: PosDoc["state"] }
+export interface PosRange { readonly pay_ok: boolean; readonly manage: boolean; readonly today: string; readonly alert_minor_units: number | null; readonly days: readonly PosRangeDay[]; readonly tills: readonly PosRangeTill[]; readonly waiting: readonly PosRangeWaiting[] }
 export const readPosRange = (pool: DatabasePool, input: Place & { readonly from: string; readonly through: string }) =>
   call<PosRange>(pool, "SELECT bm.pos_range($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.locationId, input.from, input.through]);

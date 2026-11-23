@@ -24,7 +24,7 @@ interface Doc {
   readonly fixed_at?: string | null; readonly flag_note?: string | null; readonly fix_note?: string | null; readonly paper_date?: string | null;
   readonly period?: string | null; readonly reviewed_by?: string | null; readonly reviewed_at?: string | null; readonly photos?: readonly string[];
   readonly payment_out_hidden?: boolean;
-  readonly current?: boolean; readonly candidate?: "pending" | "used" | "kept_old" | "replaced" | null;
+  readonly current?: boolean; readonly candidate?: "pending" | "used" | "kept_old" | "replaced" | null; readonly accepted?: boolean;
   readonly decided_by?: string | null; readonly decided_at?: string | null; readonly decide_note?: string | null;
 }
 interface Waiting { readonly id: string; readonly kind: "day" | "till"; readonly business_date: string; readonly shift_label: string | null; readonly register_no: number | null; readonly submitted_by: string; readonly submitted_at: string }
@@ -233,9 +233,13 @@ function TillSlot({ doc, pending, name, meta, title, base, locationId, command, 
 const soClass = (cents: number | null) => cents === null || cents === 0 ? "pos-so" : cents > 0 ? "pos-so pos-so--over" : "pos-so pos-so--short";
 function stateLabel(doc: Doc): string {
   if (doc.not_used) return "Not used · $0";
+  // A report a manager typed in after the reader failed counts: it is "Fixed", not "Not read" (Codex DASH-04).
+  // A flagged report is with the manager, whatever the reader did.
+  if (doc.review === "fixed") return "Fixed";
+  if (doc.review === "flagged") return "Waiting for a fix";
   if (doc.state === "reading") return "Reading…";
   if (doc.state !== "read") return "Not read";
-  return doc.review === "flagged" ? "Waiting for a fix" : doc.review === "fixed" ? "Fixed" : doc.review === "saved" ? "Saved" : "Check the numbers";
+  return doc.review === "saved" ? "Saved" : "Check the numbers";
 }
 function badge(doc: Doc): string {
   if (doc.not_used) return "pos-badge pos-badge--info";
@@ -404,7 +408,9 @@ function DocCard({ doc, title, name, meta, base, manage, opsPaymentOut, reload }
     {doc.state === "reading" && <div role="status"><p className="pos-reading">Reading the report… usually under a minute</p>
       <p className="field-note">You can leave this page. The numbers will be here when you come back.</p></div>}
     {doc.state === "read" && doc.period && !doc.not_used && <p className="pos-good">✓ Read · {doc.period}</p>}
-    {(doc.state === "unreadable" || doc.state === "slow") && <p className="pos-warn" role="status">{problemText(doc)}</p>}
+    {(doc.state === "unreadable" || doc.state === "slow") && (doc.review === "fixed"
+      ? <p className="field-note">The reader couldn’t read the photo; {doc.fixed_by ?? "a manager"} typed the numbers.</p>
+      : <p className="pos-warn" role="status">{problemText(doc)}</p>)}
     {!(manage && doc.review === "flagged") && <p className="field-note">{historyLine(doc)}</p>}
   </>;
   // Day report (canvas screen 1): the photos card, then the numbers card, then the buttons. A till keeps it all in one card (screen 2).
@@ -418,7 +424,7 @@ function DocCard({ doc, title, name, meta, base, manage, opsPaymentOut, reload }
 }
 
 /** Read and saved (or fixed): its numbers count. A new scan of such a report waits for a manager or owner. */
-const accepted = (doc: Doc) => doc.state === "read" && (doc.review === "saved" || doc.review === "fixed");
+const accepted = (doc: Doc) => doc.accepted ?? (doc.review === "fixed" || doc.state === "read" && doc.review === "saved");
 
 /** The printed date differs from the business date: a warning only; saving still works (owner, 23 Nov 2026). */
 function DateWarning({ doc }: { readonly doc: Doc }) {

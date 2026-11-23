@@ -53,3 +53,23 @@ test('D-46 owner confirms one queued item and reverses another with a reason', a
     await Promise.all([pool.end(), inspect.end()]);
   }
 });
+
+// Codex DASH-05 (PR 3): a failed load is not "nothing waiting".
+test('the owner sees that the confirmation list could not be loaded, and can try again', async ({ browser }) => {
+  const pool = runtimePool();
+  const target = await createHttpTenant(pool, 'Synthetic confirmation queue failure');
+  const context = await actorContext(browser, target.owner);
+  const page = await context.newPage();
+  try {
+    let fail = true;
+    await page.route('**/api/v1/owner-confirmations', async (route) => {
+      if (fail) await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'BM503', message: 'Unavailable' } }) });
+      else await route.continue();
+    });
+    await page.goto(`/?location=${target.locations[0]}`);
+    await expect(page.getByText('The list couldn’t be loaded, so something may still be waiting.')).toBeVisible();
+    fail = false;
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByText('The list couldn’t be loaded, so something may still be waiting.')).toHaveCount(0);
+  } finally { await context.close(); await pool.end(); }
+});

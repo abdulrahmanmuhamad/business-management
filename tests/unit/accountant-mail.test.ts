@@ -4,28 +4,28 @@ import { createEmailNotificationTransport } from "@bm/integrations";
 import { accountantMailMessage } from "../../apps/worker/src/notifications.js";
 import { parseWorkerConfig } from "../../apps/worker/src/config.js";
 
-// Owner, 19 Nov 2026: the accountant's closed-month email carries the details, like the canvas "Email" board.
-const content = { month: "October 2026", location: "Liberty", reason: "Wrong amount typed, invoice says 1,420.", total: 1,
-  items: [{ label: "Vendor payout · Coastal Repair Co.", day: "22 Oct", before: "$1,240.00", after: "$1,420.00", who: "Owner", when: "6 Nov 2026, 10:42 AM" }] };
+// Owner, 22 Nov 2026 (audit SEC-09): the email says which month and station changed and asks him to sign in.
+// No record, amount, name or reason leaves the app by email.
+const content = { month: "October 2026", location: "Liberty", total: 1 };
 
-it("lays the email out like the canvas: subject, sentence, record, before, after, who, reason, button, footer", () => {
+it("says only which month and station changed, with a sign-in button", () => {
   const message = accountantMailMessage(content, "https://staging.laila26.com");
   expect(message.subject).toBe("October 2026 changed at Liberty (closed month)");
-  expect(message.text).toContain("The owner changed a record in October 2026 at Liberty after the month closed.");
-  for (const line of ["Record: Vendor payout · Coastal Repair Co. · 22 Oct", "Before: $1,240.00", "After: $1,420.00",
-    "Changed by: Owner · 6 Nov 2026, 10:42 AM", "Reason: Wrong amount typed, invoice says 1,420.", "See the change: https://staging.laila26.com/accountant"])
-    expect(message.text).toContain(line);
+  expect(message.text).toContain("1 record changed in October 2026 at Liberty after the month closed.");
+  expect(message.text).toContain("Sign in to see the changes: https://staging.laila26.com/accountant/changes");
   expect(message.html).toContain("<strong>October 2026</strong> at <strong>Liberty</strong>");
-  expect(message.html).toContain('href="https://staging.laila26.com/accountant"');
+  expect(message.html).toContain('href="https://staging.laila26.com/accountant/changes"');
   expect(message.html).toContain("You get this email because you are the accountant for Liberty.");
 });
 
-it("lists several changes, names each role once, counts what it left out and escapes what people typed", () => {
-  const items = [content.items[0], { ...content.items[0], label: "Fuel · Regular (87)", before: "Sold 104 gal", after: "Sold 105 gal", who: "Manager" }];
-  const message = accountantMailMessage({ ...content, location: "Park <b>", total: 12, items }, "https://staging.laila26.com");
-  expect(message.text).toContain("The owner and a manager changed 12 records in October 2026 at Park <b> after the month closed.");
-  expect(message.text).toContain("And 10 more changes.");
-  expect(message.html).toContain("See the changes");
+it("carries no details even when the claim had them, and escapes the station name", () => {
+  const claimed = { ...content, location: "Park <b>", total: 12, reason: "Wrong amount $1,420", items: [{ label: "Vendor payout · Coastal Repair Co.", day: "22 Oct", before: "$1,240.00", after: "$1,420.00", who: "Owner", when: "6 Nov 2026" }] };
+  const message = accountantMailMessage(claimed, "https://staging.laila26.com");
+  expect(message.text).toContain("12 records changed in October 2026 at Park <b> after the month closed.");
+  for (const leak of ["$1,240.00", "$1,420", "Coastal", "Wrong amount", "Owner", "Vendor payout"]) {
+    expect(message.text).not.toContain(leak);
+    expect(message.html).not.toContain(leak);
+  }
   expect(message.html).not.toContain("Park <b>");
   expect(message.html).toContain("Park &lt;b&gt;");
 });

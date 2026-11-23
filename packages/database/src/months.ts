@@ -62,6 +62,12 @@ export async function recheckAccountantMail(pool: DatabasePool, input: { readonl
   return withWorkerTransaction(pool, async (client) =>
     (await client.query<{ value: boolean }>("SELECT bm.accountant_mail_recheck($1::uuid,$2::uuid) AS value", [input.id, input.token])).rows[0]?.value === true);
 }
+/** Just before sending (migration 177): the address and counts as of now; null = do not send (already settled). */
+export interface AccountantMailFinal { readonly email: string; readonly month: string; readonly location: string; readonly total: number }
+export async function finalAccountantMail(pool: DatabasePool, input: { readonly id: string; readonly token: string }): Promise<AccountantMailFinal | null> {
+  return withWorkerTransaction(pool, async (client) =>
+    (await client.query<AccountantMailFinal>("SELECT * FROM bm.accountant_mail_final($1::uuid,$2::uuid)", [input.id, input.token])).rows[0] ?? null);
+}
 export async function settleAccountantMail(pool: DatabasePool, input: { readonly id: string; readonly token: string; readonly outcome: string }): Promise<boolean> {
   return withWorkerTransaction(pool, async (client) =>
     (await client.query<{ value: boolean }>("SELECT bm.accountant_mail_settle($1::uuid,$2::uuid,$3::text) AS value",

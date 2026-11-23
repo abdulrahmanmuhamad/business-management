@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, assignLocation, claimAccountantMail, closeMonthAgain, recheckAccountantMail, createDatabasePool, createTenantFoundation, databaseErrorConstraint,
+  addTenantMembership, assignLocation, claimAccountantMail, closeMonthAgain, recheckAccountantMail, finalAccountantMail, createDatabasePool, createTenantFoundation, databaseErrorConstraint,
   inviteAccountant, provisionIdentity, provisionTenantPrimaryOwner, readAccountantChanges, readFuelLedger, readMonthChanges, readMonthsOverview,
   redeemEnrollmentInvitation, reopenMonth, saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, settleAccountantMail, startMonthClosing
 } from "@bm/database";
@@ -193,6 +193,49 @@ describe("accountant emails are authorized when claimed and again before they ar
       expect(await claimOurs()).toEqual([]);
       expect((await outcomes())[0]).toBe("not_authorized");
     } finally { await inspect.query("UPDATE bm.tenant_memberships SET status = 'suspended' WHERE id = $1", [member]); }
+  });
+
+  // Station fixes batch 1 (22 Nov 2026, migration 177): the email carries no details and is decided right before the send.
+  const areasNow = async () => (await inspect.query<{ areas: string[] }>("SELECT areas FROM bm.accountant_access WHERE tenant_id = $1", [tenant])).rows[0]?.areas ?? [];
+  const setAreas = (areas: readonly string[]) => inspect.query("UPDATE bm.accountant_access SET areas = $2 WHERE tenant_id = $1", [tenant, areas]);
+
+  it("right before the send: current address, the station, the month and how many changes he may still see", async () => {
+    await sold(ownerPasskey, 111);
+    const [mail] = await claimOurs();
+    const user = (await inspect.query<{ user_id: string; email: string }>(
+      "SELECT a.user_id, u.email FROM bm.accountant_access a JOIN bm_auth.users u ON u.id = a.user_id WHERE a.tenant_id = $1", [tenant])).rows[0];
+    const moved = `moved-${randomUUID()}@example.invalid`;
+    await inspect.query("UPDATE bm_auth.users SET email = $2 WHERE id = $1", [user?.user_id, moved]);
+    try {
+      const final = await finalAccountantMail(worker, { id: mail?.id ?? "", token: mail?.token ?? "" });
+      expect(final).toMatchObject({ email: moved, location: "Liberty [month]" });
+      expect(final?.month).toMatch(/^[A-Z][a-z]+ \d{4}$/u);
+      expect(final?.total).toBeGreaterThanOrEqual(1);
+      expect(Object.keys(final ?? {}).sort()).toEqual(["email", "location", "month", "total"]);
+      expect(await settleAccountantMail(worker, { id: mail?.id ?? "", token: mail?.token ?? "", outcome: "accepted" })).toBe(true);
+    } finally { await inspect.query("UPDATE bm_auth.users SET email = $2 WHERE id = $1", [user?.user_id, user?.email]); }
+  });
+
+  it("an area taken away after the claim leaves nothing to send", async () => {
+    await sold(ownerPasskey, 112);
+    const [mail] = await claimOurs();
+    const before = await areasNow();
+    await setAreas(before.filter(area => area !== "fuel"));
+    try {
+      expect(await finalAccountantMail(worker, { id: mail?.id ?? "", token: mail?.token ?? "" })).toBeNull();
+      expect((await outcomes())[0]).toBe("nothing_to_send");
+      expect(await settleAccountantMail(worker, { id: mail?.id ?? "", token: mail?.token ?? "", outcome: "accepted" })).toBe(false);
+    } finally { await setAreas(before); }
+  });
+
+  it("access ended after the claim: not sent", async () => {
+    await sold(ownerPasskey, 113);
+    const [mail] = await claimOurs();
+    await setAccess("lapsed");
+    try {
+      expect(await finalAccountantMail(worker, { id: mail?.id ?? "", token: mail?.token ?? "" })).toBeNull();
+      expect((await outcomes())[0]).toBe("not_authorized");
+    } finally { await setAccess("active"); }
   });
 });
 

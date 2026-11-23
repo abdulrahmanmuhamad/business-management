@@ -131,6 +131,9 @@ describe("delivery invoice cost", () => {
     expect(notices.rows.length).toBe(2);
     expect(visible.rows.every(row => row.allowed === false)).toBe(true);
     expect((await listFuelInvoices(pool, owner, station, month(0), today)).items[0]).toMatchObject({ cost_state: "saved", total_cents: 2_273_966 });
+    // Audit SEC-10 (migration 177): the list shows invoice costs only to the people who may open the invoice.
+    expect((await listFuelInvoices(pool, manager, station, month(0), today)).items[0]).toMatchObject({ cost_state: "saved", total_cents: 2_273_966 });
+    expect(await listFuelInvoices(pool, employee, station, month(0), today)).toEqual({ can_manage: false, items: [] });
   });
 
   it("a photo added later reads it again while the cost is missing; a failed reading gives up after three tries", async () => {

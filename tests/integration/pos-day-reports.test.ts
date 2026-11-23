@@ -433,6 +433,9 @@ describe("A new scan of an accepted POS report waits for review", () => {
     const ownerPage = await readPosPage(pool, { sessionId: owner.session, locationId: location, date });
     expect(ownerPage.day_pending).toMatchObject({ id: next.id, state: "read", values: { total_sales: 1575157 } });
     expect(ownerPage.waiting.some((item) => item.id === next.id && item.kind === "day" && item.business_date === date)).toBe(true);
+    // Codex DASH-02 (PR 3): Home's "Needs you" lists the waiting scan.
+    const home = await landingLocation(pool, { sessionId: owner.session, locationId: location, date: today, owner: true, advances: null });
+    expect(home.needs.find((need) => need.key === `pos_rescan_${next.id}`)).toMatchObject({ tone: "decision", label: expect.stringContaining("New scan of the day report") });
 
     const pending = await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: next.id });
     const used = await decidePosDoc(pool, { sessionId: owner.session, locationId: location, docId: next.id, action: "use", note: null, expectedVersion: pending.version });
@@ -444,6 +447,9 @@ describe("A new scan of an accepted POS report waits for review", () => {
       [tenant, next.id]);
     expect(shown.rows.every((row) => !row.ok)).toBe(true);
     accepted = next.id;
+    // Once chosen, it leaves "Needs you".
+    const after = await landingLocation(pool, { sessionId: owner.session, locationId: location, date: today, owner: true, advances: null });
+    expect(after.needs.some((need) => need.key === `pos_rescan_${next.id}`)).toBe(false);
   });
 
   it("a newer upload replaces a scan still waiting; fixing a waiting scan uses it; an unread scan cannot be used as read", async () => {
@@ -458,7 +464,7 @@ describe("A new scan of an accepted POS report waits for review", () => {
     expect(await state()).toMatchObject({ doc_id: accepted, values: { total_sales: 1575157 } });
     const fixed = await fixPosDoc(pool, { sessionId: manager.session, locationId: location, docId: two.id, expectedVersion: unread.version, note: "Typed from the paper",
       values: { ...(dayReading.values as Record<string, unknown>), total_sales: 1580000, fuel_sales: 1379798 } as never });
-    expect(fixed).toMatchObject({ candidate: "used", current: true, review: "fixed" });
+    expect(fixed).toMatchObject({ candidate: "used", current: true, review: "fixed", accepted: true, state: "unreadable" });
     expect(await state()).toMatchObject({ doc_id: two.id, values: { total_sales: 1580000 } });
     // Every scan is kept: the two used before, the replaced one and the one in use now.
     const history = await inspect.query<{ id: string; candidate: string | null; is_current: boolean }>(
@@ -489,5 +495,24 @@ describe("A new scan of an accepted POS report waits for review", () => {
     await decidePosDoc(pool, { sessionId: manager.session, locationId: location, docId: rescan.id, action: "use", note: null, expectedVersion: read.version });
     const after = (await readPosPage(pool, { sessionId: cashier.session, locationId: location, date: today })).my_tills.find((t) => t.register_no === 2);
     expect(after).toMatchObject({ id: rescan.id, not_used: false, review: "saved" });
+  });
+
+  // Codex DASH-03 (PR 3): a flagged till waits for a fix and never moves Over / short.
+  it("a flagged till is left out of Over / short and is listed for a fix; accepted tills count", async () => {
+    const date = localIso(Date.now() - 2 * 86_400_000).slice(0, 10);
+    const sent = await till(manager, date, 1, 1, [await photo(manager)]);
+    await readAs(sent.id, tillReading(-9900));
+    const read = await readPosDoc(pool, { sessionId: manager.session, locationId: location, docId: sent.id });
+    await reviewPosDoc(pool, { sessionId: manager.session, locationId: location, docId: sent.id, action: "flag", note: "Count again", expectedVersion: read.version });
+    const range = await readPosRange(pool, { sessionId: owner.session, locationId: location, from: date, through: date });
+    expect(range.tills.find((item) => item.id === sent.id)).toMatchObject({ review: "flagged", accepted: false });
+    const home = await landingLocation(pool, { sessionId: owner.session, locationId: location, date, owner: true, advances: null });
+    expect(home.money?.rows.some((row) => row.key === `pos_till:${sent.id}`)).toBe(false);
+    expect(home.needs.find((need) => need.key === `pos_till_flag_${sent.id}`)).toBeDefined();
+    const flagged = await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id });
+    await fixPosDoc(pool, { sessionId: owner.session, locationId: location, docId: sent.id, expectedVersion: flagged.version, note: null,
+      values: { ...(tillReading(-1200).values as Record<string, unknown>) } as never });
+    const fixedHome = await landingLocation(pool, { sessionId: owner.session, locationId: location, date, owner: true, advances: null });
+    expect(fixedHome.money?.rows.find((row) => row.key === `pos_till:${sent.id}`)).toMatchObject({ diff_cents: -1200 });
   });
 });

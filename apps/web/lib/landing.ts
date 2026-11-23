@@ -171,7 +171,7 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
   const posNeeds: LandingNeed[] = [];
   if (pos !== null && pos.manage) {
     const report = (d: string) => pos.days.find((day) => day.date === d);
-    const checked = (d: string) => { const day = report(d); return day !== undefined && (day.review === "saved" || day.review === "fixed"); };
+    const checked = (d: string) => report(d)?.accepted === true;
     const first = pos.days.map((day) => day.date).sort()[0];
     const chosen = report(date);
     if (first !== undefined && date >= first) entries.push({ key: "pos", label: "POS day report", href: posHref(loc, date, "day", chosen?.id),
@@ -183,11 +183,21 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
         detail: late.length === 1 ? longDay(since) : `since ${longDay(since)} · ${late.length} days` }); }
     for (const day of pos.days.filter((item) => item.review === "flagged")) posNeeds.push({ key: `pos_flag_${day.id}`, tone: "warning", since: null, days: 0,
       label: `Day report ${longDay(day.date)} was flagged`, detail: `by ${day.submitted_by}${day.flag_note ? ` · ${day.flag_note}` : ""}`, href: posHref(loc, day.date, "day", day.id) });
+    // Sent but not checked yet (before today), or not read: a manager checks or fixes it.
+    for (const day of pos.days.filter((item) => item.review === "open" && item.date < today)) posNeeds.push({ key: `pos_check_${day.id}`, tone: "warning", since: null, days: 0,
+      label: `Day report ${longDay(day.date)} · ${day.state === "read" ? "check the numbers" : "not read · type the numbers"}`, detail: `sent by ${day.submitted_by}`,
+      href: posHref(loc, day.date, "day", day.id) });
+    // A new scan of an accepted report waits for someone to choose (Codex DASH-02). It goes away once decided.
+    for (const scan of pos.waiting ?? []) posNeeds.push({ key: `pos_rescan_${scan.id}`, tone: "decision", since: null, days: 0,
+      label: scan.kind === "day" ? `New scan of the day report ${longDay(scan.date)}` : `New scan of till ${longDay(scan.date)} · ${scan.shift_label ?? "Shift"} · Reg ${scan.register_no ?? ""}`,
+      detail: `${scan.person} · ${scan.state === "reading" ? "being read" : "choose which one counts"}`, href: posHref(loc, scan.date, scan.kind === "day" ? "day" : "tills", scan.id) });
     for (const till of pos.tills) {
       const where = `${longDay(till.date)} · ${till.shift_label ?? "Shift"} · Reg ${till.register_no}`, cents = till.values?.short_over ?? null;
-      if (till.review === "flagged") posNeeds.push({ key: `pos_till_flag_${till.id}`, tone: "warning", since: null, days: 0, label: `Till ${where} was flagged`,
+      if (till.review === "open" && till.date < today && !till.not_used) posNeeds.push({ key: `pos_till_check_${till.id}`, tone: "warning", since: null, days: 0,
+        label: `Till ${where} · ${till.state === "read" ? "not checked" : "not read"}`, detail: `sent by ${till.person}`, href: posHref(loc, till.date, "tills", till.id) });
+      else if (till.review === "flagged") posNeeds.push({ key: `pos_till_flag_${till.id}`, tone: "warning", since: null, days: 0, label: `Till ${where} was flagged`,
         detail: `by ${till.person}`, href: posHref(loc, till.date, "tills", till.id) });
-      else if ((till.review === "saved" || till.review === "fixed") && cents !== null && pos.alert_minor_units !== null && Math.abs(cents) > pos.alert_minor_units
+      else if (till.accepted && cents !== null && pos.alert_minor_units !== null && Math.abs(cents) > pos.alert_minor_units
         && backlog(till.date)) posNeeds.push({ key: `pos_till_alert_${till.id}`, tone: "warning", since: null, days: 0,
         label: `Till ${where} · ${cents < 0 ? "short" : "over"} ${money(Math.abs(cents))}`, detail: `${till.person} · over your ${money(pos.alert_minor_units)} alert`, href: posHref(loc, till.date, "tills", till.id) });
     }
@@ -283,7 +293,8 @@ function moneyBlock(gas: boolean, date: string, lottery: readonly LotteryPeriod[
     actual_cents: pncDay.drops_cents, diff_cents: pncDay.difference_cents, soon: false });
   // POS tills of the day (owner, 18 Nov 2026): each register's short (−) or over (+) as printed on its till report.
   for (const till of pos?.manage ? pos.tills : []) {
-    if (till.date !== date || till.not_used || till.review === "open" || till.values === null) continue;
+    // Only tills that count (saved after reading, or fixed): a flagged till waits for a fix (Codex DASH-03).
+    if (till.date !== date || till.not_used || !till.accepted || till.values === null) continue;
     rows.push({ key: `pos_till:${till.id}`, label: `POS till · ${(till.shift_label ?? "Shift").replace(/ shift$/iu, "")} · Reg ${till.register_no} · ${till.person}`,
       register_cents: null, actual_cents: null, diff_cents: till.values.short_over, soon: false });
   }

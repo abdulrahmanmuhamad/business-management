@@ -8,7 +8,8 @@ import type { PosRange } from "@bm/database";
 export type PosReportKind = "sales" | "tills";
 const GRADE_LABEL = { regular: "Regular", mid: "Mid-grade", premium: "Premium", diesel: "Diesel" } as const;
 type Grade = keyof typeof GRADE_LABEL;
-const counted = (review: string) => review === "saved" || review === "fixed";
+/** The server says which reports count (saved after reading, or fixed); older servers without the flag use the review. */
+const counted = (row: { readonly review: string; readonly accepted?: boolean }) => row.accepted ?? (row.review === "saved" || row.review === "fixed");
 const add = (a: number | null, b: number | null) => b === null ? a : (a ?? 0) + b;
 
 export interface PosSalesReport {
@@ -38,7 +39,7 @@ export function posSalesReport(range: PosRange, from: string, through: string): 
   let used = 0, fixed = 0, waiting = 0;
   for (const day of range.days) {
     if (day.review === "flagged") waiting++;
-    if (!counted(day.review) || day.values === null) continue;
+    if (!counted(day) || day.values === null) continue;
     used++; if (day.review === "fixed") fixed++;
     const v = day.values;
     totals.total_sales = add(totals.total_sales, v.total_sales); totals.fuel_sales = add(totals.fuel_sales, v.fuel_sales);
@@ -61,7 +62,7 @@ export function posTillsReport(range: PosRange, from: string, through: string): 
   const people = new Map<string, { tills: number; short_cents: number; over_cents: number }>();
   for (const till of range.tills) {
     if (till.review === "flagged") waiting++;
-    if (!counted(till.review) || till.not_used) continue;
+    if (!counted(till) || till.not_used) continue;
     used++;
     const cents = till.values?.short_over ?? 0, person = people.get(till.person) ?? { tills: 0, short_cents: 0, over_cents: 0 };
     person.tills++;

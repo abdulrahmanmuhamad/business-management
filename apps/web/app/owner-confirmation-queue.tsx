@@ -15,8 +15,15 @@ const labels: Record<string, { readonly title: string; readonly undo: string; re
 export function OwnerConfirmationQueue() {
   const [items, setItems] = useState<readonly Item[]>([]), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [reversing, setReversing] = useState<string | null>(null), [reason, setReason] = useState('');
+  // A failed load is not "nothing waiting" (Codex DASH-05): keep what was shown and say it could not be checked.
+  // Only "no access" (403/404) hides the list.
+  const [loadFailed, setLoadFailed] = useState(false);
   const load = useCallback(async () => {
-    try { setItems((await apiGet<{ items: Item[] }>('/api/v1/owner-confirmations')).items); } catch { setItems([]); }
+    try { setItems((await apiGet<{ items: Item[] }>('/api/v1/owner-confirmations')).items); setLoadFailed(false); }
+    catch (error) {
+      if (error instanceof ApiRequestError && (error.status === 403 || error.status === 404)) { setItems([]); setLoadFailed(false); }
+      else setLoadFailed(true);
+    }
   }, []);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
   async function decide(id: string, body: { decision: 'confirmed' } | { decision: 'reversed'; reason: string }) {
@@ -32,9 +39,10 @@ export function OwnerConfirmationQueue() {
     }
     finally { setBusy(false); }
   }
-  if (items.length === 0 && message === '') return null;
+  if (items.length === 0 && message === '' && !loadFailed) return null;
   return <section className="module-card" aria-labelledby="owner-queue-heading">
-    <h2 id="owner-queue-heading">Waiting for your confirmation ({items.length})</h2>
+    <h2 id="owner-queue-heading">Waiting for your confirmation{loadFailed && items.length === 0 ? '' : ` (${items.length})`}</h2>
+    {loadFailed && <p role="alert">The list couldn’t be loaded, so something may still be waiting. <button type="button" className="module-button module-button--secondary" onClick={() => void load()}>Try again</button></p>}
     <p className="field-note">These were saved right away. Confirm them, or reverse them with a reason; reversing undoes the entry for you.</p>
     {message !== '' && <p role="alert">{message}</p>}
     <ul>{items.map(item => {

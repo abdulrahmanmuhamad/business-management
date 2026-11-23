@@ -1,6 +1,18 @@
 import { withApplicationTransaction, withWorkerTransaction, type DatabasePool } from './pool.js';
 
-export type NotificationKind = 'correction'|'report_revision'|'pnc_issue'|'fuel_issue'|'advance'|'void_summary'|'source_failure'|'schedule_change'|'import'|'owner_confirmation'|'report_replaced'|'pos_report_due'|'pos_report_missing'|'cash_over_limit'|'fuel_variance'|'pnc_receipt_check'|'schedule_autocopy';
+/**
+ * Every notice type the database accepts (notification_inbox_kind_check, migration 178), in one checked list
+ * (Codex NTF-06). tests/integration/notification-kinds.test.ts fails when the database and this list differ.
+ * A type the app does not know yet (a newer server during a rolling release) still shows with its title.
+ */
+export const NOTIFICATION_KINDS = [
+  'correction', 'report_revision', 'pnc_issue', 'fuel_issue', 'advance', 'void_summary', 'source_failure',
+  'schedule_change', 'import', 'owner_confirmation', 'report_replaced', 'pos_report_due', 'pos_report_missing',
+  'cash_over_limit', 'fuel_variance', 'pnc_receipt_check', 'schedule_autocopy',
+  'clock_autostop', 'clock_autostop_team', 'clock_forced', 'pos_flag', 'pos_till_alert', 'fuel_invoice_missing', 'pos_rescan'
+] as const;
+export type NotificationKind = typeof NOTIFICATION_KINDS[number];
+export const isNotificationKind = (value: string): value is NotificationKind => (NOTIFICATION_KINDS as readonly string[]).includes(value);
 export interface PersonalNotification {
   readonly id:string; readonly created_at:string; readonly kind:NotificationKind;
   readonly title:string; readonly read:boolean; readonly target_id:string;

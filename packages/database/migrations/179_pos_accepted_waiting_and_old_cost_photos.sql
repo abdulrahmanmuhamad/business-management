@@ -59,6 +59,7 @@ UPDATE bm.fuel_ledger_delivery_photos p SET kind = 'cost'
 DO $own$
 BEGIN
   ALTER FUNCTION bm.pos_accepted(bm.pos_docs) OWNER TO bm_queue_executor;
+  REVOKE ALL ON FUNCTION bm.pos_accepted(bm.pos_docs) FROM PUBLIC, bm_app, bm_worker;
   ALTER FUNCTION bm.pos_doc_json(bm.pos_docs, uuid, boolean) OWNER TO bm_queue_executor;
   ALTER FUNCTION bm.pos_range_base(uuid, uuid, date, date) OWNER TO bm_queue_executor;
   REVOKE ALL ON FUNCTION bm.pos_range_base(uuid, uuid, date, date) FROM PUBLIC, bm_app, bm_worker;

@@ -6,7 +6,7 @@ human authorization. The package does not perform first-business bootstrap as
 part of deployment.
 
 Phase 1/1b/1c release preparation (2026-11-03): the candidate migration head is
-now `176_quickbooks_safe_sending.sql` (migrations 100–176 are new; 001–099 remain
+now `177_plain_accountant_mail_and_fuel_cost.sql` (migrations 100–177 are new; 001–099 remain
 immutable). `build.sh`, `verify-migrations.mjs`, `backup.sh`, the backup manifest and
 release-record validators were advanced to this head; `099_scoped_support_schedule_reads.sql`
 is retained as a readable previous candidate. Take the coordinated database/object
@@ -177,7 +177,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `176_quickbooks_safe_sending.sql` must be the verified candidate head before
+6. Migration `177_plain_accountant_mail_and_fuel_cost.sql` must be the verified candidate head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -318,7 +318,7 @@ warnings at 30/14/7 days. Run status/health at a reviewed cadence and alert on:
 
 - unhealthy/restarting PostgreSQL, web, worker or Caddy;
 - worker `/ready` failure or queue backlog/failure growth;
-- migration head other than candidate `176_quickbooks_safe_sending.sql` after migration, or any checksum mismatch;
+- migration head other than candidate `177_plain_accountant_mail_and_fuel_cost.sql` after migration, or any checksum mismatch;
 - evidence write probe failure or evidence filesystem >80%;
 - backup job failure, missing daily manifest, failed checksum/restore drill, or
   missing off-host receipt;
@@ -345,6 +345,12 @@ bodies. `logs.sh` is bounded to named project services and defaults to 200 lines
 - **Successful forward-only migration then application failure:** deploy a
   compatible previous app only if it supports the new schema; otherwise ship a
   forward application fix. Migration rollback is not claimed safe.
+- **Deploy failure after migrations started:** `deploy.sh` restarts the former
+  release automatically only when its migration head equals the new one. When the
+  heads differ it stops web, worker and Caddy instead (PostgreSQL keeps running,
+  nothing is deleted), prints the forward-fix instruction and exits non-zero. Ship
+  a corrected release through the normal steps, or restore the pre-deploy backup
+  that `deploy.sh` took for a populated database.
 - **Database corruption:** stop web/worker writes, preserve evidence, select a
   verified encrypted set, restore to a disposable database first, then follow an
   approved full recovery/change window. Reconcile evidence against the same set.

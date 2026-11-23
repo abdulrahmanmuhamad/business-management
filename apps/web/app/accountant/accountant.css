@@ -234,3 +234,22 @@
 .acct-qb-options { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
 .acct-qb-options legend { width: 100%; margin-bottom: 2px; color: var(--muted-text); }
 .acct .acct-qb-copy { font: inherit; font-size: 13px; border: 1px solid var(--acct-control); border-radius: 6px; padding: 2px 6px; background: var(--surface); min-height: 0; display: inline-block; width: auto; }
+
+/* Phone widths (audit UX-04, 22 Nov 2026): a long station or LLC name made the native Where/Location select as wide as
+   that name and pushed the page sideways at 320-390px. Fields and selects now shrink to their column and the text in a
+   closed select is cut with an ellipsis; the full name is still in the open list. Buttons wrap instead of overflowing. */
+.acct-head, .acct-head__tools, .acct-custom, .acct-qb-actions, .acct-qb-row { min-width: 0; max-width: 100%; }
+.acct-field { min-width: 0; max-width: 100%; }
+.acct select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+@media (max-width: 720px) {
+  .acct-head__tools { width: 100%; }
+  .acct-head__tools > .acct-field, .acct-head__tools > select { flex: 1 1 100%; }
+  .acct-head__tools select, .acct-qb-card select { width: 100%; }
+  .acct .acct-button { white-space: normal; text-align: center; max-width: 100%; }
+  .acct-custom { width: 100%; }
+  .acct-custom > .acct-field { flex: 1 1 140px; }
+  .acct-custom input[type="date"] { width: 100%; }
+}
+.acct-table-card, .acct-section { position: relative; }
+.acct-file > div { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .acct-files { grid-template-columns: minmax(0, 1fr); } }

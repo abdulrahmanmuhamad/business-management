@@ -39,6 +39,19 @@ describe("V1 staging deployment R1 remediation", () => {
     expect(read("infra/staging/bin/rollback.sh")).toContain("up --no-deps");
   });
 
+  it("never restarts the former release on a newer database after a failed deploy", () => {
+    const deploy = read("infra/staging/bin/deploy.sh");
+    const restore = deploy.slice(deploy.indexOf("restore_former() {"), deploy.indexOf("on_exit()"));
+    // The migration-head check runs before any restart of the former release.
+    expect(restore.indexOf('test "$migrations_started" = true')).toBeGreaterThan(-1);
+    expect(restore.indexOf('env_value "$former" BM_MIGRATION_HEAD')).toBeLessThan(restore.indexOf('compose_with_release "$former" up'));
+    expect(restore).toContain("stop web worker caddy");
+    expect(restore).toContain("return 1");
+    // The flag is set just before migrations run, not earlier.
+    expect(deploy.indexOf("migrations_started=true")).toBeLessThan(deploy.indexOf("provision-roles migrate web worker caddy"));
+    expect(deploy.indexOf("migrations_started=true")).toBeGreaterThan(deploy.indexOf('"$SCRIPT_DIR/backup.sh"'));
+  });
+
   it("backs up populated state even after PostgreSQL was stopped and blocks migration on failure", () => {
     const deploy = read("infra/staging/bin/deploy.sh");
     expect(deploy).toContain('up --detach --wait --wait-timeout 180 postgres');

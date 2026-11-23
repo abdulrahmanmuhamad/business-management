@@ -8,7 +8,18 @@ test ! -e "$pending" || { echo "A pending deployment already exists; operator re
 install -m 0600 -- "$RELEASE_FILE" "$pending"
 former=""; if test -f "$current"; then former="$current"; fi
 completed=false
+migrations_started=false
 restore_former() {
+  if test -n "$former" && test "$migrations_started" = true &&
+     test "$(env_value "$former" BM_MIGRATION_HEAD)" != "$(env_value "$pending" BM_MIGRATION_HEAD)"; then
+    # The database may already be on the new migrations, which the former image was never tested against.
+    # Restarting it could serve wrong results, so stop the app and leave a forward fix to the operator.
+    compose_with_release "$pending" stop web worker caddy || true
+    echo "Deploy failed after migrations may have run; the former release is NOT restarted because its migration head differs." >&2
+    echo "The app is stopped. Forward fix: deploy a corrected release, or restore the pre-deploy backup (see docs/runbooks/staging-deployment.md)." >&2
+    rm -f -- "$pending"
+    return 1
+  fi
   rm -f -- "$pending"
   if test -n "$former"; then
     validate_recovery_release_images "$former"
@@ -32,6 +43,7 @@ else
   echo "Persistent database state is empty; no nonexistent-data backup is required."
 fi
 test "${BM_DEPLOY_FAIL_STAGE:-}" != start || { echo "Injected start failure." >&2; exit 1; }
+migrations_started=true
 compose_with_release "$pending" up --detach --wait --wait-timeout 180 postgres provision-roles migrate web worker caddy
 test "${BM_DEPLOY_FAIL_STAGE:-}" != health || { echo "Injected health failure." >&2; exit 1; }
 BM_RELEASE_FILE="$pending" "$SCRIPT_DIR/health-check.sh"

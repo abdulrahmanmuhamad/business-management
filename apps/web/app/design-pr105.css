@@ -739,6 +739,9 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .pnc-stats__bad strong, .pnc-text-bad { color: var(--danger-text); }
 .pnc-stats__warn { color: var(--warning-text); font-size: 13px; }
 .pnc-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+/* Audit UX-05 (22 Nov 2026): the table's screen-reader labels are positioned absolutely; without a positioned scroll box
+   they were placed against the page and widened it (owner Pay +32px at 768px). */
+.pnc-table-wrap { position: relative; }
 .pnc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .pnc-table th, .pnc-table td { padding: 10px 14px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
 .pnc-table thead th { font-size: 13px; color: var(--muted-text); font-weight: 600; }

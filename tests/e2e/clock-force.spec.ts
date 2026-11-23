@@ -53,6 +53,9 @@ test('Clock: an owner force-clocks someone out; a forgotten clock is closed by t
     const stuck = await actorContext(browser, forgot, 'UTC'), second = await stuck.newPage();
     await second.setViewportSize({ width: 390, height: 844 });
     await second.goto(`/workforce?location=${location}`);
+    // The shift began five hours ago: early on a Monday (UTC) that is last week, so open that week.
+    const monday = (ms: number) => { const d = new Date(ms); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.getTime(); };
+    if (monday(Date.parse(old.start)) < monday(Date.now())) await second.locator('.my-week').getByRole('button', { name: 'Previous week' }).click();
     await expect(second.locator('.my-week').getByText('Auto clocked out')).toBeVisible();
     await second.screenshot({ path: info.outputPath('auto-clocked-out.png'), fullPage: true });
     await second.getByRole('button', { name: 'I worked longer' }).click();

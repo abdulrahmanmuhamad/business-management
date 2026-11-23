@@ -21,7 +21,7 @@ export default async function AccountantChangesPage({ searchParams }: { readonly
   return <AccountantShell active="changes" title="Changes" areas={ctx.me.areas ?? []} unseen={ctx.unseen}>
     <div>
       <h1>Changes in closed months</h1>
-      <p className="acct-lead">Anything changed after a month closed. When a closed month changes, you get an email asking you to sign in; it doesn't list each change.</p>
+      <p className="acct-lead">Anything changed after a month closed. When a closed month changes, you get an email asking you to sign in; it doesn’t list each change.</p>
     </div>
     <div className="acct-filters">
       <Link className="acct-filter" style={{ display: "inline-flex", alignItems: "center", textDecoration: "none" }} aria-pressed={!all} href="/accountant/changes?show=new">Not seen · {list?.unseen ?? ctx.unseen}</Link>

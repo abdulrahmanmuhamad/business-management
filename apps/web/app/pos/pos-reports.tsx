@@ -24,7 +24,10 @@ interface Doc {
   readonly fixed_at?: string | null; readonly flag_note?: string | null; readonly fix_note?: string | null; readonly paper_date?: string | null;
   readonly period?: string | null; readonly reviewed_by?: string | null; readonly reviewed_at?: string | null; readonly photos?: readonly string[];
   readonly payment_out_hidden?: boolean;
+  readonly current?: boolean; readonly candidate?: "pending" | "used" | "kept_old" | "replaced" | null;
+  readonly decided_by?: string | null; readonly decided_at?: string | null; readonly decide_note?: string | null;
 }
+interface Waiting { readonly id: string; readonly kind: "day" | "till"; readonly business_date: string; readonly shift_label: string | null; readonly register_no: number | null; readonly submitted_by: string; readonly submitted_at: string }
 interface Register { readonly shift_position: number; readonly register_no: number; readonly pos_number: string | null; readonly required: boolean }
 interface Page {
   readonly manage: boolean; readonly today: string; readonly date: string; readonly till_on: boolean; readonly can_day: boolean;
@@ -32,6 +35,7 @@ interface Page {
   readonly live_shift: { readonly business_date: string; readonly position: number; readonly label: string; readonly starts_at: string; readonly ends_at: string; readonly sends_day: boolean } | null;
   readonly shifts: readonly { readonly position: number; readonly label: string; readonly start: string; readonly end: string }[];
   readonly registers: readonly Register[]; readonly tills: readonly Doc[]; readonly my_tills: readonly Doc[];
+  readonly day_pending?: Doc | null; readonly tills_pending?: readonly Doc[]; readonly waiting?: readonly Waiting[];
 }
 type Tab = "day" | "tills";
 
@@ -64,7 +68,7 @@ export function PosReports({ locationId, locationName, date: givenDate, standalo
   }, [base, date]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
   // While a report is being read, check again every few seconds (not while the page is hidden).
-  const reading = page !== null && [page.day, ...page.tills, ...page.my_tills].some((doc) => doc?.state === "reading");
+  const reading = page !== null && [page.day, page.day_pending, ...page.tills, ...page.my_tills, ...(page.tills_pending ?? [])].some((doc) => doc?.state === "reading");
   useEffect(() => {
     if (!reading) return;
     const timer = window.setInterval(() => { if (window.document.visibilityState === "visible") void load(); }, 3000);
@@ -103,6 +107,8 @@ export function PosReports({ locationId, locationName, date: givenDate, standalo
           <button key={item} type="button" className="pos-tab" aria-current={active === item ? "page" : undefined}
             onClick={() => setTab(item)}>{item === "day" ? "Day report" : "Shift tills"}</button>)}</nav>}
         {failed !== null && <p className="module-message module-message--error" role="alert">{failed}</p>}
+        {page.manage && (page.waiting?.length ?? 0) > 0 && <WaitingBanner waiting={page.waiting ?? []}
+          open={(item) => { if (item.business_date !== date) go(item.business_date); setTab(item.kind === "day" ? "day" : "tills"); }} />}
         {active === "day" ? <DayTab page={page} base={base} locationId={locationId} reload={load} />
           : <TillsTab page={page} base={base} locationId={locationId} locationName={locationName} reload={load} />}
       </>}
@@ -116,8 +122,8 @@ function WhoSees({ page, children }: { readonly page: Page; readonly children: R
 
 function DayTab({ page, base, locationId, reload }: { readonly page: Page; readonly base: string; readonly locationId: string; readonly reload: () => Promise<void> }) {
   const [again, setAgain] = useState(false);
-  const doc = page.day;
-  const canSend = page.can_day && (doc === null || page.manage || doc.mine && doc.review === "open");
+  const doc = page.day, pending = page.day_pending ?? null;
+  const canSend = page.can_day && (doc === null || page.manage || doc.mine && doc.review === "open" || accepted(doc));
   const closer = !page.manage && page.can_day && page.date === page.today;
   return <div className="module-stack">
     <WhoSees page={page}>the employee whose shift has “Sends the POS report” (usually the last shift), plus managers and owners. Other employees see only their shift tills.</WhoSees>
@@ -125,7 +131,9 @@ function DayTab({ page, base, locationId, reload }: { readonly page: Page; reado
       {doc === null && <p>{!page.can_day ? "No day report for this day yet."
         : `${closer ? "You close tonight. " : ""}Take photos of the whole day report. A long receipt usually needs 2–3 photos.`}</p>}</header>
     {doc !== null && <DocCard doc={doc} title="Day report" base={base} manage={page.manage} opsPaymentOut={page.ops_payment_out} reload={reload} />}
-    {doc !== null && canSend && !again && <button type="button" className="module-button module-button--secondary pos-again" onClick={() => setAgain(true)}>Send new photos instead</button>}
+    {doc !== null && pending !== null && <PendingCard pending={pending} inUse={doc} title="Day report" base={base} manage={page.manage} opsPaymentOut={page.ops_payment_out} reload={reload} />}
+    {doc !== null && canSend && !again && <button type="button" className="module-button module-button--secondary pos-again" onClick={() => setAgain(true)}>{accepted(doc) ? "Send a new scan" : "Send new photos instead"}</button>}
+    {doc !== null && canSend && again && accepted(doc) && <p className="field-note">The saved report stays in use until a manager or the owner reviews the new scan.</p>}
     {canSend && (doc === null || again) && <section className="module-card pos-card"><SendForm key={doc?.id ?? "new"} base={base} locationId={locationId} label="Day report"
       command={{ kind: "day", business_date: page.date, shift_position: null, register_no: null }} onSent={async () => { setAgain(false); await reload(); }} /></section>}
   </div>;
@@ -150,7 +158,7 @@ function TillsTab({ page, base, locationId, locationName, reload }: {
     if (doc !== null && !doc.mine && !page.manage) return <section key={register.register_no} className="module-card pos-card" aria-label={title}>
       <CardHead name={name} meta={meta}><span className="pos-badge pos-badge--ok">Sent</span></CardHead>
       <p className="field-note">Sent by {doc.submitted_by}.</p></section>;
-    if (doc !== null) return <TillSlot key={register.register_no} doc={doc} name={name} meta={meta} title={title} base={base} locationId={locationId} command={command}
+    if (doc !== null) return <TillSlot key={register.register_no} doc={doc} pending={(page.tills_pending ?? []).find((item) => item.shift_position === position && item.register_no === register.register_no) ?? null} name={name} meta={meta} title={title} base={base} locationId={locationId} command={command}
       register={register} manage={page.manage} reload={reload} />;
     return <section key={register.register_no} className="module-card pos-card" aria-label={title}>
       <CardHead name={name} meta={meta}><span className="pos-badge pos-badge--wait">Waiting</span></CardHead>
@@ -206,16 +214,17 @@ function CardHead({ name, meta, children }: { readonly name: string; readonly me
   return <div className="pos-card__head"><h3>{name}{meta ? <span className="pos-card__meta"> · {meta}</span> : null}</h3>{children}</div>;
 }
 
-function TillSlot({ doc, name, meta, title, base, locationId, command, register, manage, reload }: {
-  readonly doc: Doc; readonly name: string; readonly meta: string; readonly title: string; readonly base: string; readonly locationId: string; readonly register: Register;
+function TillSlot({ doc, pending, name, meta, title, base, locationId, command, register, manage, reload }: {
+  readonly doc: Doc; readonly pending: Doc | null; readonly name: string; readonly meta: string; readonly title: string; readonly base: string; readonly locationId: string; readonly register: Register;
   readonly manage: boolean; readonly command: { readonly kind: "till"; readonly business_date: string; readonly shift_position: number; readonly register_no: number };
   readonly reload: () => Promise<void>;
 }) {
   const [again, setAgain] = useState(false);
-  const canSend = manage || doc.mine && doc.review === "open";
+  const canSend = manage || doc.mine && doc.review === "open" || doc.mine && accepted(doc);
   return <>
     <DocCard doc={doc} title={title} name={name} meta={meta} base={base} manage={manage} opsPaymentOut={null} reload={reload} />
-    {canSend && !again && <button type="button" className="module-button module-button--secondary pos-again" onClick={() => setAgain(true)}>Send new photos for register {register.register_no}</button>}
+    {pending !== null && <PendingCard pending={pending} inUse={doc} title={title} base={base} manage={manage} opsPaymentOut={null} reload={reload} />}
+    {canSend && !again && <button type="button" className="module-button module-button--secondary pos-again" onClick={() => setAgain(true)}>{accepted(doc) ? `Send a new scan for register ${register.register_no}` : `Send new photos for register ${register.register_no}`}</button>}
     {canSend && again && <section className="module-card pos-card"><SendForm base={base} locationId={locationId} label={`Register ${register.register_no} till report`} command={command}
       optional={!register.required} onSent={async () => { setAgain(false); await reload(); }} till /></section>}
   </>;
@@ -365,7 +374,7 @@ function DocCard({ doc, title, name, meta, base, manage, opsPaymentOut, reload }
   </>;
   const fixes = fixedLines(doc);
   const after = <>
-    {doc.paper_date && doc.paper_date !== doc.business_date && <p className="pos-warn">This report is for {posDateLabel(doc.paper_date)}, not {posDateLabel(doc.business_date)}. Is this the right paper?</p>}
+    {doc.paper_date && doc.paper_date !== doc.business_date && <DateWarning doc={doc} />}
     {doc.review === "flagged" && !doc.not_used && <p className="pos-warn">These numbers don’t count in the dashboard or reports until a manager or the owner fixes them.</p>}
     {doc.fixed && <div className="pos-fixed" role="note">
       {fixes.length === 0 ? <p>Checked by {doc.fixed_by}; the numbers were kept as read.</p> : fixes.map((line) => <p key={line}>{line}</p>)}
@@ -406,6 +415,81 @@ function DocCard({ doc, title, name, meta, base, manage, opsPaymentOut, reload }
     {after}
   </div>;
   return <section className="module-card pos-card" data-doc={doc.id} aria-label={title}>{top}{numbers}{sums}{after}</section>;
+}
+
+/** Read and saved (or fixed): its numbers count. A new scan of such a report waits for a manager or owner. */
+const accepted = (doc: Doc) => doc.state === "read" && (doc.review === "saved" || doc.review === "fixed");
+
+/** The printed date differs from the business date: a warning only; saving still works (owner, 23 Nov 2026). */
+function DateWarning({ doc }: { readonly doc: Doc }) {
+  return <p className="pos-warn" role="status"><b>The paper is for {posDateLabel(doc.paper_date ?? doc.business_date)}.</b> This page is for {posDateLabel(doc.business_date)}.
+    {" "}Check that you took the right report. If it’s right, you can still save it.</p>;
+}
+
+/** Managers and owners: every new scan still waiting at the store. */
+function WaitingBanner({ waiting, open }: { readonly waiting: readonly Waiting[]; readonly open: (item: Waiting) => void }) {
+  return <div className="pos-waiting" role="status">
+    <p><strong>{waiting.length} POS {waiting.length === 1 ? "scan" : "scans"} waiting for review.</strong> Reports keep using the saved one until you choose.</p>
+    <ul>{waiting.map((item) => <li key={item.id}>
+      <button type="button" className="pos-link" onClick={() => open(item)}>{item.kind === "day" ? "Day report" : `${shortShift(item.shift_label)} · register ${item.register_no ?? ""}`} · {posDateLabel(item.business_date)}</button>
+      {" "}· sent by {item.submitted_by}, {timeLabel(item.submitted_at)}</li>)}</ul>
+  </div>;
+}
+
+const signedMoney = (cents: number) => cents === 0 ? "same" : `${cents > 0 ? "+" : "−"}$${(Math.abs(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** A new scan of an accepted report (canvas "PR 2", screens 3 and 5): the report in use keeps counting until a manager or owner chooses. */
+function PendingCard({ pending, inUse, title, base, manage, opsPaymentOut, reload }: {
+  readonly pending: Doc; readonly inUse: Doc; readonly title: string; readonly base: string; readonly manage: boolean;
+  readonly opsPaymentOut: number | null; readonly reload: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
+  const [note, setNote] = useState(""), [fixing, setFixing] = useState(false);
+  const noteId = useId();
+  const now = (inUse.values ?? null) as Record<string, unknown> | null, next = (pending.values ?? null) as Record<string, unknown> | null;
+  const cents = (source: Record<string, unknown> | null, key: string) => typeof source?.[key] === "number" ? source[key] as number : null;
+  const rows = (pending.kind === "day" ? DAY_ROWS : TILL_ROWS).filter(([key]) => (key !== "payment_out" || pending.payment_out_hidden !== true)
+    && (cents(now, key) !== null || cents(next, key) !== null));
+  const show = (key: string, value: number | null) => key === "short_over" ? shortOverLabel(value) : money(value);
+  async function decide(action: "use" | "keep") {
+    setBusy(true); setMessage(null);
+    try {
+      await apiSend(`${base}/docs/${pending.id}/review`, "POST", { action, note: note.trim() ? note.trim() : null, expected_version: pending.version }, idempotencyKey("pos-decide"));
+      await reload();
+    } catch (error) { setMessage(errorText(error)); }
+    finally { setBusy(false); }
+  }
+  return <section className="module-card pos-card pos-pending" data-doc={pending.id} aria-label={`${title} · new scan`}>
+    <CardHead name="New scan" meta={`sent by ${pending.submitted_by} · ${timeLabel(pending.submitted_at)}`}><span className="pos-badge pos-badge--wait">Waiting for review</span></CardHead>
+    <p className="pos-pending__note">{manage ? "Compare the new scan with the one in use, then choose which one counts. Reports keep using the saved one until you choose."
+      : "A manager or the owner will check it. Until then, the saved report stays in use."}</p>
+    {(pending.photos?.length ?? 0) > 0 && <div className={`pos-photos${pending.kind === "till" ? " pos-photos--small" : ""}`}>{pending.photos?.map((id, index) =>
+      <a key={id} href={photoUrl(id)} target="_blank" rel="noreferrer" aria-label={`Open new scan photo ${index + 1} full size`}><SmallPhoto className="pos-photo" src={photoUrl(id)} alt={`New scan photo ${index + 1}`} /></a>)}</div>}
+    {pending.state === "reading" && <p className="pos-reading" role="status">Reading the new scan… usually under a minute</p>}
+    {(pending.state === "unreadable" || pending.state === "slow") && <p className="pos-warn" role="status">{problemText(pending)}</p>}
+    {pending.state === "read" && pending.period && !pending.not_used && <p className="pos-good">✓ Read · {pending.period}</p>}
+    {pending.paper_date && pending.paper_date !== pending.business_date && <DateWarning doc={pending} />}
+    {next !== null && !pending.not_used && <div className="pos-compare-wrap"><table className="pos-compare">
+      <caption className="visually-hidden">What changes with the new scan</caption>
+      <thead><tr><th scope="col">Line</th><th scope="col">In use now</th><th scope="col">New scan</th><th scope="col">Difference</th></tr></thead>
+      <tbody>{rows.map(([key, label]) => { const a = cents(now, key), b = cents(next, key);
+        return <tr key={key}><th scope="row">{label}</th><td>{show(key, a)}</td><td>{show(key, b)}</td><td>{a === null || b === null ? "—" : signedMoney(b - a)}</td></tr>; })}</tbody>
+    </table></div>}
+    {pending.not_used && <p className="field-note">The new scan marks this register “Not used today” ($0).</p>}
+    {manage && !fixing && <>
+      <label className="form-field" htmlFor={noteId}>Note (optional)</label>
+      <textarea id={noteId} value={note} maxLength={500} rows={2} onChange={(event) => setNote(event.target.value)} />
+      <div className="pos-actions">
+        <button type="button" className="module-button" disabled={busy || pending.state !== "read"} onClick={() => void decide("use")}>Use the new scan</button>
+        <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => void decide("keep")}>Keep the one in use</button>
+        {pending.state !== "reading" && !pending.not_used && <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => setFixing(true)}>Fix the numbers</button>}
+      </div>
+      {pending.state !== "read" && pending.state !== "reading" && <p className="field-note">The new scan couldn’t be read. Fix its numbers to use it, or keep the one in use.</p>}
+    </>}
+    {fixing && <><p className="field-note">Saving the fixed numbers uses the new scan.</p>
+      <FixForm doc={pending} base={base} opsPaymentOut={opsPaymentOut} onDone={async (saved) => { setFixing(false); if (saved) await reload(); }} /></>}
+    {message !== null && <p className="module-message module-message--error" role="alert">{message}</p>}
+  </section>;
 }
 
 function Row({ label, value, strong = true, note }: { readonly label: string; readonly value: string; readonly strong?: boolean; readonly note?: string }) {

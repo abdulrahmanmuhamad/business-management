@@ -22,7 +22,7 @@ interface LedgerData extends LedgerInput {
   readonly sold_products: readonly FuelProduct[];
   readonly days: (LedgerInput["days"][number] & { readonly updated_by: string; readonly updated_at: string })[];
   readonly deliveries: (LedgerInput["deliveries"][number] & { readonly id: string; readonly gross: number; readonly record_id: string | null; readonly version: number; readonly created_by: string; readonly created_at: string })[];
-  readonly photos: readonly { readonly id: string; readonly record_id: string; readonly evidence_id: string; readonly added_by: string; readonly added_at: string }[];
+  readonly photos: readonly { readonly id: string; readonly record_id: string; readonly evidence_id: string; readonly kind?: "delivery" | "cost"; readonly added_by: string; readonly added_at: string }[];
   readonly edits: readonly { readonly business_date: string; readonly product: FuelProduct; readonly field: "opening" | "delivered" | "sold" | "closing"; readonly original: number | null; readonly value: number; readonly edited_by: string; readonly edited_at: string }[];
   readonly months: readonly { readonly month: string; readonly product: FuelProduct; readonly explanation: string }[];
 }
@@ -457,7 +457,9 @@ function InvoiceViewer({ root, data, date, product, costs, locationId, onClose, 
     {deliveries.length === 0 && edit === undefined && <p className="field-note">No delivery is recorded for this day.</p>}
     {records.map((record) => {
       const inRecord = deliveries.filter((item) => (item.record_id ?? item.id) === record);
+      // Employees get only the delivery photos from the server; managers and owners also see the cost invoice (labelled).
       const photos = data.photos.filter((item) => item.record_id === record);
+      const deliveryCount = photos.filter((item) => item.kind !== "cost").length;
       const cost = costs?.items.find((item) => item.record_id === record);
       return <section key={record} className="fuel-ledger__invoice-record" aria-label="Invoice">
         {cost !== undefined && <p className="fuel-ledger__cost">{cost.cost_state === "saved" && cost.total_cents !== null
@@ -468,8 +470,9 @@ function InvoiceViewer({ root, data, date, product, costs, locationId, onClose, 
         {photos.length === 0 ? <p className="module-message" role="status">No invoice photo on file for this delivery.{data.can_manage ? " Add one below." : " Ask a manager to add it."}</p>
           : <ul className="fuel-ledger__photos">{photos.map((photo, index) => <li key={photo.id}>
               <EntryPhotoGallery evidenceIds={[photo.evidence_id]} canView />
-              <span className="field-note">Photo {index + 1} · {photo.added_by} · {stamp(photo.added_at)}</span>
-              {data.can_manage && <button type="button" className="text-button" disabled={busy || photos.length < 2} title={photos.length < 2 ? "A delivery keeps at least one photo" : undefined} onClick={() => void removePhoto(photo.id)}>Remove</button>}
+              <span className="field-note">{photo.kind === "cost" ? "Cost invoice · managers and owners only" : `Photo ${index + 1}`} · {photo.added_by} · {stamp(photo.added_at)}</span>
+              {data.can_manage && (() => { const last = photo.kind !== "cost" && deliveryCount < 2;
+                return <button type="button" className="text-button" disabled={busy || last} title={last ? "A delivery keeps at least one photo" : undefined} onClick={() => void removePhoto(photo.id)}>Remove</button>; })()}
             </li>)}</ul>}
         {data.can_manage && inRecord[0] && <div className="fuel-ledger__invoice-add">
           <InvoicePhotoPicker label="Add photos" required={false} photos={invoice.photos} onAdd={invoice.add} onRemove={invoice.remove} />
@@ -477,7 +480,7 @@ function InvoiceViewer({ root, data, date, product, costs, locationId, onClose, 
         </div>}
       </section>;
     })}
-    <p className="field-note">{data.can_manage ? "Everyone who can see the Fuel page can view the photos. Only owners and managers can add or remove one, and every change is logged." : "Only owners and managers can add or remove photos."}</p>
+    <p className="field-note">{data.can_manage ? "Everyone who can see the Fuel page can view the delivery photos. The cost invoice (added on the invoice page) is for owners, partners, managers and the accountant only. Every change is logged." : "Only owners and managers can add or remove photos."}</p>
     {message && <p className="module-message module-message--error" role="alert">{message}</p>}
   </dialog>;
 }

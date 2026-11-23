@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, claimPosReading, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
-  createTenantFoundation, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDayGallons, readPosDoc, readPosPage, readPosRange,
+  createTenantFoundation, decidePosDoc, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDayGallons, readPosDoc, readPosPage, readPosRange,
   readPosSetup, readSetupChanges, reviewPosDoc, savePosFuelNames, savePosSetup, settlePosReading, setManagerAccess, startEntryPhotoIntake, submitPosDoc,
   type PosReading
 } from "@bm/database";
@@ -117,8 +117,20 @@ describe("POS day report", () => {
     await expect(readPosDoc(pool, { sessionId: cashier.session, locationId: location, docId })).rejects.toMatchObject({ code: "BM404" });
     const saved = await reviewPosDoc(pool, { sessionId: closer.session, locationId: location, docId, action: "save", note: null, expectedVersion: read.version });
     expect(saved.review).toBe("saved");
-    // After saving, only a manager or owner sends it again.
-    await expect(day(closer, today, [await photo(closer)])).rejects.toMatchObject({ constraint: "pos_already_saved" });
+    // After saving, a new scan waits for a manager or the owner; the saved report stays the one in use (PR 2, FIN-05).
+    const rescan = await day(closer, today, [await photo(closer)]);
+    expect(rescan).toMatchObject({ candidate: "pending", current: false, state: "reading" });
+    const page = await readPosPage(pool, { sessionId: closer.session, locationId: location, date: today });
+    expect(page.day).toMatchObject({ id: docId, review: "saved", current: true });
+    expect(page.day_pending).toMatchObject({ id: rescan.id, candidate: "pending" });
+    // The sender cannot "Looks right" a pending scan; only a manager or owner chooses.
+    await expect(reviewPosDoc(pool, { sessionId: closer.session, locationId: location, docId: rescan.id, action: "save", note: null, expectedVersion: rescan.version }))
+      .rejects.toMatchObject({ constraint: "pos_doc_version" });
+    await expect(decidePosDoc(pool, { sessionId: closer.session, locationId: location, docId: rescan.id, action: "use", note: null, expectedVersion: rescan.version }))
+      .rejects.toMatchObject({ code: "BM404" });
+    const kept = await decidePosDoc(pool, { sessionId: manager.session, locationId: location, docId: rescan.id, action: "keep", note: "Same paper", expectedVersion: rescan.version });
+    expect(kept).toMatchObject({ candidate: "kept_old", current: false, decided_by: "Mona", decide_note: "Same paper" });
+    expect((await readPosPage(pool, { sessionId: closer.session, locationId: location, date: today })).day_pending).toBeNull();
     // The fuel names read are remembered for the store.
     expect((await readPosSetup(pool, { sessionId: manager.session, locationId: location })).fuel_names)
       .toEqual([{ printed: "PREM", grade: "premium" }, { printed: "UNLD-1", grade: "regular" }]);
@@ -392,5 +404,90 @@ describe("POS numbers on the dashboard and in reports", () => {
     expect(before.money?.rows.filter((row) => row.key.startsWith("pos_till:"))).toEqual([expect.objectContaining({ label: "POS till · Shift 1 · Reg 3 · Moataz", diff_cents: -2410 })]);
     expect(before.needs.find((need) => need.key.startsWith("pos_till_alert_"))).toMatchObject({ label: expect.stringContaining("short $24.10") });
     expect(view.needs.some((need) => need.key === "pos_missing")).toBe(true);
+  });
+});
+
+// Station fixes batch 2 (23 Nov 2026, migration 178; audit FIN-05): a rescan of an accepted report waits for review.
+describe("A new scan of an accepted POS report waits for review", () => {
+  const date = localIso(Date.now() - 2 * 86_400_000).slice(0, 10);
+  const state = async () => (await inspect.query<{ s: { doc_id?: string; accepted?: boolean; values?: { total_sales: number } | null } }>(
+    "SELECT bm.pos_day_state($1,$2,$3::date) AS s", [tenant, location, date])).rows[0]?.s;
+  const reading = (total: number): PosReading => ({ ...dayReading, paper_date: date, values: { ...(dayReading.values as Record<string, unknown>), total_sales: total } } as PosReading);
+  let accepted = "";
+
+  it("keeps the accepted numbers in every report until a manager or the owner uses the new scan", async () => {
+    const first = await day(manager, date, [await photo(manager)]);
+    await readAs(first.id, reading(1571882));
+    await reviewPosDoc(pool, { sessionId: manager.session, locationId: location, docId: first.id, action: "save", note: null, expectedVersion: 2 });
+    accepted = first.id;
+    expect(await state()).toMatchObject({ doc_id: first.id, accepted: true, values: { total_sales: 1571882 } });
+
+    const before = await inbox(owner, "pos_rescan");
+    const next = await day(manager, date, [await photo(manager)]);
+    expect(next).toMatchObject({ candidate: "pending", current: false });
+    expect(await inbox(owner, "pos_rescan")).toBe(before + 1);
+    // While it is read and waiting, the accepted report still counts.
+    expect(await state()).toMatchObject({ doc_id: first.id, accepted: true });
+    await readAs(next.id, reading(1575157));
+    expect(await state()).toMatchObject({ doc_id: first.id, values: { total_sales: 1571882 } });
+    const ownerPage = await readPosPage(pool, { sessionId: owner.session, locationId: location, date });
+    expect(ownerPage.day_pending).toMatchObject({ id: next.id, state: "read", values: { total_sales: 1575157 } });
+    expect(ownerPage.waiting.some((item) => item.id === next.id && item.kind === "day" && item.business_date === date)).toBe(true);
+
+    const pending = await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: next.id });
+    const used = await decidePosDoc(pool, { sessionId: owner.session, locationId: location, docId: next.id, action: "use", note: null, expectedVersion: pending.version });
+    expect(used).toMatchObject({ candidate: "used", current: true, review: "saved", decided_by: "Olivia Owner" });
+    expect(await state()).toMatchObject({ doc_id: next.id, accepted: true, values: { total_sales: 1575157 } });
+    expect((await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: first.id })).current).toBe(false);
+    // Once chosen, the notice is no longer shown.
+    const shown = await inspect.query<{ ok: boolean }>("SELECT bm.notification_allowed(n) AS ok FROM bm.notification_inbox n WHERE n.tenant_id=$1 AND n.kind='pos_rescan' AND n.target_id=$2",
+      [tenant, next.id]);
+    expect(shown.rows.every((row) => !row.ok)).toBe(true);
+    accepted = next.id;
+  });
+
+  it("a newer upload replaces a scan still waiting; fixing a waiting scan uses it; an unread scan cannot be used as read", async () => {
+    const one = await day(manager, date, [await photo(manager)]);
+    const two = await day(owner, date, [await photo(owner)]);
+    expect((await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: one.id })).candidate).toBe("replaced");
+    await readAs(two.id, "fail"); await readAs(two.id, "fail"); await readAs(two.id, "fail");
+    const unread = await readPosDoc(pool, { sessionId: owner.session, locationId: location, docId: two.id });
+    expect(unread).toMatchObject({ state: "unreadable", candidate: "pending" });
+    await expect(decidePosDoc(pool, { sessionId: owner.session, locationId: location, docId: two.id, action: "use", note: null, expectedVersion: unread.version }))
+      .rejects.toMatchObject({ constraint: "pos_not_read" });
+    expect(await state()).toMatchObject({ doc_id: accepted, values: { total_sales: 1575157 } });
+    const fixed = await fixPosDoc(pool, { sessionId: manager.session, locationId: location, docId: two.id, expectedVersion: unread.version, note: "Typed from the paper",
+      values: { ...(dayReading.values as Record<string, unknown>), total_sales: 1580000, fuel_sales: 1379798 } as never });
+    expect(fixed).toMatchObject({ candidate: "used", current: true, review: "fixed" });
+    expect(await state()).toMatchObject({ doc_id: two.id, values: { total_sales: 1580000 } });
+    // Every scan is kept: the two used before, the replaced one and the one in use now.
+    const history = await inspect.query<{ id: string; candidate: string | null; is_current: boolean }>(
+      "SELECT id, candidate, is_current FROM bm.pos_docs WHERE tenant_id=$1 AND id = ANY($2::uuid[]) ORDER BY submitted_at", [tenant, [accepted, one.id, two.id]]);
+    expect(history.rows.map((row) => [row.candidate, row.is_current])).toEqual([["used", false], ["replaced", false], ["used", true]]);
+  });
+
+  it("a report not accepted yet is still replaced at once", async () => {
+    const fresh = localIso(Date.now() - 3 * 86_400_000).slice(0, 10);
+    const a = await day(manager, fresh, [await photo(manager)]);
+    const b = await day(manager, fresh, [await photo(manager)]);
+    expect(b).toMatchObject({ current: true, candidate: null });
+    expect((await readPosDoc(pool, { sessionId: manager.session, locationId: location, docId: a.id })).current).toBe(false);
+  });
+
+  it("a till: its employee sends a new scan of a saved till; the manager sees it waiting beside the one in use", async () => {
+    const before = (await readPosPage(pool, { sessionId: cashier.session, locationId: location, date: today })).my_tills.find((t) => t.register_no === 2);
+    expect(before).toMatchObject({ not_used: true, review: "saved" });
+    await expect(till(other, today, 1, 2, [await photo(other)])).rejects.toMatchObject({ constraint: "pos_someone_else" });
+    const rescan = await till(cashier, today, 1, 2, [await photo(cashier)]);
+    expect(rescan).toMatchObject({ candidate: "pending", current: false });
+    const managerPage = await readPosPage(pool, { sessionId: manager.session, locationId: location, date: today });
+    expect(managerPage.tills.find((t) => t.register_no === 2)).toMatchObject({ id: before?.id, current: true });
+    expect(managerPage.tills_pending.map((t) => t.id)).toEqual([rescan.id]);
+    expect((await readPosPage(pool, { sessionId: other.session, locationId: location, date: today })).tills_pending).toEqual([]);
+    await readAs(rescan.id, tillReading(0));
+    const read = await readPosDoc(pool, { sessionId: manager.session, locationId: location, docId: rescan.id });
+    await decidePosDoc(pool, { sessionId: manager.session, locationId: location, docId: rescan.id, action: "use", note: null, expectedVersion: read.version });
+    const after = (await readPosPage(pool, { sessionId: cashier.session, locationId: location, date: today })).my_tills.find((t) => t.register_no === 2);
+    expect(after).toMatchObject({ id: rescan.id, not_used: false, review: "saved" });
   });
 });

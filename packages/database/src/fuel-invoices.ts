@@ -27,7 +27,8 @@ export interface FuelInvoicePage {
   readonly can_manage: boolean;
   readonly closed: boolean;
   readonly deliveries: readonly { readonly id: string; readonly product: FuelProduct; readonly gross: number; readonly net: number }[];
-  readonly photos: readonly { readonly id: string; readonly evidence_id: string }[];
+  /** kind "delivery": taken when the truck came (everyone with Fuel sees it); "cost": the priced invoice (owners, partners, managers). */
+  readonly photos: readonly { readonly id: string; readonly evidence_id: string; readonly kind?: "delivery" | "cost"; readonly added_by?: string | null }[];
   readonly invoice: {
     readonly cost_state: "missing" | "saved"; readonly supplier: string | null; readonly invoice_number: string | null; readonly due_date: string | null;
     readonly lines: readonly FuelInvoiceLine[]; readonly total_cents: number | null; readonly note: string;

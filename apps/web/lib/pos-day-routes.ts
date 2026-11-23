@@ -1,5 +1,5 @@
 import {
-  databaseErrorCode, databaseErrorConstraint, fixPosDoc, readPosDayGallons, readPosDoc, readPosPage, readPosRange, readPosSetup, reviewPosDoc, savePosFuelNames,
+  databaseErrorCode, databaseErrorConstraint, decidePosDoc, fixPosDoc, readPosDayGallons, readPosDoc, readPosPage, readPosRange, readPosSetup, reviewPosDoc, savePosFuelNames,
   savePosSetup, submitPosDoc, type PosGrade, type PosRegister, type PosValues
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
@@ -123,8 +123,15 @@ export async function posDocGET(request: Request, { params }: Params) {
 export async function posDocReviewPOST(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const input = await body(request);
-  if (ctx.docId === undefined || input === null || !keys(input, "action,expected_version,note") || (input.action !== "save" && input.action !== "flag")
+  if (ctx.docId === undefined || input === null || !keys(input, "action,expected_version,note")
+    || (input.action !== "save" && input.action !== "flag" && input.action !== "use" && input.action !== "keep")
     || !(input.note === null || typeof input.note === "string" && input.note.length <= 500) || !Number.isSafeInteger(input.expected_version)) return invalid();
+  // "use" / "keep": a manager or owner chooses between a new scan and the report in use.
+  if (input.action === "use" || input.action === "keep") {
+    try { return success(await decidePosDoc(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, docId: ctx.docId, action: input.action,
+      note: typeof input.note === "string" && input.note.trim() !== "" ? input.note.trim() : null, expectedVersion: Number(input.expected_version) })); }
+    catch (e) { return refused(e); }
+  }
   try { return success(await reviewPosDoc(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, docId: ctx.docId, action: input.action,
     note: input.note as string | null, expectedVersion: Number(input.expected_version) })); }
   catch (e) { return refused(e); }

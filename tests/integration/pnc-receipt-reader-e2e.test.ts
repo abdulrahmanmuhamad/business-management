@@ -91,7 +91,7 @@ describe("PNC receipt read by the worker end to end", () => {
     const receipt = await submit("2026-10-21");
     await work(reader(reading({ period_started: null, period_ended: null })));
     expect(await read(receipt.id)).toMatchObject({ state: "saved", receipt_date: "2026-10-21", total_cents: 876000, matches: false,
-      drops_cents: 0, difference_cents: -876000 });
+      drops_cents: 0, difference_cents: 876000 });
   });
 
   it("refuses a picked day that is not over or too old", async () => {

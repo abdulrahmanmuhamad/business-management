@@ -1,5 +1,5 @@
 import {
-  databaseErrorCode, databaseErrorConstraint, decidePosDoc, fixPosDoc, readPosDayGallons, readPosDoc, readPosPage, readPosRange, readPosSetup, reviewPosDoc, savePosFuelNames,
+  databaseErrorCode, databaseErrorConstraint, decidePosDoc, fixPosDoc, readMyWork, readPosDayGallons, readPosDoc, readPosPage, readPosRange, readPosSetup, reviewPosDoc, savePosFuelNames,
   savePosSetup, submitPosDoc, type PosGrade, type PosRegister, type PosValues
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
@@ -85,6 +85,17 @@ export function posValues(kind: "day" | "till", value: unknown): PosValues | nul
     && typeof line.name === "string" && line.name.length >= 1 && line.name.length <= 40 && GRADES.includes(line.grade as PosGrade)
     && (line.gallons === null || typeof line.gallons === "string" && /^\d{1,6}(\.\d{1,3})?$/u.test(line.gallons)) && cents(line.cents))) return null;
   return value as unknown as PosValues;
+}
+
+/**
+ * GET /api/v1/locations/{id}/my-work: what this person still owes on their own shifts here (Codex DASH-01). The
+ * server picks today's business date, so a page left open overnight asks for the right day (DASH-05).
+ */
+export async function myWorkGET(request: Request, ctx: Params) {
+  const value = await context(request, ctx.params);
+  if (value instanceof Response) return value;
+  if (new URL(request.url).searchParams.size !== 0) return invalid();
+  try { return success(await readMyWork(policyPool(), value)); } catch (e) { return refused(e); }
 }
 
 /** GET ?date=YYYY-MM-DD: the day report, the tills and what the person may do. */

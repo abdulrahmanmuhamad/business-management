@@ -136,7 +136,7 @@ describe("PNC by day", () => {
     expect(owner).toMatchObject({ state: "saved", total_cents: 880000 });
     const day = await db.readPncDay(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14" });
     expect(day.earlier.map((r) => r.state).sort()).toEqual(["duplicate", "replaced"]);
-    expect(day).toMatchObject({ difference_cents: -4000, drops_cents: 876000, cashiers_read: false });
+    expect(day).toMatchObject({ difference_cents: 4000, drops_cents: 876000, cashiers_read: false });
     expect([Date.parse(day.starts_at), Date.parse(day.ends_at)]).toEqual([Date.parse(startsAt), Date.parse(endsAt)]);
   });
 
@@ -145,7 +145,7 @@ describe("PNC by day", () => {
     expect(issues).toHaveLength(1);
     const detail = await db.personalNotification(runtime, { sessionId: f.sessionId, id: String(issues[0]?.id) }) as Record<string, unknown>;
     expect(String(detail.href)).toMatch(new RegExp(`^/operations\\?location=${f.location}&module=pnc&receipt=[0-9a-f-]{36}$`, "u"));
-    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", difference_cents: -4000 });
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", difference_cents: 4000 });
     await expect(db.savePncReason(runtime, { sessionId: employee.session, locationId: f.location, date: "2026-10-14", reason: "x", expectedVersion: 0 }))
       .rejects.toMatchObject({ code: "BM404" });
     await db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason: "A $40 drop was not entered", expectedVersion: 0 });

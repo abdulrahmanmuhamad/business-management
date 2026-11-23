@@ -289,8 +289,9 @@ function moneyBlock(gas: boolean, date: string, lottery: readonly LotteryPeriod[
     rows.push({ key: "ebt", label: "EBT", register_cents: null, actual_cents: entered.length === 0 ? null : entered.reduce((sum, shift) => sum + (shift.cents ?? 0), 0), diff_cents: null, soon: false });
   }
   const pncDay = pnc?.find((day) => day.date === date);
-  if (gas && pncDay !== undefined) rows.push({ key: "pnc", label: "PNC card", register_cents: pncDay.receipt?.total_cents ?? null,
-    actual_cents: pncDay.drops_cents, diff_cents: pncDay.difference_cents, soon: false });
+  // PNC (owner, 22 Nov 2026; FIN-01): the money put in the PNC safe against the bank's PNC receipt; ± is receipt − drops.
+  if (gas && pncDay !== undefined) rows.push({ key: "pnc", label: "PNC card", register_cents: pncDay.drops_cents,
+    actual_cents: pncDay.receipt?.total_cents ?? null, diff_cents: pncDay.difference_cents, soon: false });
   // POS tills of the day (owner, 18 Nov 2026): each register's short (−) or over (+) as printed on its till report.
   for (const till of pos?.manage ? pos.tills : []) {
     // Only tills that count (saved after reading, or fixed): a flagged till waits for a fix (Codex DASH-03).

@@ -11,7 +11,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   const authority=useSupportAuthority(),[cursor,setCursor]=useState<string|null>(null);
   const list=useAuthorizedRead<Page>(`/api/v1/me/notifications?limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,notificationContext);
   const prefs=useAuthorizedRead<NotificationPreferences>('/api/v1/me/notification-preferences',notificationContext);
-  const [selection,setSelection]=useState<{detail:NotificationDetail;source:Page|null}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[denied,setDenied]=useState(false),[uncertain,setUncertain]=useState(false),[pushState,setPushState]=useState('Checking browser support…');
+  const [readFailed,setReadFailed]=useState<{id:string;target:string}|null>(null),[selection,setSelection]=useState<{detail:NotificationDetail;source:Page|null}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[denied,setDenied]=useState(false),[uncertain,setUncertain]=useState(false),[pushState,setPushState]=useState('Checking browser support…');
   const lost=denied||list.denied||prefs.denied;
   const selected=!lost&&selection?.source===list.data?selection?.detail:null;
   if(lost&&selection!==null)setSelection(null);
@@ -24,7 +24,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   function destination(detail:NotificationDetail):string|null{
     const href=detail.href;if(!href)return null;
     if(managerPersonalWorkspace&&detail.kind==='advance'&&href.split('?')[0]==='/pay')return '/workspace?view=pay';
-    if(managerPersonalWorkspace&&detail.kind==='schedule_change'&&href.split('?')[0]==='/schedule')return '/workspace?view=schedule';
+    // Schedule notices: the server sends a manager to their own schedule only when they work in it, else to the team schedule (NTF-03).
     return href;
   }
   async function open(id:string,origin:HTMLButtonElement){
@@ -33,9 +33,17 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
     try{const value=await apiGet<NotificationDetail>(`/api/v1/me/notifications/${id}`,authority,notificationContext);if(g!==detailGeneration.current||l!==life.current)return;
       // One tap opens what the notice is about (owner, 12 Nov 2026); it is marked read first. Notices without a page show here.
       const target=destination(value);
-      if(target){setMessage('Opening…');await apiSend(`/api/v1/me/notifications/${id}`,'PATCH',{read:true},idempotencyKey('notification-read'),authority,notificationContext).catch(()=>undefined);window.location.assign(target);return;}
+      if(target){await markAndGo(id,target,g,l);return;}
       setSelection({detail:value,source});setMessage('');}
     catch(e){if(g!==detailGeneration.current||l!==life.current)return;if(authorityLost(e)){setSelection(null);void list.refresh();}setMessage(authorityLost(e)?'This notification is no longer available.':'Could not load this notification. Select it again to retry.');}
+  }
+  /** Marks the notice read, then opens its page. A failed save says so and can be retried, or the page opened anyway (NTF-03). */
+  async function markAndGo(id:string,target:string,g=detailGeneration.current,l=life.current){
+    setReadFailed(null);setMessage('Opening…');
+    const saved=await apiSend(`/api/v1/me/notifications/${id}`,'PATCH',{read:true},idempotencyKey('notification-read'),authority,notificationContext).then(()=>true,()=>false);
+    if(g!==detailGeneration.current||l!==life.current)return;
+    if(!saved){setMessage('Couldn’t mark this notice as read.');setReadFailed({id,target});return;}
+    window.location.assign(target);
   }
   async function mutate(path?:string,body?:object,method:'PATCH'|'POST'|'DELETE'='PATCH'){
     if(lock.current)return false;
@@ -94,6 +102,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   return <div className="module-stack"><section className="module-hero"><p className="module-eyebrow">Personal inbox</p><h1>Notifications</h1>
     <p>{visible?`${visible.unread_count}${visible.unread_capped?'+':''} unread`:'Unread count unavailable'}</p><p>Only notifications you can currently access appear here.</p><a className="text-link" href="#notification-preferences">Notification preferences</a></section>
     <p role="status" aria-live="polite">{message}</p>
+    {readFailed&&!lost?<div className="button-cluster"><button className="module-button module-button--secondary" type="button" onClick={()=>void markAndGo(readFailed.id,readFailed.target)}>Try again</button><a className="button-link button-link--secondary" href={readFailed.target}>Open without marking read</a></div>:null}
     {uncertain&&!busy&&!lost?<button className="module-button module-button--secondary" type="button" onClick={()=>void mutate()}>Retry same change</button>:null}
     {list.loading?<><p role="status">Loading notifications…</p><Skeleton lines={4}/></>:null}
     {list.error?<div role="alert"><p>{list.error}</p><button className="module-button module-button--secondary" type="button" onClick={()=>void list.refresh()}>Retry inbox</button></div>:null}

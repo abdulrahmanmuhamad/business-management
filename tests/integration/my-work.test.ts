@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, claimPosReading, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
   createTenantFoundation, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDoc, readPosPage,
-  personalNotification, readMyWork, saveFuelLedgerDay, setFuelLedgerStart, reviewPosDoc, savePosSetup, settlePosReading, startEntryPhotoIntake, submitPosDoc,
+  listPersonalNotifications, personalNotification, readMyWork, readPosReadStates, readUnreadNotificationCount, saveFuelLedgerDay, setFuelLedgerStart, reviewPosDoc, savePosSetup, settlePosReading, startEntryPhotoIntake, submitPosDoc,
   type PosReading
 } from "@bm/database";
 
@@ -164,5 +164,19 @@ describe("My work", () => {
       VALUES ($1,(SELECT COALESCE(max(sequence),0)+1 FROM bm.notification_inbox WHERE tenant_id=$1 AND recipient_id=$2),$2,$3,'test-pos-missing','pos_report_missing','pos_report_reminder',$4,'{"kind":"service","service":"notifications-v1"}') RETURNING id`, [tenant, owner.member, location, reminder])).rows[0]?.id;
     const detail = await personalNotification(pool, { sessionId: owner.session, id: String(id) }) as Record<string, unknown>;
     expect(detail.href).toBe(`/pos?location=${location}&date=${yesterday}&tab=day`);
+  });
+
+  it("answers the bell's count and a POS photo's reading state with light reads (PR 5)", async () => {
+    const list = await listPersonalNotifications(pool, { sessionId: owner.session, limit: 1 });
+    expect(await readUnreadNotificationCount(pool, owner.session)).toEqual({ unread_count: list.unread_count, unread_capped: list.unread_capped });
+    expect(list.unread_count).toBeGreaterThan(0);
+    const sent = await day(closer, yesterday, [await photo(closer)]);
+    const states = (who: Person) => readPosReadStates(pool, { sessionId: who.session, locationId: location, ids: [sent.id] });
+    expect(await states(closer)).toEqual([{ id: sent.id, read_state: "reading", version: expect.any(Number) as number }]);
+    // Only the person who sent it, or someone who manages the store.
+    expect(await states(cashier)).toEqual([]);
+    await readAs(sent.id, dayReading);
+    expect((await states(owner))[0]?.read_state).toBe("read");
+    await expect(readPosReadStates(pool, { sessionId: closer.session, locationId: location, ids: [] })).rejects.toMatchObject({ code: "BM422" });
   });
 });

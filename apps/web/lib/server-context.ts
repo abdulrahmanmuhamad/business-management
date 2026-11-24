@@ -14,6 +14,22 @@ export function policyPool() {
   return globalPolicy.bmPolicyPool;
 }
 
+// PR 5: a page asks for several things at once (Home sends about nine reads together). Requests for the same person
+// and business that arrive while one policy check is still running share that check's answer. Nothing is kept
+// after it finishes, so the next request checks again; the database checks every read on its own as well.
+const inFlight = new Map<string, Promise<AuthenticatedPolicyContext>>();
+function sharedPolicy(pool: ReturnType<typeof policyPool>, userId: string, selectedTenantId?: string, supportGrantId?: string) {
+  const key = `${userId}|${selectedTenantId ?? ""}|${supportGrantId ?? ""}`;
+  const running = inFlight.get(key);
+  if (running !== undefined) return running;
+  const started = resolvePolicyContext(pool, userId, {
+    ...(selectedTenantId === undefined ? {} : { selectedTenantId }),
+    ...(supportGrantId === undefined ? {} : { supportGrantId })
+  }).finally(() => { if (inFlight.get(key) === started) inFlight.delete(key); });
+  inFlight.set(key, started);
+  return started;
+}
+
 export async function authenticatedContext(): Promise<{
   readonly session: NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
   readonly policy: AuthenticatedPolicyContext;
@@ -26,10 +42,7 @@ export async function authenticatedContext(): Promise<{
     const supportGrantId = typeof session.session.selectedSupportGrantId === "string"
       ? session.session.selectedSupportGrantId : undefined;
     const pool = policyPool();
-    const policy = await resolvePolicyContext(pool, session.user.id, {
-      ...(selectedTenantId === undefined ? {} : { selectedTenantId }),
-      ...(supportGrantId === undefined ? {} : { supportGrantId })
-    });
+    const policy = await sharedPolicy(pool, session.user.id, selectedTenantId, supportGrantId);
     if (selectedTenantId === undefined && supportGrantId === undefined && policy.tenantId !== undefined) {
       // A sole active membership is selected by the server policy resolver.
       // Persist that server decision so session-bound Foundation commands see

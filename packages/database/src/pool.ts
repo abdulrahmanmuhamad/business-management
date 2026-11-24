@@ -200,8 +200,8 @@ export async function withTenantTransaction<T>(
   };
   client.on("error", onError);
   try {
-    await client.query("BEGIN");
-    await client.query("SET LOCAL ROLE bm_app");
+    // One round trip to open the transaction as bm_app (PR 5); same statements, same order.
+    await client.query("BEGIN; SET LOCAL ROLE bm_app");
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const result = await callback(client);
     if (connectionFailure !== undefined) throw connectionFailure;
@@ -266,13 +266,16 @@ export async function withApplicationTransaction<T>(
     }
   });
   try {
-    await query("BEGIN", "BEGIN");
     if (deadline !== undefined) {
+      await query("BEGIN", "BEGIN");
       const boundedTimeout = deadlineRemaining(deadline, "statement timeout configuration");
       const serverTimeout = Math.max(1, boundedTimeout - Math.min(25, Math.floor(boundedTimeout / 2)));
       await query("statement timeout configuration", "SELECT set_config('statement_timeout', $1, true)", [`${serverTimeout}ms`]);
+      await query("application role configuration", "SET LOCAL ROLE bm_app");
+    } else {
+      // One round trip to open the transaction as bm_app (PR 5): every read in the app goes through here.
+      await query("BEGIN", "BEGIN; SET LOCAL ROLE bm_app");
     }
-    await query("application role configuration", "SET LOCAL ROLE bm_app");
     const result = await callback(callbackClient);
     await query("COMMIT", "COMMIT");
     return result;
@@ -394,11 +397,12 @@ export async function withPolicyTransaction<T>(
   };
   client.on("error", onError);
   try {
-    await client.query("BEGIN");
-    await client.query("SET LOCAL ROLE bm_app");
-    await client.query("SELECT set_config('app.actor_id', $1, true)", [context.actorId]);
+    await client.query("BEGIN; SET LOCAL ROLE bm_app");
+    // Actor and tenant in one statement (PR 5); the same settings as two.
     if (context.tenantId !== undefined) {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [context.tenantId]);
+      await client.query("SELECT set_config('app.actor_id', $1, true), set_config('app.tenant_id', $2, true)", [context.actorId, context.tenantId]);
+    } else {
+      await client.query("SELECT set_config('app.actor_id', $1, true)", [context.actorId]);
     }
     if (context.supportGrantId !== undefined) {
       await client.query("SELECT set_config('app.support_grant_id', $1, true)", [context.supportGrantId]);

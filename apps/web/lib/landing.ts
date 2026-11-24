@@ -1,6 +1,6 @@
 import {
   listGuests, readEbtHistory, readFuelLedger, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readPosRange, readTeamHours, readTeamPay,
-  readVendorDirectory, type DatabasePool, type EbtHistory, type FuelLedgerData, type LotteryPeriod, type PayAdvances, type PncMonth, type PosRange
+  readLandingMoneyOut, type DatabasePool, type EbtHistory, type FuelLedgerData, type LotteryPeriod, type PayAdvances, type PncMonth, type PosRange
 } from "@bm/database";
 import { addDays, monthOf, PRODUCT_LABEL, soldForTank, tankNow, type FuelProduct } from "./fuel-ledger";
 
@@ -51,10 +51,6 @@ const LOOK_BACK = 14;
 const settle = async <T>(promise: Promise<T>): Promise<T | null> => { try { return await promise; } catch { return null; } };
 const minDate = (a: string, b: string) => (a < b ? a : b);
 const monday = (date: string) => { const day = new Date(`${date}T00:00:00Z`).getUTCDay(); return addDays(date, -((day + 6) % 7)); };
-const monthStart = (date: string) => `${monthOf(date)}-01`;
-const shiftMonthStart = (date: string, step: number) => {
-  const value = new Date(`${monthStart(date)}T00:00:00Z`); value.setUTCMonth(value.getUTCMonth() + step); return value.toISOString().slice(0, 10);
-};
 const longDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 const href = (loc: string, date: string, module: string) => `/operations?location=${loc}&date=${date}&module=${module}`;
 const posHref = (loc: string, date: string, tab: "day" | "tills", doc?: string) => `/pos?location=${loc}&date=${date}&tab=${tab}${doc ? `&doc=${doc}` : ""}`;
@@ -96,16 +92,15 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
   const moneyDate = date < today ? date : addDays(today, -1), ranges = windows(date, today);
   const pncMonths = [monthOf(addDays(today, -LOOK_BACK)), monthOf(today), monthOf(date), monthOf(moneyDate)];
   const posFrom = minDate(addDays(today, -LOOK_BACK), addDays(date, -1));
-  const [fuel, lottery, ebt, pnc, hours, pay, monthOut, dayOut, lastOut, pos] = await Promise.all([
+  const [fuel, lottery, ebt, pnc, hours, pay, paidOut, pos] = await Promise.all([
     gas ? settle(readFuelLedger(pool, { sessionId, locationId: loc, throughDate: today })) : Promise.resolve(null),
     gas ? settle(lotteryDays(pool, sessionId, loc, ranges)) : Promise.resolve(null),
     settle(ebtDays(pool, sessionId, loc, ranges)),
     gas ? settle(pncDays(pool, sessionId, loc, pncMonths)) : Promise.resolve(null),
     settle(readTeamHours(pool, { sessionId, locationId: loc, weekStart: monday(date) })),
     settle(readTeamPay(pool, { sessionId, locationId: loc, mode: "current", from: date, through: date })),
-    settle(readVendorDirectory(pool, { sessionId, locationId: loc, from: monthStart(date), through: date, showArchived: true })),
-    settle(readVendorDirectory(pool, { sessionId, locationId: loc, from: date, through: date, showArchived: true })),
-    settle(readVendorDirectory(pool, { sessionId, locationId: loc, from: shiftMonthStart(date, -1), through: addDays(monthStart(date), -1), showArchived: true })),
+    // One read for the money-out box instead of three whole vendor directories (PR 5, migration 181).
+    settle(readLandingMoneyOut(pool, { sessionId, locationId: loc, date })),
     settle(readPosRange(pool, { sessionId, locationId: loc, from: posFrom < addDays(today, -400) ? addDays(today, -400) : posFrom, through: today }))
   ]);
   const backlog = (d: string) => d < today && d >= addDays(today, -LOOK_BACK);
@@ -250,10 +245,8 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
       needs.push({ key: `guest_clock_${guest.id}`, label: "Guest shift closed at access end", tone: "warning",
         detail: `${guest.name} was still clocked in · check hours`, href: `/workforce?location=${loc}`, since: null, days: 0 });
   }
-  const top = monthOut === null ? [] : [...monthOut.vendors.map((v) => ({ name: v.name, cents: v.paid_cents })), ...monthOut.others.map((v) => ({ name: v.name, cents: v.paid_cents }))]
-    .filter((v) => v.cents > 0).sort((a, b) => b.cents - a.cents).slice(0, 3);
-  const moneyOut = monthOut === null || dayOut === null ? null : { today_cents: dayOut.totals.paid_cents, today_cash_cents: dayOut.totals.cash_cents,
-    today_check_cents: dayOut.totals.check_cents, month_cents: monthOut.totals.paid_cents, last_month_cents: lastOut?.totals.paid_cents ?? 0, top };
+  const moneyOut = paidOut === null ? null : { today_cents: paidOut.today_cents, today_cash_cents: paidOut.today_cash_cents,
+    today_check_cents: paidOut.today_check_cents, month_cents: paidOut.month_cents, last_month_cents: paidOut.last_month_cents, top: paidOut.top };
 
   return {
     location_id: loc, name: info.name, type: info.type, timezone: info.timezone, today, date, money_date: moneyDate,

@@ -27,7 +27,7 @@ import { authorizedShellLocations } from "../lib/ui-shell-server";
 import { AccountMenu, LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
 import { activeSupportExpiry } from '../lib/support-ui';
 import { authorizedNavigation } from '../lib/shell-capabilities';
-import { listAccessibleMemberships, listPersonalNotifications } from '@bm/database';
+import { listAccessibleMemberships, readUnreadNotificationCount } from '@bm/database';
 import { Suspense } from 'react';
 import { PageReturn } from './page-return';
 import { employeeReportDuties } from '../lib/report-duties';
@@ -79,11 +79,14 @@ export async function BusinessShell({ active, searchParams, children }: Business
     ? "All Managed Locations"
     : selection.kind === "location" ? selection.location.name : "No active location";
   const selectedLocationIds = locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId);
-  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds,
-    role === 'employee' ? await employeeReportDuties(current.session.session.id, selectedLocationIds) : undefined);
-  const unread = supportActive ? undefined : await listPersonalNotifications(policyPool(), { sessionId: current.session.session.id, limit: 1 })
-    .then(page => page.unread_count > 0 ? `${page.unread_count}${page.unread_capped ? '+' : ''}` : undefined).catch(() => undefined);
-  const businesses = supportActive ? [] : await listAccessibleMemberships(policyPool(), current.session.user.id);
+  // These reads don't depend on each other: run them together (PR 5). The bell needs only its count.
+  const [duties, unread, businesses] = await Promise.all([
+    role === 'employee' ? employeeReportDuties(current.session.session.id, selectedLocationIds) : Promise.resolve(undefined),
+    supportActive ? Promise.resolve(undefined) : readUnreadNotificationCount(policyPool(), current.session.session.id)
+      .then(page => page.unread_count > 0 ? `${page.unread_count}${page.unread_capped ? '+' : ''}` : undefined).catch(() => undefined),
+    supportActive ? Promise.resolve([]) : listAccessibleMemberships(policyPool(), current.session.user.id)
+  ]);
+  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds, duties);
   const owner = role === 'primary_owner' || role === 'partner';
   // Owners and managers: every destination in the sidebar, grouped; notifications live in the top bar.
   const primaryNavigation = navigation.filter(item => item.id !== 'notifications');

@@ -1,5 +1,5 @@
 import {
-  databaseErrorCode, databaseErrorConstraint, decidePosDoc, fixPosDoc, readMyWork, readPosDayGallons, readPosDoc, readPosPage, readPosRange, readPosSetup, reviewPosDoc, savePosFuelNames,
+  databaseErrorCode, databaseErrorConstraint, decidePosDoc, fixPosDoc, readMyWork, readPosReadStates, readPosDayGallons, readPosDoc, readPosPage, readPosRange, readPosSetup, reviewPosDoc, savePosFuelNames,
   savePosSetup, submitPosDoc, type PosGrade, type PosRegister, type PosValues
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
@@ -96,6 +96,16 @@ export async function myWorkGET(request: Request, ctx: Params) {
   if (value instanceof Response) return value;
   if (new URL(request.url).searchParams.size !== 0) return invalid();
   try { return success(await readMyWork(policyPool(), value)); } catch (e) { return refused(e); }
+}
+
+/** GET /pos/reading?ids=a,b: whether these photos are still being read (PR 5; light check instead of the whole page). */
+export async function posReadingGET(request: Request, ctx: Params) {
+  const value = await context(request, ctx.params);
+  if (value instanceof Response) return value;
+  const params = new URL(request.url).searchParams, raw = params.get("ids") ?? "";
+  const ids = raw.split(",").filter((id) => id !== "");
+  if (params.size !== 1 || ids.length === 0 || ids.length > 20 || ids.some((id) => uuidString(id) === null)) return invalid();
+  try { return success({ docs: await readPosReadStates(policyPool(), { ...value, ids }) }); } catch (e) { return refused(e); }
 }
 
 /** GET ?date=YYYY-MM-DD: the day report, the tills and what the person may do. */

@@ -1,4 +1,5 @@
 import { getMyReportDuty, posTillOn } from "@bm/database";
+import { cache } from "react";
 import { policyPool } from "./server-context";
 import { listWorkforcePersonalSchedulePage } from "./workforce-access";
 
@@ -11,6 +12,13 @@ export interface EmployeeReportDuties { readonly pos: boolean; readonly pnc: boo
  * whether the report pages appear in the employee's menu and Home. Uploading is still authorized by the server.
  */
 export async function employeeReportDuties(sessionId: string, locationIds: readonly string[]): Promise<EmployeeReportDuties> {
+  return dutiesOnce(sessionId, locationIds.join(","));
+}
+
+// The menu and Home ask the same question while drawing one page; read it once per page (PR 5).
+const dutiesOnce = cache(async (sessionId: string, joined: string): Promise<EmployeeReportDuties> => readDuties(sessionId, joined === "" ? [] : joined.split(",")));
+
+async function readDuties(sessionId: string, locationIds: readonly string[]): Promise<EmployeeReportDuties> {
   const none = { pos: false, pnc: false };
   if (locationIds.length === 0) return none;
   try {

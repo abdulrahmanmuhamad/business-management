@@ -16,6 +16,8 @@ export const isNotificationKind = (value: string): value is NotificationKind => 
 export interface PersonalNotification {
   readonly id:string; readonly created_at:string; readonly kind:NotificationKind;
   readonly title:string; readonly read:boolean; readonly target_id:string;
+  /** Migration 182: the work it asked for is done (it stays in history), and whether it asks for work at all. */
+  readonly done?:boolean; readonly action?:boolean;
 }
 export interface NotificationDetail extends PersonalNotification {
   readonly href:string|null;
@@ -36,6 +38,17 @@ async function application<T>(pool:DatabasePool,sql:string,values:readonly unkno
 }
 export function listPersonalNotifications(pool:DatabasePool,input:{sessionId:string;afterId?:string;snapshot?:string;limit?:number}) {
   return application<NotificationPage>(pool,'SELECT bm.notification_list($1,$2,$3,$4) AS result',[input.sessionId,input.afterId??null,input.snapshot??null,input.limit??50]);
+}
+export type NotificationFilter='all'|'unread'|'action';
+export interface NotificationFilteredPage extends NotificationPage {readonly action_count:number;readonly action_capped:boolean}
+/** The inbox with a filter and both counts (migration 182). Done notices show under All only. */
+export function listNotificationPage(pool:DatabasePool,input:{sessionId:string;afterId?:string;snapshot?:string;limit?:number;filter:NotificationFilter}) {
+  return application<NotificationFilteredPage>(pool,'SELECT bm.notification_page($1,$2,$3,$4,$5) AS result',[input.sessionId,input.afterId??null,input.snapshot??null,input.limit??50,input.filter]);
+}
+/** Mark all read up to a snapshot (at most 500), or given notices read or unread (Undo). Returns the ones changed. */
+export function markNotifications(pool:DatabasePool,input:{sessionId:string;read:boolean}&({ids:readonly string[];upTo?:never}|{upTo:string;ids?:never})) {
+  return application<{ids:readonly string[];read:boolean}>(pool,'SELECT bm.notification_mark($1,$2::uuid[],$3::bigint,$4) AS result',
+    [input.sessionId,input.ids===undefined?null:[...input.ids],input.upTo??null,input.read]);
 }
 /** The bell's count alone (migration 181): no page of notices and no inbox lock. Same rule as the list. */
 export async function readUnreadNotificationCount(pool:DatabasePool,sessionId:string){

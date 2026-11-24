@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {databaseErrorCode,listPersonalNotifications,personalNotification,notificationPreferences,notificationSubscription,type NotificationDetail} from '@bm/database';
+import {databaseErrorCode,listNotificationPage,markNotifications,readUnreadNotificationCount,personalNotification,notificationPreferences,notificationSubscription,type NotificationDetail} from '@bm/database';
 import {authenticatedContext,policyPool} from './server-context';
 import {requireSameOrigin,requireSameOriginRead,uuidString} from './api-security';
 import {posJsonRequest,posIdempotencyKey,readPosJson} from './pos-api';
@@ -23,15 +23,40 @@ async function current(request:Request){
 }
 export async function notificationsGET(request:Request){
   const c=await current(request);if(c instanceof Response)return c;
-  const q=new URL(request.url).searchParams,limit=q.get('limit')??'50';
-  if(!/^(?:[1-9]|[1-9][0-9]|100)$/u.test(limit)||[...q.keys()].some(k=>!['limit','cursor'].includes(k)||q.getAll(k).length!==1))return error('INVALID_REQUEST',400);
+  const q=new URL(request.url).searchParams,limit=q.get('limit')??'50',filter=q.get('filter')??'all';
+  if(!/^(?:[1-9]|[1-9][0-9]|100)$/u.test(limit)||!['all','unread','action'].includes(filter)||[...q.keys()].some(k=>!['limit','cursor','filter'].includes(k)||q.getAll(k).length!==1))return error('INVALID_REQUEST',400);
   const scope={actorUserId:c.session.user.id,tenantId:c.policy.tenantId??'',locationId:'personal',supportGrantId:null,
-    collection:'notifications.v1',filter:JSON.stringify([c.session.session.id,limit])};
+    collection:'notifications.v1',filter:JSON.stringify(filter==='all'?[c.session.session.id,limit]:[c.session.session.id,limit,filter])};
   try{
     const token=q.get('cursor'),state=token===null?null:parseBoundedCursor(token,boundedCursorSecret(),scope);
     if(token!==null&&(state===null||state.snapshot===null||!/^\d{1,19}$/u.test(state.snapshot)))return error('INVALID_REQUEST',400);
-    const page=await listPersonalNotifications(policyPool(),{sessionId:c.session.session.id,limit:Number(limit),...(state===null?{}:{afterId:state.lastId,snapshot:state.snapshot??''})});
-    return response({items:page.items,next_cursor:page.next_id===null?null:encodeBoundedCursor(boundedCursorSecret(),scope,{lastId:page.next_id,snapshot:page.snapshot}),unread_count:page.unread_count,unread_capped:page.unread_capped});
+    const page=await listNotificationPage(policyPool(),{sessionId:c.session.session.id,limit:Number(limit),filter:filter as 'all'|'unread'|'action',...(state===null?{}:{afterId:state.lastId,snapshot:state.snapshot??''})});
+    return response({items:page.items,next_cursor:page.next_id===null?null:encodeBoundedCursor(boundedCursorSecret(),scope,{lastId:page.next_id,snapshot:page.snapshot}),
+      snapshot:page.snapshot,unread_count:page.unread_count,unread_capped:page.unread_capped,action_count:page.action_count,action_capped:page.action_capped});
+  }catch(e){return failure(e);}
+}
+/** GET /api/v1/me/notifications/unread: the bell's count (PR 6; shared by the bell and the inbox). */
+export async function notificationsUnreadGET(request:Request){
+  const c=await current(request);if(c instanceof Response)return c;
+  if(new URL(request.url).searchParams.size)return error('INVALID_REQUEST',400);
+  try{return response(await readUnreadNotificationCount(policyPool(),c.session.session.id));}catch(e){return failure(e);}
+}
+/**
+ * POST /api/v1/me/notifications/mark: {"read":true,"up_to":"<snapshot>"} marks every unread notice shown up to that
+ * inbox snapshot read (at most 500); {"read":true|false,"ids":[…]} marks those (Undo). Answers with the ones changed.
+ */
+export async function notificationsMarkPOST(request:Request){
+  const c=await current(request);if(c instanceof Response)return c;
+  if(new URL(request.url).searchParams.size||!posJsonRequest(request))return error('INVALID_REQUEST',400);
+  const b=await readPosJson(request).catch(()=>null) as Record<string,unknown>|null;
+  if(b===null||typeof b!=='object'||Array.isArray(b)||typeof b.read!=='boolean')return error('INVALID_REQUEST',400);
+  const keys=Object.keys(b).sort().join(',');
+  const ids=Array.isArray(b.ids)&&b.ids.length>=1&&b.ids.length<=500&&b.ids.every(id=>typeof id==='string'&&uuidString(id)!==null)?b.ids as string[]:null;
+  const upTo=typeof b.up_to==='string'&&/^\d{1,19}$/u.test(b.up_to)?b.up_to:null;
+  try{
+    if(keys==='ids,read'&&ids!==null)return response(await markNotifications(policyPool(),{sessionId:c.session.session.id,read:b.read,ids}));
+    if(keys==='read,up_to'&&upTo!==null&&b.read)return response(await markNotifications(policyPool(),{sessionId:c.session.session.id,read:true,upTo}));
+    return error('INVALID_REQUEST',400);
   }catch(e){return failure(e);}
 }
 export async function notificationItem(request:Request,context:{params:Promise<{notificationId:string}>}){

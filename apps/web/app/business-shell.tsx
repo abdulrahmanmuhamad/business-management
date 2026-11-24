@@ -1,9 +1,9 @@
 import { ThemeToggle } from "./theme-switch";
+import { NotificationBell } from "./notification-bell";
 import {
   AccessBadge,
   AppShell,
   NavigationItem,
-  OutlineIcon,
   RoleBadge,
   Sidebar,
   TopBar
@@ -152,7 +152,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
         <>
           <span className="top-bar__date">{today}</span>
           <ThemeToggle />
-          {hasNotifications ? <a className="header-notifications" href="/notifications" aria-label="Notifications"><OutlineIcon name="notifications" /></a> : null}
+          {hasNotifications ? <NotificationBell {...(unread === undefined ? {} : { initial: unread })} /> : null}
           <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
             businesses={businesses.map(business => ({ tenantId: business.tenantId, role: business.role }))}
             selectedTenant={current.policy.tenantId ?? ''} support={supportActive} />

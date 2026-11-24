@@ -5,11 +5,16 @@ import type {PersonalNotification,NotificationDetail,NotificationPreferences} fr
 import {useAuthorizedRead,authorityLost} from '../use-authorized-read';
 import {apiGet,apiSend,ApiRequestError,displayMoney,idempotencyKey} from '../module-client-utils';
 import {useSupportAuthority} from '../support-context';
+import {announceNoticesChanged,NOTICES_CHANGED,TAB_ID} from '../notification-bell';
 
-interface Page {readonly items:readonly PersonalNotification[];readonly next_cursor:string|null;readonly unread_count:number;readonly unread_capped:boolean}
+interface Page {readonly items:readonly PersonalNotification[];readonly next_cursor:string|null;readonly snapshot?:string;readonly unread_count:number;readonly unread_capped:boolean;readonly action_count?:number;readonly action_capped?:boolean}
+type Filter='all'|'unread'|'action';
+const filterNames:Record<Filter,string>={all:'All',unread:'Unread',action:'Needs action'};
 export function NotificationsClient({pushPublicKey,notificationContext,managerPersonalWorkspace=false}:{readonly pushPublicKey:string;readonly notificationContext:string;readonly managerPersonalWorkspace?:boolean}){
-  const authority=useSupportAuthority(),[cursor,setCursor]=useState<string|null>(null);
-  const list=useAuthorizedRead<Page>(`/api/v1/me/notifications?limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,notificationContext);
+  const authority=useSupportAuthority(),[cursor,setCursor]=useState<string|null>(null),[filter,setFilter]=useState<Filter>('all');
+  // Owner, 23 Nov 2026 (Codex NTF-01): All, Unread or Needs action. Done notices stay under All, marked Done.
+  const list=useAuthorizedRead<Page>(`/api/v1/me/notifications?limit=20${filter==='all'?'':`&filter=${filter}`}${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,notificationContext);
+  const [undo,setUndo]=useState<readonly string[]|null>(null);
   const prefs=useAuthorizedRead<NotificationPreferences>('/api/v1/me/notification-preferences',notificationContext);
   const [readFailed,setReadFailed]=useState<{id:string;target:string}|null>(null),[selection,setSelection]=useState<{detail:NotificationDetail;source:Page|null}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[denied,setDenied]=useState(false),[uncertain,setUncertain]=useState(false),[pushState,setPushState]=useState('Checking browser support…');
   const lost=denied||list.denied||prefs.denied;
@@ -20,6 +25,26 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   const focusDetail=useCallback((node:HTMLElement|null)=>node?.focus(),[]);
   useEffect(()=>{const ref=life;return()=>{ref.current++;};},[]);
   useEffect(()=>{const update=()=>setPushState(!('Notification' in window)||!('serviceWorker' in navigator)||!('PushManager' in window)?'Browser push is unsupported here.':Notification.permission==='denied'?'Browser permission is denied. Change it in browser settings before opting in.':Notification.permission==='granted'?'Browser permission is granted. Use Enable push to register this account.':'Browser push is off. Permission is requested only when you choose Enable push.');const timer=window.setTimeout(update,0);window.addEventListener('focus',update);return()=>{window.clearTimeout(timer);window.removeEventListener('focus',update);};},[]);
+  // Another tab changed the inbox: read it again so both show the same (Codex NTF-01).
+  const refreshList=list.refresh;
+  useEffect(()=>{let channel:BroadcastChannel|undefined;try{channel=new BroadcastChannel(NOTICES_CHANGED);channel.onmessage=(event:MessageEvent)=>{if(event.data!==TAB_ID)void refreshList();};}catch{channel=undefined;}return()=>channel?.close();},[refreshList]);
+  /** Mark all read: every unread notice shown since the inbox was opened (at most 500), with Undo. */
+  async function markAll(page:Page){
+    if(lock.current||page.snapshot===undefined)return;
+    lock.current=true;setBusy(true);setMessage('Saving…');setUndo(null);
+    try{const done=await apiSend<{ids:readonly string[]}>('/api/v1/me/notifications/mark','POST',{read:true,up_to:page.snapshot},idempotencyKey('notifications-all'),authority,notificationContext);
+      setMessage(done.ids.length===0?'Nothing to mark.':`Marked ${done.ids.length} read.`);setUndo(done.ids.length===0?null:done.ids);announceNoticesChanged();await list.refresh();}
+    catch(e){if(authorityLost(e)){setDenied(true);setMessage('Access was removed. Protected content has been cleared.');}else setMessage('Couldn’t mark them read. Try again.');}
+    finally{lock.current=false;setBusy(false);}
+  }
+  async function undoAll(ids:readonly string[]){
+    if(lock.current)return;
+    lock.current=true;setBusy(true);setMessage('Saving…');
+    try{await apiSend('/api/v1/me/notifications/mark','POST',{read:false,ids},idempotencyKey('notifications-undo'),authority,notificationContext);
+      setUndo(null);setMessage('Marked unread again.');announceNoticesChanged();await list.refresh();}
+    catch{setMessage('Couldn’t undo. Try again.');}
+    finally{lock.current=false;setBusy(false);}
+  }
   useEffect(()=>{if(list.denied||prefs.denied){pending.current=null;detailGeneration.current++;}},[list.denied,prefs.denied]);
   function destination(detail:NotificationDetail):string|null{
     const href=detail.href;if(!href)return null;
@@ -43,7 +68,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
     const saved=await apiSend(`/api/v1/me/notifications/${id}`,'PATCH',{read:true},idempotencyKey('notification-read'),authority,notificationContext).then(()=>true,()=>false);
     if(g!==detailGeneration.current||l!==life.current)return;
     if(!saved){setMessage('Couldn’t mark this notice as read.');setReadFailed({id,target});return;}
-    window.location.assign(target);
+    announceNoticesChanged();window.location.assign(target);
   }
   async function mutate(path?:string,body?:object,method:'PATCH'|'POST'|'DELETE'='PATCH'){
     if(lock.current)return false;
@@ -51,7 +76,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
     const command=pending.current,l=life.current;lock.current=true;setBusy(true);setMessage('Saving…');
     try{
       await apiSend(command.path,command.method,command.body,command.key,authority,notificationContext);
-      if(l!==life.current)return false;pending.current=null;setUncertain(false);setSelection(null);setMessage('Saved.');await Promise.all([list.refresh(),prefs.refresh()]);return true;
+      if(l!==life.current)return false;pending.current=null;setUncertain(false);setSelection(null);setMessage('Saved.');if(command.path.startsWith('/api/v1/me/notifications/'))announceNoticesChanged();await Promise.all([list.refresh(),prefs.refresh()]);return true;
     }catch(e){
       if(l!==life.current)return false;
       if(authorityLost(e)){pending.current=null;setUncertain(false);setSelection(null);setDenied(true);setMessage('Access was removed. Protected content has been cleared.');void list.refresh();}
@@ -100,14 +125,18 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   }
   const visible=!lost?list.data:null,p=prefs.data;
   return <div className="module-stack"><section className="module-hero"><p className="module-eyebrow">Personal inbox</p><h1>Notifications</h1>
-    <p>{visible?`${visible.unread_count}${visible.unread_capped?'+':''} unread`:'Unread count unavailable'}</p><p>Only notifications you can currently access appear here.</p><a className="text-link" href="#notification-preferences">Notification preferences</a></section>
+    <p>{visible?`${visible.unread_count}${visible.unread_capped?'+':''} unread`:'Unread count unavailable'}</p>
+    {visible&&(visible.action_count??0)>0?<p>{`${visible.action_count}${visible.action_capped?'+':''} need${visible.action_count===1&&!visible.action_capped?'s':''} action`}</p>:null}<p>Only notifications you can currently access appear here.</p><a className="text-link" href="#notification-preferences">Notification preferences</a></section>
     <p role="status" aria-live="polite">{message}</p>
     {readFailed&&!lost?<div className="button-cluster"><button className="module-button module-button--secondary" type="button" onClick={()=>void markAndGo(readFailed.id,readFailed.target)}>Try again</button><a className="button-link button-link--secondary" href={readFailed.target}>Open without marking read</a></div>:null}
     {uncertain&&!busy&&!lost?<button className="module-button module-button--secondary" type="button" onClick={()=>void mutate()}>Retry same change</button>:null}
+    <div className="button-cluster" role="group" aria-label="Show">{(['all','unread','action'] as const).map(f=><button key={f} type="button" className={`module-button ${filter===f?'':'module-button--secondary'}`} aria-pressed={filter===f} onClick={()=>{setFilter(f);setCursor(null);setSelection(null);setUndo(null);}}>{filterNames[f]}</button>)}
+      {visible&&visible.unread_count>0?<button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void markAll(visible)}>Mark all read</button>:null}
+      {undo?<button className="module-button module-button--secondary" type="button" disabled={busy} onClick={()=>void undoAll(undo)}>Undo</button>:null}</div>
     {list.loading?<><p role="status">Loading notifications…</p><Skeleton lines={4}/></>:null}
     {list.error?<div role="alert"><p>{list.error}</p><button className="module-button module-button--secondary" type="button" onClick={()=>void list.refresh()}>Retry inbox</button></div>:null}
-    {visible?.items.length===0?<p>No notifications to show.</p>:null}
-    {visible?<ul className="module-stack notification-list" aria-label="Your notifications">{visible.items.map(n=><li key={n.id} className="module-card"><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy} onClick={event=>void open(n.id,event.currentTarget)}>{n.title}{n.read?'':' — Unread'}</button><p><time dateTime={n.created_at}>{new Date(n.created_at).toLocaleString()}</time></p>
+    {visible?.items.length===0?<p>{filter==='all'?'No notifications to show.':filter==='unread'?'Nothing unread.':'Nothing needs your action.'}</p>:null}
+    {visible?<ul className="module-stack notification-list" aria-label="Your notifications">{visible.items.map(n=><li key={n.id} className="module-card"><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy} onClick={event=>void open(n.id,event.currentTarget)}>{n.title}{n.done?' — Done':n.read?'':' — Unread'}</button><p><time dateTime={n.created_at}>{new Date(n.created_at).toLocaleString()}</time></p>
       <button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void mutate(`/api/v1/me/notifications/${n.id}`,{read:!n.read})}>Mark {n.read?'unread':'read'}</button></li>)}</ul>:null}
     <div>{cursor?<button className="module-button module-button--secondary" type="button" onClick={()=>{setCursor(null);setSelection(null);}}>Newest notifications</button>:null}{visible?.next_cursor?<button className="module-button module-button--secondary" type="button" disabled={list.loading} onClick={()=>{setCursor(visible.next_cursor);setSelection(null);}}>Older notifications</button>:null}</div>
     {selected&&!lost?<section ref={focusDetail} tabIndex={-1} className="module-card" aria-label="Notification detail"><h2>{selected.title}</h2>

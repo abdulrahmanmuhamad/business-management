@@ -1277,3 +1277,6 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 .pos-waiting p, .pos-waiting ul { margin: 0; }
 .pos-waiting ul { padding-left: 18px; display: grid; gap: 4px; }
 .pos-link { font: inherit; padding: 0; min-height: 0; border: 0; background: none; color: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+/* The bell's unread count (owner, 23 Nov 2026; Codex NTF-01): on phone and desktop. */
+.header-notifications { position: relative; }
+.header-notifications__count { position: absolute; top: -0.3rem; right: -0.35rem; min-width: 1.15rem; height: 1.15rem; padding: 0 0.3rem; border-radius: 999px; background: #c62828; color: #fff; font-size: 0.7rem; font-weight: 700; line-height: 1.15rem; text-align: center; }

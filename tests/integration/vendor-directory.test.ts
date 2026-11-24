@@ -119,7 +119,8 @@ describe("Vendors page", () => {
     expect(await readLandingMoneyOut(pool, { sessionId: w.owner.sessionId, locationId: w.a, date: "2026-09-17" })).toEqual({
       today_cents: day.totals.paid_cents, today_cash_cents: day.totals.cash_cents, today_check_cents: day.totals.check_cents,
       month_cents: month.totals.paid_cents, last_month_cents: last.totals.paid_cents, top });
-    expect(top.map((v) => v.name)).toEqual(["Coca-Cola", "Joe's Plumbing", "Pepsi"]);
+    // Both spellings of the Other payee are one payee; which spelling shows depends on the database's sort order.
+    expect(top.map((v) => v.name.toLowerCase())).toEqual(["coca-cola", "joe's plumbing", "pepsi"]);
     // The same people may read it: an employee may not.
     const employee = await manager(w, w.a, "employee", false);
     await expect(readLandingMoneyOut(pool, { sessionId: employee.sessionId, locationId: w.a, date: "2026-09-17" })).rejects.toMatchObject(code("BM404"));

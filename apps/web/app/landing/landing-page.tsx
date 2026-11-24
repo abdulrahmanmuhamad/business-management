@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiGet } from '../module-client-utils';
+import { MyWorkCard } from '../my-work';
 import { OwnerConfirmationQueue } from '../owner-confirmation-queue';
 import { SalesChart } from './sales-chart';
 import type { LandingLocation, LandingNeed } from '../../lib/landing';
@@ -259,6 +260,13 @@ export function LandingPage(props: Props) {
       .catch(() => { if (live) setProblem('The overview is unavailable right now.'); });
     return () => { live = false; };
   }, [props.selection, date, attempt]);
+  // Codex DASH-05: load again when the page is back on screen (another tab, the phone unlocked, back/forward).
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === 'visible') setAttempt((value) => value + 1); };
+    const shown = (event: PageTransitionEvent) => { if (event.persisted) again(); };
+    window.addEventListener('focus', again); window.addEventListener('pageshow', shown); document.addEventListener('visibilitychange', again);
+    return () => { window.removeEventListener('focus', again); window.removeEventListener('pageshow', shown); document.removeEventListener('visibilitychange', again); };
+  }, []);
   const all = props.selection === 'all';
   const item = !all ? data?.locations[0] ?? null : null;
   const today = data?.locations[0]?.today ?? props.initialDate;
@@ -295,6 +303,8 @@ export function LandingPage(props: Props) {
       </div>
       <AllLocations data={data} owner={props.owner} />
     </>}
+    {/* A manager on a shift sees their own tasks apart from the team's (Codex DASH-01). */}
+    {!all && <MyWorkCard key={props.selection} locationId={props.selection} heading="My work · your shift" hideWhenEmpty />}
     {loaded && !all && item !== null && <OneLocation item={item} owner={props.owner} />}
     {props.owner && <OwnerConfirmationQueue />}
   </div>;

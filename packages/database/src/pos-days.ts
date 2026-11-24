@@ -143,3 +143,26 @@ export interface PosRangeWaiting { readonly id: string; readonly kind: "day" | "
 export interface PosRange { readonly pay_ok: boolean; readonly manage: boolean; readonly today: string; readonly alert_minor_units: number | null; readonly days: readonly PosRangeDay[]; readonly tills: readonly PosRangeTill[]; readonly waiting: readonly PosRangeWaiting[] }
 export const readPosRange = (pool: DatabasePool, input: Place & { readonly from: string; readonly through: string }) =>
   call<PosRange>(pool, "SELECT bm.pos_range($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.locationId, input.from, input.through]);
+
+/**
+ * "My work" (owner, 23 Nov 2026; Codex DASH-01, migration 180): what the signed-in person still owes on their own
+ * published shifts at one store, each task for its own date. No whole-store status and no monthly fuel variance.
+ */
+export type MyWorkState = "todo" | "reading" | "check" | "sent" | "done";
+export interface MyWorkItem {
+  readonly key: string; readonly kind: "pos_day" | "pos_till" | "pnc" | "ebt" | "fuel"; readonly date: string;
+  readonly shift?: string; readonly register?: number; readonly state: MyWorkState;
+  /** Why a report is with a manager, or why a PNC receipt must be sent again. */
+  readonly note?: "rescan" | "flagged" | "unreadable" | null;
+  readonly due_at: string; readonly phase: "later" | "now" | "ended"; readonly doc_id?: string | null;
+  /** Fuel: the grades whose tank closing is not entered yet. */
+  readonly missing?: readonly string[];
+}
+export interface MyWork {
+  readonly today: string; readonly timezone: string; readonly as_of: string; readonly location_type: "gas_station" | "restaurant";
+  readonly duties: { readonly pos: boolean; readonly pnc: boolean };
+  readonly shifts: readonly { readonly id: string; readonly date: string; readonly phase: "later" | "now" | "ended"; readonly label: string; readonly starts_at: string; readonly ends_at: string }[];
+  readonly items: readonly MyWorkItem[];
+}
+export const readMyWork = (pool: DatabasePool, input: Place) =>
+  call<MyWork>(pool, "SELECT bm.my_work($1,$2) AS result", [input.sessionId, input.locationId]);

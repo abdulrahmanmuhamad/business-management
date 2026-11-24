@@ -45,7 +45,7 @@ interface DayDetail {
 }
 
 export const pncMoney = (cents: number) => `$${(Math.abs(cents) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-/** Drops minus receipt, with a sign: "−$40.00", "+$20.00", "$0.00". */
+/** Receipt minus drops, with a sign: "−$40.00", "+$20.00", "$0.00" (owner, 22 Nov 2026; FIN-01). */
 export const pncDifference = (cents: number) => cents === 0 ? "$0.00" : `${cents < 0 ? "−" : "+"}${pncMoney(cents)}`;
 const dayName = (date: string, options: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
@@ -91,7 +91,7 @@ export function pncMonthTotals(days: readonly Day[]) {
   const receipts = withReceipt.reduce((sum, day) => sum + (day.receipt?.total_cents ?? 0), 0);
   const drops = withReceipt.reduce((sum, day) => sum + day.drops_cents, 0);
   const count = (status: Status) => days.filter((day) => day.status === status).length;
-  return { receipts, drops, difference: drops - receipts, days: withReceipt.length, matched: count("matched"),
+  return { receipts, drops, difference: receipts - drops, days: withReceipt.length, matched: count("matched"),
     difference_days: count("difference"), explained: count("explained"), missing: count("no_receipt") };
 }
 
@@ -202,7 +202,7 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
             <td className="pnc-num">{pncDifference(totals.difference)}</td><td /></tr></tfoot>
         </table>
       </div>}
-      <p className="field-note">Difference = PNC Safe drops minus the receipt. “−” means less was entered in the app than the safe counted. The month totals compare only days with a receipt.
+      <p className="field-note">Difference = the PNC receipt minus the PNC Safe drops. “+” means the receipt is higher than what was entered in the app. The month totals compare only days with a receipt.
         {" "}<button type="button" className="text-link pnc-days__csv" onClick={download}>Download CSV</button>
         {data.owner && <>{" · "}<a className="text-link" href={`/settings?location=${locationId}#pnc-source`}>PNC setup</a></>}</p>
     </>}
@@ -278,7 +278,7 @@ function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved }: {
             <th scope="row">{row.person}</th>
             {detail.cashiers_read && <td className="pnc-num">{row.receipt_cents === null ? "—" : pncMoney(row.receipt_cents)}</td>}
             <td className="pnc-num">{pncMoney(row.drops_cents)}</td>
-            {detail.cashiers_read && <td className={`pnc-num ${row.receipt_cents !== null && row.drops_cents !== row.receipt_cents ? "pnc-text-bad" : ""}`}>{row.receipt_cents === null ? "—" : pncDifference(row.drops_cents - row.receipt_cents)}</td>}
+            {detail.cashiers_read && <td className={`pnc-num ${row.receipt_cents !== null && row.drops_cents !== row.receipt_cents ? "pnc-text-bad" : ""}`}>{row.receipt_cents === null ? "—" : pncDifference(row.receipt_cents - row.drops_cents)}</td>}
           </tr>)}</tbody></table>
         {detail.cashiers_read
           ? <p className="field-note">Receipt amounts come from the cashier lines printed on the receipt. The owner links each printed name to a person in PNC setup.</p>

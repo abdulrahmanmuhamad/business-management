@@ -50,14 +50,14 @@ for (const width of [1280, 390]) test(`PNC: owner sets up the safe, the receipt 
     const result = page.getByRole("region", { name: "Add receipt photo" });
     await expect(result.getByText("D000012", { exact: true })).toBeVisible();
     await expect(result.getByText("$1,234.56", { exact: true })).toBeVisible();
-    await expect(result.getByText(/PNC Safe drops \$1,234\.16 · difference −\$0\.40/u)).toBeVisible();
+    await expect(result.getByText(/PNC Safe drops \$1,234\.16 · difference \+\$0\.40/u)).toBeVisible();
 
     await page.getByRole("button", { name: "Previous month" }).click();
     await expect(page.getByText("October 2026", { exact: true })).toBeVisible();
     const stats = page.getByLabel("October 2026 so far");
     await expect(stats).toContainText("$1,234.56");
     await expect(stats).toContainText("$1,234.16");
-    await expect(stats).toContainText("−$0.40");
+    await expect(stats).toContainText("+$0.40");
     const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Wednesday, October 14, 2026: details" }) });
     await expect(row).toContainText("D000012");
     await expect(row).toContainText("Needs a reason");
@@ -67,7 +67,7 @@ for (const width of [1280, 390]) test(`PNC: owner sets up the safe, the receipt 
     await page.getByRole("button", { name: "Wednesday, October 14, 2026: details" }).click();
     const dialog = page.getByRole("dialog", { name: "Wednesday, October 14, 2026" });
     await expect(dialog).toContainText("Tue 10:00 PM → Wed 10:00 PM · Report D000012");
-    await expect(dialog.getByText("−$0.40", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("+$0.40", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("region", { name: "PNC Safe drops in this day" }).getByRole("listitem")).toHaveCount(2);
     await expect(dialog.getByRole("img", { name: "PNC receipt" })).toBeVisible();
     expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
@@ -81,8 +81,8 @@ for (const width of [1280, 390]) test(`PNC: owner sets up the safe, the receipt 
     await page.getByRole("button", { name: "Download CSV" }).click();
     const file = await download;
     const text = await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks as Buffer[]).toString("utf8"));
-    expect(text).toContain("2026-10-14,D000012,1234.56,1234.16,-0.40,Explained,Forty cents were not entered");
-    expect(text).toContain("Month to date,,1234.56,1234.16,-0.40");
+    expect(text).toContain("2026-10-14,D000012,1234.56,1234.16,0.40,Explained,Forty cents were not entered");
+    expect(text).toContain("Month to date,,1234.56,1234.16,0.40");
   } finally { await context.close(); await close(); }
 });
 

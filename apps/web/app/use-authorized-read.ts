@@ -32,10 +32,13 @@ export function useAuthorizedRead<T>(url: string,notificationContext?:string) {
     // the server; it checks again as soon as it is back on screen.
     const tick = () => { if (document.visibilityState === 'visible') focus(); };
     const timer = window.setInterval(tick, 30_000);
+    // Back/forward can show the page from the browser's cache; check again then too (Codex DASH-05).
+    const shown = (event: PageTransitionEvent) => { if (event.persisted) focus(); };
     window.addEventListener('focus', focus);
+    window.addEventListener('pageshow', shown);
     document.addEventListener('visibilitychange', tick);
     const ref = generation;
-    return () => { ref.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', tick); };
+    return () => { ref.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('pageshow', shown); document.removeEventListener('visibilitychange', tick); };
   }, [refresh]);
   return { ...(result.url === url ? result : { data: null, error: '', denied: false, loading: true }), refresh };
 }

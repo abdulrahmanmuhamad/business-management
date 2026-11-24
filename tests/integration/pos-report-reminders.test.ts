@@ -163,7 +163,8 @@ describe("POS report reminders (Phase 4 step 4b)", () => {
     expect(due).toHaveLength(1);
     expect(due[0]?.title).toBe("POS report due before your shift ends");
     const detail = await personalNotification(pool, { sessionId: p("ending").session, id: due[0]?.id ?? "" });
-    expect(detail.href).toBe(`/pos?location=${main.location}`);
+    // The reminder opens the POS page on its own date (NTF-03, migration 180).
+    expect(detail.href).toMatch(new RegExp(`^/pos\\?location=${main.location}&date=\\d{4}-\\d{2}-\\d{2}&tab=day$`, "u"));
     for (const name of ["later", "pnc", "yesterday", "manager"]) expect(await notices(p(name), "pos_report_due")).toHaveLength(0);
     expect(await notices(main.owner, "pos_report_due")).toHaveLength(0);
   });

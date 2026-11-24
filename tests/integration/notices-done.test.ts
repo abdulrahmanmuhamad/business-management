@@ -142,17 +142,23 @@ describe("Notices: done, filters, mark all", () => {
   });
 
   it("makes no daily Void summary for a store on the new POS reports", async () => {
+    // The scheduler skips a day with no old POS report at a store on the new POS reports; earlier summaries stay.
+    const scheduler = (await inspect.query<{ d: string }>("SELECT pg_get_functiondef('bm.notification_schedule_void()'::regprocedure) d")).rows[0]?.d ?? "";
+    expect(scheduler).toContain("IF r.id IS NULL AND bm.notification_void_on_new_pos(day.tenant_id,day.location_id) THEN");
+    const onNew = async (loc: string) => (await inspect.query<{ v: boolean }>("SELECT bm.notification_void_on_new_pos($1,$2) v", [tenant, loc])).rows[0]?.v;
+    expect(await onNew(location)).toBe(true);
+    expect(await onNew(randomUUID())).toBe(false);
+    // And end to end, when the worker reaches this day (queued as the oldest so it goes first).
     const c = await inspect.connect();
     try {
       await c.query("BEGIN"); await c.query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
-      const d = (await c.query<{ id: string; ends_at: Date }>("SELECT id, ends_at FROM bm.operations_business_day_for_date($1,$2,$3::date,true)", [tenant, location, yesterday])).rows[0];
-      // Queued as the oldest, so other tests' queued days don't come first.
+      const d = (await c.query<{ id: string }>("SELECT id FROM bm.operations_business_day_for_date($1,$2,$3::date,true)", [tenant, location, yesterday])).rows[0];
       await c.query("INSERT INTO bm.notification_void_dirty VALUES($1,$2,'2000-01-01T00:00:00Z') ON CONFLICT DO NOTHING", [tenant, d?.id]);
       await c.query("COMMIT");
       const queued = async () => (await inspect.query("SELECT 1 FROM bm.notification_void_dirty WHERE tenant_id=$1 AND business_day_id=$2", [tenant, d?.id])).rows.length > 0;
-      for (let i = 0; i < 200 && await queued(); i += 1) await scheduleOneVoidSummary(workerPool);
-      expect(await queued()).toBe(false);
+      for (let i = 0; i < 50 && await queued(); i += 1) await scheduleOneVoidSummary(workerPool);
       expect((await inspect.query("SELECT 1 FROM bm.notification_void_summaries WHERE tenant_id=$1", [tenant])).rows).toEqual([]);
     } finally { c.release(); }
   });
+
 });

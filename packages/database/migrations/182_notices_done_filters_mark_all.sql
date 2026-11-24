@@ -58,6 +58,13 @@ BEGIN
   RETURN false;
 END $$;
 
+-- A store on the new POS reports (set up, or any report sent): no Void figure there, so no new Void summary.
+CREATE FUNCTION bm.notification_void_on_new_pos(t uuid, loc uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT EXISTS (SELECT 1 FROM bm.pos_settings ps WHERE ps.tenant_id = t AND ps.location_id = loc)
+      OR EXISTS (SELECT 1 FROM bm.pos_docs pd WHERE pd.tenant_id = t AND pd.location_id = loc)
+$$;
+
 DO $patch$
 DECLARE original text; anchor text; replacement text; pairs text[][]; i integer;
 BEGIN
@@ -97,8 +104,7 @@ END');
   anchor := ' DELETE FROM bm.notification_void_dirty WHERE tenant_id=dirty.tenant_id AND business_day_id=dirty.business_day_id;';
   IF (length(original) - length(replace(original, anchor, ''))) / length(anchor) <> 1 THEN RAISE EXCEPTION 'Unexpected notification_schedule_void definition'; END IF;
   EXECUTE replace(original, anchor, anchor || '
- IF r.id IS NULL AND (EXISTS(SELECT 1 FROM bm.pos_settings ps WHERE ps.tenant_id=day.tenant_id AND ps.location_id=day.location_id)
-   OR EXISTS(SELECT 1 FROM bm.pos_docs pd WHERE pd.tenant_id=day.tenant_id AND pd.location_id=day.location_id)) THEN
+ IF r.id IS NULL AND bm.notification_void_on_new_pos(day.tenant_id,day.location_id) THEN
   RETURN jsonb_build_object(''status'',''processed'');
  END IF;');
 END $patch$;
@@ -170,6 +176,8 @@ DO $own$
 BEGIN
   ALTER FUNCTION bm.notification_action_kinds() OWNER TO bm_queue_executor;
   REVOKE ALL ON FUNCTION bm.notification_action_kinds() FROM PUBLIC, bm_app, bm_worker;
+  ALTER FUNCTION bm.notification_void_on_new_pos(uuid, uuid) OWNER TO bm_queue_executor;
+  REVOKE ALL ON FUNCTION bm.notification_void_on_new_pos(uuid, uuid) FROM PUBLIC, bm_app, bm_worker;
   ALTER FUNCTION bm.notification_done(bm.notification_inbox) OWNER TO bm_queue_executor;
   REVOKE ALL ON FUNCTION bm.notification_done(bm.notification_inbox) FROM PUBLIC, bm_app, bm_worker;
   ALTER FUNCTION bm.notification_visible(bm.notification_inbox) OWNER TO bm_queue_executor;

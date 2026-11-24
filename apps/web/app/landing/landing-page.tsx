@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiGet } from '../module-client-utils';
@@ -261,9 +261,15 @@ export function LandingPage(props: Props) {
     return () => { live = false; };
   }, [props.selection, date, attempt]);
   // Codex DASH-05: load again when the page is back on screen (another tab, the phone unlocked, back/forward).
+  // PR 5: one reload per return, and not within 15 s of the last one (focus and visibilitychange fire together).
+  const lastLoad = useRef(0);
   useEffect(() => {
-    const again = () => { if (document.visibilityState === 'visible') setAttempt((value) => value + 1); };
-    const shown = (event: PageTransitionEvent) => { if (event.persisted) again(); };
+    if (lastLoad.current === 0) lastLoad.current = Date.now();
+    const again = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastLoad.current < 15_000) return;
+      lastLoad.current = Date.now(); setAttempt((value) => value + 1);
+    };
+    const shown = (event: PageTransitionEvent) => { if (event.persisted) { lastLoad.current = 0; again(); } };
     window.addEventListener('focus', again); window.addEventListener('pageshow', shown); document.addEventListener('visibilitychange', again);
     return () => { window.removeEventListener('focus', again); window.removeEventListener('pageshow', shown); document.removeEventListener('visibilitychange', again); };
   }, []);

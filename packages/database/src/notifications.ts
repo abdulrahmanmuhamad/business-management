@@ -37,6 +37,10 @@ async function application<T>(pool:DatabasePool,sql:string,values:readonly unkno
 export function listPersonalNotifications(pool:DatabasePool,input:{sessionId:string;afterId?:string;snapshot?:string;limit?:number}) {
   return application<NotificationPage>(pool,'SELECT bm.notification_list($1,$2,$3,$4) AS result',[input.sessionId,input.afterId??null,input.snapshot??null,input.limit??50]);
 }
+/** The bell's count alone (migration 181): no page of notices and no inbox lock. Same rule as the list. */
+export async function readUnreadNotificationCount(pool:DatabasePool,sessionId:string){
+  return application<{unread_count:number;unread_capped:boolean}>(pool,'SELECT bm.notification_unread($1) AS result',[sessionId]);
+}
 export function personalNotification(pool:DatabasePool,input:{sessionId:string;id:string;read?:boolean}) {
   return application<NotificationDetail>(pool,'SELECT bm.notification_detail($1,$2,$3) AS result',[input.sessionId,input.id,input.read??null]);
 }

@@ -67,13 +67,31 @@ export function PosReports({ locationId, locationName, date: givenDate, standalo
     catch (error) { setFailed(errorText(error)); }
   }, [base, date]);
   useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
-  // While a report is being read, check again every few seconds (not while the page is hidden).
-  const reading = page !== null && [page.day, page.day_pending, ...page.tills, ...page.my_tills, ...(page.tills_pending ?? [])].some((doc) => doc?.state === "reading");
+  // While a report is being read, check every 3 seconds whether the reading finished (not while the page is hidden).
+  // PR 5: the check asks only for those reports' state; the whole page reloads once one has finished. Reports the
+  // check can't answer for (someone else's) fall back to a whole-page reload every 15 seconds, and the whole page
+  // still reloads every 30 seconds so a slow reading shows as slow.
+  const readingIds = page === null ? "" : [page.day, page.day_pending, ...page.tills, ...page.my_tills, ...(page.tills_pending ?? [])]
+    .filter((doc) => doc?.state === "reading").map((doc) => doc?.id ?? "").filter((id) => id !== "").slice(0, 20).join(",");
   useEffect(() => {
-    if (!reading) return;
-    const timer = window.setInterval(() => { if (window.document.visibilityState === "visible") void load(); }, 3000);
+    if (readingIds === "") return;
+    let busy = false, lastFull = Date.now();
+    const timer = window.setInterval(() => {
+      if (busy || window.document.visibilityState !== "visible") return;
+      busy = true;
+      void apiGet<{ docs: readonly { id: string; read_state: string }[] }>(`${base}/reading?ids=${readingIds}`)
+        .then((result) => {
+          const ids = readingIds.split(","), known = new Map(result.docs.map((doc) => [doc.id, doc.read_state]));
+          const finished = ids.some((id) => known.has(id) && known.get(id) !== "reading");
+          const unknown = ids.some((id) => !known.has(id));
+          if (finished || (unknown && Date.now() - lastFull >= 15_000) || Date.now() - lastFull >= 30_000) { lastFull = Date.now(); return load(); }
+          return undefined;
+        })
+        .catch(() => { if (Date.now() - lastFull >= 15_000) { lastFull = Date.now(); return load(); } return undefined; })
+        .finally(() => { busy = false; });
+    }, 3000);
     return () => window.clearInterval(timer);
-  }, [reading, load]);
+  }, [readingIds, base, load]);
   useEffect(() => {
     if (focusDoc === undefined || page === null) return;
     window.document.querySelector(`[data-doc="${CSS.escape(focusDoc)}"]`)?.scrollIntoView({ block: "center" });

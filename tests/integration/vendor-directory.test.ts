@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, archiveVendor, assignLocation, createDatabasePool, createPayout, createTenantFoundation, delegatePermission, deleteVendor,
-  listPermanentVendors, provisionIdentity, provisionTenantPrimaryOwner, readVendorDirectory, readVendorPayouts, saveVendor, type CreatePayoutInput
+  listPermanentVendors, provisionIdentity, provisionTenantPrimaryOwner, readLandingMoneyOut, readVendorDirectory, readVendorPayouts, saveVendor, type CreatePayoutInput
 } from "@bm/database";
 
 // Owner, 14 Nov 2026: the Vendors page. One vendor list for the business; add to many locations at once; rename, archive and
@@ -97,6 +97,33 @@ describe("Vendors page", () => {
     expect(detail.by_location).toHaveLength(2);
     const other = await readVendorPayouts(pool, { sessionId: w.owner.sessionId, vendorId: null, otherName: " joe's plumbing", locationId: null, from: "2026-09-01", through: "2026-09-30" });
     expect(other.totals.amount_cents).toBe(30000);
+  });
+
+  it("Home's money-out box in one read matches the three vendor directory reads it replaces (PR 5)", async () => {
+    const w = await world();
+    const coke = (await save(w.owner.sessionId, "Coca-Cola", [w.a])).vendor, pepsi = (await save(w.owner.sessionId, "Pepsi", [w.a])).vendor;
+    const cents = (minorUnits: string) => ({ currency: "USD", minorUnits });
+    await payout(w, { method: "Check", checkNumber: "2001", amount: cents("100000"), vendor: { kind: "permanent", vendorId: coke.id }, invoiceNumber: "C1" });
+    await payout(w, { method: "Cash", amount: cents("2500"), vendor: { kind: "permanent", vendorId: pepsi.id }, invoiceNumber: "P1" });
+    await payout(w, { occurredAt: "2026-09-03T12:00:00-04:00", method: "Cash", amount: cents("40000"), vendor: { kind: "other", otherName: "Joe's Plumbing" }, invoiceNumber: "J1" });
+    await payout(w, { occurredAt: "2026-09-04T12:00:00-04:00", method: "Cash", amount: cents("1000"), vendor: { kind: "other", otherName: " joe's plumbing" }, invoiceNumber: "J2" });
+    await payout(w, { occurredAt: "2026-09-05T12:00:00-04:00", method: "Cash", amount: cents("500"), vendor: { kind: "other", otherName: "Ice man" }, invoiceNumber: "I1" });
+    await payout(w, { occurredAt: "2026-08-20T12:00:00-04:00", method: "Check", checkNumber: "1999", amount: cents("7000"), vendor: { kind: "permanent", vendorId: pepsi.id }, invoiceNumber: "P0" });
+    // Not this store, and after the chosen day: neither counts.
+    await payout(w, { locationId: w.b, amount: cents("9900"), vendor: { kind: "other", otherName: "Other store" }, invoiceNumber: "B1" });
+    await payout(w, { occurredAt: "2026-09-20T12:00:00-04:00", amount: cents("8800"), vendor: { kind: "other", otherName: "Later" }, invoiceNumber: "L1" });
+    const read = (from: string, through: string) => readVendorDirectory(pool, { sessionId: w.owner.sessionId, locationId: w.a, from, through, showArchived: true });
+    const [month, day, last] = await Promise.all([read("2026-09-01", "2026-09-17"), read("2026-09-17", "2026-09-17"), read("2026-08-01", "2026-08-31")]);
+    const top = [...month.vendors.map((v) => ({ name: v.name, cents: v.paid_cents })), ...month.others.map((v) => ({ name: v.name, cents: v.paid_cents }))]
+      .filter((v) => v.cents > 0).sort((a, b) => b.cents - a.cents).slice(0, 3);
+    expect(await readLandingMoneyOut(pool, { sessionId: w.owner.sessionId, locationId: w.a, date: "2026-09-17" })).toEqual({
+      today_cents: day.totals.paid_cents, today_cash_cents: day.totals.cash_cents, today_check_cents: day.totals.check_cents,
+      month_cents: month.totals.paid_cents, last_month_cents: last.totals.paid_cents, top });
+    // Both spellings of the Other payee are one payee; which spelling shows depends on the database's sort order.
+    expect(top.map((v) => v.name.toLowerCase())).toEqual(["coca-cola", "joe's plumbing", "pepsi"]);
+    // The same people may read it: an employee may not.
+    const employee = await manager(w, w.a, "employee", false);
+    await expect(readLandingMoneyOut(pool, { sessionId: employee.sessionId, locationId: w.a, date: "2026-09-17" })).rejects.toMatchObject(code("BM404"));
   });
 
   it("renames a vendor (old payouts follow), refuses a taken name, and edits the locations", async () => {

@@ -89,3 +89,11 @@ export const archiveVendor = (pool: DatabasePool, input: { sessionId: string; ve
 
 export const deleteVendor = (pool: DatabasePool, input: { sessionId: string; vendorId: string }) =>
   call<{ status: string }>(pool, "SELECT bm.vendor_delete($1,$2) AS result", [input.sessionId, input.vendorId]);
+
+/** Home's money-out box in one read (migration 181): today by cash and check, this month, last month, top 3 payees. */
+export interface LandingMoneyOut {
+  readonly today_cents: number; readonly today_cash_cents: number; readonly today_check_cents: number;
+  readonly month_cents: number; readonly last_month_cents: number; readonly top: readonly { readonly name: string; readonly cents: number }[];
+}
+export const readLandingMoneyOut = (pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string; readonly date: string }) =>
+  call<LandingMoneyOut>(pool, "SELECT bm.landing_money_out($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.date]);

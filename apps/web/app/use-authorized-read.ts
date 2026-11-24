@@ -25,20 +25,28 @@ export function useAuthorizedRead<T>(url: string,notificationContext?:string) {
       return null;
     }
   }, [url, authority,notificationContext]);
+  // PR 5: one background check at a time. Coming back to a tab fires "focus" and "visibilitychange" together;
+  // before, each started its own read. A refresh the person asks for always runs.
+  const busy = useRef(false);
+  const background = useCallback(async () => {
+    if (busy.current || document.visibilityState !== 'visible') return;
+    busy.current = true;
+    try { await refresh(); } finally { busy.current = false; }
+  }, [refresh]);
   useEffect(() => {
-    void refresh();
-    const focus = () => { void refresh(); };
+    busy.current = true;
+    void refresh().finally(() => { busy.current = false; });
+    const focus = () => { void background(); };
     // Owner, 18 Nov 2026: a page that is open but not on screen (another tab, the phone locked) does not keep asking
     // the server; it checks again as soon as it is back on screen.
-    const tick = () => { if (document.visibilityState === 'visible') focus(); };
-    const timer = window.setInterval(tick, 30_000);
+    const timer = window.setInterval(focus, 30_000);
     // Back/forward can show the page from the browser's cache; check again then too (Codex DASH-05).
     const shown = (event: PageTransitionEvent) => { if (event.persisted) focus(); };
     window.addEventListener('focus', focus);
     window.addEventListener('pageshow', shown);
-    document.addEventListener('visibilitychange', tick);
+    document.addEventListener('visibilitychange', focus);
     const ref = generation;
-    return () => { ref.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('pageshow', shown); document.removeEventListener('visibilitychange', tick); };
-  }, [refresh]);
+    return () => { ref.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('pageshow', shown); document.removeEventListener('visibilitychange', focus); };
+  }, [refresh, background]);
   return { ...(result.url === url ? result : { data: null, error: '', denied: false, loading: true }), refresh };
 }

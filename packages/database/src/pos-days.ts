@@ -166,3 +166,8 @@ export interface MyWork {
 }
 export const readMyWork = (pool: DatabasePool, input: Place) =>
   call<MyWork>(pool, "SELECT bm.my_work($1,$2) AS result", [input.sessionId, input.locationId]);
+
+/** While photos are read: only whether each reading finished (PR 5, migration 181). Reports you sent, or any if you manage. */
+export const readPosReadStates = (pool: DatabasePool, input: Place & { readonly ids: readonly string[] }) =>
+  call<readonly { readonly id: string; readonly read_state: "reading" | "read" | "unreadable"; readonly version: number }[]>(
+    pool, "SELECT bm.pos_read_states($1,$2,$3::uuid[]) AS result", [input.sessionId, input.locationId, [...input.ids]]);

@@ -84,13 +84,12 @@ export async function resolvePolicyContext(
   userId: string,
   options: ResolveOptions = {}
 ): Promise<AuthenticatedPolicyContext> {
-  const identity = await pool.query<{ status: string }>("SELECT status FROM bm_auth.users WHERE id = $1", [userId]);
+  // One round trip for both checks (PR 5): every signed-in request runs this.
+  const identity = await pool.query<{ status: string; platform_active: boolean | null }>(
+    `SELECT u.status, (SELECT p.status = 'active' FROM bm_auth.platform_administrators p WHERE p.user_id = u.id) AS platform_active
+       FROM bm_auth.users u WHERE u.id = $1`, [userId]);
   if (identity.rows[0]?.status !== "active") throw new Error("Authenticated identity is not active.");
-  const platform = await pool.query<{ active: boolean }>(
-    "SELECT status = 'active' AS active FROM bm_auth.platform_administrators WHERE user_id = $1",
-    [userId]
-  );
-  const platformAdministrator = platform.rows[0]?.active ?? false;
+  const platformAdministrator = identity.rows[0]?.platform_active ?? false;
 
   if (options.supportGrantId !== undefined) {
     if (!platformAdministrator || options.selectedTenantId === undefined) throw new Error("Support context is not authorized.");

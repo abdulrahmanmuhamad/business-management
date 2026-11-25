@@ -163,6 +163,14 @@ export const readAccountantLottery = (pool: DatabasePool, i: PeriodInput): Promi
 
 export const readAccountantChangeList = (pool: DatabasePool, sessionId: string, unseen: boolean): Promise<AccountantChanges> =>
   call(pool, "SELECT bm.accountant_changes_list($1::uuid,$2::boolean) AS value", [sessionId, unseen]);
+/** One page of Changes, newest first (migration 183). `before` is the previous page's `next`. */
+export interface AccountantChangePage extends AccountantChanges { readonly next: { readonly at: string; readonly id: string } | null }
+export const readAccountantChangePage = (pool: DatabasePool, input: { readonly sessionId: string; readonly unseen: boolean; readonly before?: { readonly at: string; readonly id: string }; readonly limit?: number }): Promise<AccountantChangePage> =>
+  call(pool, "SELECT bm.accountant_changes_page($1::uuid,$2::boolean,$3::timestamptz,$4::uuid,$5::integer) AS value",
+    [input.sessionId, input.unseen, input.before?.at ?? null, input.before?.id ?? null, input.limit ?? 50]);
+/** "Mark as unread" (migration 183): removes his own read marks. */
+export const markAccountantChangesUnseen = (pool: DatabasePool, sessionId: string, ids: readonly string[]): Promise<{ readonly unmarked: number }> =>
+  call(pool, "SELECT bm.accountant_changes_unseen($1::uuid,$2::uuid[]) AS value", [sessionId, [...ids]]);
 export const readAccountantUnseen = (pool: DatabasePool, sessionId: string): Promise<number> =>
   call(pool, "SELECT bm.accountant_unseen($1::uuid) AS value", [sessionId]);
 export const markAccountantChangesSeen = (pool: DatabasePool, sessionId: string, ids: readonly string[]): Promise<{ readonly marked: number }> =>

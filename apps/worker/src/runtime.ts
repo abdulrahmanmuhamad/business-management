@@ -19,6 +19,7 @@ import {
   convertDueWeekendCash,
   runCalendarAutocopy,
   closeForgottenClocks,
+  reportDeliveryChannels,
   notificationDispatchHealthy,
   processOnePncReconciliation,
   processOneOperationalReport,
@@ -46,6 +47,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextCashCheck = 0;
   let nextAutocopyCheck = 0;
   let nextClockStopCheck = 0;
+  let nextChannelReport = 0;
   // Quiet ticks in a row. A worker with nothing to do slows to one check a second so it does not keep the
   // database busy (owner, 17 Nov 2026: the app felt slow); any work brings it straight back to full speed.
   let quietTicks = 0;
@@ -155,6 +157,17 @@ export function createWorkerRuntime(config: WorkerConfig) {
         nextClockStopCheck = Date.now() + 5 * 60_000;
         await closeForgottenClocks(pool).catch((error: unknown) =>
           console.error("BM worker clock autostop failed", { code: databaseErrorCode(error) }));
+      }
+      // Owner, 23 Nov 2026 (Codex NTF-04): say which channels this worker can really send, so settings offer only
+      // those (every 5 minutes; settings trust a report for 15).
+      if (config.enabled && Date.now() >= nextChannelReport) {
+        nextChannelReport = Date.now() + 5 * 60_000;
+        const testChannels = ['test', 'ci'].includes(process.env.BM_ENV ?? '') ? (process.env.NOTIFICATION_TEST_CHANNELS ?? '').split(',') : [];
+        await reportDeliveryChannels(pool, {
+          noticeEmail: config.notificationEmail !== undefined || testChannels.includes('email'),
+          noticePush: config.notificationPush !== undefined || testChannels.includes('push'),
+          accountantEmail: config.accountantMail !== undefined || testChannels.includes('accountant_email')
+        }).catch((error: unknown) => console.error("BM worker channel report failed", { code: databaseErrorCode(error) }));
       }
       const deliveryEnabled=config.enabled&&(config.notificationCapture!==undefined||config.notificationEmail!==undefined||config.notificationPush!==undefined);
       const dispatch = deliveryEnabled?await isolated("notification_dispatch", () => processOneNotificationDispatch(pool,notificationTransport), {status:'idle'} as Awaited<ReturnType<typeof processOneNotificationDispatch>>):{status:'idle'};

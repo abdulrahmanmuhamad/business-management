@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  createDatabasePool, createPayout, createTenantFoundation, inviteAccountant, markAccountantChangesSeen, noteAccountantDownload, provisionIdentity,
-  provisionTenantPrimaryOwner, readAccountantChangeList, readAccountantFuel, readAccountantPayouts, readAccountantPhoto, readAccountantSales,
+  createDatabasePool, createPayout, createTenantFoundation, inviteAccountant, markAccountantChangesSeen, markAccountantChangesUnseen, noteAccountantDownload, provisionIdentity,
+  provisionTenantPrimaryOwner, readAccountantChangeList, readAccountantChangePage, readAccountantFuel, readAccountantPayouts, readAccountantPhoto, readAccountantSales,
   readAccountantSummary, readAccountantUnseen, redeemEnrollmentInvitation, saveVendor, type AccountantArea
 } from "@bm/database";
 
@@ -220,5 +220,36 @@ describe("changes and downloads", () => {
     expect(activity.rows.map(r => r.subject)).toEqual(["September 2026 · All my locations"]);
     // A download of a file whose area is off is refused.
     expect(await refused(noteAccountantDownload(pool, { sessionId: narrow, file: "payouts", place: "all", ...month, label: "Payouts" }))).toBe("BM403");
+  });
+
+  it("pages through every change, newest first, and marks one unread again (Codex NTF-05)", async () => {
+    // Five more changes; two share the same time (the id breaks the tie).
+    const at = "2026-11-24T12:00:00.123456Z";
+    for (const offset of ["0", "0", "-1 second", "-2 seconds", "-3 seconds"]) {
+      await inspect.query(`INSERT INTO bm.closed_month_changes (tenant_id,id,location_id,month,business_date,area,record_type,record_id,operation,actor_id,before,after,changed_at)
+        VALUES ($1,gen_random_uuid(),$2,'2026-09-01','2026-09-04','lottery_ebt','ebt_entries',$3,'UPDATE',$4,$5,$6, $7::timestamptz + $8::interval)`,
+        [tenant, liberty, randomUUID(), owner, JSON.stringify({ amount_cents: 100, status: "active" }), JSON.stringify({ amount_cents: 200, status: "active" }), at, offset]);
+    }
+    const everything = await readAccountantChangeList(pool, full, false);
+    const seen: string[] = [];
+    let before: { at: string; id: string } | undefined, pages = 0;
+    for (;;) {
+      const page = await readAccountantChangePage(pool, { sessionId: full, unseen: false, limit: 2, ...(before ? { before } : {}) });
+      expect(page.all).toBe(everything.all);
+      seen.push(...page.items.map(c => c.id)); pages += 1;
+      if (page.next === null) break;
+      before = page.next;
+    }
+    // Each change once (the old list doesn't order same-time changes, so compare as sets).
+    expect(new Set(seen).size).toBe(seen.length);
+    expect([...seen].sort()).toEqual(everything.items.map(c => c.id).sort());
+    expect(pages).toBe(Math.ceil(everything.all / 2));
+    // Read, then unread again; another accountant's marks can't be undone from here, and he can't unmark what he can't see.
+    expect(await markAccountantChangesSeen(pool, full, [changeId])).toMatchObject({ marked: expect.any(Number) as number });
+    const before1 = await readAccountantUnseen(pool, full);
+    expect(await markAccountantChangesUnseen(pool, narrow, [changeId])).toEqual({ unmarked: 0 });
+    expect(await markAccountantChangesUnseen(pool, full, [changeId])).toEqual({ unmarked: 1 });
+    expect(await readAccountantUnseen(pool, full)).toBe(before1 + 1);
+    expect((await readAccountantChangePage(pool, { sessionId: full, unseen: true })).items.map(c => c.id)).toContain(changeId);
   });
 });

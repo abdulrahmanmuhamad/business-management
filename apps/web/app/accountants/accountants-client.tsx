@@ -30,6 +30,39 @@ const draftOf = (item: Accountant): Draft => ({ legalEntities: [...item.legal_en
 const dateText = (value: string) => new Date(`${value}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 const when = (value: string) => new Date(value).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+interface DeliveryCounts { readonly sent: number; readonly failed: number; readonly unsure: number; readonly waiting: number; readonly oldest_waiting_at: string | null }
+interface DeliveryStatus {
+  readonly channels: { readonly email: boolean; readonly push: boolean; readonly accountant_email: boolean; readonly reported_at: string | null };
+  readonly accountant: DeliveryCounts & { readonly held: number }; readonly notices: DeliveryCounts & { readonly not_sent: number };
+}
+const waited = (at: string | null) => {
+  if (at === null) return "";
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(at).getTime()) / 60_000));
+  return minutes < 60 ? ` · oldest ${minutes} min` : minutes < 2880 ? ` · oldest ${Math.round(minutes / 60)} h` : ` · oldest ${Math.round(minutes / 1440)} days`;
+};
+
+/**
+ * Email delivery (owner, 23 Nov 2026; Codex NTF-04): what happened to the emails to the accountant and to notice
+ * push/email in the last 30 days, and what is waiting now. Counts only, no addresses or contents.
+ */
+function DeliveryCard() {
+  const [status, setStatus] = useState<DeliveryStatus | null | "error">(null);
+  const load = useCallback(() => { apiGet<DeliveryStatus>("/api/v1/delivery-status").then(setStatus, () => setStatus("error")); }, []);
+  useEffect(() => { load(); }, [load]);
+  return <section className="section-card" aria-labelledby="delivery-heading">
+    <div className="accountants-item__head"><h2 id="delivery-heading">Email delivery</h2>
+      <button className="module-button module-button--secondary" type="button" onClick={load}>Refresh</button></div>
+    {status === null ? <p className="muted">Loading…</p> : status === "error" ? <p role="alert">Delivery status couldn’t be loaded. Try Refresh.</p> : <dl className="accountants-summary">
+      <dt>Emails to your accountant</dt>
+      <dd>{status.channels.accountant_email ? "Set up" : "Not set up: changes in closed months show in the app only"} · last 30 days: {status.accountant.sent} sent, {status.accountant.held} held back
+        (access or the changes went away), {status.accountant.failed} failed, {status.accountant.unsure} not sure · {status.accountant.waiting} waiting{waited(status.accountant.oldest_waiting_at)}</dd>
+      <dt>Notices by push and email</dt>
+      <dd>Push {status.channels.push ? "set up" : "not set up"}, email {status.channels.email ? "set up" : "not set up"} · last 30 days: {status.notices.sent} sent, {status.notices.not_sent} not sent
+        (turned off, no access or older than 12 hours), {status.notices.failed} failed, {status.notices.unsure} not sure · {status.notices.waiting} waiting{waited(status.notices.oldest_waiting_at)}</dd>
+    </dl>}
+  </section>;
+}
+
 /** Where he can look (LLCs and single locations) and what he can open. Shared by the invite and edit forms. */
 function AccessFields({ entities, draft, setDraft }: { readonly entities: readonly Entity[]; readonly draft: Draft; readonly setDraft: (next: Draft) => void }) {
   const toggle = <T,>(list: readonly T[], value: T, on: boolean) => on ? [...list.filter(item => item !== value), value] : list.filter(item => item !== value);
@@ -176,5 +209,6 @@ export function AccountantsClient() {
           <li key={index}><span>{entry.action === "download" ? "Downloaded" : "Opened"} {entry.subject}</span><small>{when(entry.at)}</small></li>)}</ul>}
       </details> : null}
     </section>)}
+    <DeliveryCard />
   </div>;
 }

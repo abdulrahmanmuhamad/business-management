@@ -134,3 +134,48 @@ describe("a manager invites people to their store once the owner turns it on", (
     await expect(readManagerInvites(pool, owner)).rejects.toEqual(refused("manager_invite"));
   });
 });
+
+// Post-#190 audit SEC-02 (migration 188).
+describe("delegated invitations and the store's date", () => {
+  it("an invitation a manager sent stops working when the manager may no longer invite there, and works again when allowed", async () => {
+    await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: true });
+    const email = `ms-paused-${randomUUID()}@example.test`;
+    const created = await createManagerInvite(pool, { sessionId: manager, email, role: "employee", locationId: locA, expiresInHours: 24, idempotencyKey: randomUUID() });
+    await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: false });
+    const person = await accept(email, "Pat");
+    expect(await redeemEnrollmentInvitation(pool, person, created.secret, randomUUID())).toEqual({ state: "unavailable" });
+    await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: true });
+    expect(await redeemEnrollmentInvitation(pool, person, created.secret, randomUUID())).toMatchObject({ state: "redeemed" });
+
+    // The manager's record at the store ends: their open invitations stop too.
+    const later = `ms-ended-${randomUUID()}@example.test`;
+    const pending = await createManagerInvite(pool, { sessionId: manager, email: later, role: "employee", locationId: locA, expiresInHours: 24, idempotencyKey: randomUUID() });
+    await inspect.query("UPDATE bm.employee_location_assignments SET active_until = '2020-12-31' WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3",
+      [tenant, managerMember, locA]);
+    expect(await redeemEnrollmentInvitation(pool, await accept(later, "Lee"), pending.secret, randomUUID())).toEqual({ state: "unavailable" });
+    await inspect.query("UPDATE bm.employee_location_assignments SET active_until = NULL WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3",
+      [tenant, managerMember, locA]);
+  });
+
+  it("a manager's record starts and ends by the store's own date, not the server's", async () => {
+    // A store far ahead of UTC: its date is the next day for most of the UTC day.
+    await inspect.query("UPDATE bm.locations SET timezone = 'Pacific/Kiritimati' WHERE tenant_id=$1 AND id=$2", [tenant, locA]);
+    try {
+      const day = (await inspect.query<{ d: string }>("SELECT to_char((statement_timestamp() AT TIME ZONE 'Pacific/Kiritimati')::date, 'YYYY-MM-DD') AS d")).rows[0]?.d ?? "";
+      const runs = async () => (await inspect.query<{ ok: boolean }>("SELECT bm.manager_runs_store($1,$2,$3,'team') AS ok", [tenant, managerMember, locA])).rows[0]?.ok;
+      const set = (from: string, until: string | null) => inspect.query(
+        "UPDATE bm.employee_location_assignments SET active_from=$4::date, active_until=$5::date WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3",
+        [tenant, managerMember, locA, from, until]);
+      await set(day, null);
+      expect(await runs()).toBe(true);
+      await set("2020-01-01", day);
+      expect(await runs()).toBe(true);
+      const yesterday = (await inspect.query<{ d: string }>("SELECT to_char($1::date - 1, 'YYYY-MM-DD') AS d", [day])).rows[0]?.d ?? "";
+      await set("2020-01-01", yesterday);
+      expect(await runs()).toBe(false);
+      await set("2020-01-01", null);
+    } finally {
+      await inspect.query("UPDATE bm.locations SET timezone = 'UTC' WHERE tenant_id=$1 AND id=$2", [tenant, locA]);
+    }
+  });
+});

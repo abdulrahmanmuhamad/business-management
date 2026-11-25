@@ -92,7 +92,9 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
   const [rows, setRows] = useState<Row[]>(() => startRows(page));
   const [note, setNote] = useState(invoice?.note ?? '');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
-  const editable = page.can_manage && !page.closed && page.model === 'buy_sell' && !busy;
+  // A closed month is locked unless it is reopened and this person may fix it (post-#190 audit: invoice form during a reopen).
+  const locked = page.closed && page.can_fix_closed !== true;
+  const editable = page.can_manage && !locked && page.model === 'buy_sell' && !busy;
 
   // Photos: the delivery's invoice photos, and new ones added here (they are read again while the cost is missing).
   const uploads = useInvoicePhotos(locationId);
@@ -210,7 +212,10 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
     </div>}
     {invoice?.read_state === 'reading' && <div role="status" className="fuel-inv__notice"><div>Reading the invoice photo… The lines fill in by themselves in a moment.</div><span>You can type them yourself</span></div>}
     {invoice?.read_state === 'unreadable' && missing && <div role="status" className="fuel-inv__notice fuel-inv__notice--warn"><div>The invoice photo could not be read. Type the lines from the paper, or add a clearer photo.</div></div>}
-    {page.closed && <div role="status" className="fuel-inv__notice fuel-inv__notice--warn"><div>This month is closed. Only the owner can reopen it (Reports, Months).</div></div>}
+    {page.closed && !page.reopened && <div role="status" className="fuel-inv__notice fuel-inv__notice--warn"><div>This month is closed. Only the owner can reopen it (Reports, Months).</div></div>}
+    {page.closed && page.reopened && (page.can_fix_closed
+      ? <div role="status" className="fuel-inv__notice"><div>This month is reopened until {stamp(page.reopened.ends_at)}. You can fix the cost now; the change is listed for the accountant.</div></div>
+      : <div role="status" className="fuel-inv__notice fuel-inv__notice--warn"><div>This month is reopened for the owner only, until {stamp(page.reopened.ends_at)}.</div></div>)}
     <div>
       <h1>Delivery invoice · {dayMonthYear(page.business_date)}</h1>
       <p className="fuel-inv__lead">{page.location_name} · we buy and sell fuel here. The cost is optional to save the delivery; add it when the invoice arrives.</p>
@@ -230,7 +235,7 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
         <p className="fuel-inv__photo-note">The supplier’s invoice with prices. Employees never see this photo. {costPhotos.length > 0 ? 'The cost is read from it.' : 'Until one is added, the cost is read from the delivery invoice.'}</p>
         {photoTile(costPhotos[0], invoice?.supplier ? `${invoice.supplier}${invoice.invoice_number ? ` · invoice ${invoice.invoice_number}` : ''}` : 'Cost invoice photo', 'No cost invoice photo yet')}
         {pages(costPhotos)}
-        {page.can_manage && !page.closed && <div className="fuel-inv__pick">
+        {page.can_manage && !locked && <div className="fuel-inv__pick">
           <label>Take photo<input type="file" accept="image/*" capture="environment" aria-label="Cost invoice: take photo" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
           <label>Choose file or PDF<input type="file" accept="image/*,application/pdf" multiple aria-label="Cost invoice: choose file or PDF" onChange={(event) => { uploads.add(event.target.files); event.target.value = ''; }} /></label>
         </div>}
@@ -293,7 +298,7 @@ function InvoiceForm({ url, locationId, page, fuelHref, onChanged, onSaved }: {
           {invoice?.cost_state === 'saved' && invoice.saved_at && <span className="fuel-inv__saved">Saved by {invoice.saved_by} · {stamp(invoice.saved_at)}</span>}
           <button type="button" className="fuel-inv__button fuel-inv__button--secondary" disabled={busy}
             onClick={() => { if (window.history.length > 1) router.back(); else router.push(fuelHref); }}>Later</button>
-          {page.can_manage && !page.closed && <button type="submit" className="fuel-inv__button" disabled={busy}>Save invoice cost</button>}
+          {page.can_manage && !locked && <button type="submit" className="fuel-inv__button" disabled={busy}>Save invoice cost</button>}
         </div>
       </section>
     </div>

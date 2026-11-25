@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {databaseErrorCode,listNotificationPage,markNotifications,readUnreadNotificationCount,personalNotification,notificationPreferences,notificationSubscription,type NotificationDetail} from '@bm/database';
+import {databaseErrorCode,readDeliveryChannels,readDeliveryStatus,listNotificationPage,markNotifications,readUnreadNotificationCount,personalNotification,notificationPreferences,notificationSubscription,type NotificationDetail} from '@bm/database';
 import {authenticatedContext,policyPool} from './server-context';
 import {requireSameOrigin,requireSameOriginRead,uuidString} from './api-security';
 import {posJsonRequest,posIdempotencyKey,readPosJson} from './pos-api';
@@ -90,6 +90,18 @@ export async function preferences(request:Request){
     if(b===null||Array.isArray(b)||Object.keys(b).length!==3||!Number.isSafeInteger(b.expected_version)||Number(b.expected_version)<1||typeof b.push_opt_in!=='boolean'||typeof b.email_fallback!=='boolean')return error('INVALID_REQUEST',400);
     return response(await notificationPreferences(policyPool(),c.session.session.id,{expected_version:Number(b.expected_version),push_opt_in:b.push_opt_in,email_fallback:b.email_fallback},key));
   }catch(e){return failure(e);}
+}
+/** GET /api/v1/me/notification-channels: which channels really work here (Codex NTF-04; reported by the worker). */
+export async function channelsGET(request:Request){
+  const c=await current(request);if(c instanceof Response)return c;
+  if(new URL(request.url).searchParams.size)return error('INVALID_REQUEST',400);
+  try{const value=await readDeliveryChannels(policyPool());return response({email:value.email,push:value.push});}catch(e){return failure(e);}
+}
+/** GET /api/v1/delivery-status: the owner's accountant email and notice delivery results (Codex NTF-04). */
+export async function deliveryStatusGET(request:Request){
+  const c=await current(request);if(c instanceof Response)return c;
+  if(new URL(request.url).searchParams.size)return error('INVALID_REQUEST',400);
+  try{return response(await readDeliveryStatus(policyPool(),c.session.session.id));}catch(e){return failure(e);}
 }
 export async function subscriptions(request:Request){
   const c=await current(request);if(c instanceof Response)return c;

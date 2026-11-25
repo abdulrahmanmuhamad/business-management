@@ -89,3 +89,23 @@ export async function notificationDispatchHealthy(pool:DatabasePool) {
 }
 
 function notificationValue<T>(value:T|undefined):T {if(value===undefined)throw new Error("Notification capability unavailable.");return value;}
+
+/** Which delivery channels really work (migration 183): reported by the worker within the last 15 minutes. */
+export interface DeliveryChannels { readonly email: boolean; readonly push: boolean; readonly accountant_email: boolean; readonly reported_at: string | null }
+export function readDeliveryChannels(pool:DatabasePool) {
+  return application<DeliveryChannels>(pool,'SELECT bm.delivery_channels_read() AS result',[]);
+}
+/** The worker says what it can send (every few minutes). */
+export async function reportDeliveryChannels(pool:DatabasePool,input:{readonly noticeEmail:boolean;readonly noticePush:boolean;readonly accountantEmail:boolean}) {
+  await withWorkerTransaction(pool,async c=>{await c.query('SELECT bm.delivery_channels_report($1,$2,$3)',[input.noticeEmail,input.noticePush,input.accountantEmail]);});
+}
+/** The owner's delivery status: accountant emails and notice push/email, last 30 days and what waits now. */
+export interface DeliveryCounts { readonly sent: number; readonly failed: number; readonly unsure: number; readonly waiting: number; readonly oldest_waiting_at: string | null }
+export interface DeliveryStatus {
+  readonly channels: DeliveryChannels;
+  readonly accountant: DeliveryCounts & { readonly held: number };
+  readonly notices: DeliveryCounts & { readonly not_sent: number };
+}
+export function readDeliveryStatus(pool:DatabasePool,sessionId:string) {
+  return application<DeliveryStatus>(pool,'SELECT bm.delivery_status($1) AS result',[sessionId]);
+}

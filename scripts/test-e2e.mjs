@@ -161,6 +161,8 @@ try {
     NOTIFICATION_PUSH_PUBLIC_KEY:notificationTestKey.getPublicKey().toString('base64url'),
     NOTIFICATION_EXTERNAL_ENABLED:'false',
     NOTIFICATION_CAPTURE_ROOT:'',
+    // Settings offer only channels the worker reports; browser tests stub delivery, so it reports these as set up.
+    NOTIFICATION_TEST_CHANNELS:'email,push,accountant_email',
     DATABASE_URL: testUrl.toString(),
     WORKER_DATABASE_URL: fixtureEnvironment.TEST_WORKER_DATABASE_URL,
     WORKER_ENABLED: "true",

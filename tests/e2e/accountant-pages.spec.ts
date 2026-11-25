@@ -158,15 +158,21 @@ test('The accountant reads the month side by side, opens payouts and fuel, sees 
     await expect(page.getByRole('cell', { name: 'MD motor fuel tax' })).toBeVisible();
     await shot('fuel');
 
-    // Changes: the payout change, marked as seen.
+    // Changes: the payout change, marked as read, unread again (Codex NTF-05), then read.
     await page.getByRole('navigation', { name: 'Accountant menu' }).getByRole('link', { name: /Changes/u }).click();
-    await expect(page.getByRole('link', { name: 'Not seen · 1' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('link', { name: 'Not read · 1' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('heading', { level: 2, name: `${monthName} · Liberty · Vendor payout to Maintenance` })).toBeVisible();
     await expect(page.getByText('Maintenance +$180.00')).toBeVisible();
     await shot('changes');
-    await page.getByRole('button', { name: 'Mark as seen' }).click();
-    await expect(page.getByRole('link', { name: 'Not seen · 0' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Mark as seen' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Mark as read' }).click();
+    await expect(page.getByRole('link', { name: 'Not read · 0' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Mark as read' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'All · 1' }).click();
+    await page.getByRole('button', { name: 'Mark as unread' }).click();
+    await expect(page.getByRole('link', { name: 'Not read · 1' })).toBeVisible();
+    await page.getByRole('button', { name: 'Mark as read' }).click();
+    await expect(page.getByRole('link', { name: 'Not read · 0' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Mark as unread' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Accountant menu' }).getByRole('link', { name: 'Changes', exact: true })).toBeVisible();
 
     // Downloads: one Excel file per page; the download is noted for the owner.

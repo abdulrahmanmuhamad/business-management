@@ -15,6 +15,8 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   // Owner, 23 Nov 2026 (Codex NTF-01): All, Unread or Needs action. Done notices stay under All, marked Done.
   const list=useAuthorizedRead<Page>(`/api/v1/me/notifications?limit=20${filter==='all'?'':`&filter=${filter}`}${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,notificationContext);
   const [undo,setUndo]=useState<readonly string[]|null>(null);
+  // Owner, 23 Nov 2026 (Codex NTF-04): offer only the channels that really work here.
+  const channels=useAuthorizedRead<{email:boolean;push:boolean}>('/api/v1/me/notification-channels',notificationContext);
   const prefs=useAuthorizedRead<NotificationPreferences>('/api/v1/me/notification-preferences',notificationContext);
   const [readFailed,setReadFailed]=useState<{id:string;target:string}|null>(null),[selection,setSelection]=useState<{detail:NotificationDetail;source:Page|null}|null>(null),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[denied,setDenied]=useState(false),[uncertain,setUncertain]=useState(false),[pushState,setPushState]=useState('Checking browser support…');
   const lost=denied||list.denied||prefs.denied;
@@ -143,9 +145,12 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
       {selected.summary?<><p>{selected.summary.business_date} · revision {selected.summary.version}</p><p>{selected.summary.state==='missing_report'?'POS report is missing.':selected.summary.state==='not_recorded'?'Void total has not been recorded.':`Void total: ${displayMoney(selected.summary.void_total)}`}</p><p>Business day ends {selected.summary.ends_at} ({selected.summary.timezone}).</p></>:null}
       {selected.href?<a href={destination(selected)??selected.href}>Open authorized destination</a>:<p>Published report navigation will be available with reporting.</p>}<button className="module-button module-button--secondary" type="button" onClick={()=>{setSelection(null);detailOrigin.current?.focus();}}>Close detail</button></section>:null}
     <section id="notification-preferences" className="module-card"><h2>Notification preferences</h2>{prefs.loading?<p role="status">Loading preferences…</p>:null}{prefs.error?<p role="alert">{prefs.error}</p>:null}
-      {p&&!lost?<><p>Email fallback: {p.email_fallback?'On':'Off'}. Required owner notices remain enabled.</p><button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void mutate('/api/v1/me/notification-preferences',{expected_version:p.version,push_opt_in:p.push_opt_in,email_fallback:!p.email_fallback})}>{p.email_fallback?'Turn off':'Turn on'} optional email fallback</button>
-      <p>Push preference: {p.push_opt_in?'On':'Off'}</p></>:null}
-      <p role="status">{pushState}</p><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy||lost||uncertain} onClick={()=>void enablePush()}>Enable push</button><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy||lost||uncertain} onClick={()=>void disablePush()}>Disable push</button>
+      {channels.loading&&channels.data===null?<p role="status">Checking which channels work here…</p>:null}
+      {p&&!lost&&channels.data!==null&&!channels.data.email?<p>Email isn’t set up on this system yet, so notices stay in your inbox here.</p>:null}
+      {p&&!lost&&channels.data!==null&&channels.data.email?<><p>Email fallback: {p.email_fallback?'On':'Off'}. Required owner notices remain enabled.</p><button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void mutate('/api/v1/me/notification-preferences',{expected_version:p.version,push_opt_in:p.push_opt_in,email_fallback:!p.email_fallback})}>{p.email_fallback?'Turn off':'Turn on'} optional email fallback</button></>:null}
+      {p&&!lost&&channels.data!==null&&!channels.data.push?<p>Browser push isn’t set up on this system yet.{p.push_opt_in?' You can still turn it off on this browser.':''}</p>:null}
+      {p&&!lost&&channels.data!==null&&channels.data.push?<p>Push preference: {p.push_opt_in?'On':'Off'}</p>:null}
+      {channels.data!==null&&(channels.data.push||p?.push_opt_in)?<><p role="status">{pushState}</p>{channels.data.push?<button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy||lost||uncertain} onClick={()=>void enablePush()}>Enable push</button>:null}<button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy||lost||uncertain} onClick={()=>void disablePush()}>Disable push</button></>:null}
       <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={()=>void prefs.refresh()}>Reload preferences</button></section>
   </div>;
 }

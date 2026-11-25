@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { apiGet } from '../module-client-utils';
 import { MyWorkCard } from '../my-work';
 import { OwnerConfirmationQueue } from '../owner-confirmation-queue';
-import { SalesChart } from './sales-chart';
+import { prefetchSales, SalesChart } from './sales-chart';
 import type { LandingLocation, LandingNeed } from '../../lib/landing';
 import './landing.css';
 
@@ -253,6 +253,8 @@ function AllLocations({ data, owner }: { readonly data: Data; readonly owner: bo
 export function LandingPage(props: Props) {
   const [date, setDate] = useState(props.initialDate), [data, setData] = useState<Data | null>(null), [problem, setProblem] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // PR 8: ask for the chart now, alongside the overview (the chart picks it up when it appears).
+  useEffect(() => { prefetchSales(props.selection, date, props.selection !== 'all'); }, [props.selection, date]);
   useEffect(() => {
     let live = true;
     void apiGet<Data>(`/api/v1/landing?${new URLSearchParams({ location: props.selection, date })}`)

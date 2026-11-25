@@ -2,7 +2,7 @@ import { databaseErrorCode, databaseErrorConstraint, listSalesHistoryUploads, un
 import { randomUUID } from "node:crypto";
 import { requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
-import { landingAdvances, landingLocation } from "./landing";
+import { landingAdvances, landingLocation, type LandingTimings } from "./landing";
 import { salesChart, type Grain } from "./landing-sales";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { checkSalesHistory, SALES_HISTORY_TEMPLATE } from "./sales-history-csv";
@@ -33,6 +33,8 @@ async function context(request: Request, operation: "dashboard.read" | "dashboar
   const locations = value.policy.locations.map((location) => ({ id: location.locationId, name: location.name }));
   return { sessionId: value.session.session.id, owner: role === "primary_owner" || role === "partner", role, locations };
 }
+/** "name;dur=12.3, …" for the browser's timing panel (no data, only how long each read took). */
+const serverTiming = (timings: LandingTimings) => [...timings].map(([name, took]) => `${name};dur=${took.toFixed(1)}`).join(", ");
 function chosen(raw: string | null, locations: readonly { id: string }[]): string[] | null {
   if (raw === null || raw === "all") return locations.map((location) => location.id);
   const id = uuidString(raw);
@@ -44,12 +46,16 @@ export async function landingGET(request: Request) {
   const ctx = await context(request, "dashboard.read"); if (ctx instanceof Response) return ctx;
   const query = new URL(request.url).searchParams, date = query.get("date"), ids = chosen(query.get("location"), ctx.locations);
   if (!isDate(date) || ids === null || !only(query, ["location", "date"])) return invalid();
-  const advances = await landingAdvances(policyPool(), ctx.sessionId, ctx.owner);
-  const results = await Promise.all(ids.map((locationId) => landingLocation(policyPool(), { sessionId: ctx.sessionId, locationId, date, owner: ctx.owner, advances })
+  // PR 8: advances are read alongside the stores instead of before them.
+  const started = performance.now(), timings: LandingTimings = new Map();
+  const advances = landingAdvances(policyPool(), ctx.sessionId, ctx.owner);
+  const results = await Promise.all(ids.map((locationId) => landingLocation(policyPool(), { sessionId: ctx.sessionId, locationId, date, owner: ctx.owner, advances, timings })
     .catch(() => null)));
   const locations = results.filter((item) => item !== null);
   if (locations.length === 0 && ids.length > 0) return error("UNAVAILABLE", 503);
-  return success({ owner: ctx.owner, role: ctx.role, date, locations, unavailable: results.length - locations.length });
+  timings.set("total", performance.now() - started);
+  return Response.json({ owner: ctx.owner, role: ctx.role, date, locations, unavailable: results.length - locations.length },
+    { status: 200, headers: { ...headers, "server-timing": serverTiming(timings) } });
 }
 
 /** GET /api/v1/landing/sales?location=all|uuid&grain=day|month|year&anchor=YYYY-MM-DD&compare=0|1 */
@@ -59,8 +65,11 @@ export async function landingSalesGET(request: Request) {
   const ids = chosen(query.get("location"), ctx.locations);
   if (!["day", "month", "year"].includes(grain ?? "") || !isDate(anchor) || !["0", "1"].includes(compare) || ids === null ||
       !only(query, ["location", "grain", "anchor", "compare"])) return invalid();
-  try { return success(await salesChart(policyPool(), { sessionId: ctx.sessionId, locationIds: ids, grain: grain as Grain, anchor, compare: compare === "1" })); }
-  catch { return error("UNAVAILABLE", 503); }
+  const started = performance.now();
+  try {
+    const value = await salesChart(policyPool(), { sessionId: ctx.sessionId, locationIds: ids, grain: grain as Grain, anchor, compare: compare === "1" });
+    return Response.json(value, { status: 200, headers: { ...headers, "server-timing": serverTiming(new Map([["total", performance.now() - started]])) } });
+  } catch { return error("UNAVAILABLE", 503); }
 }
 
 function refused(value: unknown): Response {

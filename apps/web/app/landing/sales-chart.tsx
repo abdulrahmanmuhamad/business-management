@@ -104,6 +104,23 @@ function BarChart({ lines, labels, longLabels, title, scale }: { readonly lines:
   </>;
 }
 
+/**
+ * PR 8: Home starts the chart's first read together with the overview, so the chart no longer waits for the overview
+ * to arrive before asking. The chart takes that read when it appears (once, within 30 s); later changes read as before.
+ */
+const early = new Map<string, { readonly at: number; readonly value: Promise<SalesData> }>();
+const salesPath = (location: string, grain: Grain, anchor: string, compare: boolean) =>
+  `/api/v1/landing/sales?${new URLSearchParams({ location, grain, anchor, compare: compare ? '1' : '0' })}`;
+export function prefetchSales(location: string, anchor: string, single: boolean) {
+  const path = salesPath(location, 'day', anchor, single), value = apiGet<SalesData>(path);
+  value.catch(() => undefined);
+  early.set(path, { at: Date.now(), value });
+}
+function takeEarly(path: string): Promise<SalesData> | null {
+  const hit = early.get(path); early.delete(path);
+  return hit !== undefined && Date.now() - hit.at < 30_000 ? hit.value : null;
+}
+
 export function SalesChart({ location, anchor, single, full, heading }: { readonly location: string; readonly anchor: string; readonly single: boolean; readonly full: boolean; readonly heading: string }) {
   const [kind, setKind] = useState<Kind>('total'), [unit, setUnit] = useState<'usd' | 'gal'>('usd');
   const [split, setSplit] = useState<'total' | 'grade'>('total'), [grain, setGrain] = useState<Grain>('day'), [compare, setCompare] = useState(true);
@@ -111,8 +128,8 @@ export function SalesChart({ location, anchor, single, full, heading }: { readon
   const gallonsView = kind === 'gas' && unit === 'gal', wantCompare = single && compare && (!gallonsView || split === 'total') && grain !== 'year';
   useEffect(() => {
     let live = true;
-    const query = new URLSearchParams({ location, grain, anchor, compare: wantCompare ? '1' : '0' });
-    void apiGet<SalesData>(`/api/v1/landing/sales?${query}`).then((value) => { if (live) { setData(value); setProblem(null); } })
+    const path = salesPath(location, grain, anchor, wantCompare);
+    void (takeEarly(path) ?? apiGet<SalesData>(path)).then((value) => { if (live) { setData(value); setProblem(null); } })
       .catch(() => { if (live) setProblem('Sales are unavailable right now.'); });
     return () => { live = false; };
   }, [location, grain, anchor, wantCompare]);

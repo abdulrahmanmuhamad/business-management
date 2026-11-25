@@ -279,6 +279,12 @@ a.navigation-item:hover { background: var(--inverse); color: var(--on-accent); }
 .record-list { display: grid; gap: var(--space-2); }
 .notification-list { list-style: none; padding: 0; margin: 0; }
 .notification-list .module-card { display: grid; gap: var(--space-3); justify-items: start; }
+/* Notices with full details (migration 191): one line in the list, every detail when opened. */
+.notification-list .notification-line { margin: 0; color: #3d4b5c; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.notification-list .notification-line--more { color: #58677a; font-size: 13px; }
+.notification-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 var(--space-3); font-size: 14px; }
+.notification-facts dt { color: #58677a; font-weight: 600; }
+.notification-facts dd { margin: 0; overflow-wrap: anywhere; }
 .notification-list .module-card p { margin: 0; color: var(--muted-text); font-size: var(--text-xs); }
 .record-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); width: 100%;

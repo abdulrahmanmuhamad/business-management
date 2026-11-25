@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, createDatabasePool, createPayout, createSafeDrop,
-  createTenantFoundation, getCashSettings, listPersonalNotifications, provisionIdentity, provisionTenantPrimaryOwner, setCashSettings
+  createTenantFoundation, getCashSettings, listPersonalNotifications, personalNotification, provisionIdentity, provisionTenantPrimaryOwner, setCashSettings
 } from "@bm/database";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -106,6 +106,17 @@ describe("Cash settings and large-entry alerts (migration 128)", () => {
     expect(await cashNotices(f.owner)).toHaveLength(2);
     expect(await cashNotices(f.manager)).toHaveLength(2);
     expect(await cashNotices(f.employee)).toHaveLength(0); // never the person who made the entry
+
+    // Migration 191: every notice says which station, who, and what (owner's request: no vague notices).
+    const [payoutNotice, dropNotice] = await cashNotices(f.owner);
+    expect(dropNotice).toMatchObject({ station: "Synthetic cash station", who: "Synthetic employee",
+      summary_line: expect.stringMatching(/^Synthetic cash station · Safe drop · Weekend Safe Drop · \$100\.01 · [A-Z][a-z]{2} \d{1,2}, \d{4} · by Synthetic employee$/u) });
+    expect(dropNotice?.details).toEqual(expect.arrayContaining([{ label: "Entry", value: "Safe drop" }, { label: "Safe", value: "Weekend Safe Drop" },
+      { label: "Amount", value: "$100.01" }, expect.objectContaining({ label: "Business day" }), expect.objectContaining({ label: "Time" })]));
+    expect(payoutNotice).toMatchObject({ station: "Synthetic cash station", who: "Synthetic employee" });
+    expect(payoutNotice?.details).toEqual(expect.arrayContaining([{ label: "Entry", value: "Owner expense (cash)" }, { label: "Amount", value: "$150.00" }]));
+    const opened = await personalNotification(runtime, { sessionId: f.manager, id: (await cashNotices(f.manager))[1]?.id ?? "" });
+    expect(opened).toMatchObject({ station: "Synthetic cash station", who: "Synthetic employee", summary_line: expect.stringContaining("$100.01") });
 
     // A higher amount per location, then off.
     await setCashSettings(runtime, { sessionId: f.owner, locationId: f.locationId, alertOverMinorUnits: "50000",

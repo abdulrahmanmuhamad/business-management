@@ -18,6 +18,9 @@ export interface PersonalNotification {
   readonly title:string; readonly read:boolean; readonly target_id:string;
   /** Migration 182: the work it asked for is done (it stays in history), and whether it asks for work at all. */
   readonly done?:boolean; readonly action?:boolean;
+  /** Migration 191: which station, who did it, what it is (label and value pairs) and one line for the list. */
+  readonly station?:string|null; readonly who?:string|null;
+  readonly details?:readonly {readonly label:string;readonly value:string}[]; readonly summary_line?:string|null;
 }
 export interface NotificationDetail extends PersonalNotification {
   readonly href:string|null;

@@ -77,8 +77,29 @@ afterAll(async () => { await Promise.all([pool.end(), inspect.end(), workerPool.
 describe("managers are payable like employees", () => {
   it("saves an employee payment to a manager of the location", async () => {
     const payout = await createPayout(pool, { sessionId: owner, locationId: locA, occurredAt: new Date(Date.now() + 1_000).toISOString(), method: "Cash",
-      purpose: "Payroll", paySubjectId: managerRelation, amount: { currency: "USD", minorUnits: "41000" }, idempotencyKey: randomUUID() });
+      purpose: "Payroll", paySubjectId: managerRelation, amount: { currency: "USD", minorUnits: "41000" }, notes: "PRIVATE-advance-note", idempotencyKey: randomUUID() });
     expect(payout).toBeDefined();
+
+    // Migration 191: a notice about a payroll payout names the person and amount only for someone who may see payroll.
+    const facts = async (recipient: string) => {
+      const c = await inspect.connect();
+      try {
+        await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+        const row = await c.query<{ f: { details: { label: string; value: string }[]; who: string } }>(
+          `SELECT bm.notification_facts(ROW($1::uuid, gen_random_uuid(), 1, $2::uuid, $3::uuid, 'test', NULL, 'cash_over_limit', 'payout', $4::uuid,
+             jsonb_build_object('kind','user','id',$5::uuid), clock_timestamp(), false, NULL)::bm.notification_inbox) AS f`,
+          [tenant, recipient, locA, payout.id, ownerUser]);
+        await c.query("ROLLBACK");
+        return row.rows[0]?.f;
+      } finally { c.release(); }
+    };
+    const ownerMember = (await inspect.query<{ id: string }>("SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$2", [tenant, ownerUser])).rows[0]?.id ?? "";
+    expect((await facts(ownerMember))?.details).toEqual(expect.arrayContaining([{ label: "Entry", value: "Payroll payout (cash)" },
+      { label: "Paid to", value: "Manny" }, { label: "Amount", value: "$410.00" }]));
+    const forWorker = await facts(workerMember);
+    expect(forWorker?.details).toEqual(expect.arrayContaining([{ label: "Amount", value: "Private (payroll)" }]));
+    expect(forWorker?.details.some((item) => item.label === "Paid to" || item.value === "$410.00" || item.value.includes("PRIVATE"))).toBe(false);
+    expect((await facts(ownerMember))?.details).toEqual(expect.arrayContaining([{ label: "Note", value: "PRIVATE-advance-note" }]));
   });
 });
 

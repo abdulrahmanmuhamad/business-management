@@ -4,7 +4,8 @@
 --      "Invite people" off for them, ended their record at that store, made them an employee or removed them. Now
 --      the invitation is accepted only while the person who sent it may still invite to that store (a manager: an
 --      active manager of the store with Invite people on; the owner or a partner: still active). Otherwise it is
---      "no longer valid", as an expired one. Invitations without a sender recorded are unchanged.
+--      "no longer valid", as an expired one. Only invitations to a store are checked: guest invitations (their
+--      store is on the guest pass, which has its own end) and invitations without a sender are unchanged.
 --   2. Whether a manager runs a store was checked against the server's date (UTC), not the store's. In the evening
 --      in the US a manager whose record ends that day lost their manager rights hours early, and one starting the
 --      next day got them hours early. It now uses the store's own date, as every other access check does.
@@ -15,12 +16,12 @@ GRANT CREATE ON SCHEMA bm TO bm_queue_executor;
 -- May the person who sent this invitation still invite to this store?
 CREATE FUNCTION bm.enrollment_issuer_may_invite(t uuid, issuer uuid, loc uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $function$
-  SELECT issuer IS NULL OR EXISTS (
+  -- Only invitations to a store (sent with Invite people) are checked; guest invitations have their own pass.
+  SELECT issuer IS NULL OR loc IS NULL OR EXISTS (
     SELECT 1 FROM bm.tenant_memberships m
      WHERE m.tenant_id = t AND m.id = issuer AND m.status = 'active'
        AND (m.role IN ('primary_owner', 'partner')
-            OR (m.role = 'manager' AND loc IS NOT NULL
-                AND EXISTS (SELECT 1 FROM bm.manager_invite_stores(t, issuer) x WHERE x.location_id = loc))))
+            OR (m.role = 'manager' AND EXISTS (SELECT 1 FROM bm.manager_invite_stores(t, issuer) x WHERE x.location_id = loc))))
 $function$;
 ALTER FUNCTION bm.enrollment_issuer_may_invite(uuid, uuid, uuid) OWNER TO bm_queue_executor;
 REVOKE ALL ON FUNCTION bm.enrollment_issuer_may_invite(uuid, uuid, uuid) FROM PUBLIC, bm_app, bm_worker;

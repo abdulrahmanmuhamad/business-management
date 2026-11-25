@@ -49,6 +49,15 @@ export interface LandingLocation {
 
 const LOOK_BACK = 14;
 const settle = async <T>(promise: Promise<T>): Promise<T | null> => { try { return await promise; } catch { return null; } };
+/** Server timings (PR 8): the slowest time per read across the stores, sent back as a Server-Timing header. */
+export type LandingTimings = Map<string, number>;
+const timed = <T>(timings: LandingTimings | undefined, name: string, promise: Promise<T>): Promise<T> => {
+  if (timings === undefined) return promise;
+  const started = performance.now();
+  const note = () => { const took = performance.now() - started; if (took > (timings.get(name) ?? 0)) timings.set(name, took); };
+  promise.then(note, note);
+  return promise;
+};
 const minDate = (a: string, b: string) => (a < b ? a : b);
 const monday = (date: string) => { const day = new Date(`${date}T00:00:00Z`).getUTCDay(); return addDays(date, -((day + 6) % 7)); };
 const longDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
@@ -85,24 +94,27 @@ function needsFrom(loc: string, groups: readonly Need[]): LandingNeed[] {
 }
 
 export async function landingLocation(pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string; readonly date: string;
-  readonly owner: boolean; readonly advances: PayAdvances | null }): Promise<LandingLocation> {
-  const { sessionId, locationId: loc } = input;
-  const info = await readLandingLocationInfo(pool, { sessionId, locationId: loc });
+  readonly owner: boolean; readonly advances: PayAdvances | null | Promise<PayAdvances | null>; readonly timings?: LandingTimings }): Promise<LandingLocation> {
+  const { sessionId, locationId: loc, timings: t } = input;
+  const info = await timed(t, "info", readLandingLocationInfo(pool, { sessionId, locationId: loc }));
   const today = info.today, date = input.date > today ? today : input.date, gas = info.type === "gas_station";
   const moneyDate = date < today ? date : addDays(today, -1), ranges = windows(date, today);
   const pncMonths = [monthOf(addDays(today, -LOOK_BACK)), monthOf(today), monthOf(date), monthOf(moneyDate)];
   const posFrom = minDate(addDays(today, -LOOK_BACK), addDays(date, -1));
-  const [fuel, lottery, ebt, pnc, hours, pay, paidOut, pos] = await Promise.all([
-    gas ? settle(readFuelLedger(pool, { sessionId, locationId: loc, throughDate: today })) : Promise.resolve(null),
-    gas ? settle(lotteryDays(pool, sessionId, loc, ranges)) : Promise.resolve(null),
-    settle(ebtDays(pool, sessionId, loc, ranges)),
-    gas ? settle(pncDays(pool, sessionId, loc, pncMonths)) : Promise.resolve(null),
-    settle(readTeamHours(pool, { sessionId, locationId: loc, weekStart: monday(date) })),
-    settle(readTeamPay(pool, { sessionId, locationId: loc, mode: "current", from: date, through: date })),
+  // PR 8: the guest list is read with the rest instead of after them (one fewer wait per store).
+  const [fuel, lottery, ebt, pnc, hours, pay, paidOut, pos, guests] = await Promise.all([
+    gas ? settle(timed(t, "fuel", readFuelLedger(pool, { sessionId, locationId: loc, throughDate: today }))) : Promise.resolve(null),
+    gas ? settle(timed(t, "lottery", lotteryDays(pool, sessionId, loc, ranges))) : Promise.resolve(null),
+    settle(timed(t, "ebt", ebtDays(pool, sessionId, loc, ranges))),
+    gas ? settle(timed(t, "pnc", pncDays(pool, sessionId, loc, pncMonths))) : Promise.resolve(null),
+    settle(timed(t, "hours", readTeamHours(pool, { sessionId, locationId: loc, weekStart: monday(date) }))),
+    settle(timed(t, "pay", readTeamPay(pool, { sessionId, locationId: loc, mode: "current", from: date, through: date }))),
     // One read for the money-out box instead of three whole vendor directories (PR 5, migration 181).
-    settle(readLandingMoneyOut(pool, { sessionId, locationId: loc, date })),
-    settle(readPosRange(pool, { sessionId, locationId: loc, from: posFrom < addDays(today, -400) ? addDays(today, -400) : posFrom, through: today }))
+    settle(timed(t, "money_out", readLandingMoneyOut(pool, { sessionId, locationId: loc, date }))),
+    settle(timed(t, "pos", readPosRange(pool, { sessionId, locationId: loc, from: posFrom < addDays(today, -400) ? addDays(today, -400) : posFrom, through: today }))),
+    settle(timed(t, "guests", listGuests(pool, { sessionId, locationId: loc })))
   ]);
+  const advanceList = await input.advances;
   const backlog = (d: string) => d < today && d >= addDays(today, -LOOK_BACK);
   const entries: LandingEntry[] = [], groups: Need[] = [];
   const entry = (key: string, label: string, complete: boolean, detail: string, module: string, attention = false) => entries.push({
@@ -225,15 +237,14 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
   const payBlock = pay === null ? null : { earned_cents: payRows.reduce((sum, row) => sum + Number(row.earned_minor), 0),
     pay_day: payRows.map((row) => row.is_period ? row.period_end : null).filter((value): value is string => value !== null).sort()[0] ?? null };
   let advances: LandingLocation["advances"] = null;
-  if (input.owner && input.advances !== null) {
-    const waiting = input.advances.waiting.filter((item) => item.location_id === loc);
+  if (input.owner && advanceList !== null) {
+    const waiting = advanceList.waiting.filter((item) => item.location_id === loc);
     advances = { waiting: waiting.length, waiting_cents: waiting.reduce((sum, item) => sum + Number(item.requested_minor), 0),
-      left_cents: input.advances.open.filter((item) => item.location_id === loc).reduce((sum, item) => sum + Number(item.left_minor), 0) };
+      left_cents: advanceList.open.filter((item) => item.location_id === loc).reduce((sum, item) => sum + Number(item.left_minor), 0) };
     for (const item of waiting) needs.push({ key: `advance_${item.id}`, label: `Advance request · ${money(Number(item.requested_minor))}`, tone: "decision",
       detail: `${item.name} · waiting for you`, href: "/pay", since: null, days: 0 });
   }
   // Guests (owner, 15 Nov 2026): access ending within a day, not signed up yet, or a shift closed at the end.
-  const guests = await listGuests(pool, { sessionId: input.sessionId, locationId: loc }).catch(() => null);
   for (const guest of guests?.items ?? []) {
     const left = Date.parse(guest.ends_at) - Date.now(), href = `/guests?location=${loc}`;
     const ends = new Date(guest.ends_at).toLocaleString("en-US", { timeZone: info.timezone, weekday: "short", hour: "numeric", minute: "2-digit" });

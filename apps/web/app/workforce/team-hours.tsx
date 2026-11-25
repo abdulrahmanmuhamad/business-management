@@ -9,6 +9,7 @@ import { clockTime, duration } from "./clock-panel";
 import { DayList, dayLabel } from "./hours-days";
 import { mondayOf } from "./use-work-clock";
 import { zonedInstant } from "../cash/cash-format";
+import { personChoices, personLabels } from '../people-picker';
 
 const shiftWeek = (week: string, days: number) => { const date = new Date(`${week}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); };
 const pastStatuses = new Set(["recorded", "missing", "extra"]);
@@ -128,8 +129,10 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix }: 
 
   const locations = useMemo(() => data?.locations ?? [], [data]);
   const scoped = useMemo(() => (data?.people ?? []).filter((item) => location === "" || !locations.some((place) => place.id === location) || item.location_id === location), [data, location, locations]);
-  const names = useMemo(() => [...new Set(scoped.map((item) => item.name))].sort((a, b) => a.localeCompare(b)), [scoped]);
-  const rows = scoped.filter((item) => (person === "" || item.name === person) && (show === "all" || needsAttention(item)));
+  // FIN-06: people are chosen by id; two people with the same name are two choices.
+  const labels = useMemo(() => personLabels(data?.people ?? []), [data]);
+  const names = useMemo(() => { const inScope = new Set(scoped.map((item) => item.person_id)); return personChoices(data?.people ?? []).filter((item) => inScope.has(item.id)); }, [data, scoped]);
+  const rows = scoped.filter((item) => (person === "" || item.person_id === person) && (show === "all" || needsAttention(item)));
   const sum = (pick: (item: HoursPerson) => number) => rows.reduce((total, item) => total + pick(item), 0);
   const clocked = scoped.filter((item) => item.clock !== null);
   const asks = scoped.flatMap((item) => item.requests.map((ask) => ({ ask, person: item })));
@@ -159,7 +162,7 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix }: 
         <button type="button" className="module-button module-button--secondary" aria-label="Next week" onClick={() => setWeek(shiftWeek(week, 7))}>›</button>
         {week !== thisWeek && <button type="button" className="text-link" onClick={() => setWeek(thisWeek)}>This week</button>}
       </div></div>
-      <label className="form-field"><span>Employee</span><select value={person} onChange={(event) => setPerson(event.target.value)}><option value="">Everyone</option>{names.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
+      <label className="form-field"><span>Employee</span><select value={person} onChange={(event) => setPerson(event.target.value)}><option value="">Everyone</option>{names.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
       <label className="form-field"><span>Show</span><select value={show} onChange={(event) => setShow(event.target.value as "all" | "attention")}><option value="all">Everyone</option><option value="attention">Needs attention</option></select></label>
     </div>
     {error && <p role="alert" className="module-message module-message--error">{error}</p>}
@@ -182,7 +185,7 @@ export function TeamHours({ initialLocationId, initialWeek, addRecord, onFix }: 
         <thead><tr><th scope="col">Person</th><th scope="col">Location</th><th scope="col" className="pnc-num">Planned</th><th scope="col" className="pnc-num">Recorded</th>
           <th scope="col" className="pnc-num">Paid</th><th scope="col" className="pnc-num">Difference</th><th scope="col">Attention</th></tr></thead>
         <tbody>{rows.map((item) => { const diff = difference(item); return <tr key={item.employee_location_id}>
-          <th scope="row"><button type="button" className="pnc-row__open" onClick={() => setOpen(item.employee_location_id)} aria-label={`${item.name} at ${item.location_name}: days`}>{item.name}</button>
+          <th scope="row"><button type="button" className="pnc-row__open" onClick={() => setOpen(item.employee_location_id)} aria-label={`${labels.get(item.person_id) ?? item.name} at ${item.location_name}: days`}>{labels.get(item.person_id) ?? item.name}</button>
             <small className="hours-row__phone">{duration(item.planned_seconds)} planned · {duration(item.paid_seconds)} paid</small></th>
           <td data-label="Location">{item.location_name}</td>
           <td data-label="Planned" className="pnc-num">{duration(item.planned_seconds)}</td>

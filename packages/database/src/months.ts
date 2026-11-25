@@ -20,6 +20,14 @@ export interface MonthsOverview {
 export interface MonthChange {
   readonly id: string; readonly record_type: string; readonly operation: "INSERT" | "UPDATE" | "DELETE";
   readonly business_date: string; readonly changed_at: string; readonly who: string | null; readonly why: string | null;
+  /** The version this change made (version 1 is the month as it closed) and what changed (migration 189, FIN-07). */
+  readonly version?: number;
+  readonly fields?: readonly { readonly field: string; readonly before: unknown; readonly after: unknown }[];
+}
+/** One version of a station's closed month: 1 as it closed, then one per reopening (migration 189, FIN-07). */
+export interface MonthVersion {
+  readonly version: number; readonly closed_at: string | null; readonly opened_at?: string; readonly open: boolean;
+  readonly reason: string | null; readonly opened_by: string | null; readonly changes: number;
 }
 export interface AccountantChange extends MonthChange { readonly location: string; readonly month: string }
 
@@ -42,7 +50,9 @@ export function reopenMonth(pool: DatabasePool, input: {
 export function closeMonthAgain(pool: DatabasePool, sessionId: string, reopeningId: string): Promise<{ readonly state: "closed" | "already_closed" }> {
   return call(pool, "SELECT bm.month_close_again($1::uuid,$2::uuid) AS value", [sessionId, reopeningId]);
 }
-export function readMonthChanges(pool: DatabasePool, sessionId: string, locationId: string, month: string): Promise<{ readonly items: readonly MonthChange[] }> {
+export function readMonthChanges(pool: DatabasePool, sessionId: string, locationId: string, month: string): Promise<{
+  readonly closes_at?: string; readonly versions?: readonly MonthVersion[]; readonly items: readonly MonthChange[];
+}> {
   return call(pool, "SELECT bm.month_changes_read($1::uuid,$2::uuid,$3::date) AS value", [sessionId, locationId, month]);
 }
 export function readAccountantChanges(pool: DatabasePool, sessionId: string, limit = 20): Promise<{ readonly items: readonly AccountantChange[] }> {

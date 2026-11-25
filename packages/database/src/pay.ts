@@ -13,6 +13,8 @@ export interface PayRow {
   readonly location_name: string;
   readonly timezone: string;
   readonly name: string;
+  /** The person (membership) — two people may have the same name (FIN-06, migration 186). */
+  readonly person_id: string;
   readonly schedule: PaySchedule | null;
   readonly period_start: string;
   readonly period_end: string;

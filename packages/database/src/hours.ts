@@ -52,6 +52,8 @@ export interface HoursPerson {
   readonly location_name: string;
   readonly timezone: string;
   readonly name: string;
+  /** The person (membership) — two people may have the same name (FIN-06, migration 186). */
+  readonly person_id: string;
   readonly on_time_minutes: number;
   readonly planned_seconds: string;
   readonly worked_seconds: string;

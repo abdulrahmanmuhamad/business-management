@@ -6,7 +6,7 @@ import {
   addFuelLedgerPhoto, addTenantMembership, applyLocationOperationsPreset, assignLocation, claimFuelInvoiceReading, commitEntryPhotoContent, createDatabasePool, createTenantFoundation,
   databaseErrorConstraint, failFuelInvoiceReading, getEntryPhotoRecord, removeFuelLedgerPhoto, listFuelInvoices, provisionIdentity, provisionTenantPrimaryOwner, readFuelInvoice, readFuelLedger,
   recordFuelLedgerDelivery, saveFuelEarnings, saveFuelInvoice, saveFuelLedgerSettings, setFuelLedgerStart, settleFuelInvoiceReading, startEntryPhotoIntake,
-  startMonthClosing, type FuelInvoiceLine
+  startMonthClosing, closeMonthAgain, reopenMonth, type FuelInvoiceLine
 } from "@bm/database";
 
 // Owner, 19 Nov 2026: each delivery at a buy-and-sell station gets its invoice cost (migration 169).
@@ -222,5 +222,21 @@ describe("delivery invoice cost", () => {
     expect(page.closed).toBe(true);
     expect(await refused(saveFuelInvoice(pool, owner, station, old, { expected_version: 1, supplier: "Howard Energy", invoice_number: "1", due_date: null, lines: howard, total_cents: 2_273_965, note: "" })))
       .toBe("month_closed");
+    expect(page.reopened ?? null).toBeNull();
+    expect(page.can_fix_closed).toBe(false);
+
+    // Post-#190 audit: while the owner reopens it, the form is offered to the owner (and to managers when allowed).
+    const opened = await reopenMonth(pool, { sessionId: owner, locationId: station, month: month(-2), reason: "Invoice arrived late", managersMayFix: false });
+    const forOwner = await readFuelInvoice(pool, owner, station, old);
+    expect(forOwner).toMatchObject({ closed: true, reopened: { managers_may_fix: false }, can_fix_closed: true });
+    expect(await readFuelInvoice(pool, manager, station, old)).toMatchObject({ closed: true, can_fix_closed: false });
+    expect(await refused(saveFuelInvoice(pool, manager, station, old, { expected_version: forOwner.invoice?.version ?? 0, supplier: "Howard Energy", invoice_number: "1",
+      due_date: null, lines: howard, total_cents: 2_273_965, note: "" }))).toBe("month_closed");
+    await saveFuelInvoice(pool, owner, station, old, { expected_version: forOwner.invoice?.version ?? 0, supplier: "Howard Energy", invoice_number: "1",
+      due_date: null, lines: howard, total_cents: 2_273_965, note: "" });
+    const first = opened.reopened[0]?.id ?? "";
+    await closeMonthAgain(pool, owner, first);
+    await reopenMonth(pool, { sessionId: owner, locationId: station, month: month(-2), reason: "Manager fixes it", managersMayFix: true });
+    expect(await readFuelInvoice(pool, manager, station, old)).toMatchObject({ reopened: { managers_may_fix: true }, can_fix_closed: true });
   });
 });

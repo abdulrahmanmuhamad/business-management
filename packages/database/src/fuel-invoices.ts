@@ -26,6 +26,10 @@ export interface FuelInvoicePage {
   readonly model: "buy_sell" | "commission";
   readonly can_manage: boolean;
   readonly closed: boolean;
+  /** The open reopening of that closed month, if any (migration 187). */
+  readonly reopened?: { readonly ends_at: string; readonly managers_may_fix: boolean } | null;
+  /** Whether this person may fix the closed month now (owner or partner; a manager when the reopening allows it). */
+  readonly can_fix_closed?: boolean;
   readonly deliveries: readonly { readonly id: string; readonly product: FuelProduct; readonly gross: number; readonly net: number }[];
   /** kind "delivery": taken when the truck came (everyone with Fuel sees it); "cost": the priced invoice (owners, partners, managers). */
   readonly photos: readonly { readonly id: string; readonly evidence_id: string; readonly kind?: "delivery" | "cost"; readonly added_by?: string | null }[];

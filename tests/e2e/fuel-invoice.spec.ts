@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { commitEntryPhotoContent, readFuelLedger, recordFuelLedgerDelivery, saveFuelLedgerSettings, setFuelLedgerStart, startEntryPhotoIntake } from '@bm/database';
+import { commitEntryPhotoContent, readFuelLedger, recordFuelLedgerDelivery, saveFuelLedgerSettings, setFuelLedgerStart, startEntryPhotoIntake, startMonthClosing } from '@bm/database';
 import { actorContext, createHttpTenant, inspectionPool, runtimePool } from './bm013-http-helpers';
 
 // Owner, 19 Nov 2026: each delivery at a buy-and-sell station gets its invoice cost (canvas board "Add the delivery invoice").
@@ -86,6 +86,60 @@ test('The owner opens a delivery with its cost missing, fixes a line the reader 
     await owner.goto(`/operations?location=${station}&module=fuel&date=${today}`);
     await expect(owner.getByRole('heading', { name: 'Fuel', exact: true }).first()).toBeVisible();
     await expect(owner.getByRole('region', { name: 'Cost missing' })).toHaveCount(0);
+  } finally {
+    await ownerContext.close();
+    await Promise.all([pool.end(), inspect.end()]);
+  }
+});
+
+// Post-#190 audit: while the owner has reopened a closed month, the invoice cost form is offered again.
+test('A closed month locks the invoice cost; reopened, the owner fixes it and is told it is listed for the accountant', async ({ browser }, info) => {
+  test.setTimeout(180_000);
+  const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Belair Reopen');
+  const station = target.locations[0], sessionId = target.owner.sessionId;
+  const today = (await readFuelLedger(pool, { sessionId, locationId: station, throughDate: '2026-01-01' })).today;
+  const monthOf = (offset: number) => { const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + offset); return d.toISOString().slice(0, 10); };
+  await saveFuelLedgerSettings(pool, { sessionId, locationId: station, expectedVersion: 0, dieselEnabled: false, midMode: 'none', capacities: { regular: 12000, premium: 10000, diesel: null, mid: null } });
+  await setFuelLedgerStart(pool, { sessionId, locationId: station, starts: (['regular', 'premium'] as const).map((product) => ({ product, start_date: monthOf(-3), opening: 5000 })) });
+  const checksum = 'c'.repeat(64);
+  const intake = await startEntryPhotoIntake(pool, { sessionId, locationId: station, originalFilename: 'invoice.jpg', declaredMediaType: 'image/jpeg',
+    declaredByteSize: 4, declaredChecksumSha256: checksum, idempotencyKey: randomUUID() });
+  await commitEntryPhotoContent(pool, { sessionId, evidenceId: intake.id, expectedEvidenceVersion: 1, objectVersion: 1, actualMediaType: 'image/jpeg', actualByteSize: 4,
+    actualChecksumSha256: checksum, storageProvider: 'local-private', storageKey: `tenants/${target.tenantId}/evidence/${intake.id}/versions/1/original`, idempotencyKey: randomUUID() });
+  const { record_id: record } = await recordFuelLedgerDelivery(pool, { sessionId, locationId: station, businessDate: monthOf(-2),
+    items: [{ product: 'regular', gross: 1005, net: 1000 }], photos: [intake.id] });
+  await startMonthClosing(pool, sessionId);
+  const c = await inspect.connect();
+  try {
+    await c.query('BEGIN'); await c.query('SET LOCAL ROLE bm_queue_executor');
+    await c.query('UPDATE bm.month_close_settings SET starts_with = $1::date WHERE tenant_id = $2', [monthOf(-3), target.tenantId]);
+    await c.query('COMMIT');
+  } finally { c.release(); }
+
+  const ownerContext = await actorContext(browser, target.owner), owner = await ownerContext.newPage();
+  await owner.setViewportSize({ width: 1280, height: 980 });
+  try {
+    await owner.goto(`/operations/invoice?location=${station}&record=${record}`);
+    await expect(owner.getByText('This month is closed. Only the owner can reopen it (Reports, Months).')).toBeVisible();
+    await expect(owner.getByRole('button', { name: 'Save invoice cost' })).toHaveCount(0);
+
+    const c2 = await inspect.connect();
+    try {
+      await c2.query('BEGIN'); await c2.query('SET LOCAL ROLE bm_queue_executor');
+      await c2.query(`INSERT INTO bm.month_reopenings (tenant_id, location_id, month, reason, managers_may_fix, opened_by, ends_at)
+        VALUES ($1, $2, $3::date, 'Invoice arrived late', false, $4, transaction_timestamp() + interval '24 hours')`, [target.tenantId, station, monthOf(-2), target.owner.userId]);
+      await c2.query('COMMIT');
+    } finally { c2.release(); }
+    await owner.reload();
+    await expect(owner.getByText(/This month is reopened until .+\. You can fix the cost now; the change is listed for the accountant\./u)).toBeVisible();
+    await owner.getByLabel('Supplier').fill('Howard Energy');
+    await owner.getByLabel('Invoice number').fill('2713099');
+    await owner.getByLabel('Regular (87) gallons').fill('1,000');
+    await owner.getByLabel('Regular (87) price per gallon').fill('2.4205');
+    await owner.getByLabel('Regular (87) amount').fill('$2,420.50');
+    await owner.screenshot({ path: info.outputPath('fuel-invoice-reopened.png'), fullPage: true });
+    await owner.getByRole('button', { name: 'Save invoice cost' }).click();
+    await expect(owner.getByText('Invoice cost saved.')).toBeVisible();
   } finally {
     await ownerContext.close();
     await Promise.all([pool.end(), inspect.end()]);

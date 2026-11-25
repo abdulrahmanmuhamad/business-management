@@ -5,7 +5,7 @@ import { useConfirm } from '../confirm-dialog';
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from '../operations/entry-photo-field';
 import {
-  centsText, dayName, deadlineText, dollars, newId, sideName, toCents, when, zonedInstant, zonedNow, type CashKind, type CashMovement
+  centsText, dayName, deadlineText, dollars, requestIdFor, sideName, toCents, when, zonedInstant, zonedNow, type CashKind, type CashMovement
 } from './cash-format';
 import '../landing/landing.css';
 import '../documents/documents.css';
@@ -48,6 +48,7 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
   const confirm = useConfirm();
   const [location, setLocation] = useState(initialLocation), [tab, setTab] = useState<CashKind>('ones');
   const [data, setData] = useState<Data | null>(null), [problem, setProblem] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
+  const convertId = useRef<{ key: string; id: string } | null>(null);
   const [denied, setDenied] = useState(false), [sheet, setSheet] = useState<Sheet>(null), [allDrops, setAllDrops] = useState(false), [busy, setBusy] = useState(false);
 
   useEffect(() => { const saved = readTab(); queueMicrotask(() => { if (saved) setTab(saved); }); }, []);
@@ -74,10 +75,11 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
 
   const convert = async () => {
     if (data === null || data.weekend === null) return;
-    const answer = await confirm({ title: 'Convert to PNC', message: `Add ${dollars(data.weekend.balance)} of weekend money to the PNC total now? The weekend balance goes to $0.00.`,
+    const balance = data.weekend.balance;
+    const answer = await confirm({ title: 'Convert to PNC', message: `Add ${dollars(balance)} of weekend money to the PNC total now? The weekend balance goes to $0.00.`,
       confirmLabel: 'Convert to PNC' });
     if (!answer.confirmed) return;
-    await act(() => apiSend<Data>('/api/v1/cash/conversions', 'POST', { request_id: newId(), location_id: location, note: null }, idempotencyKey('cash-convert')),
+    await act(() => apiSend<Data>('/api/v1/cash/conversions', 'POST', { request_id: requestIdFor(convertId, { location, balance }), location_id: location, note: null }, idempotencyKey('cash-convert')),
       'Weekend money added to PNC.');
   };
 
@@ -268,7 +270,7 @@ function PickupSheet({ data, kind, balance, busy, onClose, onSave }: {
 }) {
   const [full, setFull] = useState(true), [amount, setAmount] = useState(centsText(balance)), [at, setAt] = useState(() => zonedNow(data.timezone));
   const [note, setNote] = useState(''), [error, setError] = useState<string | null>(null), name = useId();
-  const photo = useEntryPhoto(data.location_id);
+  const photo = useEntryPhoto(data.location_id), requestId = useRef<{ key: string; id: string } | null>(null);
   const cents = full ? balance : toCents(amount);
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -278,8 +280,9 @@ function PickupSheet({ data, kind, balance, busy, onClose, onSave }: {
     const instant = zonedInstant(at, data.timezone);
     if (instant === null) { setError('Pick when it was picked up.'); return; }
     setError(null);
-    onSave({ request_id: newId(), location_id: data.location_id, kind, cents, full: full || cents === balance, at: instant, note: note.trim() || null,
-      photo: photo.ready ? photo.photo.evidenceId : null });
+    const details = { location_id: data.location_id, kind, cents, full: full || cents === balance, at: instant, note: note.trim() || null,
+      photo: photo.ready ? photo.photo.evidenceId : null };
+    onSave({ request_id: requestIdFor(requestId, details), ...details });
   };
   return <Sheet label={`Record pickup · ${kind === 'ones' ? "1's and 5's" : 'Weekend'}`} onClose={onClose}>
     <form className="cr-form" onSubmit={submit}>

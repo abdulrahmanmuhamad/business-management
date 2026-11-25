@@ -80,3 +80,12 @@ export function deadlineText(local: string): string {
   return `${dayName(date).replace(/^Mon/u, "Monday")} at ${h % 12 === 0 ? 12 : h % 12}:${String(mi).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
 export const newId = () => globalThis.crypto.randomUUID();
+/**
+ * One request id per set of details (FIN-02): pressing Save again after a lost connection sends the same id, so the
+ * server answers it as a repeat instead of saving a second entry. Changing any detail makes a new id.
+ */
+export function requestIdFor(memory: { current: { key: string; id: string } | null }, details: unknown): string {
+  const key = JSON.stringify(details);
+  if (memory.current?.key !== key) memory.current = { key, id: newId() };
+  return memory.current.id;
+}

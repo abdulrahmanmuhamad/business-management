@@ -170,4 +170,14 @@ describe("Pay redesign", () => {
     // 8 paid hours, 4 over the line, at $30: 4 × 30 × 0.5 = $60 more.
     expect(await mine()).toMatchObject({ overtime_seconds: String(4 * 3600), earned_minor: String(Number(before.earned_minor) + 6000) });
   });
+
+  // Post-#190 audit FIN-06 (migration 186): two people with the same name are told apart by id.
+  it("gives each row the person's id, so two people with the same name stay apart", async () => {
+    const twin = await member("worker", "employee");
+    const rows = (await team()).rows.filter((row) => row.name === "Synthetic worker");
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((row) => row.person_id)).size).toBe(2);
+    expect(rows.find((row) => row.employee_location_id === twin.relation)?.person_id).toBe(twin.membership);
+    expect(rows.find((row) => row.employee_location_id === worker)?.person_id).not.toBe(twin.membership);
+  });
 });

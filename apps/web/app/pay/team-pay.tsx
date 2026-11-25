@@ -7,6 +7,7 @@ import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
 import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from "../operations/entry-photo-field";
 import { useToast } from "../toast";
 import { addDays, dollars, hoursText, localToday, mondayOfDate, periodText, plainAmount, rateText, scheduleText, shortDate, statusText, statusTone, toMinor, weekdays } from "./pay-format";
+import { personChoices, personLabels } from '../people-picker';
 
 type Period = "payday" | "current" | "last" | "month" | "custom";
 const keyOf = (row: PayRow) => `${row.employee_location_id}:${row.period_end}`;
@@ -339,8 +340,10 @@ export function TeamPay({ initialLocationId }: { readonly initialLocationId: str
   }, [query, reload]);
   const locations = useMemo(() => data?.locations ?? [], [data]);
   const scoped = (data?.rows ?? []).filter((row) => location === "" || !locations.some((item) => item.id === location) || row.location_id === location);
-  const names = [...new Set(scoped.map((row) => row.name))].sort((a, b) => a.localeCompare(b));
-  const rows = scoped.filter((row) => (person === "" || row.name === person) && (status === "" || (status === "due" ? row.due_minor !== "0" : row.status === status)));
+  // FIN-06: people are chosen by id; two people with the same name are two choices.
+  const labels = personLabels(data?.rows ?? []), inScope = new Set(scoped.map((row) => row.person_id));
+  const names = personChoices(data?.rows ?? []).filter((item) => inScope.has(item.id));
+  const rows = scoped.filter((row) => (person === "" || row.person_id === person) && (status === "" || (status === "due" ? row.due_minor !== "0" : row.status === status)));
   const can = (row: PayRow) => locations.find((item) => item.id === row.location_id);
   const range = data && (data.mode === "range" || data.mode === "payday") ? `${shortDate(data.from)} – ${shortDate(data.through)}` : "";
   const caption = period === "payday" ? `Pay day this week · ${range}` : period === "current" ? "Current pay period" : period === "last" ? "Last pay period" : `Hours and pay, ${range}`;
@@ -367,7 +370,7 @@ export function TeamPay({ initialLocationId }: { readonly initialLocationId: str
           <option value="payday">Pay day this week</option><option value="current">Current pay period</option><option value="last">Last pay period</option><option value="month">This month</option><option value="custom">Custom dates…</option></select></label>
         {period === "custom" && <><label className="form-field"><span>From</span><input type="date" value={custom.from} max={custom.through} onChange={(event) => event.target.value && setCustom({ ...custom, from: event.target.value })} /></label>
           <label className="form-field"><span>To</span><input type="date" value={custom.through} min={custom.from} onChange={(event) => event.target.value && setCustom({ ...custom, through: event.target.value })} /></label></>}
-        <label className="form-field"><span>Employee</span><select value={person} onChange={(event) => setPerson(event.target.value)}><option value="">Everyone</option>{names.map((name) => <option key={name} value={name}>{name}</option>)}</select></label>
+        <label className="form-field"><span>Employee</span><select value={person} onChange={(event) => setPerson(event.target.value)}><option value="">Everyone</option>{names.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
         <label className="form-field"><span>Status</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All</option><option value="due">Still due</option><option value="paid">Paid</option><option value="needs_rate">Needs rate</option><option value="needs_schedule">Needs pay schedule</option></select></label>
       </div>
       {data === null && error === null && <p role="status">Loading team pay…</p>}
@@ -383,7 +386,7 @@ export function TeamPay({ initialLocationId }: { readonly initialLocationId: str
           <thead><tr><th scope="col">Person</th><th scope="col">Location</th><th scope="col">Pay period</th><th scope="col" className="pnc-num">Rate</th><th scope="col" className="pnc-num">Hours</th>
             <th scope="col" className="pnc-num">Earned</th><th scope="col" className="pnc-num">Paid</th><th scope="col" className="pnc-num">Still due</th><th scope="col">Status</th><th scope="col"><span className="visually-hidden">Action</span></th></tr></thead>
           <tbody>{rows.map((row) => { const place = can(row); return <tr key={keyOf(row)}>
-            <th scope="row"><button type="button" className="pnc-row__open" onClick={() => setOpen(row)} aria-label={`${row.name} at ${row.location_name}: pay`}>{row.name}</button>
+            <th scope="row"><button type="button" className="pnc-row__open" onClick={() => setOpen(row)} aria-label={`${labels.get(row.person_id) ?? row.name} at ${row.location_name}: pay`}>{labels.get(row.person_id) ?? row.name}</button>
               <small className="hours-row__phone">{row.is_period ? `${periodText(row.period_start, row.period_end)} · ` : ""}{hoursText(row.paid_seconds)} · earned {dollars(row.earned_minor)}</small></th>
             <td data-label="Location">{row.location_name}</td>
             <td data-label="Pay period">{row.is_period ? <>{periodText(row.period_start, row.period_end)}<small className="field-note"> · paid {shortDate(row.period_end, true)}</small></> : scheduleText(row.schedule)}</td>

@@ -140,11 +140,19 @@ export function databaseErrorConstraint(error: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Station fixes PR 15: keep idle database connections for 5 minutes instead of pg's default 10 seconds. Postgres
+ * plans each function the first times it runs on a connection; a closed connection throws those plans away. Measured
+ * on staging (25 Nov 2026): all-stations Home took 1.48 s after 20 s without requests and 0.60 s when connections were
+ * warm, and most people come back to a page after more than 10 s.
+ */
+export const idleConnectionMilliseconds = 300_000;
+
 export function createDatabasePool(
   connectionString: string, onIdleError?: (error: Error) => void
 ): DatabasePool {
   if (connectionString.length === 0) throw new Error("A database connection string is required.");
-  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 2000,
+  const pool = new pg.Pool({ connectionString, max: 10, connectionTimeoutMillis: 2000, idleTimeoutMillis: idleConnectionMilliseconds,
     query_timeout: defaultQueryTimeoutMilliseconds,
     options: `-c statement_timeout=${serverQueryTimeoutMilliseconds}` });
   // pg removes the failed idle client itself. Never throw/release it again here.
@@ -164,6 +172,7 @@ export function createAuthDatabasePool(
     connectionString,
     max: 10,
     connectionTimeoutMillis: 2000,
+    idleTimeoutMillis: idleConnectionMilliseconds,
     query_timeout: defaultQueryTimeoutMilliseconds,
     options: `-c search_path=bm_auth,public -c statement_timeout=${serverQueryTimeoutMilliseconds}`
   });

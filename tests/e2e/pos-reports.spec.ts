@@ -48,7 +48,11 @@ const tillReading: PosReading = { ok: true, problem: null, paper_date: null, per
 test('Day report and shift tills: sent, read, checked, flagged and fixed; set up in Operational setup', async ({ browser }, info) => {
   test.setTimeout(240_000);
   const pool = runtimePool(), target = await createHttpTenant(pool, 'POS [full managers]'), location = target.locations[0];
-  const now = Date.now(), start = half(now - 3_600_000), end = start + 4 * 3_600_000;
+  // The shift starts an hour ago, but never on the previous (UTC) day: the shift pattern saved below starts today, so
+  // a shift that began yesterday has no pattern shift and shows as "Shift" (the main-branch run of 24 Nov failed so,
+  // just after midnight UTC).
+  const now = Date.now(), midnight = Math.floor(now / 86_400_000) * 86_400_000;
+  const start = Math.max(half(now - 3_600_000), midnight), end = start + 4 * 3_600_000;
   const people: HttpActor[] = [];
   for (const name of ['Sam', 'Moataz']) {
     const actor = await createTenantActor(pool, target, 'employee', [location], name);

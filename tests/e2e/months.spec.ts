@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { actorContext, createHttpTenant, inspectionPool, runtimePool } from './bm013-http-helpers';
+import { saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, startMonthClosing } from '@bm/database';
 
 // Owner, 19 Nov 2026: Reports → Months. A month closes 36 hours after its last day; only the owner reopens it,
 // with a reason and a passkey; it closes again on Close or after 24 hours (canvas board "Owner · Months").
@@ -49,6 +50,45 @@ test('The owner sees each month closed or open, reopens one with a reason and cl
     // Close it again.
     await owner.getByRole('button', { name: `Close ${label(monthOf(-2), false)} again` }).first().click();
     await expect(owner.getByText(`Months [close] location A · ${label(monthOf(-2), false)} is open for fixes.`)).toHaveCount(0);
+  } finally {
+    await ownerContext.close();
+    await Promise.all([pool.end(), inspect.end()]);
+  }
+});
+
+// Post-#190 audit FIN-07: each closed version of a month stays retrievable (migration 189).
+test('Changes made while reopened show as version 2 with each value before and after, and download as a CSV', async ({ browser }, info) => {
+  test.setTimeout(180_000);
+  const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Months [versions]');
+  const station = target.locations[0], sessionId = target.owner.sessionId, closedDay = `${monthOf(-2).slice(0, 8)}05`;
+  await saveFuelLedgerSettings(pool, { sessionId, locationId: station, expectedVersion: 0, dieselEnabled: false, midMode: 'none', capacities: { regular: 12000, premium: 10000, diesel: null, mid: null } });
+  await setFuelLedgerStart(pool, { sessionId, locationId: station, starts: (['regular', 'premium'] as const).map((product) => ({ product, start_date: monthOf(-3), opening: 5000 })) });
+  await saveFuelLedgerDay(pool, { sessionId, locationId: station, businessDate: closedDay, entries: [{ product: 'regular', field: 'sold', value: 100 }] });
+  await startMonthClosing(pool, sessionId);
+  const c = await inspect.connect();
+  try {
+    await c.query('BEGIN'); await c.query('SET LOCAL ROLE bm_queue_executor');
+    await c.query('UPDATE bm.month_close_settings SET starts_with = $1::date WHERE tenant_id = $2', [monthOf(-3), target.tenantId]);
+    await c.query(`INSERT INTO bm.month_reopenings (tenant_id, location_id, month, reason, managers_may_fix, opened_by, ends_at)
+      VALUES ($1, $2, $3::date, 'Sold gallons typed wrong', false, $4, transaction_timestamp() + interval '24 hours')`, [target.tenantId, station, monthOf(-2), target.owner.userId]);
+    await c.query('COMMIT');
+  } finally { c.release(); }
+  await saveFuelLedgerDay(pool, { sessionId, locationId: station, businessDate: closedDay, entries: [{ product: 'regular', field: 'sold', value: 120 }] });
+
+  const ownerContext = await actorContext(browser, target.owner), owner = await ownerContext.newPage();
+  try {
+    await owner.goto('/reports?view=months');
+    const row = owner.getByRole('row', { name: new RegExp(label(monthOf(-2)), 'u') });
+    await row.getByRole('button', { name: /changes?$/u }).first().click();
+    const versions = owner.getByRole('list', { name: 'Versions of this month' });
+    await expect(versions).toContainText('Version 1 · as it closed');
+    await expect(versions).toContainText(/Version 2 · open now · reopened by .+ · "Sold gallons typed wrong"/u);
+    await expect(owner.getByText('sold: 100 → 120').first()).toBeVisible();
+    await owner.screenshot({ path: info.outputPath('months-versions.png'), fullPage: true });
+    const download = owner.waitForEvent('download');
+    await owner.getByRole('button', { name: 'Download all versions (CSV)' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^month-versions-\d{4}-\d{2}-.+\.csv$/u);
   } finally {
     await ownerContext.close();
     await Promise.all([pool.end(), inspect.end()]);

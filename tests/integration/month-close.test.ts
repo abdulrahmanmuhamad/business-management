@@ -143,6 +143,19 @@ describe("closing months", () => {
     await reopenMonth(pool, { sessionId: ownerPasskey, locationId: null, month: closedMonth, reason: "Late delivery", managersMayFix: true });
     expect((await readMonthsOverview(pool, ownerPasskey)).months.find(month => month.month === closedMonth)?.cells[0]?.reopening)
       .toMatchObject({ reason: "Late delivery", managers_may_fix: true, changes: 0 });
+
+    // FIN-07 (migration 189): numbered versions, and what each change changed (before and after).
+    await sold(ownerPasskey, 150);
+    const versions = await readMonthChanges(pool, ownerPasskey, station, closedMonth);
+    expect(versions.versions).toEqual([
+      expect.objectContaining({ version: 1, open: false, reason: null }),
+      expect.objectContaining({ version: 2, open: false, reason: "Invoice typed wrong", opened_by: "Olivia Owner", changes: expect.any(Number) }),
+      expect.objectContaining({ version: 3, open: true, reason: "Late delivery", closed_at: null })]);
+    expect(versions.versions?.[2]?.changes).toBeGreaterThan(0);
+    expect(versions.items.filter(item => item.record_type === "fuel_ledger_days" && item.version === 3).flatMap(item => item.fields ?? []))
+      .toContainEqual({ field: "sold", before: 107, after: 150 });
+    expect(versions.items.filter(item => item.version === 2).length).toBeGreaterThanOrEqual(2);
+    for (const item of versions.items) for (const f of item.fields ?? []) expect(f.field).not.toMatch(/(_id|_by|^version|^updated_at|^created_at)$/u);
   });
 });
 

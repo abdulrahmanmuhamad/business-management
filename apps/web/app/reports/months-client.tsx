@@ -15,7 +15,28 @@ interface Overview {
   readonly locations: readonly { readonly id: string; readonly name: string; readonly timezone: string }[];
   readonly months: readonly { readonly month: string; readonly cells: readonly Cell[] }[];
 }
-interface Change { readonly id: string; readonly record_type: string; readonly operation: string; readonly business_date: string; readonly changed_at: string; readonly who: string | null; readonly why: string | null }
+interface Field { readonly field: string; readonly before: unknown; readonly after: unknown }
+interface Change { readonly id: string; readonly record_type: string; readonly operation: string; readonly business_date: string; readonly changed_at: string; readonly who: string | null; readonly why: string | null;
+  readonly version?: number; readonly fields?: readonly Field[] }
+interface Version { readonly version: number; readonly closed_at: string | null; readonly open: boolean; readonly reason: string | null; readonly opened_by: string | null; readonly changes: number }
+interface ChangesView { readonly key: string; readonly items: readonly Change[]; readonly versions: readonly Version[] }
+const shown = (value: unknown) => value === null || value === undefined ? "—" : typeof value === "string" ? value : JSON.stringify(value);
+const fieldName = (field: string) => field.replaceAll("_", " ");
+const stampOf = (value: string | null) => value === null ? "" : new Date(value).toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+/** FIN-07: every version of the month as a CSV, one line per changed field (undoing a version's lines gives the one before). */
+function versionsCsv(view: ChangesView, place: string, month: string): string {
+  const quote = (value: string) => /[",\r\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  const lines = [["Location", "Month", "Version", "Version closed", "Why reopened", "Reopened by", "Record", "Business date", "Change", "Field", "Before", "After", "Changed by", "Changed at"]];
+  for (const v of view.versions) {
+    const items = view.items.filter((item) => (item.version ?? 2) === v.version);
+    const head = [place, month, String(v.version), v.open ? "open now" : stampOf(v.closed_at), v.reason ?? (v.version === 1 ? "As it closed" : ""), v.opened_by ?? ""];
+    if (items.length === 0) { lines.push([...head, "", "", "", "", "", "", "", ""]); continue; }
+    for (const item of items) for (const f of (item.fields?.length ? item.fields : [{ field: "", before: null, after: null }]))
+      lines.push([...head, recordLabel[item.record_type] ?? "Record", item.business_date, item.operation === "DELETE" ? "removed" : item.operation === "INSERT" ? "added" : "changed",
+        fieldName(f.field), f.field ? shown(f.before) : "", f.field ? shown(f.after) : "", item.who ?? "", stampOf(item.changed_at)]);
+  }
+  return `${lines.map((line) => line.map(quote).join(",")).join("\r\n")}\r\n`;
+}
 
 const monthName = (month: string, short = false) => new Date(`${month}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", ...(short ? {} : { year: "numeric" }) });
 const at = (iso: string, timeZone: string) => new Date(iso).toLocaleString("en-US", { timeZone, day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
@@ -24,7 +45,8 @@ const hoursLeft = (iso: string) => Math.max(1, Math.ceil((Date.parse(iso) - Date
 const recordLabel: Readonly<Record<string, string>> = {
   operation_record_revisions: "Payout or safe drop", cash_movements: "Cash movement", ebt_entries: "EBT", fuel_ledger_days: "Fuel day",
   fuel_ledger_deliveries: "Fuel delivery", fuel_ledger_edits: "Fuel table edit", lottery_closings: "Lottery closing", lottery_days: "Lottery day",
-  pos_docs: "POS report", pnc_receipts: "PNC receipt", time_log_revisions: "Hours", unscheduled_work_revisions: "Unscheduled work"
+  pos_docs: "POS report", pnc_receipts: "PNC receipt", time_log_revisions: "Hours", unscheduled_work_revisions: "Unscheduled work",
+  fuel_delivery_invoices: "Fuel invoice cost"
 };
 
 function Chip({ tone, children }: { readonly tone: "open" | "closed" | "reopened"; readonly children: ReactNode }) {
@@ -36,7 +58,7 @@ export function MonthsClient() {
   const [data, setData] = useState<Overview | null>(null), [error, setError] = useState("");
   const [dialog, setDialog] = useState<{ month: string; locationId: string } | null>(null);
   const [reason, setReason] = useState(""), [managers, setManagers] = useState(false), [busy, setBusy] = useState(false), [dialogError, setDialogError] = useState("");
-  const [changes, setChanges] = useState<{ key: string; items: readonly Change[] } | null>(null);
+  const [changes, setChanges] = useState<ChangesView | null>(null);
   const toast = useToast();
 
   const load = useCallback(async () => {
@@ -83,7 +105,7 @@ export function MonthsClient() {
   async function showChanges(locationId: string, month: string) {
     const key = `${locationId}:${month}`;
     if (changes?.key === key) { setChanges(null); return; }
-    try { const result = await apiGet<{ items: Change[] }>(`/api/v1/months/changes?location=${locationId}&month=${month}`); setChanges({ key, items: result.items }); }
+    try { const result = await apiGet<{ items: Change[]; versions?: Version[] }>(`/api/v1/months/changes?location=${locationId}&month=${month}`); setChanges({ key, items: result.items, versions: result.versions ?? [] }); }
     catch (caught) { toast.error(caught instanceof Error ? caught.message : "Changes could not be loaded."); }
   }
 
@@ -131,9 +153,19 @@ export function MonthsClient() {
         </div>
         {changes !== null ? <div className="months-changes">
           <h2>Changes after closing · {name(changes.key.split(":")[0] ?? "")}</h2>
+          {changes.versions.length > 0 && <>
+            <ol className="months-versions" aria-label="Versions of this month">{changes.versions.map((v) => <li key={v.version}>
+              <strong>Version {v.version}</strong> · {v.version === 1 ? `as it closed ${stampOf(v.closed_at)}` : `${v.open ? "open now" : `closed again ${stampOf(v.closed_at)}`} · reopened by ${v.opened_by ?? "the owner"}${v.reason ? ` · "${v.reason}"` : ""} · ${v.changes} ${v.changes === 1 ? "change" : "changes"}`}</li>)}</ol>
+            <button type="button" className="months-link" onClick={() => {
+              const [loc = "", month = ""] = changes.key.split(":"), place = name(loc);
+              const blob = new Blob([versionsCsv(changes, place, month)], { type: "text/csv" }), link = document.createElement("a");
+              link.href = URL.createObjectURL(blob); link.download = `month-versions-${month.slice(0, 7)}-${place.replace(/[^A-Za-z0-9]+/gu, "-")}.csv`; link.click(); URL.revokeObjectURL(link.href);
+            }}>Download all versions (CSV)</button>
+          </>}
           {changes.items.length === 0 ? <p className="muted">None.</p> : <ul>{changes.items.map(item => <li key={item.id}>
-            <span>{recordLabel[item.record_type] ?? "Record"} for {new Date(`${item.business_date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", day: "numeric", month: "short" })}
-              {item.operation === "DELETE" ? " (removed)" : item.operation === "INSERT" ? " (added)" : " (changed)"} · by {item.who ?? "someone"}{item.why ? ` · "${item.why}"` : ""}</span>
+            <span>{item.version ? `Version ${item.version} · ` : ""}{recordLabel[item.record_type] ?? "Record"} for {new Date(`${item.business_date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", day: "numeric", month: "short" })}
+              {item.operation === "DELETE" ? " (removed)" : item.operation === "INSERT" ? " (added)" : " (changed)"} · by {item.who ?? "someone"}{item.why ? ` · "${item.why}"` : ""}
+              {item.fields && item.fields.length > 0 && <span className="months-fields">{item.fields.slice(0, 8).map((f) => <span key={f.field}>{fieldName(f.field)}: {shown(f.before)} → {shown(f.after)}</span>)}</span>}</span>
             <small>{new Date(item.changed_at).toLocaleString("en-US", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</small></li>)}</ul>}
         </div> : null}
         {open.map(({ month, cell }) => cell.reopening === null ? null : <div className="months-footer" key={cell.reopening.id}>

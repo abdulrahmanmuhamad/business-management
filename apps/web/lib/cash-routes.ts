@@ -46,6 +46,7 @@ function refused(value: unknown): Response {
     cash_reason: [422, "Write a reason."],
     cash_setup_missing: [422, "The starting balance for this location isn't set yet."],
     cash_version: [409, "Someone changed this just now. Reload and try again."],
+    cash_request_reused: [409, "This was already saved with other details. Reload to see it, then enter the new one again."],
     cash_nothing: [422, "There is no weekend money on hand."],
     cash_same: [422, "Pick a different place or kind of money to move it to."],
     cash_undone: [409, "This was already undone."],

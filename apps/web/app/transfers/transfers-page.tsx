@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 import { EntryPhotoField, useEntryPhoto } from '../operations/entry-photo-field';
 import { MovementSheet, Sheet } from '../cash/cash-page';
-import { KIND_NAME, addDays, dayName, dollars, isWeekend, newId, pncDay, toCents, when, type CashMovement, type TransferFrom, type TransferTo } from '../cash/cash-format';
+import { KIND_NAME, addDays, dayName, dollars, isWeekend, pncDay, requestIdFor, toCents, when, type CashMovement, type TransferFrom, type TransferTo } from '../cash/cash-format';
 import '../landing/landing.css';
 import '../documents/documents.css';
 import '../cash/cash.css';
@@ -161,6 +161,7 @@ function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
   const [amount, setAmount] = useState(''), [date, setDate] = useState(refPlace?.today ?? ''), [note, setNote] = useState(''), [error, setError] = useState<string | null>(null);
   const fromName = useId(), toName = useId();
   const photo = useEntryPhoto(refPlace?.id ?? '');
+  const requestId = useRef<{ key: string; id: string } | null>(null);
   const tracked = fromKind === 'owner' || fromKind === 'bank';
   const balance = !tracked && source ? (fromKind === 'ones' ? source.ones : source.weekend) ?? 0 : 0;
   const cents = toCents(amount);
@@ -184,9 +185,10 @@ function NewTransfer({ places, banks, owner, busy, onClose, onSave }: {
     if (minDate && date < minDate) { setError('Pick a date from the start date on.'); return; }
     if (photo.photo.status === 'uploading' || photo.photo.status === 'checking') { setError('Wait for the photo to finish.'); return; }
     setError(null);
-    onSave({ request_id: newId(), from_location_id: fromKind === 'owner' || fromKind === 'bank' ? null : from, from_kind: fromKind, from_account_id: fromKind === 'bank' ? fromBank : null,
+    const details = { from_location_id: fromKind === 'owner' || fromKind === 'bank' ? null : from, from_kind: fromKind, from_account_id: fromKind === 'bank' ? fromBank : null,
       to_location_id: toKind === 'owner' || toKind === 'bank' ? null : to, to_kind: toKind, to_account_id: toKind === 'bank' ? toBank : null,
-      cents, date, note: note.trim() || null, photo: photo.ready ? photo.photo.evidenceId : null });
+      cents, date, note: note.trim() || null, photo: photo.ready ? photo.photo.evidenceId : null };
+    onSave({ request_id: requestIdFor(requestId, details), ...details });
   };
   const bankPicker = (value: string, change: (id: string) => void, label: string) => activeBanks.length === 0
     ? <p className="dc-sub">No bank accounts yet. The owner adds them in Settings, under the location.</p>

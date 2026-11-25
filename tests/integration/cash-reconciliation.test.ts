@@ -49,8 +49,8 @@ const read = (sessionId = owner, locationId = location) => readCash(pool, { sess
 const pickup = (sessionId: string, cents: number, extra: { full?: boolean; photo?: string | null; requestId?: string; kind?: "ones" | "weekend"; locationId?: string } = {}) =>
   recordCashPickup(pool, { sessionId, locationId: extra.locationId ?? location, requestId: extra.requestId ?? randomUUID(), kind: extra.kind ?? "ones", cents,
     full: extra.full ?? false, at: null, note: "Bank run", photo: extra.photo ?? null });
-const transfer = (sessionId: string, input: { from?: string; fromKind?: "ones" | "weekend"; to: string; toKind: "ones" | "weekend" | "pnc"; cents: number; date?: string }) =>
-  recordCashTransfer(pool, { sessionId, requestId: randomUUID(), fromLocationId: input.from ?? location, fromKind: input.fromKind ?? "ones",
+const transfer = (sessionId: string, input: { from?: string; fromKind?: "ones" | "weekend"; to: string; toKind: "ones" | "weekend" | "pnc"; cents: number; date?: string; requestId?: string }) =>
+  recordCashTransfer(pool, { sessionId, requestId: input.requestId ?? randomUUID(), fromLocationId: input.from ?? location, fromKind: input.fromKind ?? "ones",
     toLocationId: input.to, toKind: input.toKind, cents: input.cents, date: input.date ?? today, note: null, photo: null });
 
 beforeAll(async () => {
@@ -212,5 +212,36 @@ describe("cash reconciliation", () => {
     const version = after.setup?.version ?? 0;
     await saveCashWeekendSettings(pool, { sessionId: owner, locationId: locationB, mode: "all", auto: false, expectedVersion: (await read(owner, locationB)).setup?.version ?? 0 });
     expect(version).toBeGreaterThan(0);
+  });
+
+  // Post-#190 audit FIN-02 (migration 185): a repeat must be the same request; copies sent together save once.
+  it("answers a repeated request once and refuses the same id with other details", async () => {
+    await drop("Liquid Cash", 3_000); await drop("Reg Safe", 1_000);
+    const before = (await read()).ones?.balance ?? 0;
+    const id = randomUUID();
+    await pickup(manager, 1_000, { requestId: id });
+    await pickup(manager, 1_000, { requestId: id });
+    expect((await read()).ones?.balance).toBe(before - 1_000);
+    await expect(pickup(manager, 1_500, { requestId: id })).rejects.toEqual(refused("cash_request_reused"));
+    await expect(pickup(manager, 1_000, { requestId: id, kind: "weekend" })).rejects.toEqual(refused("cash_request_reused"));
+    await expect(pickup(owner, 1_000, { requestId: id })).rejects.toEqual(refused("cash_version"));
+    // Two copies at the same moment: one pickup, both answered.
+    const twin = randomUUID();
+    await Promise.all([pickup(manager, 500, { requestId: twin }), pickup(manager, 500, { requestId: twin })]);
+    const after = await read();
+    expect(after.ones?.balance).toBe(before - 1_500);
+    expect(after.ones?.history.filter((item) => item.id === twin)).toHaveLength(1);
+    // Transfers: the same again is fine; another amount or place with that id is refused.
+    const move = randomUUID();
+    await transfer(owner, { to: locationB, toKind: "pnc", cents: 200, requestId: move });
+    await transfer(owner, { to: locationB, toKind: "pnc", cents: 200, requestId: move });
+    await expect(transfer(owner, { to: locationB, toKind: "pnc", cents: 300, requestId: move })).rejects.toEqual(refused("cash_request_reused"));
+    await expect(transfer(owner, { to: locationB, toKind: "weekend", cents: 200, requestId: move })).rejects.toEqual(refused("cash_request_reused"));
+    expect((await read()).ones?.balance).toBe(before - 1_700);
+    // Convert to PNC: a repeat after the weekend money is gone is answered, not refused as "nothing on hand".
+    const convert = randomUUID();
+    await convertCashWeekend(pool, { sessionId: manager, requestId: convert, locationId: location, note: null });
+    await expect(convertCashWeekend(pool, { sessionId: manager, requestId: convert, locationId: location, note: null })).resolves.toMatchObject({ weekend: { balance: 0 } });
+    await expect(convertCashWeekend(pool, { sessionId: manager, requestId: convert, locationId: location, note: "other" })).rejects.toEqual(refused("cash_request_reused"));
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 import { Skeleton } from "../skeleton";
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {Fragment,useCallback,useEffect,useRef,useState} from 'react';
 import type {PersonalNotification,NotificationDetail,NotificationPreferences} from '@bm/database';
 import {useAuthorizedRead,authorityLost} from '../use-authorized-read';
 import {apiGet,apiSend,ApiRequestError,displayMoney,idempotencyKey} from '../module-client-utils';
@@ -10,6 +10,8 @@ import {announceNoticesChanged,NOTICES_CHANGED,TAB_ID} from '../notification-bel
 interface Page {readonly items:readonly PersonalNotification[];readonly next_cursor:string|null;readonly snapshot?:string;readonly unread_count:number;readonly unread_capped:boolean;readonly action_count?:number;readonly action_capped?:boolean}
 type Filter='all'|'unread'|'action';
 const filterNames:Record<Filter,string>={all:'All',unread:'Unread',action:'Needs action'};
+/** Details that the one-line summary leaves out; shown on a second line (migration 191). */
+const moreLabels=new Set(['Time','Note','Reason','Sent by','Entered by','Change','How','Published','On duty','Status']);
 export function NotificationsClient({pushPublicKey,notificationContext,managerPersonalWorkspace=false}:{readonly pushPublicKey:string;readonly notificationContext:string;readonly managerPersonalWorkspace?:boolean}){
   const authority=useSupportAuthority(),[cursor,setCursor]=useState<string|null>(null),[filter,setFilter]=useState<Filter>('all');
   // Owner, 23 Nov 2026 (Codex NTF-01): All, Unread or Needs action. Done notices stay under All, marked Done.
@@ -138,10 +140,18 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
     {list.loading?<><p role="status">Loading notifications…</p><Skeleton lines={4}/></>:null}
     {list.error?<div role="alert"><p>{list.error}</p><button className="module-button module-button--secondary" type="button" onClick={()=>void list.refresh()}>Retry inbox</button></div>:null}
     {visible?.items.length===0?<p>{filter==='all'?'No notifications to show.':filter==='unread'?'Nothing unread.':'Nothing needs your action.'}</p>:null}
-    {visible?<ul className="module-stack notification-list" aria-label="Your notifications">{visible.items.map(n=><li key={n.id} className="module-card"><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy} onClick={event=>void open(n.id,event.currentTarget)}>{n.title}{n.done?' — Done':n.read?'':' — Unread'}</button><p><time dateTime={n.created_at}>{new Date(n.created_at).toLocaleString()}</time></p>
+    {visible?<ul className="module-stack notification-list" aria-label="Your notifications">{visible.items.map(n=><li key={n.id} className="module-card"><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy} onClick={event=>void open(n.id,event.currentTarget)}>{n.title}{n.done?' — Done':n.read?'':' — Unread'}</button>
+      {n.summary_line?<p className="notification-line">{n.summary_line}</p>:null}
+      {(()=>{const more=(n.details??[]).filter(item=>moreLabels.has(item.label));return more.length>0?<p className="notification-line notification-line--more">{more.map(item=>`${item.label}: ${item.value}`).join(' · ')}</p>:null;})()}<p><time dateTime={n.created_at}>{new Date(n.created_at).toLocaleString()}</time></p>
       <button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void mutate(`/api/v1/me/notifications/${n.id}`,{read:!n.read})}>Mark {n.read?'unread':'read'}</button></li>)}</ul>:null}
     <div>{cursor?<button className="module-button module-button--secondary" type="button" onClick={()=>{setCursor(null);setSelection(null);}}>Newest notifications</button>:null}{visible?.next_cursor?<button className="module-button module-button--secondary" type="button" disabled={list.loading} onClick={()=>{setCursor(visible.next_cursor);setSelection(null);}}>Older notifications</button>:null}</div>
     {selected&&!lost?<section ref={focusDetail} tabIndex={-1} className="module-card" aria-label="Notification detail"><h2>{selected.title}</h2>
+      <dl className="notification-facts">
+        {selected.station?<><dt>Station</dt><dd>{selected.station}</dd></>:null}
+        {selected.who?<><dt>By</dt><dd>{selected.who}</dd></>:null}
+        {(selected.details??[]).map((item,index)=><Fragment key={`${item.label}-${index}`}><dt>{item.label}</dt><dd>{item.value}</dd></Fragment>)}
+        <dt>When</dt><dd><time dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString()}</time></dd>
+      </dl>
       {selected.summary?<><p>{selected.summary.business_date} · revision {selected.summary.version}</p><p>{selected.summary.state==='missing_report'?'POS report is missing.':selected.summary.state==='not_recorded'?'Void total has not been recorded.':`Void total: ${displayMoney(selected.summary.void_total)}`}</p><p>Business day ends {selected.summary.ends_at} ({selected.summary.timezone}).</p></>:null}
       {selected.href?<a href={destination(selected)??selected.href}>Open authorized destination</a>:<p>Published report navigation will be available with reporting.</p>}<button className="module-button module-button--secondary" type="button" onClick={()=>{setSelection(null);detailOrigin.current?.focus();}}>Close detail</button></section>:null}
     <section id="notification-preferences" className="module-card"><h2>Notification preferences</h2>{prefs.loading?<p role="status">Loading preferences…</p>:null}{prefs.error?<p role="alert">{prefs.error}</p>:null}

@@ -160,5 +160,7 @@ describe("Cash settings and large-entry alerts (migration 128)", () => {
       .toBe("Synthetic cash station · Found month's over/short is more than the allowed variance · by Automatic");
     expect(await line("fuel_variance", "fuel_month", "fuel-variance:x:shortage_run", robot))
       .toBe("Synthetic cash station · Found 7 days short in a row, more than 80 gal in all · by Automatic");
+    // Migration 193: the Void line (numeric total) is no longer dropped; a day without a POS report says so.
+    expect(await line("void_summary", "void_summary", "void-summary:x", robot)).toBe("Synthetic cash station · Voids No POS report for the day · by Automatic");
   });
 });

@@ -137,4 +137,28 @@ describe("Cash settings and large-entry alerts (migration 128)", () => {
     expect(await cashNotices(f.manager)).toHaveLength(0);
     expect(await cashNotices(f.owner)).toHaveLength(1);
   });
+
+  // Migration 192: numbers other than the amount carry their name; automatic checks name the sender; fuel says what it found.
+  it("labels short/over, PNC numbers and fuel findings in the notice line", async () => {
+    const f = await fixture();
+    const line = async (kind: string, target: string, key: string, actor: object) => {
+      const c = await inspector.connect();
+      try {
+        await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+        const row = await c.query<{ s: string }>(
+          `SELECT bm.notification_facts(ROW($1::uuid, gen_random_uuid(), 1, gen_random_uuid(), $2::uuid, $3, NULL, $4, $5, gen_random_uuid(),
+             $6::jsonb, clock_timestamp(), false, NULL)::bm.notification_inbox)->>'summary_line' AS s`, [f.tenantId, f.locationId, key, kind, target, JSON.stringify(actor)]);
+        await c.query("ROLLBACK");
+        return row.rows[0]?.s;
+      } finally { c.release(); }
+    };
+    const robot = { kind: "service", id: "check" };
+    expect(await line("pos_till_alert", "pos_doc", "pos-till-alert:x:-3277", robot)).toBe("Synthetic cash station · Till report · Short $32.77 · by Automatic");
+    expect(await line("pos_till_alert", "pos_doc", "pos-till-alert:x:5000", robot)).toBe("Synthetic cash station · Till report · Over $50.00 · by Automatic");
+    expect(await line("pnc_issue", "pnc_receipt", "pnc-receipt:x:20000", robot)).toBe("Synthetic cash station · PNC receipt · Safe drops $200.00 · by Automatic");
+    expect(await line("fuel_variance", "fuel_month", "fuel-variance:x:variance", robot))
+      .toBe("Synthetic cash station · Found month's over/short is more than the allowed variance · by Automatic");
+    expect(await line("fuel_variance", "fuel_month", "fuel-variance:x:shortage_run", robot))
+      .toBe("Synthetic cash station · Found 7 days short in a row, more than 80 gal in all · by Automatic");
+  });
 });

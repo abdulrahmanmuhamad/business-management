@@ -19,6 +19,7 @@ import {
   convertDueWeekendCash,
   runCalendarAutocopy,
   closeForgottenClocks,
+  processOneMonthCopy,
   reportDeliveryChannels,
   notificationDispatchHealthy,
   processOnePncReconciliation,
@@ -47,6 +48,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let nextCashCheck = 0;
   let nextAutocopyCheck = 0;
   let nextClockStopCheck = 0;
+  let nextMonthCopyCheck = 0;
   let nextChannelReport = 0;
   // Quiet ticks in a row. A worker with nothing to do slows to one check a second so it does not keep the
   // database busy (owner, 17 Nov 2026: the app felt slow); any work brings it straight back to full speed.
@@ -157,6 +159,16 @@ export function createWorkerRuntime(config: WorkerConfig) {
         nextAutocopyCheck = Date.now() + 10 * 60_000;
         await runCalendarAutocopy(pool).catch((error: unknown) =>
           console.error("BM worker schedule autocopy failed", { code: databaseErrorCode(error) }));
+      }
+      // Closed months (migration 194, audit FIN-D): keep a frozen copy of each month as it closes (checked every
+      // 2 minutes, at most four copies per check; the next check takes the rest).
+      if (config.enabled && Date.now() >= nextMonthCopyCheck) {
+        nextMonthCopyCheck = Date.now() + 2 * 60_000;
+        for (let count = 0; count < 4 && !stopped; count++) {
+          const copied = await processOneMonthCopy(pool).catch((error: unknown) => {
+            console.error("BM worker month copy failed", { code: databaseErrorCode(error) }); return { status: "idle" as const }; });
+          if (copied.status === "idle") break;
+        }
       }
       // Clocks: one hour after a shift ends, a forgotten clock is closed at the planned end and the time is saved (every 5 minutes).
       if (Date.now() >= nextClockStopCheck) {

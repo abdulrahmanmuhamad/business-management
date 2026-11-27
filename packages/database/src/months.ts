@@ -11,6 +11,8 @@ export interface MonthCell {
   readonly closed: boolean;
   readonly reopening: { readonly id: string; readonly ends_at: string; readonly reason: string; readonly managers_may_fix: boolean; readonly changes: number } | null;
   readonly changes_after_close: number;
+  /** Whether the month's kept copy (as closed) was provisional; null before a copy is kept (migration 194). */
+  readonly provisional?: boolean | null;
 }
 export interface MonthsOverview {
   readonly starts_with: string | null;
@@ -28,6 +30,18 @@ export interface MonthChange {
 export interface MonthVersion {
   readonly version: number; readonly closed_at: string | null; readonly opened_at?: string; readonly open: boolean;
   readonly reason: string | null; readonly opened_by: string | null; readonly changes: number;
+  /** The frozen copy kept for this version, if one was (migration 194). */
+  readonly copy?: MonthCopyBrief | null;
+}
+/** What was missing when a month closed: POS days not sent or not checked, and fuel deliveries with no cost. */
+export interface MonthCopyMissing { readonly pos_days?: readonly string[]; readonly fuel_costs?: number }
+export interface MonthCopyBrief { readonly frozen_at: string; readonly provisional: boolean; readonly missing: MonthCopyMissing }
+export interface MonthCopyItem extends MonthCopyBrief { readonly version: number; readonly closed_at: string; readonly sha256: string }
+/** One kept version of a station's month, with the numbers each file showed when it closed (migration 194, FIN-D). */
+export interface MonthCopy extends MonthCopyItem {
+  readonly month: string; readonly areas: readonly string[]; readonly accountant: boolean; readonly intact: boolean;
+  readonly location: { readonly id: string; readonly name: string; readonly timezone: string };
+  readonly files: Readonly<Record<string, unknown>>;
 }
 export interface AccountantChange extends MonthChange { readonly location: string; readonly month: string }
 
@@ -82,4 +96,42 @@ export async function settleAccountantMail(pool: DatabasePool, input: { readonly
   return withWorkerTransaction(pool, async (client) =>
     (await client.query<{ value: boolean }>("SELECT bm.accountant_mail_settle($1::uuid,$2::uuid,$3::text) AS value",
       [input.id, input.token, input.outcome])).rows[0]?.value === true);
+}
+
+export function listMonthCopies(pool: DatabasePool, sessionId: string, locationId: string, month: string): Promise<{ readonly items: readonly MonthCopyItem[] }> {
+  return call(pool, "SELECT bm.month_copies_list($1::uuid,$2::uuid,$3::date) AS value", [sessionId, locationId, month]);
+}
+export function readMonthCopy(pool: DatabasePool, sessionId: string, locationId: string, month: string, version: number): Promise<MonthCopy> {
+  return call(pool, "SELECT bm.month_copy_read($1::uuid,$2::uuid,$3::date,$4::integer) AS value", [sessionId, locationId, month, version]);
+}
+
+/** The accountant read for each file a copy keeps, and the area it needs (null: every view). */
+const copyReads = [
+  ["summary", null, "accountant_summary"], ["sales", "sales", "accountant_sales"], ["fuel", "fuel", "accountant_fuel"],
+  ["payouts", "payouts", "accountant_payouts"], ["pay", "pay", "accountant_pay"], ["cash", "cash", "accountant_cash"],
+  ["lottery", "lottery_ebt", "accountant_lottery"]
+] as const;
+
+/**
+ * Takes the next due copy of a closed month (migration 194): the same reads the accountant files use, all in one
+ * repeatable-read transaction so every file shows the same moment, then keeps them.
+ */
+export async function processOneMonthCopy(pool: DatabasePool): Promise<{ readonly status: "idle" | "saved" | "stale" | "lost" }> {
+  const claim = await withWorkerTransaction(pool, async (client) =>
+    (await client.query<{ value: { id: string; token: string; location_id: string; month: string; through: string; areas: string[] } | null }>(
+      "SELECT bm.month_copy_claim() AS value")).rows[0]?.value ?? null);
+  if (claim === null) return { status: "idle" };
+  return withWorkerTransaction(pool, async (client) => {
+    await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    await client.query("SELECT set_config('bm.month_copy_token', $1, true)", [claim.token]);
+    const files: Record<string, unknown> = {};
+    for (const [file, area, fn] of copyReads) {
+      if (area !== null && !claim.areas.includes(area)) continue;
+      files[file] = (await client.query<{ value: unknown }>(`SELECT bm.${fn}($1::uuid,$2::text,$3::date,$4::date) AS value`,
+        [claim.id, `loc:${claim.location_id}`, claim.month, claim.through])).rows[0]?.value;
+    }
+    const saved = (await client.query<{ value: { status: "saved" | "stale" | "lost" } }>("SELECT bm.month_copy_save($1::uuid,$2::uuid,$3::jsonb) AS value",
+      [claim.id, claim.token, JSON.stringify(files)])).rows[0]?.value;
+    return { status: saved?.status ?? "lost" };
+  });
 }

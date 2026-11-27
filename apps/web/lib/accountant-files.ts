@@ -17,24 +17,51 @@ export const singleFiles: readonly Exclude<AccountantFile, "month">[] = ["summar
 
 export interface FileInput { readonly sessionId: string; readonly place: string; readonly from: string; readonly through: string }
 
-/** Reads each area once, however many files need it. */
-export function accountantFiles(pool: DatabasePool, input: FileInput, label: string) {
+/** Where each area's numbers come from: the live accountant reads, or a month's frozen copy. */
+interface AreaReads {
+  summary(): Promise<Parameters<typeof summarySheet>[0]>; sales(): Promise<Parameters<typeof salesSheet>[0]>; fuel(): Promise<AccountantFuel>;
+  payouts(): Promise<AccountantPayouts>; pay(): Promise<Parameters<typeof paySheets>[0]>; cash(): Promise<Parameters<typeof cashSheets>[0]>;
+  lottery(): Promise<Parameters<typeof lotterySheets>[0]>;
+}
+
+function filesFrom(reads: AreaReads, label: string) {
   let payouts: Promise<AccountantPayouts> | null = null, fuel: Promise<AccountantFuel> | null = null;
-  const readPayouts = () => (payouts ??= readAccountantPayouts(pool, input));
-  const readFuel = () => (fuel ??= readAccountantFuel(pool, input));
+  const readPayouts = () => (payouts ??= reads.payouts());
+  const readFuel = () => (fuel ??= reads.fuel());
   const sheets = async (file: Exclude<AccountantFile, "month">): Promise<Sheet[]> => {
     switch (file) {
-      case "summary": return [summarySheet(await readAccountantSummary(pool, input), label)];
-      case "sales": return [salesSheet(await readAccountantSales(pool, input), label)];
+      case "summary": return [summarySheet(await reads.summary(), label)];
+      case "sales": return [salesSheet(await reads.sales(), label)];
       case "fuel": return fuelSheets(await readFuel(), label);
       case "payouts": return [payoutsSheet(await readPayouts(), label)];
       case "vendors": return [vendorsSheet(await readPayouts())];
-      case "pay": return paySheets(await readAccountantPay(pool, input), label);
-      case "cash": return cashSheets(await readAccountantCash(pool, input), label);
-      case "lottery": return lotterySheets(await readAccountantLottery(pool, input), label);
+      case "pay": return paySheets(await reads.pay(), label);
+      case "cash": return cashSheets(await reads.cash(), label);
+      case "lottery": return lotterySheets(await reads.lottery(), label);
     }
   };
   return { sheets, payouts: readPayouts, fuel: readFuel };
+}
+
+/** Reads each area once, however many files need it. */
+export function accountantFiles(pool: DatabasePool, input: FileInput, label: string) {
+  return filesFrom({ summary: () => readAccountantSummary(pool, input), sales: () => readAccountantSales(pool, input), fuel: () => readAccountantFuel(pool, input),
+    payouts: () => readAccountantPayouts(pool, input), pay: () => readAccountantPay(pool, input), cash: () => readAccountantCash(pool, input),
+    lottery: () => readAccountantLottery(pool, input) }, label);
+}
+
+/** The keys a frozen copy keeps (migration 194) and the files each one makes. */
+export const copyFiles: Readonly<Record<string, readonly Exclude<AccountantFile, "month">[]>> = {
+  summary: ["summary"], sales: ["sales"], fuel: ["fuel"], payouts: ["payouts", "vendors"], pay: ["pay"], cash: ["cash"], lottery: ["lottery"] };
+
+/** The same files, from the numbers a month's frozen copy kept when it closed. */
+export function frozenFiles(kept: Readonly<Record<string, unknown>>, label: string) {
+  const take = <T,>(key: string) => async (): Promise<T> => {
+    if (!(key in kept)) throw Object.assign(new Error("Not in this copy."), { code: "BM403" });
+    return kept[key] as T;
+  };
+  return filesFrom({ summary: take("summary"), sales: take("sales"), fuel: take("fuel"), payouts: take("payouts"), pay: take("pay"),
+    cash: take("cash"), lottery: take("lottery") }, label);
 }
 
 /** The error message for a failed accountant read. */

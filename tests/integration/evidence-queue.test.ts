@@ -690,13 +690,16 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "FROM pg_proc AS procedure JOIN pg_namespace AS namespace ON namespace.oid = procedure.pronamespace " +
       "JOIN pg_roles AS owner ON owner.oid = procedure.proowner " +
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
-      "OR procedure.proname IN ('accountant_mail_claim','accountant_mail_final','accountant_mail_recheck','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','delivery_channels_report','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle','qb_entry_saved','qb_send_end','qb_tokens_saved','qb_worker_due','qb_worker_month','qb_worker_send_plan'," +
+      "OR procedure.proname IN ('accountant_cash','accountant_fuel','accountant_lottery','accountant_pay','accountant_payouts','accountant_sales','accountant_summary','month_copy_claim','month_copy_save','accountant_mail_claim','accountant_mail_final','accountant_mail_recheck','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','delivery_channels_report','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle','qb_entry_saved','qb_send_end','qb_tokens_saved','qb_worker_due','qb_worker_month','qb_worker_send_plan'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
       "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop')) ORDER BY procedure.proname"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
+      // A frozen copy of each closed month is read through the accountant reads, as that copy (migration 194, FIN-D).
+      "accountant_cash", "accountant_fuel", "accountant_lottery",
       // Accountant emails when a closed month changes (owner, 19 Nov 2026).
       "accountant_mail_claim", "accountant_mail_final", "accountant_mail_recheck", "accountant_mail_settle",
+      "accountant_pay", "accountant_payouts", "accountant_sales", "accountant_summary",
       // Cash reconciliation: weekend money joins PNC on Monday at 9 PM (owner, 16 Nov 2026).
       "calendar_autocopy",
       "cash_weekend_autoconvert",
@@ -708,6 +711,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "fuel_invoice_read_claim", "fuel_invoice_read_fail", "fuel_invoice_read_settle",
       // Guest employees whose end time has passed lose their access (owner, 15 Nov 2026).
       "guest_end_due",
+      "month_copy_claim", "month_copy_save",
       "notification_dispatch_claim", "notification_dispatch_healthy", "notification_dispatch_settle", "notification_process_event", "notification_schedule_pos_reminders", "notification_schedule_void",
       "pnc_claim_next_job", "pnc_comparison_claim", "pnc_comparison_settle", "pnc_image_source", "pnc_settle_image", "pnc_settle_job",
       // POS day and till reports are read by the worker (owner, 18 Nov 2026).

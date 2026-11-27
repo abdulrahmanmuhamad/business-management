@@ -321,4 +321,9 @@ BEGIN
   END LOOP;
 END $patch$;
 
+-- Helpers are called only from the functions above (all owned by bm_queue_executor); nobody else may call them.
+REVOKE ALL ON FUNCTION bm.month_copies_frozen(), bm.month_copy_key(text[], boolean), bm.month_copy_profiles(uuid, uuid),
+  bm.month_copy_missing(uuid, uuid, date), bm.month_copy_viewer(uuid, uuid), bm.month_copy_provisional(uuid, uuid, date),
+  bm.month_copy_brief(uuid, uuid, date, integer) FROM PUBLIC;
+
 REVOKE CREATE ON SCHEMA bm FROM bm_queue_executor, bm_bootstrap_owner;

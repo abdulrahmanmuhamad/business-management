@@ -73,3 +73,19 @@ validate_bootstrap_file() {
   bootstrap_metadata_valid "$file" || { echo "Bootstrap file owner, group or mode is invalid." >&2; return 1; }
   node "$STAGING_DIR/ops/validate-bootstrap-env-file.mjs" "$file" >/dev/null
 }
+# Audit OPS-02: deploy, rollback, migrate and backups share one host lock, so a scheduled backup can never stop or
+# restart the app in the middle of a deploy (or the other way round). A script started by one that already holds the
+# lock (deploy -> backup) reuses it instead of waiting on itself.
+LIFECYCLE_LOCK="${BM_LIFECYCLE_LOCK:-/run/lock/laila26-lifecycle.lock}"
+lifecycle_lock() {
+  test "${BM_LIFECYCLE_LOCK_HELD:-}" = "$LIFECYCLE_LOCK" && return 0
+  exec 9>>"$LIFECYCLE_LOCK"
+  flock --wait "${BM_LIFECYCLE_LOCK_WAIT:-1800}" 9 || { echo "Another deploy or backup is still running on this host." >&2; exit 1; }
+  export BM_LIFECYCLE_LOCK_HELD="$LIFECYCLE_LOCK"
+}
+# Audit OPS-03: a backup counts as fresh only once it was verified; the receipt ties the set name to its manifest.
+BACKUP_RECEIPTS="${BM_BACKUP_RECEIPTS:-/opt/laila26/backup-verified}"
+record_backup_verified() {
+  node "$STAGING_DIR/ops/backup-receipt.mjs" write "$(env_value "$DEPLOYMENT_FILE" BM_BACKUP_HOST_PATH)" "$BACKUP_RECEIPTS" "$1" ||
+    echo "Warning: backup $1 verified but its receipt could not be written; the freshness alert will not count it." >&2
+}

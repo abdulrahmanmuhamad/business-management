@@ -103,10 +103,11 @@ async function store(storage: PrivateObjectStorage, tenantId: string, bytes: Buf
     media_type: mediaType, extension };
 }
 
-/** Saves every month that is due (new or changed). Returns how many months were saved. */
-export async function saveDueFuelReconciliations(pool: DatabasePool, storage: PrivateObjectStorage, asOf?: Date): Promise<number> {
+/** Saves months that are due (new or changed), at most `limit` per call. Returns how many months were saved. */
+export async function saveDueFuelReconciliations(pool: DatabasePool, storage: PrivateObjectStorage, asOf?: Date, limit = Number.POSITIVE_INFINITY): Promise<number> {
   let saved = 0;
   for (const item of await fuelReconciliationsDue(pool, asOf)) {
+    if (saved >= limit) break;
     const sheets = fuelSheets(item);
     if (sheets.length === 0) continue;
     const hash = sheetsHash(sheets);

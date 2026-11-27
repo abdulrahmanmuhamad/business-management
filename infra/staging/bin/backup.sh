@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
+lifecycle_lock
 case "${1:-}" in
   "") require_files ;;
   --historical-release) require_recovery_files ;;
@@ -22,4 +23,5 @@ output="$(compose --profile operations run --rm backup)"; printf '%s\n' "$output
 backup_set="$(printf '%s\n' "$output" | sed -n 's/^Encrypted coordinated backup set created: //p')"
 [[ "$backup_set" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$ ]] || { echo "Backup did not return a safe set identity." >&2; exit 1; }
 BACKUP_SET="$backup_set" compose --profile operations run --rm -T --entrypoint /bin/bash backup-verify -s -- < "$STAGING_DIR/ops/verify-backup.sh"
+record_backup_verified "$backup_set"
 echo "Coordinated backup and offline authentication verification passed: $backup_set"

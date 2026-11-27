@@ -3,10 +3,8 @@ set -Eeuo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
 require_files
 for attempt in $(seq 1 30); do
-  web="$(compose ps --format json web 2>/dev/null || true)"
-  worker="$(compose ps --format json worker 2>/dev/null || true)"
-  postgres="$(compose ps --format json postgres 2>/dev/null || true)"
-  if grep -q 'healthy' <<<"$web" && grep -q 'healthy' <<<"$worker" && grep -q 'healthy' <<<"$postgres"; then break; fi
+  # Exact State/Health per service (a plain text match for "healthy" also matched "unhealthy").
+  if compose ps --all --format json web worker postgres 2>/dev/null | node "$STAGING_DIR/ops/container-health.mjs" web worker postgres 2>/dev/null; then break; fi
   test "$attempt" -lt 30 || { echo "Container health did not converge." >&2; exit 1; }
   sleep 2
 done

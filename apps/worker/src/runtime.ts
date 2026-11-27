@@ -93,6 +93,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // Fuel delivery invoices (migration 169) are read the same way, with the same key.
   const invoiceReader=config.enabled&&config.pncClaudeApiKey?claudeInvoiceReader({apiKey:config.pncClaudeApiKey}):undefined;
   let invoiceReading:Promise<unknown>|undefined;
+  let fuelSaving:Promise<unknown>|undefined;
   // QuickBooks (migration 172): closed months go to connected companies by themselves, checked every 10 minutes beside the loop.
   const quickbooksSecret=config.enabled?config.quickbooksSecret:undefined;
   const quickbooksUrls=quickbooksSecret!==undefined?quickbooksEndpoints(process.env):undefined;
@@ -135,10 +136,15 @@ export function createWorkerRuntime(config: WorkerConfig) {
       // Guest employees whose end time has passed lose their access.
       await isolated("guests", () => endDueGuests(pool), undefined);
       // Documents: last month's fuel table, saved once and again when it changes (checked every 10 minutes).
-      if (evidenceStorage !== undefined && Date.now() >= nextFuelCheck) {
+      // Audit (month-end worker bound): this used to build every due month's PDF and Excel inside the poll, so the first
+      // month-end could hold up notices, POS readings and everything else. It now runs beside the poll, a few months
+      // at a time, and the next check picks up the rest.
+      if (evidenceStorage !== undefined && Date.now() >= nextFuelCheck && fuelSaving === undefined && !stopped) {
         nextFuelCheck = Date.now() + 10 * 60_000;
-        await saveDueFuelReconciliations(pool, evidenceStorage).catch((error: unknown) =>
-          console.error("BM worker fuel reconciliation failed", { code: databaseErrorCode(error) }));
+        fuelSaving = saveDueFuelReconciliations(pool, evidenceStorage, undefined, 4).then((saved) => {
+          if (saved >= 4) nextFuelCheck = Date.now() + 30_000;
+        }).catch((error: unknown) =>
+          console.error("BM worker fuel reconciliation failed", { code: databaseErrorCode(error) })).finally(() => { fuelSaving = undefined; });
       }
       // Cash reconciliation: weekend money still on hand on Monday at 9 PM joins Monday's PNC (checked every 2 minutes).
       if (Date.now() >= nextCashCheck) {
@@ -201,7 +207,10 @@ export function createWorkerRuntime(config: WorkerConfig) {
         if(result.status==='idle'||Date.now()-pncStarted>=10000)break;
       }
       if(posReader!==undefined&&evidenceStorage!==undefined&&posReading===undefined&&!stopped){
-        posReading=isolated("pos_reports",()=>processOnePosReading(pool,posReader,evidenceStorage),idle).finally(()=>{posReading=undefined;});
+        // Audit OPS-WORKER-01: a detached reading that fails on a lost connection goes to the normal database back-off
+        // instead of escaping as an unhandled rejection (the reading's own lease lets it be claimed again).
+        posReading=isolated("pos_reports",()=>processOnePosReading(pool,posReader,evidenceStorage),idle)
+          .catch((error:unknown)=>{failDatabase("pos_reading_failed",error);return idle;}).finally(()=>{posReading=undefined;});
       }
       if(quickbooksSecret!==undefined&&quickbooksUrls!==undefined&&quickbooksSending===undefined&&!stopped&&Date.now()>=nextQuickbooksCheck){
         nextQuickbooksCheck=Date.now()+10*60_000;
@@ -209,7 +218,8 @@ export function createWorkerRuntime(config: WorkerConfig) {
           console.error("BM worker QuickBooks check failed",{code:databaseErrorCode(error)})).finally(()=>{quickbooksSending=undefined;});
       }
       if(invoiceReader!==undefined&&evidenceStorage!==undefined&&invoiceReading===undefined&&!stopped){
-        invoiceReading=isolated("fuel_invoices",()=>processOneFuelInvoiceReading(pool,invoiceReader,evidenceStorage),idle).finally(()=>{invoiceReading=undefined;});
+        invoiceReading=isolated("fuel_invoices",()=>processOneFuelInvoiceReading(pool,invoiceReader,evidenceStorage),idle)
+          .catch((error:unknown)=>{failDatabase("fuel_invoice_reading_failed",error);return idle;}).finally(()=>{invoiceReading=undefined;});
       }
       const busy = [foundation, notification, dispatch, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...reportingResults, ...pncResults]
         .some((result) => (result as { status?: unknown }).status !== "idle");
@@ -280,6 +290,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
     await polling;
     await posReading;
     await invoiceReading;
+    await fuelSaving;
     await quickbooksSending;
     if(pncAdapter?.kind==='local_image')await pncAdapter.close?.();
     if (server.listening) {

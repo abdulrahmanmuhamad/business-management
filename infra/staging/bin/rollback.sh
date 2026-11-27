@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/common.sh"
+lifecycle_lock
 require_files
 current="$RELEASE_STORE/current.env"; previous="$RELEASE_STORE/previous.env"; pending="$RELEASE_STORE/pending.env"
 test -f "$current" && test -f "$previous" && test ! -e "$pending" || { echo "Rollback bookkeeping is incomplete or busy." >&2; exit 1; }

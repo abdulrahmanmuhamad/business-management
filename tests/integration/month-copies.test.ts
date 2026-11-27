@@ -1,0 +1,129 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  closeMonthAgain, createDatabasePool, createTenantFoundation, inviteAccountant, listMonthCopies, processOneMonthCopy, provisionIdentity,
+  provisionTenantPrimaryOwner, readFuelLedger, readMonthChanges, readMonthCopy, readMonthsOverview, redeemEnrollmentInvitation, reopenMonth,
+  saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, startMonthClosing
+} from "@bm/database";
+
+// Audit FIN-D (interim), owner decisions 27 Nov 2026: each close keeps a frozen, numbered copy of the month (migration 194).
+const envFile = resolve(process.cwd(), ".env");
+if (existsSync(envFile)) process.loadEnvFile(envFile);
+const runtimeUrl = process.env.TEST_DATABASE_URL, migrationUrl = process.env.TEST_MIGRATION_DATABASE_URL, workerUrl = process.env.TEST_WORKER_DATABASE_URL;
+if (runtimeUrl === undefined || migrationUrl === undefined || workerUrl === undefined) throw new Error("Tests require isolated test database URLs.");
+process.env.BETTER_AUTH_SECRET ??= "synthetic-test-secret-synthetic-test-secret";
+const pool = createDatabasePool(runtimeUrl), inspect = createDatabasePool(migrationUrl), worker = createDatabasePool(workerUrl);
+const tenant = randomUUID(), llc = randomUUID(), station = randomUUID();
+let owner = "", ownerOtp = "", accountant = "", today = "", month = "";
+afterAll(async () => { await Promise.all([pool.end(), inspect.end(), worker.end()]); });
+
+async function session(userId: string, method: "passkey" | "email_otp", selected: string | null = tenant): Promise<string> {
+  const id = randomUUID();
+  await pool.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+    VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours',$4,statement_timestamp(),$5)`, [id, userId, randomUUID().replaceAll("-", ""), method, selected]);
+  return id;
+}
+async function code(work: Promise<unknown>): Promise<string | undefined> {
+  try { await work; } catch (caught) { return (caught as { code?: string }).code; }
+  return undefined;
+}
+async function asExecutor(sql: string, values: unknown[]) {
+  const c = await inspect.connect();
+  try { await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor"); const r = await c.query(sql, values); await c.query("COMMIT"); return r; }
+  catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
+}
+async function drain(): Promise<string[]> {
+  const seen: string[] = [];
+  for (let i = 0; i < 50; i += 1) { const r = await processOneMonthCopy(worker); if (r.status === "idle") break; seen.push(r.status); }
+  return seen;
+}
+const monthOf = (offset: number) => { const d = new Date(`${today}T12:00:00Z`); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + offset); return d.toISOString().slice(0, 10); };
+const sold = (sessionId: string, value: number) => saveFuelLedgerDay(pool, { sessionId, locationId: station, businessDate: month, entries: [{ product: "regular", field: "sold", value }] });
+const copies = () => inspect.query<{ version: number; profile: string; status: string; sha256: string; frozen_at: Date }>(
+  "SELECT version, profile, status, sha256, frozen_at FROM bm.month_copies WHERE tenant_id = $1 AND month = $2 ORDER BY version, profile", [tenant, month]);
+
+beforeAll(async () => {
+  await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: llc, locationId: station, tenantName: "Synthetic month copies", legalEntityName: "LLC [copies]",
+    locationName: "Liberty [copies]", locationType: "gas_station", timezone: "America/New_York", currency: "USD", currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
+  const ownerUser = await provisionIdentity(pool, { email: `copy-owner-${randomUUID()}@example.test`, name: "Olivia Owner", emailVerified: true });
+  await provisionTenantPrimaryOwner(pool, tenant, ownerUser);
+  owner = await session(ownerUser, "passkey"); ownerOtp = await session(ownerUser, "email_otp");
+  today = (await readFuelLedger(pool, { sessionId: owner, locationId: station, throughDate: "2026-01-01" })).today;
+  month = monthOf(-2);
+  await saveFuelLedgerSettings(pool, { sessionId: owner, locationId: station, expectedVersion: 0, dieselEnabled: false, midMode: "split", capacities: { regular: 12000, premium: 10000, diesel: null, mid: null } });
+  await setFuelLedgerStart(pool, { sessionId: owner, locationId: station, starts: (["regular", "premium"] as const).map(product => ({ product, start_date: monthOf(-3), opening: 5000 })) });
+  await sold(owner, 100);
+  const to = `copy-acct-${randomUUID()}@example.test`;
+  const invited = await inviteAccountant(pool, { sessionId: owner, email: to, expiresInHours: 24, idempotencyKey: randomUUID(),
+    scope: { legal_entities: [llc], locations: [], areas: ["sales", "fuel"], show_pay_rates: false, ends_on: null } });
+  const user = await pool.query<{ id: string }>("UPDATE bm_auth.users SET email_verified = true WHERE email = $1 RETURNING id", [to]);
+  accountant = await session(user.rows[0]?.id ?? "", "email_otp", null);
+  await redeemEnrollmentInvitation(pool, accountant, invited.secret, randomUUID());
+  // The station sends POS day reports: one for the 1st, so the other days of the month count as missing.
+  const membership = (await inspect.query<{ id: string }>("SELECT id FROM bm.tenant_memberships WHERE tenant_id = $1 AND user_id = $2", [tenant, ownerUser])).rows[0]?.id;
+  await inspect.query(`INSERT INTO bm.pos_docs (tenant_id,location_id,kind,business_date,submitted_by,submitted_membership,read_state,read_values,review)
+    VALUES ($1,$2,'day',$3,$4,$5,'read',$6,'saved')`, [tenant, station, month, ownerUser, membership,
+    JSON.stringify({ total_sales: 1500, fuel_sales: 1000, merch_sales: 400, taxes: 100, discounts: 0, payment_out: 0, grades: [] })]);
+  await startMonthClosing(pool, owner);
+  // As if closing had started earlier and copies were already being kept: older months close and get a copy.
+  await asExecutor("UPDATE bm.month_close_settings SET starts_with = $1::date, started_at = '2020-01-01' WHERE tenant_id = $2", [monthOf(-3), tenant]);
+  await asExecutor("UPDATE bm.month_copy_start SET starts_at = '2020-01-01'", []);
+});
+
+describe("frozen copies of closed months", () => {
+  it("keeps one copy per view when a month closes: the owner's, and the accountant's", async () => {
+    expect(await drain()).toContain("saved");
+    const rows = (await copies()).rows;
+    expect(rows.map(r => [r.version, r.profile, r.status])).toEqual([
+      [1, "cash,fuel,lottery_ebt,pay,payouts,receipts,sales+rates", "frozen"], [1, "fuel,sales", "frozen"]]);
+    expect(await drain()).toEqual([]);
+  });
+
+  it("the owner gets every file, as closed, marked provisional with what was missing", async () => {
+    const list = await listMonthCopies(pool, ownerOtp, station, month);
+    expect(list.items).toHaveLength(1);
+    const copy = await readMonthCopy(pool, ownerOtp, station, month, 1);
+    expect(copy).toMatchObject({ version: 1, accountant: false, intact: true, provisional: true, location: { id: station } });
+    expect(Object.keys(copy.files).sort()).toEqual(["cash", "fuel", "lottery", "pay", "payouts", "sales", "summary"]);
+    expect(copy.missing.pos_days?.length).toBeGreaterThan(20);
+    const overview = await readMonthsOverview(pool, ownerOtp);
+    expect(overview.months.find(m => m.month === month)?.cells[0]?.provisional).toBe(true);
+    const versions = (await readMonthChanges(pool, ownerOtp, station, month)).versions ?? [];
+    expect(versions[0]?.copy).toMatchObject({ provisional: true });
+  });
+
+  it("the accountant gets only the files of his own view", async () => {
+    const copy = await readMonthCopy(pool, accountant, station, month, 1);
+    expect(copy.accountant).toBe(true);
+    expect(Object.keys(copy.files).sort()).toEqual(["fuel", "sales", "summary"]);
+    expect(await code(readMonthCopy(pool, accountant, station, month, 2))).toBe("BM404");
+    expect(await code(readMonthCopy(pool, accountant, randomUUID(), month, 1))).toBe("BM403");
+  });
+
+  it("a kept copy can never change or be removed", async () => {
+    expect(await code(asExecutor("UPDATE bm.month_copies SET provisional = false WHERE tenant_id = $1", [tenant]))).toBe("BM409");
+    expect(await code(asExecutor("DELETE FROM bm.month_copies WHERE tenant_id = $1", [tenant]))).toBe("BM409");
+  });
+
+  it("the app cannot take copies or read as a copy", async () => {
+    expect(await code(pool.query("SELECT bm.month_copy_claim()"))).toBe("42501");
+    const id = (await inspect.query<{ id: string }>("SELECT id FROM bm.month_copies WHERE tenant_id = $1 LIMIT 1", [tenant])).rows[0]?.id;
+    expect(await code(pool.query("SELECT bm.accountant_summary($1::uuid, $2, $3::date, $3::date)", [id, `loc:${station}`, month]))).toBeDefined();
+  });
+
+  it("reopening and closing again keeps a new version; version 1 stays exactly as it closed", async () => {
+    const before = (await copies()).rows.filter(r => r.version === 1);
+    const opened = await reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Fix the regular sold gallons", managersMayFix: false });
+    expect(await drain()).toEqual([]);
+    await sold(owner, 140);
+    await closeMonthAgain(pool, owner, opened.reopened[0]?.id ?? "");
+    expect(await drain()).toEqual(["saved", "saved"]);
+    const rows = (await copies()).rows;
+    expect(rows.filter(r => r.version === 1)).toEqual(before);
+    const v2 = rows.find(r => r.version === 2 && r.profile.endsWith("+rates"));
+    expect(v2?.sha256).not.toBe(before.find(r => r.profile.endsWith("+rates"))?.sha256);
+    expect((await listMonthCopies(pool, ownerOtp, station, month)).items.map(i => i.version)).toEqual([1, 2]);
+  });
+});

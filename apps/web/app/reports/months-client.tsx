@@ -6,7 +6,7 @@ import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
 import { useToast } from "../toast";
 
 interface Cell {
-  readonly location_id: string; readonly closes_at: string; readonly closed: boolean; readonly changes_after_close: number;
+  readonly location_id: string; readonly closes_at: string; readonly closed: boolean; readonly changes_after_close: number; readonly provisional?: boolean | null;
   readonly reopening: { readonly id: string; readonly ends_at: string; readonly reason: string; readonly managers_may_fix: boolean; readonly changes: number } | null;
 }
 interface Overview {
@@ -18,10 +18,15 @@ interface Overview {
 interface Field { readonly field: string; readonly before: unknown; readonly after: unknown }
 interface Change { readonly id: string; readonly record_type: string; readonly operation: string; readonly business_date: string; readonly changed_at: string; readonly who: string | null; readonly why: string | null;
   readonly version?: number; readonly fields?: readonly Field[] }
-interface Version { readonly version: number; readonly closed_at: string | null; readonly open: boolean; readonly reason: string | null; readonly opened_by: string | null; readonly changes: number }
+interface Version { readonly version: number; readonly closed_at: string | null; readonly open: boolean; readonly reason: string | null; readonly opened_by: string | null; readonly changes: number;
+  readonly copy?: { readonly frozen_at: string; readonly provisional: boolean; readonly missing: { readonly pos_days?: readonly string[]; readonly fuel_costs?: number } } | null }
 interface ChangesView { readonly key: string; readonly items: readonly Change[]; readonly versions: readonly Version[] }
 const shown = (value: unknown) => value === null || value === undefined ? "—" : typeof value === "string" ? value : JSON.stringify(value);
 const fieldName = (field: string) => field.replaceAll("_", " ");
+/** What a provisional month was missing when it closed (migration 194). */
+const missingText = (m: { readonly pos_days?: readonly string[]; readonly fuel_costs?: number }) => [
+  m.pos_days && m.pos_days.length > 0 ? `${m.pos_days.length} POS ${m.pos_days.length === 1 ? "day" : "days"} (${m.pos_days.slice(0, 6).map(d => String(Number(d.slice(8, 10)))).join(", ")}${m.pos_days.length > 6 ? ", …" : ""})` : "",
+  m.fuel_costs ? `${m.fuel_costs} fuel ${m.fuel_costs === 1 ? "cost" : "costs"}` : ""].filter(Boolean).join(" · ") || "inputs";
 const stampOf = (value: string | null) => value === null ? "" : new Date(value).toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 /** FIN-07: every version of the month as a CSV, one line per changed field (undoing a version's lines gives the one before). */
 function versionsCsv(view: ChangesView, place: string, month: string): string {
@@ -115,6 +120,8 @@ export function MonthsClient() {
       {cell.reopening !== null ? <Chip tone="reopened"><strong>Reopened · closes again in {hoursLeft(cell.reopening.ends_at)} h</strong></Chip>
         : cell.closed ? <Chip tone="closed">Closed{wide ? ` · ${at(cell.closes_at, tz)}` : ""}</Chip>
         : <Chip tone="open">Open · closes {at(cell.closes_at, tz)}</Chip>}
+      {cell.closed && cell.provisional === true ? <button type="button" className="months-link" title="It closed with missing inputs. See what was missing."
+        onClick={() => void showChanges(cell.location_id, month)}>Provisional</button> : null}
       {cell.changes_after_close > 0 && !wide ? <button type="button" className="months-link" onClick={() => void showChanges(cell.location_id, month)}>{cell.changes_after_close} {cell.changes_after_close === 1 ? "change" : "changes"}</button> : null}
       {cell.closed && cell.reopening === null && !wide ? <button type="button" className="months-link" onClick={() => { setDialog({ month, locationId: cell.location_id }); setDialogError(""); }}>Reopen</button> : null}
     </>;
@@ -155,12 +162,16 @@ export function MonthsClient() {
           <h2>Changes after closing · {name(changes.key.split(":")[0] ?? "")}</h2>
           {changes.versions.length > 0 && <>
             <ol className="months-versions" aria-label="Versions of this month">{changes.versions.map((v) => <li key={v.version}>
-              <strong>Version {v.version}</strong> · {v.version === 1 ? `as it closed ${stampOf(v.closed_at)}` : `${v.open ? "open now" : `closed again ${stampOf(v.closed_at)}`} · reopened by ${v.opened_by ?? "the owner"}${v.reason ? ` · "${v.reason}"` : ""} · ${v.changes} ${v.changes === 1 ? "change" : "changes"}`}</li>)}</ol>
+              <strong>Version {v.version}</strong> · {v.version === 1 ? `as it closed ${stampOf(v.closed_at)}` : `${v.open ? "open now" : `closed again ${stampOf(v.closed_at)}`} · reopened by ${v.opened_by ?? "the owner"}${v.reason ? ` · "${v.reason}"` : ""} · ${v.changes} ${v.changes === 1 ? "change" : "changes"}`}
+              {v.copy ? <>
+                {v.copy.provisional ? <span className="months-fields"><span>Provisional · missing: {missingText(v.copy.missing)}</span></span> : null}
+                {" "}<a className="months-link" href={`/api/v1/months/copy?location=${encodeURIComponent(changes.key.split(":")[0] ?? "")}&month=${encodeURIComponent(changes.key.split(":")[1] ?? "")}&version=${v.version}`}
+                  download>Download as closed</a></> : !v.open && v.closed_at !== null ? <span className="muted"> · no copy kept</span> : null}</li>)}</ol>
             <button type="button" className="months-link" onClick={() => {
               const [loc = "", month = ""] = changes.key.split(":"), place = name(loc);
               const blob = new Blob([versionsCsv(changes, place, month)], { type: "text/csv" }), link = document.createElement("a");
-              link.href = URL.createObjectURL(blob); link.download = `month-versions-${month.slice(0, 7)}-${place.replace(/[^A-Za-z0-9]+/gu, "-")}.csv`; link.click(); URL.revokeObjectURL(link.href);
-            }}>Download all versions (CSV)</button>
+              link.href = URL.createObjectURL(blob); link.download = `month-change-history-${month.slice(0, 7)}-${place.replace(/[^A-Za-z0-9]+/gu, "-")}.csv`; link.click(); URL.revokeObjectURL(link.href);
+            }}>Download change history (CSV)</button>
           </>}
           {changes.items.length === 0 ? <p className="muted">None.</p> : <ul>{changes.items.map(item => <li key={item.id}>
             <span>{item.version ? `Version ${item.version} · ` : ""}{recordLabel[item.record_type] ?? "Record"} for {new Date(`${item.business_date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", day: "numeric", month: "short" })}

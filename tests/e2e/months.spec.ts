@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { actorContext, createHttpTenant, inspectionPool, runtimePool } from './bm013-http-helpers';
-import { saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, startMonthClosing } from '@bm/database';
+import { createDatabasePool, processOneMonthCopy, saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, startMonthClosing } from '@bm/database';
+import { readFileSync } from 'node:fs';
 
 // Owner, 19 Nov 2026: Reports → Months. A month closes 36 hours after its last day; only the owner reopens it,
 // with a reason and a passkey; it closes again on Close or after 24 hours (canvas board "Owner · Months").
@@ -86,11 +87,51 @@ test('Changes made while reopened show as version 2 with each value before and a
     await expect(owner.getByText('sold: 100 → 120').first()).toBeVisible();
     await owner.screenshot({ path: info.outputPath('months-versions.png'), fullPage: true });
     const download = owner.waitForEvent('download');
-    await owner.getByRole('button', { name: 'Download all versions (CSV)' }).click();
+    await owner.getByRole('button', { name: 'Download change history (CSV)' }).click();
     const file = await download;
-    expect(file.suggestedFilename()).toMatch(/^month-versions-\d{4}-\d{2}-.+\.csv$/u);
+    expect(file.suggestedFilename()).toMatch(/^month-change-history-\d{4}-\d{2}-.+\.csv$/u);
   } finally {
     await ownerContext.close();
     await Promise.all([pool.end(), inspect.end()]);
+  }
+});
+
+// Audit FIN-D (interim), migration 194: each close keeps a frozen copy; a month with missing inputs is provisional.
+test('A closed month keeps a frozen copy the owner downloads as closed, marked provisional when inputs were missing', async ({ browser }, info) => {
+  test.setTimeout(180_000);
+  const pool = runtimePool(), inspect = inspectionPool(), worker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? '');
+  const target = await createHttpTenant(pool, 'Months [copy]'), station = target.locations[0], month = monthOf(-2);
+  const membership = (await inspect.query<{ id: string }>('SELECT id FROM bm.tenant_memberships WHERE tenant_id = $1 AND user_id = $2', [target.tenantId, target.owner.userId])).rows[0]?.id;
+  await inspect.query(`INSERT INTO bm.pos_docs (tenant_id,location_id,kind,business_date,submitted_by,submitted_membership,read_state,read_values,review)
+    VALUES ($1,$2,'day',$3,$4,$5,'read',$6,'saved')`, [target.tenantId, station, month, target.owner.userId, membership,
+    JSON.stringify({ total_sales: 1500, fuel_sales: 1000, merch_sales: 400, taxes: 100, discounts: 0, payment_out: 0, grades: [] })]);
+  await startMonthClosing(pool, target.owner.sessionId);
+  const c = await inspect.connect();
+  try {
+    await c.query('BEGIN'); await c.query('SET LOCAL ROLE bm_queue_executor');
+    await c.query("UPDATE bm.month_close_settings SET starts_with = $1::date, started_at = '2020-01-01' WHERE tenant_id = $2", [monthOf(-3), target.tenantId]);
+    await c.query("UPDATE bm.month_copy_start SET starts_at = '2020-01-01'");
+    await c.query('COMMIT');
+  } finally { c.release(); }
+  for (let i = 0; i < 40 && (await processOneMonthCopy(worker)).status !== 'idle'; i++);
+
+  const ownerContext = await actorContext(browser, target.owner), owner = await ownerContext.newPage();
+  try {
+    await owner.goto('/reports?view=months');
+    const row = owner.getByRole('row', { name: new RegExp(label(month), 'u') });
+    await row.getByRole('button', { name: 'Provisional' }).first().click();
+    const versions = owner.getByRole('list', { name: 'Versions of this month' });
+    await expect(versions).toContainText(/Provisional · missing: \d+ POS days/u);
+    await owner.screenshot({ path: info.outputPath('months-copy-provisional.png'), fullPage: true });
+    const download = owner.waitForEvent('download');
+    await versions.getByRole('link', { name: 'Download as closed' }).first().click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^Month-as-closed-.+-v1\.zip$/u);
+    const bytes = readFileSync(await file.path());
+    expect(bytes.subarray(0, 2).toString()).toBe('PK');
+    expect(bytes.toString('latin1')).toMatch(/SHA-256 of the kept numbers: [0-9a-f]{64}/u);
+  } finally {
+    await ownerContext.close();
+    await Promise.all([pool.end(), inspect.end(), worker.end()]);
   }
 });

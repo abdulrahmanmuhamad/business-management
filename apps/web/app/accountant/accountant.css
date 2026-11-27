@@ -164,6 +164,7 @@
 .acct-package { background: var(--surface); border: 2px solid var(--accent); border-radius: 8px; padding: 20px; display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center; }
 .acct-package > div { flex: 1 1 400px; }
 .acct-main .acct-package h2 { font-size: 19px; }
+.acct-copies { display: flex; flex-wrap: wrap; gap: 8px; }
 .acct-package p { margin: 4px 0 0; font-size: 14px; color: var(--muted-text); }
 .acct .acct-package .acct-button { font-size: 16px; padding: 0 22px; min-height: 48px; }
 .acct-files { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

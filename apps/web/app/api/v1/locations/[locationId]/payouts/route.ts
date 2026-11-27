@@ -30,6 +30,11 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   catch { return operationsError("INVALID_REQUEST", 400, "Payout JSON is malformed or too large."); }
   const body = parsePayoutCreate(json);
   if (body === null) return operationsError("INVALID_FIELDS", 422, "Payout fields are not valid.");
+  // Audit FIN-A (migration 195): an employee payment is recorded once, for a pay period, by the pay command
+  // (POST /api/v1/locations/:id/pay-employee here, or Team Pay), never as a bare payout.
+  if (body.purpose === "Payroll") {
+    return operationsError("INVALID_FIELDS", 422, "Record an employee payment with its pay period (Employee payment on Operations, or Team Pay).");
+  }
   try {
     const result = await createPayoutApplication(policyPool(), { ...operationsSession(current), ...largeAmountFlag(request, current), locationId,
       body, idempotencyKey: key });

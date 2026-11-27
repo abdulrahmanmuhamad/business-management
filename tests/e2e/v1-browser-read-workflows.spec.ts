@@ -319,21 +319,18 @@ test("V1 modules hydrate persisted records and complete supported browser workfl
     await payoutForm.getByLabel("Purpose").selectOption({label:"Employee payment"});
     await selectFormOption(ownerPage,"New Payout","pay_subject_id","v1-browser-worker employee");
     await payoutForm.getByLabel("Method").selectOption({label:"Cash"});await payoutForm.getByLabel("Amount").fill("50.00");await payoutForm.getByLabel("Occurred at").fill("2026-09-25T09:30");
-    const payrollPayoutResponsePromise=ownerPage.waitForResponse(response=>response.request().method()==="POST"&&new URL(response.url()).pathname===`/api/v1/locations/${locationId}/payouts`);
+    // Audit FIN-A (migration 195): an employee payment goes on one of the person's pay periods, by the same command as
+    // Team Pay. With no pay schedule yet the form says so and nothing is saved.
+    await expect(payoutForm.getByLabel("Pay period")).toContainText("No pay schedule yet");
     await payoutForm.getByRole("button",{name:"Save Payout"}).click();
-    const payrollPayoutResponse=await payrollPayoutResponsePromise;
-    expect(payrollPayoutResponse.status(),JSON.stringify(await payrollPayoutResponse.json())).toBe(201);
-    await expect(payoutPanel.getByText("USD 50.00",{exact:true})).toBeVisible();
-    const payrollPayoutStored=await inspector.query<{purpose:string;amount_minor_units:string;pay_subject_id:string;economic_event_id:string|null}>(
-      `SELECT revision.purpose,revision.amount_minor_units::text,revision.pay_subject_id::text,record.economic_event_id::text
-         FROM bm.operation_records record
-         JOIN bm.payout_revisions revision
-           ON revision.tenant_id=record.tenant_id AND revision.operation_record_id=record.id
-        WHERE record.tenant_id=$1 AND record.location_id=$2 AND record.kind='payout'
-          AND revision.purpose='Payroll' AND revision.amount_minor_units=5000`,
+    await expect(ownerPage.getByText("Pick the pay period this payment is for.")).toBeVisible();
+    const payrollPayoutStored=await inspector.query<{n:string}>(
+      `SELECT count(*)::text n FROM bm.operation_records record
+         JOIN bm.payout_revisions revision ON revision.tenant_id=record.tenant_id AND revision.operation_record_id=record.id
+        WHERE record.tenant_id=$1 AND record.location_id=$2 AND record.kind='payout' AND revision.purpose='Payroll'`,
       [target.tenantId,locationId]
     );
-    expect(payrollPayoutStored.rows).toEqual([{purpose:"Payroll",amount_minor_units:"5000",pay_subject_id:employeeLocationId,economic_event_id:expect.any(String)}]);
+    expect(payrollPayoutStored.rows).toEqual([{n:"0"}]);
     await ownerPage.screenshot({ path: testInfo.outputPath("v1-operations-persisted-desktop.png"), fullPage: true });
 
     await publishBrowserSchedule();

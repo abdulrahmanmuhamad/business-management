@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
+import { createPayout } from "../../packages/database/dist/index.js";
 import {
   actorContext,
   createCleanEvidence,
@@ -45,7 +46,6 @@ test.describe("BM-013 HTTP payout composition", () => {
         ["vendor check optional number", vendorBody(vendor.id)],
         ["vendor check number", vendorBody(vendor.id, { check_number: "CHK-1" })],
         ["vendor Other", vendorBody(vendor.id, { vendor_id: undefined, other_name: "One-time repair" })],
-        ["payroll", ownerExpenseBody({ purpose: "Payroll", pay_subject_id: subject })],
         ["owner expense", ownerExpenseBody()],
         ["signed-bigint ceiling", ownerExpenseBody({ amount: { currency: "USD", minor_units: "9223372036854775807" } })],
         ["above JavaScript safe integer", ownerExpenseBody({ amount: { currency: "USD", minor_units: "9007199254740993" } })]
@@ -67,6 +67,8 @@ test.describe("BM-013 HTTP payout composition", () => {
         ["vendor both identities", vendorBody(vendor.id, { other_name: "Other" })],
         ["vendor no identity", vendorBody(vendor.id, { vendor_id: undefined })],
         ["vendor payroll subject", vendorBody(vendor.id, { pay_subject_id: subject })],
+        // Audit FIN-A (migration 195): employee payments are recorded for a pay period by the pay command, not here.
+        ["payroll", ownerExpenseBody({ purpose: "Payroll", pay_subject_id: subject })],
         ["payroll missing subject", ownerExpenseBody({ purpose: "Payroll" })],
         ["payroll vendor fields", ownerExpenseBody({ purpose: "Payroll", pay_subject_id: subject, vendor_id: vendor.id })],
         ["owner expense conditional field", ownerExpenseBody({ invoice_number: "forbidden" })],
@@ -197,9 +199,14 @@ test.describe("BM-013 HTTP payout composition", () => {
         amount: { currency: "USD", minor_units: "199999" },
         notes: "private payroll note"
       });
-      const create = await creatorContext.request.post(payoutUrl, { headers: mutationHeaders(), data: payroll });
-      expect(create.status()).toBe(201);
-      const creatorProjection = await create.json() as Record<string, unknown>;
+      // Audit FIN-A: the payouts API refuses employee payments; the record (an old employee payment) is made directly.
+      await expectErrorEnvelope(await creatorContext.request.post(payoutUrl, { headers: mutationHeaders(), data: payroll }), 422, "INVALID_FIELDS");
+      const made = await createPayout(runtime, { sessionId: creator.sessionId, locationId: target.locations[0], occurredAt: String(payroll.occurred_at),
+        method: "Cash", purpose: "Payroll", paySubjectId: creatorSubject, amount: { currency: "USD", minorUnits: "199999" },
+        notes: "private payroll note", evidenceIds: [], idempotencyKey: randomUUID() });
+      const created = await creatorContext.request.get(`${payoutUrl}/${made.id}`);
+      expect(created.status()).toBe(200);
+      const creatorProjection = await created.json() as Record<string, unknown>;
       expect(creatorProjection.projection).toBe("creator_amount");
       expect(creatorProjection.amount).toEqual({ currency: "USD", minor_units: "199999" });
       for (const forbidden of ["pay_subject_id", "notes", "evidence_ids", "vendor_id", "invoice_number", "check_number"]) {
@@ -234,29 +241,19 @@ test.describe("BM-013 HTTP payout composition", () => {
       const historical = await createPayrollSubject(runtime, inspector, target, target.locations[0], {
         activeFrom: "2020-01-01", activeUntil: historicalDate
       });
-      const historicalResult = await ownerContext.request.post(payoutUrl, {
-        headers: mutationHeaders(), data: ownerExpenseBody({
-          occurred_at: occurred, purpose: "Payroll", pay_subject_id: historical
-        })
-      });
-      expect(historicalResult.status()).toBe(201);
+      const ownerPayroll = (subject: string, occurredAt = new Date().toISOString()) => createPayout(runtime, { sessionId: target.owner.sessionId,
+        locationId: target.locations[0], occurredAt, method: "Cash", purpose: "Payroll", paySubjectId: subject,
+        amount: { currency: "USD", minorUnits: "101" }, notes: "", evidenceIds: [], idempotencyKey: randomUUID() });
+      expect((await ownerPayroll(historical, occurred)).id).toEqual(expect.any(String));
       const ineligible = await createPayrollSubject(runtime, inspector, target, target.locations[0], {
         activeFrom: today
       });
       const oldOccurrence = new Date(Date.now() - 5 * 24 * 60 * 60_000).toISOString();
-      await expectErrorEnvelope(await ownerContext.request.post(payoutUrl, {
-        headers: mutationHeaders(), data: ownerExpenseBody({
-          occurred_at: oldOccurrence, purpose: "Payroll", pay_subject_id: ineligible
-        })
-      }), 404, "NOT_FOUND");
+      await expect(ownerPayroll(ineligible, oldOccurrence)).rejects.toMatchObject({ code: "BM404" });
       const wrongLocationSubject = await createPayrollSubject(runtime, inspector, target, target.locations[1]);
       const foreignSubject = await createPayrollSubject(runtime, inspector, foreign, foreign.locations[0]);
       for (const subject of [wrongLocationSubject, foreignSubject, randomUUID()]) {
-        const response = await ownerContext.request.post(payoutUrl, {
-          headers: mutationHeaders(), data: ownerExpenseBody({ purpose: "Payroll", pay_subject_id: subject })
-        });
-        await expectErrorEnvelope(response, 404, "NOT_FOUND");
-        expect(JSON.stringify(await response.json())).not.toContain(subject);
+        await expect(ownerPayroll(subject)).rejects.toMatchObject({ code: "BM404" });
       }
     } finally {
       await Promise.all(contexts.map((context) => context.close()));

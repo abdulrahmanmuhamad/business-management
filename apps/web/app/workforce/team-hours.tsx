@@ -10,6 +10,7 @@ import { DayList, dayLabel } from "./hours-days";
 import { mondayOf } from "./use-work-clock";
 import { zonedInstant } from "../cash/cash-format";
 import { personChoices, personLabels } from '../people-picker';
+import { csvText } from "../../lib/csv-text";
 
 const shiftWeek = (week: string, days: number) => { const date = new Date(`${week}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); };
 const pastStatuses = new Set(["recorded", "missing", "extra"]);
@@ -36,7 +37,7 @@ function Attention({ person }: { readonly person: HoursPerson }) {
 }
 
 function csv(people: readonly HoursPerson[], week: string): string {
-  const quote = (value: string) => /[",\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  const quote = csvText;
   const hours = (seconds: number) => (seconds / 3600).toFixed(2);
   const lines = [["Week starting", "Person", "Location", "Planned hours", "Recorded hours", "Paid hours", "Difference hours", "Late", "Shifts with no time", "Extra-time requests"].join(",")];
   for (const person of people) lines.push([week, quote(person.name), quote(person.location_name), hours(Number(person.planned_seconds)), hours(Number(person.worked_seconds)),

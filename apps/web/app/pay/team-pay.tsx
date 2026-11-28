@@ -8,6 +8,7 @@ import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from "../operations
 import { useToast } from "../toast";
 import { addDays, dollars, hoursText, localToday, mondayOfDate, periodText, plainAmount, rateText, scheduleText, shortDate, statusText, statusTone, toMinor, weekdays } from "./pay-format";
 import { personChoices, personLabels } from '../people-picker';
+import { csvText } from "../../lib/csv-text";
 
 type Period = "payday" | "current" | "last" | "month" | "custom";
 const keyOf = (row: PayRow) => `${row.employee_location_id}:${row.period_end}`;
@@ -19,7 +20,7 @@ function Status({ row }: { readonly row: PayRow }) {
 function problemText(error: unknown, fallback: string) { return error instanceof Error ? error.message : fallback; }
 
 function csv(rows: readonly PayRow[]): string {
-  const quote = (value: string) => /[",\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  const quote = csvText;
   const plain = (minor: string) => plainAmount(minor);
   const lines = [["Person", "Location", "Period start", "Period end", "Rate", "Hours", "Overtime hours", "Earned", "Paid", "Still due", "Status"].join(",")];
   for (const row of rows) lines.push([quote(row.name), quote(row.location_name), row.period_start, row.period_end, row.rate ?? "", (Number(row.paid_seconds) / 3600).toFixed(2),

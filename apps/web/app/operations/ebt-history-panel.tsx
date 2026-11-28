@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { apiGet } from "../module-client-utils";
+import { csvText } from "../../lib/csv-text";
 
 /**
  * EBT history (owners and managers, 14 Nov 2026): EBT by month with a line per shift that can be switched on and off,
@@ -206,7 +207,7 @@ function MonthDays({ data, month, year, labels }: { readonly data: HistoryData; 
 }
 
 function download(year: number, summary: { readonly labels: readonly string[]; readonly months: readonly Month[] }) {
-  const quote = (text: string) => `"${text.replaceAll('"', '""')}"`;
+  const quote = (text: string) => /^-?\d+(\.\d+)?$/u.test(text) ? text : csvText(text);
   const dollars = (cents: number) => (cents / 100).toFixed(2);
   const rows = [["Month", ...summary.labels, "Total", "Missing shifts"],
     ...summary.months.filter((month) => month.hasDays).map((month) => [`${LONG[month.index]} ${year}`, ...summary.labels.map((label) => dollars(month.byLabel[label] ?? 0)), dollars(month.total), String(month.missing)])];

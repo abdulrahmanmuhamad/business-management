@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { apiGet } from "../module-client-utils";
 import { longDate, lotMoney, lotSigned, overShort, toneOf, type LotteryData } from "./lottery-days";
+import { csvText } from "../../lib/csv-text";
 
 /**
  * Lottery month (owners and managers, 15 Nov 2026): totals per line, a comparison month, over / short per day as a chart
@@ -54,7 +55,7 @@ export function LotteryMonth({ root, today, onDate }: { readonly root: string; r
       "Paid out register", "Paid out actual", "Paid out over/short", "Machine photos", "Register photos", "Saved by"];
     const cents = (value: number | null) => value === null ? "" : (value / 100).toFixed(2);
     const lines = days.map((day) => [day.date, ...LINES.flatMap(({ key }) => [cents(day.lines[key].register), cents(day.lines[key].actual), cents(overShort(day.lines[key]))]),
-      String(day.machine_photos), String(day.register_photos), (day.saved_by ?? "").replaceAll('"', '""')].map((cell) => `"${cell}"`).join(","));
+      String(day.machine_photos), String(day.register_photos)].map((cell) => `"${cell}"`).concat(csvText(day.saved_by ?? "")).join(","));
     const url = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" }));
     const link = document.createElement("a"); link.href = url; link.download = `lottery-${month}.csv`; link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);

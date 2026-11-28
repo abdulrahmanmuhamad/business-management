@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { apiGet, apiSend, idempotencyKey, today } from "../module-client-utils";
+import { csvPlain, csvText } from "../../lib/csv-text";
 
 /**
  * Vendors (owner, 14 Nov 2026). One list of vendors for the whole business with what was paid to each in a period
@@ -45,7 +46,8 @@ const periodFor = (kind: "this" | "last") => {
 const where = (places: readonly Place[], all: number) => places.length === 0 ? "—" : places.length > 1 && places.length === all ? `All ${all} locations` : places.map((place) => place.name).join(" · ");
 
 function csv(data: Directory): string {
-  const quote = (value: string) => /[",\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  // Names and places are typed by people (audit SEC209-01); the amounts and dates are numbers.
+  const quote = (value: string, column: number) => column <= 2 ? csvText(value) : csvPlain(value);
   const dollars = (cents: number) => (cents / 100).toFixed(2);
   const lines = [["Vendor", "In list", "Locations", "Paid", "Payouts", "Cash", "Check", "Last paid"].join(",")];
   for (const vendor of data.vendors) lines.push([vendor.name + (vendor.archived ? " (archived)" : ""), "yes", vendor.locations.map((place) => place.name).join(" / "), dollars(vendor.paid_cents),

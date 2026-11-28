@@ -208,3 +208,37 @@ describe("PNC by day", () => {
     await expect(db.readPncDay(runtime, { sessionId: employee.session, locationId: f.location, date: "2026-10-14" })).rejects.toMatchObject({ code: "BM404" });
   });
 });
+
+// Audit FIN-E (migration 196): a reason explains only the difference it was written for. UXN-01: another day's receipt
+// never completes today's PNC task.
+describe("PNC reasons follow the difference", () => {
+  const save = (reason: string, expectedVersion: number, expectedDifferenceCents?: number | null) =>
+    db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason, expectedVersion, expectedDifferenceCents });
+  it("a changed difference is no longer explained by the old reason, and the notice is open again", async () => {
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", difference_cents: 4000 });
+    await drop(f.sessionId, "1000", "2026-10-14T15:00:00.000Z");
+    const day = dayOf(await month(f.sessionId), "2026-10-14");
+    expect(day).toMatchObject({ status: "difference", difference_cents: 3000, reason: { text: "A $40 drop was not entered", earlier: true } });
+    const detail = await db.readPncDay(runtime, { sessionId: f.sessionId, supportGrantId: null, locationId: f.location, date: "2026-10-14" }) as { reason: { earlier: boolean } | null };
+    expect(detail.reason?.earlier).toBe(true);
+    const issue = (await notices(f.sessionId)).find((n) => n.kind === "pnc_issue");
+    const opened = await db.personalNotification(runtime, { sessionId: f.sessionId, id: String(issue?.id) }) as { done?: boolean };
+    expect(opened.done).toBe(false);
+  });
+  it("a save made against the old difference is refused; saving for the new one explains it again", async () => {
+    await expect(save("A $40 drop was not entered", 1, 4000)).rejects.toMatchObject({ constraint: "pnc_difference_changed" });
+    await save("A $30 drop was not entered", 1, 3000);
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", reason: { version: 2, earlier: false } });
+  });
+  it("clearing a reason works (the executor can delete it)", async () => {
+    await save("", 2, 3000);
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", reason: null });
+  });
+  it("a receipt for another day sent during the shift does not complete today's PNC task", async () => {
+    const work = await db.readMyWork(runtime, { sessionId: employee.session, locationId: f.location }) as { items: { kind: string; state: string; date: string }[] };
+    const task = work.items.find((item) => item.kind === "pnc");
+    expect(task).toBeDefined();
+    expect(task?.date).not.toBe("2026-10-14");
+    expect(task?.state).not.toBe("done");
+  });
+});

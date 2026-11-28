@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { authClient } from "../../lib/auth-client";
 import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
 import { useToast } from "../toast";
+import { csvText } from "../../lib/csv-text";
 
 interface Cell {
   readonly location_id: string; readonly closes_at: string; readonly closed: boolean; readonly changes_after_close: number; readonly provisional?: boolean | null;
@@ -30,7 +31,7 @@ const missingText = (m: { readonly pos_days?: readonly string[]; readonly fuel_c
 const stampOf = (value: string | null) => value === null ? "" : new Date(value).toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
 /** FIN-07: every version of the month as a CSV, one line per changed field (undoing a version's lines gives the one before). */
 function versionsCsv(view: ChangesView, place: string, month: string): string {
-  const quote = (value: string) => /[",\r\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+  const quote = csvText;
   const lines = [["Location", "Month", "Version", "Version closed", "Why reopened", "Reopened by", "Record", "Business date", "Change", "Field", "Before", "After", "Changed by", "Changed at"]];
   for (const v of view.versions) {
     const items = view.items.filter((item) => (item.version ?? 2) === v.version);

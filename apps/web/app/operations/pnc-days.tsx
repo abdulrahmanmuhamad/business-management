@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import { preparePhotoForUpload } from "../photo-upload";
 import { SmallPhoto } from "../small-photo";
 import { apiGet, apiSend, ApiRequestError, idempotencyKey, sha256Hex, type ApiRecord } from "../module-client-utils";
+import { csvPlain, csvText } from "../../lib/csv-text";
 
 /**
  * PNC (owner, 14 Nov 2026): every PNC day compares the closing receipt with the PNC Safe drops entered from 10:00 PM
@@ -104,12 +105,11 @@ function statusBadge(day: Day, cutoff: string) {
 const statusWord: Record<Status, string> = { open: "Open", matched: "Matched", difference: "Needs a reason", explained: "Explained", no_receipt: "No receipt" };
 
 function csv(data: PncMonthData): string {
-  const quote = (value: string) => /[",\n]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
   const dollars = (cents: number | null | undefined) => cents === null || cents === undefined ? "" : (cents / 100).toFixed(2);
   const lines = [["Day", "Report", "Receipt", "PNC Safe drops", "Difference (drops - receipt)", "Status", "Reason"].join(",")];
   for (const day of [...data.days].reverse()) {
-    lines.push([day.date, day.receipt?.report_number ?? "", dollars(day.receipt?.total_cents), dollars(day.drops_cents), dollars(day.difference_cents),
-      statusWord[day.status], day.reason?.text ?? ""].map((value) => quote(String(value))).join(","));
+    lines.push([csvPlain(day.date), csvText(day.receipt?.report_number ?? ""), csvPlain(dollars(day.receipt?.total_cents)), csvPlain(dollars(day.drops_cents)),
+      csvPlain(dollars(day.difference_cents)), csvText(statusWord[day.status]), csvText(day.reason?.text ?? "")].join(","));
   }
   const totals = pncMonthTotals(data.days);
   lines.push(["Month to date", "", dollars(totals.receipts), dollars(totals.drops), dollars(totals.difference), "", ""].join(","));

@@ -72,9 +72,9 @@ export function ManagerInvitesClient() {
         </form>
       </>}
     {link ? <div className="module-form module-form--inline"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}
-    <h3>Invitation history</h3><label className="form-field">Invitation status<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{['pending', 'redeemed', 'expired', 'revoked'].map(state => <option key={state}>{state}</option>)}</select></label>
+    <h3>Invitation history</h3><label className="form-field">Invitation status<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{['pending', 'redeemed', 'expired', 'revoked', 'invalid'].map(state => <option key={state}>{state}</option>)}</select></label>
     {data.items.length === 0 ? <p className="empty-inline">No invitations.</p> : <div className="record-list">{data.items.filter(item => filter === 'all' || item.state === filter).map(item =>
       <div className="record-row record-row--static" key={item.id}><span><strong>{item.recipient_label}</strong><small>{item.intended_role} · {item.location ?? ''} · {item.state} · expires {item.expires_at}</small></span>
-        {item.state === 'pending' ? <span className="button-cluster"><button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void revoke(item.id, item.version)}>Revoke</button></span> : <span>{item.state}</span>}</div>)}</div>}
+        {item.state === 'pending' ? <span className="button-cluster"><button className="module-button module-button--danger" type="button" disabled={busy} onClick={() => void revoke(item.id, item.version)}>Revoke</button></span> : <span>{item.state === 'invalid' ? 'invalid: you can no longer invite to this store' : item.state}</span>}</div>)}</div>}
   </details>;
 }

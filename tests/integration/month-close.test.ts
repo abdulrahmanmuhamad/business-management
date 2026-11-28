@@ -99,6 +99,10 @@ describe("closing months", () => {
     const cell = (await readMonthsOverview(pool, ownerPasskey)).months.find(month => month.month === closedMonth)?.cells[0];
     expect(cell?.reopening).toMatchObject({ reason: "Invoice typed wrong", managers_may_fix: false });
     expect(cell?.reopening?.changes).toBeGreaterThanOrEqual(2);
+    // A save that updates an existing day is logged once, as a change (not also as "added").
+    const logged = await inspect.query<{ operation: string }>(
+      "SELECT operation FROM bm.closed_month_changes WHERE tenant_id = $1 AND record_type = 'fuel_ledger_days' ORDER BY changed_at", [tenant]);
+    expect(logged.rows.map(row => row.operation)).toEqual(["UPDATE", "UPDATE"]);
     const changes = await readMonthChanges(pool, ownerPasskey, station, closedMonth);
     expect(changes.items[0]).toMatchObject({ who: "Olivia Owner", why: "Invoice typed wrong", business_date: closedDay });
 

@@ -81,7 +81,8 @@ for (const width of [1280, 390]) test(`PNC: owner sets up the safe, the receipt 
     await page.getByRole("button", { name: "Download CSV" }).click();
     const file = await download;
     const text = await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks as Buffer[]).toString("utf8"));
-    expect(text).toContain("2026-10-14,D000012,1234.56,1234.16,0.40,Explained,Forty cents were not entered");
+    // Text cells are always quoted (audit SEC209-01); amounts stay plain numbers.
+    expect(text).toContain('2026-10-14,"D000012",1234.56,1234.16,0.40,"Explained","Forty cents were not entered"');
     expect(text).toContain("Month to date,,1234.56,1234.16,0.40");
   } finally { await context.close(); await close(); }
 });

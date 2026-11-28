@@ -9,7 +9,13 @@ export function authorityLost(error: unknown): boolean {
 }
 // Each endpoint identity owns its results. A refresh preserves valid context on
 // transport failure; a confirmed authority loss removes the protected projection.
-export function useAuthorizedRead<T>(url: string,notificationContext?:string) {
+/**
+ * `refreshOnSave`: also check again right after a save here or in another tab (audit UXN-03). Only the dashboard views
+ * that must agree after a save ask for it (My work, My pay, recent entries); every other read checks again on return,
+ * back/forward and every 30 s, so a burst of saves does not multiply reads past the business read limit.
+ */
+export function useAuthorizedRead<T>(url: string,notificationContext?:string, options?: { readonly refreshOnSave?: boolean }) {
+  const refreshOnSave = options?.refreshOnSave === true;
   const authority = useSupportAuthority();
   const [result, setResult] = useState<{ url: string; data: T | null; error: string; denied: boolean; loading: boolean; checkedAt: number }>({ url, data: null, error: '', denied: false, loading: true, checkedAt: 0 });
   const generation = useRef(0);
@@ -46,7 +52,8 @@ export function useAuthorizedRead<T>(url: string,notificationContext?:string) {
   useEffect(() => {
     if (signal.tick === seen.current) return;
     seen.current = signal.tick;
+    if (signal.reason === 'mutation' && !refreshOnSave) return;
     void background();
-  }, [signal.tick, background]);
+  }, [signal.tick, signal.reason, background, refreshOnSave]);
   return { ...(result.url === url ? result : { data: null, error: '', denied: false, loading: true, checkedAt: 0 }), refresh };
 }

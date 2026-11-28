@@ -67,6 +67,8 @@ test('the owner sees that the confirmation list could not be loaded, and can try
       else await route.continue();
     });
     await page.goto(`/?location=${target.locations[0]}`);
+    // The list reloads with the overview (audit UXN-03): wait for the overview so the failure shown is the settled one.
+    await expect(page.getByText(/^Checked \d/u)).toBeVisible();
     await expect(page.getByText('The list couldn’t be loaded, so something may still be waiting.')).toBeVisible();
     fail = false;
     await page.getByRole('button', { name: 'Try again' }).click();

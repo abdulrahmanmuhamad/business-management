@@ -64,13 +64,17 @@ export function MyWorkCard({ locationId, heading = 'My work', hideWhenEmpty = fa
   const work = read.data;
   useEffect(() => { if (work !== null) onWork?.(work); }, [work, onWork]);
   if (hideWhenEmpty && (work === null || work.items.length === 0)) return null;
-  const open = work?.items.filter((item) => item.state !== 'done').length ?? 0;
+  // Audit UXN-06: only what the person still has to do counts as left; a report sent to a manager or still being
+  // read is waiting on someone else.
+  const open = work?.items.filter((item) => item.state !== 'done' && item.state !== 'sent' && item.state !== 'reading').length ?? 0;
+  const waiting = work?.items.filter((item) => item.state === 'sent' || item.state === 'reading').length ?? 0;
   return <section className="module-card my-work" aria-labelledby={`my-work-${locationId}`}>
     <div className="section-heading-row"><h2 id={`my-work-${locationId}`}>{heading}</h2>
       <button className="module-button module-button--quiet" disabled={read.loading} onClick={() => void read.refresh()}>Refresh tasks</button></div>
     {read.loading && work === null && <p role="status">Checking your work…</p>}
     {read.error && <p role="alert">{read.error}</p>}
-    {work && <>{work.items.length > 0 && <p className="field-note">{open === 0 ? 'All done for your shift.' : `${open} left for your shift.`}</p>}
+    {work && <>{work.items.length > 0 && <p className="field-note">{open === 0 ? (waiting === 0 ? 'All done for your shift.' : `Nothing left for you. ${waiting} waiting on a manager or the reader.`)
+      : `${open} left for your shift.${waiting > 0 ? ` ${waiting} waiting on a manager or the reader.` : ''}`}</p>}
       <MyWorkRows work={work} locationId={locationId} />
       {work.items.length === 0 && <p className="field-note">{work.shifts.length === 0 ? 'No shift here today, so nothing is waiting for you.' : 'Nothing is waiting for you right now.'}</p>}</>}
   </section>;

@@ -162,3 +162,37 @@ describe("Notices: done, filters, mark all", () => {
   });
 
 });
+
+// Post-#209 audit (migration 200).
+describe("Notices: Undo and long finished runs", () => {
+  it("Undo leaves a notice opened in another tab after mark all read (UXN-07)", async () => {
+    const before = await page(owner, "all");
+    await markNotifications(pool, { sessionId: owner.session, read: false, ids: before.items.map((n) => n.id) });
+    const marked = await markNotifications(pool, { sessionId: owner.session, read: true, upTo: (await page(owner, "all")).snapshot });
+    expect(marked.ids.length).toBeGreaterThan(1);
+    expect(marked.read_at).not.toBeNull();
+    // Another tab opens one of them afterwards.
+    const opened = marked.ids[0] ?? "";
+    await new Promise((done) => setTimeout(done, 5));
+    await personalNotification(pool, { sessionId: owner.session, id: opened, read: true });
+    const undone = await markNotifications(pool, { sessionId: owner.session, read: false, ids: marked.ids, readAt: marked.read_at });
+    expect(undone.ids).not.toContain(opened);
+    expect(undone.ids.length).toBe(marked.ids.length - 1);
+  });
+  it("Unread still leads on to an older live notice behind 500 finished ones (UXN-02)", async () => {
+    await markNotifications(pool, { sessionId: owner.session, read: true, upTo: (await page(owner, "all")).snapshot });
+    const top = Number((await inspect.query<{ s: string }>("SELECT COALESCE(max(sequence),0)::text s FROM bm.notification_inbox WHERE tenant_id=$1 AND recipient_id=$2", [tenant, owner.member])).rows[0]?.s);
+    const insert = (sequence: number, kind: string) => inspect.query(`INSERT INTO bm.notification_inbox (tenant_id, sequence, recipient_id, location_id, source_key, kind, target_type, target_id, actor)
+      VALUES ($1,$2,$3,$4,$5,$6,'pnc_receipt',gen_random_uuid(),'{"kind":"system"}'::jsonb)`, [tenant, sequence, owner.member, location, `uxn02:${randomUUID()}`, kind]);
+    // One older live, unread notice; then 500 newer unread ones whose work is finished (their receipt no longer exists).
+    await insert(top + 1, "correction");
+    for (let i = 0; i < 500; i++) await insert(top + 2 + i, "pnc_issue");
+    let first = await page(owner, "unread");
+    const seen = [...first.items];
+    for (let hops = 0; hops < 5 && first.next_id !== null && !seen.some((n) => n.kind === "correction"); hops++) {
+      first = await listNotificationPage(pool, { sessionId: owner.session, afterId: first.next_id ?? undefined, snapshot: first.snapshot, filter: "unread" });
+      seen.push(...first.items);
+    }
+    expect(seen.some((n) => n.kind === "correction")).toBe(true);
+  });
+});

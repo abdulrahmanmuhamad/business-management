@@ -54,7 +54,7 @@ it('real reporting publication routes once, while an orphan envelope cannot inve
  const status=await db.readOperationalReport<{report_id:string}>(runtime,{sessionId:t.owner.sessionId,kind:'status',id:request.operation_id});
  const id=required((await owner.query("SELECT id FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2 AND event_type='report.revision.published.v1'",[t.tenantId,status.report_id])).rows[0]).id as string;
  await drain();let page=await db.listPersonalNotifications(runtime,{sessionId:t.owner.sessionId});expect(page.items).toHaveLength(1);expect(required(page.items[0]).kind).toBe('report_revision');
- const detail=await db.personalNotification(runtime,{sessionId:t.owner.sessionId,id:required(page.items[0]).id});expect(detail.href).toBeNull();expect(detail.title).toBe('Report revision available');
+ const detail=await db.personalNotification(runtime,{sessionId:t.owner.sessionId,id:required(page.items[0]).id});expect(detail.href).toMatch(new RegExp(`^/reports\\?location=${t.locations[0]}&revision=[0-9a-f-]{36}$`,'u'));expect(detail.title).toBe('Report revision available');
  await owner.query("UPDATE bm.outbox_deliveries SET status='pending' WHERE event_id=$1 AND consumer='notifications-v1'",[id]);await drain();page=await db.listPersonalNotifications(runtime,{sessionId:t.owner.sessionId});expect(page.items).toHaveLength(1);
 });
 it('real schedule publication attributes the actor and routes only personal assignment or current Schedules permission',async()=>{

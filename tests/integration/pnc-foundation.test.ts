@@ -653,7 +653,9 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     const functions = await inspector.query("SELECT proname,proowner::regrole::text owner,proconfig,has_function_privilege('bm_app',oid,'EXECUTE') app,has_function_privilege('bm_worker',oid,'EXECUTE') worker,EXISTS(SELECT 1 FROM aclexplode(proacl) a WHERE grantee=0) public FROM pg_proc WHERE pronamespace='bm'::regnamespace AND proname LIKE 'pnc_%'");
     // 34 before D-47; migration 117 adds the six executor-only pnc_auto_post_* functions.
     // Migration 155 adds pnc_receipt_drops (executor only) and the dated pnc_receipt_submit overload (bm_app).
-    expect(functions.rows).toHaveLength(62);
+    // Migration 196 (audit FIN-E) adds pnc_day_dropped and pnc_reason_fits (executor only) and the pnc_reason_save
+    // overload that checks the difference shown (bm_app).
+    expect(functions.rows).toHaveLength(65);
     for (const row of functions.rows) { expect(row.owner).toBe("bm_queue_executor"); expect(row.proconfig).toContain("search_path=pg_catalog"); expect(row.worker).toBe(["pnc_comparison_claim","pnc_comparison_settle","pnc_claim_next_job","pnc_settle_job","pnc_image_source","pnc_settle_image"].includes(row.proname)); expect(row.public).toBe(false); expect(row.app).toBe(["pnc_comparison_enqueue", "pnc_comparison_read", "pnc_configure", "pnc_capture", "pnc_resolve_candidate", "pnc_post_report", "pnc_discover", "pnc_operation_status", "pnc_candidate_operation", "pnc_site_settings",
       // PNC by day (migration 139).
       "pnc_receipt_submit", "pnc_receipt_read", "pnc_receipt_send", "pnc_receipt_type", "pnc_reason_save", "pnc_month_read", "pnc_day_read", "pnc_setup_read", "pnc_setup_save"].includes(row.proname)); }

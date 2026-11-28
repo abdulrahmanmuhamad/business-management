@@ -32,6 +32,8 @@ export default async function AccountantDownloadsPage({ searchParams }: { readon
   const copies = summary?.month?.closed === true ? (await Promise.all(summary.locations.map(async (l) =>
     ((await listMonthCopies(policyPool(), ctx.sessionId, l.id, period.from).catch(() => ({ items: [] }))).items).map(c => ({
       key: `${l.id}:${c.version}`, place: l.name, version: c.version, provisional: c.provisional,
+      // Plan R11 (migration 205): a month that closed before copies were kept says when its copy was captured.
+      captured: c.provenance === "captured_later" ? new Date(c.frozen_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : null,
       href: `/api/v1/months/copy?location=${l.id}&month=${period.from}&version=${c.version}` }))))).flat() : [];
   return <AccountantShell active="downloads" title="Downloads" areas={areas} unseen={ctx.unseen} keep={keep}>
     <div>

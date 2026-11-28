@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 
 /** The files to download (canvas "Exports"), with "One sheet per location". */
 export function DownloadList({ base, label, month, closed, receipts, places, files, copies = [], children }: {
-  readonly copies?: readonly { readonly key: string; readonly place: string; readonly version: number; readonly provisional: boolean; readonly href: string }[];
+  readonly copies?: readonly { readonly key: string; readonly place: string; readonly version: number; readonly provisional: boolean; readonly captured?: string | null; readonly href: string }[];
   readonly base: string; readonly label: string; readonly month: boolean; readonly closed: boolean; readonly receipts: boolean; readonly places: boolean;
   readonly files: readonly { readonly file: string | null; readonly name: string; readonly what: string }[]; readonly children: ReactNode;
 }) {
@@ -30,7 +30,7 @@ export function DownloadList({ base, label, month, closed, receipts, places, fil
         <p>The files exactly as they were when the month closed, and again each time it closed after a fix. They never change.</p>
       </div>
       <div className="acct-copies">{copies.map(c => <a key={c.key} className="acct-button acct-button--outline" href={c.href}>
-        {places ? `${c.place} · ` : ""}Version {c.version}{c.provisional ? " (provisional)" : ""}</a>)}</div>
+        {places ? `${c.place} · ` : ""}Version {c.version}{c.provisional ? " (provisional)" : ""}{c.captured ? ` (captured ${c.captured}, after it closed)` : ""}</a>)}</div>
     </section> : null}
     <div className="acct-files">{files.map(f => <div key={f.name} className="acct-file">
       <div><div className="acct-file__name">{f.name}</div><div className="acct-file__what">{f.what}</div></div>

@@ -35,7 +35,12 @@ export interface MonthVersion {
 }
 /** What was missing when a month closed: POS days not sent or not checked, and fuel deliveries with no cost. */
 export interface MonthCopyMissing { readonly pos_days?: readonly string[]; readonly fuel_costs?: number }
-export interface MonthCopyBrief { readonly frozen_at: string; readonly provisional: boolean; readonly missing: MonthCopyMissing }
+export interface MonthCopyBrief {
+  readonly frozen_at: string; readonly provisional: boolean; readonly missing: MonthCopyMissing;
+  /** "as_closed": kept when the month closed. "captured_later": the month closed before copies were kept (migration 205),
+   * so this copy holds the numbers as they were when it was captured, not proven to be the month as it closed. */
+  readonly provenance: "as_closed" | "captured_later";
+}
 export interface MonthCopyItem extends MonthCopyBrief { readonly version: number; readonly closed_at: string; readonly sha256: string }
 /** One kept version of a station's month, with the numbers each file showed when it closed (migration 194, FIN-D). */
 export interface MonthCopy extends MonthCopyItem {

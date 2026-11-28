@@ -126,4 +126,23 @@ describe("frozen copies of closed months", () => {
     expect(v2?.sha256).not.toBe(before.find(r => r.profile.endsWith("+rates"))?.sha256);
     expect((await listMonthCopies(pool, ownerOtp, station, month)).items.map(i => i.version)).toEqual([1, 2]);
   });
+
+  // Plan R11 (migration 205): a month that closed before copies were kept gets a baseline captured now, clearly
+  // labelled; copies made at close stay "as_closed".
+  it("a month closed before copies were kept gets a copy labelled as captured later", async () => {
+    const earlier = monthOf(-4);
+    await asExecutor("UPDATE bm.month_close_settings SET starts_with = $1::date WHERE tenant_id = $2", [earlier, tenant]);
+    await asExecutor("UPDATE bm.month_copy_start SET starts_at = statement_timestamp()", []);
+    expect(await drain()).toEqual(["saved", "saved"]);
+    const kept = await inspect.query<{ month: string; version: number; provenance: string }>(
+      "SELECT to_char(month, 'YYYY-MM-DD') AS month, version, provenance FROM bm.month_copies WHERE tenant_id = $1 ORDER BY month, version, profile", [tenant]);
+    expect(kept.rows.filter(r => r.month === earlier).map(r => [r.version, r.provenance])).toEqual([[1, "captured_later"], [1, "captured_later"]]);
+    expect(kept.rows.filter(r => r.month !== earlier).every(r => r.provenance === "as_closed")).toBe(true);
+    expect((await listMonthCopies(pool, ownerOtp, station, earlier)).items.map(i => [i.version, i.provenance])).toEqual([[1, "captured_later"]]);
+    expect(await readMonthCopy(pool, accountant, station, earlier, 1)).toMatchObject({ provenance: "captured_later", intact: true });
+    expect((await readMonthCopy(pool, ownerOtp, station, month, 1)).provenance).toBe("as_closed");
+    expect(((await readMonthChanges(pool, ownerOtp, station, earlier)).versions ?? [])[0]?.copy).toMatchObject({ provenance: "captured_later" });
+    expect(await drain()).toEqual([]);
+    await asExecutor("UPDATE bm.month_copy_start SET starts_at = '2020-01-01'", []);
+  });
 });

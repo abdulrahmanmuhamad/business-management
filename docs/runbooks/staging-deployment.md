@@ -276,8 +276,23 @@ and [pg_dump statistics options](https://www.postgresql.org/docs/18/app-pgdump.h
 
 Retain 14 daily, 8 weekly and 12 monthly verified backup sets unless the data owner
 approves a stricter policy. Do not automate deletion until an off-host copy and a
-newer verified restore both exist. The staging assumption is RPO <=24 hours and
-RTO <=8 hours; these are operational targets, not proven guarantees.
+newer verified restore both exist.
+
+Recovery targets (audit OPS-04, corrected 28 Nov 2026). The stations use this
+environment for real work, so the accepted targets are D-11: RPO <=15 minutes and
+full-service RTO <=4 hours (`docs/m0/07_ACCEPTANCE.md:63`). They are **not met yet**:
+
+| Measured 28 Nov 2026 (backup set `20261128T151040Z-362f4e691529`) | Value |
+|---|---|
+| Schedule | one coordinated set a day, 03:17 UTC (10:17 PM New York), so up to 24 h of work can be lost |
+| Service pause per set (caddy stopped → caddy started) | 56 s: capture 33 s, authenticated verify 9 s, restart and migrate check 11 s |
+| Restore into a disposable database with evidence reconciliation | 32 s; all 519 referenced files matched, 1 unreferenced upload left over |
+| Off-host copy | none yet (Spaces approved by the owner 27 Nov; needs DigitalOcean access) |
+
+Meeting RPO <=15 minutes needs the online capture (`online-backup-boundary.mjs`,
+no writer pause) running at least every 10 minutes and copied off the host, plus a
+restore drill on a separate server. A timer every 15 minutes alone cannot meet it.
+Until then, record each drill's numbers here.
 
 `node infra/staging/ops/retention-plan.mjs /opt/laila26/backups` produces a
 read-only 14-daily/8-weekly/12-monthly keep plan over complete backup sets. Its

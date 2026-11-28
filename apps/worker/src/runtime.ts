@@ -102,11 +102,17 @@ export function createWorkerRuntime(config: WorkerConfig) {
   let quickbooksSending:Promise<unknown>|undefined, nextQuickbooksCheck=Date.now()+60_000;
 
   function failDatabase(reason: string, error?: unknown): void {
+    // One outage counts once: errors that arrive while the worker is already waiting to retry (every idle connection
+    // the outage dropped, a /ready probe, a reading that was in flight) don't lengthen the wait. Only a retry that
+    // fails again doubles it. Before, a worker holding more idle connections waited longer after the same outage.
+    const now = Date.now(), fresh = databaseFailure === undefined || now >= retryAt;
     databaseFailure = reason;
     failureRevision += 1;
-    consecutiveFailures += 1;
-    const delay = Math.min(60_000, Math.max(1000, config.pollInterval) * 2 ** Math.min(consecutiveFailures - 1, 6));
-    retryAt = Date.now() + delay;
+    if (fresh) {
+      consecutiveFailures += 1;
+      retryAt = now + Math.min(60_000, Math.max(1000, config.pollInterval) * 2 ** Math.min(consecutiveFailures - 1, 6));
+    }
+    const delay = retryAt - now;
     // Idle errors are already logged at the pool; query failures need their own log.
     if (error !== undefined) console.error(`BM worker ${reason}`, { code: databaseErrorCode(error), retryInMs: delay });
   }

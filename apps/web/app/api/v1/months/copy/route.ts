@@ -2,6 +2,7 @@ import { listMonthCopies, readMonthCopy, recordAccountantActivity, type MonthCop
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
 import { copyFiles, fileNames, frozenFiles } from "../../../../../lib/accountant-files";
 import { workbook } from "../../../../../lib/accountant-export";
+import { checkCancelled, exportRefusedResponse, withExportBudget } from "../../../../../lib/export-budget";
 import { uniqueNames, zipChunks, type ZipEntry } from "../../../../../lib/zip-stream";
 
 export const runtime = "nodejs";
@@ -35,11 +36,14 @@ export async function GET(request: Request) {
   const label = new Date(`${copy.month}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "long", year: "numeric" });
   const files = frozenFiles(copy.files, label), unique = uniqueNames(), excel: ZipEntry[] = [];
   try {
-    for (const [key, made] of Object.entries(copyFiles)) {
-      if (!(key in copy.files)) continue;
-      for (const f of made) excel.push({ name: unique(`${fileNames[f]}.xlsx`), data: new Uint8Array(await workbook(await files.sheets(f))) });
-    }
-  } catch { return fail(503, "The files could not be made. Try again in a moment."); }
+    // Audit PERF-EXPORT-01: built inside the export budget.
+    await withExportBudget(current.session.user.id, request.signal, async () => {
+      for (const [key, made] of Object.entries(copyFiles)) {
+        if (!(key in copy.files)) continue;
+        for (const f of made) { checkCancelled(request.signal); excel.push({ name: unique(`${fileNames[f]}.xlsx`), data: new Uint8Array(await workbook(await files.sheets(f))) }); }
+      }
+    });
+  } catch (error) { return exportRefusedResponse(error) ?? fail(503, "The files could not be made. Try again in a moment."); }
   if (copy.accountant) await recordAccountantActivity(policyPool(), sessionId, "download", `Month as closed · ${label} · ${copy.location.name} · version ${copy.version}`).catch(() => undefined);
 
   const stamp = (at: string) => new Date(at).toLocaleString("en-US", { timeZone: copy.location.timezone, dateStyle: "medium", timeStyle: "short" });

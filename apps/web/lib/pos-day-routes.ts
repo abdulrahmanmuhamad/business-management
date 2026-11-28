@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
 import { posJsonRequest, readPosJson } from "./pos-api";
+import { ExportRefused, exportRefusedResponse, withExportBudget } from "./export-budget";
 import { authenticatedContext, policyPool } from "./server-context";
 import { posSalesReport, posTillsReport } from "./pos-report";
 import { posReportPdf, posReportTable, posReportXlsx } from "./pos-report-export";
@@ -236,12 +237,14 @@ export async function posReportExportGET(request: Request, { params }: Params) {
   const current = await authenticatedContext();
   if (current === null || !authorize(current.policy, { locationId: ctx.locationId, feature: "financial_reports", action: "export", fields: ["reports.*"] }).allowed) return error("NOT_FOUND", 404, "Report downloads are not available for you here.");
   const place = (query.get("place") ?? "").replace(/[\u0000-\u001f]/gu, "").slice(0, 80) || "Store";
-  try {
+  // Audit PERF-EXPORT-01: at most 400 days per file, inside the export budget.
+  if (Date.parse(`${through}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`) > 399 * 86_400_000) return exportRefusedResponse(new ExportRefused("too_large")) ?? invalid();
+  try { return await withExportBudget(current.session.user.id, request.signal, async () => {
     const range = await readPosRange(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, from, through });
     const table = posReportTable(kind, place, kind === "sales" ? posSalesReport(range, from, through) : posTillsReport(range, from, through));
     const file = format === "xlsx" ? await posReportXlsx(table) : await posReportPdf(table);
     return new Response(new Uint8Array(file), { headers: {
       "content-type": format === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf",
       "content-disposition": `attachment; filename="pos-${kind}-${from}-to-${through}.${format}"`, "cache-control": "no-store, private", "x-content-type-options": "nosniff" } });
-  } catch (e) { return refused(e); }
+  }); } catch (e) { return exportRefusedResponse(e) ?? refused(e); }
 }

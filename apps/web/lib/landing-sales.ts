@@ -1,4 +1,4 @@
-import { readFuelLedger, readLandingLocationInfo, readPosRange, readSalesHistory, type DatabasePool, type FuelLedgerData, type PosRangeDay, type SalesHistoryRow } from "@bm/database";
+import { readFuelLedgerSummary, readLandingLocationInfo, readPosRange, readSalesHistory, type DatabasePool, type FuelLedgerData, type PosRangeDay, type SalesHistoryRow } from "@bm/database";
 import { addDays } from "./fuel-ledger";
 
 /**
@@ -129,7 +129,8 @@ export async function salesChart(pool: DatabasePool, input: { readonly sessionId
     const from = input.grain === "year" ? "2000-01-01" : input.grain === "month" ? `${Number(anchor.slice(0, 4)) - 1}-01-01` : `${yearBack(anchor).slice(0, 7)}-01`;
     const historyFrom = from < addDays(anchor, -4000) ? addDays(anchor, -4000) : from;
     const [fuel, history, pos] = await Promise.all([
-      info.type === "gas_station" ? readFuelLedger(pool, { sessionId: input.sessionId, locationId: loc, throughDate: anchor }).catch(() => null) : Promise.resolve(null),
+      // Audit PERF-HISTORY-01: only the chart's days, without photos (sold gallons are read per day).
+      info.type === "gas_station" ? readFuelLedgerSummary(pool, { sessionId: input.sessionId, locationId: loc, fromDate: from, throughDate: anchor }).catch(() => null) : Promise.resolve(null),
       readSalesHistory(pool, { sessionId: input.sessionId, locationId: loc, from: historyFrom, through: anchor }).catch(() => ({ rows: [] })),
       posDays(pool, input.sessionId, loc, from, anchor)
     ]);

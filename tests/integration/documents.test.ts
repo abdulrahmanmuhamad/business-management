@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, changeFuelLedgerStart, commitEntryPhotoContent, configureLottery,
-  createDatabasePool, createDocumentFolder, createTenantFoundation, documentUploadReady, finishDocumentUpload, fuelReconciliationsDue,
+  createDatabasePool, createDocumentFolder, createTenantFoundation, documentUploadReady, finishDocumentUpload, fuelReconciliationsDue, reserveDocumentUpload,
   listDocumentFolders, listDocuments, listOperationsPhotos, manageDocument, moveDocument, provisionIdentity, provisionTenantPrimaryOwner,
   readDocumentFile, readDocumentUploadPart, readOperationsPhoto, renameDocument, saveDocumentUploadPart, saveFuelLedgerDay,
   saveFuelReconciliation, saveLotteryDay, startDocumentUpload, startEntryPhotoIntake
@@ -48,9 +48,13 @@ async function upload(sessionId: string, parentId: string | null, name: string, 
   await saveDocumentUploadPart(pool, { sessionId, uploadId: started.upload_id, part: 0, bytes });
   expect(await documentUploadReady(pool, { sessionId, uploadId: started.upload_id })).toMatchObject({ status: "ready", chunks: 1 });
   expect(await readDocumentUploadPart(pool, { sessionId, uploadId: started.upload_id, part: 0 })).toEqual(bytes);
-  const object = randomUUID();
-  return finishDocumentUpload(pool, { sessionId, uploadId: started.upload_id, objectId: object, storageKey: `tenants/${tenant}/evidence/${object}/versions/1/original`,
-    providerObjectVersion: null, byteSize: bytes.length, sha256: "a".repeat(64) });
+  return finish(sessionId, started.upload_id, bytes.length);
+}
+// Migration 199 (audit SEC209-02): the file id is the upload's own, recorded as pending before it is stored.
+async function finish(sessionId: string, uploadId: string, byteSize: number) {
+  const storageKey = `tenants/${tenant}/evidence/${uploadId}/versions/1/original`;
+  await reserveDocumentUpload(pool, { sessionId, uploadId, storageKey });
+  return finishDocumentUpload(pool, { sessionId, uploadId, objectId: uploadId, storageKey, providerObjectVersion: null, byteSize, sha256: "a".repeat(64) });
 }
 async function photo(sessionId: string): Promise<string> {
   const checksum = "e".repeat(64);
@@ -223,5 +227,46 @@ describe("documents", () => {
     expect(readFileSync(resolve(root, pdf.storage_key)).subarray(0, 4).toString()).toBe("%PDF");
     // Nothing changed: nothing new is saved.
     expect(await saveDueFuelReconciliations(workerPool, storage, new Date("2026-12-01T12:00:00Z"))).toBe(0);
+  });
+});
+
+describe("an upload is filed once (audit SEC209-02, migration 199)", () => {
+  const inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
+  afterAll(async () => { await inspect.end(); });
+  async function executor<T extends Record<string, unknown> = Record<string, unknown>>(sql: string, values: unknown[]): Promise<T[]> {
+    const c = await inspect.connect();
+    try {
+      await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor"); await c.query("SELECT set_config('app.tenant_id', $1, true)", [tenant]);
+      const rows = (await c.query<T>(sql, values)).rows; await c.query("COMMIT"); return rows;
+    } catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
+  }
+  async function started(name: string) {
+    const bytes = Buffer.from(`content of ${name}`);
+    const up = await startDocumentUpload(pool, { sessionId: owner, locationId: location, parentId: null, name, mediaType: "application/pdf", byteSize: bytes.length, visibility: "everyone" });
+    await saveDocumentUploadPart(pool, { sessionId: owner, uploadId: up.upload_id, part: 0, bytes });
+    return { id: up.upload_id, size: bytes.length };
+  }
+  const count = async (name: string) => Number((await executor<{ n: string }>(
+    "SELECT count(*) n FROM bm.document_items WHERE tenant_id=$1 AND name=$2", [tenant, name]))[0]?.n);
+  it("two finishes at the same time file one copy and both answer with it", async () => {
+    const up = await started("twice.pdf");
+    const [a, b] = await Promise.all([finish(owner, up.id, up.size), finish(owner, up.id, up.size)]);
+    expect(await count("twice.pdf")).toBe(1);
+    expect(new Set([a.id, b.id]).size).toBe(1);
+    expect(await executor("SELECT 1 FROM bm.document_objects_pending WHERE tenant_id=$1 AND upload_id=$2", [tenant, up.id])).toHaveLength(0);
+  });
+  it("refuses a file id other than the upload's own", async () => {
+    const up = await started("other-id.pdf");
+    await expect(finishDocumentUpload(pool, { sessionId: owner, uploadId: up.id, objectId: randomUUID(), storageKey: "x", providerObjectVersion: null,
+      byteSize: up.size, sha256: "a".repeat(64) })).rejects.toMatchObject({ constraint: "doc_upload_part" });
+  });
+  it("a file stored but never filed is listed for review after a day, never deleted", async () => {
+    const up = await started("never-filed.pdf");
+    // As if it had been stored two days ago and the filing never happened.
+    await executor("INSERT INTO bm.document_objects_pending (tenant_id, object_id, storage_key, upload_id, reserved_at) VALUES ($1,$2,$3,$2,clock_timestamp() - interval '2 days')",
+      [tenant, up.id, `tenants/${tenant}/evidence/${up.id}/versions/1/original`]);
+    expect((await reserveDocumentUpload(pool, { sessionId: owner, uploadId: up.id, storageKey: `tenants/${tenant}/evidence/${up.id}/versions/1/original` })).status).toBe("reserved");
+    const listed = await executor<{ object_id: string }>("SELECT object_id FROM bm.doc_orphan_candidates() WHERE tenant_id=$1", [tenant]);
+    expect(listed.map((row) => row.object_id)).toContain(up.id);
   });
 });

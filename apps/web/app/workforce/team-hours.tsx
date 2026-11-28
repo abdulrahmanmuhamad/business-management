@@ -89,6 +89,7 @@ function SettingsForm({ locations, initial, onClose, onSaved }: { readonly locat
     {current === undefined ? <p>You can&apos;t change Hours settings at these locations.</p> : <form key={current.id} className="module-stack" onSubmit={(event) => void save(event)}>
       {editable.length > 1 && <label className="form-field"><span>Location</span><select value={chosen} onChange={(event) => setChosen(event.target.value)}>{editable.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
       <label className="form-field"><span>Counts as on time within (minutes)</span><input name="on_time" type="number" inputMode="numeric" min={0} max={60} required defaultValue={current.on_time_minutes} /></label>
+      <p className="field-note">A change applies to pay from today on; days already worked keep the minutes they had.</p>
       <p className="field-note">Within these minutes of the shift start or end, pay uses the scheduled time. A late clock-in is still marked, however small.</p>
       <label className="form-field"><span>Clock-in reminder (minutes before the shift)</span><input name="in" type="number" inputMode="numeric" min={0} max={120} required defaultValue={current.clock_in_reminder_minutes} /></label>
       <label className="form-field"><span>Clock-out reminder (minutes before the shift ends)</span><input name="out" type="number" inputMode="numeric" min={0} max={120} required defaultValue={current.clock_out_reminder_minutes} /></label>

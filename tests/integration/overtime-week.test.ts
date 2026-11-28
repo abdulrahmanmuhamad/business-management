@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, assignLocation, createDatabasePool, createScheduleVersion, createTenantFoundation, createTimeLog,
-  provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPaySettings, savePaySettings, setPayRate
+  addTenantMembership, assignLocation, closeMonthAgain, createDatabasePool, createScheduleVersion, createTenantFoundation, createTimeLog,
+  provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPaySettings, reopenMonth, savePaySettings, setPayRate, startMonthClosing
 } from "@bm/database";
 
 // Audit FIN-G (migration 198; owner decisions 1.1–1.2): overtime is the hours over 40 in each Monday-to-Sunday week,
@@ -61,8 +61,20 @@ beforeAll(async () => {
   const settings = await readPaySettings(pool, { sessionId: ownerSession, locationId: location });
   await savePaySettings(pool, { sessionId: ownerSession, locationId: location, overtimeEnabled: true, overtimeAfterHours: "40", overtimeMultiplier: "1.5",
     defaultFrequency: "weekly", defaultPayWeekday: 7, defaultAnchor: null, rateManagers: null, expectedVersion: settings.version });
+  await settingsSinceJanuary();
 });
 afterAll(async () => { await Promise.all([pool.end(), inspect.end()]); });
+
+// Settings now start on the day they're saved (migration 202, FIN-C); these tests want them in force since January.
+async function settingsSinceJanuary() {
+  const c = await inspect.connect();
+  try {
+    await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+    await c.query(`UPDATE bm.pay_policy_history SET effective_from = '2026-01-01' WHERE tenant_id = $1 AND location_id = $2
+      AND effective_from = (SELECT max(effective_from) FROM bm.pay_policy_history WHERE tenant_id = $1 AND location_id = $2)`, [tenant, location]);
+    await c.query("COMMIT");
+  } finally { c.release(); }
+}
 
 describe("overtime by the Monday-to-Sunday week", () => {
   it("the whole week: 16 of 56 hours are overtime, on the last two days", async () => {
@@ -82,5 +94,38 @@ describe("overtime by the Monday-to-Sunday week", () => {
     // A report that starts mid-week (Thursday) still sees the Monday-to-Wednesday hours of that week.
     expect((await compute("2026-11-19", "2026-11-30"))?.overtime_seconds).toBe(String(16 * 3600));
     expect((await compute("2026-11-01", "2026-11-20"))?.overtime_seconds).toBe("0");
+  });
+});
+
+// Audit FIN-C (migration 202): later changes to rates or settings never rewrite past pay.
+describe("past pay keeps its settings", () => {
+  it("turning overtime off or changing the on-time tolerance today leaves last week's pay as it was", async () => {
+    const before = await compute("2026-11-16", "2026-11-22");
+    let settings = await readPaySettings(pool, { sessionId: ownerSession, locationId: location });
+    await savePaySettings(pool, { sessionId: ownerSession, locationId: location, overtimeEnabled: false, overtimeAfterHours: "40", overtimeMultiplier: "1.5",
+      defaultFrequency: "weekly", defaultPayWeekday: 7, defaultAnchor: null, rateManagers: null, expectedVersion: settings.version });
+    expect(await compute("2026-11-16", "2026-11-22")).toEqual(before);
+    settings = await readPaySettings(pool, { sessionId: ownerSession, locationId: location });
+    await savePaySettings(pool, { sessionId: ownerSession, locationId: location, overtimeEnabled: true, overtimeAfterHours: "30", overtimeMultiplier: "2",
+      defaultFrequency: "weekly", defaultPayWeekday: 7, defaultAnchor: null, rateManagers: null, expectedVersion: settings.version });
+    expect(await compute("2026-11-16", "2026-11-22")).toEqual(before);
+  });
+  it("refuses a rate starting in a closed month until that month is reopened", async () => {
+    await startMonthClosing(pool, ownerSession);
+    const c = await inspect.connect();
+    try {
+      await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+      await c.query("UPDATE bm.month_close_settings SET starts_with = '2026-09-01', started_at = '2020-01-01' WHERE tenant_id = $1", [tenant]);
+      await c.query("COMMIT");
+    } finally { c.release(); }
+    await expect(setPayRate(pool, { sessionId: ownerSession, employeeLocationId: worker, hourlyRate: "20", effectiveFrom: "2026-09-15" }))
+      .rejects.toMatchObject({ constraint: "pay_rate_closed_month" });
+    // A rate starting in the open month is fine.
+    await setPayRate(pool, { sessionId: ownerSession, employeeLocationId: worker, hourlyRate: "16", effectiveFrom: "2026-11-23" });
+    const opened = await reopenMonth(pool, { sessionId: ownerSession, locationId: location, month: "2026-09-01", reason: "Rate was wrong", managersMayFix: false });
+    // September is open now, but the rate would also change October, which is still closed.
+    await expect(setPayRate(pool, { sessionId: ownerSession, employeeLocationId: worker, hourlyRate: "20", effectiveFrom: "2026-09-15" }))
+      .rejects.toMatchObject({ constraint: "pay_rate_closed_month" });
+    await closeMonthAgain(pool, ownerSession, opened.reopened[0]?.id ?? "");
   });
 });

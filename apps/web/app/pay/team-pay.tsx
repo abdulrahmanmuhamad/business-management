@@ -240,6 +240,7 @@ function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locat
           <label className="form-field"><span>After (hours a week)</span><input name="after" inputMode="decimal" defaultValue={Number(settings.overtime_after_hours).toString()} /></label>
           <label className="form-field"><span>Paid at (× the rate)</span><input name="multiplier" inputMode="decimal" defaultValue={Number(settings.overtime_multiplier).toString()} /></label>
         </div>
+        <p className="field-note">Weeks run Monday to Sunday. A change counts from the next Monday; weeks already worked keep the overtime they had.</p>
       </fieldset>
       {settings.owner && settings.managers && <fieldset className="vendors-locations"><legend>Managers who can set rates here</legend>
         {settings.managers.length === 0 ? <p className="field-note">No managers work at this location.</p> : settings.managers.map((manager) =>

@@ -52,7 +52,7 @@ export function MyWorkRows({ work, locationId }: { readonly work: MyWork; readon
 
 /** Reads My work. The server decides today's date and the duties; the read repeats on return to the tab and on back/forward. */
 export function useMyWork(locationId: string) {
-  return useAuthorizedRead<MyWork>(`/api/v1/locations/${locationId}/my-work`);
+  return useAuthorizedRead<MyWork>(`/api/v1/locations/${locationId}/my-work`, undefined, { refreshOnSave: true });
 }
 
 export function MyWorkCard({ locationId, heading = 'My work', hideWhenEmpty = false, onWork }: {

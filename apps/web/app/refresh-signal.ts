@@ -16,7 +16,7 @@ export interface RefreshSignal { readonly tick: number; readonly reason: Refresh
 
 let state: RefreshSignal = { tick: 0, reason: 'start', at: 0 };
 const listeners = new Set<() => void>();
-let started = false, channel: BroadcastChannel | null = null, pendingMutation: number | null = null, lastReturn = 0;
+let started = false, channel: BroadcastChannel | null = null, pendingMutation: number | null = null;
 
 function emit(reason: RefreshReason) {
   state = { tick: state.tick + 1, reason, at: Date.now() };
@@ -26,10 +26,11 @@ function emit(reason: RefreshReason) {
 function start() {
   if (started || typeof window === 'undefined') return;
   started = true;
-  // Coming back fires "focus" and "visibilitychange" together: one signal for both.
+  // Coming back fires "focus" and "visibilitychange" together. Each view keeps one read in flight, so the second
+  // signal costs nothing; a later return (even a moment later) always checks again.
   const back = () => {
-    if (document.visibilityState !== 'visible' || Date.now() - lastReturn < 2_000) return;
-    lastReturn = Date.now(); emit('return');
+    if (document.visibilityState !== 'visible') return;
+    emit('return');
   };
   window.addEventListener('focus', back);
   document.addEventListener('visibilitychange', back);

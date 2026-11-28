@@ -86,6 +86,13 @@ async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown
 export const readFuelLedger = (pool: DatabasePool, input: { sessionId: string; locationId: string; throughDate: string }) =>
   call<FuelLedgerData>(pool, "SELECT bm.fuel_ledger_read($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.throughDate]);
 
+/** Old delivery photos the owner still has to check (migration 203, audit SEC209-04). */
+export interface FuelPhotoReviewItem { readonly id: string; readonly evidence_id: string; readonly kind: "delivery" | "cost"; readonly added_by: string; readonly added_at: string; readonly delivery_date: string | null }
+export const readFuelPhotoReview = (pool: DatabasePool, input: { sessionId: string; locationId: string }) =>
+  call<{ items: readonly FuelPhotoReviewItem[] }>(pool, "SELECT bm.fuel_photo_review_list($1,$2) AS result", [input.sessionId, input.locationId]);
+export const decideFuelPhotoReview = (pool: DatabasePool, input: { sessionId: string; locationId: string; photoId: string; kind: "delivery" | "cost" }) =>
+  call<{ status: "saved"; kind: string }>(pool, "SELECT bm.fuel_photo_review_decide($1,$2,$3,$4) AS result", [input.sessionId, input.locationId, input.photoId, input.kind]);
+
 export const saveFuelLedgerSettings = (pool: DatabasePool, input: {
   sessionId: string; locationId: string; expectedVersion: number; dieselEnabled: boolean; midMode: MidMode;
   capacities: Readonly<Record<FuelProduct, number | null>>;

@@ -49,9 +49,10 @@ export function listNotificationPage(pool:DatabasePool,input:{sessionId:string;a
   return application<NotificationFilteredPage>(pool,'SELECT bm.notification_page($1,$2,$3,$4,$5) AS result',[input.sessionId,input.afterId??null,input.snapshot??null,input.limit??50,input.filter]);
 }
 /** Mark all read up to a snapshot (at most 500), or given notices read or unread (Undo). Returns the ones changed. */
-export function markNotifications(pool:DatabasePool,input:{sessionId:string;read:boolean}&({ids:readonly string[];upTo?:never}|{upTo:string;ids?:never})) {
-  return application<{ids:readonly string[];read:boolean}>(pool,'SELECT bm.notification_mark($1,$2::uuid[],$3::bigint,$4) AS result',
-    [input.sessionId,input.ids===undefined?null:[...input.ids],input.upTo??null,input.read]);
+export function markNotifications(pool:DatabasePool,input:{sessionId:string;read:boolean;readAt?:string|null}&({ids:readonly string[];upTo?:never}|{upTo:string;ids?:never})) {
+  // Migration 200 (UXN-07): mark all returns its batch stamp; Undo with it changes only notices still carrying it.
+  return application<{ids:readonly string[];read:boolean;read_at:string|null}>(pool,'SELECT bm.notification_mark($1,$2::uuid[],$3::bigint,$4,$5::timestamptz) AS result',
+    [input.sessionId,input.ids===undefined?null:[...input.ids],input.upTo??null,input.read,input.readAt??null]);
 }
 /** The bell's count alone (migration 181): no page of notices and no inbox lock. Same rule as the list. */
 export async function readUnreadNotificationCount(pool:DatabasePool,sessionId:string){

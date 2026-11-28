@@ -16,7 +16,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   const authority=useSupportAuthority(),[cursor,setCursor]=useState<string|null>(null),[filter,setFilter]=useState<Filter>('all');
   // Owner, 23 Nov 2026 (Codex NTF-01): All, Unread or Needs action. Done notices stay under All, marked Done.
   const list=useAuthorizedRead<Page>(`/api/v1/me/notifications?limit=20${filter==='all'?'':`&filter=${filter}`}${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,notificationContext);
-  const [undo,setUndo]=useState<readonly string[]|null>(null);
+  const [undo,setUndo]=useState<{readonly ids:readonly string[];readonly readAt:string|null}|null>(null);
   // Owner, 23 Nov 2026 (Codex NTF-04): offer only the channels that really work here.
   const channels=useAuthorizedRead<{email:boolean;push:boolean}>('/api/v1/me/notification-channels',notificationContext);
   const prefs=useAuthorizedRead<NotificationPreferences>('/api/v1/me/notification-preferences',notificationContext);
@@ -36,15 +36,16 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
   async function markAll(page:Page){
     if(lock.current||page.snapshot===undefined)return;
     lock.current=true;setBusy(true);setMessage('Saving…');setUndo(null);
-    try{const done=await apiSend<{ids:readonly string[]}>('/api/v1/me/notifications/mark','POST',{read:true,up_to:page.snapshot},idempotencyKey('notifications-all'),authority,notificationContext);
-      setMessage(done.ids.length===0?'Nothing to mark.':`Marked ${done.ids.length} read.`);setUndo(done.ids.length===0?null:done.ids);announceNoticesChanged();await list.refresh();}
+    try{const done=await apiSend<{ids:readonly string[];read_at:string|null}>('/api/v1/me/notifications/mark','POST',{read:true,up_to:page.snapshot},idempotencyKey('notifications-all'),authority,notificationContext);
+      setMessage(done.ids.length===0?'Nothing to mark.':`Marked ${done.ids.length} read.`);setUndo(done.ids.length===0?null:{ids:done.ids,readAt:done.read_at});announceNoticesChanged();await list.refresh();}
     catch(e){if(authorityLost(e)){setDenied(true);setMessage('Access was removed. Protected content has been cleared.');}else setMessage('Couldn’t mark them read. Try again.');}
     finally{lock.current=false;setBusy(false);}
   }
-  async function undoAll(ids:readonly string[]){
+  // UXN-07: Undo sends the batch stamp, so a notice opened in another tab since then stays read.
+  async function undoAll({ids,readAt}:{readonly ids:readonly string[];readonly readAt:string|null}){
     if(lock.current)return;
     lock.current=true;setBusy(true);setMessage('Saving…');
-    try{await apiSend('/api/v1/me/notifications/mark','POST',{read:false,ids},idempotencyKey('notifications-undo'),authority,notificationContext);
+    try{await apiSend('/api/v1/me/notifications/mark','POST',readAt===null?{read:false,ids}:{read:false,ids,read_at:readAt},idempotencyKey('notifications-undo'),authority,notificationContext);
       setUndo(null);setMessage('Marked unread again.');announceNoticesChanged();await list.refresh();}
     catch{setMessage('Couldn’t undo. Try again.');}
     finally{lock.current=false;setBusy(false);}
@@ -153,7 +154,7 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
         <dt>When</dt><dd><time dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString()}</time></dd>
       </dl>
       {selected.summary?<><p>{selected.summary.business_date} · revision {selected.summary.version}</p><p>{selected.summary.state==='missing_report'?'POS report is missing.':selected.summary.state==='not_recorded'?'Void total has not been recorded.':`Void total: ${displayMoney(selected.summary.void_total)}`}</p><p>Business day ends {selected.summary.ends_at} ({selected.summary.timezone}).</p></>:null}
-      {selected.href?<a href={destination(selected)??selected.href}>Open authorized destination</a>:<p>Published report navigation will be available with reporting.</p>}<button className="module-button module-button--secondary" type="button" onClick={()=>{setSelection(null);detailOrigin.current?.focus();}}>Close detail</button></section>:null}
+      {selected.href?<a href={destination(selected)??selected.href}>Open authorized destination</a>:<p>This notice has no page to open.</p>}<button className="module-button module-button--secondary" type="button" onClick={()=>{setSelection(null);detailOrigin.current?.focus();}}>Close detail</button></section>:null}
     <section id="notification-preferences" className="module-card"><h2>Notification preferences</h2>{prefs.loading?<p role="status">Loading preferences…</p>:null}{prefs.error?<p role="alert">{prefs.error}</p>:null}
       {channels.loading&&channels.data===null?<p role="status">Checking which channels work here…</p>:null}
       {p&&!lost&&channels.data!==null&&!channels.data.email?<p>Email isn’t set up on this system yet, so notices stay in your inbox here.</p>:null}

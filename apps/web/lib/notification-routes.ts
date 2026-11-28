@@ -55,6 +55,8 @@ export async function notificationsMarkPOST(request:Request){
   const upTo=typeof b.up_to==='string'&&/^\d{1,19}$/u.test(b.up_to)?b.up_to:null;
   try{
     if(keys==='ids,read'&&ids!==null)return response(await markNotifications(policyPool(),{sessionId:c.session.session.id,read:b.read,ids}));
+    if(keys==='ids,read,read_at'&&ids!==null&&!b.read&&typeof b.read_at==='string'&&!Number.isNaN(Date.parse(b.read_at)))
+      return response(await markNotifications(policyPool(),{sessionId:c.session.session.id,read:false,ids,readAt:b.read_at}));
     if(keys==='read,up_to'&&upTo!==null&&b.read)return response(await markNotifications(policyPool(),{sessionId:c.session.session.id,read:true,upTo}));
     return error('INVALID_REQUEST',400);
   }catch(e){return failure(e);}

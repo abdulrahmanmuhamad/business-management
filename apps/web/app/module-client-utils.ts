@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { SupportAuthority } from './support-authority';
+import { announceChange } from './refresh-signal';
 
 export type ApiState = { readonly tone: "idle" | "success" | "error"; readonly message: string };
 export type ApiRecord = Record<string, unknown>;
@@ -193,6 +194,8 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   commands.delete(command);
   // Setup boxes show who changed them last (owner, 18 Nov 2026); they reload after any saved change.
   if (typeof window !== "undefined") window.dispatchEvent(new Event(savedChangeEvent));
+  // Audit UXN-03: every live view on this page and in other tabs checks again after a committed save.
+  announceChange();
   return payload as T;
 }
 export const savedChangeEvent = "bm:saved-change";

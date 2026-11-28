@@ -3,6 +3,7 @@ import { useCashLabels } from './cash-labels';
 import { OutlineIcon } from '@bm/ui';
 import { useCallback, useState } from 'react';
 import { useAuthorizedRead } from './use-authorized-read';
+import { useLiveNow } from './refresh-signal';
 import { ClockReminder } from './workforce/clock-reminder';
 import { usePersonalSchedule } from './employee-schedule';
 import { MyWorkCard } from './my-work';
@@ -18,7 +19,7 @@ function MyPay() {
   const money = (key: 'earned_minor' | 'paid_minor' | 'due_minor') => displayMoney({ currency: 'USD', minor_units: rows.reduce((total, item) => total + BigInt(item[key]), 0n).toString() });
   const next = rows.map(item => item.period_end).sort()[0];
   return <section className="module-card" aria-labelledby="home-pay-heading"><div className="section-heading-row"><h2 id="home-pay-heading">My pay</h2><a className="text-link" href="/pay">Details →</a></div>
-    {read.loading && <p role="status">Loading your pay…</p>}{read.error && <p role="alert">{read.error}</p>}
+    {read.loading && !read.data && <p role="status">Loading your pay…</p>}{read.error && <p role="alert">{read.error}</p>}
     {read.data && (rows.length === 0 ? <p className="field-note">Your pay isn’t set up yet.</p> : <><p className="employee-pay-due"><span>Due this period</span><strong>{money('due_minor')}</strong></p>
       <dl className="metric-list"><div><dt>Earned</dt><dd>{money('earned_minor')}</dd></div><div><dt>Payment recorded</dt><dd>{money('paid_minor')}</dd></div>{next && <div><dt>Next payday</dt><dd>{next}</dd></div>}</dl></>)}
   </section>;
@@ -39,7 +40,7 @@ function HomeWeek({ shifts, week }: { readonly shifts: ReturnType<typeof usePers
     </section>;
   })}</div>;
 }
-export function EmployeeHome({ now, timezone, locationId, businessDate, canViewOperations, canCreate, showPos: drawnPos, showPnc: drawnPnc }: {
+export function EmployeeHome({ now: drawnAt, timezone, locationId, businessDate, canViewOperations, canCreate, showPos: drawnPos, showPnc: drawnPnc }: {
   readonly name: string; readonly now: string; readonly timezone: string; readonly locationId: string;
   readonly businessDate: string; readonly canViewOperations: boolean; readonly canCreate: boolean;
   /** The employee's published shifts carry the report duty, so the upload shortcut is theirs. */
@@ -47,7 +48,9 @@ export function EmployeeHome({ now, timezone, locationId, businessDate, canViewO
 }) {
   const schedule = usePersonalSchedule();
   const entries = useAuthorizedRead<PageResult>('/api/v1/me/entries?status=all&type=all&limit=5');
-  const [date] = useState(localDate(now, timezone));
+  // Audit UXN-03: the current shift, "Shift ended" and this week follow the time now, not the time the page was drawn.
+  const now = useLiveNow(drawnAt);
+  const date = localDate(now, timezone);
   const shifts = schedule.items.filter(item => item.state === 'published' && localDate(item.starts_at, item.timezone) <= localDate(now, item.timezone) && localDate(new Date(Date.parse(item.ends_at) - 1), item.timezone) >= localDate(now, item.timezone));
   const orderedShifts = shifts.toSorted((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
   const liveShift = orderedShifts.find(shift => Date.parse(shift.starts_at) <= Date.parse(now) && Date.parse(now) < Date.parse(shift.ends_at));
@@ -76,7 +79,7 @@ export function EmployeeHome({ now, timezone, locationId, businessDate, canViewO
       {locationId && showPnc && <a href={`/operations?location=${locationId}&module=pnc`} aria-label="Upload PNC report"><OutlineIcon name="upload" /><span>Upload PNC report<small>Daily closing report</small></span><span aria-hidden="true">→</span></a>}</div>}
     <section className="module-card employee-week-preview"><div className="section-heading-row"><h2>This week</h2><a className="text-link" href="/schedule">Full schedule →</a></div>{schedule.loading && <p role="status">Loading weekly summary…</p>}{!schedule.loading && !schedule.error && <HomeWeek shifts={schedule.items} week={monday(date)} />}</section>
     <div className="employee-home-bottom">{locationId && canViewOperations && <MyWorkCard locationId={locationId} heading="Your next steps" onWork={onWork} />}
-      <section className="module-card"><div className="section-heading-row"><h2>Recent entries</h2><a className="text-link" href="/my-entries">View all →</a></div>{entries.loading && <p role="status">Loading recent entries…</p>}{entries.error && <p role="alert">{entries.error}</p>}
+      <section className="module-card"><div className="section-heading-row"><h2>Recent entries</h2><a className="text-link" href="/my-entries">View all →</a></div>{entries.loading && !entries.data && <p role="status">Loading recent entries…</p>}{entries.error && <p role="alert">{entries.error}</p>}
         {entries.data?.items?.map((entry: ApiRecord) => <a className="employee-task" key={String(entry.id)} href="/my-entries"><span><strong>{entry.entry_type === 'safe_drop' ? 'Safe Drop' : 'Payout'}</strong><small>{String((entry.location as ApiRecord)?.name ?? '')} · {String(entry.business_date ?? '')} · {String(entry.status ?? '')}</small></span><PrivateAmount amount={entry.amount} restricted={!entry.amount} /></a>)}{entries.data?.items?.length === 0 && <p className="field-note">No entries yet.</p>}
       </section><MyPay /><section className="module-card employee-personal-links"><h2>Hours & pay</h2><p className="field-note">Your recorded work, pay periods and advance requests.</p><a className="button-link button-link--secondary" href="/workforce">My Hours →</a><a className="button-link button-link--secondary" href="/pay">My Pay →</a></section>
     </div>

@@ -121,7 +121,9 @@ function takeEarly(path: string): Promise<SalesData> | null {
   return hit !== undefined && Date.now() - hit.at < 30_000 ? hit.value : null;
 }
 
-export function SalesChart({ location, anchor, single, full, heading }: { readonly location: string; readonly anchor: string; readonly single: boolean; readonly full: boolean; readonly heading: string }) {
+export function SalesChart({ location, anchor, single, full, heading, version = 0 }: { readonly location: string; readonly anchor: string; readonly single: boolean; readonly full: boolean; readonly heading: string;
+  /** Home's overview load count: the chart reloads with every overview reload (audit UXN-03). */
+  readonly version?: number }) {
   const [kind, setKind] = useState<Kind>('total'), [unit, setUnit] = useState<'usd' | 'gal'>('usd');
   const [split, setSplit] = useState<'total' | 'grade'>('total'), [grain, setGrain] = useState<Grain>('day'), [compare, setCompare] = useState(true);
   const [data, setData] = useState<SalesData | null>(null), [problem, setProblem] = useState<string | null>(null);
@@ -129,10 +131,11 @@ export function SalesChart({ location, anchor, single, full, heading }: { readon
   useEffect(() => {
     let live = true;
     const path = salesPath(location, grain, anchor, wantCompare);
-    void (takeEarly(path) ?? apiGet<SalesData>(path)).then((value) => { if (live) { setData(value); setProblem(null); } })
+    // The first load may use the early request made with the overview; later reloads ask again.
+    void ((version <= 1 ? takeEarly(path) : undefined) ?? apiGet<SalesData>(path)).then((value) => { if (live) { setData(value); setProblem(null); } })
       .catch(() => { if (live) setProblem('Sales are unavailable right now.'); });
     return () => { live = false; };
-  }, [location, grain, anchor, wantCompare]);
+  }, [location, grain, anchor, wantCompare, version]);
 
   // Gas views are for gas stations; total and inside sales are for every store.
   const shown = (data?.series ?? []).filter((item) => kind !== 'gas' || item.type === 'gas_station');

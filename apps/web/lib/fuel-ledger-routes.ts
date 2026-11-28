@@ -29,6 +29,7 @@ function refused(value: unknown): Response {
     fuel_ledger_no_start: [422, "Set the starting inventory for this tank first."],
     fuel_ledger_start_exists: [409, "The starting inventory is already set. The owner can change the start date."],
     fuel_ledger_start_owner: [403, "Only the owner can change the start date."],
+    fuel_photo_review_owner: [403, "Only the owner can decide about old photos."],
     fuel_ledger_settings_conflict: [409, "Someone changed the fuel setup. Reload and try again."],
     fuel_ledger_photo_required: [422, "Attach a photo of the delivery invoice."],
     fuel_ledger_photo: [422, "An invoice photo is not ready yet. Wait until it finishes uploading, or take it again."],

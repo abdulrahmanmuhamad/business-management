@@ -257,8 +257,10 @@ describe("old delivery photos to check", () => {
     await executor("UPDATE bm.fuel_ledger_delivery_photos SET needs_review = true WHERE tenant_id = $1 AND id = $2", [tenant, photo?.id]);
     expect((await readFuelLedger(pool, { sessionId: employee, locationId: station, throughDate: today })).photos.map((item) => item.id)).not.toContain(photo?.id);
     expect((await readFuelLedger(pool, { sessionId: manager, locationId: station, throughDate: today })).photos.map((item) => item.id)).toContain(photo?.id);
-    expect(await refused(readFuelPhotoReview(pool, { sessionId: manager, locationId: station }))).toBe("BM403");
-    expect(await refused(readFuelPhotoReview(pool, { sessionId: employee, locationId: station }))).toMatch(/^BM40[34]$/u);
+    // Anyone but the owner gets an empty list (their Fuel page shows nothing) and cannot decide.
+    expect((await readFuelPhotoReview(pool, { sessionId: manager, locationId: station })).items).toEqual([]);
+    expect((await readFuelPhotoReview(pool, { sessionId: employee, locationId: station })).items).toEqual([]);
+    expect(await refused(decideFuelPhotoReview(pool, { sessionId: manager, locationId: station, photoId: photo?.id ?? "", kind: "delivery" }))).toBe("fuel_photo_review_owner");
     const list = await readFuelPhotoReview(pool, { sessionId: owner, locationId: station });
     expect(list.items.map((item) => item.id)).toEqual([photo?.id]);
     await decideFuelPhotoReview(pool, { sessionId: owner, locationId: station, photoId: photo?.id ?? "", kind: "delivery" });

@@ -20,7 +20,8 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $functi
 DECLARE ctx record;
 BEGIN
   SELECT * INTO ctx FROM bm.fuel_ledger_ctx(session_id, loc, false);
-  IF ctx.membership_role NOT IN ('primary_owner', 'partner') THEN RAISE EXCEPTION 'owner only' USING ERRCODE = 'BM403'; END IF;
+  -- Only owners and partners decide; anyone else gets an empty list, so their Fuel page shows nothing.
+  IF ctx.membership_role NOT IN ('primary_owner', 'partner') THEN RETURN jsonb_build_object('items', '[]'::jsonb); END IF;
   RETURN jsonb_build_object('items', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', p.id, 'evidence_id', p.evidence_id, 'kind', p.kind,
       'added_by', COALESCE((SELECT u.name FROM bm_auth.users u WHERE u.id = p.added_by), 'Someone'), 'added_at', bm.operations_utc_text(p.added_at),
       'delivery_date', (SELECT min(d.business_date) FROM bm.fuel_ledger_deliveries d WHERE d.tenant_id = p.tenant_id AND d.record_id = p.record_id))
@@ -39,7 +40,9 @@ DECLARE ctx record; p bm.fuel_ledger_delivery_photos%ROWTYPE;
 BEGIN
   IF decided_kind NOT IN ('delivery', 'cost') THEN RAISE EXCEPTION 'kind' USING ERRCODE = 'BM422'; END IF;
   SELECT * INTO ctx FROM bm.fuel_ledger_ctx(session_id, loc, true);
-  IF ctx.membership_role NOT IN ('primary_owner', 'partner') THEN RAISE EXCEPTION 'owner only' USING ERRCODE = 'BM403'; END IF;
+  IF ctx.membership_role NOT IN ('primary_owner', 'partner') THEN
+    RAISE EXCEPTION 'owner only' USING ERRCODE = 'BM403', CONSTRAINT = 'fuel_photo_review_owner';
+  END IF;
   SELECT * INTO p FROM bm.fuel_ledger_delivery_photos x WHERE x.tenant_id = ctx.tenant_id AND x.location_id = loc AND x.id = photo AND x.status = 'active' FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'photo' USING ERRCODE = 'BM404'; END IF;
   UPDATE bm.fuel_ledger_delivery_photos x SET kind = decided_kind, needs_review = false WHERE x.tenant_id = p.tenant_id AND x.id = p.id;

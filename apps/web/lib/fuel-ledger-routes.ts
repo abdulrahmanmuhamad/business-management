@@ -1,6 +1,6 @@
 import {
   readFuelEarnings, saveFuelEarnings, readFuelInvoice, saveFuelInvoice, listFuelInvoices, type FuelInvoiceLine, addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
-  changeFuelLedgerStart, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
+  changeFuelLedgerStart, decideFuelPhotoReview, readFuelPhotoReview, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { uuidString } from "./api-security";
@@ -29,6 +29,7 @@ function refused(value: unknown): Response {
     fuel_ledger_no_start: [422, "Set the starting inventory for this tank first."],
     fuel_ledger_start_exists: [409, "The starting inventory is already set. The owner can change the start date."],
     fuel_ledger_start_owner: [403, "Only the owner can change the start date."],
+    fuel_photo_review_owner: [403, "Only the owner can decide about old photos."],
     fuel_ledger_settings_conflict: [409, "Someone changed the fuel setup. Reload and try again."],
     fuel_ledger_photo_required: [422, "Attach a photo of the delivery invoice."],
     fuel_ledger_photo: [422, "An invoice photo is not ready yet. Wait until it finishes uploading, or take it again."],
@@ -204,6 +205,23 @@ export async function fuelLedgerPhotoDELETE(request: Request, { params }: Params
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   if (ctx.photoId === undefined || new URL(request.url).searchParams.size !== 0) return invalid();
   try { return success(await removeFuelLedgerPhoto(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, photoId: ctx.photoId })); }
+  catch (e) { return refused(e); }
+}
+
+/** GET old delivery photos the owner still has to check (migration 203, SEC209-04). Owner and partner only. */
+export async function fuelPhotoReviewGET(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  if (new URL(request.url).searchParams.size !== 0) return invalid();
+  try { return success(await readFuelPhotoReview(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId })); }
+  catch (e) { return refused(e); }
+}
+
+/** POST { kind: "cost" | "delivery" }: the owner's decision for one old photo. */
+export async function fuelPhotoReviewPOST(request: Request, { params }: Params) {
+  const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
+  const input = await body(request);
+  if (input === null || ctx.photoId === undefined || !keys(input, "kind") || !(input.kind === "cost" || input.kind === "delivery")) return invalid();
+  try { return success(await decideFuelPhotoReview(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, photoId: ctx.photoId, kind: input.kind })); }
   catch (e) { return refused(e); }
 }
 

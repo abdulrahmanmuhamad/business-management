@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addFuelLedgerPhoto, addTenantMembership, applyLocationOperationsPreset, assignLocation, claimFuelInvoiceReading, commitEntryPhotoContent, createDatabasePool, createTenantFoundation,
-  databaseErrorConstraint, failFuelInvoiceReading, getEntryPhotoRecord, removeFuelLedgerPhoto, listFuelInvoices, provisionIdentity, provisionTenantPrimaryOwner, readFuelInvoice, readFuelLedger,
+  databaseErrorConstraint, decideFuelPhotoReview, failFuelInvoiceReading, getEntryPhotoRecord, readFuelPhotoReview, removeFuelLedgerPhoto, listFuelInvoices, provisionIdentity, provisionTenantPrimaryOwner, readFuelInvoice, readFuelLedger,
   recordFuelLedgerDelivery, saveFuelEarnings, saveFuelInvoice, saveFuelLedgerSettings, setFuelLedgerStart, settleFuelInvoiceReading, startEntryPhotoIntake,
   startMonthClosing, closeMonthAgain, reopenMonth, type FuelInvoiceLine
 } from "@bm/database";
@@ -238,5 +238,35 @@ describe("delivery invoice cost", () => {
     await closeMonthAgain(pool, owner, first);
     await reopenMonth(pool, { sessionId: owner, locationId: station, month: month(-2), reason: "Manager fixes it", managersMayFix: true });
     expect(await readFuelInvoice(pool, manager, station, old)).toMatchObject({ reopened: { managers_may_fix: true }, can_fix_closed: true });
+  });
+});
+
+// Audit SEC209-04, owner decision 7 (migration 203): old delivery photos stay private until the owner checks them.
+describe("old delivery photos to check", () => {
+  const executor = async (sql: string, values: unknown[]) => {
+    const c = await inspect.connect();
+    try { await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor"); await c.query("SELECT set_config('app.tenant_id', $1, true)", [tenant]);
+      const rows = (await c.query(sql, values)).rows; await c.query("COMMIT"); return rows; }
+    catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
+  };
+  it("hides an unchecked old photo from staff, lists it only for the owner, and the owner's choice sticks", async () => {
+    const shown = (await readFuelLedger(pool, { sessionId: employee, locationId: station, throughDate: today })).photos;
+    const photo = shown.find((item) => item.kind === "delivery");
+    expect(photo).toBeDefined();
+    // As the migration marks every photo added before it.
+    await executor("UPDATE bm.fuel_ledger_delivery_photos SET needs_review = true WHERE tenant_id = $1 AND id = $2", [tenant, photo?.id]);
+    expect((await readFuelLedger(pool, { sessionId: employee, locationId: station, throughDate: today })).photos.map((item) => item.id)).not.toContain(photo?.id);
+    expect((await readFuelLedger(pool, { sessionId: manager, locationId: station, throughDate: today })).photos.map((item) => item.id)).toContain(photo?.id);
+    // Anyone but the owner gets an empty list (their Fuel page shows nothing) and cannot decide.
+    expect((await readFuelPhotoReview(pool, { sessionId: manager, locationId: station })).items).toEqual([]);
+    expect((await readFuelPhotoReview(pool, { sessionId: employee, locationId: station })).items).toEqual([]);
+    expect(await refused(decideFuelPhotoReview(pool, { sessionId: manager, locationId: station, photoId: photo?.id ?? "", kind: "delivery" }))).toBe("fuel_photo_review_owner");
+    const list = await readFuelPhotoReview(pool, { sessionId: owner, locationId: station });
+    expect(list.items.map((item) => item.id)).toEqual([photo?.id]);
+    await decideFuelPhotoReview(pool, { sessionId: owner, locationId: station, photoId: photo?.id ?? "", kind: "delivery" });
+    expect((await readFuelPhotoReview(pool, { sessionId: owner, locationId: station })).items).toEqual([]);
+    expect((await readFuelLedger(pool, { sessionId: employee, locationId: station, throughDate: today })).photos.map((item) => item.id)).toContain(photo?.id);
+    const audit = await executor("SELECT details->>'previous_kind' AS before, details->>'kind' AS after FROM bm.audit_events WHERE tenant_id = $1 AND action = 'fuel.photo.reviewed'", [tenant]);
+    expect(audit).toEqual([{ before: "delivery", after: "delivery" }]);
   });
 });

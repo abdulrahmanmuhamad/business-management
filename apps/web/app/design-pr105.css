@@ -1280,3 +1280,7 @@ td a, .manager-source-table a { text-decoration: none; font-weight: 600; }
 /* The bell's unread count (owner, 23 Nov 2026; Codex NTF-01): on phone and desktop. */
 .header-notifications { position: relative; }
 .header-notifications__count { position: absolute; top: -0.3rem; right: -0.35rem; min-width: 1.15rem; height: 1.15rem; padding: 0 0.3rem; border-radius: 999px; background: #c62828; color: #fff; font-size: 0.7rem; font-weight: 700; line-height: 1.15rem; text-align: center; }
+/* Old photos to check (migration 203). */
+.fuel-ledger__review { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 16px; }
+.fuel-ledger__review li { display: grid; gap: 8px; }
+.fuel-ledger__review-actions { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -107,10 +107,50 @@ export function FuelLedger({ locationId, businessDate, onDate }: Props) {
     {started && <Reconciliation root={root} data={data} month={month} tab={activeTab} tabs={tabs}
       onMonth={(next) => setMonth(next)} onTab={setTab} onSaved={load} onInvoice={(day, product) => setInvoice({ date: day, product })} />}
     {started && data.can_change_start === true && <ChangeStart root={root} data={data} onSaved={load} />}
+    <OldPhotoReview root={root} />
     {invoice !== null && <InvoiceViewer root={root} data={data} date={invoice.date} product={invoice.product} costs={costs} locationId={locationId} onClose={() => setInvoice(null)} onSaved={load} />}
     {deliveryOpen && <DeliveryDialog root={root} locationId={locationId} data={data} date={businessDate} onClose={() => setDeliveryOpen(false)}
       onSaved={async () => { await load(); toast.success("Delivery recorded."); }} />}
     {problem !== null && <p className="module-message module-message--error" role="alert">{problem}</p>}
+  </section>;
+}
+
+interface ReviewPhoto { readonly id: string; readonly evidence_id: string; readonly kind: "delivery" | "cost"; readonly added_by: string; readonly added_at: string; readonly delivery_date: string | null }
+/**
+ * Old delivery photos to check (owner decision 7, audit SEC209-04; migration 203): photos added before 28 Nov 2026 are
+ * private (owners, partners and managers) until the owner marks each one a cost invoice or a delivery photo staff may see.
+ * Only owners and partners get the list; for anyone else this shows nothing.
+ */
+function OldPhotoReview({ root }: { readonly root: string }) {
+  const toast = useToast();
+  const [items, setItems] = useState<readonly ReviewPhoto[] | null>(null);
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    let live = true;
+    apiGet<{ items: ReviewPhoto[] }>(`${root}/photo-review`).then((result) => { if (live) setItems(result.items); }).catch(() => { if (live) setItems([]); });
+    return () => { live = false; };
+  }, [root]);
+  if (items === null || items.length === 0) return null;
+  async function decide(photo: ReviewPhoto, kind: "cost" | "delivery") {
+    setBusy(photo.id);
+    try {
+      await apiSend(`${root}/photo-review/${photo.id}`, "POST", { kind }, idempotencyKey("fuel-photo-review"));
+      setItems((now) => (now ?? []).filter((item) => item.id !== photo.id));
+      toast.success(kind === "cost" ? "Kept private." : "Staff can see it now.");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Not saved."); }
+    finally { setBusy(""); }
+  }
+  return <section className="module-card" aria-labelledby="fuel-photo-review-h">
+    <h2 id="fuel-photo-review-h">Old photos to check ({items.length})</h2>
+    <p className="field-note">Photos added before 28 Nov 2026. Until you decide, only owners and managers see them. A cost invoice stays private; a delivery photo becomes visible to staff again.</p>
+    <ul className="fuel-ledger__review">{items.map((photo) => <li key={photo.id}>
+      <EntryPhotoGallery evidenceIds={[photo.evidence_id]} canView />
+      <span className="field-note">{photo.delivery_date ? `Delivery ${shortDate(photo.delivery_date)} · ` : ""}added by {photo.added_by} · {stamp(photo.added_at)}{photo.kind === "cost" ? " · now marked cost" : ""}</span>
+      <div className="fuel-ledger__review-actions">
+        <button type="button" className="module-button" disabled={busy !== ""} onClick={() => void decide(photo, "cost")}>Cost (private)</button>
+        <button type="button" className="module-button module-button--secondary" disabled={busy !== ""} onClick={() => void decide(photo, "delivery")}>Delivery (staff can see)</button>
+      </div>
+    </li>)}</ul>
   </section>;
 }
 

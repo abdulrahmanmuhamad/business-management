@@ -46,9 +46,9 @@ async function photo(sessionId: string): Promise<string> {
 const drop = (category: "Liquid Cash" | "Reg Safe" | "PNC Safe", cents: number) => createSafeDrop(pool, { sessionId: owner, locationId: location,
   occurredAt: new Date(Date.now() - 60_000).toISOString(), category, pncMachineId: null, amount: { currency: "USD", minorUnits: String(cents) }, idempotencyKey: randomUUID() });
 const read = (sessionId = owner, locationId = location) => readCash(pool, { sessionId, locationId });
-const pickup = (sessionId: string, cents: number, extra: { full?: boolean; photo?: string | null; requestId?: string; kind?: "ones" | "weekend"; locationId?: string } = {}) =>
+const pickup = (sessionId: string, cents: number, extra: { full?: boolean; photo?: string | null; requestId?: string; kind?: "ones" | "weekend"; locationId?: string; at?: string | null } = {}) =>
   recordCashPickup(pool, { sessionId, locationId: extra.locationId ?? location, requestId: extra.requestId ?? randomUUID(), kind: extra.kind ?? "ones", cents,
-    full: extra.full ?? false, at: null, note: "Bank run", photo: extra.photo ?? null });
+    full: extra.full ?? false, at: extra.at ?? null, note: "Bank run", photo: extra.photo ?? null });
 const transfer = (sessionId: string, input: { from?: string; fromKind?: "ones" | "weekend"; to: string; toKind: "ones" | "weekend" | "pnc"; cents: number; date?: string; requestId?: string }) =>
   recordCashTransfer(pool, { sessionId, requestId: input.requestId ?? randomUUID(), fromLocationId: input.from ?? location, fromKind: input.fromKind ?? "ones",
     toLocationId: input.to, toKind: input.toKind, cents: input.cents, date: input.date ?? today, note: null, photo: null });
@@ -243,5 +243,25 @@ describe("cash reconciliation", () => {
     await convertCashWeekend(pool, { sessionId: manager, requestId: convert, locationId: location, note: null });
     await expect(convertCashWeekend(pool, { sessionId: manager, requestId: convert, locationId: location, note: null })).resolves.toMatchObject({ weekend: { balance: 0 } });
     await expect(convertCashWeekend(pool, { sessionId: manager, requestId: convert, locationId: location, note: "other" })).rejects.toEqual(refused("cash_request_reused"));
+  });
+
+  // Audit FIN-F (migration 197): a repeat must match exactly what was sent, including the time and "whole balance".
+  it("refuses the same pickup id with another time or the other whole-balance choice", async () => {
+    await drop("Liquid Cash", 2_000);
+    const before = (await read()).ones?.balance ?? 0;
+    const at = new Date(Date.now() - 2 * 3_600_000).toISOString(), id = randomUUID();
+    await pickup(manager, 700, { requestId: id, at });
+    await pickup(manager, 700, { requestId: id, at });
+    await expect(pickup(manager, 700, { requestId: id, at: new Date(Date.now() - 3 * 3_600_000).toISOString() })).rejects.toEqual(refused("cash_request_reused"));
+    await expect(pickup(manager, 700, { requestId: id, at: null })).rejects.toEqual(refused("cash_request_reused"));
+    // A pickup sent without a time (the server picks it) is the same request when repeated later without a time.
+    const auto = randomUUID();
+    await pickup(manager, 300, { requestId: auto });
+    await new Promise((done) => setTimeout(done, 20));
+    await pickup(manager, 300, { requestId: auto });
+    await expect(pickup(manager, 300, { requestId: auto, full: true })).rejects.toEqual(refused("cash_request_reused"));
+    // Same id at another station is another request: refused.
+    await expect(pickup(manager, 300, { requestId: auto, locationId: locationB })).rejects.toMatchObject({ code: expect.stringMatching(/^BM40[349]$/u) });
+    expect((await read()).ones?.balance).toBe(before - 1_000);
   });
 });

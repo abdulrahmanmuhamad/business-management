@@ -24,9 +24,11 @@ const keys = (value: object, expected: string) => Object.keys(value).sort().join
 
 function refused(value: unknown): Response {
   const code = databaseErrorCode(value), constraint = databaseErrorConstraint(value);
+  const detail = typeof (value as { detail?: unknown } | null)?.detail === "string" ? (value as { detail: string }).detail : undefined;
   if (constraint === "pay_more_than_due") return error("STATE_CONFLICT", 409, "That is more than is still due for this pay period. Reload and check the amount.");
   if (constraint === "pay_advance_overage") return error("STATE_CONFLICT", 409, "That is more than is left on the advance.");
   if (constraint === "pay_advance_not_open") return error("STATE_CONFLICT", 409, "This advance is not open any more. Reload.");
+  if (constraint === "pay_rate_closed_month") return error("STATE_CONFLICT", 409, `This rate would change ${detail ?? "a closed month"}. The owner reopens it first (Reports, Months).`);
   if (constraint === "pay_not_a_period") return error("INVALID_FIELDS", 422, "That is not one of this person's pay periods. Reload and pick the period again.");
   if (constraint === "pay_period_overlaps_paid") return error("STATE_CONFLICT", 409, "Part of this period was already paid under the old pay schedule. Ask the owner.");
   if (constraint === "pay_needs_schedule") return error("STATE_CONFLICT", 409, "This person has no pay schedule yet. Ask the owner to set one in Team Pay.");

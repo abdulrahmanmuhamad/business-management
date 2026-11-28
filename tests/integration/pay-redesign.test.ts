@@ -70,6 +70,17 @@ beforeAll(async () => {
 });
 afterAll(async () => { await Promise.all([pool.end(), inspect.end()]); });
 
+// Settings now start on the day they're saved (migration 202, FIN-C); these tests want them in force since January.
+async function settingsSinceJanuary() {
+  const c = await inspect.connect();
+  try {
+    await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+    await c.query(`UPDATE bm.pay_policy_history SET effective_from = '2026-01-01' WHERE tenant_id = $1 AND location_id = $2
+      AND effective_from = (SELECT max(effective_from) FROM bm.pay_policy_history WHERE tenant_id = $1 AND location_id = $2)`, [tenant, location]);
+    await c.query("COMMIT");
+  } finally { c.release(); }
+}
+
 describe("Pay redesign", () => {
   it("asks for a rate and a schedule before it can work pay out", async () => {
     expect(await mine()).toMatchObject({ status: "needs_schedule", paid_seconds: String(8 * 3600) });
@@ -167,6 +178,9 @@ describe("Pay redesign", () => {
     const settings = await readPaySettings(pool, { sessionId: ownerSession, locationId: location });
     await savePaySettings(pool, { sessionId: ownerSession, locationId: location, overtimeEnabled: true, overtimeAfterHours: "4", overtimeMultiplier: "1.5",
       defaultFrequency: "weekly", defaultPayWeekday: 4, defaultAnchor: null, rateManagers: null, expectedVersion: settings.version });
+    // Changed today, it starts today: the shift is before that.
+    expect(await mine()).toMatchObject({ overtime_seconds: "0", earned_minor: before.earned_minor });
+    await settingsSinceJanuary();
     // 8 paid hours, 4 over the line, at $30: 4 × 30 × 0.5 = $60 more.
     expect(await mine()).toMatchObject({ overtime_seconds: String(4 * 3600), earned_minor: String(Number(before.earned_minor) + 6000) });
   });

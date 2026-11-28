@@ -33,6 +33,7 @@ function refused(value: unknown): Response {
     pnc_receipt_typeable: [409, "This receipt was already saved. Reload to see it."],
     pnc_reason: [422, "Write the reason in 1,000 characters or less."],
     pnc_reason_version: [409, "Someone changed the reason. Reload and try again."],
+    pnc_difference_changed: [409, "The difference changed since you opened this day. Check the new difference and save again."],
     pnc_setup_values: [422, "Use letters, numbers, - and _ only, as printed on the receipt."],
     pnc_setup_version: [409, "Someone changed the PNC setup. Reload and try again."],
     pnc_setup_site_taken: [409, "That Site Name is already used by another location."]
@@ -84,14 +85,18 @@ export async function pncDayGET(request: Request, { params }: Params) {
   catch (e) { return refused(e); }
 }
 
-/** PUT { reason, expected_version }: the reason for the day's difference; an empty reason removes it. */
+/** PUT { reason, expected_version, expected_difference_cents? }: the reason for the day's difference; an empty reason removes it. */
 export async function pncReasonPUT(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const input = await body(request);
-  if (ctx.date === undefined || input === null || !keys(input, "expected_version,reason") || typeof input.reason !== "string" || input.reason.length > 1000
-    || !Number.isSafeInteger(input.expected_version) || Number(input.expected_version) < 0) return invalid();
+  const withDifference = input !== null && "expected_difference_cents" in input;
+  if (ctx.date === undefined || input === null || !(withDifference ? keys(input, "expected_difference_cents,expected_version,reason") : keys(input, "expected_version,reason"))
+    || typeof input.reason !== "string" || input.reason.length > 1000
+    || !Number.isSafeInteger(input.expected_version) || Number(input.expected_version) < 0
+    || (withDifference && input.expected_difference_cents !== null && !Number.isSafeInteger(input.expected_difference_cents))) return invalid();
   try { return success(await savePncReason(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, date: ctx.date,
-    reason: input.reason, expectedVersion: Number(input.expected_version) })); }
+    reason: input.reason, expectedVersion: Number(input.expected_version),
+    expectedDifferenceCents: withDifference ? (input.expected_difference_cents as number | null) : null })); }
   catch (e) { return refused(e); }
 }
 

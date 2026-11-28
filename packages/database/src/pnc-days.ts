@@ -121,9 +121,11 @@ export const typePncReceipt = (pool: DatabasePool, input: {
 }) => call<PncReceipt>(pool, "SELECT bm.pnc_receipt_type($1,$2,$3,$4,$5::date,$6::bigint) AS result",
   [input.sessionId, input.locationId, input.receiptId, input.expectedVersion, input.date, input.cents]);
 
-export const savePncReason = (pool: DatabasePool, input: { sessionId: string; locationId: string; date: string; reason: string; expectedVersion: number }) =>
-  call<{ status: string }>(pool, "SELECT bm.pnc_reason_save($1,$2,$3::date,$4,$5) AS result",
-    [input.sessionId, input.locationId, input.date, input.reason, input.expectedVersion]);
+/** Saves (or, empty, clears) a day's reason. With expectedDifferenceCents (the difference shown), a save after it changed is refused (migration 196). */
+export const savePncReason = (pool: DatabasePool, input: { sessionId: string; locationId: string; date: string; reason: string; expectedVersion: number;
+  expectedDifferenceCents?: number | null }) =>
+  call<{ status: string }>(pool, "SELECT bm.pnc_reason_save($1,$2,$3::date,$4,$5,$6::bigint) AS result",
+    [input.sessionId, input.locationId, input.date, input.reason, input.expectedVersion, input.expectedDifferenceCents ?? null]);
 
 export const readPncSetup = (pool: DatabasePool, input: { sessionId: string; locationId: string }) =>
   call<PncSetup>(pool, "SELECT bm.pnc_setup_read($1,$2) AS result", [input.sessionId, input.locationId]);

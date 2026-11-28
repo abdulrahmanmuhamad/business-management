@@ -25,7 +25,7 @@ type Status = "open" | "matched" | "difference" | "explained" | "no_receipt";
 interface Day {
   readonly date: string; readonly drops_cents: number; readonly drop_count: number;
   readonly receipt: { readonly id: string; readonly total_cents: number; readonly report_number: string | null; readonly typed: boolean } | null;
-  readonly difference_cents: number | null; readonly reason: { readonly text: string; readonly by: string; readonly version: number } | null;
+  readonly difference_cents: number | null; readonly reason: { readonly text: string; readonly by: string; readonly version: number; readonly earlier?: boolean } | null;
   readonly status: Status;
 }
 export interface PncMonthData {
@@ -40,7 +40,7 @@ interface DayDetail {
   readonly additions?: readonly { readonly kind: string; readonly cents: number; readonly label: string; readonly by: string; readonly at: string }[];
   readonly people: readonly { readonly person: string; readonly printed_name: string | null; readonly receipt_cents: number | null; readonly drops_cents: number }[];
   readonly cashiers_read: boolean;
-  readonly reason: { readonly text: string; readonly by: string; readonly at: string; readonly version: number } | null;
+  readonly reason: { readonly text: string; readonly by: string; readonly at: string; readonly version: number; readonly earlier?: boolean } | null;
   readonly earlier: readonly Receipt[]; readonly can_write: boolean;
 }
 
@@ -196,7 +196,7 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
             <td data-label="Receipt" className="pnc-num">{day.receipt ? pncMoney(day.receipt.total_cents) : "—"}</td>
             <td data-label="Drops" className="pnc-num">{pncMoney(day.drops_cents)}</td>
             <td data-label="Difference" className="pnc-num">{statusBadge(day, data.cutoff)}{day.status === "difference" && <small className="pnc-row__need">Needs a reason</small>}</td>
-            <td data-label="Reason" className="pnc-row__reason">{day.reason ? `${day.reason.text} — ${day.reason.by}` : ""}</td>
+            <td data-label="Reason" className="pnc-row__reason">{day.reason ? `${day.reason.text} — ${day.reason.by}${day.reason.earlier ? " (for an earlier difference)" : ""}` : ""}</td>
           </tr>)}</tbody>
           <tfoot><tr><th scope="row" colSpan={2}>{monthName(month)} so far</th><td className="pnc-num">{pncMoney(totals.receipts)}</td><td className="pnc-num">{pncMoney(totals.drops)}</td>
             <td className="pnc-num">{pncDifference(totals.difference)}</td><td /></tr></tfoot>
@@ -256,7 +256,7 @@ function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved }: {
     event.preventDefault();
     if (detail === null) return;
     setBusy(true); setMessage(null);
-    try { await apiSend(`${base}/pnc-days/${date}/reason`, "PUT", { reason: reason.trim(), expected_version: detail.reason?.version ?? 0 }, idempotencyKey("pnc-reason")); await onSaved(reason.trim() ? "Reason saved." : "Reason removed."); onClose(); }
+    try { await apiSend(`${base}/pnc-days/${date}/reason`, "PUT", { reason: reason.trim(), expected_version: detail.reason?.version ?? 0, expected_difference_cents: detail.difference_cents }, idempotencyKey("pnc-reason")); await onSaved(reason.trim() ? "Reason saved." : "Reason removed."); onClose(); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -301,10 +301,11 @@ function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved }: {
         <label className="form-field"><span>Reason for the difference</span>
           <textarea rows={3} maxLength={1000} value={reason} placeholder="What happened? e.g. a $40 drop was not entered" onChange={(event) => setReason(event.target.value)} /></label>
         {detail.reason && <p className="field-note">Written by {detail.reason.by}, {at(detail.reason.at, timezone)}.</p>}
-        <div className="fuel-ledger__actions"><button type="submit" className="module-button" disabled={busy || reason.trim() === (detail.reason?.text ?? "")}>Save reason</button></div>
+        {detail.reason?.earlier && <p className="field-note pnc-row__need">This reason was written for an earlier difference (the receipt or the drops changed since). Check it against the difference now and save it again.</p>}
+        <div className="fuel-ledger__actions"><button type="submit" className="module-button" disabled={busy || (reason.trim() === (detail.reason?.text ?? "") && detail.reason?.earlier !== true)}>Save reason</button></div>
         <p className="field-note">Once a reason is saved the day shows as Explained; the difference stays visible.</p>
       </form>}
-      {!detail.can_write && detail.reason && <p><strong>Reason:</strong> {detail.reason.text} — {detail.reason.by}</p>}
+      {!detail.can_write && detail.reason && <p><strong>Reason:</strong> {detail.reason.text} — {detail.reason.by}{detail.reason.earlier ? " (for an earlier difference)" : ""}</p>}
       {message && <p className="module-message module-message--error" role="alert">{message}</p>}
     </div>}
   </Dialog>;

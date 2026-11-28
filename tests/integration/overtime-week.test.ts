@@ -15,7 +15,6 @@ const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? ""), inspect = 
 const tenant = randomUUID(), legalEntity = randomUUID(), location = randomUUID();
 let ownerUser = "", ownerSession = "", worker = "";
 const hour = 3600_000;
-const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/u, "Z");
 
 async function session(userId: string): Promise<string> {
   const id = randomUUID();

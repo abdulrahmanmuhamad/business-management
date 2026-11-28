@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiGet } from '../module-client-utils';
+import { refreshAll, useRefreshSignal } from '../refresh-signal';
 import { MyWorkCard } from '../my-work';
 import { OwnerConfirmationQueue } from '../owner-confirmation-queue';
 import { prefetchSales, SalesChart } from './sales-chart';
@@ -21,6 +22,7 @@ interface Props {
 }
 
 const DAY = 86_400_000;
+const checkedClock = (at: number) => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 const shift = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
 const longDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
 const shortDay = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' });
@@ -63,10 +65,13 @@ function NeedRow({ need, place, wordy }: { readonly need: LandingNeed; readonly 
   </a>;
 }
 
-function Pickers({ props, date, today, onDate }: { readonly props: Props; readonly date: string; readonly today: string; readonly onDate: (date: string) => void }) {
+type DayMode = 'today' | 'yesterday' | 'pick';
+/**
+ * Audit UXN-03: the day is an explicit choice. Today and Yesterday follow the server's business date for the
+ * location (and move forward at the cutoff); a day the person picked stays picked.
+ */
+function Pickers({ props, date, today, mode, onDay }: { readonly props: Props; readonly date: string; readonly today: string; readonly mode: DayMode; readonly onDay: (mode: DayMode, date: string) => void }) {
   const router = useRouter();
-  const [picking, setPicking] = useState(date !== today && date !== shift(today, -1));
-  const choice = picking ? 'pick' : date === today ? 'today' : 'yesterday';
   return <div className="ld-pickers">
     <label>Location
       <select aria-label="Show location" value={props.selection} onChange={(event) => router.push(`/?location=${event.target.value}`)}>
@@ -74,11 +79,11 @@ function Pickers({ props, date, today, onDate }: { readonly props: Props; readon
         {props.locations.map((location) => <option key={location.id} value={location.id}>{location.name}</option>)}
       </select>
     </label>
-    {picking ? <label>Day<input aria-label="Show day" type="date" value={date} max={today} onChange={(event) => { if (/^\d{4}-\d{2}-\d{2}$/u.test(event.target.value)) onDate(event.target.value); }}
-      onBlur={() => { if (date === today) setPicking(false); }} /></label>
+    {mode === 'pick' ? <label>Day<input aria-label="Show day" type="date" value={date} max={today} onChange={(event) => { if (/^\d{4}-\d{2}-\d{2}$/u.test(event.target.value)) onDay('pick', event.target.value); }}
+      onBlur={() => { if (date === today) onDay('today', today); }} /></label>
       : <label>Day
-        <select aria-label="Show day" value={choice} onChange={(event) => {
-          if (event.target.value === 'today') onDate(today); else if (event.target.value === 'yesterday') onDate(shift(today, -1)); else setPicking(true);
+        <select aria-label="Show day" value={mode} onChange={(event) => {
+          if (event.target.value === 'today') onDay('today', today); else if (event.target.value === 'yesterday') onDay('yesterday', shift(today, -1)); else onDay('pick', date);
         }}><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="pick">Pick a date…</option></select>
       </label>}
   </div>;
@@ -160,7 +165,7 @@ function MoneyOut({ item }: { readonly item: LandingLocation }) {
   </section>;
 }
 
-function OneLocation({ item, owner }: { readonly item: LandingLocation; readonly owner: boolean }) {
+function OneLocation({ item, owner, version }: { readonly item: LandingLocation; readonly owner: boolean; readonly version: number }) {
   const missing = item.needs.filter((need) => need.tone === 'missing'), others = item.needs.filter((need) => need.tone !== 'missing');
   const gas = item.type === 'gas_station';
   const missingBox = missing.length > 0 && <section className="ld-miss" aria-labelledby={`miss-${item.location_id}`}>
@@ -169,7 +174,7 @@ function OneLocation({ item, owner }: { readonly item: LandingLocation; readonly
   </section>;
   const otherBox = others.length > 0 && <section className="ld-card ld-card--tight" aria-labelledby={`needs-${item.location_id}`}>
     <h2 id={`needs-${item.location_id}`}>Needs you</h2>{others.map((need) => <NeedRow key={need.key} need={need} place={null} wordy={false} />)}</section>;
-  const sales = gas && <SalesChart location={item.location_id} anchor={item.date} single full={false} heading="Sales" />;
+  const sales = gas && <SalesChart location={item.location_id} anchor={item.date} single full={false} heading="Sales" version={version} />;
   return <>
     <nav className="ld-jump" aria-label="Jump to">
       <a href="#today">Today</a><a href="#money">Over / short</a>{gas && <><a href="#fuel">Fuel</a><a href="#sales">Sales</a></>}<a href="#people">People</a><a href="#out">Money out</a>
@@ -182,7 +187,7 @@ function OneLocation({ item, owner }: { readonly item: LandingLocation; readonly
   </>;
 }
 
-function AllLocations({ data, owner }: { readonly data: Data; readonly owner: boolean }) {
+function AllLocations({ data, owner, version }: { readonly data: Data; readonly owner: boolean; readonly version: number }) {
   const needs = data.locations.flatMap((item) => item.needs.map((need) => ({ need, item })));
   const ordered = [...needs].sort((a, b) => ({ missing: 0, warning: 1, decision: 2 }[a.need.tone] - { missing: 0, warning: 1, decision: 2 }[b.need.tone]) || b.need.days - a.need.days);
   const gasIds = data.locations.filter((item) => item.type === 'gas_station').map((item) => item.location_id);
@@ -206,7 +211,7 @@ function AllLocations({ data, owner }: { readonly data: Data; readonly owner: bo
   return <>
     <div className="ld-split">
       {needsList}
-      {gasIds.length > 0 ? <SalesChart location="all" anchor={data.date} single={false} full={false} heading="Sales · all stations" /> : <div />}
+      {gasIds.length > 0 ? <SalesChart location="all" anchor={data.date} single={false} full={false} heading="Sales · all stations" version={version} /> : <div />}
     </div>
     <h2 className="ld-phone-only" style={{ marginTop: 6 }}>Locations</h2>
     <div className="ld-phone-only ld-col">
@@ -252,29 +257,48 @@ function AllLocations({ data, owner }: { readonly data: Data; readonly owner: bo
 
 export function LandingPage(props: Props) {
   const [date, setDate] = useState(props.initialDate), [data, setData] = useState<Data | null>(null), [problem, setProblem] = useState<string | null>(null);
+  const [mode, setMode] = useState<DayMode>('today');
   const [attempt, setAttempt] = useState(0);
+  // Each finished overview load: the sales chart and the owner queue reload with it (audit UXN-03).
+  const [version, setVersion] = useState(0), [checkedAt, setCheckedAt] = useState(0);
   // PR 8: ask for the chart now, alongside the overview (the chart picks it up when it appears).
   useEffect(() => { prefetchSales(props.selection, date, props.selection !== 'all'); }, [props.selection, date]);
-  useEffect(() => {
-    let live = true;
-    void apiGet<Data>(`/api/v1/landing?${new URLSearchParams({ location: props.selection, date })}`)
-      .then((value) => { if (live) { setData(value); setProblem(null); } })
-      .catch(() => { if (live) setProblem('The overview is unavailable right now.'); });
-    return () => { live = false; };
-  }, [props.selection, date, attempt]);
-  // Codex DASH-05: load again when the page is back on screen (another tab, the phone unlocked, back/forward).
-  // PR 5: one reload per return, and not within 15 s of the last one (focus and visibilitychange fire together).
   const lastLoad = useRef(0);
   useEffect(() => {
-    if (lastLoad.current === 0) lastLoad.current = Date.now();
-    const again = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - lastLoad.current < 15_000) return;
-      lastLoad.current = Date.now(); setAttempt((value) => value + 1);
-    };
-    const shown = (event: PageTransitionEvent) => { if (event.persisted) { lastLoad.current = 0; again(); } };
-    window.addEventListener('focus', again); window.addEventListener('pageshow', shown); document.addEventListener('visibilitychange', again);
-    return () => { window.removeEventListener('focus', again); window.removeEventListener('pageshow', shown); document.removeEventListener('visibilitychange', again); };
-  }, []);
+    let live = true;
+    lastLoad.current = Date.now();
+    void apiGet<Data>(`/api/v1/landing?${new URLSearchParams({ location: props.selection, date })}`)
+      .then((value) => {
+        // A response for an earlier choice of day or place is dropped (the effect for it was cleaned up).
+        if (!live) return;
+        const serverToday = value.locations[0]?.today;
+        // Today and Yesterday move with the business date at the cutoff; a picked day stays.
+        if (serverToday !== undefined && mode !== 'pick') {
+          const wanted = mode === 'today' ? serverToday : shift(serverToday, -1);
+          if (wanted !== date) { setDate(wanted); return; }
+        }
+        setData(value); setProblem(null); setCheckedAt(Date.now()); setVersion((n) => n + 1);
+      })
+      .catch(() => { if (live) setProblem('The overview is unavailable right now.'); });
+    return () => { live = false; };
+    // mode is read when the load finishes; changing it always changes the date or keeps the same day.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.selection, date, attempt]);
+  // Codex DASH-05 and audit UXN-03: the page's one refresh signal. A save (here or in another tab) and back/forward
+  // reload at once; coming back to the tab reloads if the last load is 15 s old; the 30 s timer reloads every 2 minutes,
+  // which also moves Today forward at the cutoff.
+  const signal = useRefreshSignal();
+  const seen = useRef(signal.tick);
+  useEffect(() => {
+    if (signal.tick === seen.current) return;
+    seen.current = signal.tick;
+    if (document.visibilityState !== 'visible') return;
+    const age = Date.now() - lastLoad.current;
+    const due = signal.reason === 'mutation' || signal.reason === 'history' || signal.reason === 'manual'
+      || (signal.reason === 'return' && age >= 15_000) || (signal.reason === 'interval' && age >= 120_000);
+    if (due) setAttempt((value) => value + 1);
+  }, [signal]);
+  const onDay = (next: DayMode, day: string) => { setMode(next); setDate(day); };
   const all = props.selection === 'all';
   const item = !all ? data?.locations[0] ?? null : null;
   const today = data?.locations[0]?.today ?? props.initialDate;
@@ -296,9 +320,9 @@ export function LandingPage(props: Props) {
         <p className="ld-eyebrow">{longDay(date)}{hello ? ` · ${hello}${props.owner || !firstName ? '' : `, ${firstName}`}` : ''}</p>
         <h1>{all ? 'Your business today' : item?.name ?? props.locations.find((place) => place.id === props.selection)?.name ?? 'Your location'}</h1>
       </div>
-      <Pickers props={props} date={date} today={today} onDate={setDate} />
+      <Pickers props={props} date={date} today={today} mode={mode} onDay={onDay} />
     </div>
-    {problem !== null && <p className="module-message module-message--error" role="alert">{problem} <button type="button" className="module-button module-button--secondary" onClick={() => setAttempt((value) => value + 1)}>Try again</button></p>}
+    {problem !== null && <p className="module-message module-message--error" role="alert">{problem}{loaded && checkedAt > 0 ? ` Showing what was checked at ${checkedClock(checkedAt)}.` : ''} <button type="button" className="module-button module-button--secondary" onClick={() => setAttempt((value) => value + 1)}>Try again</button></p>}
     {!loaded && problem === null && <p role="status" className="ld-note">Loading your overview…</p>}
     {loaded && data.unavailable > 0 && <p className="ld-note" role="status">{data.unavailable} location{data.unavailable === 1 ? ' is' : 's are'} unavailable right now.</p>}
     {loaded && all && <>
@@ -309,11 +333,12 @@ export function LandingPage(props: Props) {
         <div className="ld-tile ld-tile--wide"><span>Gallons {date >= today ? 'yesterday' : 'that day'}</span><strong>{gallonsSold.length === 0 ? '—' : gallons(gallonsSold.reduce((a, b) => a + b, 0))}</strong><small>{gallonsSold.length} station{gallonsSold.length === 1 ? '' : 's'}</small></div>
         <div className="ld-tile ld-tile--wide"><span>Pay this period</span><strong>{roundDollars(pay)}</strong><small>so far</small></div>
       </div>
-      <AllLocations data={data} owner={props.owner} />
+      <AllLocations data={data} owner={props.owner} version={version} />
     </>}
     {/* A manager on a shift sees their own tasks apart from the team's (Codex DASH-01). */}
     {!all && <MyWorkCard key={props.selection} locationId={props.selection} heading="My work · your shift" hideWhenEmpty />}
-    {loaded && !all && item !== null && <OneLocation item={item} owner={props.owner} />}
-    {props.owner && <OwnerConfirmationQueue />}
+    {loaded && !all && item !== null && <OneLocation item={item} owner={props.owner} version={version} />}
+    {props.owner && <OwnerConfirmationQueue version={version} />}
+    {loaded && checkedAt > 0 && <p className="ld-note" role="status" aria-live="polite">Checked {checkedClock(checkedAt)} · updates after each save and when you come back. <button type="button" className="text-link" onClick={refreshAll}>Refresh now</button></p>}
   </div>;
 }

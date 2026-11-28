@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { useRefreshSignal } from './refresh-signal';
 import { ApiRequestError, apiGet, apiSend, displayDateTime, idempotencyKey } from './module-client-utils';
 
 interface Item { readonly id: string; readonly kind: string; readonly location_id?: string; readonly created_at: string }
@@ -12,7 +13,8 @@ const labels: Record<string, { readonly title: string; readonly undo: string; re
 };
 
 /** Owner-only list of saved-but-unconfirmed items. Hides itself when the account has no access or nothing is waiting. */
-export function OwnerConfirmationQueue() {
+/** `version` is Home's overview load count: the list reloads with the overview (audit UXN-03). */
+export function OwnerConfirmationQueue({ version = 0 }: { readonly version?: number } = {}) {
   const [items, setItems] = useState<readonly Item[]>([]), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [reversing, setReversing] = useState<string | null>(null), [reason, setReason] = useState('');
   // A failed load is not "nothing waiting" (Codex DASH-05): keep what was shown and say it could not be checked.
@@ -25,7 +27,7 @@ export function OwnerConfirmationQueue() {
       else setLoadFailed(true);
     }
   }, []);
-  useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load]);
+  useEffect(() => { const timer = window.setTimeout(() => void load(), 0); return () => window.clearTimeout(timer); }, [load, version]);
   async function decide(id: string, body: { decision: 'confirmed' } | { decision: 'reversed'; reason: string }) {
     setBusy(true); setMessage('');
     try {
@@ -64,12 +66,15 @@ export function OwnerConfirmationQueue() {
 /** Shown to the person who made a queued entry: it is saved, and the owner still has to confirm it. */
 export function AwaitingOwnerApproval() {
   const [count, setCount] = useState(0);
+  // Follows the page's refresh signal, so it goes away once the owner has decided (audit UXN-03).
+  const signal = useRefreshSignal();
   useEffect(() => {
+    if (signal.tick > 0 && document.visibilityState !== 'visible') return;
     const timer = window.setTimeout(() => {
-      apiGet<{ items: Item[] }>('/api/v1/me/owner-confirmations').then(result => setCount(result.items.length), () => setCount(0));
+      apiGet<{ items: Item[] }>('/api/v1/me/owner-confirmations').then(result => setCount(result.items.length), () => { /* keep the last count */ });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [signal.tick]);
   if (count === 0) return null;
   return <p className="module-message module-message--idle" role="status">
     {count === 1 ? '1 item you saved is' : `${count} items you saved are`} awaiting owner approval. It is saved and counts now; the owner may still reverse it.

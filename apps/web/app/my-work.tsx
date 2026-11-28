@@ -52,7 +52,7 @@ export function MyWorkRows({ work, locationId }: { readonly work: MyWork; readon
 
 /** Reads My work. The server decides today's date and the duties; the read repeats on return to the tab and on back/forward. */
 export function useMyWork(locationId: string) {
-  return useAuthorizedRead<MyWork>(`/api/v1/locations/${locationId}/my-work`);
+  return useAuthorizedRead<MyWork>(`/api/v1/locations/${locationId}/my-work`, undefined, { refreshOnSave: true });
 }
 
 export function MyWorkCard({ locationId, heading = 'My work', hideWhenEmpty = false, onWork }: {
@@ -73,6 +73,7 @@ export function MyWorkCard({ locationId, heading = 'My work', hideWhenEmpty = fa
       <button className="module-button module-button--quiet" disabled={read.loading} onClick={() => void read.refresh()}>Refresh tasks</button></div>
     {read.loading && work === null && <p role="status">Checking your work…</p>}
     {read.error && <p role="alert">{read.error}</p>}
+    {work && read.checkedAt > 0 && <p className="field-note my-work__checked">Checked {new Date(read.checkedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</p>}
     {work && <>{work.items.length > 0 && <p className="field-note">{open === 0 ? (waiting === 0 ? 'All done for your shift.' : `Nothing left for you. ${waiting} waiting on a manager or the reader.`)
       : `${open} left for your shift.${waiting > 0 ? ` ${waiting} waiting on a manager or the reader.` : ''}`}</p>}
       <MyWorkRows work={work} locationId={locationId} />

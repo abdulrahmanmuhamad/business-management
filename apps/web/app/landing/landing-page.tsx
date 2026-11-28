@@ -269,8 +269,8 @@ export function LandingPage(props: Props) {
     lastLoad.current = Date.now();
     void apiGet<Data>(`/api/v1/landing?${new URLSearchParams({ location: props.selection, date })}`)
       .then((value) => {
-        // A response for another day (the person changed it meanwhile) is dropped.
-        if (!live || value.date !== date) return;
+        // A response for an earlier choice of day or place is dropped (the effect for it was cleaned up).
+        if (!live) return;
         const serverToday = value.locations[0]?.today;
         // Today and Yesterday move with the business date at the cutoff; a picked day stays.
         if (serverToday !== undefined && mode !== 'pick') {
@@ -279,7 +279,7 @@ export function LandingPage(props: Props) {
         }
         setData(value); setProblem(null); setCheckedAt(Date.now()); setVersion((n) => n + 1);
       })
-      .catch(() => { if (live) setProblem('The overview couldn’t be refreshed right now.'); });
+      .catch(() => { if (live) setProblem('The overview is unavailable right now.'); });
     return () => { live = false; };
     // mode is read when the load finishes; changing it always changes the date or keeps the same day.
     // eslint-disable-next-line react-hooks/exhaustive-deps

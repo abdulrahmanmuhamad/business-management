@@ -1,5 +1,5 @@
 import {
-  listGuests, readEbtHistory, readFuelLedger, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readPosRange, readTeamHours, readTeamPay,
+  listGuests, readEbtHistory, readFuelLedgerSummary, readLandingLocationInfo, readLotteryPeriod, readPayAdvances, readPncMonth, readPosRange, readTeamHours, readTeamPay,
   readLandingMoneyOut, type DatabasePool, type EbtHistory, type FuelLedgerData, type LotteryPeriod, type PayAdvances, type PncMonth, type PosRange
 } from "@bm/database";
 import { addDays, monthOf, PRODUCT_LABEL, soldForTank, tankNow, type FuelProduct } from "./fuel-ledger";
@@ -103,7 +103,8 @@ export async function landingLocation(pool: DatabasePool, input: { readonly sess
   const posFrom = minDate(addDays(today, -LOOK_BACK), addDays(date, -1));
   // PR 8: the guest list is read with the rest instead of after them (one fewer wait per store).
   const [fuel, lottery, ebt, pnc, hours, pay, paidOut, pos, guests] = await Promise.all([
-    gas ? settle(timed(t, "fuel", readFuelLedger(pool, { sessionId, locationId: loc, throughDate: today }))) : Promise.resolve(null),
+    // Audit PERF-HISTORY-01: only the months Home shows (the day before the earliest one, for the opening).
+    gas ? settle(timed(t, "fuel", readFuelLedgerSummary(pool, { sessionId, locationId: loc, fromDate: fuelFrom(date, today), throughDate: today }))) : Promise.resolve(null),
     gas ? settle(timed(t, "lottery", lotteryDays(pool, sessionId, loc, ranges))) : Promise.resolve(null),
     settle(timed(t, "ebt", ebtDays(pool, sessionId, loc, ranges))),
     gas ? settle(timed(t, "pnc", pncDays(pool, sessionId, loc, pncMonths))) : Promise.resolve(null),
@@ -305,6 +306,15 @@ function moneyBlock(gas: boolean, date: string, lottery: readonly LotteryPeriod[
   }
   const diffs = rows.map((row) => row.diff_cents).filter((value): value is number => value !== null);
   return { rows, total_cents: diffs.length === 0 ? null : diffs.reduce((sum, value) => sum + value, 0) };
+}
+
+/**
+ * The first day Home's fuel read needs: the day before the first month that holds the shown day, the backlog days
+ * (LOOK_BACK) and the 7 days of recent sales. The ledger chain only looks one day back.
+ */
+export function fuelFrom(date: string, today: string): string {
+  const earliest = [date, addDays(today, -LOOK_BACK), addDays(today, -8)].sort()[0] ?? today;
+  return addDays(`${monthOf(earliest)}-01`, -1);
 }
 
 function fuelSummary(fuel: FuelLedgerData, today: string, date: string): NonNullable<LandingLocation["fuel"]> {

@@ -2,6 +2,7 @@ import { noteAccountantDownload, readAccountantMe, type AccountantFile } from "@
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
 import { periodOf, placeOf, todayIn } from "../../../../../lib/accountant-view";
 import { csv, splitByLocation, workbook, type Sheet } from "../../../../../lib/accountant-export";
+import { checkCancelled, checkRows, exportRefusedResponse, withExportBudget } from "../../../../../lib/export-budget";
 import { accountantFailure, accountantFiles, fileAreas, fileNames, singleFiles } from "../../../../../lib/accountant-files";
 
 export const runtime = "nodejs";
@@ -26,10 +27,13 @@ export async function GET(request: Request) {
   const input = { sessionId, place: place.value, from: period.from, through: period.through };
   const allowed = (f: AccountantFile) => { const a = fileAreas[f]; return a === null || areas.includes(a); };
   if (!allowed(file)) return fail(403, "This area is not switched on for you.");
-  try {
+  // Audit PERF-EXPORT-01: one file per person at a time, a few at once in all, refused when too large or cancelled.
+  try { return await withExportBudget(current.session.user.id, request.signal, async () => {
     const files = accountantFiles(policyPool(), input, period.label);
     const sheets: Sheet[] = [];
-    for (const f of singleFiles) if ((file === f || file === "month") && allowed(f)) sheets.push(...await files.sheets(f));
+    for (const f of singleFiles) if ((file === f || file === "month") && allowed(f)) { checkCancelled(request.signal); sheets.push(...await files.sheets(f)); }
+    checkRows(sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0));
+    checkCancelled(request.signal);
     const final = p.get("sheets") === "location" ? splitByLocation(sheets) : sheets;
     await noteAccountantDownload(policyPool(), { ...input, file, label: `${fileNames[file]} · ${period.label} · ${place.label}` });
     const base = `${fileNames[file]} ${period.label} ${place.short}`.replace(/[^A-Za-z0-9 #-]+/gu, " ").trim().replace(/\s+/gu, "-");
@@ -39,7 +43,9 @@ export async function GET(request: Request) {
     }
     return new Response(new Uint8Array(await workbook(final)), { headers: { ...headers,
       "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": `attachment; filename="${base}.xlsx"` } });
-  } catch (error) {
+  }); } catch (error) {
+    const refused = exportRefusedResponse(error);
+    if (refused !== null) return refused;
     const f = accountantFailure(error);
     return fail(f.status, f.message);
   }

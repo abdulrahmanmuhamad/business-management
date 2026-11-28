@@ -3,6 +3,7 @@ import { authenticatedContext, policyPool } from "../../../../../lib/server-cont
 import { periodOf, placeOf, todayIn } from "../../../../../lib/accountant-view";
 import { splitByLocation, workbook } from "../../../../../lib/accountant-export";
 import { accountantFailure, accountantFiles, fileAreas, fileNames, singleFiles } from "../../../../../lib/accountant-files";
+import { checkCancelled, checkRows, exportRefusedResponse, withExportBudget } from "../../../../../lib/export-budget";
 import { photoExtension, photoPlan, readMe, type PlannedPhoto } from "../../../../../lib/accountant-package";
 import { uniqueNames, zipChunks, zipLimits, type ZipEntry } from "../../../../../lib/zip-stream";
 import { privateEvidenceStorage } from "../../evidence/_shared";
@@ -38,12 +39,19 @@ export async function GET(request: Request) {
   let plan: PlannedPhoto[] = [];
   const meta = new Map<string, AccountantPhoto>();
   try {
+    // Audit PERF-EXPORT-01: the workbooks are built inside the export budget; the photos are streamed afterwards.
     const files = accountantFiles(policyPool(), input, period.label);
-    const wanted = only === "payouts" ? ["payouts" as const] : singleFiles.filter(f => { const a = fileAreas[f]; return a === null || areas.includes(a); });
-    for (const f of wanted) {
-      const sheets = await files.sheets(f);
-      excel.push({ name: `${fileNames[f]}.xlsx`, data: new Uint8Array(await workbook(split ? splitByLocation(sheets) : sheets)) });
-    }
+    await withExportBudget(current.session.user.id, request.signal, async () => {
+      const wanted = only === "payouts" ? ["payouts" as const] : singleFiles.filter(f => { const a = fileAreas[f]; return a === null || areas.includes(a); });
+      let rows = 0;
+      for (const f of wanted) {
+        checkCancelled(request.signal);
+        const sheets = await files.sheets(f);
+        rows += sheets.reduce((sum, sheet) => sum + sheet.rows.length, 0);
+        checkRows(rows);
+        excel.push({ name: `${fileNames[f]}.xlsx`, data: new Uint8Array(await workbook(split ? splitByLocation(sheets) : sheets)) });
+      }
+    });
     if (photosAllowed) {
       const payouts: AccountantPayouts | null = areas.includes("payouts") ? await files.payouts() : null;
       const fuel: AccountantFuel | null = only === null && areas.includes("fuel") ? await files.fuel() : null;
@@ -59,6 +67,8 @@ export async function GET(request: Request) {
     await noteAccountantDownload(policyPool(), { ...input, file: only === "payouts" ? "payouts" : "month",
       label: `${only === "payouts" ? "Payouts with receipts" : "Month package"} · ${period.label} · ${place.label}` });
   } catch (error) {
+    const refused = exportRefusedResponse(error);
+    if (refused !== null) return refused;
     const f = accountantFailure(error);
     return fail(f.status, f.message);
   }

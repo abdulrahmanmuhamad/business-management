@@ -5,10 +5,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addFuelLedgerPhoto, addTenantMembership, assignLocation, changeFuelLedgerDelivery, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
   createTenantFoundation, editFuelLedgerTable, getEntryPhotoRecord, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion,
-  raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation,
+  raiseFuelLedgerAlert, readFuelLedger, readFuelLedgerSummary, recordFuelLedgerDelivery, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation,
   changeFuelLedgerStart, saveFuelLedgerSettings, setFuelLedgerStart, startEntryPhotoIntake
 } from "@bm/database";
 import { ledgerFuelCard, withLedgerFuel } from "../../apps/web/lib/dashboard-fuel";
+import { addDays, ledgerMonth, monthDays, monthOf, shiftMonth, soldForTank, tankNow } from "../../apps/web/lib/fuel-ledger";
 
 // Owner, 13 Nov 2026: the Fuel ledger. Employees enter the last 7 days; owners and managers set up, start, edit the table.
 const envFile = resolve(process.cwd(), ".env");
@@ -216,5 +217,52 @@ describe("fuel ledger", () => {
     now = await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today });
     expect(now.days.some((row) => row.business_date === day(-15) && row.product === "regular")).toBe(true);
     await changeFuelLedgerStart(pool, { sessionId: ownerSession, locationId: location, starts: original });
+  });
+
+  // Audit PERF-HISTORY-01 (migration 204): Home, the chart and the Dashboard card read only the months they show.
+  // Every month and day from the bounded read matches the full read over 15 months with gaps, overrides and deliveries.
+  it("the bounded summary read gives the same ledger results as the full read", async () => {
+    const before = await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today });
+    const products = before.starts.map((start) => start.product);
+    expect(products.length).toBeGreaterThan(0);
+    const first = day(-460);
+    await changeFuelLedgerStart(pool, { sessionId: ownerSession, locationId: location, starts: before.starts.map((start) => ({ ...start, start_date: first, opening: 6000 })) });
+    for (let offset = -460; offset < 0; offset += 1) {
+      for (const [index, product] of [...products, "mid"].entries()) {
+        const n = offset + 1000 + index * 7;
+        await inspect.query(`INSERT INTO bm.fuel_ledger_days (tenant_id, location_id, business_date, product, sold, closing, opening_override, sold_override, updated_by)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, [tenant, location, day(offset), product, 400 + (n * 37) % 300,
+          n % 9 === 0 ? null : 3000 + (n * 53) % 2000, n % 23 === 0 ? 3500 : null, n % 31 === 0 ? 650 : null, ownerUser]);
+        if (n % 6 === 0 && product !== "mid") await inspect.query(`INSERT INTO bm.fuel_ledger_deliveries (tenant_id, id, location_id, business_date, product, gross, net, created_by, updated_by)
+          VALUES ($1,$2,$3,$4,$5,4100,4000,$6,$6)`, [tenant, randomUUID(), location, day(offset), product, ownerUser]);
+      }
+    }
+    const full = await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today });
+    for (let month = monthOf(first); month <= monthOf(today); month = shiftMonth(month, 1)) {
+      const from = addDays(`${month}-01`, -1);
+      const part = await readFuelLedgerSummary(pool, { sessionId: workerSession, locationId: location, fromDate: from, throughDate: today });
+      expect(part.photos).toEqual([]);
+      expect(part.days.every((row) => row.business_date >= from)).toBe(true);
+      expect(part.settings).toEqual(full.settings);
+      for (const product of products) {
+        for (let later = month; later <= monthOf(today); later = shiftMonth(later, 1)) {
+          const a = ledgerMonth(full, product, later), b = ledgerMonth(part, product, later);
+          expect({ product, later, k: b.k, j: b.j, rows: b.rows }).toEqual({ product, later, k: a.k, j: a.j, rows: a.rows });
+        }
+        for (const date of monthDays(month).filter((d) => d <= today && d >= first)) {
+          expect(tankNow(part, product, date)).toEqual(tankNow(full, product, date));
+          expect(soldForTank(part, product, date)).toEqual(soldForTank(full, product, date));
+        }
+      }
+      // "Last delivery" still finds a delivery made before the window.
+      const lastFull = full.deliveries.filter((item) => item.business_date < from).at(-1)?.business_date;
+      if (lastFull !== undefined) expect(part.deliveries.some((item) => item.business_date === lastFull)).toBe(true);
+    }
+    // The Dashboard card from the bounded read is unchanged against a card built from the full read.
+    const card = await ledgerFuelCard(pool, ownerSession, location, today);
+    const date = addDays(today, -1);
+    expect(card.items?.map((item) => [item.product, item.k, item.daily]).sort()).toEqual(products.filter((product) => full.starts.some((start) => start.product === product))
+      .map((product) => { const m = ledgerMonth(full, product, monthOf(date)); return [product, m.k, m.rows.find((row) => row.date === date)?.f ?? null]; }).sort());
+    await changeFuelLedgerStart(pool, { sessionId: ownerSession, locationId: location, starts: before.starts.map((start) => ({ product: start.product, start_date: start.start_date, opening: start.opening })) });
   });
 });

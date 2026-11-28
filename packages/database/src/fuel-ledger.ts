@@ -86,6 +86,14 @@ async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown
 export const readFuelLedger = (pool: DatabasePool, input: { sessionId: string; locationId: string; throughDate: string }) =>
   call<FuelLedgerData>(pool, "SELECT bm.fuel_ledger_read($1,$2,$3::date) AS result", [input.sessionId, input.locationId, input.throughDate]);
 
+/**
+ * Home and the sales chart (audit PERF-HISTORY-01, migration 204): the same shape as readFuelLedger, from `fromDate`
+ * through `throughDate` only, without photos or typed-over cells. Pass the day before the first month you need: the
+ * ledger chain only looks one day back, so every result from that month on matches the full read.
+ */
+export const readFuelLedgerSummary = (pool: DatabasePool, input: { sessionId: string; locationId: string; fromDate: string; throughDate: string }) =>
+  call<FuelLedgerData>(pool, "SELECT bm.fuel_ledger_summary($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.locationId, input.fromDate, input.throughDate]);
+
 /** Old delivery photos the owner still has to check (migration 203, audit SEC209-04). */
 export interface FuelPhotoReviewItem { readonly id: string; readonly evidence_id: string; readonly kind: "delivery" | "cost"; readonly added_by: string; readonly added_at: string; readonly delivery_date: string | null }
 export const readFuelPhotoReview = (pool: DatabasePool, input: { sessionId: string; locationId: string }) =>

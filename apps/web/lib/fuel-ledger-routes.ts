@@ -1,11 +1,12 @@
 import {
-  readFuelEarnings, saveFuelEarnings, readFuelInvoice, saveFuelInvoice, listFuelInvoices, type FuelInvoiceLine, addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, recordFuelLedgerDelivery,
+  readFuelEarnings, saveFuelEarnings, readFuelInvoice, saveFuelInvoice, listFuelInvoices, type FuelInvoiceLine, addFuelLedgerPhoto, changeFuelLedgerDelivery, databaseErrorConstraint, editFuelLedgerTable, raiseFuelLedgerAlert, readFuelLedger, readFuelLedgerSummary, recordFuelLedgerDelivery,
   changeFuelLedgerStart, decideFuelPhotoReview, readFuelPhotoReview, removeFuelLedgerPhoto, saveFuelLedgerDay, saveFuelLedgerExplanation, saveFuelLedgerSettings, setFuelLedgerStart, type FuelLedgerData
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { uuidString } from "./api-security";
 import { current, failure, success } from "./fuel-routes";
-import { ledgerMonth, monthOf, shiftMonth, type FuelProduct } from "./fuel-ledger";
+import { addDays, ledgerMonth, monthOf, shiftMonth, type FuelProduct } from "./fuel-ledger";
+import { exportRefusedResponse, withExportBudget } from "./export-budget";
 import { renderFuelLedgerCsv, renderFuelLedgerPdf } from "./fuel-ledger-export";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { policyPool } from "./server-context";
@@ -275,8 +276,10 @@ export async function fuelLedgerExportGET(request: Request, { params }: Params) 
   const query = new URL(request.url).searchParams, month = query.get("month"), product = query.get("product"), format = query.get("format");
   if ([...query.keys()].some((key) => !["month", "product", "format"].includes(key)) || !isMonth(month) || !isProduct(product)
     || (format !== "pdf" && format !== "csv")) return invalid();
-  try {
-    const data: FuelLedgerData = await readFuelLedger(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, throughDate: lastDay(month) });
+  // Audit PERF-EXPORT-01 / PERF-HISTORY-01: the month (from the day before it) inside the export budget.
+  try { return await withExportBudget(ctx.sessionId, request.signal, async () => {
+    const data: FuelLedgerData = await readFuelLedgerSummary(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
+      fromDate: addDays(`${month}-01`, -1), throughDate: lastDay(month) });
     const result = ledgerMonth(data, product, month);
     const explanation = data.months.find((item) => item.month.startsWith(month) && item.product === product)?.explanation ?? "";
     const name = `fuel-${product}-${month}.${format}`;
@@ -285,7 +288,7 @@ export async function fuelLedgerExportGET(request: Request, { params }: Params) 
       "content-type": format === "csv" ? "text/csv; charset=utf-8" : "application/pdf",
       "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store, private", "x-content-type-options": "nosniff"
     } });
-  } catch (e) { return refused(e); }
+  }); } catch (e) { return exportRefusedResponse(e) ?? refused(e); }
 }
 
 /** Settings → Fuel (owner, 19 Nov 2026; migration 168): how this station earns from gas. */

@@ -1,4 +1,4 @@
-import { readEbtDay, readFuelLedger, readPncMonth, type DatabasePool } from "@bm/database";
+import { readEbtDay, readFuelLedgerSummary, readPncMonth, type DatabasePool } from "@bm/database";
 import { addDays, ledgerMonth, monthOf, PRODUCT_LABEL, type FuelProduct } from "./fuel-ledger";
 
 /**
@@ -27,7 +27,8 @@ type Dashboardish = { readonly type?: unknown; readonly location_id?: unknown; r
 
 export async function ledgerFuelCard(pool: DatabasePool, sessionId: string, locationId: string, businessDate: string): Promise<FuelCard> {
   try {
-    const data = await readFuelLedger(pool, { sessionId, locationId, throughDate: businessDate });
+    // Audit PERF-HISTORY-01: the month shown (from the day before it) instead of all history and photos.
+    const data = await readFuelLedgerSummary(pool, { sessionId, locationId, fromDate: addDays(`${monthOf(addDays(businessDate, -1))}-01`, -1), throughDate: businessDate });
     const tanks = data.tank_products.filter((product) => data.starts.some((start) => start.product === product));
     if (tanks.length === 0) return { state: "missing", reason: "Fuel setup or the starting inventory is not done yet." };
     // The day being looked at, or the day before while it is still going on (closing is entered at the end of the day).

@@ -702,3 +702,37 @@ for (const event of events.events) {
 console.log(
   `Validated OpenAPI 3.1 document, JSON Schema 2020-12 definitions, ${events.events.length} event bindings, ${examples.cases.length} schema examples (${validCount} valid, ${invalidCount} expected invalid), and ${(examples.semantic_cases ?? []).length} semantic examples (${semanticValidCount} valid, ${semanticInvalidCount} expected invalid with exact reasons).`
 );
+
+// Audit ARCH-01 (plan R21): the contract lists every route and method the web app serves, and nothing it does not.
+// A new route without an openapi.json entry, a removed route still listed, or a designed-only operation that is now
+// served (x-bm-implemented: false) fails this check.
+{
+  const { routeInventory } = await import(pathToFileURL(resolve(repoRoot, "scripts/api-route-inventory.mjs")).href);
+  const routes = await routeInventory();
+  const outside = openapiDocument["x-bm-outside-contract"] ?? {};
+  const served = new Set();
+  const problems = [];
+  for (const route of routes) {
+    if (route.path.startsWith("/..")) {
+      const name = `/api${route.path.slice(3)}`;
+      if (!(name in outside)) problems.push(`${route.file}: outside /api/v1 and not listed in x-bm-outside-contract`);
+      continue;
+    }
+    for (const method of route.methods) {
+      served.add(`${method} ${route.path}`);
+      const operation = openapiDocument.paths?.[route.path]?.[method.toLowerCase()];
+      if (operation === undefined) problems.push(`${method} ${route.path} (${route.file}) is served but missing from openapi.json`);
+      else if (operation["x-bm-implemented"] === false) problems.push(`${method} ${route.path} is served but marked x-bm-implemented: false`);
+    }
+  }
+  for (const [path, item] of Object.entries(openapiDocument.paths ?? {})) {
+    for (const method of ["get", "post", "put", "patch", "delete"]) {
+      const operation = item[method];
+      if (operation === undefined || operation["x-bm-implemented"] === false) continue;
+      if (!served.has(`${method.toUpperCase()} ${path}`)) problems.push(`${method.toUpperCase()} ${path} is in openapi.json but no route serves it`);
+    }
+  }
+  for (const name of Object.keys(outside)) if (!routes.some((route) => `/api${route.path.slice(3)}` === name)) problems.push(`x-bm-outside-contract lists ${name}, which no route serves`);
+  if (problems.length > 0) throw new Error(`API contract drift (${problems.length}):\n${problems.join("\n")}`);
+  console.log(`Route coverage: ${served.size} served operations all listed in openapi.json; ${Object.keys(outside).length} routes outside /api/v1 classified.`);
+}

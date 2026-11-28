@@ -143,11 +143,31 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("eb9825a106d99528dfaff1ff612086f3d4e936532bf3bcc869ca269a242f1313");
+      .toBe("7af5a2a84761b081989b75cc25be81a667184c8b18bd71390d1e55786e075243");
+    // Audit ARCH-01 (28 Nov 2026) is the only change since c1de460: every served route is listed (inventory-level
+    // entries), designed-only operations are flagged x-bm-implemented: false, and routes outside /api/v1 are classified.
+    const archParent=execFileSync('git',['show','c1de46048217ba9fe941d8793cc0565906903a9e:docs/m0/contracts/openapi.json']);
+    expect(createHash('sha256').update(archParent).digest('hex')).toBe('eb9825a106d99528dfaff1ff612086f3d4e936532bf3bcc869ca269a242f1313');
+    const withoutInventory=JSON.parse(canonical.toString('utf8'));
+    const archNote=' Audit ARCH-01 (28 Nov 2026):';
+    withoutInventory.info.description=withoutInventory.info.description.slice(0,withoutInventory.info.description.indexOf(archNote));
+    Reflect.deleteProperty(withoutInventory,'x-bm-outside-contract');
+    for (const [path,item] of Object.entries(withoutInventory.paths as Record<string,Record<string,{'x-bm-contract-level'?:string;'x-bm-implemented'?:boolean;description?:string}>>)) {
+      for (const [method,operation] of Object.entries(item)) {
+        if (operation['x-bm-contract-level']==='inventory') { Reflect.deleteProperty(item,method); continue; }
+        if (operation['x-bm-implemented']===false) {
+          Reflect.deleteProperty(operation,'x-bm-implemented');
+          operation.description=(operation.description??'').replace(/\n\nNot served by the current app[^]*$/u,'');
+          if (operation.description==='') Reflect.deleteProperty(operation,'description');
+        }
+      }
+      if (Object.keys(item).length===0) Reflect.deleteProperty(withoutInventory.paths,path);
+    }
+    expect(withoutInventory).toEqual(JSON.parse(archParent.toString('utf8')));
     // Invitation email (owner, 18 Nov 2026) is the only change since 9931868: one optional field on the created-invitation response, and the \"open invitation\" conflict code with its message.
     const emailParent=execFileSync('git',['show','9931868a15572c90a86f5728da9cd2b5587323f8:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(emailParent).digest('hex')).toBe('265fff24a287bac5f464f6e2356ba5dfbf2bc30ed1e49b5c7ba9eab83f84edde');
-    const withoutEmail=JSON.parse(canonical.toString('utf8'));
+    const withoutEmail=JSON.parse(archParent.toString('utf8'));
     expect(withoutEmail.components.schemas.UserEnrollmentInvitationCreated.properties.email_sent).toEqual({type:'boolean',description:'True when the link was also emailed to the invited person.'});
     Reflect.deleteProperty(withoutEmail.components.schemas.UserEnrollmentInvitationCreated.properties,'email_sent');
     const conflict=withoutEmail.components.responses.EnrollmentConflict.content['application/json'].schema;

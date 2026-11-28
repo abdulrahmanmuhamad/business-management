@@ -1,6 +1,6 @@
 import { photoThumbnail, thumbnailable, thumbnailResponse, wantsThumbnail } from "./photo-thumbnail";
 import {
-  createDocumentFolder, databaseErrorCode, databaseErrorConstraint, documentUploadReady, finishDocumentUpload, listDocumentFolders, listDocuments,
+  createDocumentFolder, databaseErrorCode, databaseErrorConstraint, documentUploadReady, reserveDocumentUpload, finishDocumentUpload, listDocumentFolders, listDocuments,
   listOperationsPhotos, manageDocument, moveDocument, readDocumentFile, readDocumentUploadPart, readOperationsPhoto, renameDocument,
   saveDocumentUploadPart, startDocumentUpload, type DocumentVisibility, type StoredDocumentFile
 } from "@bm/database";
@@ -162,8 +162,12 @@ export async function documentUploadFinishPOST(request: Request, { params }: Upl
     const digest = createHash("sha256"); let size = 0;
     for (const part of parts) { const bytes = await readDocumentUploadPart(pool, { sessionId: ctx.sessionId, uploadId, part }); digest.update(bytes); size += bytes.byteLength; }
     if (size !== Number(ready.byte_size)) return error("INVALID_FIELDS", 422, "Part of the file didn't arrive. Try again.");
-    const sha256 = digest.digest("hex"), objectId = randomUUID(), sessionId = ctx.sessionId, id = uploadId;
+    // Audit SEC209-02 (migration 199): the file's id is the upload's own, and it is recorded as pending before it is
+    // stored, so a retry or a second tab writes the same file and a failed filing leaves one known file, not a new one.
+    const sha256 = digest.digest("hex"), objectId = uploadId, sessionId = ctx.sessionId, id = uploadId;
     const key = buildPrivateEvidenceObjectKey({ tenantId: ctx.tenantId, evidenceId: objectId, objectVersion: 1 });
+    const reserved = await reserveDocumentUpload(pool, { sessionId, uploadId, storageKey: key });
+    if (reserved.status === "done") return success({ id: reserved.id, status: "done" });
     async function* stream(): AsyncIterable<Uint8Array> { for (const part of parts) yield await readDocumentUploadPart(pool, { sessionId, uploadId: id, part }); }
     const stored = await storage().put({ tenantId: ctx.tenantId, evidenceId: objectId, objectVersion: 1, key, mediaType: ready.media_type,
       expectedByteSize: BigInt(size), expectedSha256: sha256, body: stream() });

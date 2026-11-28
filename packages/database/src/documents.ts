@@ -67,6 +67,10 @@ export async function readDocumentUploadPart(pool: DatabasePool, input: Session 
     return row.result;
   });
 }
+/** Records the upload's file as pending before it is stored (migration 199, audit SEC209-02). */
+export const reserveDocumentUpload = (pool: DatabasePool, input: Session & { readonly uploadId: string; readonly storageKey: string }) =>
+  call<{ status: "reserved"; object_id: string } | { status: "done"; id: string }>(pool, "SELECT bm.doc_upload_reserve($1,$2,$3) AS result",
+    [input.sessionId, input.uploadId, input.storageKey]);
 export const finishDocumentUpload = (pool: DatabasePool, input: Session & {
   readonly uploadId: string; readonly objectId: string; readonly storageKey: string; readonly providerObjectVersion: string | null;
   readonly byteSize: number; readonly sha256: string;

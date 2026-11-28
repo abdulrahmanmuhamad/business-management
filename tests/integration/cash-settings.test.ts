@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, applyLocationOperationsPreset, assignLocation, createDatabasePool, createPayout, createSafeDrop,
+  addTenantMembership, applyLocationOperationsPreset, assignLocation, correctSafeDrop, createDatabasePool, createPayout, createSafeDrop,
   createTenantFoundation, getCashSettings, listPersonalNotifications, personalNotification, provisionIdentity, provisionTenantPrimaryOwner, setCashSettings
 } from "@bm/database";
 
@@ -48,9 +48,9 @@ async function fixture() {
   return { tenantId, locationId, owner, manager: await session(managerId, tenantId), employee: await session(employeeId, tenantId) };
 }
 
-const drop = (sessionId: string, locationId: string, minorUnits: string) => createSafeDrop(runtime, {
+const drop = (sessionId: string, locationId: string, minorUnits: string, notes = "") => createSafeDrop(runtime, {
   sessionId, locationId, occurredAt: new Date().toISOString(), shiftAssignmentId: null, category: "Reg Safe",
-  amount: { currency: "USD", minorUnits }, pncMachineId: null, evidenceIds: [], notes: "", idempotencyKey: randomUUID()
+  amount: { currency: "USD", minorUnits }, pncMachineId: null, evidenceIds: [], notes, idempotencyKey: randomUUID()
 });
 const payout = (sessionId: string, locationId: string, minorUnits: string) => createPayout(runtime, {
   sessionId, locationId, occurredAt: new Date().toISOString(), shiftAssignmentId: null, method: "Cash", purpose: "Owner Expense",
@@ -101,7 +101,7 @@ describe("Cash settings and large-entry alerts (migration 128)", () => {
     await drop(f.employee, f.locationId, "10000"); // exactly the default 100.00: no alert
     await drop(f.employee, f.locationId, "9000");
     expect(await cashNotices(f.owner)).toHaveLength(0);
-    await drop(f.employee, f.locationId, "10001");
+    await drop(f.employee, f.locationId, "10001", "Two rolls of quarters");
     await payout(f.employee, f.locationId, "15000");
     expect(await cashNotices(f.owner)).toHaveLength(2);
     expect(await cashNotices(f.manager)).toHaveLength(2);
@@ -112,11 +112,34 @@ describe("Cash settings and large-entry alerts (migration 128)", () => {
     expect(dropNotice).toMatchObject({ station: "Synthetic cash station", who: "Synthetic employee",
       summary_line: expect.stringMatching(/^Synthetic cash station · Safe drop · Weekend Safe Drop · \$100\.01 · [A-Z][a-z]{2} \d{1,2}, \d{4} · by Synthetic employee$/u) });
     expect(dropNotice?.details).toEqual(expect.arrayContaining([{ label: "Entry", value: "Safe drop" }, { label: "Safe", value: "Weekend Safe Drop" },
-      { label: "Amount", value: "$100.01" }, expect.objectContaining({ label: "Business day" }), expect.objectContaining({ label: "Time" })]));
+      { label: "Amount", value: "$100.01" }, expect.objectContaining({ label: "Business day" }), expect.objectContaining({ label: "Time" }),
+      { label: "Note", value: "Two rolls of quarters" }]));
     expect(payoutNotice).toMatchObject({ station: "Synthetic cash station", who: "Synthetic employee" });
     expect(payoutNotice?.details).toEqual(expect.arrayContaining([{ label: "Entry", value: "Owner expense (cash)" }, { label: "Amount", value: "$150.00" }]));
     const opened = await personalNotification(runtime, { sessionId: f.manager, id: (await cashNotices(f.manager))[1]?.id ?? "" });
     expect(opened).toMatchObject({ station: "Synthetic cash station", who: "Synthetic employee", summary_line: expect.stringContaining("$100.01") });
+    // Audit UXN-04 (migration 201): once the drop is changed again, its notice still shows the amount that raised it,
+    // and says it changed since.
+    const dropRecord = (await inspector.query<{ id: string }>("SELECT target_id AS id FROM bm.notification_inbox WHERE tenant_id=$1 AND id=$2",
+      [f.tenantId, dropNotice?.id])).rows[0]?.id ?? "";
+    await correctSafeDrop(runtime, { sessionId: f.owner, locationId: f.locationId, recordId: dropRecord, expectedVersion: 1,
+      occurredAt: new Date().toISOString(), category: "Reg Safe", pncMachineId: null, amount: { currency: "USD", minorUnits: "500" }, idempotencyKey: randomUUID() });
+    const later = (await cashNotices(f.owner)).find((n) => n.id === dropNotice?.id);
+    expect(later?.details).toEqual(expect.arrayContaining([{ label: "Amount", value: "$100.01" }, { label: "Since then", value: "Changed again, now version 2" }]));
+    expect(later?.summary_line).toContain("$100.01");
+    // A correction notice made from the change event shows that version and the amount before it.
+    const event = (await inspector.query<{ id: string }>("SELECT id FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2 AND aggregate_version=2 AND event_type='operation.changed.v1'",
+      [f.tenantId, dropRecord])).rows[0]?.id ?? "";
+    const c = await inspector.connect();
+    let fixed: { details: unknown } | undefined;
+    try {
+      await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+      fixed = (await c.query<{ f: { details: unknown } }>(`SELECT bm.notification_facts(ROW($1::uuid, gen_random_uuid(), 1, gen_random_uuid(), $2::uuid, $3, NULL,
+          'correction', 'safe_drop', $4::uuid, '{"kind":"system"}'::jsonb, clock_timestamp(), false, NULL)::bm.notification_inbox) AS f`,
+        [f.tenantId, f.locationId, `event:${event}`, dropRecord])).rows[0]?.f;
+    } finally { await c.query("ROLLBACK"); c.release(); }
+    expect(fixed?.details).toEqual(expect.arrayContaining([{ label: "Amount", value: "$5.00" }, { label: "Before", value: "$100.01" },
+      { label: "Change", value: "Version 2" }]));
 
     // A higher amount per location, then off.
     await setCashSettings(runtime, { sessionId: f.owner, locationId: f.locationId, alertOverMinorUnits: "50000",

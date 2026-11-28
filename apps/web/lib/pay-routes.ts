@@ -1,6 +1,6 @@
 import {
   databaseErrorCode, databaseErrorConstraint, decideAdvance, readMyPay, readPayAdvances, readPayPerson, readPaySettings, readTeamPay,
-  recordAdvancePaidBack, recordPay, savePaySettings, setPayRate, setPaySchedule, type PayFrequency, type PayMode
+  readPayPeriodsForOperations, recordAdvancePaidBack, recordPay, recordPayFromOperations, savePaySettings, setPayRate, setPaySchedule, type PayFrequency, type PayMode
 } from "@bm/database";
 import { randomUUID } from "node:crypto";
 import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } from "./api-security";
@@ -27,6 +27,9 @@ function refused(value: unknown): Response {
   if (constraint === "pay_more_than_due") return error("STATE_CONFLICT", 409, "That is more than is still due for this pay period. Reload and check the amount.");
   if (constraint === "pay_advance_overage") return error("STATE_CONFLICT", 409, "That is more than is left on the advance.");
   if (constraint === "pay_advance_not_open") return error("STATE_CONFLICT", 409, "This advance is not open any more. Reload.");
+  if (constraint === "pay_not_a_period") return error("INVALID_FIELDS", 422, "That is not one of this person's pay periods. Reload and pick the period again.");
+  if (constraint === "pay_period_overlaps_paid") return error("STATE_CONFLICT", 409, "Part of this period was already paid under the old pay schedule. Ask the owner.");
+  if (constraint === "pay_needs_schedule") return error("STATE_CONFLICT", 409, "This person has no pay schedule yet. Ask the owner to set one in Team Pay.");
   if (constraint === "pay_settings_version_conflict") return error("STATE_CONFLICT", 409, "Someone else changed these settings. Reload and try again.");
   if (code === "BM403" || code === "42501") return error("FORBIDDEN", 403, "You can't do this here. Ask the owner.");
   if (code === "BM404") return error("NOT_FOUND", 404, "This is not available to you.");
@@ -176,4 +179,35 @@ export async function myPayPeriodsGET(request: Request) {
   const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
   if (new URL(request.url).searchParams.size !== 0) return invalid();
   try { return success(await readMyPay(policyPool(), { sessionId: ctx.sessionId })); } catch (e) { return refused(e); }
+}
+
+/** GET /api/v1/locations/:id/pay-employee?employee_location= — the person's last few pay periods (dates only). Migration 195. */
+export async function payEmployeePeriodsGET(request: Request, locationId: string) {
+  const ctx = await context(request, false); if (ctx instanceof Response) return ctx;
+  const query = new URL(request.url).searchParams, rel = query.get("employee_location");
+  if (!isId(locationId) || !isId(rel) || !only(query, ["employee_location"])) return invalid();
+  try { return success(await readPayPeriodsForOperations(policyPool(), { sessionId: ctx.sessionId, locationId, employeeLocationId: rel })); }
+  catch (e) { return refused(e); }
+}
+
+/**
+ * POST /api/v1/locations/:id/pay-employee (idempotency-key) { employee_location_id, period_date, amount_minor, method, check_number,
+ * evidence_ids, occurred_at, notes } — Operations "Employee payment" (audit FIN-A, migration 195): the same command as Team Pay.
+ */
+export async function payEmployeePOST(request: Request, locationId: string) {
+  const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
+  const key = idempotencyKey(request), input = await body(request);
+  if (key === null || input === null || !isId(locationId) ||
+      !keys(input, "amount_minor,check_number,employee_location_id,evidence_ids,method,notes,occurred_at,period_date") ||
+      !isId(input.employee_location_id) || !isDate(input.period_date) || !minor(input.amount_minor) || input.amount_minor === "0" ||
+      !(input.method === "Cash" || input.method === "Check") ||
+      !(input.check_number === null || (typeof input.check_number === "string" && input.check_number.length <= 40)) ||
+      !Array.isArray(input.evidence_ids) || input.evidence_ids.length > 5 || !input.evidence_ids.every(isId) ||
+      typeof input.occurred_at !== "string" || Number.isNaN(Date.parse(input.occurred_at)) ||
+      !(input.notes === null || (typeof input.notes === "string" && input.notes.length <= 2000))) return invalid();
+  try {
+    return success(await recordPayFromOperations(policyPool(), { sessionId: ctx.sessionId, locationId, employeeLocationId: input.employee_location_id,
+      periodDate: input.period_date, amountMinor: input.amount_minor, method: input.method, checkNumber: input.check_number as string | null,
+      evidenceIds: input.evidence_ids as string[], occurredAt: input.occurred_at, notes: input.notes as string | null, key }), 201);
+  } catch (e) { return refused(e); }
 }

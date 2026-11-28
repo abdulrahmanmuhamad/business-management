@@ -88,6 +88,19 @@ export const recordPay = (pool: DatabasePool, input: {
 }) => one<{ status: string; row: PayRow }>(pool, "SELECT bm.pay_record($1,$2,$3::date,$4::date,$5::bigint,$6,$7,$8::uuid[],$9,$10::bigint,$11) AS result",
   [input.sessionId, input.employeeLocationId, input.from, input.through, input.amountMinor, input.method, input.checkNumber, input.evidenceIds,
     input.advanceId, input.advanceMinor, input.key]);
+/** Operations "Employee payment" (migration 195, FIN-A): the same pay command as Team Pay, for the period the date falls in. */
+export const recordPayFromOperations = (pool: DatabasePool, input: {
+  readonly sessionId: string; readonly locationId: string; readonly employeeLocationId: string; readonly periodDate: string; readonly amountMinor: string;
+  readonly method: "Cash" | "Check"; readonly checkNumber: string | null; readonly evidenceIds: readonly string[]; readonly occurredAt: string;
+  readonly notes: string | null; readonly key: string;
+}) => one<{ status: "paid"; period_start: string; period_end: string }>(pool,
+  "SELECT bm.pay_record_operations($1,$2,$3,$4::date,$5::bigint,$6,$7,$8::uuid[],$9::timestamptz,$10,$11) AS result",
+  [input.sessionId, input.locationId, input.employeeLocationId, input.periodDate, input.amountMinor, input.method, input.checkNumber, input.evidenceIds,
+    input.occurredAt, input.notes, input.key]);
+/** A person's last few pay periods (dates only), for the Operations form. */
+export const readPayPeriodsForOperations = (pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string; readonly employeeLocationId: string }) =>
+  one<{ items: readonly { from: string; through: string; current: boolean }[] }>(pool, "SELECT bm.pay_periods_operations($1,$2,$3) AS result",
+    [input.sessionId, input.locationId, input.employeeLocationId]);
 export const setPayRate = (pool: DatabasePool, input: { readonly sessionId: string; readonly employeeLocationId: string; readonly hourlyRate: string; readonly effectiveFrom: string }) =>
   one<{ status: string }>(pool, "SELECT bm.pay_set_rate($1,$2,$3::numeric,$4::date) AS result", [input.sessionId, input.employeeLocationId, input.hourlyRate, input.effectiveFrom]);
 export const setPaySchedule = (pool: DatabasePool, input: { readonly sessionId: string; readonly employeeLocationIds: readonly string[]; readonly frequency: PayFrequency | null; readonly payWeekday: number | null; readonly anchor: string | null }) =>

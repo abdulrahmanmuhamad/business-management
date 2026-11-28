@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, test } from "@playwright/test";
-import { addTenantMembership } from "../../packages/database/dist/index.js";
+import { addTenantMembership, createPayout } from "../../packages/database/dist/index.js";
 import { BUSINESS_READ_LIMIT, BUSINESS_READ_WINDOW_MILLISECONDS } from "../../apps/web/lib/business-rate-limit.js";
 import {
   actorContext,
@@ -215,17 +215,16 @@ test.describe("BM-014 HTTP payout correction, cancellation, and revision history
       const subject = creator.employeeLocationIds[0];
       if (subject === undefined) throw new Error("Creator payroll subject missing.");
       const payoutUrl = `/api/v1/locations/${target.locations[0]}/payouts`;
-      const payroll = await creatorContext.request.post(payoutUrl, {
-        headers: mutationHeaders(),
-        data: ownerExpenseBody({
-          purpose: "Payroll",
-          pay_subject_id: subject,
-          amount: { currency: "USD", minor_units: "404" }
-        })
-      });
-      expect(payroll.status()).toBe(201);
-      const payrollBody = await payroll.json() as Record<string, unknown>;
-      expect(payrollBody).toMatchObject({ projection: "creator_amount", revision_number: 1 });
+      // Audit FIN-A (migration 195): the payouts API no longer records employee payments; the fixture payout is made
+      // directly, as an old employee payment would have been.
+      const refused = await creatorContext.request.post(payoutUrl, { headers: mutationHeaders(),
+        data: ownerExpenseBody({ purpose: "Payroll", pay_subject_id: subject, amount: { currency: "USD", minor_units: "404" } }) });
+      expect(refused.status()).toBe(422);
+      const fixture = await createPayout(runtime, { sessionId: creator.sessionId, locationId: target.locations[0], occurredAt: new Date().toISOString(),
+        method: "Cash", purpose: "Payroll", paySubjectId: subject, amount: { currency: "USD", minorUnits: "404" }, notes: "", evidenceIds: [], idempotencyKey: randomUUID() });
+      const payrollBody = { ...(await (await creatorContext.request.get(`${payoutUrl}/${fixture.id}`)).json() as Record<string, unknown>),
+        revision_id: fixture.revisionId };
+      expect(payrollBody).toMatchObject({ projection: "creator_amount" });
 
       const cancelled = await creatorContext.request.post(`${payoutUrl}/${String(payrollBody.id)}/cancellation`, {
         headers: mutationHeaders(),

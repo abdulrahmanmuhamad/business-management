@@ -21,12 +21,16 @@ await visit(root);
 const shape = (key) => key.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu, "<id>").replace(/\d+/gu, "<n>");
 const tally = (keys) => Object.entries(keys.reduce((all, key) => ({ ...all, [shape(key)]: (all[shape(key)] ?? 0) + 1 }), {})).map(([k, n]) => `${n} × ${k}`).join("; ");
 const missing = [...expected.keys()].filter((key) => !actual.has(key)), extra = [...actual.keys()].filter((key) => !expected.has(key));
-if (missing.length > 0 || extra.length > 0) {
-  console.error(`Restored files: ${actual.size}; database references: ${expected.size}; referenced but missing: ${missing.length}; present but not referenced: ${extra.length}.`);
-  if (missing.length > 0) console.error(`Missing by shape: ${tally(missing)}`);
-  if (extra.length > 0) console.error(`Not referenced by shape: ${tally(extra)}`);
+// Every file the database refers to must be back, with its exact size and SHA-256 (checked below): that is what a
+// restore has to prove. A stored file nothing refers to is not data loss (it is left by an upload whose filing failed;
+// audit SEC209-02, bm.doc_orphan_candidates) and is reported, not a failure. The first drill with real files
+// (28 Nov 2026) restored all 519 referenced files and found 1 such file.
+if (missing.length > 0) {
+  console.error(`Restored files: ${actual.size}; database references: ${expected.size}; referenced but missing: ${missing.length}.`);
+  console.error(`Missing by shape: ${tally(missing)}`);
   throw new Error("Restored evidence inventory does not match authoritative database references.");
 }
+if (extra.length > 0) console.warn(`Warning: ${extra.length} restored file(s) not referenced by the database (left by failed uploads; review, nothing is deleted): ${tally(extra)}`);
 for (const [key, identity] of expected) {
   const path = actual.get(key); if (!path) throw new Error("Required restored evidence is missing.");
   const info = await lstat(path); const content = await readFile(path);

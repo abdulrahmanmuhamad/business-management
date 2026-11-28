@@ -142,6 +142,12 @@ describe("delegated invitations and the store's date", () => {
     const email = `ms-paused-${randomUUID()}@example.test`;
     const created = await createManagerInvite(pool, { sessionId: manager, email, role: "employee", locationId: locA, expiresInHours: 24, idempotencyKey: randomUUID() });
     await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: false });
+    // Both lists say it no longer works, instead of "pending" (migration 206).
+    const ownerList = await listEnrollmentInvitations(pool, owner);
+    expect(ownerList.find((item) => item.id === created.id)?.state).toBe("invalid");
+    await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: true });
+    expect((await readManagerInvites(pool, manager)).items.find((item) => item.id === created.id)?.state).toBe("pending");
+    await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: false });
     const person = await accept(email, "Pat");
     expect(await redeemEnrollmentInvitation(pool, person, created.secret, randomUUID())).toEqual({ state: "unavailable" });
     await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: true });

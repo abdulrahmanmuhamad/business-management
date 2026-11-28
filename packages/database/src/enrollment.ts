@@ -34,7 +34,7 @@ export interface EnrollmentInvitationItem {
   readonly created_at: string;
   readonly expires_at: string;
   readonly version: number;
-  readonly state: "pending" | "redeemed" | "expired" | "revoked";
+  readonly state: "pending" | "redeemed" | "expired" | "revoked" | "invalid";
 }
 
 export async function createEnrollmentInvitation(pool: DatabasePool, input: {

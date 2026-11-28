@@ -125,7 +125,7 @@ export const readSetupChanges = (pool: DatabasePool, input: Place) =>
 export interface ManagerInvites {
   readonly stores: readonly { readonly location_id: string; readonly name: string }[];
   readonly items: readonly { readonly id: string; readonly version: number; readonly recipient_label: string; readonly intended_role: "employee" | "manager";
-    readonly location: string | null; readonly created_at: string; readonly expires_at: string; readonly state: "pending" | "redeemed" | "expired" | "revoked" }[];
+    readonly location: string | null; readonly created_at: string; readonly expires_at: string; readonly state: "pending" | "redeemed" | "expired" | "revoked" | "invalid" }[];
 }
 export const readManagerInvites = (pool: DatabasePool, sessionId: string) =>
   call<ManagerInvites>(pool, "SELECT bm.manager_invites_read($1) AS result", [sessionId]);

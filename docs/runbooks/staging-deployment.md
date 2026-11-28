@@ -6,7 +6,7 @@ human authorization. The package does not perform first-business bootstrap as
 part of deployment.
 
 Phase 1/1b/1c release preparation (2026-11-03): the candidate migration head is
-now `205_month_copy_provenance.sql` (migrations 100–205 are new; 001–099 remain
+now `206_invite_state_and_change_log_noise.sql` (migrations 100–206 are new; 001–099 remain
 immutable). `build.sh`, `verify-migrations.mjs`, `backup.sh`, the backup manifest and
 release-record validators were advanced to this head; `099_scoped_support_schedule_reads.sql`
 is retained as a readable previous candidate. Take the coordinated database/object
@@ -177,7 +177,7 @@ not carry a Git executable bit; invoke them explicitly with `bash`.
    first deployment skips the nonexistent backup. Role provisioning is idempotent, migrations
    acquire the repository advisory lock, validate stored checksums and safely skip
    previously applied files. There is no reset and no bootstrap invocation.
-6. Migration `205_month_copy_provenance.sql` must be the verified candidate head before
+6. Migration `206_invite_state_and_change_log_noise.sql` must be the verified candidate head before
    web/worker start. Both depend on successful completion of the migration job,
    not a sleep.
 7. The candidate remains `pending.env` until start, read-only migration-head
@@ -276,8 +276,23 @@ and [pg_dump statistics options](https://www.postgresql.org/docs/18/app-pgdump.h
 
 Retain 14 daily, 8 weekly and 12 monthly verified backup sets unless the data owner
 approves a stricter policy. Do not automate deletion until an off-host copy and a
-newer verified restore both exist. The staging assumption is RPO <=24 hours and
-RTO <=8 hours; these are operational targets, not proven guarantees.
+newer verified restore both exist.
+
+Recovery targets (audit OPS-04, corrected 28 Nov 2026). The stations use this
+environment for real work, so the accepted targets are D-11: RPO <=15 minutes and
+full-service RTO <=4 hours (`docs/m0/07_ACCEPTANCE.md:63`). They are **not met yet**:
+
+| Measured 28 Nov 2026 (backup set `20261128T151040Z-362f4e691529`) | Value |
+|---|---|
+| Schedule | one coordinated set a day, 03:17 UTC (10:17 PM New York), so up to 24 h of work can be lost |
+| Service pause per set (caddy stopped → caddy started) | 56 s: capture 33 s, authenticated verify 9 s, restart and migrate check 11 s |
+| Restore into a disposable database with evidence reconciliation | 32 s; all 519 referenced files matched, 1 unreferenced upload left over |
+| Off-host copy | none yet (Spaces approved by the owner 27 Nov; needs DigitalOcean access) |
+
+Meeting RPO <=15 minutes needs the online capture (`online-backup-boundary.mjs`,
+no writer pause) running at least every 10 minutes and copied off the host, plus a
+restore drill on a separate server. A timer every 15 minutes alone cannot meet it.
+Until then, record each drill's numbers here.
 
 `node infra/staging/ops/retention-plan.mjs /opt/laila26/backups` produces a
 read-only 14-daily/8-weekly/12-monthly keep plan over complete backup sets. Its
@@ -318,7 +333,7 @@ warnings at 30/14/7 days. Run status/health at a reviewed cadence and alert on:
 
 - unhealthy/restarting PostgreSQL, web, worker or Caddy;
 - worker `/ready` failure or queue backlog/failure growth;
-- migration head other than candidate `205_month_copy_provenance.sql` after migration, or any checksum mismatch;
+- migration head other than candidate `206_invite_state_and_change_log_noise.sql` after migration, or any checksum mismatch;
 - evidence write probe failure or evidence filesystem >80%;
 - backup job failure, missing daily manifest, failed checksum/restore drill, or
   missing off-host receipt;

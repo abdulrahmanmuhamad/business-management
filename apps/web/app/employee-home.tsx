@@ -14,7 +14,7 @@ import { calendarLabel, localDate, monday, moveDate, shiftsOnDate, shiftTime, lo
 
 function MyPay() {
   // Pay redesign (owner, 14 Nov 2026): this pay period at each place, from hours × rate.
-  const read = useAuthorizedRead<{ readonly items?: readonly { readonly current: { readonly is_period: boolean; readonly earned_minor: string; readonly paid_minor: string; readonly due_minor: string; readonly period_end: string } }[] }>('/api/v1/me/pay-periods');
+  const read = useAuthorizedRead<{ readonly items?: readonly { readonly current: { readonly is_period: boolean; readonly earned_minor: string; readonly paid_minor: string; readonly due_minor: string; readonly period_end: string } }[] }>('/api/v1/me/pay-periods', undefined, { refreshOnSave: true });
   const rows = (read.data?.items ?? []).map(item => item.current).filter(item => item.is_period);
   const money = (key: 'earned_minor' | 'paid_minor' | 'due_minor') => displayMoney({ currency: 'USD', minor_units: rows.reduce((total, item) => total + BigInt(item[key]), 0n).toString() });
   const next = rows.map(item => item.period_end).sort()[0];
@@ -47,7 +47,7 @@ export function EmployeeHome({ now: drawnAt, timezone, locationId, businessDate,
   readonly showPos: boolean; readonly showPnc: boolean;
 }) {
   const schedule = usePersonalSchedule();
-  const entries = useAuthorizedRead<PageResult>('/api/v1/me/entries?status=all&type=all&limit=5');
+  const entries = useAuthorizedRead<PageResult>('/api/v1/me/entries?status=all&type=all&limit=5', undefined, { refreshOnSave: true });
   // Audit UXN-03: the current shift, "Shift ended" and this week follow the time now, not the time the page was drawn.
   const now = useLiveNow(drawnAt);
   const date = localDate(now, timezone);

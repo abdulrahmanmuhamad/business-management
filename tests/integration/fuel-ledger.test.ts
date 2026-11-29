@@ -9,6 +9,7 @@ import {
   changeFuelLedgerStart, saveFuelLedgerSettings, setFuelLedgerStart, startEntryPhotoIntake
 } from "@bm/database";
 import { ledgerFuelCard, withLedgerFuel } from "../../apps/web/lib/dashboard-fuel";
+import { fuelFrom, fuelSummary } from "../../apps/web/lib/landing";
 import { addDays, ledgerMonth, monthDays, monthOf, shiftMonth, soldForTank, tankNow } from "../../apps/web/lib/fuel-ledger";
 
 // Owner, 13 Nov 2026: the Fuel ledger. Employees enter the last 7 days; owners and managers set up, start, edit the table.
@@ -242,7 +243,10 @@ describe("fuel ledger", () => {
       const from = addDays(`${month}-01`, -1);
       const part = await readFuelLedgerSummary(pool, { sessionId: workerSession, locationId: location, fromDate: from, throughDate: today });
       expect(part.photos).toEqual([]);
-      expect(part.days.every((row) => row.business_date >= from)).toBe(true);
+      // Before the window: only each tank's last closing (migration 210), at most one row per product.
+      const earlier = part.days.filter((row) => row.business_date < from);
+      expect(earlier.every((row) => row.closing !== null)).toBe(true);
+      expect(new Set(earlier.map((row) => row.product)).size).toBe(earlier.length);
       expect(part.settings).toEqual(full.settings);
       for (const product of products) {
         for (let later = month; later <= monthOf(today); later = shiftMonth(later, 1)) {
@@ -263,6 +267,23 @@ describe("fuel ledger", () => {
     const date = addDays(today, -1);
     expect(card.items?.map((item) => [item.product, item.k, item.daily]).sort()).toEqual(products.filter((product) => full.starts.some((start) => start.product === product))
       .map((product) => { const m = ledgerMonth(full, product, monthOf(date)); return [product, m.k, m.rows.find((row) => row.date === date)?.f ?? null]; }).sort());
+    // Post-#227 audit F04 (migration 210): with no closing for the last 60 days, Home starts each tank from its last
+    // closing plus deliveries since. The whole Home fuel projection (level, percent, days left, low, sales, last
+    // delivery) is the same from the bounded read as from the full one.
+    await inspect.query("UPDATE bm.fuel_ledger_days SET closing = NULL WHERE tenant_id = $1 AND location_id = $2 AND business_date >= $3", [tenant, location, day(-60)]);
+    const fullNow = await readFuelLedger(pool, { sessionId: ownerSession, locationId: location, throughDate: today });
+    for (const shown of [today, day(-1), day(-20), day(-45)]) {
+      const from = fuelFrom(shown, today);
+      const part = await readFuelLedgerSummary(pool, { sessionId: workerSession, locationId: location, fromDate: from, throughDate: today });
+      expect(fuelSummary(part, today, shown)).toEqual(fuelSummary(fullNow, today, shown));
+    }
+    const projected = fuelSummary(fullNow, today, today);
+    expect(projected.tanks.some((tank) => tank.now !== null)).toBe(true);
+    // The rows it needs stay bounded: one carry-forward closing per tank before the window.
+    const bounded = await readFuelLedgerSummary(pool, { sessionId: workerSession, locationId: location, fromDate: fuelFrom(today, today), throughDate: today });
+    const carried = bounded.days.filter((row) => row.business_date < fuelFrom(today, today));
+    expect(carried.length).toBe(new Set(carried.map((row) => row.product)).size);
+    expect(carried.length).toBeLessThanOrEqual(new Set(fullNow.days.map((row) => row.product)).size);
     await changeFuelLedgerStart(pool, { sessionId: ownerSession, locationId: location, starts: before.starts.map((start) => ({ product: start.product, start_date: start.start_date, opening: start.opening })) });
   });
 });

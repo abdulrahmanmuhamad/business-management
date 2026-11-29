@@ -713,6 +713,8 @@ console.log(
   const served = new Set();
   const problems = [];
   for (const route of routes) {
+    // Post-#227 audit F15: a route file whose handlers cannot be read (an unfamiliar export form) fails clearly.
+    if (route.methods.length === 0) { problems.push(`${route.file}: no HTTP method export recognised; export GET/POST/... directly`); continue; }
     if (route.path.startsWith("/..")) {
       const name = `/api${route.path.slice(3)}`;
       if (!(name in outside)) problems.push(`${route.file}: outside /api/v1 and not listed in x-bm-outside-contract`);
@@ -726,7 +728,7 @@ console.log(
     }
   }
   for (const [path, item] of Object.entries(openapiDocument.paths ?? {})) {
-    for (const method of ["get", "post", "put", "patch", "delete"]) {
+    for (const method of ["get", "head", "post", "put", "patch", "delete", "options"]) {
       const operation = item[method];
       if (operation === undefined || operation["x-bm-implemented"] === false) continue;
       if (!served.has(`${method.toUpperCase()} ${path}`)) problems.push(`${method.toUpperCase()} ${path} is in openapi.json but no route serves it`);

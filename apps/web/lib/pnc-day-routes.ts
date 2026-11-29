@@ -85,18 +85,23 @@ export async function pncDayGET(request: Request, { params }: Params) {
   catch (e) { return refused(e); }
 }
 
-/** PUT { reason, expected_version, expected_difference_cents? }: the reason for the day's difference; an empty reason removes it. */
+/**
+ * PUT { reason, expected_version, expected_comparison, expected_difference_cents? }: the reason for the day's difference;
+ * an empty reason removes it. expected_comparison is the day read's `comparison` (migration 213): a save after the
+ * receipt or drops changed, or from a page without it, is refused so the person sees the current difference first.
+ */
 export async function pncReasonPUT(request: Request, { params }: Params) {
   const ctx = await context(request, params); if (ctx instanceof Response) return ctx;
   const input = await body(request);
+  if (input !== null && typeof input.expected_comparison !== "string") return error("STATE_CONFLICT", 409, "This day changed or the page is out of date. Reload it and save the reason again.");
   const withDifference = input !== null && "expected_difference_cents" in input;
-  if (ctx.date === undefined || input === null || !(withDifference ? keys(input, "expected_difference_cents,expected_version,reason") : keys(input, "expected_version,reason"))
+  if (ctx.date === undefined || input === null || !(withDifference ? keys(input, "expected_comparison,expected_difference_cents,expected_version,reason") : keys(input, "expected_comparison,expected_version,reason"))
     || typeof input.reason !== "string" || input.reason.length > 1000
     || !Number.isSafeInteger(input.expected_version) || Number(input.expected_version) < 0
     || (withDifference && input.expected_difference_cents !== null && !Number.isSafeInteger(input.expected_difference_cents))) return invalid();
   try { return success(await savePncReason(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId, date: ctx.date,
     reason: input.reason, expectedVersion: Number(input.expected_version),
-    expectedDifferenceCents: withDifference ? (input.expected_difference_cents as number | null) : null })); }
+    expectedDifferenceCents: withDifference ? (input.expected_difference_cents as number | null) : null, expectedComparison: input.expected_comparison as string })); }
   catch (e) { return refused(e); }
 }
 

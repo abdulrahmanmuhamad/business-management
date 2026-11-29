@@ -4,14 +4,18 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, assignLocation, closeMonthAgain, createDatabasePool, createScheduleVersion, createTenantFoundation, createTimeLog,
-  provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPaySettings, reopenMonth, savePaySettings, setPayRate, startMonthClosing
+  provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPaySettings, reopenMonth as reopenMonthNow, savePaySettings, setPayRate, startMonthClosing
 } from "@bm/database";
+import { keepClosedMonthCopies } from "./month-copy-worker";
+// Migration 209: the closed version is kept before a reopening; run the month-copy worker first, as the app does.
+const reopenMonth = async (...args: Parameters<typeof reopenMonthNow>) => { await keepClosedMonthCopies(copyWorker); return reopenMonthNow(...args); };
 
 // Audit FIN-G (migration 198; owner decisions 1.1–1.2): overtime is the hours over 40 in each Monday-to-Sunday week,
 // at 1.5x, whatever dates a report or pay period asks for.
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? ""), inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
+const copyWorker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "");
 const tenant = randomUUID(), legalEntity = randomUUID(), location = randomUUID();
 let ownerUser = "", ownerSession = "", worker = "";
 const hour = 3600_000;
@@ -63,7 +67,7 @@ beforeAll(async () => {
     defaultFrequency: "weekly", defaultPayWeekday: 7, defaultAnchor: null, rateManagers: null, expectedVersion: settings.version });
   await settingsSinceJanuary();
 });
-afterAll(async () => { await Promise.all([pool.end(), inspect.end()]); });
+afterAll(async () => { await Promise.all([pool.end(), inspect.end(), copyWorker.end()]); });
 
 // Settings now start on the day they're saved (migration 202, FIN-C); these tests want them in force since January.
 async function settingsSinceJanuary() {

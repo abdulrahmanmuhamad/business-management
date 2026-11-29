@@ -4,8 +4,11 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, assignLocation, closeMonthAgain, createDatabasePool, createScheduleVersion, createTenantFoundation, createTimeLog,
-  provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPaySettings, reopenMonth, savePaySettings, setPayRate, startMonthClosing
+  provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPaySettings, reopenMonth as reopenMonthNow, savePaySettings, setPayRate, startMonthClosing
 } from "@bm/database";
+import { keepClosedMonthCopies } from "./month-copy-worker";
+// Migration 209: the closed version is kept before a reopening; run the month-copy worker first, as the app does.
+const reopenMonth = async (...args: Parameters<typeof reopenMonthNow>) => { await keepClosedMonthCopies(copyWorker); return reopenMonthNow(...args); };
 
 // Post-#227 audit F03 (FIN-C, migration 208): pay is worked out over whole Monday-to-Sunday weeks, so a change on one
 // day can change other days of its week, including days in a closed month. The week of Monday 26 Oct to Sunday 1 Nov
@@ -13,6 +16,7 @@ import {
 const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? ""), inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
+const copyWorker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "");
 const tenant = randomUUID(), legalEntity = randomUUID(), location = randomUUID();
 let ownerUser = "", ownerSession = "", worker = "";
 
@@ -65,7 +69,7 @@ beforeAll(async () => {
   await startMonthClosing(pool, ownerSession);
   await executor("UPDATE bm.month_close_settings SET starts_with = '2026-10-01', started_at = '2020-01-01' WHERE tenant_id = $1", [tenant]);
 });
-afterAll(async () => { await Promise.all([pool.end(), inspect.end()]); });
+afterAll(async () => { await Promise.all([pool.end(), inspect.end(), copyWorker.end()]); });
 
 // Settings now start on the day they're saved (migration 202, FIN-C); these tests want them in force since January.
 async function executor(sql: string, values: unknown[]) {

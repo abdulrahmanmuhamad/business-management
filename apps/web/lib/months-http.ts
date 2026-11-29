@@ -19,6 +19,9 @@ export function monthsError(error: unknown): Response {
   const code = databaseErrorCode(error), constraint = databaseErrorConstraint(error);
   const reply = (status: number, body: Record<string, string>) => Response.json(body, { status, headers: monthsHeaders });
   if (constraint === "month_reopen_passkey") return reply(403, { error: "passkey", message: "Confirm with your passkey to reopen a month." });
+  // Post-#227 audit F02 (migration 209): the closed version is kept first. 425 Too Early: the page waits and asks again.
+  if (constraint === "month_copy_pending") return reply(425, { error: "copy_pending",
+    message: "The closed copy of this month is still being saved. It takes about a minute; the page will try again." });
   if (constraint === "month_not_closed") return reply(409, { error: "not_closed", message: "That month is not closed, or it is already open for fixes." });
   if (code === "BM422") return reply(400, { error: "invalid_request", message: "Write why you are reopening it (at least 3 characters)." });
   return reply(403, { error: "forbidden", message: "Only the owner can do this." });

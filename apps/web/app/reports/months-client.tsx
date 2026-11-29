@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { authClient } from "../../lib/auth-client";
-import { apiGet, apiSend, idempotencyKey } from "../module-client-utils";
+import { apiGet, ApiRequestError, apiSend, idempotencyKey } from "../module-client-utils";
 import { useToast } from "../toast";
 import { csvText } from "../../lib/csv-text";
 
@@ -95,8 +95,20 @@ export function MonthsClient() {
         const signed = await authClient.signIn.passkey();
         if (signed.error !== null) { setDialogError(signed.error.message ?? "The passkey was not confirmed."); return; }
       }
-      await apiSend("/api/v1/months/reopen", "POST", { locationId: dialog.locationId === "all" ? null : dialog.locationId, month: dialog.month,
-        reason: reason.trim(), managersMayFix: managers }, idempotencyKey("months-reopen"));
+      // Post-#227 audit F02: the month's closed copy is saved before it can be reopened. While the worker is still
+      // saving it (425), say so and ask again every 3 seconds, for up to 2 minutes.
+      for (let tries = 0; ; tries += 1) {
+        try {
+          await apiSend("/api/v1/months/reopen", "POST", { locationId: dialog.locationId === "all" ? null : dialog.locationId, month: dialog.month,
+            reason: reason.trim(), managersMayFix: managers }, idempotencyKey("months-reopen"));
+          break;
+        } catch (pending) {
+          if (!(pending instanceof ApiRequestError) || pending.status !== 425 || tries >= 40) throw pending;
+          setDialogError("Saving the closed copy of this month first. This takes about a minute…");
+          await new Promise(resolve => setTimeout(resolve, 3_000));
+        }
+      }
+      setDialogError("");
       toast.success(`${monthName(dialog.month, true)} is open for fixes for 24 hours.`);
       setDialog(null); setReason(""); setManagers(false); await load();
     } catch (caught) { setDialogError(caught instanceof Error ? caught.message : "The month could not be reopened."); }

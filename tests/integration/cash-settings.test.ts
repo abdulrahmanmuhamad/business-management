@@ -127,6 +127,8 @@ describe("Cash settings and large-entry alerts (migration 128)", () => {
     const later = (await cashNotices(f.owner)).find((n) => n.id === dropNotice?.id);
     expect(later?.details).toEqual(expect.arrayContaining([{ label: "Amount", value: "$100.01" }, { label: "Since then", value: "Changed again, now version 2" }]));
     expect(later?.summary_line).toContain("$100.01");
+    // Post-#227 audit F14 (migration 212): "Since then" is shown on its own line, not repeated in the summary.
+    expect(later?.summary_line).not.toContain("Changed again");
     // A correction notice made from the change event shows that version and the amount before it.
     const event = (await inspector.query<{ id: string }>("SELECT id FROM bm.outbox_events WHERE tenant_id=$1 AND aggregate_id=$2 AND aggregate_version=2 AND event_type='operation.changed.v1'",
       [f.tenantId, dropRecord])).rows[0]?.id ?? "";

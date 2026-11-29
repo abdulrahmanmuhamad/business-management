@@ -155,13 +155,22 @@ export async function documentUploadFinishPOST(request: Request, { params }: Upl
   const uploadId = uuidString((await params).uploadId);
   if (uploadId === null) return invalid();
   const pool = policyPool();
+  // Post-#227 audit F08: when another request (a retry or a second tab) finished this upload while we were reading
+  // its parts or storing it, its parts are gone and our read fails. Ask again, through the same signed-in, uploader-only
+  // read, and answer with the document it filed instead of an error.
+  const finishedMeanwhile = async (): Promise<Response | null> => {
+    try {
+      const again = await documentUploadReady(pool, { sessionId: ctx.sessionId, uploadId });
+      return again.status === "done" ? success({ id: again.item_id, status: "done" }) : null;
+    } catch { return null; }
+  };
   try {
     const ready = await documentUploadReady(pool, { sessionId: ctx.sessionId, uploadId });
     if (ready.status === "done") return success({ id: ready.item_id, status: "done" });
     const parts = Array.from({ length: ready.chunks }, (_, index) => index);
     const digest = createHash("sha256"); let size = 0;
     for (const part of parts) { const bytes = await readDocumentUploadPart(pool, { sessionId: ctx.sessionId, uploadId, part }); digest.update(bytes); size += bytes.byteLength; }
-    if (size !== Number(ready.byte_size)) return error("INVALID_FIELDS", 422, "Part of the file didn't arrive. Try again.");
+    if (size !== Number(ready.byte_size)) return await finishedMeanwhile() ?? error("INVALID_FIELDS", 422, "Part of the file didn't arrive. Try again.");
     // Audit SEC209-02 (migration 199): the file's id is the upload's own, and it is recorded as pending before it is
     // stored, so a retry or a second tab writes the same file and a failed filing leaves one known file, not a new one.
     const sha256 = digest.digest("hex"), objectId = uploadId, sessionId = ctx.sessionId, id = uploadId;
@@ -173,7 +182,7 @@ export async function documentUploadFinishPOST(request: Request, { params }: Upl
       expectedByteSize: BigInt(size), expectedSha256: sha256, body: stream() });
     return success(await finishDocumentUpload(pool, { sessionId: ctx.sessionId, uploadId, objectId, storageKey: stored.key,
       providerObjectVersion: stored.providerObjectVersion ?? null, byteSize: size, sha256 }), 201);
-  } catch (e) { return refused(e); }
+  } catch (e) { return await finishedMeanwhile() ?? refused(e); }
 }
 
 type ItemParams = { params: Promise<{ itemId: string }> };

@@ -51,7 +51,9 @@ export async function checkRecording(file, openapiPath = resolve(repoRoot, "pack
       if (!validate(entry.reply)) note(key, `status ${entry.status} reply: ${ajv.errorsText(validate.errors?.slice(0, 3), { separator: "; " })}`);
     }
     const requestSchema = operation.requestBody?.content?.["application/json"]?.schema;
-    if (requestSchema !== undefined && entry.request !== undefined && entry.status >= 200 && entry.status < 300) {
+    // x-bm-same-answer-for-any-body lists operations that answer a malformed body as they answer an unknown one
+    // (enrollment status), so a 200 there says nothing about whether the body was valid.
+    if (requestSchema !== undefined && entry.request !== undefined && entry.status >= 200 && entry.status < 300 && !(key in (document["x-bm-same-answer-for-any-body"] ?? {}))) {
       checked.requests += 1;
       const validate = validator(requestSchema);
       if (!validate(entry.request)) note(key, `accepted request: ${ajv.errorsText(validate.errors?.slice(0, 3), { separator: "; " })}`);

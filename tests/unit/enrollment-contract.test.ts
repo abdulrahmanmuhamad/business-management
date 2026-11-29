@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("504a155a12059eeebb88eabdd25eb9ff94d49c3e3ba569b2c64ac1a0c0d47d62");
+      .toBe("c47210d159bc125a05db2896058cdb9caa2285fc71013672813a41dc233448d1");
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
     // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
     // traffic showed out of date are adopted the same way (x-bm-adopted-from-design). Nothing else changes.
@@ -173,6 +173,10 @@ describe("controlled enrollment OpenAPI contract", () => {
       expect(invitation.properties.intended_role.enum).toEqual(['employee','manager','partner','accountant']);
       expect(invitation.properties.state.enum).toEqual(['pending','redeemed','expired','revoked','invalid']);
       for (const name of ['invited_by','invited_by_role','location']) { expect((invitation.properties[name] as {type?:unknown}).type).toEqual(['string','null']); Reflect.deleteProperty(invitation.properties,name); }
+      // Enrollment status answers any malformed body as unavailable; the contract lists it so the recorded-traffic check
+      // does not read that 200 as an accepted request. The operation itself is unchanged.
+      expect(Object.keys((current as unknown as Record<string,Record<string,string>>)['x-bm-same-answer-for-any-body'])).toEqual(['POST /enrollment/status']);
+      Reflect.deleteProperty(current,'x-bm-same-answer-for-any-body');
       invitation.properties.intended_role.enum=['employee','manager','partner'];
       invitation.properties.state.enum=['pending','redeemed','expired','revoked'];
       expect(current).toEqual(parent);

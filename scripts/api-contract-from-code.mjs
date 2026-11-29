@@ -47,6 +47,7 @@ export function deriveContract(document) {
   }
   const program = createProgram([...new Set(operations.map((entry) => resolve(repoRoot, entry.file)))]);
   const checker = program.getTypeChecker();
+  aliasChecker = checker;
   const components = new Components(checker, document);
   const results = [];
   for (const entry of operations) results.push({ ...entry, derived: deriveOperation(program, checker, components, entry) });
@@ -185,6 +186,44 @@ function contentTypesOf(checker, node) {
   if (parts.every((t) => t.flags & ts.TypeFlags.StringLiteral)) return parts.map((t) => t.value);
   return ["*/*"];
 }
+/** strictObjectBody(body.grant, …): a nested object of the body, by its path. */
+function nestedBodyPath(checker, node, bodyVariables) {
+  let target = node;
+  while (target !== undefined && (ts.isAwaitExpression(target) || ts.isParenthesizedExpression(target) || ts.isAsExpression(target))) target = target.expression;
+  if (target === undefined || !ts.isCallExpression(target) || !/strictObjectBody$|objectBody$/u.test(target.expression.getText())) return undefined;
+  target = target.arguments[0];
+  while (target !== undefined && (ts.isParenthesizedExpression(target) || ts.isAsExpression(target) || ts.isNonNullExpression(target))) target = target.expression;
+  if (target === undefined || !(ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))) return undefined;
+  const owner = target.expression, key = ts.isPropertyAccessExpression(target) ? target.name.text : literalString(target.argumentExpression);
+  if (key === undefined || !ts.isIdentifier(owner)) return undefined;
+  const prefix = bodyVariables.get(checker.getSymbolAtLocation(owner));
+  return prefix === undefined ? undefined : [...prefix, key];
+}
+function closeKeys(bodies, prefix, keys, exact) {
+  const at = prefix.join(".");
+  bodies.closed.set(at, [...new Set([...(bodies.closed.get(at) ?? []), ...keys])]);
+  if (exact) { const set = bodies.exact.get(at) ?? new Set(); for (const key of keys) set.add(key); bodies.exact.set(at, set); }
+}
+/** The statuses an expression can be: a number, either arm of ?:, or the numbers a local status function returns. */
+function statusNumbers(checker, node, depth = 0) {
+  if (node === undefined || depth > 3) return [];
+  if (literalNumber(node) !== undefined) return [literalNumber(node)];
+  if (ts.isParenthesizedExpression(node)) return statusNumbers(checker, node.expression, depth);
+  if (ts.isConditionalExpression(node)) return [...new Set([...statusNumbers(checker, node.whenTrue, depth), ...statusNumbers(checker, node.whenFalse, depth)])];
+  if (ts.isCallExpression(node)) {
+    const fn = functionOf(declarationOf(checker, node.expression));
+    if (fn === undefined || !ts.isFunctionLike(fn) || !inWeb(fn)) return [];
+    const found = new Set();
+    const visit = (child) => {
+      if (ts.isReturnStatement(child) && child.expression !== undefined) for (const n of statusNumbers(checker, child.expression, depth + 1)) found.add(n);
+      if (ts.isNumericLiteral(child)) { const n = Number(child.text); if (n >= 100 && n < 600 && Number.isInteger(n)) found.add(n); }
+      ts.forEachChild(child, visit);
+    };
+    visit(fn.body ?? fn);
+    return [...found];
+  }
+  return [];
+}
 /** "a,b,c" (or a const holding it) as a list of body keys. */
 function keyList(checker, node) {
   if (node === undefined) return undefined;
@@ -201,9 +240,20 @@ function declarationOf(checker, expression) {
   if (symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
   return symbol.valueDeclaration ?? symbol.declarations?.[0];
 }
-function functionOf(node) {
-  if (node === undefined) return undefined;
-  if (ts.isVariableDeclaration(node)) return node.initializer !== undefined && ts.isFunctionLike(node.initializer) ? node.initializer : node.initializer;
+let aliasChecker;
+function functionOf(node, depth = 0) {
+  if (node === undefined || depth > 5) return undefined;
+  if (ts.isVariableDeclaration(node)) {
+    const init = node.initializer;
+    // `const error = reportError;` names a function declared elsewhere.
+    if (init !== undefined && aliasChecker !== undefined && (ts.isIdentifier(init) || ts.isPropertyAccessExpression(init))) {
+      let symbol = aliasChecker.getSymbolAtLocation(init);
+      if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) symbol = aliasChecker.getAliasedSymbol(symbol);
+      const target = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+      if (target !== undefined && target !== node) return functionOf(target, depth + 1) ?? init;
+    }
+    return init;
+  }
   return ts.isFunctionLike(node) ? node : undefined;
 }
 function initProperty(init, name) {
@@ -264,14 +314,16 @@ function deriveOperation(program, checker, components, entry) {
   if (handler === undefined || !ts.isFunctionLike(handler)) throw new Error(`${entry.file}: ${entry.method.toUpperCase()} is not a function the contract can read`);
 
   const replies = [], raw = [], redirects = [], errorStatuses = new Set(), query = new Map(), headers = new Set(), authority = new Set();
-  const bodies = { json: false, form: false, bytes: false, fields: new Map(), closed: null, formFields: new Set() };
+  const bodies = { json: false, form: false, bytes: false, fields: new Map(), closed: new Map(), exact: new Map(), formFields: new Set() };
   const visited = new Set();
   const addReply = (node, statusNode, fallbackStatus, isHandler) => {
     const type = checker.getTypeAtLocation(node);
     if (!isHandler && (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) return;
-    replies.push({ type, status: literalNumber(statusNode) ?? fallbackStatus, node });
+    const statuses = statusNumbers(checker, statusNode);
+    if (statuses.length === 0) replies.push({ type, status: fallbackStatus, node });
+    else for (const status of statuses) replies.push({ type, status, node });
   };
-  const bodyVariables = new Set(), formVariables = new Set();
+  const bodyVariables = new Map(), formVariables = new Set();
 
   const visitFunction = (fn, isHandler) => {
     if (fn === undefined || visited.has(fn)) return; visited.add(fn);
@@ -282,7 +334,11 @@ function deriveOperation(program, checker, components, entry) {
         const helperParameter = isResponseCall(node, "json") && node.arguments[0] !== undefined && ts.isIdentifier(node.arguments[0]) &&
           (() => { const d = declarationOf(checker, node.arguments[0]); return d !== undefined && ts.isParameter(d); })();
         if (helperParameter) { /* described where the helper is called */ }
-        else if (isResponseCall(node, "json") && node.arguments[0] !== undefined) addReply(node.arguments[0], initProperty(node.arguments[1], "status"), 200, isHandler);
+        else if (isResponseCall(node, "json") && node.arguments[0] !== undefined) {
+          // A status given but decided at run time (a helper's parameter) is classified by the reply's shape.
+          const statusNode = initProperty(node.arguments[1], "status");
+          addReply(node.arguments[0], statusNode, statusNode === undefined ? 200 : undefined, isHandler);
+        }
         else if (isResponseCall(node, "redirect")) redirects.push(literalNumber(node.arguments[1]) ?? 307);
         else {
           const declaration = declarationOf(checker, node.expression);
@@ -292,11 +348,15 @@ function deriveOperation(program, checker, components, entry) {
             const arg = node.arguments[sink.body];
             const statusNode = sink.status !== undefined ? node.arguments[sink.status] : undefined;
             const fallback = literalNumber(statusNode) ?? sink.fixed ?? (statusNode === undefined ? sink.fallback ?? 200 : undefined);
+            for (const status of statusNumbers(checker, statusNode)) if (status >= 400) errorStatuses.add(status);
             if (sink.thunk) {
               const signature = checker.getSignaturesOfType(checker.getTypeAtLocation(arg), ts.SignatureKind.Call)[0];
               if (signature !== undefined) {
                 const awaited = checker.getAwaitedType(signature.getReturnType()) ?? signature.getReturnType();
-                if (isHandler || !(awaited.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) replies.push({ type: awaited, status: fallback, node: arg });
+                if (isHandler || !(awaited.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) {
+                  const statuses = statusNumbers(checker, statusNode);
+                  for (const status of statuses.length === 0 ? [fallback] : statuses) replies.push({ type: awaited, status, node: arg });
+                }
               }
             } else addReply(arg, statusNode, fallback, isHandler);
             visitFunction(fnNode, false);
@@ -316,7 +376,8 @@ function deriveOperation(program, checker, components, entry) {
           if (/(request|req)\.(arrayBuffer|blob|text)$/iu.test(callee)) bodies.bytes = true;
           if (/strictObjectBody$/u.test(callee) && node.arguments[1] !== undefined && ts.isArrayLiteralExpression(node.arguments[1])) {
             bodies.json = true;
-            bodies.closed = [...(bodies.closed ?? []), ...node.arguments[1].elements.map(literalString).filter((key) => key !== undefined)];
+            const prefix = nestedBodyPath(checker, node, bodyVariables) ?? [];
+            closeKeys(bodies, prefix, node.arguments[1].elements.map(literalString).filter((key) => key !== undefined), false);
           }
         }
       }
@@ -326,9 +387,8 @@ function deriveOperation(program, checker, components, entry) {
         const target = functionOf(declarationOf(checker, node.expression));
         const list = keyList(checker, node.arguments[1]);
         if (target !== undefined && inWeb(target) && list !== undefined && /Object\.keys\(/u.test(target.getText())) {
-          const optional = keyList(checker, node.arguments[2]) ?? [];
-          bodies.closed = [...(bodies.closed ?? []), ...list, ...optional];
-          bodies.exact ??= new Set(); for (const key of list) bodies.exact.add(key);
+          const prefix = bodyVariables.get(checker.getSymbolAtLocation(node.arguments[0])) ?? [];
+          closeKeys(bodies, prefix, list, true); closeKeys(bodies, prefix, keyList(checker, node.arguments[2]) ?? [], false);
         }
       }
       // Object.keys(body).sort().join(",") !== "a,b,c"
@@ -337,8 +397,8 @@ function deriveOperation(program, checker, components, entry) {
         const list = keyList(checker, node.right);
         const ownerNode = node.left.expression?.expression?.expression?.expression?.arguments?.[0];
         if (list !== undefined && (ownerNode === undefined || bodyVariables.has(checker.getSymbolAtLocation(ownerNode)) || /^(body|input)$/u.test(owner))) {
-          bodies.json = true; bodies.closed = [...(bodies.closed ?? []), ...list];
-          bodies.exact ??= new Set(); for (const key of list) bodies.exact.add(key);
+          bodies.json = true;
+          closeKeys(bodies, ownerNode === undefined ? [] : bodyVariables.get(checker.getSymbolAtLocation(ownerNode)) ?? [], list, true);
         }
       }
       if (isNewResponse(node)) {
@@ -358,7 +418,9 @@ function deriveOperation(program, checker, components, entry) {
       if (ts.isVariableDeclaration(node) && node.initializer !== undefined && ts.isIdentifier(node.name)) {
         const text = node.initializer.getText();
         const symbol = checker.getSymbolAtLocation(node.name);
-        if (/strictObjectBody\(|jsonBody\(|readPosJson\(|request\.json\(|\bbody\(request\)|parse[A-Za-z]*Body\(/u.test(text) && !/formData/u.test(text)) bodyVariables.add(symbol);
+        const nested = nestedBodyPath(checker, node.initializer, bodyVariables);
+        if (nested !== undefined) bodyVariables.set(symbol, nested);
+        else if (/strictObjectBody\(|jsonBody\(|readPosJson\(|request\.json\(|\bbody\(request\)|parse[A-Za-z]*Body\(/u.test(text) && !/formData/u.test(text)) bodyVariables.set(symbol, []);
         if (/formData\(/u.test(text)) formVariables.add(symbol);
       }
       ts.forEachChild(node, visit);
@@ -378,7 +440,7 @@ function deriveOperation(program, checker, components, entry) {
           const parameter = target !== undefined && ts.isFunctionLike(target) && inWeb(target) ? target.parameters?.[index] : undefined;
           if (parameter !== undefined && ts.isIdentifier(parameter.name)) {
             const symbol = checker.getSymbolAtLocation(parameter.name);
-            if (!bodyVariables.has(symbol)) { bodyVariables.add(symbol); changed = true; if (!visited.has(target)) visited.add(target); }
+            if (!bodyVariables.has(symbol)) { bodyVariables.set(symbol, bodyVariables.get(checker.getSymbolAtLocation(arg))); changed = true; if (!visited.has(target)) visited.add(target); }
           }
         });
         ts.forEachChild(node, visit);
@@ -456,12 +518,13 @@ function mergeErrorSchemas(schemas) {
 // ---------- request body fields ----------
 
 function collectFields(checker, fn, bodyVariables, formVariables, bodies) {
-  const isBody = (node) => ts.isIdentifier(node) && bodyVariables.has(checker.getSymbolAtLocation(node));
+  const prefixOf = (node) => ts.isIdentifier(node) ? bodyVariables.get(checker.getSymbolAtLocation(node)) : undefined;
+  const isBody = (node) => prefixOf(node) !== undefined;
   const visit = (node) => {
     let owner, key;
     if (ts.isPropertyAccessExpression(node) && isBody(node.expression)) { owner = node.expression; key = node.name.text; }
     if (ts.isElementAccessExpression(node) && isBody(node.expression)) { owner = node.expression; key = literalString(node.argumentExpression); }
-    if (owner !== undefined && key !== undefined) noteField(checker, bodies.fields, key, node);
+    if (owner !== undefined && key !== undefined) noteField(checker, bodies.fields, [...prefixOf(owner), key].join("."), node);
     if (ts.isCallExpression(node) && /\.get$/u.test(node.expression.getText()) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && formVariables.has(checker.getSymbolAtLocation(node.expression.expression))) {
       const name = literalString(node.arguments[0]); if (name !== undefined) bodies.formFields.add(name);
     }
@@ -472,7 +535,8 @@ function collectFields(checker, fn, bodyVariables, formVariables, bodies) {
 function noteField(checker, fields, key, access) {
   const info = fields.get(key) ?? { kinds: new Set(), values: new Set(), optional: false, formats: new Set() };
   fields.set(key, info);
-  const guard = () => { if (!branchOnly(access)) info.checked = true; };
+  // A field is required when a check on it feeds a guard that refuses the request (see guarded()).
+  const guard = () => { if (branchOnly(access)) info.optional = true; else { info.checked = true; if (guarded(access)) info.guarded = true; } };
   let node = access, parent = access.parent;
   while (parent !== undefined && (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isNonNullExpression(parent))) { node = parent; parent = parent.parent; }
   if (parent === undefined) return;
@@ -482,7 +546,7 @@ function noteField(checker, fields, key, access) {
     if (compare !== undefined && ts.isBinaryExpression(compare)) {
       const t = literalString(compare.right) ?? literalString(compare.left); if (t !== undefined) info.kinds.add(t);
       const rejects = [ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken].includes(compare.operatorToken.kind);
-      if (rejects && !branchOnly(access)) info.checked = true; else info.optional = true;
+      if (rejects) guard(); else info.optional = true;
     }
     return;
   }
@@ -496,7 +560,7 @@ function noteField(checker, fields, key, access) {
     if (equality && (other.kind === ts.SyntaxKind.TrueKeyword || other.kind === ts.SyntaxKind.FalseKeyword)) { info.kinds.add("boolean"); return; }
     if (op === ts.SyntaxKind.QuestionQuestionToken) { info.optional = true; return; }
   }
-  if (ts.isCallExpression(parent) && parent.arguments.includes(node)) {
+  if (ts.isCallExpression(parent) && parent.arguments[0] === node) {
     const callee = parent.expression.getText();
     if (/Number\.is(Safe)?Integer$/u.test(callee)) { info.kinds.add("integer"); guard(); return; }
     if (/Number\.isFinite$/u.test(callee)) { info.kinds.add("number"); guard(); return; }
@@ -522,14 +586,15 @@ function noteField(checker, fields, key, access) {
       // A plain yes/no check says nothing about the value's type.
       if (predicate === undefined && type.flags & (ts.TypeFlags.Boolean | ts.TypeFlags.BooleanLiteral) || type.flags & ts.TypeFlags.Union && type.types.every((t) => t.flags & ts.TypeFlags.BooleanLiteral) && predicate === undefined) type = undefined;
       const kept = type === undefined ? [] : type.flags & ts.TypeFlags.Union ? type.types.filter((t) => !(t.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void))) : [type];
+      // A function that turns the value into an object or a promise is using it, not checking it.
+      if (predicate === undefined && kept.some((t) => t.flags & ts.TypeFlags.Object && !checker.isArrayType(t) || t.symbol?.name === "Promise")) return;
       const accepts = checkerAcceptsUndefined(declaration);
-      if (!accepts && branchOnly(access)) info.optional = true;
-      if (!accepts) info.checked = true;
+      if (!accepts) guard();
       if (accepts) info.optional = true;
       for (const t of kept) {
         // null back from a check is "accepted as empty" only when the check also accepts a missing value (note());
         // otherwise (uuidString) it means the value was refused.
-        if (t.flags & ts.TypeFlags.Null) { if (accepts || acceptsNull(declaration)) info.values.add(null); continue; }
+        if (t.flags & ts.TypeFlags.Null) { if (predicate !== undefined || accepts || acceptsNull(declaration)) info.values.add(null); continue; }
         if (t.flags & ts.TypeFlags.StringLiteral) { info.values.add(t.value); continue; }
         if (t.flags & (ts.TypeFlags.String | ts.TypeFlags.TemplateLiteral)) info.kinds.add("string");
         else if (t.flags & (ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral)) info.kinds.add(/cents|amount|int|count|version|minutes|seconds|part|limit/iu.test(callee) ? "integer" : "number");
@@ -549,6 +614,38 @@ function acceptsNull(declaration) {
   const name = fn.parameters[0].name.getText().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   return new RegExp(`${name}\\s*===\\s*null\\s*\\?\\s*null`, "u").test((fn.body ?? fn).getText());
 }
+const refuses = (statement) => {
+  const first = statement !== undefined && ts.isBlock(statement) ? statement.statements[0] : statement;
+  if (first === undefined) return false;
+  if (ts.isThrowStatement(first)) return true;
+  if (!ts.isReturnStatement(first)) return false;
+  const value = first.expression;
+  if (value === undefined || value.kind === ts.SyntaxKind.NullKeyword || value.kind === ts.SyntaxKind.FalseKeyword || ts.isIdentifier(value) && value.text === "undefined") return true;
+  return /invalid|error|refus|fail|bad|reject/iu.test(value.getText().slice(0, 60)) || /\b4\d\d\b/u.test(value.getText().slice(0, 120));
+};
+/**
+ * True when the check on a field feeds a guard that refuses the request: the check is in the condition of an
+ * `if (…) return invalid()` at the top of its function, or in a top-level variable that such a guard tests.
+ */
+function guarded(access) {
+  let statement = access, fn;
+  while (statement.parent !== undefined) {
+    if (ts.isFunctionLike(statement.parent)) { fn = statement.parent; break; }
+    if (ts.isBlock(statement.parent) && ts.isFunctionLike(statement.parent.parent)) { fn = statement.parent.parent; break; }
+    statement = statement.parent;
+  }
+  if (fn === undefined || fn.body === undefined || !ts.isBlock(fn.body)) return fn !== undefined && fn.body !== undefined && !ts.isBlock(fn.body);
+  const top = fn.body.statements;
+  if (ts.isIfStatement(statement) && isInside(access, statement.expression)) return refuses(statement.thenStatement);
+  if (ts.isReturnStatement(statement)) return statement.expression !== undefined && isInside(access, statement.expression);
+  if (ts.isVariableStatement(statement)) {
+    const names = statement.declarationList.declarations.filter((d) => d.initializer !== undefined && isInside(access, d.initializer)).flatMap((d) => ts.isIdentifier(d.name) ? [d.name.text] : []);
+    const index = top.indexOf(statement);
+    return top.slice(index + 1).some((later) => ts.isIfStatement(later) && refuses(later.thenStatement) && names.some((name) => new RegExp(`\\b${name}\\b`, "u").test(later.expression.getText())));
+  }
+  return false;
+}
+const isInside = (node, container) => node.pos >= container.pos && node.end <= container.end;
 /** A field read only inside one branch (a switch case, an if/else body, a ?: arm) is not needed by every request. */
 function branchOnly(node) {
   for (let child = node, parent = node.parent; parent !== undefined && !ts.isFunctionLike(parent); child = parent, parent = parent.parent) {
@@ -621,16 +718,7 @@ export function buildOperation(entry, derived) {
   const { bodies } = derived;
   const writes = ["post", "put", "patch", "delete"].includes(entry.method);
   if (bodies.json || bodies.fields.size > 0 && writes) {
-    const keys = [...new Set([...bodies.fields.keys(), ...(bodies.closed ?? [])])].sort();
-    const properties = {}, required = [];
-    for (const key of keys) {
-      const info = bodies.fields.get(key);
-      properties[key] = info === undefined ? {} : fieldSchema(info);
-      if (bodies.exact?.has(key) || info !== undefined && !info.optional && info.checked) required.push(key);
-    }
-    const schema = { type: "object", properties };
-    if (required.length > 0) schema.required = required;
-    if (bodies.closed !== null) schema.additionalProperties = false;
+    const schema = bodyObject(bodies, []);
     out.requestBody = { required: true, content: { "application/json": { schema } } };
   } else if (bodies.form) {
     const properties = Object.fromEntries([...bodies.formFields].sort().map((name) => [name, {}]));
@@ -655,6 +743,26 @@ export function buildOperation(entry, derived) {
   if (Object.keys(responses).every((s) => Number(s) >= 400)) responses.default = { description: "Reply not described by the code's types", content: { "application/json": { schema: {} } } };
   out.responses = responses;
   return out;
+}
+
+/** The JSON body object at a path ([] is the body itself), with its nested objects. */
+function bodyObject(bodies, prefix) {
+  const at = prefix.join("."), depth = prefix.length;
+  const paths = [...bodies.fields.keys()].map((key) => key.split(".")).filter((parts) => parts.length > depth && parts.slice(0, depth).join(".") === at);
+  const keys = [...new Set([...paths.map((parts) => parts[depth]), ...(bodies.closed.get(at) ?? [])])].sort();
+  const properties = {}, required = [];
+  for (const key of keys) {
+    const path = [...prefix, key], name = path.join(".");
+    const info = bodies.fields.get(name);
+    const hasChildren = [...bodies.fields.keys()].some((k) => k.startsWith(`${name}.`)) || bodies.closed.has(name);
+    properties[key] = hasChildren ? bodyObject(bodies, path) : info === undefined ? {} : fieldSchema(info);
+    if (bodies.exact.get(at)?.has(key) || info !== undefined && !info.optional && info.guarded) required.push(key);
+    else if (hasChildren && info !== undefined && !info.optional && info.guarded) required.push(key);
+  }
+  const schema = { type: "object", properties };
+  if (required.length > 0) schema.required = required;
+  if (bodies.closed.has(at)) schema.additionalProperties = false;
+  return schema;
 }
 
 export function regenerate(document) {

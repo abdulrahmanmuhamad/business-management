@@ -1,4 +1,5 @@
 import { strictObjectBody } from "./api-security";
+import { enrollmentHeaders } from "./enrollment-http";
 import { executeOtpPublicEnvelope, readBoundedOtpJson, type OtpRequestDeadline } from "./otp-envelope";
 
 export interface EnrollmentOtpExecutionInput {
@@ -22,9 +23,12 @@ export function createEnrollmentOtpExecutionHandler(dependencies: EnrollmentOtpE
     try {
       const rateLimit = await dependencies.consumePrincipalRateLimit(input);
       if (!rateLimit.allowed) {
-        return Response.json({ message: "Too many requests. Please try again later." }, {
+        // The documented RateLimited reply (plan W12: the recorded browser traffic showed this one answered
+        // { message } without the private cache headers). The enrollment page reads only the status.
+        return Response.json({ error: "rate_limited" }, {
           status: 429,
           headers: {
+            ...enrollmentHeaders,
             "Retry-After": String(rateLimit.retryAfterSeconds),
             "X-Retry-After": String(rateLimit.retryAfterSeconds)
           }

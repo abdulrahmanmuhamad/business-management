@@ -138,7 +138,7 @@ const browserDatabase = outageDatabase(process.env, createDatabasePool);
 process.env.BM_TEST_NARROW_MANAGERS = "1";
 let privateObjectStorageRoot;
 try {
-  await assertE2ePortsAvailable([3100, 3101, 3102, 3103, 3110]);
+  await assertE2ePortsAvailable();
   await browserDatabase.setup();
   const fixtureEnvironment = Object.fromEntries(Object.entries(browserDatabase.environment)
     .map(([key, value]) => [key.replace(/^OUTAGE_/u, ""), value]));
@@ -179,13 +179,14 @@ try {
   };
   launch(
     process.execPath,
-    [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3110"],
+    [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.2", "--port", "3100"],
     { cwd: resolve(root, "apps/web"), env: environment, stdio: "inherit" }
   );
   // Plan W12: the browser reaches the app through a proxy that records every /api/v1 exchange for the contract check.
+  // The app keeps port 3100 on a second loopback address, so the URLs it builds (invitation links) are unchanged.
   await mkdir(join(root, ".local"), { recursive: true });
   contractRecording = join(root, ".local", `api-exchanges-${randomUUID()}.jsonl`);
-  contractRecorder = await startContractRecorder({ listenHost: "127.0.0.1", listenPort: 3100, targetHost: "127.0.0.1", targetPort: 3110, file: contractRecording });
+  contractRecorder = await startContractRecorder({ listenHost: "127.0.0.1", listenPort: 3100, targetHost: "127.0.0.2", targetPort: 3100, file: contractRecording });
   const sharedWorkerUrl = new URL(fixtureEnvironment.TEST_WORKER_DATABASE_URL);
   const sharedWorkerName = `bm_e2e_shared_${randomUUID()}`;
   sharedWorkerUrl.searchParams.set("application_name", sharedWorkerName);

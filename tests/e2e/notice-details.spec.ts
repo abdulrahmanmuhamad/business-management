@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
-import { addTenantMembership, applyLocationOperationsPreset, assignLocation, createSafeDrop, provisionIdentity } from '@bm/database';
+import { addTenantMembership, applyLocationOperationsPreset, assignLocation, correctSafeDrop, createSafeDrop, provisionIdentity } from '@bm/database';
 import { actorContext, createHttpTenant, inspectionPool, runtimePool } from './bm013-http-helpers';
 
 // Owner, 25 Nov 2026: a notice says which station, who and what, not only "A large cash entry was recorded".
@@ -32,6 +32,15 @@ test('a large cash entry notice shows the station, who made it, the safe, the am
       // Opening it goes to that safe drop on that day's cash page.
       await page.getByRole('button', { name: /A large cash entry was recorded/u }).first().click();
       await expect(page).toHaveURL(/\/operations\?location=.+&date=\d{4}-\d{2}-\d{2}&module=cash&open=safe_drop:/u);
+      // Post-#227 audit F14: after the drop is changed again, the card shows "Since then" on its own line, on a phone too.
+      const record = (await inspect.query<{ id: string }>("SELECT target_id AS id FROM bm.notification_inbox WHERE tenant_id=$1 AND target_type='safe_drop' LIMIT 1",
+        [target.tenantId])).rows[0]?.id ?? '';
+      await correctSafeDrop(pool, { sessionId: target.owner.sessionId, locationId: station, recordId: record, expectedVersion: 1,
+        occurredAt: new Date().toISOString(), category: 'PNC Safe', pncMachineId: null, amount: { currency: 'USD', minorUnits: '5000' }, idempotencyKey: randomUUID() });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('/notifications');
+      await expect(page.locator('.notification-line--history').first()).toHaveText('Since then: Changed again, now version 2');
+      await expect(page.locator('.notification-line').first()).not.toContainText('Changed again');
     } finally { await ownerContext.close(); }
   } finally { await Promise.all([pool.end(), inspect.end()]); }
 });

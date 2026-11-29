@@ -12,6 +12,8 @@ type Filter='all'|'unread'|'action';
 const filterNames:Record<Filter,string>={all:'All',unread:'Unread',action:'Needs action'};
 /** Details that the one-line summary leaves out; shown on a second line (migration 191). */
 const moreLabels=new Set(['Time','Note','Reason','Sent by','Entered by','Change','How','Published','On duty','Status']);
+/** The event's before value and any later change (migration 201), each on its own line. */
+const historyLabels=new Set(['Before','Since then']);
 export function NotificationsClient({pushPublicKey,notificationContext,managerPersonalWorkspace=false}:{readonly pushPublicKey:string;readonly notificationContext:string;readonly managerPersonalWorkspace?:boolean}){
   const authority=useSupportAuthority(),[cursor,setCursor]=useState<string|null>(null),[filter,setFilter]=useState<Filter>('all');
   // Owner, 23 Nov 2026 (Codex NTF-01): All, Unread or Needs action. Done notices stay under All, marked Done.
@@ -143,7 +145,10 @@ export function NotificationsClient({pushPublicKey,notificationContext,managerPe
     {visible?.items.length===0?<p>{filter==='all'?'No notifications to show.':filter==='unread'?'Nothing unread.':'Nothing needs your action.'}</p>:null}
     {visible?<ul className="module-stack notification-list" aria-label="Your notifications">{visible.items.map(n=><li key={n.id} className="module-card"><button className="module-button module-button--secondary" type="button" disabled={busy||pushBusy} onClick={event=>void open(n.id,event.currentTarget)}>{n.title}{n.done?' — Done':n.read?'':' — Unread'}</button>
       {n.summary_line?<p className="notification-line">{n.summary_line}</p>:null}
-      {(()=>{const more=(n.details??[]).filter(item=>moreLabels.has(item.label));return more.length>0?<p className="notification-line notification-line--more">{more.map(item=>`${item.label}: ${item.value}`).join(' · ')}</p>:null;})()}<p><time dateTime={n.created_at}>{new Date(n.created_at).toLocaleString()}</time></p>
+      {(()=>{const more=(n.details??[]).filter(item=>moreLabels.has(item.label));return more.length>0?<p className="notification-line notification-line--more">{more.map(item=>`${item.label}: ${item.value}`).join(' · ')}</p>:null;})()}
+      {/* Post-#227 audit F14: what it was before this event, and whether it changed again since, always on their own lines
+          (a long summary such as a Vendor payout's fills its six places and used to leave them out). */}
+      {(n.details??[]).filter(item=>historyLabels.has(item.label)).map(item=><p key={item.label} className="notification-line notification-line--history"><strong>{item.label}:</strong> {item.value}</p>)}<p><time dateTime={n.created_at}>{new Date(n.created_at).toLocaleString()}</time></p>
       <button className="module-button module-button--secondary" type="button" disabled={busy||uncertain} onClick={()=>void mutate(`/api/v1/me/notifications/${n.id}`,{read:!n.read})}>Mark {n.read?'unread':'read'}</button></li>)}</ul>:null}
     <div>{cursor?<button className="module-button module-button--secondary" type="button" onClick={()=>{setCursor(null);setSelection(null);}}>Newest notifications</button>:null}{visible?.next_cursor?<button className="module-button module-button--secondary" type="button" disabled={list.loading} onClick={()=>{setCursor(visible.next_cursor);setSelection(null);}}>Older notifications</button>:null}</div>
     {selected&&!lost?<section ref={focusDetail} tabIndex={-1} className="module-card" aria-label="Notification detail"><h2>{selected.title}</h2>

@@ -152,9 +152,11 @@ export function createSupportInvitation(pool:DatabasePool,input:SupportSessionCo
     [input.sessionId,input.administratorId,[...input.locationIds],input.mode,[...input.recordTypes],[...input.actions],
       [...input.fields],input.startsAt,input.endsAt,input.notes??null,input.tokenHash,input.idempotencyKey]));
 }
+/** What bm.revoke_support_invitation answers: the invitation's id, new version and state. */
+export interface SupportInvitationRevoked { readonly id: string; readonly version: number; readonly state: SupportInvitationProjection["state"] }
 export function revokeSupportInvitation(pool:DatabasePool,input:SupportSessionContext&{invitationId:string;expectedVersion:number;idempotencyKey:string}){
   positiveVersion(input.expectedVersion);
-  return withApplicationTransaction(pool,client=>selectJson<SupportInvitationProjection>(client,
+  return withApplicationTransaction(pool,client=>selectJson<SupportInvitationRevoked>(client,
     "SELECT bm.revoke_support_invitation($1,$2,$3,$4) AS result",
     [input.sessionId,input.invitationId,input.expectedVersion,input.idempotencyKey]));
 }

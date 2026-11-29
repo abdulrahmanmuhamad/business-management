@@ -715,6 +715,7 @@ console.log(
   for (const route of routes) {
     // Post-#227 audit F15: a route file whose handlers cannot be read (an unfamiliar export form) fails clearly.
     if (route.methods.length === 0) { problems.push(`${route.file}: no HTTP method export recognised; export GET/POST/... directly`); continue; }
+    if (route.unclassified.length > 0) problems.push(`${route.file}: exports ${route.unclassified.join(", ")}, which is neither an HTTP method nor a Next.js route setting`);
     if (route.path.startsWith("/..")) {
       const name = `/api${route.path.slice(3)}`;
       if (!(name in outside)) problems.push(`${route.file}: outside /api/v1 and not listed in x-bm-outside-contract`);
@@ -737,4 +738,21 @@ console.log(
   for (const name of Object.keys(outside)) if (!routes.some((route) => `/api${route.path.slice(3)}` === name)) problems.push(`x-bm-outside-contract lists ${name}, which no route serves`);
   if (problems.length > 0) throw new Error(`API contract drift (${problems.length}):\n${problems.join("\n")}`);
   console.log(`Route coverage: ${served.size} served operations all listed in openapi.json; ${Object.keys(outside).length} routes outside /api/v1 classified.`);
+}
+
+// Post-#227 audit F15 / plan W12: entries at x-bm-contract-level "code" are written from the route code. A changed
+// reply type, status, field, query parameter or header in a handler fails here until the contract is regenerated
+// (node scripts/api-contract-from-code.mjs --write) in the same change.
+{
+  const { regenerate, serialize } = await import(pathToFileURL(resolve(repoRoot, "scripts/api-contract-from-code.mjs")).href);
+  const current = await readFile(resolve(canonical, "openapi.json"), "utf8");
+  const expected = serialize(regenerate(JSON.parse(current)));
+  if (expected !== current) {
+    const a = current.split("\n"), b = expected.split("\n");
+    const line = a.findIndex((text, i) => text !== b[i]);
+    throw new Error(`openapi.json does not match the route code (first difference at line ${line + 1}: ${JSON.stringify(a[line])} vs ${JSON.stringify(b[line])}). Run: node scripts/api-contract-from-code.mjs --write`);
+  }
+  const levels = Object.values(openapiDocument.paths).flatMap((item) => Object.values(item)).filter((operation) => operation?.["x-bm-contract-level"] === "inventory");
+  if (levels.length > 0) throw new Error(`${levels.length} operations are still inventory-only`);
+  console.log("Code-level contract entries match the route code.");
 }

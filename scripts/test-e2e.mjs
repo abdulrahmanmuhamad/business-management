@@ -13,6 +13,8 @@ import {
 import { loadEnvironment, requireTestReset } from "./environment.mjs";
 import { outageDatabase } from "../tests/support/outage-database.mjs";
 import { assertE2ePortsAvailable, serviceExitFailure } from "./e2e-service-ownership.mjs";
+import { startContractRecorder } from "./contract-recorder.mjs";
+import { checkRecording } from "./check-recorded-replies.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 loadEnvironment();
@@ -123,6 +125,7 @@ async function prepareFixtures() {
 
 const children = [];
 const errors = [];
+let contractRecorder, contractRecording;
 const isolated = outageDatabase(process.env, createDatabasePool);
 // Reuse the guarded disposable-database lifecycle for the browser fixtures too.
 // Integration tests intentionally retain invalid/rejected calendar histories;
@@ -176,9 +179,14 @@ try {
   };
   launch(
     process.execPath,
-    [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3100"],
+    [resolve(root, "apps/web/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.2", "--port", "3100"],
     { cwd: resolve(root, "apps/web"), env: environment, stdio: "inherit" }
   );
+  // Plan W12: the browser reaches the app through a proxy that records every /api/v1 exchange for the contract check.
+  // The app keeps port 3100 on a second loopback address, so the URLs it builds (invitation links) are unchanged.
+  await mkdir(join(root, ".local"), { recursive: true });
+  contractRecording = join(root, ".local", `api-exchanges-${randomUUID()}.jsonl`);
+  contractRecorder = await startContractRecorder({ listenHost: "127.0.0.1", listenPort: 3100, targetHost: "127.0.0.2", targetPort: 3100, file: contractRecording });
   const sharedWorkerUrl = new URL(fixtureEnvironment.TEST_WORKER_DATABASE_URL);
   const sharedWorkerName = `bm_e2e_shared_${randomUUID()}`;
   sharedWorkerUrl.searchParams.set("application_name", sharedWorkerName);
@@ -210,9 +218,15 @@ try {
   const result = await Promise.race([playwright.completed, serviceFailure]);
   if (result.error !== undefined) throw result.error;
   if (result.code !== 0) throw new Error(`Playwright failed (exit ${result.code}, signal ${result.signal}).`);
+  await contractRecorder.close(); contractRecorder = undefined;
+  const contract = await checkRecording(contractRecording);
+  for (const [key, texts] of contract.problems) for (const text of texts) console.error(`Contract: ${key}: ${text}`);
+  console.log(`Contract check: ${contract.checked.exchanges} API exchanges across ${contract.operationsSeen} operations; ${contract.checked.replies} JSON replies and ${contract.checked.requests} accepted requests checked; ${contract.problems.size} operations disagree.`);
+  if (contract.problems.size > 0) throw new Error(`Recorded API replies disagree with openapi.json for ${contract.problems.size} operations (recording: ${contractRecording}).`);
 } catch (error) {
   errors.push(error);
 } finally {
+  if (contractRecorder !== undefined) await contractRecorder.close().catch((error) => errors.push(error));
   const stopped = await Promise.allSettled(children.map(stop));
   for (const result of stopped) if (result.status === "rejected") errors.push(result.reason);
   try { await isolated.close(); } catch (error) { errors.push(error); }

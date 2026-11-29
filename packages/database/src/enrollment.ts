@@ -35,6 +35,10 @@ export interface EnrollmentInvitationItem {
   readonly expires_at: string;
   readonly version: number;
   readonly state: "pending" | "redeemed" | "expired" | "revoked" | "invalid";
+  /** Who sent the invitation, their role, and the store it is for (migration 157). */
+  readonly invited_by?: string | null;
+  readonly invited_by_role?: string | null;
+  readonly location?: string | null;
 }
 
 export async function createEnrollmentInvitation(pool: DatabasePool, input: {

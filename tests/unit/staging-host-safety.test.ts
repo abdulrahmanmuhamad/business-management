@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -56,6 +56,32 @@ describe("verified backup freshness (audit OPS-03)", () => {
     expect(run("write", root, receipts, partial).status).toBe(1);
     const changed = name(120_000); makeSet(root, changed); expect(run("write", root, receipts, changed).status).toBe(0);
     writeFileSync(join(root, changed, "manifest.json.age"), "replaced");
+    expect(run("fresh", root, receipts, "129600").status).toBe(1);
+  });
+  // Post-#227 audit F12: the receipt binds each file's length and SHA-256, and freshness checks them again.
+  it("stops counting a set whose files changed after verification, in any way", () => {
+    const files = ["database.dump.age", "manifest.json.age", "private-evidence.tar.gz.age"];
+    const cases: [string, (dir: string) => void][] = [
+      ["emptied", (dir) => writeFileSync(join(dir, "database.dump.age"), "")],
+      ["cut short", (dir) => writeFileSync(join(dir, "private-evidence.tar.gz.age"), "x")],
+      ["changed at the same size", (dir) => { const set = dir.split("/").at(-1) ?? ""; writeFileSync(join(dir, "database.dump.age"), `${set}:database.dump.agX`); }],
+      ["replaced by a link", (dir) => { rmSync(join(dir, "manifest.json.age")); symlinkSync("/etc/hostname", join(dir, "manifest.json.age")); }],
+      ["joined by another file", (dir) => writeFileSync(join(dir, "extra.age"), "x")]];
+    for (const [label, change] of cases) {
+      const root = temp(); const receipts = join(temp(), "r"); const set = name(60_000);
+      makeSet(root, set, files);
+      expect(run("write", root, receipts, set).status, label).toBe(0);
+      expect(run("fresh", root, receipts, "129600").status, label).toBe(0);
+      change(join(root, set));
+      const result = run("fresh", root, receipts, "129600");
+      expect(result.status, label).toBe(1);
+    }
+  });
+  it("does not count an old manifest-only (v1) receipt", () => {
+    const root = temp(); const receipts = join(temp(), "r"); const set = name(60_000);
+    makeSet(root, set);
+    mkdirSync(receipts, { recursive: true });
+    writeFileSync(join(receipts, `${set}.verified`), JSON.stringify({ format: "bm-backup-verified-v1", backup_set: set, manifest_sha256: "0".repeat(64), verified_at: new Date().toISOString() }));
     expect(run("fresh", root, receipts, "129600").status).toBe(1);
   });
   it("fails when there are no backups at all", () => {

@@ -317,7 +317,7 @@ export function fuelFrom(date: string, today: string): string {
   return addDays(`${monthOf(earliest)}-01`, -1);
 }
 
-function fuelSummary(fuel: FuelLedgerData, today: string, date: string): NonNullable<LandingLocation["fuel"]> {
+export function fuelSummary(fuel: FuelLedgerData, today: string, date: string): NonNullable<LandingLocation["fuel"]> {
   const soldDate = date < today ? date : addDays(today, -1);
   const tanks: LandingTank[] = [];
   for (const product of fuel.tank_products) {

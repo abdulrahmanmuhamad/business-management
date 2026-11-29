@@ -5,6 +5,7 @@ import {
   getMyReportEvidenceRecord,
   getEntryPhotoRecord,
   getPersonalEntryEvidenceRecord,
+  photoSensitivityAllows,
   resolvePolicyContext,
   type AuthorizedEvidenceRecord,
   type AuthenticatedPolicyContext
@@ -78,6 +79,17 @@ export function evidenceReconciliationKey(idempotencyKey: string, objectVersion:
 }
 
 export async function loadAuthorizedEvidenceRecord(
+  current: CurrentContext,
+  evidenceId: string
+): Promise<EvidenceRecord | undefined> {
+  const record = await loadEvidenceRecordByPath(current, evidenceId);
+  if (record === undefined) return undefined;
+  // Post-#227 audit F01: the payroll and fuel cost/review rule applies whichever path found the photo (own entry,
+  // uploader, report upload or the generic fallback). Downloads call this again before every chunk.
+  return await photoSensitivityAllows(policyPool(), { sessionId: current.session.session.id, evidenceId }) ? record : undefined;
+}
+
+async function loadEvidenceRecordByPath(
   current: CurrentContext,
   evidenceId: string
 ): Promise<EvidenceRecord | undefined> {

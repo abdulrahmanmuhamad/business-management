@@ -1,9 +1,13 @@
-// Audit OPS-03. `write <root> <receipts> <set>` records that a backup set passed verification.
-// `fresh <root> <receipts> <maxAgeSeconds>` exits 0 only when a complete set with a matching receipt is younger than
-// the limit. Age comes from the set's own UTC name, not the folder's modified time (which a partial or touched
-// folder also changes).
+// Audit OPS-03, post-#227 audit F12. `write <root> <receipts> <set>` records that a backup set passed verification:
+// the set's name and, for each of its three encrypted files, the exact name, length and SHA-256 (receipt v2).
+// `fresh <root> <receipts> <maxAgeSeconds>` exits 0 only when the newest set with a matching v2 receipt still has
+// exactly those three regular files with exactly those lengths and hashes, and is younger than the limit. A file that
+// was emptied, cut short, changed (even at the same size), replaced by a link, or joined by another file no longer
+// counts. Age comes from the set's own UTC name, not the folder's modified time. A v1 receipt (manifest hash only) no
+// longer counts: the next verified backup (every deploy and the daily timer) writes a v2 one.
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { lstat, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const [mode, rootArg, receiptsArg, extra] = process.argv.slice(2);
@@ -17,18 +21,33 @@ function instant(name) {
   const at = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
   return new Date(at).toISOString().replace(/[-:]/gu, "").replace(".000", "") === name.slice(0, 16) ? at : null;
 }
-async function complete(name) {
-  try { return (await readdir(join(root, name))).sort().join("\n") === artifacts.join("\n"); } catch { return false; }
-}
-async function manifestDigest(name) {
-  return createHash("sha256").update(await readFile(join(root, name, "manifest.json.age"))).digest("hex");
+
+/** The set's three files as they are now: name, length and SHA-256 (streamed), or null when the set is not exactly them. */
+async function measure(name) {
+  try {
+    const dir = join(root, name);
+    const dirInfo = await lstat(dir);
+    if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return null;
+    if ((await readdir(dir)).sort().join("\n") !== artifacts.join("\n")) return null;
+    const out = [];
+    for (const file of artifacts) {
+      const path = join(dir, file);
+      const info = await lstat(path);
+      if (!info.isFile() || info.isSymbolicLink() || info.size === 0) return null;
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(path)) hash.update(chunk);
+      out.push({ name: file, bytes: info.size, sha256: hash.digest("hex") });
+    }
+    return out;
+  } catch { return null; }
 }
 
 if (mode === "write") {
   const name = extra ?? "";
-  if (instant(name) === null || !(await complete(name))) { console.error("Backup set is not a complete set."); process.exit(1); }
+  const files = instant(name) === null ? null : await measure(name);
+  if (files === null) { console.error("Backup set is not a complete set."); process.exit(1); }
   await mkdir(receipts, { recursive: true, mode: 0o700 });
-  const body = JSON.stringify({ format: "bm-backup-verified-v1", backup_set: name, manifest_sha256: await manifestDigest(name), verified_at: new Date().toISOString() });
+  const body = JSON.stringify({ format: "bm-backup-verified-v2", backup_set: name, artifacts: files, verified_at: new Date().toISOString() });
   const tmp = join(receipts, `.${name}.tmp`);
   await writeFile(tmp, `${body}\n`, { mode: 0o600 }); await rename(tmp, join(receipts, `${name}.verified`));
   console.log(`Backup verification receipt recorded: ${name}`);
@@ -37,16 +56,22 @@ if (mode === "write") {
   const now = Date.now();
   let names = [];
   try { if ((await stat(root)).isDirectory()) names = await readdir(root); } catch { names = []; }
+  // A set named more than 5 minutes in the future (a wrong clock) is not trusted.
   const candidates = names.map((name) => ({ name, at: instant(name) }))
     .filter((c) => c.at !== null && c.at <= now + 300_000).sort((a, b) => b.at - a.at);
   for (const { name, at } of candidates) {
-    if (!(await complete(name))) continue;
     let receipt;
     try { receipt = JSON.parse(await readFile(join(receipts, `${name}.verified`), "utf8")); } catch { continue; }
-    if (receipt?.format !== "bm-backup-verified-v1" || receipt.backup_set !== name || receipt.manifest_sha256 !== await manifestDigest(name)) continue;
+    if (receipt?.format !== "bm-backup-verified-v2" || receipt.backup_set !== name || !Array.isArray(receipt.artifacts)) continue;
+    const files = await measure(name);
+    if (files === null || JSON.stringify(files) !== JSON.stringify(receipt.artifacts)) {
+      console.error(`Backup set ${name} no longer matches its verification receipt; it does not count.`);
+      continue;
+    }
     const age = Math.max(0, Math.floor((now - at) / 1000));
+    const verified = Math.max(0, Math.floor((now - Date.parse(String(receipt.verified_at))) / 1000));
     if (age > limit) { console.error(`Newest verified backup ${name} is ${age}s old (limit ${limit}s).`); process.exit(1); }
-    console.log(`Newest verified backup ${name} is ${age}s old.`); process.exit(0);
+    console.log(`Newest verified backup ${name} is ${age}s old (captured), verified ${verified}s ago; no off-host copy is checked here.`); process.exit(0);
   }
   console.error("No complete, verified backup set was found."); process.exit(1);
 } else { console.error("Mode must be write or fresh."); process.exit(2); }

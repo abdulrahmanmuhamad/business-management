@@ -6,7 +6,7 @@ import {
   addFuelLedgerPhoto, addTenantMembership, applyLocationOperationsPreset, assignLocation, claimFuelInvoiceReading, commitEntryPhotoContent, createDatabasePool, createTenantFoundation,
   databaseErrorConstraint, decideFuelPhotoReview, failFuelInvoiceReading, getEntryPhotoRecord, readFuelPhotoReview, removeFuelLedgerPhoto, listFuelInvoices, provisionIdentity, provisionTenantPrimaryOwner, readFuelInvoice, readFuelLedger,
   recordFuelLedgerDelivery, saveFuelEarnings, saveFuelInvoice, saveFuelLedgerSettings, setFuelLedgerStart, settleFuelInvoiceReading, startEntryPhotoIntake,
-  startMonthClosing, closeMonthAgain, reopenMonth, type FuelInvoiceLine
+  startMonthClosing, closeMonthAgain, reopenMonth, listOperationsPhotos, readOperationsPhoto, photoSensitivityAllows, type FuelInvoiceLine
 } from "@bm/database";
 
 // Owner, 19 Nov 2026: each delivery at a buy-and-sell station gets its invoice cost (migration 169).
@@ -268,5 +268,59 @@ describe("old delivery photos to check", () => {
     expect((await readFuelLedger(pool, { sessionId: employee, locationId: station, throughDate: today })).photos.map((item) => item.id)).toContain(photo?.id);
     const audit = await executor("SELECT details->>'previous_kind' AS before, details->>'kind' AS after FROM bm.audit_events WHERE tenant_id = $1 AND action = 'fuel.photo.reviewed'", [tenant]);
     expect(audit).toEqual([{ before: "delivery", after: "delivery" }]);
+  });
+
+  // Post-#227 audit F01 (migration 207): cost and unchecked photos follow the viewer's current role on every path,
+  // uploader or not: the Fuel list, the shared evidence record and Documents (list, counts and file).
+  it("a cost photo's uploader loses it when made an employee; an unchecked photo is not visible to its uploader", async () => {
+    const delivery = (await readFuelLedger(pool, { sessionId: owner, locationId: station, throughDate: today })).deliveries[0];
+    expect(delivery).toBeDefined();
+    const cost = await photo(manager);
+    await addFuelLedgerPhoto(pool, { sessionId: manager, locationId: station, deliveryId: delivery?.id ?? "", evidenceId: cost, kind: "cost" });
+    const mine = await photo(employee);
+    // An old delivery photo an employee added before only managers could (as migration 203 found them): waiting for review.
+    const record = (await executor("SELECT record_id FROM bm.fuel_ledger_delivery_photos WHERE tenant_id = $1 AND evidence_id = $2", [tenant, cost]))[0]?.record_id as string;
+    await executor(`INSERT INTO bm.fuel_ledger_delivery_photos (tenant_id, location_id, record_id, evidence_id, added_by, kind, needs_review)
+      SELECT $1, $2, $3, $4, s.user_id, 'delivery', true FROM bm_auth.sessions s WHERE s.id = $5`, [tenant, station, record, mine, employee]);
+    const fuelPhotos = async (sessionId: string) => {
+      const [y, m] = (delivery?.business_date ?? today).split("-").map(Number) as [number, number];
+      const days = (await listOperationsPhotos(pool, { sessionId, locationId: station, path: `fuel/${y}/${m}` })).items as { key: string }[];
+      const ids: string[] = [];
+      for (const d of days) ids.push(...((await listOperationsPhotos(pool, { sessionId, locationId: station, path: `fuel/${y}/${m}/${d.key}` })).items as { evidence_id: string }[]).map((item) => item.evidence_id));
+      return ids;
+    };
+    // While a manager: the cost photo is theirs to see everywhere.
+    expect(await getEntryPhotoRecord(pool, { sessionId: manager, evidenceId: cost })).toMatchObject({ id: cost });
+    expect(await fuelPhotos(manager)).toContain(cost);
+    expect(await readOperationsPhoto(pool, { sessionId: manager, locationId: station, evidenceId: cost })).toMatchObject({ object_id: cost });
+    // The employee who took the unchecked photo cannot open it until the owner decides.
+    expect(await getEntryPhotoRecord(pool, { sessionId: employee, evidenceId: mine })).toBeNull();
+    expect(await fuelPhotos(employee)).not.toContain(mine);
+    expect(await refused(readOperationsPhoto(pool, { sessionId: employee, locationId: station, evidenceId: mine }))).toBe("doc_missing");
+    expect(await photoSensitivityAllows(pool, { sessionId: employee, evidenceId: mine })).toBe(false);
+    // The manager is made an employee: the cost photo they uploaded is gone on every path.
+    const member = (await executor(`SELECT m.id FROM bm.tenant_memberships m JOIN bm_auth.sessions s ON s.user_id = m.user_id
+      WHERE s.id = $1 AND m.tenant_id = $2`, [manager, tenant]))[0]?.id as string;
+    await executor("UPDATE bm.tenant_memberships SET role = 'employee' WHERE tenant_id = $1 AND id = $2", [tenant, member]);
+    await executor("UPDATE bm.employee_location_assignments SET location_role = 'employee' WHERE tenant_id = $1 AND employee_membership_id = $2", [tenant, member]);
+    try {
+      expect(await getEntryPhotoRecord(pool, { sessionId: manager, evidenceId: cost })).toBeNull();
+      expect(await photoSensitivityAllows(pool, { sessionId: manager, evidenceId: cost })).toBe(false);
+      expect(await fuelPhotos(manager)).not.toContain(cost);
+      expect(await refused(readOperationsPhoto(pool, { sessionId: manager, locationId: station, evidenceId: cost }))).toBe("doc_missing");
+      // A removed cost photo keeps its restriction.
+      const costRow = (await executor("SELECT id FROM bm.fuel_ledger_delivery_photos WHERE tenant_id = $1 AND evidence_id = $2", [tenant, cost]))[0]?.id as string;
+      await removeFuelLedgerPhoto(pool, { sessionId: owner, locationId: station, photoId: costRow });
+      expect(await photoSensitivityAllows(pool, { sessionId: manager, evidenceId: cost })).toBe(false);
+      expect(await photoSensitivityAllows(pool, { sessionId: owner, evidenceId: cost })).toBe(true);
+    } finally {
+      await executor("UPDATE bm.tenant_memberships SET role = 'manager' WHERE tenant_id = $1 AND id = $2", [tenant, member]);
+      await executor("UPDATE bm.employee_location_assignments SET location_role = 'manager' WHERE tenant_id = $1 AND employee_membership_id = $2", [tenant, member]);
+    }
+    // Once the owner says it is a delivery photo, its uploader (and the station's staff) can see it again.
+    const review = (await readFuelPhotoReview(pool, { sessionId: owner, locationId: station })).items.find((item) => item.evidence_id === mine);
+    await decideFuelPhotoReview(pool, { sessionId: owner, locationId: station, photoId: review?.id ?? "", kind: "delivery" });
+    expect(await getEntryPhotoRecord(pool, { sessionId: employee, evidenceId: mine })).toMatchObject({ id: mine });
+    expect(await fuelPhotos(employee)).toContain(mine);
   });
 });

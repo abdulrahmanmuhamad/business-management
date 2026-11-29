@@ -119,6 +119,18 @@ export function getEntryPhotoRecord(pool: DatabasePool, input: {
   )).then((record) => record === null ? null : { ...record, createdAt: new Date(String(record.createdAt)) });
 }
 
+/**
+ * Post-#227 audit F01 (migration 207): the one payroll and fuel cost/review rule for a signed-in session. The web
+ * evidence loader applies it after every path, including the generic fallback, so no path serves a restricted photo.
+ */
+export function photoSensitivityAllows(pool: DatabasePool, input: { readonly sessionId: string; readonly evidenceId: string }): Promise<boolean> {
+  id(input.sessionId, "sessionId"); id(input.evidenceId, "evidenceId");
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: boolean }>("SELECT bm.photo_sensitivity_allows_session($1,$2) AS result", [input.sessionId, input.evidenceId]);
+    return result.rows[0]?.result === true;
+  });
+}
+
 async function rule(pool: DatabasePool, sql: string, values: readonly unknown[]): Promise<EntryPhotoRule> {
   return withApplicationTransaction(pool, async (client) => {
     const result = await client.query<{ result: EntryPhotoRule | null }>(sql, [...values]);

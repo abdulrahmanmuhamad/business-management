@@ -206,7 +206,18 @@ export async function documentItemDELETE(request: Request, { params }: ItemParam
 const VIEWABLE = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "video/mp4", "video/webm", "video/quicktime", "text/plain", "text/csv"]);
 export const documentViewable = (mediaType: string) => VIEWABLE.has(mediaType.toLowerCase());
 
-async function serve(request: Request, file: StoredDocumentFile): Promise<Response> {
+/**
+ * Post-#227 audit F09: `recheck` reads the file again through the same authorized SQL (session, membership, item
+ * visibility, photo rule) before every chunk and before a thumbnail is returned; when access is gone, or the stored
+ * object changed, the stream stops and storage is closed.
+ */
+async function serve(request: Request, file: StoredDocumentFile, recheck: () => Promise<StoredDocumentFile>): Promise<Response> {
+  const still = async () => {
+    const latest = await recheck();
+    if (latest.object_id !== file.object_id || latest.object_version !== file.object_version || latest.sha256 !== file.sha256) {
+      throw new Error("Document access was revoked during streaming.");
+    }
+  };
   const store = storage();
   const opened = await store.open({ tenantId: file.tenant_id, evidenceId: file.object_id, objectVersion: file.object_version,
     key: file.storage_key as Parameters<typeof store.open>[0]["key"], ...(file.provider_object_version === null ? {} : { providerObjectVersion: file.provider_object_version }) });
@@ -215,7 +226,7 @@ async function serve(request: Request, file: StoredDocumentFile): Promise<Respon
   // ?thumb=1 on a photo: a small copy for lists (owner, 18 Nov 2026). Anything that is not a JPEG/PNG/WebP photo, or
   // cannot be read, falls through to the file itself.
   if (wantsThumbnail(request) && thumbnailable(file.media_type)) {
-    const small = await photoThumbnail(opened.body);
+    const small = await photoThumbnail(opened.body, still);
     if (small !== null) return thumbnailResponse(small, { ...headers, expires: "0" });
     return error("UNAVAILABLE", 503, "This file could not be opened.");
   }
@@ -236,6 +247,7 @@ async function serve(request: Request, file: StoredDocumentFile): Promise<Respon
     async pull(controller) {
       try {
         while (true) {
+          await still();
           const next = await iterator.next();
           if (next.done || offset > end) { controller.close(); await iterator.return?.(); return; }
           const chunk = next.value, from = offset, to = offset + chunk.byteLength; offset = to;
@@ -266,7 +278,8 @@ export async function documentContentGET(request: Request, { params }: ItemParam
   const ctx = await session(request, null); if (ctx instanceof Response) return ctx;
   const itemId = uuidString((await params).itemId);
   if (itemId === null) return invalid();
-  try { return await serve(request, await readDocumentFile(policyPool(), { sessionId: ctx.sessionId, itemId })); } catch (e) { return refused(e); }
+  const read = () => readDocumentFile(policyPool(), { sessionId: ctx.sessionId, itemId });
+  try { return await serve(request, await read(), read); } catch (e) { return refused(e); }
 }
 
 /** GET ?scope=<location>&path=lottery/2026/11/14 : Operations photos by section, year, month and day. */
@@ -280,5 +293,6 @@ export async function operationsPhotoContentGET(request: Request, { params }: { 
   const ctx = await session(request, null); if (ctx instanceof Response) return ctx;
   const evidenceId = uuidString((await params).evidenceId), area = scope(new URL(request.url).searchParams.get("scope"));
   if (evidenceId === null || typeof area !== "string") return invalid();
-  try { return await serve(request, await readOperationsPhoto(policyPool(), { sessionId: ctx.sessionId, locationId: area, evidenceId })); } catch (e) { return refused(e); }
+  const read = () => readOperationsPhoto(policyPool(), { sessionId: ctx.sessionId, locationId: area, evidenceId });
+  try { return await serve(request, await read(), read); } catch (e) { return refused(e); }
 }

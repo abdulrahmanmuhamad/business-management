@@ -17,7 +17,11 @@ import {
   provisionIdentity,
   provisionTenantPrimaryOwner,
   setEntryPhotoRule,
-  startEntryPhotoIntake
+  startEntryPhotoIntake,
+  listOperationsPhotos,
+  readOperationsPhoto,
+  photoSensitivityAllows,
+  setManagerAccess
 } from "@bm/database";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -190,5 +194,41 @@ describe("Who can open a Safe Drop or Payout photo, and PNC Safe drops (migratio
         shiftAssignmentId: null, category, amount: { currency: "USD", minorUnits: "500" }, pncMachineId: null, evidenceIds: [], notes: "",
         idempotencyKey: randomUUID() })).resolves.toMatchObject({ category });
     }
+  });
+});
+
+// Post-#227 audit F01 (migration 207): a Payroll payout's photo follows current payroll access on every path,
+// including Documents, which listed and served every operations photo to any location manager.
+describe("payroll payout photos in Documents", () => {
+  it("a manager without Employee pay access cannot list, count or open another person's payroll photo", async () => {
+    const f = await fixture();
+    const managerId = randomUUID();
+    await provisionIdentity(runtime, { id: managerId, email: `pay-manager-${managerId}@example.invalid`, name: "Synthetic pay manager", emailVerified: true });
+    const ownerUser = (await inspector.query<{ user_id: string }>("SELECT user_id FROM bm_auth.sessions WHERE id=$1", [f.owner])).rows[0]?.user_id ?? "";
+    const membershipId = await addTenantMembership(runtime, { tenantId: f.tenantId, actorUserId: ownerUser, subjectUserId: managerId, role: "manager", idempotencyKey: randomUUID() });
+    await assignLocation(runtime, { tenantId: f.tenantId, actorUserId: ownerUser, membershipId, locationId: f.locationId, role: "manager", activeFrom: "2020-01-01", idempotencyKey: randomUUID() });
+    await applyLocationOperationsPreset(runtime, { sessionId: f.owner, locationId: f.locationId, membershipId, kind: "manager",
+      includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
+    const manager = await session(managerId, f.tenantId);
+    const subject = (await inspector.query<{ id: string }>(`SELECT a.id FROM bm.employee_location_assignments a
+      JOIN bm.tenant_memberships m ON m.tenant_id = a.tenant_id AND m.id = a.employee_membership_id
+      JOIN bm_auth.sessions s ON s.user_id = m.user_id WHERE s.id = $1 AND a.tenant_id = $2`, [f.employee, f.tenantId])).rows[0]?.id ?? "";
+    const photo = await cleanPhoto(f.tenantId, f.locationId, f.owner, "e");
+    await createPayout(runtime, { sessionId: f.owner, locationId: f.locationId, occurredAt: new Date().toISOString(), shiftAssignmentId: null,
+      method: "Cash", purpose: "Payroll", paySubjectId: subject, amount: { currency: "USD", minorUnits: "5000" }, evidenceIds: [photo], notes: "",
+      idempotencyKey: randomUUID() });
+    const cash = async (sessionId: string) => ((await listOperationsPhotos(runtime, { sessionId, locationId: f.locationId, path: "" })).items as { key: string; count: number }[])
+      .find((item) => item.key === "cash")?.count ?? 0;
+    // With Employee pay access the manager sees it, as before.
+    expect(await cash(manager)).toBe(1);
+    expect(await readOperationsPhoto(runtime, { sessionId: manager, locationId: f.locationId, evidenceId: photo })).toMatchObject({ object_id: photo });
+    await setManagerAccess(runtime, { sessionId: f.owner, locationId: f.locationId, membershipId, area: "pay", on: false });
+    expect(await cash(manager)).toBe(0);
+    await expect(readOperationsPhoto(runtime, { sessionId: manager, locationId: f.locationId, evidenceId: photo })).rejects.toMatchObject({ constraint: "doc_missing" });
+    expect(await getEntryPhotoRecord(runtime, { sessionId: manager, evidenceId: photo })).toBeNull();
+    expect(await photoSensitivityAllows(runtime, { sessionId: manager, evidenceId: photo })).toBe(false);
+    // The owner, who attached it, still opens it.
+    expect(await cash(f.owner)).toBe(1);
+    expect(await photoSensitivityAllows(runtime, { sessionId: f.owner, evidenceId: photo })).toBe(true);
   });
 });

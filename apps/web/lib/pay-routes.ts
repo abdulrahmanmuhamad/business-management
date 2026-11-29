@@ -1,3 +1,4 @@
+import { payClosedMonthMessage } from "./month-closed";
 import {
   databaseErrorCode, databaseErrorConstraint, decideAdvance, readMyPay, readPayAdvances, readPayPerson, readPaySettings, readTeamPay,
   readPayPeriodsForOperations, recordAdvancePaidBack, recordPay, recordPayFromOperations, savePaySettings, setPayRate, setPaySchedule, type PayFrequency, type PayMode
@@ -29,6 +30,7 @@ function refused(value: unknown): Response {
   if (constraint === "pay_advance_overage") return error("STATE_CONFLICT", 409, "That is more than is left on the advance.");
   if (constraint === "pay_advance_not_open") return error("STATE_CONFLICT", 409, "This advance is not open any more. Reload.");
   if (constraint === "pay_rate_closed_month") return error("STATE_CONFLICT", 409, `This rate would change ${detail ?? "a closed month"}. The owner reopens it first (Reports, Months).`);
+  if (constraint === "pay_closed_month_effect") return error("STATE_CONFLICT", 409, payClosedMonthMessage(detail ?? "a closed month"));
   if (constraint === "pay_not_a_period") return error("INVALID_FIELDS", 422, "That is not one of this person's pay periods. Reload and pick the period again.");
   if (constraint === "pay_period_overlaps_paid") return error("STATE_CONFLICT", 409, "Part of this period was already paid under the old pay schedule. Ask the owner.");
   if (constraint === "pay_needs_schedule") return error("STATE_CONFLICT", 409, "This person has no pay schedule yet. Ask the owner to set one in Team Pay.");

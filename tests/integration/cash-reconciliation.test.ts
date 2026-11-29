@@ -14,6 +14,7 @@ const envFile = resolve(process.cwd(), ".env");
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const pool = createDatabasePool(process.env.TEST_DATABASE_URL ?? "");
 const workerPool = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? "");
+const inspect = createDatabasePool(process.env.TEST_MIGRATION_DATABASE_URL ?? "");
 const tenant = randomUUID(), legalEntity = randomUUID(), location = randomUUID();
 let ownerUser = "", owner = "", manager = "", managerMembership = "", worker = "", locationB = "";
 const refused = (constraint: string) => expect.objectContaining({ constraint });
@@ -65,7 +66,7 @@ beforeAll(async () => {
   ({ session: manager, membership: managerMembership } = await member("Manny", "manager"));
   worker = (await member("Wendy", "employee")).session;
 });
-afterAll(async () => { await Promise.all([pool.end(), workerPool.end()]); });
+afterAll(async () => { await Promise.all([pool.end(), workerPool.end(), inspect.end()]); });
 
 describe("cash reconciliation", () => {
   let pickedPhoto = "", firstPickup = "";
@@ -263,5 +264,30 @@ describe("cash reconciliation", () => {
     // Same id at another station is another request: refused.
     await expect(pickup(manager, 300, { requestId: auto, locationId: locationB })).rejects.toMatchObject({ code: expect.stringMatching(/^BM40[349]$/u) });
     expect((await read()).ones?.balance).toBe(before - 1_000);
+  });
+
+  // Post-#227 audit FIN-F remainder (migration 215): a repeat answers with the request's own saved receipt, even after
+  // other pickups changed the balance; the page's balances come from a fresh read alongside it.
+  it("answers a repeated pickup with its own saved receipt after other changes", async () => {
+    await drop("Liquid Cash", 3_000);
+    const id = randomUUID();
+    const first = await pickup(manager, 400, { requestId: id });
+    expect(first.receipt).toMatchObject({ status: "saved", request_id: id, kind: "pickup", money: "ones", amount_cents: 400 });
+    await pickup(manager, 250);
+    const again = await pickup(manager, 400, { requestId: id });
+    expect(again.receipt).toEqual(first.receipt);
+    expect(again.ones?.balance).toBe((await read()).ones?.balance);
+    expect(again.ones?.balance).toBe((first.ones?.balance ?? 0) - 250);
+    // One movement for the request, whatever the repeats.
+    const moved = await inspect.query<{ n: number }>("SELECT count(*)::int AS n FROM bm.cash_movements WHERE id = $1", [id]);
+    expect(moved.rows[0]?.n).toBe(1);
+  });
+  it("answers a request saved before receipts were kept with a marked legacy answer", async () => {
+    await drop("Liquid Cash", 1_000);
+    const id = randomUUID();
+    await pickup(manager, 100, { requestId: id });
+    await inspect.query("UPDATE bm.cash_requests SET response = NULL, response_format = NULL, completed_at = NULL WHERE request_id = $1", [id]);
+    const again = await pickup(manager, 100, { requestId: id });
+    expect(again.receipt).toMatchObject({ status: "saved", request_id: id, provenance: "legacy_replay" });
   });
 });

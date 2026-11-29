@@ -65,12 +65,24 @@ export const saveCashWeekendSettings = (pool: DatabasePool, input: Place & { rea
     [input.sessionId, input.locationId, input.mode, input.auto, input.expectedVersion]);
 export const saveCashManagerAccess = (pool: DatabasePool, input: Place & { readonly membershipId: string; readonly allowed: boolean }) =>
   call<CashPage>(pool, "SELECT bm.cash_manager_access($1,$2,$3,$4) AS result", [input.sessionId, input.locationId, input.membershipId, input.allowed]);
-export const recordCashPickup = (pool: DatabasePool, input: Place & { readonly requestId: string; readonly kind: CashKind; readonly cents: number;
+/**
+ * The saved answer of a pickup or weekend conversion (migration 215): what was saved, kept with the request. A repeat
+ * of the same request gets exactly this back; a request saved before receipts were kept gets provenance "legacy_replay".
+ */
+export interface CashReceipt {
+  readonly status: "saved"; readonly request_id: string; readonly kind?: "pickup" | "convert"; readonly location?: string; readonly money?: CashKind;
+  readonly amount_cents?: number; readonly occurred_at?: string; readonly pnc_date?: string; readonly recorded_at?: string;
+  readonly provenance?: "legacy_replay"; readonly answered_at?: string;
+}
+/** Post-#227 audit (FIN-F): the command's saved receipt, plus the cash page read fresh afterwards for the balances. */
+const withFreshPage = async (pool: DatabasePool, input: Place, receipt: CashReceipt): Promise<CashPage & { readonly receipt: CashReceipt }> =>
+  ({ ...await readCash(pool, input), receipt });
+export const recordCashPickup = async (pool: DatabasePool, input: Place & { readonly requestId: string; readonly kind: CashKind; readonly cents: number;
   readonly full: boolean; readonly at: string | null; readonly note: string | null; readonly photo: string | null }) =>
-  call<CashPage>(pool, "SELECT bm.cash_pickup($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9) AS result",
-    [input.sessionId, input.requestId, input.locationId, input.kind, input.cents, input.full, input.at, input.note, input.photo]);
-export const convertCashWeekend = (pool: DatabasePool, input: Place & { readonly requestId: string; readonly note: string | null }) =>
-  call<CashPage>(pool, "SELECT bm.cash_convert($1,$2,$3,$4) AS result", [input.sessionId, input.requestId, input.locationId, input.note]);
+  withFreshPage(pool, input, await call<CashReceipt>(pool, "SELECT bm.cash_pickup($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9) AS result",
+    [input.sessionId, input.requestId, input.locationId, input.kind, input.cents, input.full, input.at, input.note, input.photo]));
+export const convertCashWeekend = async (pool: DatabasePool, input: Place & { readonly requestId: string; readonly note: string | null }) =>
+  withFreshPage(pool, input, await call<CashReceipt>(pool, "SELECT bm.cash_convert($1,$2,$3,$4) AS result", [input.sessionId, input.requestId, input.locationId, input.note]));
 export const undoCashMovement = (pool: DatabasePool, input: Session & { readonly movementId: string; readonly reason: string }) =>
   call<{ status: "undone"; id: string }>(pool, "SELECT bm.cash_undo($1,$2,$3) AS result", [input.sessionId, input.movementId, input.reason]);
 export const readCashTransfers = (pool: DatabasePool, input: Session & { readonly from: string; readonly to: string; readonly cancelled: boolean }) =>

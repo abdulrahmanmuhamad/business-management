@@ -27,7 +27,8 @@ it('capture never contacts real recipients; stored receipt has constant preview 
 });
 it('configured push uses verified VAPID audience/signature, an empty wake-up body, allowed origins, and bounded acceptance semantics',async()=>{
  const key=createECDH('prime256v1');key.generateKeys();const publicBytes=key.getPublicKey(),publicKey=publicBytes.toString('base64url');
- const config={publicKey,privateKey:key.getPrivateKey().toString('base64url'),subject:'mailto:synthetic@example.invalid',origins:['https://push.example.invalid']};
+ // getPrivateKey() drops leading zero bytes (about 1 run in 256): pad to the 32 bytes a P-256 key has.
+ const config={publicKey,privateKey:Buffer.from(key.getPrivateKey().toString('hex').padStart(64,'0'),'hex').toString('base64url'),subject:'mailto:synthetic@example.invalid',origins:['https://push.example.invalid']};
  const calls:{url:string;init:RequestInit}[]=[],transport=createPushNotificationTransport(config,async(url,init)=>{calls.push({url,init});return new Response(null,{status:201});});
  const input={id:randomUUID(),channel:'push' as const,email:null,subscription:{endpoint:'https://push.example.invalid/synthetic',keys:{p256dh:'B'.repeat(87),auth:'a'.repeat(22)}}};
  expect(await transport.send(input)).toBe('accepted');expect(calls).toHaveLength(1);expect(calls[0]?.init.body).toBeUndefined();

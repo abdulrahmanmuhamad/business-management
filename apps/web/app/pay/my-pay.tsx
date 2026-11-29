@@ -14,8 +14,17 @@ function PeriodLine({ row }: { readonly row: PayRow }) {
 
 const worked = (row: PayRow) => row.paid_seconds !== "0" || row.paid_minor !== "0";
 
+/** Base days + overtime extra + rounding = the total, in whole cents (post-#227 audit F16). */
+export function payAddsUp(earnedMinor: string, dayMinors: readonly string[], premiumMinor: string | undefined): { readonly premium: bigint; readonly rounding: bigint } {
+  const base = dayMinors.reduce((sum, value) => sum + BigInt(value), 0n), total = BigInt(earnedMinor);
+  // Older answers have no premium of their own: everything over the days is the overtime extra.
+  const premium = premiumMinor === undefined ? total - base : BigInt(premiumMinor);
+  return { premium, rounding: total - base - premium };
+}
+
 function Place({ item }: { readonly item: MyPayItem }) {
   const row = item.current, overtime = Number(row.overtime_seconds) > 0;
+  const adds = payAddsUp(row.earned_minor, item.days.map((day) => day.earned_minor), row.overtime_premium_minor);
   if (!row.is_period) return <section className="my-pay__card my-pay__card--quiet" aria-label={`Pay at ${row.location_name}`}>
     <h2>{row.location_name}</h2>
     <p>Your pay schedule isn&apos;t set yet, so there is no pay day to show. This week so far: <strong>{hoursText(row.paid_seconds)}</strong>{row.rate ? <> at {rateText(row.rate)} an hour</> : null}.</p>
@@ -30,7 +39,12 @@ function Place({ item }: { readonly item: MyPayItem }) {
     <section className="my-pay__card" aria-label="How it adds up">
       <h2>How it adds up</h2>
       {item.days.length === 0 ? <p className="field-note">No hours yet in this pay period.</p> : <ul className="my-pay__days">{item.days.map((day) =>
-        <li key={day.date}><span>{shortDate(day.date, true)}</span><span>{hoursText(day.paid_seconds)}</span><strong>{dollars(day.earned_minor)}</strong></li>)}</ul>}
+        <li key={day.date}><span>{shortDate(day.date, true)}</span><span>{hoursText(day.paid_seconds)}</span><strong>{dollars(day.earned_minor)}</strong></li>)}
+        {/* Post-#227 audit F16: the days are base pay; the overtime extra is worked out per Monday-to-Sunday week, and any
+            rounding cent is shown, so these lines add up to the total above exactly. */}
+        {adds.premium !== 0n && <li className="my-pay__extra"><span>Overtime extra</span><span>{hoursText(row.overtime_seconds)}</span><strong>{dollars(adds.premium.toString())}</strong></li>}
+        {adds.rounding !== 0n && <li className="my-pay__extra"><span>Rounding</span><span /><strong>{dollars(adds.rounding.toString())}</strong></li>}
+        <li className="my-pay__total"><span>Total</span><span /><strong>{dollars(row.earned_minor)}</strong></li></ul>}
       {(item.payments ?? []).filter((payment) => payment.period_end === row.period_end).map((payment) =>
         <div key={payment.at} className="my-pay__payment"><span>Paid {shortDate(payment.at.slice(0, 10), true)} · {payment.method.toLowerCase()}</span><span>−{dollars(payment.amount_minor)}</span></div>)}
       <p className="field-note">Your rate: {rateText(row.rate)} an hour at {row.location_name}. {scheduleText(row.schedule)}. Approved extra time is added to the pay period it falls in.</p>

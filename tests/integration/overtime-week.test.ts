@@ -7,6 +7,7 @@ import {
   provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPaySettings, reopenMonth as reopenMonthNow, savePaySettings, setPayRate, startMonthClosing
 } from "@bm/database";
 import { keepClosedMonthCopies } from "./month-copy-worker";
+import { payAddsUp } from "../../apps/web/app/pay/my-pay";
 // Migration 209: the closed version is kept before a reopening; run the month-copy worker first, as the app does.
 const reopenMonth = async (...args: Parameters<typeof reopenMonthNow>) => { await keepClosedMonthCopies(copyWorker); return reopenMonthNow(...args); };
 
@@ -87,6 +88,10 @@ describe("overtime by the Monday-to-Sunday week", () => {
     // 56 × $15 = $840, plus 16 × $15 × 0.5 = $120.
     expect(all?.earned_minor).toBe("96000");
     expect(all?.days.filter((d) => d.overtime_seconds !== "0").map((d) => d.date)).toEqual(["2026-11-21", "2026-11-22"]);
+    // Post-#227 audit F16 (migration 211): the days add up to $840 base; the $120 premium is returned on its own.
+    expect((all as unknown as { overtime_premium_minor: string }).overtime_premium_minor).toBe("12000");
+    expect(payAddsUp(all?.earned_minor ?? "0", (all?.days ?? []).map((d) => (d as unknown as { earned_minor: string }).earned_minor),
+      (all as unknown as { overtime_premium_minor: string }).overtime_premium_minor)).toEqual({ premium: 12000n, rounding: 0n });
   });
   it("any split of the week adds up to the same overtime and pay", async () => {
     for (const cut of ["2026-11-16", "2026-11-18", "2026-11-19", "2026-11-21"]) {

@@ -23,6 +23,8 @@ export interface PayRow {
   readonly has_rate: boolean;
   readonly paid_seconds: string;
   readonly overtime_seconds: string;
+  /** The range's overtime premium on its own (migration 211); missing in older answers. */
+  readonly overtime_premium_minor?: string;
   readonly rate_missing: boolean;
   readonly currency: string;
   readonly earned_minor: string;

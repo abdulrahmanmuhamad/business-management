@@ -58,7 +58,7 @@ async function context(request: Request, params: Params["params"]) {
     || (recordId !== undefined && uuidString(recordId) === null)) return failure({ code: "BM404" });
   if (value.policy.supportGrantId !== undefined) return failure({ code: "BM404" });
   const role = value.policy.membership?.role;
-  return { sessionId: value.session.session.id, locationId, deliveryId, photoId, recordId, owner: role === "primary_owner" || role === "partner" };
+  return { sessionId: value.session.session.id, userId: value.session.user.id, locationId, deliveryId, photoId, recordId, owner: role === "primary_owner" || role === "partner" };
 }
 async function body(request: Request): Promise<Record<string, unknown> | null> {
   if (new URL(request.url).searchParams.size !== 0 || !posJsonRequest(request)) return null;
@@ -277,7 +277,7 @@ export async function fuelLedgerExportGET(request: Request, { params }: Params) 
   if ([...query.keys()].some((key) => !["month", "product", "format"].includes(key)) || !isMonth(month) || !isProduct(product)
     || (format !== "pdf" && format !== "csv")) return invalid();
   // Audit PERF-EXPORT-01 / PERF-HISTORY-01: the month (from the day before it) inside the export budget.
-  try { return await withExportBudget(ctx.sessionId, request.signal, async () => {
+  try { return await withExportBudget(ctx.userId, request.signal, async () => {
     const data: FuelLedgerData = await readFuelLedgerSummary(policyPool(), { sessionId: ctx.sessionId, locationId: ctx.locationId,
       fromDate: addDays(`${month}-01`, -1), throughDate: lastDay(month) });
     const result = ledgerMonth(data, product, month);

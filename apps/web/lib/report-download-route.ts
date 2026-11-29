@@ -6,6 +6,7 @@ import {uuidString} from './api-security';
 import {reportContext,reportError,reportFailure} from './report-routes';
 import {collectReportDays,presentReport,reportIdentity,reportColumns,lineCells,type CashLabels,type ReportRevision,type ReportDay,type ReportDocument} from './report-presentation';
 import {renderReportCsv,renderReportExcel,renderReportPdf,UnsupportedReportPdfText} from './report-renderers';
+import {exportRefusedResponse,withExportBudget} from './export-budget';
 type Context=Exclude<Awaited<ReturnType<typeof reportContext>>,Response>;
 export function canExportReport(c:Context,report:ReportRevision){return c.policy.membership?.role!=='employee'&&report.location_ids.every(locationId=>authorize(c.policy,{locationId,feature:'financial_reports',action:'export',fields:['reports.*']}).allowed);}
 const escape=(text:string)=>text.replace(/[&<>"']/gu,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]??c));
@@ -15,7 +16,8 @@ export async function reportDownloadGET(request:Request,context:{params:Promise<
  const {reportId}=await context.params,q=new URL(request.url).searchParams,format=q.get('format');
  if(!uuidString(reportId))return reportError('NOT_FOUND',404);
  if(q.size!==1||q.getAll('format').length!==1||!format||!['pdf','xlsx','csv','print'].includes(format))return reportError('INVALID_REQUEST',400);
- try{
+ // Post-#227 audit F07: operational report files are prepared inside the shared export budget, by user.
+ try{return await withExportBudget(c.session.user.id,request.signal,async()=>{
   const session=posSession(c),read=()=>readOperationalReport<ReportRevision>(policyPool(),{...session,kind:'report',id:reportId});
   const revision=await read();if(!canExportReport(c,revision))return reportError('NOT_FOUND',404);
   const days=await collectReportDays(revision,after=>readOperationalReport<{report_id:string;items:ReportDay[];next_ordinal:string|null}>(policyPool(),{...session,kind:'rows',id:reportId,afterOrdinal:after,limit:100}));
@@ -38,5 +40,5 @@ export async function reportDownloadGET(request:Request,context:{params:Promise<
   const types:Record<string,string>={pdf:'application/pdf',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',csv:'text/csv; charset=utf-8',print:'text/html; charset=utf-8'};
   const filename=`operational-report-${reportId}-r${revision.version}.${format==='print'?'html':format}`;
   return new Response(new Uint8Array(body),{headers:{'content-type':types[format]??'application/octet-stream','content-disposition':`${format==='print'?'inline':'attachment'}; filename="${filename}"`,'cache-control':'no-store, private',pragma:'no-cache','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}});
- }catch(e){return reportFailure(e);}
+ });}catch(e){return exportRefusedResponse(e)??reportFailure(e);}
 }

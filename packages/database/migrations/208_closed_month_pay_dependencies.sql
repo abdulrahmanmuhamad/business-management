@@ -24,8 +24,11 @@ CREATE UNLOGGED TABLE bm.pay_guard_pending (
   PRIMARY KEY (txid, tenant_id, rel, from_date, through_date)
 );
 ALTER TABLE bm.pay_guard_pending OWNER TO bm_queue_executor;
--- Only the owner (the guard functions) uses it; row security is on but not forced, so the check always sees its rows.
+-- Only the guard functions (owned by bm_queue_executor) use it: row security is forced like every bm table, with the
+-- executor-only policy other executor tables use, so the check always sees its own rows and no other role sees any.
 ALTER TABLE bm.pay_guard_pending ENABLE ROW LEVEL SECURITY;
+ALTER TABLE bm.pay_guard_pending FORCE ROW LEVEL SECURITY;
+CREATE POLICY pay_guard_executor_access ON bm.pay_guard_pending TO bm_queue_executor USING (true) WITH CHECK (true);
 REVOKE ALL ON bm.pay_guard_pending FROM PUBLIC;
 
 -- Record, before a change, the pay of every closed month's part of the workweek holding day d, for this person.

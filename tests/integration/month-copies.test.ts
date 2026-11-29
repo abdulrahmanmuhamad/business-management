@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   closeMonthAgain, createDatabasePool, createTenantFoundation, inviteAccountant, listMonthCopies, processOneMonthCopy, provisionIdentity,
   provisionTenantPrimaryOwner, readFuelLedger, readMonthChanges, readMonthCopy, readMonthsOverview, redeemEnrollmentInvitation, reopenMonth,
-  saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, startMonthClosing
+  saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, startMonthClosing, withWorkerTransaction
 } from "@bm/database";
 
 // Audit FIN-D (interim), owner decisions 27 Nov 2026: each close keeps a frozen, numbered copy of the month (migration 194).
@@ -144,5 +144,44 @@ describe("frozen copies of closed months", () => {
     expect(((await readMonthChanges(pool, ownerOtp, station, earlier)).versions ?? [])[0]?.copy).toMatchObject({ provenance: "captured_later" });
     expect(await drain()).toEqual([]);
     await asExecutor("UPDATE bm.month_copy_start SET starts_at = '2020-01-01'", []);
+  });
+
+  // Post-#227 audit F02 (migration 209): reopening waits until the closed version is kept, so a version can no longer
+  // disappear when the month is reopened before the worker saved its copy.
+  it("a month closed again cannot be reopened until that version is kept, even mid-copy, and both versions stay", async () => {
+    expect(await drain()).toEqual([]);
+    const kept = async () => (await copies()).rows.filter(r => r.status === "frozen");
+    const first = await reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Fix the sold gallons", managersMayFix: false });
+    await sold(owner, 333);
+    await closeMonthAgain(pool, owner, first.reopened[0]?.id ?? "");
+    const version = Math.max(...(await kept()).map(r => r.version)) + 1;
+    const before = (await kept()).map(r => [r.version, r.profile, r.sha256]);
+    // Closed again, copy not saved yet: reopening is refused and nothing is recorded.
+    const reopenings = async () => (await inspect.query<{ n: number }>("SELECT count(*)::int AS n FROM bm.month_reopenings WHERE tenant_id = $1 AND month = $2", [tenant, month])).rows[0]?.n;
+    const count = await reopenings();
+    await expect(reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Again", managersMayFix: false }))
+      .rejects.toMatchObject({ constraint: "month_copy_pending" });
+    expect(await reopenings()).toBe(count);
+    // The worker has claimed the copy but not saved it (or it crashed): still refused.
+    const claim = await withWorkerTransaction(worker, async (client) => (await client.query<{ v: { id: string } | null }>("SELECT bm.month_copy_claim() AS v")).rows[0]?.v);
+    expect(claim).toBeTruthy();
+    await expect(reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Again", managersMayFix: false }))
+      .rejects.toMatchObject({ constraint: "month_copy_pending" });
+    // Its lease runs out; the next pass copies the version again and saves it.
+    await asExecutor("UPDATE bm.month_copies SET lease_until = clock_timestamp() - interval '1 second' WHERE tenant_id = $1 AND status = 'building'", [tenant]);
+    expect((await drain()).every(status => status === "saved")).toBe(true);
+    const after = await kept();
+    // Every profile the earlier version had (the owner's copy and the accountant's view) is kept for the new one.
+    expect(after.filter(r => r.version === version).map(r => r.profile)).toEqual(after.filter(r => r.version === version - 1).map(r => r.profile));
+    expect(after.filter(r => r.version === version).length).toBeGreaterThanOrEqual(2);
+    // The earlier versions are untouched; the new one has its own numbers.
+    expect(after.filter(r => r.version < version).map(r => [r.version, r.profile, r.sha256])).toEqual(before);
+    const ours = await readMonthCopy(pool, owner, station, month, version), previous = await readMonthCopy(pool, owner, station, month, version - 1);
+    expect(ours.intact && previous.intact).toBe(true);
+    expect(ours.sha256).not.toBe(previous.sha256);
+    // Now it reopens.
+    const second = await reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Again", managersMayFix: false });
+    await closeMonthAgain(pool, owner, second.reopened[0]?.id ?? "");
+    await drain();
   });
 });

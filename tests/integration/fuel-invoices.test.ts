@@ -6,8 +6,11 @@ import {
   addFuelLedgerPhoto, addTenantMembership, applyLocationOperationsPreset, assignLocation, claimFuelInvoiceReading, commitEntryPhotoContent, createDatabasePool, createTenantFoundation,
   databaseErrorConstraint, decideFuelPhotoReview, failFuelInvoiceReading, getEntryPhotoRecord, readFuelPhotoReview, removeFuelLedgerPhoto, listFuelInvoices, provisionIdentity, provisionTenantPrimaryOwner, readFuelInvoice, readFuelLedger,
   recordFuelLedgerDelivery, saveFuelEarnings, saveFuelInvoice, saveFuelLedgerSettings, setFuelLedgerStart, settleFuelInvoiceReading, startEntryPhotoIntake,
-  startMonthClosing, closeMonthAgain, reopenMonth, listOperationsPhotos, readOperationsPhoto, photoSensitivityAllows, type FuelInvoiceLine
+  startMonthClosing, closeMonthAgain, reopenMonth as reopenMonthNow, listOperationsPhotos, readOperationsPhoto, photoSensitivityAllows, type FuelInvoiceLine
 } from "@bm/database";
+import { keepClosedMonthCopies } from "./month-copy-worker";
+// Migration 209: the closed version is kept before a reopening; run the month-copy worker first, as the app does.
+const reopenMonth = async (...args: Parameters<typeof reopenMonthNow>) => { await keepClosedMonthCopies(worker); return reopenMonthNow(...args); };
 
 // Owner, 19 Nov 2026: each delivery at a buy-and-sell station gets its invoice cost (migration 169).
 const envFile = resolve(process.cwd(), ".env");

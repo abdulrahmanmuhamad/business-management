@@ -5,8 +5,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, assignLocation, claimAccountantMail, closeMonthAgain, recheckAccountantMail, finalAccountantMail, createDatabasePool, createTenantFoundation, databaseErrorConstraint,
   inviteAccountant, provisionIdentity, provisionTenantPrimaryOwner, readAccountantChanges, readFuelLedger, readMonthChanges, readMonthsOverview,
-  redeemEnrollmentInvitation, reopenMonth, saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, settleAccountantMail, startMonthClosing
+  redeemEnrollmentInvitation, reopenMonth as reopenMonthNow, saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, settleAccountantMail, startMonthClosing
 } from "@bm/database";
+import { keepClosedMonthCopies } from "./month-copy-worker";
+// Migration 209: the closed version is kept before a reopening; run the month-copy worker first, as the app does.
+const reopenMonth = async (...args: Parameters<typeof reopenMonthNow>) => { await keepClosedMonthCopies(worker); return reopenMonthNow(...args); };
 
 // Owner, 19 Nov 2026: a month closes 36 h after its last day; only the owner reopens it (migration 166).
 const envFile = resolve(process.cwd(), ".env");

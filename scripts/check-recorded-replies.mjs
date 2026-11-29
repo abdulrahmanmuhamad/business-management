@@ -1,0 +1,68 @@
+// Plan W12 step 6: check the /api/v1 exchanges recorded during the browser suite (scripts/contract-recorder.mjs)
+// against openapi.json. Each reply's status must be listed for its operation, its content type must be one the
+// contract lists for that status, and a JSON reply must match the schema. A JSON request that the app accepted
+// (2xx) must match the request schema.
+//
+// `node scripts/check-recorded-replies.mjs <recording.jsonl>` prints one line per mismatch and exits 1 when there is one.
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import SwaggerParser from "../packages/contracts/node_modules/@apidevtools/swagger-parser/lib/index.js";
+import Ajv2020 from "../packages/contracts/node_modules/ajv/dist/2020.js";
+import addFormats from "../packages/contracts/node_modules/ajv-formats/dist/index.js";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+export async function checkRecording(file, openapiPath = resolve(repoRoot, "packages/contracts/src/generated/openapi.json")) {
+  const document = await SwaggerParser.dereference(openapiPath, { dereference: { circular: "ignore" } });
+  const ajv = new Ajv2020({ strict: false, allErrors: true, validateFormats: true });
+  addFormats(ajv);
+  const compiled = new Map();
+  const validator = (schema) => { if (!compiled.has(schema)) compiled.set(schema, ajv.compile(schema)); return compiled.get(schema); };
+  const routes = Object.keys(document.paths).map((path) => ({
+    path, params: (path.match(/\{/gu) ?? []).length,
+    pattern: new RegExp(`^${path.replace(/[.*+?^$()|[\]\\]/gu, "\\$&").replace(/\\?\{[^}]+\\?\}/gu, "[^/]+")}$`, "u")
+  })).sort((a, b) => a.params - b.params);
+  const lines = readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const problems = new Map(), seen = new Set(), checked = { exchanges: 0, replies: 0, requests: 0 };
+  const note = (key, text) => { if (!problems.has(key)) problems.set(key, new Set()); if (problems.get(key).size < 5) problems.get(key).add(text); };
+  for (const entry of lines) {
+    const url = new URL(entry.url, "http://recorded.invalid");
+    const route = routes.find((r) => r.pattern.test(url.pathname.slice("/api/v1".length)));
+    const method = entry.method.toLowerCase();
+    if (route === undefined) { note(`${entry.method} ${url.pathname}`, "no operation in openapi.json matches this path"); continue; }
+    const operation = document.paths[route.path][method];
+    const key = `${entry.method} ${route.path}`;
+    if (operation === undefined) { if (method !== "head" && method !== "options") note(key, "no operation for this method"); continue; }
+    checked.exchanges += 1; seen.add(key);
+    // Next.js answers 405/500 on its own; a reply the route code never wrote is not part of its contract.
+    if (entry.status === 500 || entry.status === 405) continue;
+    const response = operation.responses[String(entry.status)] ?? operation.responses.default;
+    if (response === undefined) { note(key, `status ${entry.status} is not listed (listed: ${Object.keys(operation.responses).join(", ")})`); continue; }
+    const mediaType = entry.contentType.split(";")[0].trim().toLowerCase();
+    const contents = response.content ?? {};
+    const range = (type) => type.split(";")[0].trim().toLowerCase();
+    const media = Object.entries(contents).find(([type]) => range(type) === mediaType)?.[1]
+      ?? Object.entries(contents).find(([type]) => range(type).endsWith("/*") && (range(type) === "*/*" || mediaType.startsWith(range(type).slice(0, -1))))?.[1];
+    if (Object.keys(contents).length > 0 && media === undefined && mediaType !== "") note(key, `status ${entry.status}: content type ${mediaType} is not listed (listed: ${Object.keys(contents).join(", ")})`);
+    if (media?.schema !== undefined && entry.reply !== undefined && !entry.truncated) {
+      checked.replies += 1;
+      const validate = validator(media.schema);
+      if (!validate(entry.reply)) note(key, `status ${entry.status} reply: ${ajv.errorsText(validate.errors?.slice(0, 3), { separator: "; " })}`);
+    }
+    const requestSchema = operation.requestBody?.content?.["application/json"]?.schema;
+    if (requestSchema !== undefined && entry.request !== undefined && entry.status >= 200 && entry.status < 300) {
+      checked.requests += 1;
+      const validate = validator(requestSchema);
+      if (!validate(entry.request)) note(key, `accepted request: ${ajv.errorsText(validate.errors?.slice(0, 3), { separator: "; " })}`);
+    }
+  }
+  return { problems, checked, operationsSeen: seen.size };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { problems, checked, operationsSeen } = await checkRecording(process.argv[2]);
+  for (const [key, texts] of [...problems].sort(([a], [b]) => a.localeCompare(b))) for (const text of texts) console.log(`${key}: ${text}`);
+  console.log(`Recorded API exchanges: ${checked.exchanges} across ${operationsSeen} operations; ${checked.replies} JSON replies and ${checked.requests} accepted requests checked against openapi.json; ${problems.size} operations disagree.`);
+  if (problems.size > 0) process.exitCode = 1;
+}

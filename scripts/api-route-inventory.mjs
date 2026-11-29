@@ -1,8 +1,9 @@
 // Audit ARCH-01 (plan R21): the list of every API route and method the web app serves, read from the route files.
 // `node scripts/api-route-inventory.mjs` prints it as JSON; the contract check compares it with openapi.json.
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const apiRoot = join(repoRoot, "apps/web/app/api");
@@ -20,18 +21,33 @@ async function walk(dir) {
   return out;
 }
 
-/** The HTTP methods a route file exports, in every style the app uses. */
+/** Next.js route segment settings a route file may export besides its handlers. */
+export const ROUTE_SETTINGS = new Set(["runtime", "dynamic", "dynamicParams", "revalidate", "fetchCache", "preferredRegion", "maxDuration", "experimental_ppr"]);
+
+/**
+ * The exports of each route file, resolved by the TypeScript compiler the repository already uses (plan W12 step 2):
+ * named exports, aliases, `export { x as GET } from`, destructured exports and `export *` all resolve to their names.
+ */
+export function exportsOf(files, host) {
+  const program = ts.createProgram({ rootNames: files, options: { allowJs: true, noEmit: true, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, skipLibCheck: true }, host });
+  const checker = program.getTypeChecker();
+  return new Map(files.map((file) => {
+    const source = program.getSourceFile(file);
+    const symbol = source === undefined ? undefined : checker.getSymbolAtLocation(source);
+    return [file, symbol === undefined ? [] : checker.getExportsOfModule(symbol).map((item) => item.name)];
+  }));
+}
+
+/** The HTTP methods a route file's source exports (used by the unit test on in-memory sources). */
 export function routeMethods(source) {
-  const found = new Set();
-  for (const match of source.matchAll(/export\s+(?:async\s+)?function\s+(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b/gu)) found.add(match[1]);
-  for (const match of source.matchAll(/export\s+(?:const|let|var)\s+(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)\b/gu)) found.add(match[1]);
-  for (const match of source.matchAll(/export\s+const\s*\{([^}]*)\}/gu)) for (const name of match[1].split(",")) {
-    const last = name.split(":").at(-1)?.trim(); if (METHODS.includes(last)) found.add(last);
-  }
-  for (const match of source.matchAll(/export\s*\{([^}]*)\}/gu)) for (const name of match[1].split(",")) {
-    const last = name.split(/\s+as\s+/u).at(-1)?.trim(); if (METHODS.includes(last)) found.add(last);
-  }
-  return METHODS.filter((method) => found.has(method));
+  const file = "/virtual/route.ts";
+  const host = ts.createCompilerHost({});
+  const original = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, language) => name === file ? ts.createSourceFile(name, source, language, true) : original(name, language);
+  host.fileExists = (name) => name === file || ts.sys.fileExists(name);
+  host.readFile = (name) => name === file ? source : ts.sys.readFile(name);
+  const names = exportsOf([file], host).get(file);
+  return METHODS.filter((method) => names.includes(method));
 }
 
 /** "/api/v1/locations/[locationId]/x" → "/locations/{locationId}/x" (OpenAPI paths are relative to /api/v1). */
@@ -43,12 +59,16 @@ export function openapiPath(file) {
 
 export async function routeInventory() {
   const files = (await walk(apiRoot)).sort();
-  const routes = [];
-  for (const file of files) {
-    const methods = routeMethods(await readFile(file, "utf8"));
-    routes.push({ path: openapiPath(file), file: relative(repoRoot, file), methods });
-  }
-  return routes;
+  const exported = exportsOf(files);
+  return files.map((file) => {
+    const names = exported.get(file) ?? [];
+    return {
+      path: openapiPath(file), file: relative(repoRoot, file),
+      methods: METHODS.filter((method) => names.includes(method)),
+      // Anything else a route file exports is neither a handler the contract knows nor a Next.js setting.
+      unclassified: names.filter((name) => !METHODS.includes(name) && !ROUTE_SETTINGS.has(name)).sort()
+    };
+  });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

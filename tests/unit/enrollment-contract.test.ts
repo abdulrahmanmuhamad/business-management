@@ -143,12 +143,45 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("7af5a2a84761b081989b75cc25be81a667184c8b18bd71390d1e55786e075243");
+      .toBe("504a155a12059eeebb88eabdd25eb9ff94d49c3e3ba569b2c64ac1a0c0d47d62");
+    // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
+    // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
+    // traffic showed out of date are adopted the same way (x-bm-adopted-from-design). Nothing else changes.
+    const w12Parent=execFileSync('git',['show','950c85f630cef7c715567c014ee3c83c17abb721:docs/m0/contracts/openapi.json'],{maxBuffer:64*1024*1024});
+    expect(createHash('sha256').update(w12Parent).digest('hex')).toBe('7af5a2a84761b081989b75cc25be81a667184c8b18bd71390d1e55786e075243');
+    {
+      type Operation={'x-bm-contract-level'?:string;'x-bm-adopted-from-design'?:boolean;operationId?:string};
+      const current=JSON.parse(canonical.toString('utf8')) as {paths:Record<string,Record<string,Operation>>;components:{schemas:Record<string,unknown>}};
+      const parent=JSON.parse(w12Parent.toString('utf8')) as typeof current;
+      const changed=new Set<string>();
+      for (const [path,item] of Object.entries(current.paths)) for (const [method,operation] of Object.entries(item)) {
+        if (operation['x-bm-contract-level']!=='code') continue;
+        const before=parent.paths[path]?.[method];
+        expect(before, `${method} ${path}`).toBeDefined();
+        expect(before?.['x-bm-contract-level']==='inventory' || operation['x-bm-adopted-from-design']===true, `${method} ${path}`).toBe(true);
+        expect(operation.operationId).toBe(before?.operationId);
+        changed.add(`${method} ${path}`);
+      }
+      const inventory=Object.entries(parent.paths).flatMap(([path,item])=>Object.entries(item).filter(([,o])=>o['x-bm-contract-level']==='inventory').map(([method])=>`${method} ${path}`));
+      expect(inventory.filter((key)=>!changed.has(key))).toEqual([]);
+      for (const doc of [current,parent]) {
+        for (const [path,item] of Object.entries(doc.paths)) { for (const method of Object.keys(item)) if (changed.has(`${method} ${path}`)) Reflect.deleteProperty(item,method); if (Object.keys(item).length===0) Reflect.deleteProperty(doc.paths,path); }
+      }
+      for (const name of Object.keys(current.components.schemas)) if (name.startsWith('Code')) Reflect.deleteProperty(current.components.schemas,name);
+      // The invitation list item gains what the app has returned since migrations 157 and 206.
+      const invitation=current.components.schemas.UserEnrollmentInvitation as {properties:Record<string,{enum?:string[]}>};
+      expect(invitation.properties.intended_role.enum).toEqual(['employee','manager','partner','accountant']);
+      expect(invitation.properties.state.enum).toEqual(['pending','redeemed','expired','revoked','invalid']);
+      for (const name of ['invited_by','invited_by_role','location']) { expect((invitation.properties[name] as {type?:unknown}).type).toEqual(['string','null']); Reflect.deleteProperty(invitation.properties,name); }
+      invitation.properties.intended_role.enum=['employee','manager','partner'];
+      invitation.properties.state.enum=['pending','redeemed','expired','revoked'];
+      expect(current).toEqual(parent);
+    }
     // Audit ARCH-01 (28 Nov 2026) is the only change since c1de460: every served route is listed (inventory-level
     // entries), designed-only operations are flagged x-bm-implemented: false, and routes outside /api/v1 are classified.
     const archParent=execFileSync('git',['show','c1de46048217ba9fe941d8793cc0565906903a9e:docs/m0/contracts/openapi.json']);
     expect(createHash('sha256').update(archParent).digest('hex')).toBe('eb9825a106d99528dfaff1ff612086f3d4e936532bf3bcc869ca269a242f1313');
-    const withoutInventory=JSON.parse(canonical.toString('utf8'));
+    const withoutInventory=JSON.parse(w12Parent.toString('utf8'));
     const archNote=' Audit ARCH-01 (28 Nov 2026):';
     withoutInventory.info.description=withoutInventory.info.description.slice(0,withoutInventory.info.description.indexOf(archNote));
     Reflect.deleteProperty(withoutInventory,'x-bm-outside-contract');

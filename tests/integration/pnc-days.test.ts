@@ -75,6 +75,8 @@ const drop = (sessionId: string, cents: string, at: string) => db.createSafeDrop
 const notices = async (sessionId: string) => (await db.listPersonalNotifications(runtime, { sessionId })).items;
 const month = (sessionId: string, value = "2026-10") => db.readPncMonth(runtime, { sessionId, locationId: f.location, month: value });
 const dayOf = (data: db.PncMonth, date: string) => data.days.find((d) => d.date === date);
+// Migration 213: a reason is saved against the day's comparison (the exact inputs the page showed).
+const comparisonOf = async (date: string) => (await db.readPncDay(runtime, { sessionId: f.sessionId, supportGrantId: null, locationId: f.location, date })).comparison;
 
 beforeAll(async () => {
   f = await pncFixture(runtime, inspector, db, { timezone: "America/New_York" });
@@ -146,11 +148,11 @@ describe("PNC by day", () => {
     const detail = await db.personalNotification(runtime, { sessionId: f.sessionId, id: String(issues[0]?.id) }) as Record<string, unknown>;
     expect(String(detail.href)).toMatch(new RegExp(`^/operations\\?location=${f.location}&module=pnc&receipt=[0-9a-f-]{36}$`, "u"));
     expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", difference_cents: 4000 });
-    await expect(db.savePncReason(runtime, { sessionId: employee.session, locationId: f.location, date: "2026-10-14", reason: "x", expectedVersion: 0 }))
+    await expect(db.savePncReason(runtime, { sessionId: employee.session, locationId: f.location, date: "2026-10-14", reason: "x", expectedVersion: 0, expectedComparison: "0".repeat(64) }))
       .rejects.toMatchObject({ code: "BM404" });
-    await db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason: "A $40 drop was not entered", expectedVersion: 0 });
+    await db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason: "A $40 drop was not entered", expectedVersion: 0, expectedComparison: await comparisonOf("2026-10-14") });
     expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", reason: { text: "A $40 drop was not entered", by: "Synthetic BM-018 owner", version: 1 } });
-    await expect(db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason: "again", expectedVersion: 0 }))
+    await expect(db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason: "again", expectedVersion: 0, expectedComparison: await comparisonOf("2026-10-14") }))
       .rejects.toMatchObject({ constraint: "pnc_reason_version" });
   });
 
@@ -212,8 +214,9 @@ describe("PNC by day", () => {
 // Audit FIN-E (migration 196): a reason explains only the difference it was written for. UXN-01: another day's receipt
 // never completes today's PNC task.
 describe("PNC reasons follow the difference", () => {
-  const save = (reason: string, expectedVersion: number, expectedDifferenceCents?: number | null) =>
-    db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason, expectedVersion, expectedDifferenceCents });
+  const save = async (reason: string, expectedVersion: number, expectedDifferenceCents?: number | null, expectedComparison?: string) =>
+    db.savePncReason(runtime, { sessionId: f.sessionId, locationId: f.location, date: "2026-10-14", reason, expectedVersion, expectedDifferenceCents,
+      expectedComparison: expectedComparison ?? await comparisonOf("2026-10-14") });
   it("a changed difference is no longer explained by the old reason, and the notice is open again", async () => {
     expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", difference_cents: 4000 });
     await drop(f.sessionId, "1000", "2026-10-14T15:00:00.000Z");
@@ -230,8 +233,22 @@ describe("PNC reasons follow the difference", () => {
     await save("A $30 drop was not entered", 1, 3000);
     expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", reason: { version: 2, earlier: false } });
   });
+  // Post-#227 audit F06 (migration 213): a reason is bound to the exact inputs, not only to equal totals.
+  it("replacing a drop with another of the same amount leaves the reason written for an earlier difference", async () => {
+    const seen = await comparisonOf("2026-10-14");
+    const replaced = await drop(f.sessionId, "700", "2026-10-14T16:00:00.000Z");
+    await db.cancelSafeDrop(runtime, { sessionId: f.sessionId, locationId: f.location, recordId: replaced.id, expectedVersion: replaced.version,
+      cancellationReason: "Entered twice", idempotencyKey: randomUUID() });
+    await drop(f.sessionId, "700", "2026-10-14T16:05:00.000Z");
+    // The same difference as when the reason was saved, from different drops: no longer explained by it.
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", difference_cents: 2300, reason: { earlier: true } });
+    // A save against what the page showed before is refused; against the current inputs it explains the day again.
+    await expect(save("Re-checked", 2, 2300, seen)).rejects.toMatchObject({ constraint: "pnc_difference_changed" });
+    await save("A $23 drop was not entered", 2, 2300);
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", reason: { version: 3, earlier: false } });
+  });
   it("clearing a reason works (the executor can delete it)", async () => {
-    await save("", 2, 3000);
+    await save("", 3, 2300);
     expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", reason: null });
   });
   it("a receipt for another day sent during the shift does not complete today's PNC task", async () => {
@@ -240,5 +257,29 @@ describe("PNC reasons follow the difference", () => {
     expect(task).toBeDefined();
     expect(task?.date).not.toBe("2026-10-14");
     expect(task?.state).not.toBe("done");
+  });
+});
+
+// Post-#227 audit F05 (migration 213): an upload accepted in the grace time after the shift counts for that shift.
+describe("PNC upload in the grace time after a shift", () => {
+  it("shows on that shift's PNC task instead of To do", async () => {
+    const rafi = await person("Rafi");
+    // The station lets people work only on their shift, with 60 minutes' grace either side.
+    await asExecutor(f.tenant, (client) => client.query(`INSERT INTO bm.location_shift_access (tenant_id, location_id, shift_only, grace_minutes, switched_on_at, updated_by_actor_id)
+      SELECT $1, $2, true, 60, clock_timestamp() - interval '1 day', s.user_id FROM bm_auth.sessions s WHERE s.id = $3
+      ON CONFLICT (tenant_id, location_id) DO UPDATE SET shift_only = true, grace_minutes = 60, switched_on_at = clock_timestamp() - interval '1 day'`, [f.tenant, f.location, f.sessionId]));
+    // Rafi's closing shift with the PNC report ended 10 minutes ago.
+    const end = Math.floor(Date.now() / 60_000) * 60_000 - 10 * 60_000, start = end - 60 * 60_000;
+    const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/u, "Z");
+    const local = (ms: number) => new Date(ms - 5 * 3_600_000).toISOString().slice(0, 19);
+    const draft = await db.createScheduleVersion(runtime, { sessionId: f.sessionId, locationId: f.location, label: "Synthetic PNC grace", idempotencyKey: randomUUID() });
+    await db.publishScheduleVersion(runtime, { sessionId: f.sessionId, scheduleVersionId: draft.scheduleVersionId, expectedScheduleVersion: draft.version,
+      idempotencyKey: randomUUID(), assignments: [{ employeeLocationId: rafi.relation, localDate: local(start).slice(0, 10), localStartAt: local(start), localEndAt: local(end),
+        resolvedStartAt: iso(start), resolvedEndAt: iso(end), startUtcOffsetSeconds: -5 * 3600, endUtcOffsetSeconds: -5 * 3600,
+        responsibilities: ["operations", "pnc_report"], overlapApproved: false }] });
+    const sent = await submit(rafi.session);
+    expect(sent).toMatchObject({ state: "reading" });
+    const work = await db.readMyWork(runtime, { sessionId: rafi.session, locationId: f.location }) as { items: { kind: string; state: string }[] };
+    expect(work.items.find((item) => item.kind === "pnc")?.state).toBe("reading");
   });
 });

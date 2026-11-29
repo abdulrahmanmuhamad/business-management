@@ -34,6 +34,8 @@ export interface PncMonthData {
   readonly setup: boolean; readonly cutoff: string; readonly days: readonly Day[]; readonly waiting: readonly Receipt[]; readonly mine: readonly Receipt[];
 }
 interface DayDetail {
+  /** The exact inputs of the day's difference (migration 213); a reason is saved against it. */
+  readonly comparison: string;
   readonly date: string; readonly today: string; readonly starts_at: string; readonly ends_at: string; readonly receipt: Receipt | null;
   readonly drops_cents: number; readonly difference_cents: number | null;
   readonly drops: readonly { readonly at: string; readonly cents: number; readonly person: string }[];
@@ -256,7 +258,7 @@ function PncDayDialog({ base, date, timezone, cutoff, onClose, onSaved }: {
     event.preventDefault();
     if (detail === null) return;
     setBusy(true); setMessage(null);
-    try { await apiSend(`${base}/pnc-days/${date}/reason`, "PUT", { reason: reason.trim(), expected_version: detail.reason?.version ?? 0, expected_difference_cents: detail.difference_cents }, idempotencyKey("pnc-reason")); await onSaved(reason.trim() ? "Reason saved." : "Reason removed."); onClose(); }
+    try { await apiSend(`${base}/pnc-days/${date}/reason`, "PUT", { reason: reason.trim(), expected_version: detail.reason?.version ?? 0, expected_difference_cents: detail.difference_cents, expected_comparison: detail.comparison }, idempotencyKey("pnc-reason")); await onSaved(reason.trim() ? "Reason saved." : "Reason removed."); onClose(); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }

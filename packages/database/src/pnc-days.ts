@@ -65,6 +65,8 @@ export interface PncMonth {
 }
 
 export interface PncDayDetail {
+  /** The exact inputs the day's difference is worked out from (migration 213); a reason is saved against it. */
+  readonly comparison: string;
   readonly date: string;
   readonly today: string;
   readonly starts_at: string;
@@ -123,9 +125,9 @@ export const typePncReceipt = (pool: DatabasePool, input: {
 
 /** Saves (or, empty, clears) a day's reason. With expectedDifferenceCents (the difference shown), a save after it changed is refused (migration 196). */
 export const savePncReason = (pool: DatabasePool, input: { sessionId: string; locationId: string; date: string; reason: string; expectedVersion: number;
-  expectedDifferenceCents?: number | null }) =>
-  call<{ status: string }>(pool, "SELECT bm.pnc_reason_save($1,$2,$3::date,$4,$5,$6::bigint) AS result",
-    [input.sessionId, input.locationId, input.date, input.reason, input.expectedVersion, input.expectedDifferenceCents ?? null]);
+  expectedDifferenceCents?: number | null; expectedComparison: string }) =>
+  call<{ status: string }>(pool, "SELECT bm.pnc_reason_save($1,$2,$3::date,$4,$5,$6::bigint,$7) AS result",
+    [input.sessionId, input.locationId, input.date, input.reason, input.expectedVersion, input.expectedDifferenceCents ?? null, input.expectedComparison]);
 
 export const readPncSetup = (pool: DatabasePool, input: { sessionId: string; locationId: string }) =>
   call<PncSetup>(pool, "SELECT bm.pnc_setup_read($1,$2) AS result", [input.sessionId, input.locationId]);

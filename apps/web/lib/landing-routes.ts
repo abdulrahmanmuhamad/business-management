@@ -40,11 +40,20 @@ function chosen(raw: string | null, locations: readonly { id: string }[]): strin
   const id = uuidString(raw);
   return id === null || !locations.some((location) => location.id === id) ? null : [id];
 }
+/**
+ * Post-#227 audit F10: a well-formed location that is not (or no longer) the person's is a 404, not a bad request,
+ * so an open Home page sees that access was lost and clears its figures.
+ */
+function notTheirs(raw: string | null, locations: readonly { id: string }[]): Response | null {
+  const id = raw === null || raw === "all" ? null : uuidString(raw);
+  return id !== null && !locations.some((location) => location.id === id) ? error("NOT_FOUND", 404, "That location is not available to you.") : null;
+}
 
 /** GET /api/v1/landing?location=all|uuid&date=YYYY-MM-DD */
 export async function landingGET(request: Request) {
   const ctx = await context(request, "dashboard.read"); if (ctx instanceof Response) return ctx;
   const query = new URL(request.url).searchParams, date = query.get("date"), ids = chosen(query.get("location"), ctx.locations);
+  const gone = notTheirs(query.get("location"), ctx.locations); if (gone !== null) return gone;
   if (!isDate(date) || ids === null || !only(query, ["location", "date"])) return invalid();
   // PR 8: advances are read alongside the stores instead of before them.
   const started = performance.now(), timings: LandingTimings = new Map();
@@ -62,6 +71,7 @@ export async function landingGET(request: Request) {
 export async function landingSalesGET(request: Request) {
   const ctx = await context(request, "dashboard.read"); if (ctx instanceof Response) return ctx;
   const query = new URL(request.url).searchParams, grain = query.get("grain"), anchor = query.get("anchor"), compare = query.get("compare") ?? "0";
+  const gone = notTheirs(query.get("location"), ctx.locations); if (gone !== null) return gone;
   const ids = chosen(query.get("location"), ctx.locations);
   if (!["day", "month", "year"].includes(grain ?? "") || !isDate(anchor) || !["0", "1"].includes(compare) || ids === null ||
       !only(query, ["location", "grain", "anchor", "compare"])) return invalid();

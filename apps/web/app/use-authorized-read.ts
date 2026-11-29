@@ -33,18 +33,26 @@ export function useAuthorizedRead<T>(url: string,notificationContext?:string, op
     }
   }, [url, authority,notificationContext]);
   // PR 5: one background check at a time. A refresh the person asks for always runs.
-  const busy = useRef(false);
+  // Post-#227 audit F11: a signal that arrives while a read is running is kept, and one more read follows when it
+  // settles (that read may have started before the save committed). Further signals meanwhile add nothing.
+  const busy = useRef(false), pending = useRef(false);
   const background = useCallback(async () => {
-    if (busy.current || document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible') return;
+    if (busy.current) { pending.current = true; return; }
     busy.current = true;
-    try { await refresh(); } finally { busy.current = false; }
+    try {
+      do { pending.current = false; await refresh(); } while (pending.current && document.visibilityState === 'visible');
+    } finally { busy.current = false; }
   }, [refresh]);
   useEffect(() => {
-    busy.current = true;
-    void refresh().finally(() => { busy.current = false; });
+    busy.current = true; pending.current = false;
+    void refresh().finally(() => {
+      busy.current = false;
+      if (pending.current) { pending.current = false; void background(); }
+    });
     const ref = generation;
-    return () => { ref.current++; };
-  }, [refresh]);
+    return () => { ref.current++; pending.current = false; };
+  }, [refresh, background]);
   // Audit UXN-03: the page's one refresh signal (a save here or in another tab, coming back to the tab,
   // back/forward, every 30 s while on screen). Nothing runs while the page is hidden.
   const signal = useRefreshSignal();

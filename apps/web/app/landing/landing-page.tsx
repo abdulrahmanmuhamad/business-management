@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { apiGet } from '../module-client-utils';
 import { refreshAll, useRefreshSignal } from '../refresh-signal';
+import { authorityLost } from '../use-authorized-read';
 import { MyWorkCard } from '../my-work';
 import { OwnerConfirmationQueue } from '../owner-confirmation-queue';
 import { prefetchSales, SalesChart } from './sales-chart';
@@ -256,6 +257,7 @@ function AllLocations({ data, owner, version }: { readonly data: Data; readonly 
 }
 
 export function LandingPage(props: Props) {
+  const router = useRouter();
   const [date, setDate] = useState(props.initialDate), [data, setData] = useState<Data | null>(null), [problem, setProblem] = useState<string | null>(null);
   const [mode, setMode] = useState<DayMode>('today');
   const [attempt, setAttempt] = useState(0);
@@ -279,7 +281,13 @@ export function LandingPage(props: Props) {
         }
         setData(value); setProblem(null); setCheckedAt(Date.now()); setVersion((n) => n + 1);
       })
-      .catch(() => { if (live) setProblem('The overview is unavailable right now.'); });
+      .catch((error: unknown) => {
+        if (!live) return;
+        // Post-#227 audit F10: access removed or the role changed (401/403/404): clear every figure and redraw the page
+        // for the person's current access. Other failures keep the last figures with the time they were checked.
+        if (authorityLost(error)) { setData(null); setCheckedAt(0); setProblem('Your access changed. The overview was cleared.'); router.refresh(); return; }
+        setProblem('The overview is unavailable right now.');
+      });
     return () => { live = false; };
     // mode is read when the load finishes; changing it always changes the date or keeps the same day.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { apiGet } from '../module-client-utils';
+import { authorityLost } from '../use-authorized-read';
 import type { Grade, Grain, SalesBucket, SalesChart as SalesData } from '../../lib/landing-sales';
 
 /**
@@ -133,7 +134,8 @@ export function SalesChart({ location, anchor, single, full, heading, version = 
     const path = salesPath(location, grain, anchor, wantCompare);
     // The first load may use the early request made with the overview; later reloads ask again.
     void ((version <= 1 ? takeEarly(path) : undefined) ?? apiGet<SalesData>(path)).then((value) => { if (live) { setData(value); setProblem(null); } })
-      .catch(() => { if (live) setProblem('Sales are unavailable right now.'); });
+      // Post-#227 audit F10: access removed (401/403/404) clears the figures instead of keeping the last ones on screen.
+      .catch((error: unknown) => { if (!live) return; if (authorityLost(error)) { setData(null); setProblem('Access changed. Sales are no longer shown.'); } else setProblem('Sales are unavailable right now.'); });
     return () => { live = false; };
   }, [location, grain, anchor, wantCompare, version]);
 

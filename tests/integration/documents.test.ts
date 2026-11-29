@@ -255,6 +255,26 @@ describe("an upload is filed once (audit SEC209-02, migration 199)", () => {
     expect(new Set([a.id, b.id]).size).toBe(1);
     expect(await executor("SELECT 1 FROM bm.document_objects_pending WHERE tenant_id=$1 AND upload_id=$2", [tenant, up.id])).toHaveLength(0);
   });
+  // Post-#227 audit F08 (migration 214): a reservation that comes while another request is finishing waits for it, sees
+  // the upload done and adds no pending row (before, it could reserve right after the finish cleared its reservation).
+  it("a reservation during another request's finish waits, answers done and leaves nothing pending", async () => {
+    const up = await started("racing.pdf");
+    const key = `tenants/${tenant}/evidence/${up.id}/versions/1/original`;
+    await reserveDocumentUpload(pool, { sessionId: owner, uploadId: up.id, storageKey: key });
+    const first = await pool.connect();
+    try {
+      await first.query("BEGIN"); await first.query("SET LOCAL ROLE bm_app");
+      await first.query("SELECT bm.doc_upload_finish($1,$2,$3,$4,$5,$6,$7)", [owner, up.id, up.id, key, null, up.size, "a".repeat(64)]);
+      let settled = false;
+      const second = reserveDocumentUpload(pool, { sessionId: owner, uploadId: up.id, storageKey: key }).finally(() => { settled = true; });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(settled).toBe(false);
+      await first.query("COMMIT");
+      expect(await second).toMatchObject({ status: "done" });
+    } finally { first.release(); }
+    expect(await executor("SELECT 1 FROM bm.document_objects_pending WHERE tenant_id=$1 AND upload_id=$2", [tenant, up.id])).toHaveLength(0);
+    expect(await count("racing.pdf")).toBe(1);
+  });
   it("refuses a file id other than the upload's own", async () => {
     const up = await started("other-id.pdf");
     await expect(finishDocumentUpload(pool, { sessionId: owner, uploadId: up.id, objectId: randomUUID(), storageKey: "x", providerObjectVersion: null,

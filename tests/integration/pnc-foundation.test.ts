@@ -657,7 +657,8 @@ describe("MG-05 Foundation — synthetic persistence, never genuine extraction",
     // overload that checks the difference shown (bm_app).
     // Migration 213 (F05/F06) adds pnc_comparison (executor only) and the pnc_reason_save overload that checks the
     // comparison shown; the 6-argument overload is no longer granted to bm_app.
-    expect(functions.rows).toHaveLength(67);
+    // Migration 218 (CP19) adds pnc_reason_commit_check, the commit-time check of a saved reason's comparison.
+    expect(functions.rows).toHaveLength(68);
     for (const row of functions.rows) { expect(row.owner).toBe("bm_queue_executor"); expect(row.proconfig).toContain("search_path=pg_catalog"); expect(row.worker).toBe(["pnc_comparison_claim","pnc_comparison_settle","pnc_claim_next_job","pnc_settle_job","pnc_image_source","pnc_settle_image"].includes(row.proname)); expect(row.public).toBe(false); expect(row.app).toBe(!(row.proname === "pnc_reason_save" && row.pronargs === 6) && ["pnc_comparison_enqueue", "pnc_comparison_read", "pnc_configure", "pnc_capture", "pnc_resolve_candidate", "pnc_post_report", "pnc_discover", "pnc_operation_status", "pnc_candidate_operation", "pnc_site_settings",
       // PNC by day (migration 139).
       "pnc_receipt_submit", "pnc_receipt_read", "pnc_receipt_send", "pnc_receipt_type", "pnc_reason_save", "pnc_month_read", "pnc_day_read", "pnc_setup_read", "pnc_setup_save"].includes(row.proname)); }

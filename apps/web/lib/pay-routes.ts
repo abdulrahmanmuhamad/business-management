@@ -157,12 +157,14 @@ export async function payAdvancesGET(request: Request) {
   try { return success(await readPayAdvances(policyPool(), { sessionId: ctx.sessionId })); } catch (e) { return refused(e); }
 }
 
-/** POST /api/v1/pay/advances/decide (idempotency-key) { advance_id, approve } (owner only) */
+/** POST /api/v1/pay/advances/decide (idempotency-key) { advance_id, approve, expected_version? } (owner only) */
 export async function payAdvanceDecidePOST(request: Request) {
   const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
   const key = idempotencyKey(request), input = await body(request);
-  if (key === null || input === null || !keys(input, "advance_id,approve") || !isId(input.advance_id) || typeof input.approve !== "boolean") return invalid();
-  try { return success(await decideAdvance(policyPool(), { sessionId: ctx.sessionId, advanceId: input.advance_id, approve: input.approve, key })); }
+  if (key === null || input === null || !keys(input, "advance_id,approve", "expected_version") || !isId(input.advance_id) || typeof input.approve !== "boolean"
+    || (input.expected_version !== undefined && (!Number.isSafeInteger(input.expected_version) || (input.expected_version as number) < 1))) return invalid();
+  try { return success(await decideAdvance(policyPool(), { sessionId: ctx.sessionId, advanceId: input.advance_id, approve: input.approve, key,
+    ...(input.expected_version === undefined ? {} : { expectedVersion: input.expected_version as number }) })); }
   catch (e) { return refused(e); }
 }
 

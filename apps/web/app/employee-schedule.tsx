@@ -57,7 +57,8 @@ export function ScheduleWeek({ shifts, week, compact = false }: { readonly shift
   })}</div>;
 }
 
-export function EmployeeSchedule({ timezone, now, preferredLocationId }: { readonly timezone: string; readonly now: string; readonly preferredLocationId: string }) {
+/** initialDate: a day of the week to open at (a schedule notice opens the published week, post-#240 audit CP28). */
+export function EmployeeSchedule({ timezone, now, preferredLocationId, initialDate = '' }: { readonly timezone: string; readonly now: string; readonly preferredLocationId: string; readonly initialDate?: string }) {
   const schedule = usePersonalSchedule();
   const [coverageCursor, setCoverageCursor] = useState('');
   const coverage = useAuthorizedRead<PageResult>(`/api/v1/me/coverage-grants?limit=100${coverageCursor ? `&cursor=${encodeURIComponent(coverageCursor)}` : ''}`);
@@ -68,7 +69,7 @@ export function EmployeeSchedule({ timezone, now, preferredLocationId }: { reado
   const signal = useRefreshSignal();
   const clock = signal.at > 0 ? new Date(signal.at).toISOString() : now;
   const currentWeek = monday(localDate(clock, calendarTimezone));
-  const [picked, setPicked] = useState<string | null>(null), [view, setView] = useState<'auto' | 'week' | 'agenda'>('auto');
+  const [picked, setPicked] = useState<string | null>(/^\d{4}-\d{2}-\d{2}$/u.test(initialDate) ? monday(initialDate) : null), [view, setView] = useState<'auto' | 'week' | 'agenda'>('auto');
   const week = picked ?? currentWeek;
   const days = Array.from({ length: 7 }, (_, index) => ({ date: moveDate(week, index), segments: daySegments(schedule.items, moveDate(week, index)) }));
   const boundaries = calendarBoundaries(days);

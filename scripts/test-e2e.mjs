@@ -221,7 +221,7 @@ try {
   await contractRecorder.close(); contractRecorder = undefined;
   const contract = await checkRecording(contractRecording);
   for (const [key, texts] of contract.problems) for (const text of texts) console.error(`Contract: ${key}: ${text}`);
-  console.log(`Contract check: ${contract.checked.exchanges} API exchanges across ${contract.operationsSeen} operations; ${contract.checked.replies} JSON replies and ${contract.checked.requests} accepted requests checked; ${contract.problems.size} operations disagree.`);
+  console.log(`Contract check: ${contract.checked.exchanges} API exchanges across ${contract.operationsSeen} operations; ${contract.checked.validated} validated (${contract.checked.replies} JSON bodies), ${contract.checked.requests} accepted requests checked, exempt ${JSON.stringify(contract.checked.exempt)}, ${contract.checked.incomplete} incomplete; ${contract.problems.size} operations disagree.`);
   if (contract.problems.size > 0) throw new Error(`Recorded API replies disagree with openapi.json for ${contract.problems.size} operations (recording: ${contractRecording}).`);
 } catch (error) {
   errors.push(error);

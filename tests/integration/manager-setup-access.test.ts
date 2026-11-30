@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  addTenantMembership, assignLocation, createDatabasePool, createLocation, createManagerInvite, createTenantFoundation, getLocationShiftAccess,
+  addTenantMembership, assignLocation, enrollmentEmailEligible, enrollmentInvitationStatus, enrollmentTokenAllowsEmail, createDatabasePool, createLocation, createManagerInvite, createTenantFoundation, getLocationShiftAccess,
   listEnrollmentInvitations, provisionIdentity, provisionTenantPrimaryOwner, readCash, readManagerInvites, readPncSetup, readSetupChanges,
   redeemEnrollmentInvitation, revokeManagerInvite, savePncSetup, setEntryPhotoRule, setLocationAmountLimit, setLocationShiftAccess, setManagerAccess
 } from "@bm/database";
@@ -161,6 +161,36 @@ describe("delegated invitations and the store's date", () => {
     expect(await redeemEnrollmentInvitation(pool, await accept(later, "Lee"), pending.secret, randomUUID())).toEqual({ state: "unavailable" });
     await inspect.query("UPDATE bm.employee_location_assignments SET active_until = NULL WHERE tenant_id=$1 AND employee_membership_id=$2 AND location_id=$3",
       [tenant, managerMember, locA]);
+  });
+
+  // Post-#240 audit CP26, CP27 (migration 224): the public status and the sign-in code for the link follow the same check
+  // as the lists and redemption, and that check also needs the sender's own account to be active.
+  it("a link whose sender may no longer invite reads as unavailable and gets no sign-in code, including when the sender's account is suspended", async () => {
+    await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: true });
+    const email = `ms-link-${randomUUID()}@example.test`;
+    const created = await createManagerInvite(pool, { sessionId: manager, email, role: "employee", locationId: locA, expiresInHours: 24, idempotencyKey: randomUUID() });
+    const works = async () => ({
+      status: (await enrollmentInvitationStatus(pool, created.secret)) as { state?: string; recipient_label?: string },
+      token: await enrollmentTokenAllowsEmail(pool, created.secret, email),
+      code: await enrollmentEmailEligible(pool, email, { invitationSecret: created.secret }),
+      listed: (await listEnrollmentInvitations(pool, owner)).find((item) => item.id === created.id)?.state
+    });
+    expect(await works()).toMatchObject({ status: { state: "pending" }, token: true, code: true, listed: "pending" });
+    // CP26: the manager may no longer invite there.
+    await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: false });
+    const off = await works();
+    expect(off).toMatchObject({ status: { state: "unavailable" }, token: false, code: false, listed: "invalid" });
+    expect(off.status).toEqual({ available: false, state: "unavailable" });
+    await setManagerAccess(pool, { sessionId: owner, locationId: locA, membershipId: managerMember, area: "invite", on: true });
+    expect(await works()).toMatchObject({ status: { state: "pending" }, token: true, code: true, listed: "pending" });
+    // CP27: the manager's own account is suspended while the membership stays active.
+    const managerUser = (await inspect.query<{ user_id: string }>("SELECT user_id FROM bm.tenant_memberships WHERE id = $1", [managerMember])).rows[0]?.user_id;
+    await inspect.query("UPDATE bm_auth.users SET status = 'suspended' WHERE id = $1", [managerUser]);
+    try {
+      expect(await works()).toMatchObject({ status: { state: "unavailable" }, token: false, code: false, listed: "invalid" });
+      expect(await redeemEnrollmentInvitation(pool, await accept(email, "Sam"), created.secret, randomUUID())).toEqual({ state: "unavailable" });
+    } finally { await inspect.query("UPDATE bm_auth.users SET status = 'active' WHERE id = $1", [managerUser]); }
+    expect(await works()).toMatchObject({ status: { state: "pending" }, token: true, listed: "pending" });
   });
 
   it("a manager's record starts and ends by the store's own date, not the server's", async () => {

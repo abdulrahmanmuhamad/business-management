@@ -180,6 +180,9 @@ describe("POS report reminders (Phase 4 step 4b)", () => {
     const rows = await inspect.query<{ business_date: string }>(
       "SELECT business_date::text FROM bm.pos_report_reminders WHERE tenant_id=$1 AND kind='missing'", [main.tenant]);
     expect(rows.rows).toEqual([{ business_date: yesterday }]);
+    // Post-#240 audit CP21 (verification of migration 180): the older day's notice opens that day, not today.
+    const opened = await personalNotification(pool, { sessionId: main.owner.session, id: owner[0]?.id ?? "" });
+    expect(opened.href).toBe(`/pos?location=${main.location}&date=${yesterday}&tab=day`);
   });
 
   it("sends nothing where the reports are already in", async () => {

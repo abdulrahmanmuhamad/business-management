@@ -55,7 +55,8 @@ it('preserves a maximum contract-size exact aggregate across ordered Excel text 
  expect(segments.join('')).toBe(value);expect(workbook.getWorksheet('Operational report')?.getCell('F2').value).toContain('Long exact text');
 });
 it('fails oversized presentations instead of returning a silently truncated report',()=>{
- expect(()=>presentReport(revision,[{...day,location_name:'x'.repeat(10000001)}])).toThrow('exceeds bounds');
+ // Post-#240 audit CP18: an oversized report is a 413 refusal, not a server error.
+ expect(()=>presentReport(revision,[{...day,location_name:'x'.repeat(10000001)}])).toThrow(expect.objectContaining({kind:'too_large'}));
 });
 it('produces a real multipage PDF with an embedded font and no off-page text',async()=>{
  const bytes=await renderReportPdf(document);expect(bytes.subarray(0,5).toString()).toBe('%PDF-');
@@ -96,4 +97,13 @@ it('encrypts catalog continuation identity and enforces actor/filter/collection 
  expect(cursor).not.toContain(id);expect(parseCatalogCursor(secret,'actor:session:location:history',cursor)?.lastId).toBe(id);
  expect(parseCatalogCursor(secret,'other',cursor)).toBeNull();expect(parseCatalogCursor(secret,'actor:session:location:history',cursor+'x')).toBeNull();
  expect(()=>encodeCatalogCursor(secret,'scope',id,Date.now()-1)).toThrow();
+});
+
+// Post-#240 audit CP18: aborting after the first page stops before the next page is read.
+it('stops reading report pages once the download is cancelled',async()=>{
+ const r={...revision,period:'custom',through_date:'2026-04-11'},rows=Array.from({length:101},(_,i)=>({...day,business_date:new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10)}));
+ const controller=new AbortController();let reads=0;
+ const page=async(after:string)=>{reads+=1;controller.abort();return {report_id:r.id,items:rows.slice(Number(after),Number(after)+100),next_ordinal:after==='0'?'100':null};};
+ await expect(collectReportDays(r,page,controller.signal)).rejects.toMatchObject({kind:'cancelled'});
+ expect(reads).toBe(1);
 });

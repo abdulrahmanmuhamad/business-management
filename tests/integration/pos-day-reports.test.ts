@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  listOperationsPhotos, readOperationsPhoto,
   addTenantMembership, applyLocationOperationsPreset, assignLocation, claimPosReading, commitEntryPhotoContent, createDatabasePool, createScheduleVersion,
   createTenantFoundation, decidePosDoc, failPosReading, fixPosDoc, provisionIdentity, provisionTenantPrimaryOwner, publishScheduleVersion, readPosDayGallons, readPosDoc, readPosPage, readPosRange,
   readPosSetup, readSetupChanges, reviewPosDoc, savePosFuelNames, savePosSetup, settlePosReading, setManagerAccess, startEntryPhotoIntake, submitPosDoc,
@@ -514,5 +515,23 @@ describe("A new scan of an accepted POS report waits for review", () => {
       values: { ...(tillReading(-1200).values as Record<string, unknown>) } as never });
     const fixedHome = await landingLocation(pool, { sessionId: owner.session, locationId: location, date, owner: true, advances: null });
     expect(fixedHome.money?.rows.find((row) => row.key === `pos_till:${sent.id}`)).toMatchObject({ diff_cents: -1200 });
+  });
+});
+
+// Post-#240 audit CP09 (migration 220): photos of POS reports sent the current way are in Documents, under POS on the
+// report's business day, for the people who may see them.
+describe("POS report photos in Documents", () => {
+  it("lists and opens a new POS day report's photo under POS on its day", async () => {
+    const date = localIso(Date.now() - 3 * 86_400_000).slice(0, 10);
+    const shot = await photo(manager);
+    await day(manager, date, [shot]);
+    const [y, m, d] = date.split("-").map(Number);
+    const sections = (await listOperationsPhotos(pool, { sessionId: owner.session, locationId: location, path: "" })).items as { key: string; count: number }[];
+    expect(sections.find((s) => s.key === "pos")?.count ?? 0).toBeGreaterThan(0);
+    const listed = await listOperationsPhotos(pool, { sessionId: owner.session, locationId: location, path: `pos/${y}/${m}/${d}` });
+    expect(JSON.stringify(listed)).toContain(shot);
+    expect(await readOperationsPhoto(pool, { sessionId: owner.session, locationId: location, evidenceId: shot })).toMatchObject({ object_id: shot });
+    // An employee who did not add it does not see it.
+    expect(JSON.stringify(await listOperationsPhotos(pool, { sessionId: other.session, locationId: location, path: `pos/${y}/${m}/${d}` }).catch(() => ({})))).not.toContain(shot);
   });
 });

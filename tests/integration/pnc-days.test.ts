@@ -233,22 +233,28 @@ describe("PNC reasons follow the difference", () => {
     await save("A $30 drop was not entered", 1, 3000);
     expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", reason: { version: 2, earlier: false } });
   });
-  // Post-#227 audit F06 (migration 213): a reason is bound to the exact inputs, not only to equal totals.
+  // Post-#227 audit F06 (migration 213): a reason is bound to the exact inputs, not only to equal totals. Post-#240 audit
+  // test follow-up: the reason is saved first, then only the drop's identity changes (same amount, so same totals).
   it("replacing a drop with another of the same amount leaves the reason written for an earlier difference", async () => {
+    const added = await drop(f.sessionId, "700", "2026-10-14T16:00:00.000Z");
+    await save("A $23 drop was not entered", 2, 2300);
+    const before = dayOf(await month(f.sessionId), "2026-10-14");
+    expect(before).toMatchObject({ status: "explained", difference_cents: 2300, reason: { version: 3, earlier: false } });
     const seen = await comparisonOf("2026-10-14");
-    const replaced = await drop(f.sessionId, "700", "2026-10-14T16:00:00.000Z");
-    await db.cancelSafeDrop(runtime, { sessionId: f.sessionId, locationId: f.location, recordId: replaced.id, expectedVersion: replaced.version,
+    await db.cancelSafeDrop(runtime, { sessionId: f.sessionId, locationId: f.location, recordId: added.id, expectedVersion: added.version,
       cancellationReason: "Entered twice", idempotencyKey: randomUUID() });
     await drop(f.sessionId, "700", "2026-10-14T16:05:00.000Z");
-    // The same difference as when the reason was saved, from different drops: no longer explained by it.
-    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", difference_cents: 2300, reason: { earlier: true } });
+    // Totals unchanged, inputs changed: no longer explained by that reason.
+    const after = dayOf(await month(f.sessionId), "2026-10-14");
+    expect(after).toMatchObject({ status: "difference", difference_cents: before?.difference_cents, reason: { earlier: true } });
+    expect(await comparisonOf("2026-10-14")).not.toBe(seen);
     // A save against what the page showed before is refused; against the current inputs it explains the day again.
-    await expect(save("Re-checked", 2, 2300, seen)).rejects.toMatchObject({ constraint: "pnc_difference_changed" });
-    await save("A $23 drop was not entered", 2, 2300);
-    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", reason: { version: 3, earlier: false } });
+    await expect(save("Re-checked", 3, 2300, seen)).rejects.toMatchObject({ constraint: "pnc_difference_changed" });
+    await save("A $23 drop was not entered", 3, 2300);
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "explained", reason: { version: 4, earlier: false } });
   });
   it("clearing a reason works (the executor can delete it)", async () => {
-    await save("", 3, 2300);
+    await save("", 4, 2300);
     expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", reason: null });
   });
   it("a receipt for another day sent during the shift does not complete today's PNC task", async () => {
@@ -257,6 +263,31 @@ describe("PNC reasons follow the difference", () => {
     expect(task).toBeDefined();
     expect(task?.date).not.toBe("2026-10-14");
     expect(task?.state).not.toBe("done");
+  });
+});
+
+// Post-#240 audit CP19 (migration 218): a reason save and a receipt replacement for the same day are serialized. The
+// receipt waits for the save to commit, so the save never answers success for inputs already replaced; after the
+// replacement the reason no longer fits and the day shows its difference again.
+describe("a reason save and a receipt replacement at the same moment", () => {
+  it("the replacement waits for the save; the reason then shows as written for earlier inputs", async () => {
+    const unread = await read(await submit(f.sessionId), null);
+    const comparison = await comparisonOf("2026-10-14");
+    const difference = dayOf(await month(f.sessionId), "2026-10-14")?.difference_cents ?? null;
+    const held = await runtime.connect();
+    let typed = false;
+    try {
+      await held.query("BEGIN; SET LOCAL ROLE bm_app");
+      await held.query("SELECT bm.pnc_reason_save($1,$2,$3::date,$4,$5,$6,$7)", [f.sessionId, f.location, "2026-10-14", "Race", 0, difference, comparison]);
+      const typing = db.typePncReceipt(runtime, { sessionId: f.sessionId, locationId: f.location, receiptId: unread.id, expectedVersion: unread.version,
+        date: "2026-10-14", cents: 99_999 }).then((value) => { typed = true; return value; });
+      await new Promise((ok) => setTimeout(ok, 800));
+      expect(typed).toBe(false);
+      await held.query("COMMIT");
+      await typing;
+    } finally { await held.query("ROLLBACK").catch(() => undefined); held.release(); }
+    expect(typed).toBe(true);
+    expect(dayOf(await month(f.sessionId), "2026-10-14")).toMatchObject({ status: "difference", reason: { text: "Race", earlier: true } });
   });
 });
 

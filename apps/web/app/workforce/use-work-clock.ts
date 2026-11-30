@@ -119,7 +119,7 @@ export function useWorkClock(enabled = true) {
       await apiSend("/api/v1/me/unscheduled-work", "POST", { employee_location_id: stopped.employee_location_id, starts_at: stopped.started_at,
         ends_at: stopped.stopped_at, breaks, reason: "Worked under temporary coverage (clocked in and out)." }, key);
     } else {
-      const record = shiftRecordFromClock(stopped, Date.now());
+      const record = shiftRecordFromClock(stopped);
       if (record === null) throw new Error("There is no shift time to save yet. Discard this clock if you clocked in by mistake.");
       await apiSend("/api/v1/me/time-logs", "POST", { employee_location_id: stopped.employee_location_id, shift_assignment_id: stopped.source_id,
         starts_at: record.startsAt, ends_at: record.endsAt, breaks: record.breaks, notes: "" }, key);

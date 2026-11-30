@@ -1,0 +1,11 @@
+{
+  "$comment": "Reviewed request-body rules the code probe cannot read (post-#240 audit CP14, plan R09). scripts/api-contract-from-code.mjs merges each entry into the generated request schema. Keep each entry equal to the constants the route validates with; tests/unit/request-rules.test.ts fails until both agree.",
+  "POST /months/reopen": {
+    "required": ["locationId", "managersMayFix", "month", "reason"],
+    "properties": {
+      "locationId": { "type": ["string", "null"], "format": "uuid", "description": "One station, or null for every station. Required; null is allowed." },
+      "month": { "type": "string", "pattern": "^\\d{4}-\\d{2}-01$", "description": "The first day of the month (YYYY-MM-01)." },
+      "reason": { "type": "string", "maxLength": 500, "description": "Why it is reopened. At least 3 characters after trimming is a business rule (400 from the database)." }
+    }
+  }
+}

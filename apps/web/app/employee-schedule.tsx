@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiGet, type PageResult } from './module-client-utils';
 import { authorityLost, useAuthorizedRead } from './use-authorized-read';
+import { useRefreshSignal } from './refresh-signal';
 import { calendarBoundaries, calendarTimeLabel, calendarLabel, daySegments, localDate, locationColor, monday, moveDate, shiftsOnDate, shiftTime, type PersonalShift } from '../lib/employee-presentation';
 
 export function usePersonalSchedule() {
@@ -56,18 +57,24 @@ export function ScheduleWeek({ shifts, week, compact = false }: { readonly shift
   })}</div>;
 }
 
-export function EmployeeSchedule({ timezone, now, preferredLocationId }: { readonly timezone: string; readonly now: string; readonly preferredLocationId: string }) {
+/** initialDate: a day of the week to open at (a schedule notice opens the published week, post-#240 audit CP28). */
+export function EmployeeSchedule({ timezone, now, preferredLocationId, initialDate = '' }: { readonly timezone: string; readonly now: string; readonly preferredLocationId: string; readonly initialDate?: string }) {
   const schedule = usePersonalSchedule();
   const [coverageCursor, setCoverageCursor] = useState('');
   const coverage = useAuthorizedRead<PageResult>(`/api/v1/me/coverage-grants?limit=100${coverageCursor ? `&cursor=${encodeURIComponent(coverageCursor)}` : ''}`);
   const calendarTimezone = schedule.items.find(item => item.location_id === preferredLocationId)?.timezone ?? timezone;
-  const currentWeek = monday(localDate(now, calendarTimezone));
-  const [offset, setOffset] = useState(0), [view, setView] = useState<'auto' | 'week' | 'agenda'>('auto');
-  const week = moveDate(currentWeek, offset);
+  // Post-#240 audit CP23: "now" is the browser's clock, read again on every refresh signal (coming back to the tab,
+  // every 30 s), so a page left open from Sunday into Monday moves on. A week picked with the arrows stays picked;
+  // Today goes back to following the current week.
+  const signal = useRefreshSignal();
+  const clock = signal.at > 0 ? new Date(signal.at).toISOString() : now;
+  const currentWeek = monday(localDate(clock, calendarTimezone));
+  const [picked, setPicked] = useState<string | null>(/^\d{4}-\d{2}-\d{2}$/u.test(initialDate) ? monday(initialDate) : null), [view, setView] = useState<'auto' | 'week' | 'agenda'>('auto');
+  const week = picked ?? currentWeek;
   const days = Array.from({ length: 7 }, (_, index) => ({ date: moveDate(week, index), segments: daySegments(schedule.items, moveDate(week, index)) }));
   const boundaries = calendarBoundaries(days);
   return <div className="employee-workspace module-stack"><header className="employee-page-heading"><h1>My Schedule</h1><p>Your published shifts across locations. Each shift shows its location timezone.</p></header>
-    <div className="employee-calendar-toolbar"><div className="button-cluster"><button className="module-button module-button--secondary" aria-label="Previous week" onClick={() => setOffset(value => value - 7)}>←</button><strong aria-live="polite">{calendarLabel(week)} – {calendarLabel(moveDate(week, 6))}, {week.slice(0, 4)}</strong><button className="module-button module-button--secondary" aria-label="Next week" onClick={() => setOffset(value => value + 7)}>→</button><button className="module-button module-button--secondary" onClick={() => setOffset(0)}>Today</button></div>
+    <div className="employee-calendar-toolbar"><div className="button-cluster"><button className="module-button module-button--secondary" aria-label="Previous week" onClick={() => setPicked(moveDate(week, -7))}>←</button><strong aria-live="polite">{calendarLabel(week)} – {calendarLabel(moveDate(week, 6))}, {week.slice(0, 4)}</strong><button className="module-button module-button--secondary" aria-label="Next week" onClick={() => setPicked(moveDate(week, 7))}>→</button><button className="module-button module-button--secondary" onClick={() => setPicked(null)}>Today</button></div>
       <div className="button-cluster" role="group" aria-label="Schedule presentation"><button className="module-button module-button--secondary" aria-pressed={view === 'week'} onClick={() => setView('week')}>Week</button><button className="module-button module-button--secondary" aria-pressed={view === 'agenda'} onClick={() => setView('agenda')}>Agenda</button><button className="module-button module-button--secondary" disabled={schedule.loading} onClick={() => void schedule.refresh()}>Refresh schedule</button></div></div>
     {schedule.loading && <p role="status">Loading published schedule…</p>}{schedule.error && <p role="alert">{schedule.error}</p>}
     <div className={`employee-calendar employee-calendar--${view}`} aria-busy={schedule.loading}><div className="employee-calendar-agenda"><ScheduleWeek shifts={schedule.items} week={week} /></div>

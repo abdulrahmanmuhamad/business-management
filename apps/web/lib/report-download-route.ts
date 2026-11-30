@@ -6,7 +6,7 @@ import {uuidString} from './api-security';
 import {reportContext,reportError,reportFailure} from './report-routes';
 import {collectReportDays,presentReport,reportIdentity,reportColumns,lineCells,type CashLabels,type ReportRevision,type ReportDay,type ReportDocument} from './report-presentation';
 import {renderReportCsv,renderReportExcel,renderReportPdf,UnsupportedReportPdfText} from './report-renderers';
-import {exportRefusedResponse,withExportBudget} from './export-budget';
+import {checkCancelled,exportRefusedResponse,withExportBudget} from './export-budget';
 type Context=Exclude<Awaited<ReturnType<typeof reportContext>>,Response>;
 export function canExportReport(c:Context,report:ReportRevision){return c.policy.membership?.role!=='employee'&&report.location_ids.every(locationId=>authorize(c.policy,{locationId,feature:'financial_reports',action:'export',fields:['reports.*']}).allowed);}
 const escape=(text:string)=>text.replace(/[&<>"']/gu,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]??c));
@@ -20,13 +20,13 @@ export async function reportDownloadGET(request:Request,context:{params:Promise<
  try{return await withExportBudget(c.session.user.id,request.signal,async()=>{
   const session=posSession(c),read=()=>readOperationalReport<ReportRevision>(policyPool(),{...session,kind:'report',id:reportId});
   const revision=await read();if(!canExportReport(c,revision))return reportError('NOT_FOUND',404);
-  const days=await collectReportDays(revision,after=>readOperationalReport<{report_id:string;items:ReportDay[];next_ordinal:string|null}>(policyPool(),{...session,kind:'rows',id:reportId,afterOrdinal:after,limit:100}));
+  const days=await collectReportDays(revision,after=>readOperationalReport<{report_id:string;items:ReportDay[];next_ordinal:string|null}>(policyPool(),{...session,kind:'rows',id:reportId,afterOrdinal:after,limit:100}),request.signal);
   // Each location's own Safe Drop category names; a location whose names cannot be read uses the defaults.
   const labels=new Map<string,CashLabels>();
   await Promise.all(revision.location_ids.map(async locationId=>{try{labels.set(locationId,(await getCashSettings(policyPool(),{sessionId:session.sessionId,locationId})).labels);}catch{/* defaults */}}));
+  checkCancelled(request.signal);
   const document=presentReport(revision,days,labels);
-  if(document.lines.length>100000) return reportError('UNAVAILABLE',503);
-  if(request.signal.aborted)return reportError('UNAVAILABLE',503);
+  checkCancelled(request.signal);
   let body:Buffer|null=null;
   try{body=format==='pdf'?await renderReportPdf(document):format==='xlsx'?await renderReportExcel(document):format==='csv'?renderReportCsv(document):Buffer.from(renderReportPrint(document));}
   catch(e){if(!(e instanceof UnsupportedReportPdfText))throw e;}
@@ -35,7 +35,7 @@ export async function reportDownloadGET(request:Request,context:{params:Promise<
   // selected snapshot is never replaced by a new series head.
   const fresh=await reportContext(request);if(fresh instanceof Response)return fresh;
   if(fresh.session.session.id!==c.session.session.id||fresh.policy.tenantId!==c.policy.tenantId||fresh.policy.supportGrantId!==c.policy.supportGrantId||!canExportReport(fresh,revision))return reportError('NOT_FOUND',404);
-  await read();if(request.signal.aborted)return reportError('UNAVAILABLE',503);
+  await read();checkCancelled(request.signal);
   if(body===null)return reportError('PDF_TEXT_UNSUPPORTED',422);
   const types:Record<string,string>={pdf:'application/pdf',xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',csv:'text/csv; charset=utf-8',print:'text/html; charset=utf-8'};
   const filename=`operational-report-${reportId}-r${revision.version}.${format==='print'?'html':format}`;

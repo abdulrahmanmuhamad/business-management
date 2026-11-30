@@ -46,4 +46,32 @@ describe("recorded API replies against openapi.json", () => {
     expect(await problemsOf([{ method: "GET", url: "/api/v1/not-a-route", status: 404, contentType: "application/json", reply: {} }]))
       .toEqual([expect.stringMatching(/^GET \/api\/v1\/not-a-route: no operation/u)]);
   });
+  // Post-#240 audit CP13: the exchanges the earlier check passed without checking.
+  it("fails an empty reply where a JSON body is described (the empty 425)", async () => {
+    expect(await problemsOf([{ method: "POST", url: "/api/v1/months/reopen", status: 425, contentType: "application/json" }]))
+      .toEqual([expect.stringMatching(/reply is empty where a JSON body is described/u)]);
+  });
+  it("fails a reply without a content type where one is described", async () => {
+    expect(await problemsOf([{ method: "POST", url: "/api/v1/months/reopen", status: 425, contentType: "", reply: { error: "copy_pending", message: "x" } }]))
+      .toEqual([expect.stringMatching(/has no content type/u)]);
+  });
+  it("fails a JSON 500 or 405 the route wrote but the contract does not list, and counts the framework's own as exempt", async () => {
+    const { problems, checked } = await checkRecording(recording([
+      { method: "POST", url: "/api/v1/months/reopen", status: 500, contentType: "application/json", reply: { error: "boom" } },
+      { method: "GET", url: "/api/v1/months/changes", status: 405, contentType: "application/json", reply: { error: "method" } },
+      { method: "DELETE", url: "/api/v1/months/reopen", status: 405, contentType: "" },
+      { method: "POST", url: "/api/v1/months/reopen", status: 500, contentType: "text/html" }
+    ]));
+    expect([...problems.keys()].sort()).toEqual(["GET /months/changes", "POST /months/reopen"]);
+    expect(checked.exempt).toEqual({ "framework 405": 1, "framework 500": 1 });
+  });
+  it("counts a truncated or undecodable JSON reply as a failure, never as checked", async () => {
+    const { problems, checked } = await checkRecording(recording([
+      { method: "POST", url: "/api/v1/months/reopen", status: 425, contentType: "application/json", truncated: true },
+      { method: "POST", url: "/api/v1/months/reopen", status: 409, contentType: "application/json", reply: { "x-bm-unparsed": true } }
+    ]));
+    expect(checked.incomplete).toBe(1);
+    expect(checked.validated).toBe(0);
+    expect([...(problems.get("POST /months/reopen") ?? [])].join(" | ")).toMatch(/incomplete: .*too large.*\| .*not valid JSON/u);
+  });
 });

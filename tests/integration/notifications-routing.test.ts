@@ -70,6 +70,21 @@ it('real schedule publication attributes the actor and routes only personal assi
  const actors=(await owner.query("SELECT actor FROM bm.notification_inbox WHERE tenant_id=$1 AND kind='schedule_change'",[t.tenantId])).rows;
  expect(actors).toHaveLength(2);expect(actors.every(a=>a.actor.id===t.owner.userId&&a.actor.kind==='user')).toBe(true);
 });
+// Post-#240 audit CP28 (migration 225): the notice opens the published week, for the employee and the owner.
+it('a schedule notice for next week opens that week',async()=>{
+ const t=await createPosMigrationTenant(runtime,'Synthetic notification next week'),user=await db.provisionIdentity(runtime,{email:`schedule-week-${randomUUID()}@example.invalid`,name:'Synthetic next week employee',emailVerified:true});
+ const member=await db.addTenantMembership(runtime,{tenantId:t.tenantId,actorUserId:t.owner.userId,subjectUserId:user,role:'employee',idempotencyKey:randomUUID()}),assignment=await db.assignLocation(runtime,{tenantId:t.tenantId,actorUserId:t.owner.userId,membershipId:member,locationId:t.locations[0],role:'employee',activeFrom:'2020-01-01',idempotencyKey:randomUUID()});
+ const sid=randomUUID();await runtime.query(`INSERT INTO bm_auth.sessions(id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id) VALUES($1,$2,$3,clock_timestamp()+interval '1 hour','passkey',clock_timestamp(),$4)`,[sid,user,randomUUID(),t.tenantId]);
+ const day=new Date(Date.now()+9*86400000),date=day.toISOString().slice(0,10),monday=new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),day.getUTCDate()-((day.getUTCDay()+6)%7))).toISOString().slice(0,10);
+ const draft=await db.createScheduleVersion(runtime,{sessionId:t.owner.sessionId,locationId:t.locations[0],label:'Synthetic next week',idempotencyKey:randomUUID()});
+ await db.publishScheduleVersion(runtime,{sessionId:t.owner.sessionId,scheduleVersionId:draft.scheduleVersionId,expectedScheduleVersion:draft.version,assignments:[{employeeLocationId:assignment,localDate:date,localStartAt:`${date}T08:00:00`,localEndAt:`${date}T16:00:00`,resolvedStartAt:`${date}T08:00:00Z`,resolvedEndAt:`${date}T16:00:00Z`,startUtcOffsetSeconds:0,endUtcOffsetSeconds:0,responsibilities:['operations'],overlapApproved:false}],idempotencyKey:randomUUID()});
+ await drain();
+ for(const session of [sid,t.owner.sessionId]){
+  const item=required((await db.listPersonalNotifications(runtime,{sessionId:session})).items.find(i=>i.kind==='schedule_change'));
+  const detail=await db.personalNotification(runtime,{sessionId:session,id:item.id});
+  expect(detail.href).toBe(`/schedule?location=${t.locations[0]}&date=${monday}`);
+ }
+});
 it('platform role and READ_ONLY/FULL support, including expiry, never create personal business subscriptions',async()=>{
  const t=await createPosMigrationTenant(runtime,'Synthetic notification support');
  for(const mode of ['READ_ONLY','FULL'] as const){

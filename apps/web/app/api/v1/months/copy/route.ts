@@ -60,7 +60,9 @@ export async function GET(request: Request) {
     copy.missing.fuel_costs ? `Fuel deliveries with no cost: ${copy.missing.fuel_costs}` : ""].filter(Boolean);
   const readMe = [`${copy.location.name} · ${label} · version ${copy.version}${copy.provisional ? " (provisional)" : ""}`, "",
     `Closed: ${stamp(copy.closed_at)}`, `Numbers kept: ${stamp(copy.frozen_at)}`, `SHA-256 of the kept numbers: ${copy.sha256}`, "",
-    copy.provenance === "captured_later"
+    copy.provenance === "derived"
+      ? `Your view was added after this version was reopened, so it was made from the owner's copy of version ${copy.version} as it closed, showing only what your access covers (SHA-256 of that copy: ${copy.source_sha256 ?? "unknown"}).`
+      : copy.provenance === "captured_later"
       ? `This month closed before copies were kept. These are its numbers as they were when this copy was captured (${stamp(copy.frozen_at)}), not proven to be the month exactly as it closed.`
       : copy.version === 1 ? "This is the month as it first closed." : `This is the month after reopening ${copy.version - 1} closed.`,
     copy.provisional ? `It closed with missing inputs, so it is provisional:\n${missing.map(m => `  - ${m}`).join("\n")}\nA fix needs the owner to reopen the month; closing it again keeps a new version.` : "Nothing was missing when it closed.",

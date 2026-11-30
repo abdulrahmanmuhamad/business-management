@@ -117,6 +117,9 @@ describe("server-side clock", () => {
     expect(ended.clock?.breaks).toHaveLength(1);
     const stopped = await step("stop");
     expect(stopped.clock?.stopped_at).not.toBeNull();
+    // Post-#240 audit CP22 (migration 221): the moment of clocking out is kept, at or after the paid end.
+    expect(stopped.clock?.clocked_out_at).toBeTruthy();
+    expect(Date.parse(String(stopped.clock?.clocked_out_at))).toBeGreaterThanOrEqual(Date.parse(String(stopped.clock?.stopped_at)));
     await expect(step("adjust_start", iso(liveStart + 600_000))).rejects.toMatchObject({ code: "BM422" });
     expect((await step("finish")).status).toBe("finished");
     expect((await getMyWorkClock(pool, { sessionId: workerSession })).clock).toBeNull();

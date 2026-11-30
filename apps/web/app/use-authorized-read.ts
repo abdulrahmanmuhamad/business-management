@@ -35,20 +35,28 @@ export function useAuthorizedRead<T>(url: string,notificationContext?:string, op
   // PR 5: one background check at a time. A refresh the person asks for always runs.
   // Post-#227 audit F11: a signal that arrives while a read is running is kept, and one more read follows when it
   // settles (that read may have started before the save committed). Further signals meanwhile add nothing.
-  const busy = useRef(false), pending = useRef(false);
+  // Post-#240 audit CP10: busy, pending and the follow-up belong to the address that started them (its epoch). When the
+  // address changes (another filter, page or location), an older read that settles later cannot clear the new one's
+  // busy flag, start a read of its old address, or supersede the new address's result.
+  const busy = useRef(false), pending = useRef(false), epoch = useRef(0);
   const background = useCallback(async () => {
     if (document.visibilityState !== 'visible') return;
     if (busy.current) { pending.current = true; return; }
+    const mine = epoch.current;
     busy.current = true;
     try {
-      do { pending.current = false; await refresh(); } while (pending.current && document.visibilityState === 'visible');
-    } finally { busy.current = false; }
+      do { pending.current = false; await refresh(); } while (pending.current && epoch.current === mine && document.visibilityState === 'visible');
+    } finally { if (epoch.current === mine) busy.current = false; }
   }, [refresh]);
+  const latestBackground = useRef(background);
+  latestBackground.current = background;
   useEffect(() => {
+    const mine = ++epoch.current;
     busy.current = true; pending.current = false;
     void refresh().finally(() => {
+      if (epoch.current !== mine) return;
       busy.current = false;
-      if (pending.current) { pending.current = false; void background(); }
+      if (pending.current) { pending.current = false; void latestBackground.current(); }
     });
     const ref = generation;
     return () => { ref.current++; pending.current = false; };

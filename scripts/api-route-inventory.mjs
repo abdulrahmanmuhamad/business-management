@@ -34,7 +34,18 @@ export function exportsOf(files, host) {
   return new Map(files.map((file) => {
     const source = program.getSourceFile(file);
     const symbol = source === undefined ? undefined : checker.getSymbolAtLocation(source);
-    return [file, symbol === undefined ? [] : checker.getExportsOfModule(symbol).map((item) => item.name)];
+    // Post-#240 audit follow-up: only runtime values count. A type-only export (`export type GET = …`,
+    // `export type { GET }`) or an ambient declaration (`export declare function GET…`) is not a handler.
+    const runtime = (item) => {
+      if (item.flags & ts.SymbolFlags.Alias) {
+        const declaration = item.declarations?.[0];
+        if (declaration !== undefined && (ts.isTypeOnlyImportOrExportDeclaration?.(declaration) || declaration.isTypeOnly || declaration.parent?.parent?.isTypeOnly)) return false;
+        item = checker.getAliasedSymbol(item);
+      }
+      if (!(item.flags & ts.SymbolFlags.Value)) return false;
+      return !(item.declarations ?? []).every((d) => (ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient) !== 0);
+    };
+    return [file, symbol === undefined ? [] : checker.getExportsOfModule(symbol).filter(runtime).map((item) => item.name)];
   }));
 }
 

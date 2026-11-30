@@ -681,6 +681,23 @@ function fieldSchema(info) {
   return schema;
 }
 
+// ---------- reviewed request rules (post-#240 audit CP14) ----------
+
+/** Required-nullable fields, patterns and bounds the code probe cannot read, from docs/m0/contracts/request-rules.json. */
+export const requestRules = JSON.parse(readFileSync(resolve(repoRoot, "docs/m0/contracts/request-rules.json"), "utf8"));
+export function applyRequestRules(name, schema) {
+  const rule = name.startsWith("$") ? undefined : requestRules[name];
+  if (rule === undefined) return schema;
+  const properties = { ...(schema.properties ?? {}) };
+  for (const [key, fragment] of Object.entries(rule.properties ?? {})) {
+    if (properties[key] === undefined) throw new Error(`${name}: request rule for ${key}, which the route does not read`);
+    properties[key] = { ...properties[key], ...fragment };
+  }
+  const required = rule.required === undefined ? schema.required : [...rule.required].sort();
+  for (const key of required ?? []) if (properties[key] === undefined) throw new Error(`${name}: required ${key} is not a field`);
+  return { ...schema, properties, ...(required === undefined ? {} : { required }) };
+}
+
 // ---------- writing the OpenAPI operation ----------
 
 const STATUS_TEXT = { 200: "Authorized result", 201: "Created", 202: "Accepted", 204: "Done, no content", 206: "Part of the file", 301: "Moved", 302: "Redirect", 303: "Redirect", 307: "Redirect", 308: "Redirect", 400: "Malformed request", 401: "Unauthenticated/revoked", 403: "Action denied", 404: "Unknown or inaccessible object", 405: "Method not allowed", 409: "Conflict with the current version", 410: "No longer available", 413: "Too large", 415: "Unsupported file type", 416: "Range not satisfiable", 422: "Business rule refused the request", 423: "Locked", 425: "Not ready yet; try again shortly", 428: "Precondition required", 429: "Rate limited or busy", 500: "Server error", 502: "Upstream unavailable", 503: "Temporarily unavailable", 504: "Upstream timed out" };
@@ -718,7 +735,7 @@ export function buildOperation(entry, derived) {
   const { bodies } = derived;
   const writes = ["post", "put", "patch", "delete"].includes(entry.method);
   if (bodies.json || bodies.fields.size > 0 && writes) {
-    const schema = bodyObject(bodies, []);
+    const schema = applyRequestRules(`${entry.method.toUpperCase()} ${entry.path}`, bodyObject(bodies, []));
     out.requestBody = { required: true, content: { "application/json": { schema } } };
   } else if (bodies.form) {
     const properties = Object.fromEntries([...bodies.formFields].sort().map((name) => [name, {}]));

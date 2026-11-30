@@ -59,3 +59,26 @@ export function readMe(o: { readonly title: string; readonly place: string; read
   lines.push("", "Money is in dollars. Lottery over/short is Actual minus Register. EBT is a way of paying, not extra sales.");
   return `${lines.join("\r\n")}\r\n`;
 }
+
+/**
+ * Post-#240 audit CP05: a photo's bytes are passed on only while the accountant may still see it. `recheck` (the same
+ * check that let the photo into the package) runs before the first chunk, again whenever `everyMs` has passed between
+ * chunks, and once after the last; when it says no, the download stops with an error instead of finishing the photo.
+ */
+export async function* guardedChunks(body: AsyncIterable<Uint8Array>, recheck: () => Promise<boolean>, everyMs = 200, now = () => Date.now()): AsyncGenerator<Uint8Array> {
+  let checked = now();
+  if (!(await recheck())) throw new Error("Accountant access to this photo ended.");
+  for await (const chunk of body) {
+    if (now() - checked >= everyMs) {
+      if (!(await recheck())) throw new Error("Accountant access to this photo ended.");
+      checked = now();
+    }
+    yield chunk;
+  }
+  if (!(await recheck())) throw new Error("Accountant access to this photo ended.");
+}
+
+/** What the Read me says about a skipped photo: no name (it can carry a person, amount or supplier) when it is no longer the accountant's to see. */
+export function skippedLabel(photo: Pick<PlannedPhoto, "location" | "date" | "stem">, stillAllowed: boolean): string {
+  return stillAllowed ? `${photo.location}, ${photo.date}, ${photo.stem}` : `${photo.location}, ${photo.date}, a photo`;
+}

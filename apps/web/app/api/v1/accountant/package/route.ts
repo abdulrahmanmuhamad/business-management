@@ -4,7 +4,7 @@ import { periodOf, placeOf, todayIn } from "../../../../../lib/accountant-view";
 import { splitByLocation, workbook } from "../../../../../lib/accountant-export";
 import { accountantFailure, accountantFiles, fileAreas, fileNames, singleFiles } from "../../../../../lib/accountant-files";
 import { checkCancelled, checkRows, exportRefusedResponse, withExportBudget } from "../../../../../lib/export-budget";
-import { photoExtension, photoPlan, readMe, type PlannedPhoto } from "../../../../../lib/accountant-package";
+import { guardedChunks, photoExtension, photoPlan, readMe, skippedLabel, type PlannedPhoto } from "../../../../../lib/accountant-package";
 import { uniqueNames, zipChunks, zipLimits, type ZipEntry } from "../../../../../lib/zip-stream";
 import { privateEvidenceStorage } from "../../evidence/_shared";
 
@@ -80,13 +80,26 @@ export async function GET(request: Request) {
   const unique = uniqueNames();
   let added = 0;
 
+  // Post-#240 audit CP05: the package follows the accountant's access while it streams. Each prepared workbook is sent
+  // only while its area is still switched on, photos only while Receipts is, and the Read me only while access holds;
+  // otherwise the download stops (the person gets an incomplete file, never data they may no longer see).
+  const stillAreas = async (needed: readonly string[]) => {
+    const now = await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }));
+    return now.accountant && needed.every((area) => (now.areas ?? []).includes(area as never));
+  };
+  const areaOfWorkbook = new Map(singleFiles.map((f) => [`${fileNames[f]}.xlsx`, fileAreas[f]]));
   async function* entries(): AsyncGenerator<ZipEntry> {
-    for (const e of excel) yield { ...e, name: unique(e.name) };
+    for (const e of excel) {
+      const area = areaOfWorkbook.get(e.name) ?? (only === "payouts" ? "payouts" : null);
+      if (!(await stillAreas(area === null || area === undefined ? [] : [area]))) throw new Error("Accountant access changed during the download.");
+      yield { ...e, name: unique(e.name) };
+    }
     const storage = photosAllowed && plan.length > 0 ? privateEvidenceStorage() : null;
     for (const x of plan) {
-      const what = `${x.location}, ${x.date}, ${x.stem}`;
       const first = meta.get(x.id);
+      if (!(await stillAreas(["receipts"]))) throw new Error("Accountant access changed during the download.");
       const latest = first ? await readAccountantPhoto(policyPool(), sessionId, x.id).catch(() => null) : null;
+      const what = skippedLabel(x, latest !== null);
       if (latest === null || !ready(latest) || latest.object_version !== first?.object_version) { skipped.push({ what, why: latest === null ? "no longer available to you" : "not ready (still being checked)" }); continue; }
       if (storage === null) break;
       let opened: Awaited<ReturnType<typeof storage.open>>;
@@ -96,8 +109,11 @@ export async function GET(request: Request) {
       } catch { skipped.push({ what, why: "could not be opened" }); continue; }
       if (opened.byteSize !== BigInt(latest.byte_size as string) || opened.sha256 !== latest.sha256) { skipped.push({ what, why: "could not be checked" }); continue; }
       added += 1;
-      yield { name: unique(`${x.folder}/${x.stem}${photoExtension(latest.filename, latest.media_type)}`), data: opened.body };
+      const recheck = async () => { const again = await readAccountantPhoto(policyPool(), sessionId, x.id).catch(() => null);
+        return again !== null && again.object_version === latest.object_version && await stillAreas(["receipts"]); };
+      yield { name: unique(`${x.folder}/${x.stem}${photoExtension(latest.filename, latest.media_type)}`), data: guardedChunks(opened.body, recheck) };
     }
+    if (!(await stillAreas([]))) throw new Error("Accountant access changed during the download.");
     yield { name: unique("Read me.txt"), data: new TextEncoder().encode(readMe({ title, place: place.label, period: period.label,
       made: new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC", files: excel.map(e => e.name), photos: added, photosAllowed, skipped })) };
   }

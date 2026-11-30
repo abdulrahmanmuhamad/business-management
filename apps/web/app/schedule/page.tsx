@@ -14,7 +14,7 @@ export default async function SchedulePage({ searchParams }: SchedulePageProps) 
   const date = typeof query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(query.date) && Number.isFinite(Date.parse(`${query.date}T00:00:00Z`)) && new Date(`${query.date}T00:00:00Z`).toISOString().slice(0,10) === query.date ? query.date : "";
   return (
     <BusinessShell active="schedule" searchParams={searchParams}>
-      {({ selection,current,role }) => role === 'employee' ? <EmployeeSchedule key={`${current.session.user.id}:${current.policy.tenantId}`} preferredLocationId={selection.value} timezone="America/New_York" now={new Date().toISOString()} /> : selection.kind === "location" ? (
+      {({ selection,current,role }) => role === 'employee' ? <EmployeeSchedule key={`${current.session.user.id}:${current.policy.tenantId}:${date}`} preferredLocationId={selection.value} timezone="America/New_York" now={new Date().toISOString()} initialDate={date} /> : selection.kind === "location" ? (
         <ScheduleForLocation showLegacyBuilder={query.builder === "legacy"} initialDate={date} current={current} locationId={selection.location.locationId} locationName={selection.location.name} />
       ) : <RequireLocation selection={selection} />}
     </BusinessShell>

@@ -122,7 +122,9 @@ export const readPayAdvances = (pool: DatabasePool, input: { readonly sessionId:
 export const recordAdvancePaidBack = (pool: DatabasePool, input: { readonly sessionId: string; readonly advanceId: string; readonly amountMinor: string; readonly paidOn: string; readonly how: "cash" | "pay"; readonly note: string | null; readonly key: string }) =>
   one<{ status: string; advance: PayAdvance }>(pool, "SELECT bm.pay_advance_repay($1,$2,$3::bigint,$4::date,$5,$6,$7) AS result",
     [input.sessionId, input.advanceId, input.amountMinor, input.paidOn, input.how, input.note, input.key]);
-export const decideAdvance = (pool: DatabasePool, input: { readonly sessionId: string; readonly advanceId: string; readonly approve: boolean; readonly key: string }) =>
-  one<{ status: string; advance: PayAdvance }>(pool, "SELECT bm.pay_advance_decide($1,$2,$3,$4) AS result", [input.sessionId, input.advanceId, input.approve, input.key]);
+/** expectedVersion: the advance version the person saw (migration 222), so the same request repeated replays its answer. */
+export const decideAdvance = (pool: DatabasePool, input: { readonly sessionId: string; readonly advanceId: string; readonly approve: boolean; readonly key: string; readonly expectedVersion?: number }) =>
+  one<{ status: string; advance: PayAdvance }>(pool, "SELECT bm.pay_advance_decide($1,$2,$3,$4,$5::integer) AS result",
+    [input.sessionId, input.advanceId, input.approve, input.key, input.expectedVersion ?? null]);
 export const readMyPay = (pool: DatabasePool, input: { readonly sessionId: string }) =>
   one<{ items: readonly MyPayItem[] }>(pool, "SELECT bm.pay_my($1) AS result", [input.sessionId]);

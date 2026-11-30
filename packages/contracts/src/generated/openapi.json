@@ -72350,6 +72350,29 @@
               }
             }
           },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "not_found"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict with the current version",
             "content": {
@@ -72359,7 +72382,10 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "not_closed"
+                      "enum": [
+                        "copy_stuck",
+                        "not_closed"
+                      ]
                     },
                     "message": {
                       "type": "string"
@@ -72518,6 +72544,29 @@
               }
             }
           },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "not_found"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict with the current version",
             "content": {
@@ -72527,7 +72576,10 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "not_closed"
+                      "enum": [
+                        "copy_stuck",
+                        "not_closed"
+                      ]
                     },
                     "message": {
                       "type": "string"
@@ -72827,6 +72879,204 @@
         }
       }
     },
+    "/months/copy-retry": {
+      "post": {
+        "operationId": "postMonthsCopyRetry",
+        "summary": "Post-#240 audit CP25: the owner asks the worker to try again a closed month's copy it gave up on (same version).",
+        "description": "Post-#240 audit CP25: the owner asks the worker to try again a closed month's copy it gave up on (same version).\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/months/copy-retry/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/months/copy-retry/route.ts",
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "locationId": {
+                    "type": "string"
+                  },
+                  "month": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "locationId",
+                  "month"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "retried": {
+                      "type": "number"
+                    },
+                    "version": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "retried",
+                    "version"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "invalid_request"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "passkey"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "not_found"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "copy_stuck",
+                        "not_closed"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "425": {
+            "description": "Not ready yet; try again shortly",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "copy_pending"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/months/reopen": {
       "post": {
         "operationId": "postMonthsReopen",
@@ -72971,6 +73221,29 @@
               }
             }
           },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "not_found"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict with the current version",
             "content": {
@@ -72980,7 +73253,10 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "not_closed"
+                      "enum": [
+                        "copy_stuck",
+                        "not_closed"
+                      ]
                     },
                     "message": {
                       "type": "string"
@@ -73169,6 +73445,29 @@
               }
             }
           },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "not_found"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict with the current version",
             "content": {
@@ -73178,7 +73477,10 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "not_closed"
+                      "enum": [
+                        "copy_stuck",
+                        "not_closed"
+                      ]
                     },
                     "message": {
                       "type": "string"
@@ -73315,6 +73617,29 @@
               }
             }
           },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "not_found"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
           "409": {
             "description": "Conflict with the current version",
             "content": {
@@ -73324,7 +73649,10 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "const": "not_closed"
+                      "enum": [
+                        "copy_stuck",
+                        "not_closed"
+                      ]
                     },
                     "message": {
                       "type": "string"
@@ -73931,6 +74259,9 @@
                   },
                   "approve": {
                     "type": "boolean"
+                  },
+                  "expected_version": {
+                    "type": "integer"
                   }
                 },
                 "required": [
@@ -86681,6 +87012,10 @@
               "null"
             ],
             "description": "Whether the month's kept copy (as closed) was provisional; null before a copy is kept (migration 194)."
+          },
+          "copy_stuck": {
+            "type": "boolean",
+            "description": "The worker gave up saving this closed version's copy (migration 223); the owner can try it again."
           }
         },
         "required": [
@@ -86777,9 +87112,10 @@
             "type": "string",
             "enum": [
               "as_closed",
-              "captured_later"
+              "captured_later",
+              "derived"
             ],
-            "description": "\"as_closed\": kept when the month closed. \"captured_later\": the month closed before copies were kept (migration 205),\nso this copy holds the numbers as they were when it was captured, not proven to be the month as it closed."
+            "description": "\"as_closed\": kept when the month closed. \"captured_later\": the month closed before copies were kept (migration 205),\nso this copy holds the numbers as they were when it was captured, not proven to be the month as it closed.\n\"derived\": this view was added after the version was reopened; the copy is the owner's frozen copy of that version\nnarrowed to this view (migration 226, post-#240 audit CP15)."
           }
         },
         "required": [
@@ -86815,9 +87151,10 @@
             "type": "string",
             "enum": [
               "as_closed",
-              "captured_later"
+              "captured_later",
+              "derived"
             ],
-            "description": "\"as_closed\": kept when the month closed. \"captured_later\": the month closed before copies were kept (migration 205),\nso this copy holds the numbers as they were when it was captured, not proven to be the month as it closed."
+            "description": "\"as_closed\": kept when the month closed. \"captured_later\": the month closed before copies were kept (migration 205),\nso this copy holds the numbers as they were when it was captured, not proven to be the month as it closed.\n\"derived\": this view was added after the version was reopened; the copy is the owner's frozen copy of that version\nnarrowed to this view (migration 226, post-#240 audit CP15)."
           }
         },
         "required": [
@@ -91818,6 +92155,13 @@
               "string",
               "null"
             ]
+          },
+          "clocked_out_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the person clocked out (migration 221); extra time after the shift ends here."
           },
           "status": {
             "type": "string",

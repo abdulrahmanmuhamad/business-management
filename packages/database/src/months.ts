@@ -13,6 +13,8 @@ export interface MonthCell {
   readonly changes_after_close: number;
   /** Whether the month's kept copy (as closed) was provisional; null before a copy is kept (migration 194). */
   readonly provisional?: boolean | null;
+  /** The worker gave up saving this closed version's copy (migration 223); the owner can try it again. */
+  readonly copy_stuck?: boolean;
 }
 export interface MonthsOverview {
   readonly starts_with: string | null;
@@ -38,8 +40,10 @@ export interface MonthCopyMissing { readonly pos_days?: readonly string[]; reado
 export interface MonthCopyBrief {
   readonly frozen_at: string; readonly provisional: boolean; readonly missing: MonthCopyMissing;
   /** "as_closed": kept when the month closed. "captured_later": the month closed before copies were kept (migration 205),
-   * so this copy holds the numbers as they were when it was captured, not proven to be the month as it closed. */
-  readonly provenance: "as_closed" | "captured_later";
+   * so this copy holds the numbers as they were when it was captured, not proven to be the month as it closed.
+   * "derived": this view was added after the version was reopened; the copy is the owner's frozen copy of that version
+   * narrowed to this view (migration 226, post-#240 audit CP15). */
+  readonly provenance: "as_closed" | "captured_later" | "derived";
 }
 export interface MonthCopyItem extends MonthCopyBrief { readonly version: number; readonly closed_at: string; readonly sha256: string }
 /** One kept version of a station's month, with the numbers each file showed when it closed (migration 194, FIN-D). */
@@ -47,6 +51,8 @@ export interface MonthCopy extends MonthCopyItem {
   readonly month: string; readonly areas: readonly string[]; readonly accountant: boolean; readonly intact: boolean;
   readonly location: { readonly id: string; readonly name: string; readonly timezone: string };
   readonly files: Readonly<Record<string, unknown>>;
+  /** For a derived copy: how it was narrowed, and the fingerprint of the owner copy it came from. */
+  readonly projection?: number | null; readonly source_sha256?: string | null;
 }
 export interface AccountantChange extends MonthChange { readonly location: string; readonly month: string }
 
@@ -65,6 +71,10 @@ export function reopenMonth(pool: DatabasePool, input: {
 }): Promise<{ readonly reopened: readonly { readonly id: string; readonly location_id: string }[] }> {
   return call(pool, "SELECT bm.month_reopen($1::uuid,$2::uuid,$3::date,$4::text,$5::boolean) AS value",
     [input.sessionId, input.locationId, input.month, input.reason, input.managersMayFix]);
+}
+/** The owner gives the worker five more tries at a closed version's copy it gave up on (post-#240 audit CP25, migration 223). */
+export function retryMonthCopy(pool: DatabasePool, sessionId: string, locationId: string, month: string): Promise<{ readonly retried: number; readonly version: number }> {
+  return call(pool, "SELECT bm.month_copy_retry($1::uuid,$2::uuid,$3::date) AS value", [sessionId, locationId, month]);
 }
 export function closeMonthAgain(pool: DatabasePool, sessionId: string, reopeningId: string): Promise<{ readonly state: "closed" | "already_closed" }> {
   return call(pool, "SELECT bm.month_close_again($1::uuid,$2::uuid) AS value", [sessionId, reopeningId]);
@@ -121,7 +131,11 @@ const copyReads = [
  * Takes the next due copy of a closed month (migration 194): the same reads the accountant files use, all in one
  * repeatable-read transaction so every file shows the same moment, then keeps them.
  */
-export async function processOneMonthCopy(pool: DatabasePool): Promise<{ readonly status: "idle" | "saved" | "stale" | "lost" }> {
+export async function processOneMonthCopy(pool: DatabasePool): Promise<{ readonly status: "idle" | "saved" | "stale" | "lost" | "derived" }> {
+  // Post-#240 audit CP15 (migration 226): earlier closed versions for a view added later, from the frozen owner copy.
+  const derived = await withWorkerTransaction(pool, async (client) =>
+    (await client.query<{ value: number }>("SELECT bm.month_copy_derive() AS value")).rows[0]?.value ?? 0);
+  if (derived > 0) return { status: "derived" };
   const claim = await withWorkerTransaction(pool, async (client) =>
     (await client.query<{ value: { id: string; token: string; location_id: string; month: string; through: string; areas: string[] } | null }>(
       "SELECT bm.month_copy_claim() AS value")).rows[0]?.value ?? null);

@@ -263,7 +263,7 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
   }, [reload]);
   const decide = async (advance: PayAdvance, approve: boolean) => {
     setBusy(true);
-    try { await apiSend("/api/v1/pay/advances/decide", "POST", { advance_id: advance.id, approve }, idempotencyKey("advance-decide")); toast.success(approve ? "Advance approved." : "Advance declined."); setReload((value) => value + 1); onChanged(); }
+    try { await apiSend("/api/v1/pay/advances/decide", "POST", { advance_id: advance.id, approve, expected_version: advance.version }, idempotencyKey("advance-decide")); toast.success(approve ? "Advance approved." : "Advance declined."); setReload((value) => value + 1); onChanged(); }
     catch (problem) { setError(problemText(problem, "That did not work.")); }
     finally { setBusy(false); }
   };

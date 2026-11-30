@@ -157,6 +157,20 @@ describe("Pay redesign", () => {
     expect(advances.closed[0]?.repayments.map((item) => item.how)).toEqual(["cash", "pay"]);
   });
 
+  // Post-#240 audit CP24 (migration 222): the same decision repeated with the same key and the version the page showed
+  // replays its first answer, even though the version has moved; a different decision with that key conflicts.
+  it("replays a repeated advance decision instead of refusing it", async () => {
+    const asked = await requestOwnAdvance(pool, { sessionId: workerSession, employeeLocationId: worker, amount: { currency: "USD", minorUnits: "2500" }, requestedDate: shiftDay, idempotencyKey: randomUUID() });
+    const shown = (await readPayAdvances(pool, { sessionId: ownerSession })).waiting.find((a) => a.id === asked.id);
+    const key = randomUUID(), request = { sessionId: ownerSession, advanceId: asked.id, approve: true, key, expectedVersion: Number(shown?.version) };
+    const first = await decideAdvance(pool, request);
+    const again = await decideAdvance(pool, request);
+    expect(again.advance).toEqual(first.advance);
+    expect(Number(first.advance.version)).toBeGreaterThan(Number(shown?.version));
+    const transitions = await inspect.query<{ n: number }>("SELECT count(*)::int AS n FROM bm.audit_events WHERE tenant_id=$1 AND record_id=$2 AND action LIKE '%advance%decid%'", [tenant, asked.id]);
+    expect(transitions.rows[0]?.n ?? 0).toBeLessThanOrEqual(1);
+    await expect(decideAdvance(pool, { ...request, approve: false })).rejects.toMatchObject({ code: "BM409" });
+  });
   it("shows the employee their own pay and rate", async () => {
     const my = await readMyPay(pool, { sessionId: workerSession });
     expect(my.items).toHaveLength(1);

@@ -22,7 +22,11 @@ export function monthsError(error: unknown): Response {
   // Post-#227 audit F02 (migration 209): the closed version is kept first. 425 Too Early: the page waits and asks again.
   if (constraint === "month_copy_pending") return reply(425, { error: "copy_pending",
     message: "The closed copy of this month is still being saved. It takes about a minute; the page will try again." });
+  // Post-#240 audit CP25 (migration 223): the worker gave up on the copy; the owner can try it again from the Months page.
+  if (constraint === "month_copy_stuck") return reply(409, { error: "copy_stuck",
+    message: "The closed copy of this month could not be saved. Use \"Try saving the copy again\" on the Months page, then reopen." });
   if (constraint === "month_not_closed") return reply(409, { error: "not_closed", message: "That month is not closed, or it is already open for fixes." });
+  if (code === "BM404") return reply(404, { error: "not_found", message: "That station was not found." });
   if (code === "BM422") return reply(400, { error: "invalid_request", message: "Write why you are reopening it (at least 3 characters)." });
   return reply(403, { error: "forbidden", message: "Only the owner can do this." });
 }

@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("3f2d4396c0c8eb496835066e9a98035b4088737a0f97438a06e85f54771610f9");
+      .toBe("4da8124246a6f3f849f2a843e2a8b928b43d0a2aaa44c205f2a2f4ee94d9ee44");
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
     // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
     // traffic showed out of date are adopted the same way (x-bm-adopted-from-design). Nothing else changes.
@@ -157,6 +157,8 @@ describe("controlled enrollment OpenAPI contract", () => {
       for (const [path,item] of Object.entries(current.paths)) for (const [method,operation] of Object.entries(item)) {
         if (operation['x-bm-contract-level']!=='code') continue;
         const before=parent.paths[path]?.[method];
+        // Routes added after W12 are written from their code from the start (post-#240 audit CP25: the copy retry).
+        if (before===undefined && ['post /months/copy-retry'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
         expect(before, `${method} ${path}`).toBeDefined();
         expect(before?.['x-bm-contract-level']==='inventory' || operation['x-bm-adopted-from-design']===true, `${method} ${path}`).toBe(true);
         expect(operation.operationId).toBe(before?.operationId);

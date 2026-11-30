@@ -21,7 +21,10 @@ const isId = (value: unknown): value is string => typeof value === "string" && u
 const minor = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}$/u.test(value);
 const frequencies: readonly PayFrequency[] = ["weekly", "biweekly", "semimonthly", "monthly"];
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
-const keys = (value: object, expected: string) => Object.keys(value).sort().join(",") === expected;
+const keys = (value: object, expected: string, optional = "") => {
+  const allowed = new Set(optional.split(",").filter(Boolean));
+  return Object.keys(value).filter((key) => !allowed.has(key)).sort().join(",") === expected;
+};
 
 function refused(value: unknown): Response {
   const code = databaseErrorCode(value), constraint = databaseErrorConstraint(value);
@@ -162,7 +165,7 @@ export async function payAdvanceDecidePOST(request: Request) {
   const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
   const key = idempotencyKey(request), input = await body(request);
   if (key === null || input === null || !keys(input, "advance_id,approve", "expected_version") || !isId(input.advance_id) || typeof input.approve !== "boolean"
-    || (input.expected_version !== undefined && (!Number.isSafeInteger(input.expected_version) || (input.expected_version as number) < 1))) return invalid();
+    || !(input.expected_version === undefined || (Number.isSafeInteger(input.expected_version) && (input.expected_version as number) >= 1))) return invalid();
   try { return success(await decideAdvance(policyPool(), { sessionId: ctx.sessionId, advanceId: input.advance_id, approve: input.approve, key,
     ...(input.expected_version === undefined ? {} : { expectedVersion: input.expected_version as number }) })); }
   catch (e) { return refused(e); }

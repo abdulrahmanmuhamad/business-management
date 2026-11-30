@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, approveQuickbooksCompany, assignLocation, beginQuickbooksSend, endQuickbooksSend, beginQuickbooksWorkerSend, createDatabasePool, createPayout, createTenantFoundation,
   finishQuickbooksConnect, inviteAccountant, noteQuickbooksExport, provisionIdentity, provisionTenantPrimaryOwner, readAccountantChangeList,
-  readAccountantPayouts, readAccountantSummary, readAccountantUnseen, readQuickbooksDue, readQuickbooksExport, readQuickbooksPage, readQuickbooksSource,
+  readAccountantFuel, readAccountantPayouts, readAccountantPhoto, readAccountantSummary, readAccountantUnseen, readQuickbooksDue, readQuickbooksExport, readQuickbooksPage, readQuickbooksSource,
   redeemEnrollmentInvitation, saveQuickbooksApp, saveQuickbooksConnection, saveQuickbooksSettings, startQuickbooksConnect, type AccountantArea
 } from "@bm/database";
 import { buildJournal, type QbSource } from "@bm/integrations";
@@ -188,5 +188,54 @@ describe("QuickBooks sending (migration 176 turned the pause off)", () => {
       expect(await refused(p.query("UPDATE bm.qb_switches SET sending_paused = true"))).toBe("42501");
       expect(await refused(p.query("UPDATE bm.qb_locations SET approved_realm_id = '1'"))).toBe("42501");
     }
+  });
+});
+
+// Post-#240 audit CP02 (migration 217): a photo filed on a Payroll payout stays private even when the same photo is
+// also on a record the accountant may see (a Vendor payout, a fuel delivery), and a fuel photo waiting for the owner's
+// review is not shown to accountants.
+describe("one photo on Payroll and on another record stays private to an accountant without Employee pay", () => {
+  let fuelOnly = "", shared = "", vendorOnly = "", fuelShared = "", review = "";
+  async function photo(): Promise<string> {
+    const id = randomUUID(), c = await inspect.connect();
+    try {
+      await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor"); await c.query("SET CONSTRAINTS ALL DEFERRED");
+      await c.query(`INSERT INTO bm.evidence_objects (tenant_id,id,location_id,purpose,source_kind,sensitivity,status,current_object_version,created_by_actor_id)
+        VALUES ($1,$2,$3,'entry_attachment','manual_upload','operational','clean',1,$4)`, [tenant, id, liberty, owner]);
+      await c.query(`INSERT INTO bm.evidence_object_versions (tenant_id,evidence_id,object_version,original_filename,media_type,byte_size,checksum_sha256,storage_provider,storage_key,created_by_actor_id)
+        VALUES ($1,$2,1,'slip.jpg','image/jpeg',32,$3,'local_private',$4,$5)`, [tenant, id, "c".repeat(64), `tenants/${tenant}/evidence/${id}/versions/1/original`, owner]);
+      await c.query("COMMIT");
+    } catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
+    return id;
+  }
+  const link = (revision: string, evidence: string) => inspect.query(`INSERT INTO bm.operation_revision_evidence (tenant_id,location_id,operation_revision_id,evidence_id,evidence_object_version)
+    VALUES ($1,$2,$3,$4,1)`, [tenant, liberty, revision, evidence]);
+  const delivery = (evidence: string, needsReview = false) => inspect.query(`INSERT INTO bm.fuel_ledger_delivery_photos (tenant_id,location_id,record_id,evidence_id,added_by,kind,needs_review)
+    VALUES ($1,$2,$3,$4,$5,'delivery',$6)`, [tenant, liberty, randomUUID(), evidence, owner, needsReview]);
+  beforeAll(async () => {
+    fuelOnly = await accountant(["fuel", "payouts", "receipts"]);
+    shared = await photo(); vendorOnly = await photo(); fuelShared = await photo(); review = await photo();
+    await link(vendor.revision, shared); await link(payroll.revision, shared);
+    await link(vendor.revision, vendorOnly);
+    await delivery(fuelShared); await link(payroll.revision, fuelShared);
+    await delivery(review, true);
+  });
+  it("refuses the shared photo through the Vendor payout without Employee pay, and gives it with Employee pay", async () => {
+    expect(await readAccountantPhoto(pool, payoutsOnly, shared)).toBeNull();
+    expect(await readAccountantPhoto(pool, withPay, shared)).toMatchObject({ id: shared });
+    expect(await readAccountantPhoto(pool, payoutsOnly, vendorOnly)).toMatchObject({ id: vendorOnly });
+  });
+  it("leaves the shared photo out of the Vendor payout's photo list (and so out of the package) without Employee pay", async () => {
+    const photosOf = async (session: string) => (await readAccountantPayouts(pool, { sessionId: session, place: "all", from: month.from, through: month.through }))
+      .items.find(i => i.purpose === "Vendor")?.photos;
+    expect((await photosOf(payoutsOnly))?.sort()).toEqual([vendorOnly]);
+    expect((await photosOf(withPay))?.sort()).toEqual([shared, vendorOnly].sort());
+  });
+  it("refuses a fuel delivery photo that is also on a Payroll payout, and a fuel photo waiting for review", async () => {
+    expect(await readAccountantPhoto(pool, fuelOnly, fuelShared)).toBeNull();
+    expect(await readAccountantPhoto(pool, fuelOnly, review)).toBeNull();
+    const fuel = await readAccountantFuel(pool, { sessionId: fuelOnly, place: "all", from: month.from, through: month.through });
+    expect(JSON.stringify(fuel)).not.toContain(fuelShared);
+    expect(JSON.stringify(fuel)).not.toContain(review);
   });
 });

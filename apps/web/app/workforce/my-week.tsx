@@ -6,13 +6,20 @@ import { apiGet } from "../module-client-utils";
 import { duration, clockTime } from "./clock-panel";
 import { DayList, dayLabel } from "./hours-days";
 import { mondayOf } from "./use-work-clock";
+import { useRefreshSignal } from "../refresh-signal";
 
 const shiftWeek = (week: string, days: number) => { const date = new Date(`${week}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + days); return date.toISOString().slice(0, 10); };
 
 /** The employee's week on My hours: each shift planned vs recorded, and extra-time requests waiting. */
 export function MyWeek({ reloadKey, onAskExtra, onForgot }: { readonly reloadKey: number; readonly onAskExtra: () => void; readonly onForgot: () => void }) {
-  const [thisWeek] = useState(() => mondayOf(Date.now()));
-  const [week, setWeek] = useState(thisWeek);
+  // Post-#240 audit CP23: this week follows the clock (checked again on every refresh signal); a week picked with the
+  // arrows stays picked until the person comes back to this week.
+  const signal = useRefreshSignal();
+  const [opened] = useState(() => mondayOf(Date.now()));
+  const thisWeek = signal.at > 0 ? mondayOf(signal.at) : opened;
+  const [picked, setPicked] = useState<string | null>(null);
+  const week = picked ?? thisWeek;
+  const setWeek = (value: string) => setPicked(value === thisWeek ? null : value);
   const [data, setData] = useState<HoursWeek | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

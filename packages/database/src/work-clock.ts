@@ -16,6 +16,8 @@ export interface WorkClock {
   readonly break_started_at: string | null;
   readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[];
   readonly stopped_at: string | null;
+  /** When the person clocked out (migration 221); extra time after the shift ends here. */
+  readonly clocked_out_at?: string | null;
   readonly status: "open";
 }
 export type WorkClockAction = "adjust_start" | "break_start" | "break_end" | "stop" | "finish" | "cancel";

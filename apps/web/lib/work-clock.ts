@@ -187,8 +187,12 @@ export function clockReminder(shifts: readonly PlannedShift[], clock: OpenClockL
  * Turns a stopped clock into the time record for its shift: the record runs from the shift start (or the real start if
  * later) to the stop; minutes before the start and after the end are extra time to ask for.
  */
-export function shiftRecordFromClock(clock: OpenClockLike & { readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[] },
-  stoppedAtNow: number): { readonly startsAt: string; readonly endsAt: string; readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[];
+/**
+ * The shift time to save from a stopped clock, and the minutes outside the shift the person may ask for. Post-#240
+ * audit CP22: the time after the shift ends at the moment they clocked out (clocked_out_at, kept by the server), so a
+ * save retried later suggests the same minutes; a clock without that moment suggests none after the shift.
+ */
+export function shiftRecordFromClock(clock: OpenClockLike & { readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[]; readonly clocked_out_at?: string | null }): { readonly startsAt: string; readonly endsAt: string; readonly breaks: readonly { readonly starts_at: string; readonly ends_at: string }[];
     readonly early: { readonly startsAt: string; readonly endsAt: string } | null; readonly after: { readonly startsAt: string; readonly endsAt: string } | null } | null {
   if (clock.stopped_at === null) return null;
   const shiftStart = Date.parse(clock.source_starts_at), shiftEnd = Date.parse(clock.source_ends_at), real = Date.parse(clock.started_at);
@@ -196,6 +200,7 @@ export function shiftRecordFromClock(clock: OpenClockLike & { readonly breaks: r
   if (!(end > start)) return null;
   const breaks = clock.breaks.filter((item) => Date.parse(item.starts_at) >= start && Date.parse(item.ends_at) <= end && Date.parse(item.ends_at) > Date.parse(item.starts_at));
   const early = shiftStart - real >= 60_000 ? { startsAt: instant(real), endsAt: instant(shiftStart) } : null;
-  const after = stoppedAtNow - shiftEnd >= 60_000 && end >= shiftEnd ? { startsAt: instant(shiftEnd), endsAt: instant(Math.floor(stoppedAtNow / 1000) * 1000) } : null;
+  const out = clock.clocked_out_at ? Date.parse(clock.clocked_out_at) : end;
+  const after = out - shiftEnd >= 60_000 && end >= shiftEnd ? { startsAt: instant(shiftEnd), endsAt: instant(Math.floor(out / 1000) * 1000) } : null;
   return { startsAt: instant(start), endsAt: instant(end), breaks, early, after };
 }

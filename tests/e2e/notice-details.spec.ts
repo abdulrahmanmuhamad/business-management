@@ -39,7 +39,8 @@ test('a large cash entry notice shows the station, who made it, the safe, the am
         occurredAt: new Date().toISOString(), category: 'PNC Safe', pncMachineId: null, amount: { currency: 'USD', minorUnits: '5000' }, idempotencyKey: randomUUID() });
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto('/notifications');
-      await expect(page.locator('.notification-line--history').first()).toHaveText('Since then: Changed again, now version 2');
+      // The card may show a Before line too; the Since then line is its own line (CI showed both orders).
+      await expect(page.locator('.notification-line--history').filter({ hasText: 'Since then:' }).first()).toHaveText('Since then: Changed again, now version 2');
       await expect(page.locator('.notification-line').first()).not.toContainText('Changed again');
     } finally { await ownerContext.close(); }
   } finally { await Promise.all([pool.end(), inspect.end()]); }

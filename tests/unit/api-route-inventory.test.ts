@@ -12,6 +12,11 @@ describe("API route inventory", () => {
     expect(routeMethods("export async function GET() {}\nexport function HEAD() {}\nexport const OPTIONS = () => null;\nexport let PATCH = (x: unknown) => x;")).toEqual(["GET", "HEAD", "PATCH", "OPTIONS"]);
     expect(routeMethods("const handler = () => null, DELETE = () => null; const handlers = { PUT: () => null };\nexport { handler as POST, DELETE };\nexport const { PUT } = handlers;")).toEqual(["POST", "PUT", "DELETE"]);
   });
+  // Post-#240 audit follow-up: type-only and ambient exports are not handlers.
+  it("does not count type-only or declared-only exports as handlers", () => {
+    expect(routeMethods("export type GET = () => Response;\nexport interface POST { x: 1 }\nexport declare function PUT(): Response;\nexport async function DELETE() {}")).toEqual(["DELETE"]);
+    expect(routeMethods("type H = () => Response;\nexport type { H as GET };\nexport const PATCH = () => null;")).toEqual(["PATCH"]);
+  });
   it("follows export * and re-exports into the files that declare the handlers", () => {
     const dir = mkdtempSync(join(tmpdir(), "bm-routes-"));
     writeFileSync(join(dir, "handlers.ts"), "export async function GET() { return new Response(); }\nexport const PATCH = GET;\nexport const helper = 1;\n");

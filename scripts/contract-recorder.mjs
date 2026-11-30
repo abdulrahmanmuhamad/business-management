@@ -5,7 +5,8 @@ import { createWriteStream } from "node:fs";
 import http from "node:http";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 
-const MAX = 2 * 1024 * 1024;
+// Replies up to this size are recorded whole; a larger JSON reply is reported as incomplete by the check (CP13).
+const MAX = 16 * 1024 * 1024;
 
 export function startContractRecorder({ listenHost, listenPort, targetHost, targetPort, file }) {
   const out = createWriteStream(file, { flags: "a" });

@@ -13,6 +13,8 @@ export interface MonthCell {
   readonly changes_after_close: number;
   /** Whether the month's kept copy (as closed) was provisional; null before a copy is kept (migration 194). */
   readonly provisional?: boolean | null;
+  /** The worker gave up saving this closed version's copy (migration 223); the owner can try it again. */
+  readonly copy_stuck?: boolean;
 }
 export interface MonthsOverview {
   readonly starts_with: string | null;
@@ -65,6 +67,10 @@ export function reopenMonth(pool: DatabasePool, input: {
 }): Promise<{ readonly reopened: readonly { readonly id: string; readonly location_id: string }[] }> {
   return call(pool, "SELECT bm.month_reopen($1::uuid,$2::uuid,$3::date,$4::text,$5::boolean) AS value",
     [input.sessionId, input.locationId, input.month, input.reason, input.managersMayFix]);
+}
+/** The owner gives the worker five more tries at a closed version's copy it gave up on (post-#240 audit CP25, migration 223). */
+export function retryMonthCopy(pool: DatabasePool, sessionId: string, locationId: string, month: string): Promise<{ readonly retried: number; readonly version: number }> {
+  return call(pool, "SELECT bm.month_copy_retry($1::uuid,$2::uuid,$3::date) AS value", [sessionId, locationId, month]);
 }
 export function closeMonthAgain(pool: DatabasePool, sessionId: string, reopeningId: string): Promise<{ readonly state: "closed" | "already_closed" }> {
   return call(pool, "SELECT bm.month_close_again($1::uuid,$2::uuid) AS value", [sessionId, reopeningId]);

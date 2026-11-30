@@ -8,6 +8,7 @@ import { csvText } from "../../lib/csv-text";
 
 interface Cell {
   readonly location_id: string; readonly closes_at: string; readonly closed: boolean; readonly changes_after_close: number; readonly provisional?: boolean | null;
+  readonly copy_stuck?: boolean;
   readonly reopening: { readonly id: string; readonly ends_at: string; readonly reason: string; readonly managers_may_fix: boolean; readonly changes: number } | null;
 }
 interface Overview {
@@ -120,6 +121,14 @@ export function MonthsClient() {
     catch (caught) { toast.error(caught instanceof Error ? caught.message : "This could not be done."); }
     finally { setBusy(false); }
   }
+  async function retryCopy(locationId: string, month: string) {
+    setBusy(true);
+    try {
+      await apiSend("/api/v1/months/copy-retry", "POST", { locationId, month }, idempotencyKey("months-copy-retry"));
+      toast.success(`Saving the closed copy of ${monthName(month, true)} again. Reopen it in a minute.`); await load();
+    } catch (caught) { toast.error(caught instanceof Error ? caught.message : "This could not be done."); }
+    finally { setBusy(false); }
+  }
   async function showChanges(locationId: string, month: string) {
     const key = `${locationId}:${month}`;
     if (changes?.key === key) { setChanges(null); return; }
@@ -135,6 +144,8 @@ export function MonthsClient() {
         : <Chip tone="open">Open · closes {at(cell.closes_at, tz)}</Chip>}
       {cell.closed && cell.provisional === true ? <button type="button" className="months-link" title="It closed with missing inputs. See what was missing."
         onClick={() => void showChanges(cell.location_id, month)}>Provisional</button> : null}
+      {cell.copy_stuck === true ? <button type="button" className="months-link" disabled={busy} title="The closed copy of this month could not be saved, so it cannot be reopened yet."
+        onClick={() => void retryCopy(cell.location_id, month)}>Try saving the copy again</button> : null}
       {cell.changes_after_close > 0 && !wide ? <button type="button" className="months-link" onClick={() => void showChanges(cell.location_id, month)}>{cell.changes_after_close} {cell.changes_after_close === 1 ? "change" : "changes"}</button> : null}
       {cell.closed && cell.reopening === null && !wide ? <button type="button" className="months-link" onClick={() => { setDialog({ month, locationId: cell.location_id }); setDialogError(""); }}>Reopen</button> : null}
     </>;
@@ -156,7 +167,7 @@ export function MonthsClient() {
             <thead><tr><th scope="col">Month</th>{data.locations.map(location => <th scope="col" key={location.id}>{location.name}</th>)}</tr></thead>
             <tbody>{data.months.map(month => {
               const first = month.cells[0];
-              const same = first !== undefined && data.locations.length > 1 && month.cells.every(cell => cell.reopening === null && first.reopening === null
+              const same = first !== undefined && data.locations.length > 1 && month.cells.every(cell => cell.reopening === null && first.reopening === null && cell.copy_stuck !== true
                 && cell.closed === first.closed && cell.closes_at === first.closes_at);
               const reopened = month.cells.some(cell => cell.reopening !== null);
               const changed = month.cells.reduce((sum, cell) => sum + cell.changes_after_close, 0);

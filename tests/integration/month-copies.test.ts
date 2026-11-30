@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   closeMonthAgain, createDatabasePool, createTenantFoundation, inviteAccountant, listMonthCopies, processOneMonthCopy, provisionIdentity,
-  provisionTenantPrimaryOwner, readFuelLedger, readMonthChanges, readMonthCopy, readMonthsOverview, redeemEnrollmentInvitation, reopenMonth,
+  provisionTenantPrimaryOwner, readFuelLedger, retryMonthCopy, readMonthChanges, readMonthCopy, readMonthsOverview, redeemEnrollmentInvitation, reopenMonth,
   saveFuelLedgerDay, saveFuelLedgerSettings, setFuelLedgerStart, startMonthClosing, withWorkerTransaction
 } from "@bm/database";
 
@@ -182,6 +182,39 @@ describe("frozen copies of closed months", () => {
     // Now it reopens.
     const second = await reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Again", managersMayFix: false });
     await closeMonthAgain(pool, owner, second.reopened[0]?.id ?? "");
+    await drain();
+  });
+  // Post-#240 audit CP25 (migration 223): after five failed tries the worker stops; the page shows it, reopening says
+  // so, and the owner's retry gives the same version five more tries. Reopening still waits for the frozen copy.
+  it("a copy the worker gave up on is shown, can be tried again by the owner, and reopening waits for it", async () => {
+    await drain();
+    const open = await reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Stuck copy check", managersMayFix: false });
+    await sold(owner, 444);
+    await closeMonthAgain(pool, owner, open.reopened[0]?.id ?? "");
+    // Five tries for each view that each fail mid-copy (claimed, then the lease runs out without a save).
+    for (let i = 0; i < 30; i += 1) {
+      const claimed = await withWorkerTransaction(worker, async (client) => (await client.query<{ v: unknown }>("SELECT bm.month_copy_claim() AS v")).rows[0]?.v);
+      if (claimed === null) break;
+      await asExecutor("UPDATE bm.month_copies SET lease_until = clock_timestamp() - interval '1 second' WHERE tenant_id = $1 AND status = 'building'", [tenant]);
+    }
+    expect(await drain()).toEqual([]);
+    const cell = async () => (await readMonthsOverview(pool, owner)).months.find(m => m.month === month)?.cells.find(c => c.location_id === station);
+    expect((await cell())?.copy_stuck).toBe(true);
+    await expect(reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Again", managersMayFix: false }))
+      .rejects.toMatchObject({ constraint: "month_copy_stuck" });
+    // Only the owner can ask for it again.
+    expect(await code(retryMonthCopy(pool, accountant, station, month))).toBe("BM403");
+    const retried = await retryMonthCopy(pool, owner, station, month);
+    expect(retried.retried).toBeGreaterThanOrEqual(1);
+    expect((await cell())?.copy_stuck).toBe(false);
+    await expect(reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Again", managersMayFix: false }))
+      .rejects.toMatchObject({ constraint: "month_copy_pending" });
+    expect((await drain()).every(status => status === "saved")).toBe(true);
+    const kept = (await copies()).rows.filter(r => r.version === retried.version);
+    expect(kept.length).toBeGreaterThanOrEqual(2);
+    expect(kept.every(r => r.status === "frozen")).toBe(true);
+    const again = await reopenMonth(pool, { sessionId: owner, locationId: station, month, reason: "Again", managersMayFix: false });
+    await closeMonthAgain(pool, owner, again.reopened[0]?.id ?? "");
     await drain();
   });
 });

@@ -72,3 +72,40 @@ test('Home clears its figures when the manager loses the location', async ({ bro
     await Promise.all([pool.end(), inspect.end()]);
   }
 });
+
+// Post-#240 audit CP10: an older address's read that settles after the view moved to a new address (here the All
+// filter after switching to Unread) cannot start a read of the old address or supersede the new one's result.
+test('switching filters while the old read is out ends with the new filter shown, even when the old read settles last', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const pool = runtimePool();
+  const target = await createHttpTenant(pool, 'Synthetic filter switch');
+  const context = await actorContext(browser, target.owner);
+  const page = await context.newPage();
+  try {
+    let releaseAll = () => {}, releaseUnread = () => {};
+    const allHeld = new Promise<void>((resolve) => { releaseAll = resolve; });
+    const unreadHeld = new Promise<void>((resolve) => { releaseUnread = resolve; });
+    let allReads = 0, unreadReads = 0;
+    await page.route('**/api/v1/me/notifications?**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get('filter') === 'unread') { unreadReads += 1; if (unreadReads === 1) await unreadHeld; }
+      else if (!url.searchParams.has('filter')) { allReads += 1; if (allReads === 1) await allHeld; }
+      await route.continue();
+    });
+    await page.goto('/notifications');
+    await expect.poll(() => allReads).toBe(1);
+    await page.getByRole('button', { name: 'Unread', exact: true }).click();
+    await expect.poll(() => unreadReads).toBe(1);
+    // Coming back to the tab while the Unread read is out: one more read is owed to Unread.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    // The old All read settles first, then Unread's.
+    releaseAll();
+    await page.waitForTimeout(300);
+    releaseUnread();
+    await expect(page.getByText('Nothing unread.')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => unreadReads).toBeGreaterThanOrEqual(2);
+    expect(allReads).toBe(1);
+  } finally {
+    await context.close();
+  }
+});

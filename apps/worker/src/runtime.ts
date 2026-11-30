@@ -35,7 +35,10 @@ import { sendDueQuickbooks } from "./quickbooks.js";
 
 export function createWorkerRuntime(config: WorkerConfig) {
   // Delivery failures retain QA-06 semantics; database recovery cannot clear them.
-  let lastFailure: string | undefined;
+  // Post-#240 audit CP16: each consumer keeps its own failure. Only that consumer's later success clears it (the work
+  // it failed was retried and settled, or superseded by newer work of the same kind); another consumer's success
+  // does not. /ready reports the oldest retained failure.
+  const consumerFailures = new Map<string, string>();
   let notificationFailure: string | undefined;
   let databaseFailure: string | undefined;
   let failureRevision = 0;
@@ -243,13 +246,12 @@ export function createWorkerRuntime(config: WorkerConfig) {
         .some((result) => (result as { status?: unknown }).status !== "idle");
       quietTicks = busy ? 0 : quietTicks + 1;
       recoverDatabase(revision);
-      const failure = [foundation, enqueue, verificationEnqueue, verification, evidence, reconciliation, ...reportingResults, ...pncResults]
-        .find((result) => result.status === "retryable" || result.status === "quarantined");
-      if (failure !== undefined) lastFailure = failure.status;
-      else if (foundation.status === "processed" || enqueue.status === "enqueued" ||
-          verificationEnqueue.status === "enqueued" || verification.status === "succeeded" ||
-          evidence.status === "succeeded" || reconciliation.status === 'succeeded' || reportingResults.some(result=>result.status==='succeeded') || pncResults.some(result=>result.status==='succeeded')) {
-        lastFailure = undefined;
+      const outcomes: [string, unknown][] = [["foundation", foundation.status], ["evidence_enqueue", enqueue.status], ["verification_enqueue", verificationEnqueue.status],
+        ["evidence_verification", verification.status], ["evidence", evidence.status], ["pnc_reconciliation", reconciliation.status],
+        ...reportingResults.map((result): [string, unknown] => ["reports", result.status]), ...pncResults.map((result): [string, unknown] => ["pnc_receipts", result.status])];
+      for (const [consumer, status] of outcomes) {
+        if (status === "retryable" || status === "quarantined") consumerFailures.set(consumer, status);
+        else if (["processed", "enqueued", "succeeded"].includes(String(status))) consumerFailures.delete(consumer);
       }
       // Notification work cannot erase another consumer's retained failure.
       if (!notificationHealthy || ['unknown','unconfigured'].includes(dispatch.status)) notificationFailure='notification_delivery_unavailable';
@@ -287,6 +289,7 @@ export function createWorkerRuntime(config: WorkerConfig) {
           recoverDatabase(revision);
         } catch (error) { failDatabase("readiness_failed", error); }
       }
+      const lastFailure = consumerFailures.values().next().value;
       const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined && notificationFailure === undefined && stepFailure === undefined;
       response.statusCode = ready ? 200 : 503;
       response.end(JSON.stringify({

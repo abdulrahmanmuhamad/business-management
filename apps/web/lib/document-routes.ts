@@ -155,18 +155,27 @@ export async function documentUploadFinishPOST(request: Request, { params }: Upl
   const uploadId = uuidString((await params).uploadId);
   if (uploadId === null) return invalid();
   const pool = policyPool();
+  // Post-#240 audit CP07: an upload that is already filed is answered "done" only when this person can still open the
+  // filed item now (its visibility, deletion and location access, through the same read the file uses); otherwise it
+  // is not theirs to be told about (404).
+  const done = async (itemId: string): Promise<Response> => {
+    try { await readDocumentFile(pool, { sessionId: ctx.sessionId, itemId }); return success({ id: itemId, status: "done" }); }
+    catch { return error("NOT_FOUND", 404, "The file is not available."); }
+  };
   // Post-#227 audit F08: when another request (a retry or a second tab) finished this upload while we were reading
   // its parts or storing it, its parts are gone and our read fails. Ask again, through the same signed-in, uploader-only
-  // read, and answer with the document it filed instead of an error.
+  // read, and answer with the document it filed instead of an error. Post-#240 audit CP07: only for those race signs
+  // (parts gone, upload already done); storage, integrity and access failures keep their own answer.
+  const raceSign = (e: unknown) => ["doc_upload_part", "doc_upload_done"].includes(String((e as { constraint?: unknown } | null)?.constraint ?? ""));
   const finishedMeanwhile = async (): Promise<Response | null> => {
     try {
       const again = await documentUploadReady(pool, { sessionId: ctx.sessionId, uploadId });
-      return again.status === "done" ? success({ id: again.item_id, status: "done" }) : null;
+      return again.status === "done" ? await done(String(again.item_id)) : null;
     } catch { return null; }
   };
   try {
     const ready = await documentUploadReady(pool, { sessionId: ctx.sessionId, uploadId });
-    if (ready.status === "done") return success({ id: ready.item_id, status: "done" });
+    if (ready.status === "done") return await done(String(ready.item_id));
     const parts = Array.from({ length: ready.chunks }, (_, index) => index);
     const digest = createHash("sha256"); let size = 0;
     for (const part of parts) { const bytes = await readDocumentUploadPart(pool, { sessionId: ctx.sessionId, uploadId, part }); digest.update(bytes); size += bytes.byteLength; }
@@ -176,13 +185,13 @@ export async function documentUploadFinishPOST(request: Request, { params }: Upl
     const sha256 = digest.digest("hex"), objectId = uploadId, sessionId = ctx.sessionId, id = uploadId;
     const key = buildPrivateEvidenceObjectKey({ tenantId: ctx.tenantId, evidenceId: objectId, objectVersion: 1 });
     const reserved = await reserveDocumentUpload(pool, { sessionId, uploadId, storageKey: key });
-    if (reserved.status === "done") return success({ id: reserved.id, status: "done" });
+    if (reserved.status === "done") return await done(String(reserved.id));
     async function* stream(): AsyncIterable<Uint8Array> { for (const part of parts) yield await readDocumentUploadPart(pool, { sessionId, uploadId: id, part }); }
     const stored = await storage().put({ tenantId: ctx.tenantId, evidenceId: objectId, objectVersion: 1, key, mediaType: ready.media_type,
       expectedByteSize: BigInt(size), expectedSha256: sha256, body: stream() });
     return success(await finishDocumentUpload(pool, { sessionId: ctx.sessionId, uploadId, objectId, storageKey: stored.key,
       providerObjectVersion: stored.providerObjectVersion ?? null, byteSize: size, sha256 }), 201);
-  } catch (e) { return await finishedMeanwhile() ?? refused(e); }
+  } catch (e) { return (raceSign(e) ? await finishedMeanwhile() : null) ?? refused(e); }
 }
 
 type ItemParams = { params: Promise<{ itemId: string }> };

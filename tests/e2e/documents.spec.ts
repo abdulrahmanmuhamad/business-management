@@ -140,3 +140,36 @@ test('Documents: folders, upload, who can see, lock, move, archive, viewer, Comp
   await expect(owner.getByText('Deleted "LLC.pdf".')).toBeVisible();
   await Promise.all([managerContext.close(), employeeContext.close(), ownerContext.close()]);
 });
+
+// Post-#240 audit CP07: an upload already filed is answered "done" only while the uploader can still open the filed
+// item. After the owner makes it owners-only, the manager's retried finish is not told about it.
+test('a retried finish answers done only while the uploader can still see the filed file', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Documents finish'), location = target.locations[0] ?? '';
+  const manager = await createTenantActor(pool, target, 'manager', [location], 'Finish manager');
+  await applyLocationOperationsPreset(pool, { sessionId: target.owner.sessionId, locationId: location, membershipId: manager.membershipId ?? '', kind: 'manager',
+    includeCancel: true, expectedAssignmentVersion: 1, idempotencyKey: randomUUID() });
+  const same = { origin: 'http://localhost:3100' };
+  const managerContext = await actorContext(browser, manager, 'UTC'), ownerContext = await actorContext(browser, target.owner, 'UTC');
+  try {
+    const api = managerContext.request, owner = ownerContext.request;
+    const started = await api.post('/api/v1/documents/uploads', { headers: same, data: { scope: location, parent_id: null, name: 'Lease.pdf',
+      media_type: 'application/pdf', byte_size: pdfBytes.length, visibility: 'everyone' } });
+    expect(started.status()).toBe(201);
+    const upload = { id: ((await started.json()) as { upload_id: string }).upload_id };
+    expect((await api.put(`/api/v1/documents/uploads/${upload.id}/parts/0`, { headers: { ...same, 'content-type': 'application/octet-stream' }, data: pdfBytes })).status()).toBe(200);
+    const finished = await api.post(`/api/v1/documents/uploads/${upload.id}/finish`, { headers: same });
+    expect(finished.status()).toBe(201);
+    const item = (await finished.json()) as { id: string };
+    // A retry while the manager can see the file: done.
+    const retry = await api.post(`/api/v1/documents/uploads/${upload.id}/finish`, { headers: same });
+    expect(retry.status()).toBe(200);
+    expect(await retry.json()).toMatchObject({ id: item.id, status: 'done' });
+    // The owner makes it owners-only: the manager's retry is no longer told about it.
+    const hidden = await owner.patch(`/api/v1/documents/items/${item.id}`, { headers: same, data: { action: 'visibility', visibility: 'owners' } });
+    expect(hidden.status()).toBe(200);
+    expect((await api.post(`/api/v1/documents/uploads/${upload.id}/finish`, { headers: same })).status()).toBe(404);
+  } finally {
+    await managerContext.close(); await ownerContext.close();
+  }
+});

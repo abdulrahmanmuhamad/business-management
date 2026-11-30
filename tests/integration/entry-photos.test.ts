@@ -231,4 +231,39 @@ describe("payroll payout photos in Documents", () => {
     expect(await cash(f.owner)).toBe(1);
     expect(await photoSensitivityAllows(runtime, { sessionId: f.owner, evidenceId: photo })).toBe(true);
   });
+  // Post-#240 audit CP08 (migration 217): a support session is judged by the grant it selected. An owner-approved
+  // grant with the payroll field opens the payroll photo; one without it, or once revoked or expired, does not.
+  it("support with an approved grant that includes payroll opens the payroll photo; a grant without payroll, revoked or expired, does not", async () => {
+    const f = await fixture();
+    const ownerUser = (await inspector.query<{ user_id: string }>("SELECT user_id FROM bm_auth.sessions WHERE id=$1", [f.owner])).rows[0]?.user_id ?? "";
+    const subject = (await inspector.query<{ id: string }>(`SELECT a.id FROM bm.employee_location_assignments a
+      JOIN bm.tenant_memberships m ON m.tenant_id = a.tenant_id AND m.id = a.employee_membership_id
+      JOIN bm_auth.sessions s ON s.user_id = m.user_id WHERE s.id = $1 AND a.tenant_id = $2`, [f.employee, f.tenantId])).rows[0]?.id ?? "";
+    const photo = await cleanPhoto(f.tenantId, f.locationId, f.owner, "f");
+    await createPayout(runtime, { sessionId: f.owner, locationId: f.locationId, occurredAt: new Date().toISOString(), shiftAssignmentId: null,
+      method: "Cash", purpose: "Payroll", paySubjectId: subject, amount: { currency: "USD", minorUnits: "5000" }, evidenceIds: [photo], notes: "",
+      idempotencyKey: randomUUID() });
+    const admin = randomUUID();
+    await provisionIdentity(runtime, { id: admin, email: `support-${admin}@example.invalid`, name: "Synthetic support", emailVerified: true });
+    await inspector.query("INSERT INTO bm_auth.platform_administrators (user_id) VALUES ($1)", [admin]);
+    const grant = async (fields: string[], ends = "clock_timestamp()+interval '1 hour'") => {
+      const id = randomUUID();
+      await inspector.query(`INSERT INTO bm.support_grants(tenant_id,id,administrator_user_id,mode,locations,features,actions,fields,starts_at,ends_at,status,
+        requested_by_user_id,approved_by_membership_id,approved_at,record_types,public_actions,public_fields,scope_contract_version)
+        VALUES($1,$2,$3,'READ_ONLY',ARRAY[$4]::uuid[],bm.support_internal_features(ARRAY['operations']),bm.support_internal_actions(ARRAY['view']),
+        bm.support_internal_fields($5::text[]),clock_timestamp()-interval '2 minutes',${ends},'approved',$3,
+        (SELECT id FROM bm.tenant_memberships WHERE tenant_id=$1 AND user_id=$6),clock_timestamp()-interval '2 minutes',ARRAY['operations'],ARRAY['view'],$5::text[],1)`,
+        [f.tenantId, id, admin, f.locationId, fields, ownerUser]);
+      const sessionId = await session(admin, f.tenantId);
+      await inspector.query("UPDATE bm_auth.sessions SET selected_support_grant_id=$2 WHERE id=$1", [sessionId, id]);
+      return { id, sessionId };
+    };
+    const withPayroll = await grant(["operations.*", "payroll"]), withoutPayroll = await grant(["operations.*"]);
+    expect(await photoSensitivityAllows(runtime, { sessionId: withPayroll.sessionId, evidenceId: photo })).toBe(true);
+    expect(await photoSensitivityAllows(runtime, { sessionId: withoutPayroll.sessionId, evidenceId: photo })).toBe(false);
+    await inspector.query("UPDATE bm.support_grants SET status='revoked', revoked_at=clock_timestamp(), revoked_by_user_id=$3, revoked_actor_kind='owner' WHERE tenant_id=$1 AND id=$2", [f.tenantId, withPayroll.id, ownerUser]);
+    expect(await photoSensitivityAllows(runtime, { sessionId: withPayroll.sessionId, evidenceId: photo })).toBe(false);
+    const expired = await grant(["operations.*", "payroll"], "clock_timestamp()-interval '1 second'");
+    expect(await photoSensitivityAllows(runtime, { sessionId: expired.sessionId, evidenceId: photo })).toBe(false);
+  });
 });

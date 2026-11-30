@@ -87,11 +87,39 @@ describe("PNC receipt read by the worker end to end", () => {
       total_cents: 876000, can_type: true });
   });
 
-  it("uses the picked day when the total and site are read but the period is not", async () => {
+  // Post-#240 audit CP03 (migration 218): the printed period decides the day. When it is not read, the receipt waits for
+  // a person to confirm the day; the read total and the picked day are kept to fill in the form.
+  it("waits for a person when the total and site are read but the period is not, then files the confirmed day", async () => {
     const receipt = await submit("2026-10-21");
     await work(reader(reading({ period_started: null, period_ended: null })));
-    expect(await read(receipt.id)).toMatchObject({ state: "saved", receipt_date: "2026-10-21", total_cents: 876000, matches: false,
-      drops_cents: 0, difference_cents: 876000 });
+    const waiting = await read(receipt.id);
+    expect(waiting).toMatchObject({ state: "unreadable", problem: "period_unread", chosen_date: "2026-10-21", total_cents: 876000, can_type: true,
+      receipt_date: null, period_source: null });
+    const month = await db.readPncMonth(runtime, { sessionId: f.sessionId, locationId: f.location, month: "2026-10" });
+    expect(month.days.find((d) => d.date === "2026-10-21")?.receipt ?? null).toBeNull();
+    const typed = await db.typePncReceipt(runtime, { sessionId: f.sessionId, locationId: f.location, receiptId: receipt.id, expectedVersion: waiting.version,
+      date: "2026-10-21", cents: 876000 });
+    expect(typed).toMatchObject({ state: "saved", receipt_date: "2026-10-21", total_cents: 876000, period_source: "typed" });
+  });
+
+  it("waits for a person when only one end of the period is read", async () => {
+    const receipt = await submit("2026-10-19");
+    await work(reader(reading({ period_started: "Sun Oct 18 22:00:00 2026", period_ended: null })));
+    expect(await read(receipt.id)).toMatchObject({ state: "unreadable", problem: "period_unread", total_cents: 876000, receipt_date: null });
+  });
+
+  it("calls a receipt with no period and another Site Name unreadable", async () => {
+    const receipt = await submit("2026-10-17");
+    await work(reader(reading({ site_name: "OTHER1", period_started: null, period_ended: null })));
+    expect(await read(receipt.id)).toMatchObject({ state: "unreadable", receipt_date: null });
+  });
+
+  it("files a printed period across the end of daylight saving time (1 Nov 2026) on its day", async () => {
+    const receipt = await submit("2026-11-01");
+    // 31 Oct 10 PM EDT (02:00Z) to 1 Nov 10 PM EST (03:00Z the next day): 25 hours, one business day.
+    await work(reader(reading({ period_started: "Sat Oct 31 22:00:00 2026", period_ended: "Sun Nov 01 22:00:00 2026" })));
+    expect(await read(receipt.id)).toMatchObject({ state: "saved", receipt_date: "2026-11-01", period_source: "printed",
+      period_started: "2026-11-01T02:00:00.000Z", period_ended: "2026-11-02T03:00:00.000Z" });
   });
 
   it("refuses a picked day that is not over or too old", async () => {

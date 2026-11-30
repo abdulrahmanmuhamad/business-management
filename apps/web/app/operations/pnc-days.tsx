@@ -16,6 +16,7 @@ type ReceiptState = "reading" | "saved" | "unreadable" | "sent" | "duplicate" | 
 interface Receipt {
   readonly id: string; readonly version: number; readonly state: ReceiptState; readonly problem: string | null;
   readonly receipt_date: string | null; readonly chosen_date?: string | null; readonly report_number: string | null; readonly total_cents: number | null;
+  readonly period_source?: "printed" | "typed" | "picked_day" | null;
   readonly cashiers: readonly { readonly name: string; readonly cents: number }[]; readonly evidence_id: string;
   readonly period_started?: string | null; readonly period_ended?: string | null; readonly matches?: boolean | null;
   readonly drops_cents?: number | null; readonly difference_cents?: number | null;
@@ -75,16 +76,17 @@ const problemText: Record<string, string> = {
   future: "This receipt's day isn't over yet.",
   setup: "The PNC setup changed while this photo was being read. Take the photo again.",
   other_day: "This receipt is for a different day than the one you picked.",
-  slow: "The receipt reader didn't answer. Try again in a minute, or a manager can type the total from the photo."
+  slow: "The receipt reader didn't answer. Try again in a minute, or a manager can type the total from the photo.",
+  period_unread: "The total was read, but not the receipt's printed period, so it isn't filed for a day yet. A manager checks the day and total on the photo and saves them."
 };
 const stateText = (receipt: Receipt): string => {
   switch (receipt.state) {
     case "reading": return "Reading the receipt…";
-    case "saved": return `Saved for ${dayName(receipt.receipt_date ?? "")}${receipt.total_cents === null ? "" : ` · ${pncMoney(receipt.total_cents)}`}${receipt.report_number ? ` · ${receipt.report_number}` : ""}${receipt.typed_by ? ` · total typed by ${receipt.typed_by}` : ""}${receipt.matches === true ? " · matches the drops" : receipt.matches === false ? " · doesn't match the drops" : ""}`;
+    case "saved": return `Saved for ${dayName(receipt.receipt_date ?? "")}${receipt.total_cents === null ? "" : ` · ${pncMoney(receipt.total_cents)}`}${receipt.report_number ? ` · ${receipt.report_number}` : ""}${receipt.typed_by ? ` · total typed by ${receipt.typed_by}` : ""}${receipt.period_source === "picked_day" ? " · day picked by the uploader (period not read)" : ""}${receipt.matches === true ? " · matches the drops" : receipt.matches === false ? " · doesn't match the drops" : ""}`;
     case "duplicate": return `Not used: ${dayName(receipt.receipt_date ?? "")} already has a receipt`;
     case "replaced": return `Replaced by a newer receipt for ${dayName(receipt.receipt_date ?? "")}`;
     case "sent": return "Sent to the managers to type the total";
-    default: return receipt.problem === "slow" ? "The reader didn't answer" : receipt.problem === "other_day" ? `Shows ${dayName(receipt.receipt_date ?? "")}, not ${dayName(receipt.chosen_date ?? "")}` : "Couldn't be read";
+    default: return receipt.problem === "slow" ? "The reader didn't answer" : receipt.problem === "period_unread" ? "Period not read: a manager confirms the day" : receipt.problem === "other_day" ? `Shows ${dayName(receipt.receipt_date ?? "")}, not ${dayName(receipt.chosen_date ?? "")}` : "Couldn't be read";
   }
 };
 
@@ -317,7 +319,8 @@ function PncTypeDialog({ base, receipt, today, timezone, onClose, onSaved }: {
   readonly base: string; readonly receipt: Receipt; readonly today: string; readonly timezone: string; readonly onClose: () => void; readonly onSaved: (text: string) => Promise<void>;
 }) {
   const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
-  const [date, setDate] = useState(receipt.receipt_date ?? yesterday), [total, setTotal] = useState(receipt.total_cents === null ? "" : (receipt.total_cents / 100).toFixed(2));
+  // A receipt whose period wasn't read starts from the day the uploader picked; the manager checks it on the photo.
+  const [date, setDate] = useState(receipt.receipt_date ?? receipt.chosen_date ?? yesterday), [total, setTotal] = useState(receipt.total_cents === null ? "" : (receipt.total_cents / 100).toFixed(2));
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

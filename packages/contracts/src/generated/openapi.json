@@ -88797,6 +88797,7 @@
               "other_day",
               "other_safe",
               "other_site",
+              "period_unread",
               "setup",
               "slow",
               "unreadable",
@@ -88879,6 +88880,19 @@
               "string",
               "null"
             ]
+          },
+          "period_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "picked_day",
+              "printed",
+              "typed",
+              null
+            ],
+            "description": "Where the receipt's day came from (migration 218): the printed period, a person who typed or confirmed it, or, for\nreceipts filed before that, the day the uploader picked when the period could not be read."
           },
           "sent_at": {
             "type": [
@@ -88961,6 +88975,7 @@
               "other_day",
               "other_safe",
               "other_site",
+              "period_unread",
               "setup",
               "slow",
               "unreadable",
@@ -89043,6 +89058,19 @@
               "string",
               "null"
             ]
+          },
+          "period_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "picked_day",
+              "printed",
+              "typed",
+              null
+            ],
+            "description": "Where the receipt's day came from (migration 218): the printed period, a person who typed or confirmed it, or, for\nreceipts filed before that, the day the uploader picked when the period could not be read."
           },
           "sent_at": {
             "type": [

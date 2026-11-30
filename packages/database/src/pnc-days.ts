@@ -6,7 +6,7 @@ import { withApplicationTransaction, type DatabasePool } from "./pool.js";
  */
 export type PncReceiptState = "reading" | "saved" | "unreadable" | "sent" | "duplicate" | "replaced";
 /** "other_day": the printed Period Ended is not the picked day. "slow": the reader did not answer (migration 155). */
-export type PncReceiptProblem = "unreadable" | "other_site" | "other_safe" | "not_cutoff" | "future" | "setup" | "other_day" | "slow";
+export type PncReceiptProblem = "unreadable" | "other_site" | "other_safe" | "not_cutoff" | "future" | "setup" | "other_day" | "slow" | "period_unread";
 
 export interface PncReceipt {
   readonly id: string;
@@ -27,6 +27,9 @@ export interface PncReceipt {
   readonly submitted_by: string;
   readonly submitted_at: string;
   readonly typed_by: string | null;
+  /** Where the receipt's day came from (migration 218): the printed period, a person who typed or confirmed it, or, for
+   *  receipts filed before that, the day the uploader picked when the period could not be read. */
+  readonly period_source?: "printed" | "typed" | "picked_day" | null;
   readonly sent_at: string | null;
 }
 

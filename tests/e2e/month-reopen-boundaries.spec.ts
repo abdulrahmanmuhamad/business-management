@@ -16,7 +16,7 @@ test('Month reopen: contract schema and handler agree on the request boundaries'
   const pool = runtimePool(), target = await createHttpTenant(pool, 'Reopen boundaries'), location = target.locations[0] ?? '';
   const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
   const base = { locationId: location, month: '2026-10-01', reason: 'Fix the numbers', managersMayFix: false };
-  const { locationId: _omitted, ...withoutLocation } = base;
+  const withoutLocation: Record<string, unknown> = { ...base }; delete withoutLocation.locationId;
   const cases: readonly [string, Record<string, unknown>, boolean][] = [
     ['one station', base, true],
     ['every station (explicit null)', { ...base, locationId: null }, true],

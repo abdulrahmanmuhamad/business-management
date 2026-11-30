@@ -103,17 +103,31 @@ export function buckets(source: ReturnType<typeof daySources>, grain: Grain, anc
       return sum(between(`${month}-01`, lastDayOf(month)), source.months.get(month), month, name);
     });
   }
+  // Post-#240 audit CP11: a year is the sum of its twelve months as the Months view shows them, so an uploaded month
+  // fills only the categories its days do not have, exactly as in that view (a month with daily gallons but no
+  // daily dollars still takes the uploaded inside sales).
   const result: SalesBucket[] = [], last = Number(anchor.slice(0, 4));
   for (let year = Math.min(firstYear, last); year <= last; year++) {
-    const days = between(`${year}-01-01`, `${year}-12-31`);
-    const months = [...source.months.entries()].filter(([month]) => month.startsWith(`${year}-`));
-    // Months of the year with no daily numbers take the uploaded month.
-    const monthly = months.filter(([month]) => !days.some((day) => day.date.startsWith(month))).map(([, row]) => row);
-    const extra: DaySource[] = monthly.map((row) => ({ date: row.date, gallons: { regular: row.gal_regular, mid: row.gal_mid, premium: row.gal_premium, diesel: row.gal_diesel },
-      inside_cents: row.inside_cents, gas_cents: row.gas_cents, total_cents: both(row.inside_cents, row.gas_cents), uploaded: true }));
-    result.push(sum([...days, ...extra], undefined, String(year), String(year)));
+    const months = MONTHS.map((name, index) => {
+      const month = `${year}-${String(index + 1).padStart(2, "0")}`;
+      return sum(between(`${month}-01`, lastDayOf(month)), source.months.get(month), month, name);
+    });
+    result.push(total(months, String(year)));
   }
   return result;
+}
+
+/** One bucket that adds up others, keeping "unknown" (null) apart from zero. */
+function total(parts: readonly SalesBucket[], key: string): SalesBucket {
+  const gallons: Record<Grade, number | null> = { regular: null, mid: null, premium: null, diesel: null };
+  let inside: number | null = null, gas: number | null = null, sales: number | null = null, uploaded = false;
+  for (const part of parts) {
+    for (const grade of GRADES) gallons[grade] = add(gallons[grade], part.gallons[grade]);
+    inside = add(inside, part.inside_cents); gas = add(gas, part.gas_cents); sales = add(sales, part.total_cents); uploaded ||= part.uploaded;
+  }
+  const present = GRADES.map((grade) => gallons[grade]).filter((value): value is number => value !== null);
+  return { key, label: key, uploaded, inside_cents: inside, gas_cents: gas, total_cents: sales,
+    gallons: { ...gallons, total: present.length === 0 ? null : present.reduce((a, b) => a + b, 0) } };
 }
 
 export function firstYearOf(source: ReturnType<typeof daySources>): number | null {
@@ -127,20 +141,32 @@ export async function salesChart(pool: DatabasePool, input: { readonly sessionId
     if (info === null) return null;
     const anchor = input.anchor > info.today ? info.today : input.anchor;
     const from = input.grain === "year" ? "2000-01-01" : input.grain === "month" ? `${Number(anchor.slice(0, 4)) - 1}-01-01` : `${yearBack(anchor).slice(0, 7)}-01`;
-    const historyFrom = from < addDays(anchor, -4000) ? addDays(anchor, -4000) : from;
     const [fuel, history, pos] = await Promise.all([
       // Audit PERF-HISTORY-01: only the chart's days, without photos (sold gallons are read per day).
       info.type === "gas_station" ? readFuelLedgerSummary(pool, { sessionId: input.sessionId, locationId: loc, fromDate: from, throughDate: anchor }).catch(() => null) : Promise.resolve(null),
-      readSalesHistory(pool, { sessionId: input.sessionId, locationId: loc, from: historyFrom, through: anchor }).catch(() => ({ rows: [] })),
+      historyRows(pool, input.sessionId, loc, from, anchor),
       posDays(pool, input.sessionId, loc, from, anchor)
     ]);
-    const source = daySources(fuel, history.rows, pos), first = firstYearOf(source) ?? Number(anchor.slice(0, 4));
+    const source = daySources(fuel, history, pos), first = firstYearOf(source) ?? Number(anchor.slice(0, 4));
     const own = buckets(source, input.grain, anchor, first);
     const compare = input.compare && input.grain !== "year" ? buckets(source, input.grain, yearBack(anchor), first) : null;
     return { location_id: loc, name: info.name, type: info.type, buckets: own, compare };
   }));
   return { grain: input.grain, anchor: input.anchor, series: series.filter((item): item is SalesSeries => item !== null),
     available: { gallons: true, gas_dollars: true, inside: true } };
+}
+
+// Post-#240 audit CP12: uploaded history is read for the whole range the chart shows (from 2000 for Years), in
+// windows the database accepts (at most 4,000 days each), instead of only the last 4,000 days.
+export async function historyRows(pool: DatabasePool, sessionId: string, loc: string, from: string, through: string): Promise<SalesHistoryRow[]> {
+  const result: SalesHistoryRow[] = [];
+  for (let start = from; start <= through; start = addDays(start, 4000)) {
+    const end = addDays(start, 3999) < through ? addDays(start, 3999) : through;
+    const part = await readSalesHistory(pool, { sessionId, locationId: loc, from: start, through: end }).catch(() => null);
+    if (part === null) return result;
+    result.push(...part.rows);
+  }
+  return result;
 }
 
 // POS day reports began in Nov 2026; a period is read in windows of at most 400 days.

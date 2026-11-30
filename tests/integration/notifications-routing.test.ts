@@ -42,7 +42,10 @@ it('actual PNC source/import and comparison events route exceptions, while match
   }throw Error('Synthetic comparison did not settle');
  }
  await compare();await drain();expect((await kinds(f.base.sessionId)).filter(k=>k==='pnc_issue')).toHaveLength(1);
- await f.drop();await compare();await drain();expect((await kinds(f.base.sessionId)).filter(k=>k==='pnc_issue')).toHaveLength(1);
+ // The window matches after the fix: no new notice is filed, and the earlier mismatch notice is done (post-#240 audit CP20, migration 219).
+ await f.drop();await compare();await drain();
+ expect(required((await owner.query("SELECT count(*)::int AS n FROM bm.notification_inbox WHERE tenant_id=$1 AND kind='pnc_issue'",[f.tenant])).rows[0]).n).toBe(1);
+ expect((await kinds(f.base.sessionId)).filter(k=>k==='pnc_issue')).toHaveLength(0);
 });
 it('real reporting publication routes once, while an orphan envelope cannot invent an authorized report or POS link',async()=>{
  const t=await createPosMigrationTenant(runtime,'Synthetic notification revision'),orphan=randomUUID(),missingReport=randomUUID();

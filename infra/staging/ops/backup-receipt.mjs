@@ -56,9 +56,10 @@ if (mode === "write") {
   const now = Date.now();
   let names = [];
   try { if ((await stat(root)).isDirectory()) names = await readdir(root); } catch { names = []; }
-  // A set named more than 5 minutes in the future (a wrong clock) is not trusted.
+  // Post-#240 audit follow-up (OPS-03): a set named after now was captured under a wrong clock, so its age cannot be
+  // known. It does not count (it used to, up to 5 minutes ahead, with its age reported as zero).
   const candidates = names.map((name) => ({ name, at: instant(name) }))
-    .filter((c) => c.at !== null && c.at <= now + 300_000).sort((a, b) => b.at - a.at);
+    .filter((c) => c.at !== null && c.at <= now).sort((a, b) => b.at - a.at);
   for (const { name, at } of candidates) {
     let receipt;
     try { receipt = JSON.parse(await readFile(join(receipts, `${name}.verified`), "utf8")); } catch { continue; }
@@ -68,8 +69,13 @@ if (mode === "write") {
       console.error(`Backup set ${name} no longer matches its verification receipt; it does not count.`);
       continue;
     }
-    const age = Math.max(0, Math.floor((now - at) / 1000));
-    const verified = Math.max(0, Math.floor((now - Date.parse(String(receipt.verified_at))) / 1000));
+    const verifiedAt = Date.parse(String(receipt.verified_at));
+    if (!Number.isFinite(verifiedAt) || verifiedAt > now || verifiedAt < at) {
+      console.error(`Backup set ${name} has a verification time that cannot be right; it does not count.`);
+      continue;
+    }
+    const age = Math.floor((now - at) / 1000);
+    const verified = Math.floor((now - verifiedAt) / 1000);
     if (age > limit) { console.error(`Newest verified backup ${name} is ${age}s old (limit ${limit}s).`); process.exit(1); }
     console.log(`Newest verified backup ${name} is ${age}s old (captured), verified ${verified}s ago; no off-host copy is checked here.`); process.exit(0);
   }

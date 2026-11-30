@@ -50,6 +50,14 @@ describe("verified backup freshness (audit OPS-03)", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(old);
   });
+  // Post-#240 audit follow-up: a set dated after now (a clock moved back) does not count, even two minutes ahead.
+  it("does not count a set dated two minutes in the future", () => {
+    const root = temp(); const receipts = join(temp(), "r"); const set = name(-120_000);
+    makeSet(root, set); expect(run("write", root, receipts, set).status).toBe(0);
+    const result = run("fresh", root, receipts, "129600");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("No complete, verified backup set");
+  });
   it("ignores a partial set and a receipt whose manifest no longer matches", () => {
     const root = temp(); const receipts = join(temp(), "r");
     const partial = name(60_000); makeSet(root, partial, ["manifest.json.age"]);

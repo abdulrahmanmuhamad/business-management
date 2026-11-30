@@ -80,6 +80,29 @@ describe('bounded report backlog fairness', () => {
     await current().poll();
     expect((await ready()).status).toBe(200);
   });
+  // Post-#240 audit CP16: an unrelated consumer's success does not clear a retained report failure.
+  it('keeps a quarantined report failure when other work succeeds, and clears it when reports succeed again', async () => {
+    await new Promise<void>(resolveListen => current().server.listen(0, '127.0.0.1', resolveListen));
+    const address = current().server.address();
+    if (address === null || typeof address === 'string') throw Error('No listener');
+    const ready = () => fetch(`http://127.0.0.1:${address.port}/ready`);
+    mocks.reporting.mockResolvedValueOnce({ status: 'quarantined' });
+    await current().poll();
+    mocks.evidence.mockResolvedValueOnce({ status: 'succeeded' });
+    mocks.foundation.mockResolvedValueOnce({ status: 'processed' });
+    await current().poll();
+    const failed = await ready();
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toMatchObject({ lastFailure: 'quarantined' });
+    // A second consumer's failure is kept on its own: the reports success clears only the reports failure.
+    mocks.pnc.mockResolvedValueOnce({ status: 'retryable' });
+    mocks.reporting.mockResolvedValueOnce({ status: 'succeeded' });
+    await current().poll();
+    expect(await (await ready()).json()).toMatchObject({ lastFailure: 'retryable' });
+    mocks.pnc.mockResolvedValueOnce({ status: 'succeeded' });
+    await current().poll();
+    expect((await ready()).status).toBe(200);
+  });
   it('does not claim another report or OCR job after shutdown begins', async () => {
     let finish: ((value: { status: string }) => void) | undefined;
     mocks.reporting.mockImplementationOnce(() => new Promise(resolveReport => { finish = resolveReport; }));

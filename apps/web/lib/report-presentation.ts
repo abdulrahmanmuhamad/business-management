@@ -1,3 +1,4 @@
+import {checkCancelled,ExportRefused} from './export-budget';
 // Screen and every renderer consume this projection. No source totals or
 // variances are calculated here; canonical exact strings are never Numbers.
 export interface ReportRevision {
@@ -29,7 +30,8 @@ function measureLabel(key:string,output:PresentationOutput):string{
 }
 function append(output:PresentationOutput,line:ReportLine){
  output.characters+=lineCells(line).reduce((n,value)=>n+value.length,0);
- if(output.lines.length>=100000||output.characters>10000000)throw Error('Report presentation exceeds bounds.');
+ // Post-#240 audit CP18: the size limit is a refusal (413), not a server error.
+ if(output.lines.length>=100000||output.characters>10000000)throw new ExportRefused('too_large');
  output.lines.push(line);
 }
 function walk(value:unknown,path:string[],base:Omit<ReportLine,'measure'|'value'|'unit'>,output:PresentationOutput):void {
@@ -65,12 +67,14 @@ export function presentReport(revision:ReportRevision,days:readonly ReportDay[],
  return {revision,lines};
 }
 
-export async function collectReportDays(revision:ReportRevision,readPage:(after:string)=>Promise<{report_id:string;items:ReportDay[];next_ordinal:string|null}>):Promise<ReportDay[]>{
+// Post-#240 audit CP18: a cancelled download stops before the next page is read (the page already being read finishes).
+export async function collectReportDays(revision:ReportRevision,readPage:(after:string)=>Promise<{report_id:string;items:ReportDay[];next_ordinal:string|null}>,signal?:AbortSignal):Promise<ReportDay[]>{
  const dates=(Date.parse(revision.through_date)-Date.parse(revision.from_date))/86400000+1;
  const expected=dates*revision.location_ids.length;
  if(!Number.isInteger(expected)||expected<1||expected>2562)throw Error('Report traversal unavailable.');
  let after='0';const rows:ReportDay[]=[],seen=new Set<string>();
  for(let pages=0;pages<27;pages++){
+  checkCancelled(signal);
   const page=await readPage(after);
   if(page.report_id!==revision.id||page.items.length>100)throw Error('Report traversal unavailable.');
   for(const row of page.items){const key=`${row.location_id}:${row.business_date}`;if(seen.has(key)||!revision.location_ids.includes(row.location_id)||row.business_date<revision.from_date||row.business_date>revision.through_date)throw Error('Report traversal unavailable.');seen.add(key);rows.push(row);}

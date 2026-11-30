@@ -318,3 +318,22 @@ it('naturally plans and completely traverses 3000 retained synthetic run snapsho
  do{const p=await db.readPncComparison<{items:Row[];next_version:number|null;as_of:string;authority:string}>(runtime,{...f.base,kind:'history',recordId:f.report.window_id,limit:100,...cursor});seen.push(...p.items.map(r=>String(r.id)));cursor=p.next_version?{afterVersion:p.next_version,asOf:p.as_of,authority:p.authority}:undefined;}while(cursor);
  expect(seen).toEqual(expected);expect(new Set(seen).size).toBe(3001);
 });
+
+// Post-#240 audit CP20 (migration 219): the legacy comparison's mismatch notice leaves Needs action once the window is
+// compared again and matches.
+it('CP20 a legacy comparison mismatch notice is done once the window matches again', async () => {
+ const f = await reconciliationFixture(runtime, inspector, db);
+ await f.drop();
+ expect((await run(f)).status).toBe('matched');
+ const extra = await f.drop('100');
+ const mismatch = await run(f); expect(mismatch.status).toBe('mismatch');
+ while ((await db.processOneNotificationEvent(worker)).status !== 'idle') { /* deliver */ }
+ const done = () => inspectTenant(f.tenant, async (c) => (await c.query<{ done: boolean }>(
+  "SELECT bm.notification_done(n) AS done FROM bm.notification_inbox n WHERE n.tenant_id=$1 AND n.kind='pnc_issue' AND n.target_id=$2", [f.tenant, mismatch.id])).rows.map((r) => r.done));
+ const before = await done();
+ expect(before.length).toBeGreaterThan(0);
+ expect(before.every((value) => value === false)).toBe(true);
+ await db.cancelSafeDrop(runtime, { ...f.base, recordId: extra.id, expectedVersion: extra.version, cancellationReason: 'Entered twice', idempotencyKey: randomUUID() });
+ expect((await run(f)).status).toBe('matched');
+ expect((await done()).every((value) => value === true)).toBe(true);
+});

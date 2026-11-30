@@ -21,7 +21,7 @@ interface Field { readonly field: string; readonly before: unknown; readonly aft
 interface Change { readonly id: string; readonly record_type: string; readonly operation: string; readonly business_date: string; readonly changed_at: string; readonly who: string | null; readonly why: string | null;
   readonly version?: number; readonly fields?: readonly Field[] }
 interface Version { readonly version: number; readonly closed_at: string | null; readonly open: boolean; readonly reason: string | null; readonly opened_by: string | null; readonly changes: number;
-  readonly copy?: { readonly frozen_at: string; readonly provisional: boolean; readonly provenance?: "as_closed" | "captured_later"; readonly missing: { readonly pos_days?: readonly string[]; readonly fuel_costs?: number } } | null }
+  readonly copy?: { readonly frozen_at: string; readonly provisional: boolean; readonly provenance?: "as_closed" | "captured_later" | "derived"; readonly missing: { readonly pos_days?: readonly string[]; readonly fuel_costs?: number } } | null }
 interface ChangesView { readonly key: string; readonly items: readonly Change[]; readonly versions: readonly Version[] }
 const shown = (value: unknown) => value === null || value === undefined ? "—" : typeof value === "string" ? value : JSON.stringify(value);
 const fieldName = (field: string) => field.replaceAll("_", " ");

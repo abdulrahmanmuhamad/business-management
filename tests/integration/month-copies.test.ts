@@ -217,4 +217,46 @@ describe("frozen copies of closed months", () => {
     await closeMonthAgain(pool, owner, again.reopened[0]?.id ?? "");
     await drain();
   });
+  // Post-#240 audit CP15 (migration 226): an accountant added after the month was reopened gets version 1 too, made
+  // from the owner's frozen version 1 and narrowed to that accountant's view; the version closed now is copied live,
+  // and narrowing the owner's copy of it gives the same files the live read gave.
+  it("a later accountant gets earlier versions from the frozen owner copy, narrowed to the view", async () => {
+    await drain();
+    const owners = async (v: number) => readMonthCopy(pool, owner, station, month, v);
+    const kept = (await copies()).rows.filter(r => r.status === "frozen");
+    const latest = Math.max(...kept.map(r => r.version));
+    expect(latest).toBeGreaterThanOrEqual(2);
+    const to = `copy-later-${randomUUID()}@example.test`;
+    const invited = await inviteAccountant(pool, { sessionId: owner, email: to, expiresInHours: 24, idempotencyKey: randomUUID(),
+      scope: { legal_entities: [llc], locations: [], areas: ["sales", "fuel", "payouts", "pay"], show_pay_rates: false, ends_on: null } });
+    const user = await pool.query<{ id: string }>("UPDATE bm_auth.users SET email_verified = true WHERE email = $1 RETURNING id", [to]);
+    const later = await session(user.rows[0]?.id ?? "", "email_otp", null);
+    await redeemEnrollmentInvitation(pool, later, invited.secret, randomUUID());
+    const statuses = await drain();
+    expect(statuses).toContain("derived");
+    const list = (await listMonthCopies(pool, later, station, month)).items;
+    expect(list.map(i => i.version)).toEqual(Array.from({ length: latest }, (_, i) => i + 1));
+    expect(list.filter(i => i.version < latest).every(i => i.provenance === "derived")).toBe(true);
+    const project = async (files: unknown) => (await inspect.query<{ v: Record<string, unknown> }>(
+      "SELECT bm.month_copy_project($1, $2::jsonb, ARRAY['fuel','pay','payouts','sales'], false) AS v", [tenant, JSON.stringify(files)])).rows[0]?.v;
+    const first = await readMonthCopy(pool, later, station, month, 1), ownerFirst = await owners(1);
+    expect(first.intact).toBe(true);
+    expect(first.source_sha256).toBe(ownerFirst.sha256);
+    // Values come from frozen version 1, not from today's numbers.
+    expect(first.files).toEqual(await project(ownerFirst.files));
+    const current = await owners(latest);
+    expect((first.files.summary as { by_location: unknown }).by_location).not.toEqual((current.files.summary as { by_location: unknown }).by_location);
+    // Only the view's files and blocks.
+    expect(Object.keys(first.files).sort()).toEqual(["fuel", "pay", "payouts", "sales", "summary"]);
+    expect(JSON.stringify((first.files.summary as { by_location: unknown }).by_location)).not.toMatch(/"cash"|"ebt"/u);
+    // The live copy of the version closed now equals the owner's copy of it narrowed the same way (month status aside).
+    const live = await readMonthCopy(pool, later, station, month, latest);
+    expect(live.provenance).not.toBe("derived");
+    const narrowed = await project(current.files) as Record<string, unknown> & { summary: Record<string, unknown> };
+    const liveFiles = live.files as Record<string, unknown> & { summary: Record<string, unknown> };
+    expect({ ...liveFiles, summary: { ...liveFiles.summary, month: null } }).toEqual({ ...narrowed, summary: { ...narrowed.summary, month: null } });
+    // A first accountant's copies are untouched; an earlier owner-only version without a copy stays without one.
+    expect((await copies()).rows.filter(r => r.status === "frozen" && kept.some(k => k.version === r.version && k.profile === r.profile))
+      .map(r => r.sha256)).toEqual(kept.map(r => r.sha256));
+  });
 });

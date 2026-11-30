@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("3f2d4396c0c8eb496835066e9a98035b4088737a0f97438a06e85f54771610f9");
+      .toBe("c4bc0d02757fcebae56c3d0f75aeebdb208cabfe57015994d2cc0baf6a004818");
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
     // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
     // traffic showed out of date are adopted the same way (x-bm-adopted-from-design). Nothing else changes.

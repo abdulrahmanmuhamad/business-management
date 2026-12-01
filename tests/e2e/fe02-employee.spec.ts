@@ -303,7 +303,10 @@ test('FE02 own Fuel exact correction and retained read-only history after locati
         `SELECT status,attempt_count,(SELECT count(*)::int FROM bm.consumer_effects WHERE tenant_id=$1 AND event_id=$2) AS effects
            FROM bm.outbox_deliveries WHERE tenant_id=$1 AND event_id=$2 AND consumer='foundation-worker'`, [target.tenantId, recovery.outboxEventId])).rows[0];
       await expect.poll(recoveredDelivery).toMatchObject({ status: 'processed', attempt_count: 1, effects: 1 });
-      await expect.poll(async () => { const ready = await context.request.get('http://127.0.0.1:3101/ready'); return { httpStatus: ready.status(), lastFailure: (await ready.json() as { lastFailure: unknown }).lastFailure }; }).toEqual({ httpStatus: 200, lastFailure: null });
+      // Post-#252 audit CP16 (migration 229): readiness follows quarantined jobs until they are resolved. Fuel's events
+      // stopped as unsupported by the generic consumer are routing, not failures, so they never make the worker unready.
+      // (Other tests quarantine jobs on purpose in this shared worker; those are kept, as health.spec.ts says.)
+      await expect.poll(async () => String((await (await context.request.get('http://127.0.0.1:3101/ready')).json() as { lastFailure: unknown }).lastFailure ?? '')).not.toMatch(/foundation-worker/u);
       await expect.poll(fuelDeliveries).toEqual([1, 2].map(version => ({ version, status: 'quarantined', error: 'Unsupported foundation event type or schema version.' })));
       await info.attach('fuel-foundation-boundary', { body: JSON.stringify({ fuelDeliveries: await fuelDeliveries(), readinessBeforeRecovery: { httpStatus: before.status(), body: await before.json() }, recovery: await recoveredDelivery(), sharedWorkerPid: process.env.E2E_SHARED_WORKER_PID }), contentType: 'application/json' });
     } finally { await queueInspector.end(); }

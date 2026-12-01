@@ -9,6 +9,8 @@
 --   bm.worker_failure_resolutions: an operator's record that a quarantined job was looked at and needs nothing more
 --     (bm.worker_failure_resolve). A job that is requeued and fails again is unresolved again (its new quarantine time
 --     is after the resolution). Succeeding on retry resolves a job by itself.
+--   The generic foundation consumer's "unsupported event type" stops for business events are not failures (it is sent
+--   the business events and handles only internal ones); they are not counted.
 --   Jobs already quarantined before this rule were never shown as failing after a restart; they are recorded as
 --   resolved 'before_readiness_rule' so this deploy does not turn the worker unready for old history. They stay
 --   quarantined and visible.
@@ -43,6 +45,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $function$
   UNION ALL
   SELECT d.tenant_id, 'outbox_delivery', d.event_id::text || '/' || d.consumer, d.consumer, d.status FROM bm.outbox_deliveries d
    WHERE d.status = 'quarantined'
+     -- The generic foundation consumer is also sent the business events (fuel, EBT, lottery, POS) and handles only its
+     -- internal events; it stops the business ones as unsupported by design. That is routing, not a failed job. An
+     -- internal event it does not support is a real failure and counts.
+     AND NOT (d.consumer = 'foundation-worker' AND d.last_error = 'Unsupported foundation event type or schema version.'
+              AND EXISTS (SELECT 1 FROM bm.outbox_events e WHERE e.tenant_id = d.tenant_id AND e.id = d.event_id AND e.event_type NOT LIKE 'internal.%'))
      AND NOT EXISTS (SELECT 1 FROM bm.worker_failure_resolutions r WHERE r.tenant_id = d.tenant_id AND r.kind = 'outbox_delivery'
                         AND r.record_key = d.event_id::text || '/' || d.consumer AND r.resolved_at >= COALESCE(d.quarantined_at, d.failed_at))
 $function$;

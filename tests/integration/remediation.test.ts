@@ -362,10 +362,21 @@ describe("QA-06 actual worker HTTP readiness", () => {
         await processOneEvidenceVerificationWork(workerPool, privateObjectStorage),
         await processOneEvidenceNoopJob(workerPool)
       ];
-      if (results.every((result) => result.status === "idle")) return;
+      if (results.every((result) => result.status === "idle")) break;
+      if (index === 499) throw new Error("Synthetic worker queues did not settle within the bounded QA-06 cleanup.");
     }
-    throw new Error("Synthetic worker queues did not settle within the bounded QA-06 cleanup.");
+    // Post-#252 audit CP16 (migration 229): readiness follows quarantined jobs until they are resolved. Earlier tests in
+    // this file quarantine jobs on purpose; an operator records them as resolved before these readiness checks.
+    await resolveQuarantined("Earlier QA test job, nothing to do");
   });
+  async function resolveQuarantined(reason: string) {
+    const c = await inspectorPool.connect();
+    try {
+      await c.query("BEGIN"); await c.query("SET LOCAL ROLE bm_queue_executor");
+      await c.query("SELECT bm.worker_failure_resolve(u.tenant_id, u.kind, u.record_key, 'qa', $1) FROM bm.worker_unresolved_jobs() u", [reason]);
+      await c.query("COMMIT");
+    } catch (error) { await c.query("ROLLBACK"); throw error; } finally { c.release(); }
+  }
 
   async function listen(runtime: ReturnType<typeof createWorkerRuntime>) {
     await new Promise<void>((resolve) => runtime.server.listen(0, "127.0.0.1", resolve));
@@ -425,9 +436,14 @@ describe("QA-06 actual worker HTTP readiness", () => {
       await runtime.poll(); // Idle success also must retain delivery failure.
       const ready = await fetch(url + "/ready");
       expect(ready.status).toBe(503);
-      expect(await ready.json()).toMatchObject({ database: "ready", processing: "unavailable", lastFailure: "quarantined" });
-      await executeFoundationCounterCommand(pool, command(f));
+      expect(await ready.json()).toMatchObject({ database: "ready", processing: "unavailable", lastFailure: "unresolved_jobs:foundation-worker=1" });
+      // Post-#252 audit CP16: another job of the same consumer succeeding does not resolve it.
+      const other = await executeFoundationCounterCommand(pool, command(f));
       await runtime.poll();
+      await expect.poll(async () => (await delivery(f, other.outboxEventId)).status).toBe("processed");
+      expect((await fetch(url + "/ready")).status).toBe(503);
+      // An operator records it as resolved: ready again.
+      await resolveQuarantined("Unsupported synthetic event, nothing to do");
       expect((await fetch(url + "/ready")).status).toBe(200);
     } finally { await runtime.close(); }
   });

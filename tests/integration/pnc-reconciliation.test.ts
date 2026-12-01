@@ -334,6 +334,17 @@ it('CP20 a legacy comparison mismatch notice is done once the window matches aga
  expect(before.length).toBeGreaterThan(0);
  expect(before.every((value) => value === false)).toBe(true);
  await db.cancelSafeDrop(runtime, { ...f.base, recordId: extra.id, expectedVersion: extra.version, cancellationReason: 'Entered twice', idempotencyKey: randomUUID() });
+ const matched = await run(f); expect(matched.status).toBe('matched');
+ expect((await done()).every((value) => value === true)).toBe(true);
+ // Post-#252 audit CP20 (migration 230): done follows the PNC page's own reading of the comparison. A counted drop
+ // changes after the match: the comparison is out of date (stale), so the notice needs action again; compared again
+ // and matching, it is done again.
+ const projected = async () => inspectTenant(f.tenant, async (c) => (await c.query<{ s: string }>(
+  "SELECT bm.pnc_comparison_project(r.tenant_id, r.location_id, r.id)->>'status' AS s FROM bm.pnc_comparison_runs r WHERE r.tenant_id=$1 AND r.id=$2", [f.tenant, matched.id])).rows[0]?.s);
+ const late = await f.drop('5');
+ expect(await projected()).toBe('stale');
+ expect((await done()).every((value) => value === false)).toBe(true);
+ await db.cancelSafeDrop(runtime, { ...f.base, recordId: late.id, expectedVersion: late.version, cancellationReason: 'Wrong station', idempotencyKey: randomUUID() });
  expect((await run(f)).status).toBe('matched');
  expect((await done()).every((value) => value === true)).toBe(true);
 });

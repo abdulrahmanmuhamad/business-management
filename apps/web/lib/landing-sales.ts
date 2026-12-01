@@ -1,4 +1,4 @@
-import { readFuelLedgerSummary, readLandingLocationInfo, readPosRange, readSalesHistory, type DatabasePool, type FuelLedgerData, type PosRangeDay, type SalesHistoryRow } from "@bm/database";
+import { readFuelLedgerSummary, readLandingLocationInfo, readPosRange, readSalesHistory, readSalesHistoryFirst, type DatabasePool, type FuelLedgerData, type PosRangeDay, type SalesHistoryRow } from "@bm/database";
 import { addDays } from "./fuel-ledger";
 
 /**
@@ -140,7 +140,11 @@ export async function salesChart(pool: DatabasePool, input: { readonly sessionId
     const info = await readLandingLocationInfo(pool, { sessionId: input.sessionId, locationId: loc }).catch(() => null);
     if (info === null) return null;
     const anchor = input.anchor > info.today ? info.today : input.anchor;
-    const from = input.grain === "year" ? "2000-01-01" : input.grain === "month" ? `${Number(anchor.slice(0, 4)) - 1}-01-01` : `${yearBack(anchor).slice(0, 7)}-01`;
+    // Post-#252 audit CP12: Years starts at the earliest uploaded history this person may read (accepted rows before
+    // 2000 included), and at 2000 otherwise.
+    const firstUploaded = input.grain === "year" ? await readSalesHistoryFirst(pool, { sessionId: input.sessionId, locationId: loc }).catch(() => null) : null;
+    const yearsFrom = firstUploaded !== null && firstUploaded < "2000-01-01" ? `${firstUploaded.slice(0, 4)}-01-01` : "2000-01-01";
+    const from = input.grain === "year" ? yearsFrom : input.grain === "month" ? `${Number(anchor.slice(0, 4)) - 1}-01-01` : `${yearBack(anchor).slice(0, 7)}-01`;
     const [fuel, history, pos] = await Promise.all([
       // Audit PERF-HISTORY-01: only the chart's days, without photos (sold gallons are read per day).
       info.type === "gas_station" ? readFuelLedgerSummary(pool, { sessionId: input.sessionId, locationId: loc, fromDate: from, throughDate: anchor }).catch(() => null) : Promise.resolve(null),

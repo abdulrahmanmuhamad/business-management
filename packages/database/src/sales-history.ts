@@ -40,3 +40,8 @@ export const readLandingLocationInfo = (pool: DatabasePool, input: { readonly se
   call<{ location_id: string; name: string; type: "gas_station" | "restaurant"; timezone: string; today: string; owner: boolean }>(pool, "SELECT bm.landing_location_info($1,$2) AS result", [input.sessionId, input.locationId]);
 export const readSalesHistory = (pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string; readonly from: string; readonly through: string }) =>
   call<{ rows: SalesHistoryRow[] }>(pool, "SELECT bm.sales_history_read($1,$2,$3::date,$4::date) AS result", [input.sessionId, input.locationId, input.from, input.through]);
+
+/** Post-#252 audit CP12 (migration 233): the first day of uploaded history this person may read at a station, or null. */
+export const readSalesHistoryFirst = async (pool: DatabasePool, input: { readonly sessionId: string; readonly locationId: string }): Promise<string | null> =>
+  withApplicationTransaction(pool, async (client) =>
+    (await client.query<{ first: string | null }>("SELECT to_char(bm.sales_history_first($1,$2), 'YYYY-MM-DD') AS first", [input.sessionId, input.locationId])).rows[0]?.first ?? null);

@@ -45,5 +45,14 @@ test('A schedule notice opens the week that was published', async ({ browser }) 
       await expect(page.locator('.employee-calendar-toolbar strong')).toContainText(`${label(monday)} – `);
       await context.close();
     }
+    // Post-#252 audit CP29: an impossible date in the address opens this week instead of failing the page.
+    const context = await actorContext(browser, manager, 'UTC'), page = await context.newPage();
+    for (const bad of ['2026-13-01', '2026-02-30', '2025-02-29', '2026-12-99']) {
+      const response = await page.goto(`/workspace?view=schedule&location=${location}&date=${bad}`);
+      expect(response?.status(), bad).toBe(200);
+      await expect(page.getByRole('heading', { name: 'My workspace' })).toBeVisible();
+      await expect(page.locator('.employee-calendar-toolbar strong')).toBeVisible();
+    }
+    await context.close();
   } finally { await Promise.all([pool.end(), inspect.end(), worker.end()]); }
 });

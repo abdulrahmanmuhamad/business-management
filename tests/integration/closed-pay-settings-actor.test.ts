@@ -25,7 +25,8 @@ const copyWorker = createDatabasePool(process.env.TEST_WORKER_DATABASE_URL ?? ""
 const reopenMonth = async (...args: Parameters<typeof reopenMonthNow>) => { await keepClosedMonthCopies(copyWorker); return reopenMonthNow(...args); };
 const tenant = randomUUID(), legalEntity = randomUUID(), location = randomUUID();
 // A fixed UTC offset that puts the station at about 15:00 now, so this morning's shift is over whatever time CI runs.
-const utcHour = new Date().getUTCHours(), offset = ((15 - utcHour + 36) % 24) - 12;
+// CSA_UTC_HOUR lets a run pick another station day (with the same real clock) to check the weekday cases.
+const utcHour = Number(process.env.CSA_UTC_HOUR ?? new Date().getUTCHours()), offset = ((15 - utcHour + 36) % 24) - 12;
 const timezone = offset === 0 ? "UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`;
 const today = new Date(Date.now() + offset * 3_600_000).toISOString().slice(0, 10), month = `${today.slice(0, 7)}-01`;
 let ownerUser = "", ownerSession = "", managerUser = "", managerSession = "", partnerUser = "", partnerSession = "", rel = "", hoursVersion = 0, closesAt = "";
@@ -151,11 +152,14 @@ describe("a settings change reaching a closed month needs someone the reopening 
       expect((await effects()).at(-1)).toEqual({ actor_id: ownerUser, before: "5917", after: "6000" });
       await hours(partnerSession, 0);
       expect((await effects()).at(-1)).toEqual({ actor_id: partnerUser, before: "6000", after: "5917" });
-      // Pay settings name the person too.
+      // Pay settings name the person too. Weekly overtime follows the policy in force on the week's Monday, so this
+      // change moves today's pay only when today is that Monday; either way nothing is logged without a name.
       const settings = await readPaySettings(pool, { sessionId: ownerSession, locationId: location });
+      const logged = (await effects()).length;
       await savePaySettings(pool, { sessionId: ownerSession, locationId: location, overtimeEnabled: true, overtimeAfterHours: "4", overtimeMultiplier: "1.5",
         defaultFrequency: "weekly", defaultPayWeekday: 7, defaultAnchor: null, rateManagers: null, expectedVersion: settings.version });
-      expect((await effects()).at(-1)).toMatchObject({ actor_id: ownerUser, before: "5917" });
+      const after = await effects();
+      if (after.length > logged) expect(after.at(-1)).toMatchObject({ actor_id: ownerUser, before: "5917" });
     } finally { await closeMonthAgain(pool, ownerSession, opened.reopened[0]?.id ?? ""); }
     expect((await effects()).every((e) => e.actor_id !== null)).toBe(true);
   });

@@ -25,7 +25,7 @@ async function upload(page: Page, buffer: Buffer, day?: string) {
 }
 
 // The receipts here are for October 2026; go back month by month until October shows (the page opens at the current month).
-async function toOctober(page: import("@playwright/test").Page) {
+async function toOctober(page: Page) {
   for (let step = 0; step < 24 && !(await page.getByText("October 2026", { exact: true }).isVisible()); step += 1) {
     await page.getByRole("button", { name: "Previous month" }).click();
     await page.waitForTimeout(150);

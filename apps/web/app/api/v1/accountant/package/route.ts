@@ -4,7 +4,7 @@ import { periodOf, placeOf, todayIn } from "../../../../../lib/accountant-view";
 import { splitByLocation, workbook } from "../../../../../lib/accountant-export";
 import { accountantFailure, accountantFiles, fileAreas, fileNames, singleFiles } from "../../../../../lib/accountant-files";
 import { checkCancelled, checkRows, exportRefusedResponse, withExportBudget } from "../../../../../lib/export-budget";
-import { guardedChunks, photoExtension, photoPlan, readMe, skippedLabel, type PlannedPhoto } from "../../../../../lib/accountant-package";
+import { accountantScopeKey, guardedChunks, guardedZipBody, photoExtension, photoPlan, readMe, skippedLabel, type PlannedPhoto } from "../../../../../lib/accountant-package";
 import { uniqueNames, zipChunks, zipLimits, type ZipEntry } from "../../../../../lib/zip-stream";
 import { privateEvidenceStorage } from "../../evidence/_shared";
 
@@ -27,6 +27,8 @@ export async function GET(request: Request) {
   const me = await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }));
   if (!me.accountant) return fail(403, "Accountant access is unavailable.");
   const areas = me.areas ?? [];
+  // Post-#252 audit CP05: the whole access this download is made for.
+  const scope = accountantScopeKey(me);
   if (only === "payouts" && !areas.includes("payouts")) return fail(403, "This area is not switched on for you.");
   const place = placeOf(p.get("where") ?? undefined, me);
   const period = periodOf(p.get("when") ?? undefined, p.get("from") ?? undefined, p.get("through") ?? undefined, todayIn(me.legal_entities?.[0]?.locations[0]?.timezone));
@@ -80,13 +82,12 @@ export async function GET(request: Request) {
   const unique = uniqueNames();
   let added = 0;
 
-  // Post-#240 audit CP05: the package follows the accountant's access while it streams. Each prepared workbook is sent
-  // only while its area is still switched on, photos only while Receipts is, and the Read me only while access holds;
-  // otherwise the download stops (the person gets an incomplete file, never data they may no longer see).
-  const stillAreas = async (needed: readonly string[]) => {
-    const now = await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }));
-    return now.accountant && needed.every((area) => (now.areas ?? []).includes(area as never));
-  };
+  // Post-#240 audit CP05, post-#252 CP05: the package follows the accountant's whole access while it streams (areas,
+  // locations, pay rates, end date). Any change stops it: every ZIP chunk is checked before it is sent (guardedZipBody),
+  // each entry before it starts, and each photo while its bytes stream.
+  const sameScope = async () => accountantScopeKey(await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const }))) === scope;
+  const stillAreas = async (needed: readonly string[]) => needed.every((area) => areas.includes(area as never)) && await sameScope();
+  if (!(await sameScope())) return fail(403, "Your access changed while the download was being made. Download it again.");
   const areaOfWorkbook = new Map(singleFiles.map((f) => [`${fileNames[f]}.xlsx`, fileAreas[f]]));
   async function* entries(): AsyncGenerator<ZipEntry> {
     for (const e of excel) {
@@ -118,16 +119,7 @@ export async function GET(request: Request) {
       made: new Date().toISOString().replace("T", " ").slice(0, 16) + " UTC", files: excel.map(e => e.name), photos: added, photosAllowed, skipped })) };
   }
 
-  const chunks = zipChunks(entries());
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const next = await chunks.next();
-        if (next.done) controller.close(); else controller.enqueue(next.value);
-      } catch (error) { controller.error(error); }
-    },
-    async cancel() { await chunks.return(undefined); }
-  });
+  const body = guardedZipBody(zipChunks(entries()), sameScope);
   return new Response(body, { status: 200, headers: { "cache-control": "no-store, private", "x-content-type-options": "nosniff",
     "content-type": "application/zip", "content-disposition": `attachment; filename="${base}.zip"` } });
 }

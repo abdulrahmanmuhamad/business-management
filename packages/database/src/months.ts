@@ -44,6 +44,8 @@ export interface MonthCopyBrief {
    * "derived": this view was added after the version was reopened; the copy is the owner's frozen copy of that version
    * narrowed to this view (migration 226, post-#240 audit CP15). */
   readonly provenance: "as_closed" | "captured_later" | "derived";
+  /** For a derived copy (post-#252 audit CP30, migration 232): what the owner's copy it came from was, and when it was kept. */
+  readonly source_provenance?: "as_closed" | "captured_later" | null; readonly source_frozen_at?: string | null;
 }
 export interface MonthCopyItem extends MonthCopyBrief { readonly version: number; readonly closed_at: string; readonly sha256: string }
 /** One kept version of a station's month, with the numbers each file showed when it closed (migration 194, FIN-D). */

@@ -87206,6 +87206,24 @@
               "derived"
             ],
             "description": "\"as_closed\": kept when the month closed. \"captured_later\": the month closed before copies were kept (migration 205),\nso this copy holds the numbers as they were when it was captured, not proven to be the month as it closed.\n\"derived\": this view was added after the version was reopened; the copy is the owner's frozen copy of that version\nnarrowed to this view (migration 226, post-#240 audit CP15)."
+          },
+          "source_provenance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "as_closed",
+              "captured_later",
+              null
+            ],
+            "description": "For a derived copy (post-#252 audit CP30, migration 232): what the owner's copy it came from was, and when it was kept."
+          },
+          "source_frozen_at": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -87245,6 +87263,24 @@
               "derived"
             ],
             "description": "\"as_closed\": kept when the month closed. \"captured_later\": the month closed before copies were kept (migration 205),\nso this copy holds the numbers as they were when it was captured, not proven to be the month as it closed.\n\"derived\": this view was added after the version was reopened; the copy is the owner's frozen copy of that version\nnarrowed to this view (migration 226, post-#240 audit CP15)."
+          },
+          "source_provenance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "as_closed",
+              "captured_later",
+              null
+            ],
+            "description": "For a derived copy (post-#252 audit CP30, migration 232): what the owner's copy it came from was, and when it was kept."
+          },
+          "source_frozen_at": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

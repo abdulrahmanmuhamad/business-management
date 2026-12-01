@@ -249,3 +249,13 @@ export async function processOneEvidenceNoopJob(
   }
   return executeClaimedDurableJob(pool, result.claim);
 }
+
+/**
+ * Post-#252 audit CP16 (migration 229): per worker consumer, how many jobs are waiting for a retry or quarantined and
+ * not resolved. The worker's readiness follows this, so one job succeeding never hides another that is still failed,
+ * and a restart does not forget them.
+ */
+export async function readWorkerUnresolvedFailures(pool: DatabasePool): Promise<Readonly<Record<string, number>>> {
+  return withWorkerTransaction(pool, async (client) =>
+    (await client.query<{ value: Record<string, number> }>("SELECT bm.worker_unresolved_failures() AS value")).rows[0]?.value ?? {});
+}

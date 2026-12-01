@@ -108,6 +108,31 @@ describe("PNC receipt read by the worker end to end", () => {
     expect(await read(receipt.id)).toMatchObject({ state: "unreadable", problem: "period_unread", total_cents: 876000, receipt_date: null });
   });
 
+  // Post-#252 audit CP03 (migration 230): before migration 218 a receipt with an end of the period missing was filed on
+  // the picked day. Its period is "printed" only when both ends were read; otherwise it says the day was picked.
+  // Filing it as migration 155 did, the money and day stay exactly as they were; only the label is about the evidence.
+  it.each([
+    ["the start missing", "2026-10-22", { period_started: null, period_ended: "Thu Oct 22 22:00:00 2026" }, "picked_day"],
+    ["the end missing", "2026-10-23", { period_started: "Thu Oct 22 22:00:00 2026", period_ended: null }, "picked_day"],
+    ["both missing", "2026-10-24", { period_started: null, period_ended: null }, "picked_day"]
+  ])("labels an older receipt filed with %s as the picked day, not printed", async (_case, day, period, source) => {
+    const receipt = await submit(day);
+    await work(reader(reading()));
+    // An older reader kept whichever end it read; and migration 155 filed it on the picked day with the read total.
+    // (Rows from that time; triggers that keep them unchanged are skipped to recreate them.)
+    const iso = (text: string | null) => text === null ? null : new Date(`${text.replace(/^\w+ /u, "")} GMT-0400`).toISOString();
+    await asTenant(async (c) => {
+      await c.query("ALTER TABLE bm.pnc_candidate_revisions DISABLE TRIGGER pnc_immutable");
+      await c.query(`UPDATE bm.pnc_candidate_revisions v SET fields = v.fields || jsonb_build_object('starts_at', $3::text, 'ends_at', $4::text)
+        FROM bm.pnc_receipts r WHERE r.tenant_id = $1 AND r.id = $2 AND v.tenant_id = r.tenant_id AND v.candidate_id = r.candidate_id AND v.processor_kind = 'service'`,
+        [f.tenant, receipt.id, iso(period.period_started), iso(period.period_ended)]);
+      await c.query("ALTER TABLE bm.pnc_candidate_revisions ENABLE TRIGGER pnc_immutable");
+      await c.query("UPDATE bm.pnc_receipts SET state = 'saved', receipt_date = chosen_date, problem = NULL WHERE tenant_id = $1 AND id = $2", [f.tenant, receipt.id]);
+    });
+    const filed = await read(receipt.id);
+    expect(filed).toMatchObject({ state: "saved", receipt_date: day, total_cents: 876000, period_source: source });
+  });
+
   it("calls a receipt with no period and another Site Name unreadable", async () => {
     const receipt = await submit("2026-10-17");
     await work(reader(reading({ site_name: "OTHER1", period_started: null, period_ended: null })));

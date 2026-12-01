@@ -5,7 +5,10 @@ import { readFileSync } from 'node:fs';
 
 // Owner, 19 Nov 2026: Reports → Months. A month closes 36 hours after its last day; only the owner reopens it,
 // with a reason and a passkey; it closes again on Close or after 24 hours (canvas board "Owner · Months").
-const monthOf = (offset: number) => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + offset); return d.toISOString().slice(0, 10); };
+// The stations here are on New York time: their month starts at local midnight, not UTC midnight (the first hours of a
+// UTC month are still the previous month there).
+const monthOf = (offset: number) => { const d = new Date(`${new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }).slice(0, 7)}-01T12:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + offset); return d.toISOString().slice(0, 10); };
 const label = (month: string, year = true) => new Date(`${month}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', ...(year ? { year: 'numeric' } : {}) });
 
 test('The owner sees each month closed or open, reopens one with a reason and closes it again', async ({ browser }, info) => {

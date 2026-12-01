@@ -4,6 +4,7 @@ import { ScheduleClient } from "./schedule-client";
 import { policyPool } from "../../lib/server-context";
 import { EmployeeSchedule } from '../employee-schedule';
 import { GuestShifts } from "./guest-shifts";
+import { calendarDate } from "../../lib/calendar-date";
 
 interface SchedulePageProps {
   readonly searchParams: Promise<{ readonly location?: string | readonly string[]; readonly date?: string; readonly builder?: string }>;
@@ -11,7 +12,7 @@ interface SchedulePageProps {
 
 export default async function SchedulePage({ searchParams }: SchedulePageProps) {
   const query = await searchParams;
-  const date = typeof query.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(query.date) && Number.isFinite(Date.parse(`${query.date}T00:00:00Z`)) && new Date(`${query.date}T00:00:00Z`).toISOString().slice(0,10) === query.date ? query.date : "";
+  const date = calendarDate(query.date);
   return (
     <BusinessShell active="schedule" searchParams={searchParams}>
       {({ selection,current,role }) => role === 'employee' ? <EmployeeSchedule key={`${current.session.user.id}:${current.policy.tenantId}:${date}`} preferredLocationId={selection.value} timezone="America/New_York" now={new Date().toISOString()} initialDate={date} /> : selection.kind === "location" ? (

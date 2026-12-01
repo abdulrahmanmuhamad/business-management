@@ -136,6 +136,29 @@ describe("sales chart and past sales", () => {
     expect(result.problems.map((problem) => problem.row)).toEqual([3, 4, 5, 6]);
   });
 
+  // Post-#252 audit CP12 (migration 233): accepted history before 2000 shows in Years, and month totals add up to the year.
+  it("shows accepted history from 1999 in Years, with the months adding up to the year", async () => {
+    const rows = [
+      { location_id: location, period: "month" as const, date: "1999-01-01", inside_cents: 12_300, gas_cents: 45_600, gal_regular: 700, gal_mid: null, gal_premium: null, gal_diesel: null },
+      { location_id: location, period: "month" as const, date: "1999-12-01", inside_cents: 100, gas_cents: null, gal_regular: null, gal_mid: null, gal_premium: null, gal_diesel: null },
+      { location_id: location, period: "month" as const, date: "2011-06-01", inside_cents: 5_000, gas_cents: null, gal_regular: 10, gal_mid: null, gal_premium: null, gal_diesel: null }];
+    const saved = await uploadSalesHistory(pool, { sessionId: owner, filename: "old.csv", rows });
+    try {
+      const years = (await salesChart(pool, { sessionId: owner, locationIds: [location], grain: "year", anchor: today, compare: false })).series[0]?.buckets ?? [];
+      expect(years[0]?.key).toBe("1999");
+      expect(years.find((b) => b.key === "1999")).toMatchObject({ inside_cents: 12_400, gas_cents: 45_600, gallons: expect.objectContaining({ regular: 700 }), uploaded: true });
+      expect(years.find((b) => b.key === "2011")).toMatchObject({ inside_cents: 5_000 });
+      // A year with no history in between is unknown, not zero.
+      expect(years.find((b) => b.key === "2005")).toMatchObject({ inside_cents: null });
+      const months = (await salesChart(pool, { sessionId: owner, locationIds: [location], grain: "month", anchor: "1999-12-31", compare: false })).series[0]?.buckets ?? [];
+      const sum = months.filter((b) => b.key.startsWith("1999-")).reduce((total, b) => total + (b.inside_cents ?? 0), 0);
+      expect(sum).toBe(12_400);
+    } finally { await undoSalesHistoryUpload(pool, { sessionId: owner, locationId: location, uploadId: saved.id }); }
+    // Nothing uploaded: Years starts at 2000 as before.
+    const empty = (await salesChart(pool, { sessionId: owner, locationIds: [location], grain: "year", anchor: today, compare: false })).series[0]?.buckets ?? [];
+    expect(empty.some((b) => b.key === "1999")).toBe(false);
+  });
+
   it("adds uploaded gallons where the system has none, compares with last year and undoes an upload", async () => {
     await expect(uploadSalesHistory(pool, { sessionId: manager, filename: "x.csv", rows: [] })).rejects.toThrow();
     const lastYear = `${Number(day(-2).slice(0, 4)) - 1}${day(-2).slice(4)}`;

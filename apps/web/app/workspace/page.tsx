@@ -2,11 +2,13 @@ import { BusinessShell } from '../business-shell';
 import { EmployeeSchedule } from '../employee-schedule';
 import { PersonalHours } from '../workforce/personal-hours';
 import { PayClient } from '../pay/pay-client';
+import { calendarDate } from '../../lib/calendar-date';
 
 export default async function Workspace({ searchParams }: { readonly searchParams: Promise<{ readonly location?: string; readonly view?: string; readonly date?: string }> }) {
   const query = await searchParams;
   // Post-#240 audit CP28: a schedule notice opens the published week (date=YYYY-MM-DD).
-  const date = typeof query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(query.date) && new Date(`${query.date}T00:00:00Z`).toISOString().slice(0, 10) === query.date ? query.date : '';
+  // Post-#252 audit CP29: an impossible date (2026-13-01) falls back to this week instead of failing the page.
+  const date = calendarDate(query.date);
   const view = ['schedule', 'hours', 'pay'].includes(query.view ?? '') ? query.view : 'schedule';
   return <BusinessShell active="my_entries" searchParams={searchParams}>{state => <div className="module-stack">
     <header className="employee-page-heading"><h1>My workspace</h1><p>Your personal work and private pay. Team management remains in Team.</p></header>

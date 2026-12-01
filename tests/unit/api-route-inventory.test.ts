@@ -26,6 +26,16 @@ describe("API route inventory", () => {
     expect(found.get(join(dir, "route.ts")).sort()).toEqual(["GET", "PATCH", "helper"]);
     expect(found.get(join(dir, "alias.ts"))).toEqual(["DELETE"]);
   });
+  // Post-#252 audit follow-up: names that arrive only through `export type * from` are types, not handlers.
+  it("does not count handlers re-exported with export type *", () => {
+    const dir = mkdtempSync(join(tmpdir(), "bm-routes-"));
+    writeFileSync(join(dir, "handlers.ts"), "export async function GET() { return new Response(); }\nexport const PATCH = GET;\n");
+    writeFileSync(join(dir, "types.ts"), "export type * from './handlers';\n");
+    writeFileSync(join(dir, "both.ts"), "export type * from './handlers';\nexport { PATCH } from './handlers';\n");
+    const found = exportsOf([join(dir, "types.ts"), join(dir, "both.ts")]);
+    expect(found.get(join(dir, "types.ts"))).toEqual([]);
+    expect(found.get(join(dir, "both.ts"))).toEqual(["PATCH"]);
+  });
   it("lists the app's route files with no export it cannot classify", async () => {
     const routes = await routeInventory();
     expect(routes.length).toBeGreaterThan(300);

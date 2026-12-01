@@ -25,6 +25,9 @@ test('Month reopen: contract schema and handler agree on the request boundaries'
     ['a reason of 501 characters', { ...base, reason: 'r'.repeat(501) }, false],
     ['a month not on day 01', { ...base, month: '2026-10-02' }, false],
     ['a station that is not an id', { ...base, locationId: 'station-1' }, false],
+    // Post-#252 audit CP14: the same station id in capitals is accepted by both; a "urn:uuid:" id by neither.
+    ['the station id in capitals', { ...base, locationId: location.toUpperCase() }, true],
+    ['the station id as a urn', { ...base, locationId: `urn:uuid:${location}` }, false],
     ['an extra field', { ...base, extra: true }, false]
   ];
   try {

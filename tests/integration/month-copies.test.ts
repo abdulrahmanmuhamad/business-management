@@ -259,4 +259,33 @@ describe("frozen copies of closed months", () => {
     expect((await copies()).rows.filter(r => r.status === "frozen" && kept.some(k => k.version === r.version && k.profile === r.profile))
       .map(r => r.sha256)).toEqual(kept.map(r => r.sha256));
   });
+  // Post-#252 audit CP30 (migration 232): a copy made for a later accountant view from an owner copy that was captured
+  // after the month closed says so, with the time it was captured; one made from a copy kept as the month closed says that.
+  it("a derived copy says what its source copy was, and when it was kept", async () => {
+    await drain();
+    const earlier = monthOf(-4);
+    const ownerEarlier = (await inspect.query<{ id: string; sha256: string; frozen_at: Date; provenance: string }>(
+      "SELECT id, sha256, frozen_at, provenance FROM bm.month_copies WHERE tenant_id = $1 AND month = $2 AND version = 1 AND profile = bm.month_copy_key(ARRAY['sales','fuel','payouts','receipts','pay','cash','lottery_ebt'], true)",
+      [tenant, earlier])).rows[0];
+    expect(ownerEarlier?.provenance).toBe("captured_later");
+    // That month is reopened and closed again (version 2), then an accountant with another view is added.
+    const opened = await reopenMonth(pool, { sessionId: owner, locationId: station, month: earlier, reason: "Baseline check", managersMayFix: false });
+    await closeMonthAgain(pool, owner, opened.reopened[0]?.id ?? "");
+    await drain();
+    const to = `copy-source-${randomUUID()}@example.test`;
+    const invited = await inviteAccountant(pool, { sessionId: owner, email: to, expiresInHours: 24, idempotencyKey: randomUUID(),
+      scope: { legal_entities: [llc], locations: [], areas: ["sales", "cash"], show_pay_rates: false, ends_on: null } });
+    const user = await pool.query<{ id: string }>("UPDATE bm_auth.users SET email_verified = true WHERE email = $1 RETURNING id", [to]);
+    const viewer = await session(user.rows[0]?.id ?? "", "email_otp", null);
+    await redeemEnrollmentInvitation(pool, viewer, invited.secret, randomUUID());
+    await drain();
+    const derived = await readMonthCopy(pool, viewer, station, earlier, 1);
+    expect(derived).toMatchObject({ provenance: "derived", source_provenance: "captured_later", source_sha256: ownerEarlier?.sha256, intact: true });
+    expect(new Date(String(derived.source_frozen_at)).getTime()).toBe(ownerEarlier?.frozen_at.getTime());
+    expect((await listMonthCopies(pool, viewer, station, earlier)).items.find((i) => i.version === 1)).toMatchObject({ provenance: "derived", source_provenance: "captured_later" });
+    // From a copy kept as the month closed (the other month's version 1): it says so.
+    expect(await readMonthCopy(pool, viewer, station, month, 1)).toMatchObject({ provenance: "derived", source_provenance: "as_closed" });
+    // Copies that are not derived have no source.
+    expect(await readMonthCopy(pool, ownerOtp, station, earlier, 1)).toMatchObject({ provenance: "captured_later", source_provenance: null });
+  });
 });

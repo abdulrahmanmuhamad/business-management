@@ -734,7 +734,10 @@ export function buildOperation(entry, derived) {
 
   const { bodies } = derived;
   const writes = ["post", "put", "patch", "delete"].includes(entry.method);
-  if (bodies.json || bodies.fields.size > 0 && writes) {
+  // Post-#252 audit CP13 (found by the request check): a handler shared by GET and POST reads the body only for POST;
+  // a GET or HEAD never has one.
+  if (!writes) { /* no request body */ }
+  else if (bodies.json || bodies.fields.size > 0) {
     const schema = applyRequestRules(`${entry.method.toUpperCase()} ${entry.path}`, bodyObject(bodies, []));
     out.requestBody = { required: true, content: { "application/json": { schema } } };
   } else if (bodies.form) {

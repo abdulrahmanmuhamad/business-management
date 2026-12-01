@@ -197,7 +197,11 @@ describe("fuel ledger", () => {
     const dashboard = await withLedgerFuel(pool, ownerSession, { type: "gas_station", location_id: location, business_date: today, pos: { state: "complete" },
       pnc: { state: "complete" }, ebt: { state: "complete" }, lottery: { state: "disabled" }, fuel: { state: "missing" }, completeness: "incomplete" });
     expect(dashboard.fuel.state).toBe(next.state);
-    expect(dashboard.completeness).toBe(next.state === "complete" ? "complete" : "incomplete");
+    // Completeness follows every card. On the first day of a month the PNC card shows the last day of the previous month
+    // (its receipt is missing in this fixture), so it is worked out from the cards rather than from fuel alone.
+    const cards = ["pos", "pnc", "fuel", "ebt", "lottery"].map((key) => String((dashboard as Record<string, { state?: string } | undefined>)[key]?.state));
+    expect(dashboard.completeness).toBe(cards.every((state) => ["complete", "disabled", "not_applicable"].includes(state)) ? "complete" : "incomplete");
+    expect(next.state).toBe("complete");
     // A restaurant has no fuel card.
     const restaurant = { type: "restaurant", fuel: { state: "not_applicable" } };
     expect(await withLedgerFuel(pool, ownerSession, restaurant)).toBe(restaurant);

@@ -26,8 +26,11 @@ export function startContractRecorder({ listenHost, listenPort, targetHost, targ
         response.end();
         if (!recorded) return;
         const entry = { method: request.method, url: request.url, status: reply.statusCode, contentType };
+        // Post-#252 audit CP13: what arrived as the request body is always written down, so the check can tell a body
+        // that was checked from one that was missing, malformed, not JSON or too large to keep.
         const requestType = String(request.headers["content-type"] ?? "");
-        if (/json/iu.test(requestType) && requestBytes <= MAX) entry.request = parse(Buffer.concat(requestChunks));
+        entry.requestBody = requestEvidence(requestType, requestBytes, Buffer.concat(requestChunks));
+        if (entry.requestBody.state === "parsed") entry.request = JSON.parse(Buffer.concat(requestChunks).toString("utf8"));
         if (keep && !truncated) entry.reply = parse(decode(Buffer.concat(replyChunks), String(reply.headers["content-encoding"] ?? "")));
         if (truncated) entry.truncated = true;
         out.write(`${JSON.stringify(entry)}\n`);
@@ -55,6 +58,14 @@ function decode(buffer, encoding) {
     if (/deflate/iu.test(encoding)) return inflateSync(buffer);
   } catch { return Buffer.from("\u0000"); }
   return buffer;
+}
+/** The request body as it arrived: absent, parsed JSON (null included), malformed, not JSON, or too large to keep. */
+export function requestEvidence(contentType, bytes, buffer) {
+  const base = { contentType, bytes };
+  if (bytes === 0) return { ...base, state: "absent" };
+  if (bytes > MAX) return { ...base, state: "truncated" };
+  if (!/json/iu.test(contentType)) return { ...base, state: "not_json" };
+  try { JSON.parse(buffer.toString("utf8")); return { ...base, state: "parsed" }; } catch { return { ...base, state: "malformed" }; }
 }
 function parse(buffer) {
   if (buffer.length === 0) return undefined;

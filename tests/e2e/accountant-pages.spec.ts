@@ -15,7 +15,12 @@ test('The accountant reads the month side by side, opens payouts and fuel, sees 
   test.setTimeout(240_000);
   const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Acct pages');
   const [liberty, park, dolfield] = target.locations, owner = target.owner;
-  const now = new Date(), prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  // Last month on the stations' New York clock (the first hours of a UTC month are still the previous month there).
+  // Last month on the stations' New York clock; a month closes 36 hours after it ends (the 2nd at noon), so before that
+  // the month before it is the last closed one.
+  const nyNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  const back = nyNow.getDate() === 1 || (nyNow.getDate() === 2 && nyNow.getHours() < 12) ? 2 : 1;
+  const now = new Date(Date.UTC(nyNow.getFullYear(), nyNow.getMonth(), 15)), prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
   const month = prev.toISOString().slice(0, 7), days = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + 1, 0)).getUTCDate();
   const monthName = prev.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' });
   const day = (n: number) => `${month}-${String(n).padStart(2, '0')}`;
@@ -109,7 +114,8 @@ test('The accountant reads the month side by side, opens payouts and fuel, sees 
   const shot = async (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
   try {
     // Summary: his three stations side by side, the month closed, and the change after his download.
-    await page.goto('/accountant');
+    // The page opens at last month; before last month has closed (the 1st and the morning of the 2nd) it is asked for the closed one.
+    await page.goto(back === 1 ? '/accountant' : `/accountant?when=${month}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Summary' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Where' })).toHaveValue('all');
     await expect(page.getByRole('combobox', { name: 'When' })).toHaveValue(month);
@@ -178,6 +184,7 @@ test('The accountant reads the month side by side, opens payouts and fuel, sees 
     // Downloads: one Excel file per page; the download is noted for the owner.
     await page.getByRole('navigation', { name: 'Accountant menu' }).getByRole('link', { name: 'Downloads' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Downloads' })).toBeVisible();
+    if (back !== 1) await page.goto(`/accountant/downloads?when=${month}`);
     await shot('downloads');
     const waiting = page.waitForEvent('download');
     await page.getByRole('link', { name: 'Download Payouts' }).click();

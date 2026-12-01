@@ -275,6 +275,48 @@ describe("an upload is filed once (audit SEC209-02, migration 199)", () => {
     expect(await executor("SELECT 1 FROM bm.document_objects_pending WHERE tenant_id=$1 AND upload_id=$2", [tenant, up.id])).toHaveLength(0);
     expect(await count("racing.pdf")).toBe(1);
   });
+  // Post-#252 audit CP07 (migration 228): a second tab's finish, ready or reserve learns that the upload was filed only
+  // while the person can still open the filed item; otherwise it is "not found" and the filed item is left as it is.
+  it("tells a finished upload's replay about the item only while the uploader can still open it", async () => {
+    const bytes = Buffer.from("content of manny-later.pdf");
+    const up = await startDocumentUpload(pool, { sessionId: manager, locationId: location, parentId: null, name: "manny-later.pdf", mediaType: "application/pdf", byteSize: bytes.length, visibility: "everyone" });
+    await saveDocumentUploadPart(pool, { sessionId: manager, uploadId: up.upload_id, part: 0, bytes });
+    const key = `tenants/${tenant}/evidence/${up.upload_id}/versions/1/original`;
+    const finishAgain = () => finishDocumentUpload(pool, { sessionId: manager, uploadId: up.upload_id, objectId: up.upload_id, storageKey: key, providerObjectVersion: null, byteSize: bytes.length, sha256: "a".repeat(64) });
+    // Request B files it; request A (paused just before its own final finish) comes back while access is unchanged.
+    const filed = await finish(manager, up.upload_id, bytes.length);
+    expect(await finishAgain()).toEqual({ id: filed.id, status: "done" });
+    expect(await documentUploadReady(pool, { sessionId: manager, uploadId: up.upload_id })).toMatchObject({ status: "done", item_id: filed.id });
+    // The owner narrows it to owners before request A comes back: every replay is "not found".
+    await manageDocument(pool, { sessionId: owner, itemId: filed.id, action: "visibility", visibility: "owners" });
+    await expect(finishAgain()).rejects.toMatchObject({ code: "BM404" });
+    await expect(documentUploadReady(pool, { sessionId: manager, uploadId: up.upload_id })).rejects.toMatchObject({ code: "BM404" });
+    await expect(reserveDocumentUpload(pool, { sessionId: manager, uploadId: up.upload_id, storageKey: key })).rejects.toMatchObject({ code: "BM404" });
+    // Nothing was undone or added: one item, one file, nothing pending.
+    expect(await count("manny-later.pdf")).toBe(1);
+    expect(await executor("SELECT 1 FROM bm.document_objects WHERE tenant_id=$1 AND id=$2", [tenant, up.upload_id])).toHaveLength(1);
+    expect(await executor("SELECT 1 FROM bm.document_objects_pending WHERE tenant_id=$1 AND upload_id=$2", [tenant, up.upload_id])).toHaveLength(0);
+    // The owner still opens it; put back, the uploader is told again.
+    await manageDocument(pool, { sessionId: owner, itemId: filed.id, action: "visibility", visibility: "everyone" });
+    expect(await finishAgain()).toEqual({ id: filed.id, status: "done" });
+    // Deleted: not found again.
+    await executor("UPDATE bm.document_items SET deleted_at = clock_timestamp() WHERE tenant_id=$1 AND id=$2", [tenant, filed.id]);
+    await expect(finishAgain()).rejects.toMatchObject({ code: "BM404" });
+  });
+  it("refuses another business's session the upload, filed or not", async () => {
+    const up = await started("cross-tenant.pdf");
+    await finish(owner, up.id, up.size);
+    const other = await createDatabasePool(process.env.TEST_DATABASE_URL ?? "");
+    try {
+      const stranger = await provisionIdentity(pool, { email: `doc-stranger-${randomUUID()}@example.test`, name: "Stranger", emailVerified: true });
+      const sid = randomUUID();
+      await pool.query(`INSERT INTO bm_auth.sessions (id,user_id,token,expires_at,auth_method,authenticated_at,selected_tenant_id)
+        VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','email_otp',statement_timestamp(),NULL)`, [sid, stranger, randomUUID().replaceAll("-", "")]);
+      await expect(finishDocumentUpload(other, { sessionId: sid, uploadId: up.id, objectId: up.id, storageKey: "x", providerObjectVersion: null, byteSize: up.size, sha256: "a".repeat(64) }))
+        .rejects.toBeTruthy();
+      await expect(documentUploadReady(other, { sessionId: sid, uploadId: up.id })).rejects.toBeTruthy();
+    } finally { await other.end(); }
+  });
   it("refuses a file id other than the upload's own", async () => {
     const up = await started("other-id.pdf");
     await expect(finishDocumentUpload(pool, { sessionId: owner, uploadId: up.id, objectId: randomUUID(), storageKey: "x", providerObjectVersion: null,

@@ -1,4 +1,6 @@
-import { listMonthCopies, readMonthCopy, recordAccountantActivity, type MonthCopy } from "@bm/database";
+import { listMonthCopies, readAccountantMe, readMonthCopy, recordAccountantActivity, type MonthCopy } from "@bm/database";
+import { accountantScopeKey, guardedZipBody } from "../../../../../lib/accountant-package";
+import { provenanceLine } from "../../../../../lib/month-copy-wording";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
 import { copyFiles, fileNames, frozenFiles } from "../../../../../lib/accountant-files";
 import { workbook } from "../../../../../lib/accountant-export";
@@ -23,6 +25,9 @@ export async function GET(request: Request) {
   const location = p.get("location") ?? "", month = p.get("month") ?? "", version = p.get("version");
   if (!uuid.test(location) || !/^\d{4}-\d{2}-01$/u.test(month) || (version !== null && !/^[1-9]\d{0,3}$/u.test(version))) return fail(400, "Invalid request.");
   let copy: MonthCopy;
+  // Post-#252 audit CP05: an accountant's download is made for the whole access it was asked with.
+  const scopeNow = async () => accountantScopeKey(await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const })));
+  const scope = await scopeNow();
   try {
     if (version === null) return Response.json(await listMonthCopies(policyPool(), sessionId, location, month), { headers });
     copy = await readMonthCopy(policyPool(), sessionId, location, month, Number(version));
@@ -60,11 +65,7 @@ export async function GET(request: Request) {
     copy.missing.fuel_costs ? `Fuel deliveries with no cost: ${copy.missing.fuel_costs}` : ""].filter(Boolean);
   const readMe = [`${copy.location.name} · ${label} · version ${copy.version}${copy.provisional ? " (provisional)" : ""}`, "",
     `Closed: ${stamp(copy.closed_at)}`, `Numbers kept: ${stamp(copy.frozen_at)}`, `SHA-256 of the kept numbers: ${copy.sha256}`, "",
-    copy.provenance === "derived"
-      ? `Your view was added after this version was reopened, so it was made from the owner's copy of version ${copy.version} as it closed, showing only what your access covers (SHA-256 of that copy: ${copy.source_sha256 ?? "unknown"}).`
-      : copy.provenance === "captured_later"
-      ? `This month closed before copies were kept. These are its numbers as they were when this copy was captured (${stamp(copy.frozen_at)}), not proven to be the month exactly as it closed.`
-      : copy.version === 1 ? "This is the month as it first closed." : `This is the month after reopening ${copy.version - 1} closed.`,
+    provenanceLine(copy, stamp),
     copy.provisional ? `It closed with missing inputs, so it is provisional:\n${missing.map(m => `  - ${m}`).join("\n")}\nA fix needs the owner to reopen the month; closing it again keeps a new version.` : "Nothing was missing when it closed.",
     "", "Files:", ...excel.map(e => `  - ${e.name}`), "",
     "Receipt and invoice photos are not part of this copy; download them with the month package."].join("\n");
@@ -73,12 +74,11 @@ export async function GET(request: Request) {
     for (const e of excel) yield e;
     yield { name: unique("Read me.txt"), data: new TextEncoder().encode(readMe) };
   }
-  const chunks = zipChunks(entries());
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try { const next = await chunks.next(); if (next.done) controller.close(); else controller.enqueue(next.value); } catch (error) { controller.error(error); }
-    },
-    async cancel() { await chunks.return(undefined); }
-  });
+  // Post-#252 audit CP05: every chunk is sent only while this version is still the caller's to download (it is still
+  // listed for them) and, for an accountant, while their access is the one it was made for.
+  const allowed = async () => (!copy.accountant || await scopeNow() === scope)
+    && (await listMonthCopies(policyPool(), sessionId, location, month).catch(() => ({ items: [] }))).items.some((i) => i.version === copy.version);
+  if (!(await allowed())) return fail(403, "This month is not yours to see.");
+  const body = guardedZipBody(zipChunks(entries()), allowed);
   return new Response(body, { status: 200, headers: { ...headers, "content-type": "application/zip", "content-disposition": `attachment; filename="${base}.zip"` } });
 }

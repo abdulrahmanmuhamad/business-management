@@ -24,6 +24,7 @@ import {
   notificationDispatchHealthy,
   processOnePncReconciliation,
   processOneOperationalReport,
+  readWorkerUnresolvedFailures,
   withWorkerTransaction
 } from "@bm/database";
 import { quickbooksEndpoints,createLocalPrivateObjectStorage,createCaptureNotificationTransport,createNotificationTransport,createEmailNotificationTransport,createPushNotificationTransport } from "@bm/integrations";
@@ -38,7 +39,6 @@ export function createWorkerRuntime(config: WorkerConfig) {
   // Post-#240 audit CP16: each consumer keeps its own failure. Only that consumer's later success clears it (the work
   // it failed was retried and settled, or superseded by newer work of the same kind); another consumer's success
   // does not. /ready reports the oldest retained failure.
-  const consumerFailures = new Map<string, string>();
   let notificationFailure: string | undefined;
   let databaseFailure: string | undefined;
   let failureRevision = 0;
@@ -249,9 +249,9 @@ export function createWorkerRuntime(config: WorkerConfig) {
       const outcomes: [string, unknown][] = [["foundation", foundation.status], ["evidence_enqueue", enqueue.status], ["verification_enqueue", verificationEnqueue.status],
         ["evidence_verification", verification.status], ["evidence", evidence.status], ["pnc_reconciliation", reconciliation.status],
         ...reportingResults.map((result): [string, unknown] => ["reports", result.status]), ...pncResults.map((result): [string, unknown] => ["pnc_receipts", result.status])];
+      // Post-#252 audit CP16: a failed result is noted for the log only; readiness reads the jobs still failed (/ready).
       for (const [consumer, status] of outcomes) {
-        if (status === "retryable" || status === "quarantined") consumerFailures.set(consumer, status);
-        else if (["processed", "enqueued", "succeeded"].includes(String(status))) consumerFailures.delete(consumer);
+        if (status === "retryable" || status === "quarantined") console.error("BM worker job failed", { consumer, status });
       }
       // Notification work cannot erase another consumer's retained failure.
       if (!notificationHealthy || ['unknown','unconfigured'].includes(dispatch.status)) notificationFailure='notification_delivery_unavailable';
@@ -289,7 +289,14 @@ export function createWorkerRuntime(config: WorkerConfig) {
           recoverDatabase(revision);
         } catch (error) { failDatabase("readiness_failed", error); }
       }
-      const lastFailure = consumerFailures.values().next().value;
+      // Post-#252 audit CP16 (migration 229): the jobs still failed, from the database, not the last result of a consumer.
+      let lastFailure: string | undefined;
+      if (config.enabled && pool !== undefined && databaseReady) {
+        try {
+          const unresolved = Object.entries(await readWorkerUnresolvedFailures(pool)).filter(([, n]) => n > 0).sort(([a], [b]) => a.localeCompare(b));
+          lastFailure = unresolved.length === 0 ? undefined : `unresolved_jobs:${unresolved.map(([consumer, n]) => `${consumer}=${n}`).join(",")}`;
+        } catch (error) { failDatabase("readiness_failed", error); databaseReady = false; }
+      }
       const ready = config.enabled && !stopped && databaseReady && databaseFailure === undefined && lastFailure === undefined && notificationFailure === undefined && stepFailure === undefined;
       response.statusCode = ready ? 200 : 503;
       response.end(JSON.stringify({

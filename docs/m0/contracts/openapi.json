@@ -2976,17 +2976,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {}
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -26857,17 +26846,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {}
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -38970,24 +38948,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expected_version": {
-                    "type": "number"
-                  },
-                  "large_amount_minor_units": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -39498,25 +39458,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "enabled"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -41221,33 +41162,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "effective_from": {
-                    "type": "string"
-                  },
-                  "expected_version": {
-                    "type": "number"
-                  },
-                  "shifts": {
-                    "type": "array"
-                  }
-                },
-                "required": [
-                  "effective_from",
-                  "expected_version",
-                  "shifts"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -42366,48 +42280,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "alert_over_minor_units": {},
-                  "expected_version": {
-                    "type": "number"
-                  },
-                  "liquid_cash_label": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "pnc_safe_label": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "reg_safe_label": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "alert_over_minor_units",
-                  "expected_version",
-                  "liquid_cash_label",
-                  "pnc_safe_label",
-                  "reg_safe_label"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -44821,29 +44693,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expected_version": {
-                    "type": "number"
-                  },
-                  "required": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "expected_version",
-                  "required"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -51211,46 +51060,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "business_date": {
-                    "type": "string",
-                    "format": "date"
-                  },
-                  "changes": {
-                    "type": "array"
-                  },
-                  "occurred_at": {
-                    "type": "string"
-                  },
-                  "reason": {
-                    "type": "string"
-                  },
-                  "shift_assignment_id": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "business_date",
-                  "changes",
-                  "occurred_at",
-                  "reason",
-                  "shift_assignment_id"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -51783,37 +51592,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "capacity_gallons": {
-                    "type": [
-                      "number",
-                      "string"
-                    ]
-                  },
-                  "expected_version": {
-                    "type": "number"
-                  },
-                  "tank_id": {
-                    "type": "string",
-                    "format": "uuid"
-                  }
-                },
-                "required": [
-                  "capacity_gallons",
-                  "expected_version",
-                  "tank_id"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -58733,61 +58511,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "default_anchor": {
-                    "type": [
-                      "string",
-                      "null"
-                    ],
-                    "format": "date"
-                  },
-                  "default_frequency": {},
-                  "default_pay_weekday": {
-                    "type": [
-                      "number",
-                      "null"
-                    ]
-                  },
-                  "expected_version": {
-                    "type": "number"
-                  },
-                  "overtime_after_hours": {
-                    "type": "string"
-                  },
-                  "overtime_enabled": {
-                    "type": "boolean"
-                  },
-                  "overtime_multiplier": {
-                    "type": "string"
-                  },
-                  "rate_managers": {
-                    "type": [
-                      "array",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "default_anchor",
-                  "default_frequency",
-                  "default_pay_weekday",
-                  "expected_version",
-                  "overtime_after_hours",
-                  "overtime_enabled",
-                  "overtime_multiplier",
-                  "rate_managers"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -59329,29 +59052,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "expected_version": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "enabled",
-                  "expected_version"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -66403,33 +66103,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "expected_version": {
-                    "type": "number"
-                  },
-                  "grace_minutes": {
-                    "type": "number"
-                  },
-                  "shift_only": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "expected_version",
-                  "grace_minutes",
-                  "shift_only"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -69062,46 +68735,6 @@
           "same-origin",
           "session"
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "coverage",
-                      "shift"
-                    ]
-                  },
-                  "location_id": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "source_id": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "started_at": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "location_id",
-                  "source_id",
-                  "started_at"
-                ],
-                "additionalProperties": false
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Authorized result",
@@ -73184,7 +72817,8 @@
                       "null"
                     ],
                     "format": "uuid",
-                    "description": "One station, or null for every station. Required; null is allowed."
+                    "description": "One station (its id, in either letter case), or null for every station. Required; null is allowed.",
+                    "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                   },
                   "managersMayFix": {
                     "type": "boolean"
@@ -87206,6 +86840,24 @@
               "derived"
             ],
             "description": "\"as_closed\": kept when the month closed. \"captured_later\": the month closed before copies were kept (migration 205),\nso this copy holds the numbers as they were when it was captured, not proven to be the month as it closed.\n\"derived\": this view was added after the version was reopened; the copy is the owner's frozen copy of that version\nnarrowed to this view (migration 226, post-#240 audit CP15)."
+          },
+          "source_provenance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "as_closed",
+              "captured_later",
+              null
+            ],
+            "description": "For a derived copy (post-#252 audit CP30, migration 232): what the owner's copy it came from was, and when it was kept."
+          },
+          "source_frozen_at": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -87245,6 +86897,24 @@
               "derived"
             ],
             "description": "\"as_closed\": kept when the month closed. \"captured_later\": the month closed before copies were kept (migration 205),\nso this copy holds the numbers as they were when it was captured, not proven to be the month as it closed.\n\"derived\": this view was added after the version was reopened; the copy is the owner's frozen copy of that version\nnarrowed to this view (migration 226, post-#240 audit CP15)."
+          },
+          "source_provenance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "as_closed",
+              "captured_later",
+              null
+            ],
+            "description": "For a derived copy (post-#252 audit CP30, migration 232): what the owner's copy it came from was, and when it was kept."
+          },
+          "source_frozen_at": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

@@ -24,6 +24,13 @@ async function upload(page: Page, buffer: Buffer, day?: string) {
   await page.getByRole("button", { name: "Submit receipt" }).click();
 }
 
+// The receipts here are for October 2026; go back month by month until October shows (the page opens at the current month).
+async function toOctober(page: import("@playwright/test").Page) {
+  for (let step = 0; step < 24 && !(await page.getByText("October 2026", { exact: true }).isVisible()); step += 1) {
+    await page.getByRole("button", { name: "Previous month" }).click();
+    await page.waitForTimeout(150);
+  }
+}
 for (const width of [1280, 390]) test(`PNC: owner sets up the safe, the receipt is read and saved, the difference gets a reason (${width}px)`, async ({ browser }) => {
   test.setTimeout(240_000);
   const { runtime, f, close } = await fixture();
@@ -52,7 +59,7 @@ for (const width of [1280, 390]) test(`PNC: owner sets up the safe, the receipt 
     await expect(result.getByText("$1,234.56", { exact: true })).toBeVisible();
     await expect(result.getByText(/PNC Safe drops \$1,234\.16 · difference \+\$0\.40/u)).toBeVisible();
 
-    await page.getByRole("button", { name: "Previous month" }).click();
+    await toOctober(page);
     await expect(page.getByText("October 2026", { exact: true })).toBeVisible();
     const stats = page.getByLabel("October 2026 so far");
     await expect(stats).toContainText("$1,234.56");
@@ -118,7 +125,7 @@ test("PNC: after two photos that can't be read, the receipt goes to the managers
     await dialog.getByRole("button", { name: "Save total" }).click();
     await expect(page.getByText("Receipt saved for Wed, Oct 14.")).toBeVisible();
     await expect(page.getByRole("region", { name: "Receipts waiting for a total" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Previous month" }).click();
+    await toOctober(page);
     const row = page.getByRole("row").filter({ has: page.getByRole("button", { name: "Wednesday, October 14, 2026: details" }) });
     await expect(row).toContainText("Matched");
     await expect(row).toContainText("(typed)");

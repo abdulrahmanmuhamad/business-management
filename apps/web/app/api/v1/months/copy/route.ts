@@ -1,4 +1,5 @@
-import { listMonthCopies, readMonthCopy, recordAccountantActivity, type MonthCopy } from "@bm/database";
+import { listMonthCopies, readAccountantMe, readMonthCopy, recordAccountantActivity, type MonthCopy } from "@bm/database";
+import { accountantScopeKey, guardedZipBody } from "../../../../../lib/accountant-package";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
 import { copyFiles, fileNames, frozenFiles } from "../../../../../lib/accountant-files";
 import { workbook } from "../../../../../lib/accountant-export";
@@ -23,6 +24,9 @@ export async function GET(request: Request) {
   const location = p.get("location") ?? "", month = p.get("month") ?? "", version = p.get("version");
   if (!uuid.test(location) || !/^\d{4}-\d{2}-01$/u.test(month) || (version !== null && !/^[1-9]\d{0,3}$/u.test(version))) return fail(400, "Invalid request.");
   let copy: MonthCopy;
+  // Post-#252 audit CP05: an accountant's download is made for the whole access it was asked with.
+  const scopeNow = async () => accountantScopeKey(await readAccountantMe(policyPool(), sessionId).catch(() => ({ accountant: false as const })));
+  const scope = await scopeNow();
   try {
     if (version === null) return Response.json(await listMonthCopies(policyPool(), sessionId, location, month), { headers });
     copy = await readMonthCopy(policyPool(), sessionId, location, month, Number(version));
@@ -73,12 +77,11 @@ export async function GET(request: Request) {
     for (const e of excel) yield e;
     yield { name: unique("Read me.txt"), data: new TextEncoder().encode(readMe) };
   }
-  const chunks = zipChunks(entries());
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try { const next = await chunks.next(); if (next.done) controller.close(); else controller.enqueue(next.value); } catch (error) { controller.error(error); }
-    },
-    async cancel() { await chunks.return(undefined); }
-  });
+  // Post-#252 audit CP05: every chunk is sent only while this version is still the caller's to download (it is still
+  // listed for them) and, for an accountant, while their access is the one it was made for.
+  const allowed = async () => (!copy.accountant || await scopeNow() === scope)
+    && (await listMonthCopies(policyPool(), sessionId, location, month).catch(() => ({ items: [] }))).items.some((i) => i.version === copy.version);
+  if (!(await allowed())) return fail(403, "This month is not yours to see.");
+  const body = guardedZipBody(zipChunks(entries()), allowed);
   return new Response(body, { status: 200, headers: { ...headers, "content-type": "application/zip", "content-disposition": `attachment; filename="${base}.zip"` } });
 }

@@ -43,7 +43,8 @@ test('The accountant downloads the month package with every Excel file and the r
   test.setTimeout(240_000);
   const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Acct package');
   const [liberty, park, dolfield] = target.locations, owner = target.owner;
-  const now = new Date(), prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  // Last month on the stations' New York clock (the first hours of a UTC month are still the previous month there).
+  const now = new Date(`${new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })}T12:00:00Z`), prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   const month = prev.toISOString().slice(0, 7), monthName = prev.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' });
   const day = (n: number) => `${month}-${String(n).padStart(2, '0')}`;
   await inspect.query("UPDATE bm.locations SET name = CASE id WHEN $2 THEN 'Liberty' WHEN $3 THEN 'Park' ELSE 'Dolfield' END, location_type = 'gas_station', timezone = 'America/New_York' WHERE tenant_id = $1",

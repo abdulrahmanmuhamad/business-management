@@ -82,3 +82,41 @@ export async function* guardedChunks(body: AsyncIterable<Uint8Array>, recheck: (
 export function skippedLabel(photo: Pick<PlannedPhoto, "location" | "date" | "stem">, stillAllowed: boolean): string {
   return stillAllowed ? `${photo.location}, ${photo.date}, ${photo.stem}` : `${photo.location}, ${photo.date}, a photo`;
 }
+
+/**
+ * Post-#252 audit CP05: everything an accountant's download may contain depends on the whole access, not only on area
+ * names: a Payouts workbook carries employee pay when Pay is on, rates show only with "show pay rates", rows and photos
+ * only for the access's locations. This key is that whole access; a download is prepared for one key and stops when the
+ * key changes (or access ends). A fresh download is then made for the new access.
+ */
+export function accountantScopeKey(me: { readonly accountant: boolean; readonly access_id?: string; readonly areas?: readonly string[]; readonly show_pay_rates?: boolean;
+  readonly ends_on?: string | null; readonly legal_entities?: readonly { readonly id: string; readonly locations: readonly { readonly id: string }[] }[] }): string | null {
+  if (!me.accountant || me.access_id === undefined) return null;
+  return JSON.stringify({ access: me.access_id, areas: [...(me.areas ?? [])].sort(), rates: me.show_pay_rates === true, ends: me.ends_on ?? null,
+    locations: (me.legal_entities ?? []).flatMap((e) => e.locations.map((l) => `${e.id}/${l.id}`)).sort() });
+}
+
+/**
+ * Post-#252 audit CP05: the one way a ZIP leaves the server. Each chunk the ZIP writer makes (entry headers, workbook
+ * and photo bytes, the Read me, the central directory) is passed on only after `allowed()` says yes, checked after the
+ * chunk is made and right before it is handed to the response. When it says no, the writer and its sources are stopped
+ * and the response ends with an error: the person keeps an incomplete file, never bytes made for access they no longer
+ * have. Bytes already sent cannot be recalled.
+ */
+export function guardedZipBody(chunks: AsyncGenerator<Uint8Array>, allowed: () => Promise<boolean>): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const next = await chunks.next();
+        if (next.done) { controller.close(); return; }
+        if (!(await allowed().catch(() => false))) {
+          await chunks.return(undefined).catch(() => undefined);
+          controller.error(new Error("Access changed during the download."));
+          return;
+        }
+        controller.enqueue(next.value);
+      } catch (error) { controller.error(error); }
+    },
+    async cancel() { await chunks.return(undefined); }
+  });
+}

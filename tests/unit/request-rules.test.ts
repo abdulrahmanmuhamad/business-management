@@ -13,6 +13,8 @@ describe("reviewed request rules", () => {
     expect(rules["POST /months/reopen"]?.properties?.reason?.maxLength).toBe(MONTH_REOPEN_RULES.reasonMaxLength);
     expect(reopen?.properties.month?.pattern).toBe(MONTH_REOPEN_RULES.monthPattern);
     expect(reopen?.properties.reason?.maxLength).toBe(MONTH_REOPEN_RULES.reasonMaxLength);
+    // Post-#252 audit CP14: the station id pattern is the route's own (either letter case, no "urn:uuid:" prefix).
+    expect(reopen?.properties.locationId?.pattern).toBe(MONTH_REOPEN_RULES.locationPattern);
     // locationId is required and may be null (every station).
     expect(reopen?.required).toContain("locationId");
     expect(reopen?.properties.locationId?.type).toEqual(["string", "null"]);

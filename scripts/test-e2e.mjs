@@ -221,8 +221,11 @@ try {
   await contractRecorder.close(); contractRecorder = undefined;
   const contract = await checkRecording(contractRecording);
   for (const [key, texts] of contract.problems) for (const text of texts) console.error(`Contract: ${key}: ${text}`);
-  console.log(`Contract check: ${contract.checked.exchanges} API exchanges across ${contract.operationsSeen} operations; ${contract.checked.validated} validated (${contract.checked.replies} JSON bodies), ${contract.checked.requests} accepted requests checked, exempt ${JSON.stringify(contract.checked.exempt)}, ${contract.checked.incomplete} incomplete; ${contract.problems.size} operations disagree.`);
-  if (contract.problems.size > 0) throw new Error(`Recorded API replies disagree with openapi.json for ${contract.problems.size} operations (recording: ${contractRecording}).`);
+  // Post-#252 audit CP13: every observed exchange is in exactly one class; incomplete evidence fails like a disagreement.
+  const c = contract.checked, exemptTotal = Object.values(c.exempt).reduce((sum, n) => sum + n, 0);
+  console.log(`Contract check: ${c.observed} observed = ${c.validated} validated + ${exemptTotal} exempt ${JSON.stringify(c.exempt)} + ${c.incomplete} incomplete + ${c.failed} failed; ${c.exchanges} across ${contract.operationsSeen} operations; ${c.replies} JSON reply bodies and ${c.requests} accepted request bodies checked; ${contract.problems.size} operations disagree.`);
+  if (contract.problems.size > 0 || c.incomplete > 0 || c.observed !== c.validated + exemptTotal + c.incomplete + c.failed)
+    throw new Error(`Recorded API exchanges disagree with openapi.json for ${contract.problems.size} operations, ${c.incomplete} incomplete (recording: ${contractRecording}).`);
 } catch (error) {
   errors.push(error);
 } finally {

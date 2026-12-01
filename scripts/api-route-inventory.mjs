@@ -36,7 +36,16 @@ export function exportsOf(files, host) {
     const symbol = source === undefined ? undefined : checker.getSymbolAtLocation(source);
     // Post-#240 audit follow-up: only runtime values count. A type-only export (`export type GET = …`,
     // `export type { GET }`) or an ambient declaration (`export declare function GET…`) is not a handler.
+    // Post-#252 audit follow-up: `export type * from "./x"` brings names in as types only. A name that reaches this file
+    // only through such a star (not declared here, not named in an export, not in a value `export *`) is not a handler.
+    const stars = source === undefined ? [] : source.statements.filter((d) => ts.isExportDeclaration(d) && d.exportClause === undefined && d.moduleSpecifier !== undefined);
+    const valueStarNames = new Set(stars.filter((d) => !d.isTypeOnly).flatMap((d) => {
+      const target = checker.getSymbolAtLocation(d.moduleSpecifier);
+      return target === undefined ? [] : checker.getExportsOfModule(target).map((e) => e.name);
+    }));
+    const viaStarOnly = (item) => !(item.flags & ts.SymbolFlags.Alias) && (item.declarations ?? []).every((d) => d.getSourceFile() !== source);
     const runtime = (item) => {
+      if (viaStarOnly(item) && !valueStarNames.has(item.name)) return false;
       if (item.flags & ts.SymbolFlags.Alias) {
         const declaration = item.declarations?.[0];
         if (declaration !== undefined && (ts.isTypeOnlyImportOrExportDeclaration?.(declaration) || declaration.isTypeOnly || declaration.parent?.parent?.isTypeOnly)) return false;

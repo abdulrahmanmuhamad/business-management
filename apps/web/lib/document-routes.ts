@@ -189,8 +189,12 @@ export async function documentUploadFinishPOST(request: Request, { params }: Upl
     async function* stream(): AsyncIterable<Uint8Array> { for (const part of parts) yield await readDocumentUploadPart(pool, { sessionId, uploadId: id, part }); }
     const stored = await storage().put({ tenantId: ctx.tenantId, evidenceId: objectId, objectVersion: 1, key, mediaType: ready.media_type,
       expectedByteSize: BigInt(size), expectedSha256: sha256, body: stream() });
-    return success(await finishDocumentUpload(pool, { sessionId: ctx.sessionId, uploadId, objectId, storageKey: stored.key,
-      providerObjectVersion: stored.providerObjectVersion ?? null, byteSize: size, sha256 }), 201);
+    const filed = await finishDocumentUpload(pool, { sessionId: ctx.sessionId, uploadId, objectId, storageKey: stored.key,
+      providerObjectVersion: stored.providerObjectVersion ?? null, byteSize: size, sha256 });
+    // Post-#252 audit CP07: another request may have filed it first (the final finish then answers "done"); that answer
+    // goes through the same current-access read as every other "done" (the database checks it too, migration 228).
+    if ((filed as { status?: string }).status === "done") return await done(String(filed.id));
+    return success(filed, 201);
   } catch (e) { return (raceSign(e) ? await finishedMeanwhile() : null) ?? refused(e); }
 }
 

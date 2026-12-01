@@ -15,7 +15,8 @@ test('The accountant reads the month side by side, opens payouts and fuel, sees 
   test.setTimeout(240_000);
   const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Acct pages');
   const [liberty, park, dolfield] = target.locations, owner = target.owner;
-  const now = new Date(), prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  // Last month on the stations' New York clock (the first hours of a UTC month are still the previous month there).
+  const now = new Date(`${new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })}T12:00:00Z`), prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   const month = prev.toISOString().slice(0, 7), days = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + 1, 0)).getUTCDate();
   const monthName = prev.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' });
   const day = (n: number) => `${month}-${String(n).padStart(2, '0')}`;

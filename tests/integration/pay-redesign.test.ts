@@ -171,6 +171,39 @@ describe("Pay redesign", () => {
     expect(transitions.rows[0]?.n ?? 0).toBeLessThanOrEqual(1);
     await expect(decideAdvance(pool, { ...request, approve: false })).rejects.toMatchObject({ code: "BM409" });
   });
+  // Post-#252 audit CP24 (migration 231): the command keeps its first answer under the request's key, so a request
+  // without a version (still accepted) is replayed too, a replay answers what the first call answered even after the
+  // advance changed, two identical requests at once give one decision, and a changed request or a stale version is
+  // refused.
+  it("replays an advance decision sent without a version, with its first answer after later changes", async () => {
+    const ask = () => requestOwnAdvance(pool, { sessionId: workerSession, employeeLocationId: worker, amount: { currency: "USD", minorUnits: "1500" }, requestedDate: shiftDay, idempotencyKey: randomUUID() });
+    const decisions = async (id: string) => (await inspect.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM bm.audit_events WHERE tenant_id=$1 AND record_id=$2 AND action LIKE '%advance%decid%'", [tenant, id])).rows[0]?.n ?? 0;
+    const asked = await ask();
+    const request = { sessionId: ownerSession, advanceId: asked.id, approve: true, key: randomUUID() };
+    const first = await decideAdvance(pool, request);
+    expect(await decideAdvance(pool, request)).toEqual(first);
+    // The advance changes afterwards (part paid back): a retry still gets the first answer.
+    await recordAdvancePaidBack(pool, { sessionId: ownerSession, advanceId: asked.id, amountMinor: "500", paidOn: shiftDay, how: "cash", note: null, key: randomUUID() });
+    expect(await decideAdvance(pool, request)).toEqual(first);
+    expect(await decisions(asked.id)).toBeLessThanOrEqual(1);
+    // The same key with another decision or another advance is refused.
+    await expect(decideAdvance(pool, { ...request, approve: false })).rejects.toMatchObject({ code: "BM409" });
+    const other = await ask();
+    await expect(decideAdvance(pool, { ...request, advanceId: other.id })).rejects.toMatchObject({ code: "BM409" });
+    // Two identical requests at once: one decision, the same answer.
+    const both = { sessionId: ownerSession, advanceId: other.id, approve: false, key: randomUUID() };
+    const [a, b] = await Promise.all([decideAdvance(pool, both), decideAdvance(pool, both)]);
+    expect(a).toEqual(b);
+    expect(await decisions(other.id)).toBeLessThanOrEqual(1);
+    // A new request sent with a version that is out of date is refused by the version rule.
+    const third = await ask();
+    await decideAdvance(pool, { sessionId: ownerSession, advanceId: third.id, approve: true, key: randomUUID() });
+    await expect(decideAdvance(pool, { sessionId: ownerSession, advanceId: third.id, approve: false, key: randomUUID(), expectedVersion: Number(third.version) }))
+      .rejects.toMatchObject({ code: "BM409" });
+    // Someone who is not the owner cannot read another's answer with its key.
+    await expect(decideAdvance(pool, { ...request, sessionId: workerSession })).rejects.toMatchObject({ code: "BM403" });
+  });
   it("shows the employee their own pay and rate", async () => {
     const my = await readMyPay(pool, { sessionId: workerSession });
     expect(my.items).toHaveLength(1);

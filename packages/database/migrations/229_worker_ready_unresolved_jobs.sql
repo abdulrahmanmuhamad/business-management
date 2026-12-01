@@ -3,8 +3,9 @@
 -- The worker kept one failure per consumer in memory and cleared it on any success of that consumer, so report B
 -- succeeding hid report A that was still quarantined; a restart forgot every failure. Readiness now reads the jobs:
 --
---   bm.worker_unresolved_failures(): per consumer, how many durable jobs and outbox deliveries are waiting for a retry
---     or quarantined, and not resolved. Only identifiers and counts, never job contents.
+--   bm.worker_unresolved_failures(): per consumer, how many durable jobs and outbox deliveries are quarantined (they
+--     will not be tried again) and not resolved. Only identifiers and counts, never job contents. A job waiting for an
+--     automatic retry is not counted: it is retried, and counts once it is quarantined.
 --   bm.worker_failure_resolutions: an operator's record that a quarantined job was looked at and needs nothing more
 --     (bm.worker_failure_resolve). A job that is requeued and fails again is unresolved again (its new quarantine time
 --     is after the resolution). Succeeding on retry resolves a job by itself.
@@ -29,19 +30,19 @@ ALTER TABLE bm.worker_failure_resolutions FORCE ROW LEVEL SECURITY;
 CREATE POLICY worker_failure_resolutions_executor ON bm.worker_failure_resolutions TO bm_queue_executor USING (true) WITH CHECK (true);
 REVOKE ALL ON bm.worker_failure_resolutions FROM PUBLIC;
 
-CREATE INDEX durable_jobs_unresolved_idx ON bm.durable_jobs (consumer) WHERE status IN ('retryable', 'quarantined');
-CREATE INDEX outbox_deliveries_unresolved_idx ON bm.outbox_deliveries (consumer) WHERE status IN ('retryable', 'quarantined');
+CREATE INDEX durable_jobs_unresolved_idx ON bm.durable_jobs (consumer) WHERE status = 'quarantined';
+CREATE INDEX outbox_deliveries_unresolved_idx ON bm.outbox_deliveries (consumer) WHERE status = 'quarantined';
 
 -- The failed jobs by identifier (for an operator and for tests; no job contents).
 CREATE FUNCTION bm.worker_unresolved_jobs() RETURNS TABLE (tenant_id uuid, kind text, record_key text, consumer text, status text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $function$
   SELECT j.tenant_id, 'durable_job', j.id::text, j.consumer, j.status FROM bm.durable_jobs j
-   WHERE j.status IN ('retryable', 'quarantined')
+   WHERE j.status = 'quarantined'
      AND NOT EXISTS (SELECT 1 FROM bm.worker_failure_resolutions r WHERE r.tenant_id = j.tenant_id AND r.kind = 'durable_job'
                         AND r.record_key = j.id::text AND r.resolved_at >= COALESCE(j.quarantined_at, j.failed_at))
   UNION ALL
   SELECT d.tenant_id, 'outbox_delivery', d.event_id::text || '/' || d.consumer, d.consumer, d.status FROM bm.outbox_deliveries d
-   WHERE d.status IN ('retryable', 'quarantined')
+   WHERE d.status = 'quarantined'
      AND NOT EXISTS (SELECT 1 FROM bm.worker_failure_resolutions r WHERE r.tenant_id = d.tenant_id AND r.kind = 'outbox_delivery'
                         AND r.record_key = d.event_id::text || '/' || d.consumer AND r.resolved_at >= COALESCE(d.quarantined_at, d.failed_at))
 $function$;
@@ -56,7 +57,7 @@ ALTER FUNCTION bm.worker_unresolved_failures() OWNER TO bm_queue_executor;
 REVOKE ALL ON FUNCTION bm.worker_unresolved_failures() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION bm.worker_unresolved_failures() TO bm_worker;
 
--- For an operator (run as bm_queue_executor): a quarantined job needs nothing more. Retryable jobs resolve by retrying.
+-- For an operator (run as bm_queue_executor): a quarantined job needs nothing more.
 CREATE FUNCTION bm.worker_failure_resolve(requested_tenant uuid, requested_kind text, requested_key text, requested_by text, requested_reason text) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog AS $function$
 BEGIN

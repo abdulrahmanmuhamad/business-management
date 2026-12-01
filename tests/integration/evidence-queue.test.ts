@@ -12,7 +12,7 @@ import {
   evidenceNoopJobType,
   evidenceNoopWorker,
   evidenceReceivedEventType,
-  executeClaimedDurableJob,
+  executeClaimedDurableJob, readWorkerUnresolvedFailures,
   processOneEvidenceJobEnqueue,
   processOneEvidenceNoopJob,
   provisionTenantPrimaryOwner,
@@ -692,7 +692,7 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "WHERE namespace.nspname = 'bm' AND (procedure.proname LIKE 'queue_%' " +
       "OR procedure.proname IN ('accountant_cash','accountant_fuel','accountant_lottery','accountant_pay','accountant_payouts','accountant_sales','accountant_summary','month_copy_claim','month_copy_derive','month_copy_save','accountant_mail_claim','accountant_mail_final','accountant_mail_recheck','accountant_mail_settle','calendar_autocopy','cash_weekend_autoconvert','delivery_channels_report','doc_fuel_due','doc_fuel_save','fuel_invoice_read_claim','fuel_invoice_read_fail','fuel_invoice_read_settle','guest_end_due','pnc_claim_next_job','pnc_comparison_claim','pnc_comparison_settle','pnc_image_source','pnc_settle_image','pnc_settle_job','pos_read_claim','pos_read_fail','pos_read_settle','qb_entry_saved','qb_send_end','qb_tokens_saved','qb_worker_due','qb_worker_month','qb_worker_send_plan'," +
       "'notification_dispatch_claim','notification_dispatch_healthy','notification_dispatch_settle','notification_process_event','notification_schedule_pos_reminders','notification_schedule_void'," +
-      "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop')) ORDER BY procedure.proname"
+      "'reporting_claim','reporting_schedule','reporting_settle','work_clock_autostop','worker_unresolved_failures')) ORDER BY procedure.proname"
     );
     expect(routines.rows.map((row) => row.proname)).toEqual([
       // A frozen copy of each closed month is read through the accountant reads, as that copy (migration 194, FIN-D).
@@ -728,7 +728,9 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
       "queue_settle_foundation_delivery_success", "queue_worker_principal",
       "reporting_claim", "reporting_schedule", "reporting_settle",
       // Forgotten clock-outs are closed an hour after the shift ends (owner, 16 Nov 2026).
-      "work_clock_autostop"
+      "work_clock_autostop",
+      // Readiness reads the jobs still failed (post-#252 audit CP16, migration 229).
+      "worker_unresolved_failures"
     ]);
     for (const routine of routines.rows) {
       expect(routine).toMatchObject({
@@ -1017,6 +1019,45 @@ describe("MG-02 R3 database-owned worker capabilities", () => {
         "SELECT status, last_error_code FROM bm.durable_jobs WHERE id = $1", [jobId]
       )).rows[0]).toEqual({ status: "quarantined", last_error_code: "UNSUPPORTED_JOB" });
     });
+  });
+
+  // Post-#252 audit CP16 (migration 229): the worker's readiness reads the jobs still failed. Job A stays failed while
+  // job B of the same consumer succeeds or fails on its own; resolving A leaves the others.
+  it("keeps each failed job until it is resolved, whatever other jobs of the consumer do", async () => {
+    const unresolved = async () => withInspector(tenantA, async (client) => {
+      await client.query("SET LOCAL ROLE bm_queue_executor");
+      return (await client.query<{ record_key: string }>("SELECT record_key FROM bm.worker_unresolved_jobs() WHERE tenant_id = $1 AND kind = 'durable_job'", [tenantA.tenantId])).rows.map((r) => r.record_key);
+    });
+    const failJob = async () => {
+      const bundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
+      const id = await insertDirectJob(tenantA, bundle, "internal.evidence.unknown.v1", 3);
+      expect(await executeClaimedDurableJob(workerPool, await claimExpected())).toMatchObject({ status: "quarantined", jobId: id });
+      return id;
+    };
+    const a = await failJob();
+    expect(await unresolved()).toContain(a);
+    // Job B of the same consumer succeeds: A is still failed.
+    const okBundle = await createEvidenceBundle(tenantA, { includeDelivery: false });
+    const b = await insertDirectJob(tenantA, okBundle, "internal.evidence.noop.v1", 3);
+    expect(await executeClaimedDurableJob(workerPool, await claimExpected())).toMatchObject({ status: "succeeded", jobId: b });
+    expect(await unresolved()).toContain(a);
+    const counted = await readWorkerUnresolvedFailures(workerPool);
+    expect(counted?.[evidenceNoopWorker]).toBeGreaterThanOrEqual(1);
+    // A second failed job, then A is resolved by an operator: only the second is left.
+    const c = await failJob();
+    await withInspector(tenantA, async (client) => {
+      await client.query("SET LOCAL ROLE bm_queue_executor");
+      await client.query("SELECT bm.worker_failure_resolve($1, 'durable_job', $2, 'ops', 'Unknown test work, nothing to do')", [tenantA.tenantId, a]);
+    });
+    await expect(withInspector(tenantA, async (client) => {
+      await client.query("SET LOCAL ROLE bm_queue_executor");
+      await client.query("SELECT bm.worker_failure_resolve($1, 'durable_job', $2, 'ops', 'Not quarantined')", [tenantA.tenantId, b]);
+    })).rejects.toMatchObject({ code: "BM404" });
+    expect(await unresolved()).toEqual(expect.arrayContaining([c]));
+    expect(await unresolved()).not.toContain(a);
+    // A quarantined job cannot be moved back by hand (the durable job states are one-way), so it stays resolved.
+    await expect(withInspector(tenantA, (client) => client.query(
+      "UPDATE bm.durable_jobs SET status = 'pending', version = version + 1 WHERE id = $1", [a]))).rejects.toBeTruthy();
   });
 
   it("atomically links and deduplicates evidence enqueue work", async () => {

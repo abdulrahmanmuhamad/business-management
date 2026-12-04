@@ -192,6 +192,9 @@ describe("fuel ledger", () => {
     // Once every tank has yesterday's closing and nothing is over the limit, fuel is complete and the dashboard follows.
     const closings = (["regular", "premium", "diesel"] as const).map((product) => ({ product, field: "closing" as const, value: 100 }));
     await saveFuelLedgerDay(pool, { sessionId: ownerSession, locationId: location, businessDate: day(-1), entries: closings });
+    // Today is still going on, so its closing is not in yet. (An earlier test entered 4,200 for regular today; left in, it
+    // follows on from yesterday's 100 whenever both days are in the same month, and the check would then depend on the date.)
+    await saveFuelLedgerDay(pool, { sessionId: ownerSession, locationId: location, businessDate: today, entries: [{ product: "regular", field: "closing", value: null }] });
     const next = await ledgerFuelCard(pool, ownerSession, location, today);
     expect(next.items?.every((item) => item.closing_entered)).toBe(true);
     const dashboard = await withLedgerFuel(pool, ownerSession, { type: "gas_station", location_id: location, business_date: today, pos: { state: "complete" },

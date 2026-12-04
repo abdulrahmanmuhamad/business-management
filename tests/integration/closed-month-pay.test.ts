@@ -100,6 +100,10 @@ beforeAll(async () => {
   // October is closed (it closed 36 hours after the month ended); November is open.
   await startMonthClosing(pool, ownerSession);
   await executor("UPDATE bm.month_close_settings SET starts_with = '2026-10-01', started_at = '2020-01-01' WHERE tenant_id = $1", [tenant]);
+  // These tests were written while November 2026 was the open month. It closed for real at noon on 2 Dec 2026, so it is
+  // reopened here (for 24 hours, managers too) to stand in for an open month; October's rules are what is under test.
+  const novemberClosed = (await executor("SELECT bm.month_is_closed($1, $2, '2026-11-01') AS closed", [tenant, location]))[0]?.closed === true;
+  if (novemberClosed) await reopenMonth(pool, { sessionId: ownerSession, locationId: location, month: "2026-11-01", reason: "Stands in for the open month", managersMayFix: true });
 });
 afterAll(async () => { await Promise.all([pool.end(), inspect.end(), copyWorker.end()]); });
 
@@ -150,7 +154,7 @@ describe("a change cannot silently change a closed month's pay (migration 208)",
       // The weekly weighted rate rises to $11.428571: October's six days are now $525.71, logged in October's changes.
       expect((await compute("2026-10-26", "2026-10-31"))?.earned_minor).toBe("52571");
       const logged = await executor(`SELECT area, record_type, to_char(month, 'YYYY-MM-DD') AS month, before->>'earned_minor' AS before, after->>'earned_minor' AS after
-        FROM bm.closed_month_changes WHERE tenant_id = $1 AND record_type = 'pay_effect'`, [tenant]);
+        FROM bm.closed_month_changes WHERE tenant_id = $1 AND record_type = 'pay_effect' AND month = '2026-10-01'`, [tenant]);
       expect(logged).toEqual([{ area: "pay", record_type: "pay_effect", month: "2026-10-01", before: "52000", after: "52571" }]);
     } finally {
       await closeMonthAgain(pool, ownerSession, opened.reopened[0]?.id ?? "");

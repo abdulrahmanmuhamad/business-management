@@ -95,7 +95,7 @@
 .acct .acct-grid--dense th.acct-group { text-align: center; border-left: 1px solid var(--border); }
 .acct .acct-grid--dense .acct-group-start { border-left: 1px solid var(--border); }
 .acct-grid .acct-sum { border-top: 2px solid var(--text); font-weight: 700; }
-.acct-grid .acct-warn-row { background: #fffdf4; }
+.acct-grid .acct-warn-row { background: var(--warning-bg); }
 .acct-pill { background: var(--warning-bg); color: var(--warning-text); border: 1px solid var(--warning-border); border-radius: 999px; padding: 0 8px; font-size: 12px; }
 .acct-muted { color: var(--muted-text); }
 .acct-small { font-size: 12px; color: var(--muted-text); }

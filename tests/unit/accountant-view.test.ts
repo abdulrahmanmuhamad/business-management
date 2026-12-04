@@ -109,9 +109,10 @@ describe("pay, cash and lottery", () => {
       people: [{ location_id: "l", name: "Ahmed Saleh", paid_seconds: 8 * 3600, overtime_seconds: 0, earned: 12000, paid: 5000, rate_missing: false, rate: null }] };
     const hidden = paySheets(pay, "October 2026")[0];
     expect(hidden?.headers).not.toContain("Rate / hour");
-    expect(hidden?.rows[0]).toEqual(["Ahmed Saleh", "Liberty", 8, 0, 120, 50, null]);
+    expect(hidden?.headers).toEqual(expect.arrayContaining(["Amount due", "Paid", "Remaining"]));
+    expect(hidden?.rows[0]).toEqual(["Ahmed Saleh", "Liberty", 8, 0, 120, 50, 70, null]);
     const shown = paySheets({ ...pay, show_rates: true, people: pay.people.map(x => ({ ...x, rate: "15.0000" })) }, "October 2026")[0];
-    expect(shown?.rows[0]).toEqual(["Ahmed Saleh", "Liberty", 8, 0, 15, 120, 50, null]);
+    expect(shown?.rows[0]).toEqual(["Ahmed Saleh", "Liberty", 8, 0, 15, 120, 50, 70, null]);
   });
 
   it("writes lottery days with over / short and scratch-offs per game", () => {

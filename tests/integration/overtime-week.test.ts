@@ -129,8 +129,8 @@ describe("past pay keeps its settings", () => {
     } finally { c.release(); }
     await expect(setPayRate(pool, { sessionId: ownerSession, employeeLocationId: worker, hourlyRate: "20", effectiveFrom: "2026-09-15" }))
       .rejects.toMatchObject({ constraint: "pay_rate_closed_month" });
-    // A rate starting in the open month is fine.
-    await setPayRate(pool, { sessionId: ownerSession, employeeLocationId: worker, hourlyRate: "16", effectiveFrom: "2026-11-23" });
+    // A rate starting in the open month (this one, by the real clock) is fine.
+    await setPayRate(pool, { sessionId: ownerSession, employeeLocationId: worker, hourlyRate: "16", effectiveFrom: new Date().toISOString().slice(0, 10) });
     const opened = await reopenMonth(pool, { sessionId: ownerSession, locationId: location, month: "2026-09-01", reason: "Rate was wrong", managersMayFix: false });
     // September is open now, but the rate would also change October, which is still closed.
     await expect(setPayRate(pool, { sessionId: ownerSession, employeeLocationId: worker, hourlyRate: "20", effectiveFrom: "2026-09-15" }))

@@ -110,7 +110,8 @@ test('The accountant reads employee pay with rates, cash and bank with another L
     await expect(page.getByRole('heading', { level: 1, name: 'Employee pay' })).toBeVisible();
     await expect(menu.getByText('Soon')).toHaveCount(0);
     const person = page.getByRole('row', { name: /^Ahmed Saleh/u }).first();
-    await expect(person.getByRole('cell')).toHaveText(['Liberty', '8.00', '—', '$15.00', '$120.00', '$50.00']);
+    await expect(person.getByRole('cell')).toHaveText(['Liberty', '8.00', '—', '$15.00', '$120.00', '$50.00', '$70.00']);
+    for (const label of ['Amount due', 'Paid', 'Remaining']) await expect(page.locator('.acct-tile__label', { hasText: new RegExp(`^${label}$`, 'u') })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Payments' }).getByRole('row', { name: /Ahmed Saleh/u })).toContainText(/Pay .* – .*Cash\$50\.00/u);
     await shot('pay');
 
@@ -121,6 +122,8 @@ test('The accountant reads employee pay with rates, cash and bank with another L
     const moved = page.getByRole('region', { name: 'Money moved' });
     await expect(moved.getByRole('row', { name: /Another location/u })).toContainText('−$2,000.00');
     await expect(moved.getByRole('row', { name: /Transfer Owner Liberty/u })).toContainText('+$500.00');
+    await expect(moved.getByRole('columnheader', { name: 'Notes' })).toBeVisible();
+    await expect(page.locator('.acct-tile__label', { hasText: 'Remaining (not deposited)' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Tills short or over' })).toContainText('−$12.40');
     await expect(page.getByText('Dolfield')).toHaveCount(0);
     await shot('cash');

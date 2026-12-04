@@ -92,10 +92,10 @@ const hours = (seconds: number) => Math.round(seconds / 36) / 100;
 export function paySheets(p: AccountantPay, label: string): Sheet[] {
   const name = new Map(p.locations.map(l => [l.id, l.name]));
   return [{ name: "Employee pay", title: `Employee pay · ${label}`, locationColumn: 1,
-    headers: ["Person", "Location", "Paid hours", "Overtime hours", ...(p.show_rates ? ["Rate / hour"] : []), "Earned", "Paid", "Note"],
-    kinds: ["text", "text", "number", "number", ...(p.show_rates ? ["money" as const] : []), "money", "money", "text"],
+    headers: ["Person", "Location", "Paid hours", "Overtime hours", ...(p.show_rates ? ["Rate / hour"] : []), "Amount due", "Paid", "Remaining", "Note"],
+    kinds: ["text", "text", "number", "number", ...(p.show_rates ? ["money" as const] : []), "money", "money", "money", "text"],
     rows: p.people.map(x => [x.name, name.get(x.location_id) ?? "", hours(x.paid_seconds), hours(x.overtime_seconds),
-      ...(p.show_rates ? [x.rate === null ? null : Number(x.rate)] : []), dollars(x.earned), dollars(x.paid), x.rate_missing ? "Days with no pay rate set" : null]) },
+      ...(p.show_rates ? [x.rate === null ? null : Number(x.rate)] : []), dollars(x.earned), dollars(x.paid), dollars(x.earned - x.paid), x.rate_missing ? "Days with no pay rate set" : null]) },
   { name: "Pay payments", title: `Employee pay payments · ${label}`, locationColumn: 1,
     headers: ["Date", "Location", "Person", "For", "Paid by", "Check #", "Amount"], kinds: ["text", "text", "text", "text", "text", "text", "money"],
     rows: p.payments.map(x => [x.date, name.get(x.location_id) ?? "", x.name, paymentFor(x), x.method, x.check_number, dollars(x.amount)]) }];

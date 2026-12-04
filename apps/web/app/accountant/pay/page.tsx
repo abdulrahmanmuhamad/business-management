@@ -36,34 +36,37 @@ function PayBody({ p }: { readonly p: AccountantPay }) {
   const several = p.locations.length > 1;
   const sum = (f: (x: AccountantPay["people"][number]) => number) => p.people.reduce((n, x) => n + f(x), 0);
   const noRate = p.people.filter(x => x.rate_missing);
+  const left = (x: AccountantPay["people"][number]) => x.earned - x.paid;
   return <>
     <div className="acct-tiles">
       <div className="acct-tile"><div className="acct-tile__label">People paid or working</div><div className="acct-tile__value num">{p.people.length}</div></div>
       <div className="acct-tile"><div className="acct-tile__label">Paid hours</div><div className="acct-tile__value num">{hoursText(sum(x => x.paid_seconds))}</div></div>
-      <div className="acct-tile"><div className="acct-tile__label">Earned</div><div className="acct-tile__value num">{usd(sum(x => x.earned))}</div></div>
+      <div className="acct-tile"><div className="acct-tile__label">Amount due</div><div className="acct-tile__value num">{usd(sum(x => x.earned))}</div></div>
       <div className="acct-tile"><div className="acct-tile__label">Paid</div><div className="acct-tile__value num">{usd(sum(x => x.paid))}</div></div>
+      <div className="acct-tile"><div className="acct-tile__label">Remaining</div><div className="acct-tile__value num">{usd(sum(left))}</div></div>
     </div>
 
     <section className="acct-section" aria-labelledby="people">
       <div className="acct-section__head"><h2 id="people">Each person</h2><p>Totals for the dates you picked{several ? ", per location" : ""}.</p></div>
-      {p.people.length === 0 ? <p className="acct-note">No hours or pay were recorded for this period.</p> : <table className="acct-grid" style={{ minWidth: 760 }}>
+      {p.people.length === 0 ? <p className="acct-note">No hours or pay were recorded for this period.</p> : <table className="acct-grid" style={{ minWidth: 880 }}>
         <thead><tr>
           <th scope="col">Person</th>{several ? <th scope="col">Location</th> : null}<th scope="col" className="num">Paid hours</th><th scope="col" className="num">Overtime</th>
-          {p.show_rates ? <th scope="col" className="num">Rate / hour</th> : null}<th scope="col" className="num">Earned</th><th scope="col" className="num">Paid</th>
+          {p.show_rates ? <th scope="col" className="num">Rate / hour</th> : null}<th scope="col" className="num">Amount due</th><th scope="col" className="num">Paid</th><th scope="col" className="num">Remaining</th>
         </tr></thead>
         <tbody>
           {p.people.map(x => <tr key={`${x.location_id}:${x.name}`} className={x.rate_missing ? "acct-warn-row" : undefined}>
             <th scope="row">{x.name}</th>{several ? <td>{name.get(x.location_id)}</td> : null}
             <td className="num">{hoursText(x.paid_seconds)}</td><td className="num">{x.overtime_seconds > 0 ? hoursText(x.overtime_seconds) : "—"}</td>
             {p.show_rates ? <td className="num">{x.rate === null ? <span className="acct-pill">No rate set</span> : usd(Math.round(Number(x.rate) * 100))}</td> : null}
-            <td className="num">{usd(x.earned)}{x.rate_missing ? "*" : ""}</td><td className="num" style={{ fontWeight: 600 }}>{usd(x.paid)}</td>
+            <td className="num">{usd(x.earned)}{x.rate_missing ? "*" : ""}</td><td className="num">{usd(x.paid)}</td>
+            <td className="num" style={{ fontWeight: 600 }}>{usd(left(x))}</td>
           </tr>)}
           <tr className="acct-sum"><th scope="row" colSpan={several ? 2 : 1}>Total</th><td className="num">{hoursText(sum(x => x.paid_seconds))}</td>
             <td className="num">{sum(x => x.overtime_seconds) > 0 ? hoursText(sum(x => x.overtime_seconds)) : "—"}</td>{p.show_rates ? <td /> : null}
-            <td className="num">{usd(sum(x => x.earned))}{noRate.length > 0 ? "*" : ""}</td><td className="num">{usd(sum(x => x.paid))}</td></tr>
+            <td className="num">{usd(sum(x => x.earned))}{noRate.length > 0 ? "*" : ""}</td><td className="num">{usd(sum(x => x.paid))}</td><td className="num">{usd(sum(left))}</td></tr>
         </tbody>
       </table>}
-      <div className="acct-section__foot">{noRate.length > 0 ? `* ${noRate.map(x => x.name).join(", ")} worked days with no pay rate set; those hours earn $0.00 here. ` : ""}Earned = paid hours × the person&apos;s hourly rate, with overtime where the location pays it. Paid = Employee pay payouts on these days, as on the Summary.{p.show_rates ? "" : " Pay rates are not shown to you."}</div>
+      <div className="acct-section__foot">{noRate.length > 0 ? `* ${noRate.map(x => x.name).join(", ")} worked days with no pay rate set; those hours earn $0.00 here. ` : ""}Amount due = paid hours × the person&apos;s hourly rate, with overtime where the location pays it. Paid = Employee pay payouts on these days, as on the Summary. Remaining = Amount due − Paid; a minus means more was paid on these days than these hours earned (an advance, or pay for earlier hours).{p.show_rates ? "" : " Pay rates are not shown to you."}</div>
     </section>
 
     <section className="acct-section" aria-labelledby="payments">

@@ -42,6 +42,7 @@ function CashBody({ c }: { readonly c: AccountantCash }) {
     <div className="acct-tiles">
       <div className="acct-tile"><div className="acct-tile__label">Safe drops</div><div className="acct-tile__value num">{usd(drops)}</div></div>
       <div className="acct-tile"><div className="acct-tile__label">PNC deposits</div><div className="acct-tile__value num">{usd(deposits)}</div></div>
+      <div className="acct-tile"><div className="acct-tile__label">Remaining (not deposited)</div><div className="acct-tile__value num">{usd(drops - deposits)}</div></div>
       <div className="acct-tile"><div className="acct-tile__label">Cash over / short</div><div className="acct-tile__value num">{signed(shortOver)}</div></div>
       <div className="acct-tile"><div className="acct-tile__label">Transfers in / out</div><div className="acct-tile__value num">{signed(cashNet(c))}</div></div>
     </div>
@@ -74,7 +75,7 @@ function CashBody({ c }: { readonly c: AccountantCash }) {
             <td className="num">{usd(deposits)}</td><td className="num">{signed(c.pnc_days.reduce((n, d) => n + (d.difference ?? 0), 0))}</td><td /></tr>
         </tbody>
       </table>}
-      <div className="acct-section__foot">{noReceipt > 0 ? `${noReceipt} PNC day${noReceipt === 1 ? " has" : "s have"} no receipt saved yet. ` : ""}Difference = deposit − money into the PNC safe. Weekend money and transfers that joined PNC count with that day&apos;s drops.</div>
+      <div className="acct-section__foot">{noReceipt > 0 ? `${noReceipt} PNC day${noReceipt === 1 ? " has" : "s have"} no receipt saved yet. ` : ""}Difference = deposit − money into the PNC safe. Remaining (top) = all safe drops − PNC deposits: money dropped but not deposited at PNC, such as cash kept in the safe or a PNC day with no receipt yet. Weekend money and transfers that joined PNC count with that day&apos;s drops.</div>
     </section>
 
     <section className="acct-section" aria-labelledby="tills">
@@ -91,15 +92,15 @@ function CashBody({ c }: { readonly c: AccountantCash }) {
 
     <section className="acct-section" aria-labelledby="moved">
       <div className="acct-section__head"><h2 id="moved">Money moved</h2><p>Pickups, weekend money joining PNC, and transfers with other locations, the owner and bank accounts.</p></div>
-      {c.movements.length === 0 ? <p className="acct-note">No money was moved in this period.</p> : <table className="acct-grid" style={{ minWidth: 900 }}>
-        <thead><tr><th scope="col">Date</th><th scope="col">What</th><th scope="col">From</th><th scope="col">To</th><th scope="col">By</th><th scope="col" className="num">Amount</th></tr></thead>
+      {c.movements.length === 0 ? <p className="acct-note">No money was moved in this period.</p> : <table className="acct-grid" style={{ minWidth: 1040 }}>
+        <thead><tr><th scope="col">Date</th><th scope="col">What</th><th scope="col">From</th><th scope="col">To</th><th scope="col">By</th><th scope="col" className="num">Amount</th><th scope="col">Notes</th></tr></thead>
         <tbody>
           {c.movements.map(m => <tr key={m.id} className={m.state === "undone" ? "acct-muted" : undefined}>
             <td style={{ whiteSpace: "nowrap" }}>{dayText(m.date, false)}</td>
-            <td>{cashMoveName(m)}{m.state === "undone" ? <> <span className="acct-pill">Undone{m.undo_reason ? `: ${m.undo_reason}` : ""}</span></> : null}
-              {m.note ? <div className="acct-small">{m.note}</div> : null}</td>
+            <td>{cashMoveName(m)}{m.state === "undone" ? <> <span className="acct-pill">Undone{m.undo_reason ? `: ${m.undo_reason}` : ""}</span></> : null}</td>
             <td>{m.from.text}</td><td>{m.to.text}</td><td>{m.by}</td>
             <td className="num">{m.side === "inside" ? usd(m.cents) : signed(m.side === "in" ? m.cents : -m.cents)}</td>
+            <td style={{ minWidth: 160, whiteSpace: "pre-wrap" }}>{m.note ?? "—"}</td>
           </tr>)}
         </tbody>
       </table>}

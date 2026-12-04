@@ -6,10 +6,10 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   addTenantMembership, applyLocationOperationsPreset, assignLocation, changeFuelLedgerStart, commitEntryPhotoContent, configureLottery,
-  createDatabasePool, createDocumentFolder, createTenantFoundation, documentUploadReady, finishDocumentUpload, fuelReconciliationsDue, reserveDocumentUpload,
+  createDatabasePool, createDocumentFolder, documentUploadReady, finishDocumentUpload, fuelReconciliationsDue, reserveDocumentUpload,
   listDocumentFolders, listDocuments, listOperationsPhotos, manageDocument, moveDocument, provisionIdentity, provisionTenantPrimaryOwner,
   readDocumentFile, readDocumentUploadPart, readOperationsPhoto, renameDocument, saveDocumentUploadPart, saveFuelLedgerDay,
-  saveFuelReconciliation, saveLotteryDay, startDocumentUpload, startEntryPhotoIntake
+  saveFuelReconciliation, saveLotteryDay, startDocumentUpload, startEntryPhotoIntake, withTenantTransaction
 } from "@bm/database";
 import { createLocalPrivateObjectStorage } from "@bm/integrations";
 import { saveDueFuelReconciliations } from "../../apps/worker/src/fuel-reconciliation.js";
@@ -67,9 +67,15 @@ async function photo(sessionId: string): Promise<string> {
 }
 
 beforeAll(async () => {
-  await createTenantFoundation(pool, { tenantId: tenant, legalEntityId: legalEntity, locationId: location, tenantName: "Synthetic documents",
-    legalEntityName: "Synthetic entity", locationName: "Synthetic doc station", locationType: "gas_station", timezone: "UTC", currency: "USD",
-    currencyPrecision: 2, pncWindowCutoff: "22:00", businessDayCutoff: "00:00" });
+  // The station opens on 1 Oct 2026 (fixed), not at the real time the test runs: the fuel tests below ask what was due "as of"
+  // fixed dates in Nov/Dec 2026, and a station created later than that date is correctly not active yet (bm.location_active_at).
+  await withTenantTransaction(pool, tenant, async (client) => {
+    await client.query("INSERT INTO bm.tenants (id, name) VALUES ($1, 'Synthetic documents')", [tenant]);
+    await client.query("INSERT INTO bm.legal_entities (tenant_id, id, name) VALUES ($1, $2, 'Synthetic entity')", [tenant, legalEntity]);
+    await client.query(`INSERT INTO bm.locations (tenant_id, id, legal_entity_id, name, location_type, timezone, currency, currency_precision,
+        pnc_window_cutoff, business_day_cutoff, created_at)
+      VALUES ($1, $2, $3, 'Synthetic doc station', 'gas_station', 'UTC', 'USD', 2, '22:00', '00:00', '2026-10-01T00:00:00Z')`, [tenant, location, legalEntity]);
+  });
   ownerUser = await provisionIdentity(pool, { email: `doc-owner-${randomUUID()}@example.test`, name: "Synthetic owner", emailVerified: true });
   await provisionTenantPrimaryOwner(pool, tenant, ownerUser);
   owner = await session(ownerUser);

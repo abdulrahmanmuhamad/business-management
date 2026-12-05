@@ -44,6 +44,20 @@ export class ApiRequestError extends Error {
   get outcome(): SaveOutcome { return saveOutcome({ status: this.status, method: this.details.method }); }
 }
 
+/**
+ * FX-02: no answer arrived (connection dropped, server unreachable). It stays a TypeError, exactly like the browser's
+ * own fetch failure, so every existing caller keeps classifying it as an uncertain outcome (never as a refusal); it
+ * additionally carries the attempt reference, the method and the idempotency key that a retry must reuse.
+ */
+export class ApiTransportError extends TypeError {
+  readonly details: ApiErrorDetails;
+  readonly status = 0;
+  constructor(message: string, details: ApiErrorDetails) { super(message); this.name = "ApiTransportError"; this.details = details; }
+  get requestId(): string | undefined { return this.details.requestId; }
+  get family(): ErrorFamily { return "transport"; }
+  get outcome(): SaveOutcome { return saveOutcome({ status: 0, method: this.details.method }); }
+}
+
 /** A new attempt reference for one network attempt (sent as x-bm-request-id; echoed by the server). */
 export function attemptId(): string { return globalThis.crypto.randomUUID(); }
 
@@ -74,7 +88,7 @@ function transportError(error: unknown, method: string, requestId: string, idemp
   // The browser's own wording ("Failed to fetch", "Load failed") stays first, as before; the next step follows it.
   const original = error.message.trim();
   const serverMessage = original === "" ? (saveOutcome(facts) === "unknown" ? "No answer from the server." : "Could not reach the server.") : /[.!?]$/u.test(original) ? original : `${original}.`;
-  return new ApiRequestError(composeMessage(serverMessage, facts, requestId), 0, { requestId, method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
+  return new ApiTransportError(composeMessage(serverMessage, facts, requestId), { requestId, method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
 }
 
 export function idempotencyKey(prefix: string): string {

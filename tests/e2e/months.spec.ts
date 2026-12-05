@@ -122,9 +122,9 @@ test('A closed month keeps a frozen copy the owner downloads as closed, marked p
   try {
     await owner.goto('/reports?view=months');
     const row = owner.getByRole('row', { name: new RegExp(label(month), 'u') });
-    await row.getByRole('button', { name: 'Provisional' }).first().click();
+    await row.getByRole('button', { name: 'Closed with missing inputs' }).first().click();
     const versions = owner.getByRole('list', { name: 'Versions of this month' });
-    await expect(versions).toContainText(/Provisional · missing: \d+ POS days/u);
+    await expect(versions).toContainText(/Closed with missing inputs · missing: \d+ POS days/u);
     await owner.screenshot({ path: info.outputPath('months-copy-provisional.png'), fullPage: true });
     const download = owner.waitForEvent('download');
     await versions.getByRole('link', { name: 'Download as closed' }).first().click();

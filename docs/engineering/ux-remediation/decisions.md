@@ -157,3 +157,18 @@ addresses are unchanged, so every deep link still opens under current authority.
 fields (a real calendar date, a known module, tab or view) and drops record or document IDs, cursors, searches and anything unknown.
 No route keeps a PNC window field, so a reporting window is never turned into a business date. The bottom phone bar stays employee-only;
 owners and managers keep the existing menu sheet rather than a bottom bar with the whole owner sidebar.
+
+## D-UX-21 (FX-11): What already existed, and what changed
+The canonical states are already separate in the current code, so they are credited, not rebuilt:
+- POS evidence received, extraction/reading, sent to manager, done: `my-work.tsx` (UXN-06) already leaves "sent to manager" and "reading"
+  out of the employee's count.
+- PNC open, matched, difference, explained, no receipt: freshness and period labels come from migrations 213, 218 and 230.
+- Month closed, version and provenance: migrations 189, 194, 205, 209 and 232.
+This item fixed three presentation defects:
+1. The PNC CSV export header said "drops - receipt" while the server (migration 180) and the scope rule compute **receipt − drops**.
+   The export now says "Difference (receipt − drops)", with a regression test.
+2. The PNC note now names the time zone, the half-open interval, the formula, and that a PNC day is not a business day.
+3. "Provisional" months now read "Closed with missing inputs" and keep the existing link to what was missing. The automatic close,
+   reopen rules, frozen copy and provenance are unchanged.
+Not done: a pre-close missing-input checklist for **open** months. It needs a new month projection of open-month inputs and remains
+listed in `traceability.md`.

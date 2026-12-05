@@ -26,3 +26,16 @@ export async function readNavigationCapabilities(pool: DatabasePool, sessionId: 
     return value;
   });
 }
+
+/** FX-08 (migration 238): versioned, server-derived setup readiness per location. */
+export interface ReadinessCheck { readonly code: string; readonly state: "ok" | "missing" | "ambiguous" | "redacted"; readonly required: boolean; readonly count?: number }
+export interface LocationReadiness {
+  readonly location_id: string; readonly location_type: string; readonly version: number; readonly evaluated_at: string;
+  readonly status: "draft" | "setup_needed" | "ready"; readonly checks: readonly ReadinessCheck[];
+}
+export async function readSetupReadiness(pool: DatabasePool, sessionId: string, locationIds: readonly string[]): Promise<{ readonly items: readonly LocationReadiness[] }> {
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: { items: LocationReadiness[] } }>("SELECT bm.location_setup_readiness($1,$2::uuid[]) AS result", [sessionId, [...locationIds]]);
+    return result.rows[0]?.result ?? { items: [] };
+  });
+}

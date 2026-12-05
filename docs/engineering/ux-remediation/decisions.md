@@ -126,3 +126,16 @@ check because POS capture works without it. Status is Draft (nothing set up), Se
 stored or backfilled. Managers get the pay checks as `redacted`, with no counts. One bounded batch read
 (`GET /api/v1/setup-readiness?location=…`, ≤50) replaces seven per-location reads. The plan's per-location path was not added, to avoid
 fan-out on a seven-location list. A failed read shows Unavailable, never Ready.
+
+## D-UX-18 (OP-04): Honest service states and where each fact comes from
+The technical page shows healthy, degraded, unconfigured or unknown per part. Job and delivery state come from durable rows (migration 239,
+`bm.platform_health`), using the same unresolved-job rule as worker readiness, so another job succeeding never clears a failure. Provider
+lines read only whether a setting is present: capture-mode mail is "not configured", and a missing setting is "unknown". The backup line
+reads **verification receipts** (written only after an authenticated verification), aged by the set's own UTC name, from
+`BM_BACKUP_RECEIPTS_DIR` if the operator mounts it read-only. Otherwise it says unknown and points to `recovery-status.sh`. It never says
+healthy from a folder time, and off-host status is not inferred here. Worker liveness is not probed from the web process; the job rows are
+the measured signal. "Report a problem" sends the person's words, the page (identifiers stripped on the server), the location being
+viewed, and the references of recent failed attempts on that page. The server fills the app version itself. Business scope comes from
+the session. No payload or screenshot is sent. The operator looks attempts up by reference or by entry key, and the other attempts of
+the same command come with them, plus advice: "Check and finish" when accepted or unconfirmed, a fresh entry only after a definite
+refusal. Business-data inspection still needs the existing owner-approved support grant.

@@ -383,3 +383,5 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 .outstanding-saves__note--bad { color: var(--danger, #b42318); }
 /* FX-08: what a location still needs before it is Ready. */
 .readiness-missing { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .9em; }
+/* OP-04: Report a problem sits with the account links. */
+.account-menu__link { display: flex; align-items: center; min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }

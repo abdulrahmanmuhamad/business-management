@@ -1,5 +1,6 @@
 import { ConfirmProvider } from "./confirm-dialog";
 import { ToastProvider } from "./toast";
+import { SignedOutNotice } from "./signed-out-notice";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./styles.css";
@@ -25,7 +26,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
   return (
     <html lang="en" suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
-      <body><ConfirmProvider><ToastProvider>{children}</ToastProvider></ConfirmProvider></body>
+      <body><ConfirmProvider><ToastProvider><SignedOutNotice />{children}</ToastProvider></ConfirmProvider></body>
     </html>
   );
 }

@@ -26,3 +26,24 @@ check has started.
 Period end is the scheduled payday, not evidence of payment. Headings say "Payday {date}"; the paid figure reads "Paid so far · Nothing yet"
 when nothing is recorded; payment lines say "Payment recorded {actual payment date}". Schedule text says "Weekly, payday Friday". No pay
 calculation or period rule changed.
+
+## D-UX-06 (FX-02): Ingress request context through Node HTTP diagnostics channels, not a Next.js proxy
+A Next.js `proxy.ts` buffers request bodies (10 MB default, truncating above it), which would put large evidence uploads at risk.
+`instrumentation.ts` instead subscribes to Node's documented `http.server.request.start` channel. That creates or accepts one attempt
+reference per `/api/` attempt, echoes it as `x-bm-request-id`, and records the final status on `close`. No route file changed and no
+body is read. The reference is per attempt and does not replace the financial key. Each attempt of one command shares the stored
+idempotency-key **hash**, so "the same attempt and command" resolves from either side. Legacy `request_id` values in error bodies are left
+unchanged for compatibility; the client prefers the echoed header.
+
+## D-UX-07 (FX-02): Trace store scope
+`bm.request_traces` (migration 234) keeps every mutation attempt (so a lost response can be resolved) plus failed, aborted, 409/429 and
+slow reads. It holds technical metadata only, has 30-day rolling retention, is written through a bounded, never-blocking queue, and is
+readable only by an active platform administrator (`bm.request_trace_lookup`). The queue drops the oldest record under pressure and logs
+the count instead of delaying requests.
+
+## D-UX-08 (FX-02): Additive error presentation
+`ApiRequestError(message, status)` keeps its constructor and fields. New optional `details` carry code, attempt reference, Retry-After,
+field errors, method and idempotency key. The message shown by existing forms remains the server's (or browser's) wording first. A
+next step is added only for families the server cannot word (connection, server failure, sign-in, rate limit, closed period, pending
+evidence), and a short reference is added where support may need it. Field, conflict and permission messages are unchanged.
+A 401 anywhere raises one "Your sign-in ended · Sign in" banner; protected reads already clear on 401.

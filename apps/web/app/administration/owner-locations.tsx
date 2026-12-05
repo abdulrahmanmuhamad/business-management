@@ -69,7 +69,7 @@ function LocationRow({ location, entities, readiness, readinessState }: { readon
           {check.state === 'ambiguous' ? 'More than one PNC safe is active: keep exactly one' : checkText[check.code] ?? check.code}{check.code === 'pay_rates' && typeof check.count === 'number' ? ` (${check.count} ${check.count === 1 ? 'person' : 'people'})` : ''}</a></li>)}</ul> : null}
         {readiness?.checks.some(check => check.state === 'redacted') ? <small className="field-note">Pay setup is checked by the owner.</small> : null}</>;
     })()}</td>
-    <td><a className="module-link" href={`/settings?location=${location.locationId}`}>Open settings<span className="visually-hidden"> for {name}</span></a></td></tr>;
+    <td><a className="module-link" href={`/setup?location=${location.locationId}`}>Setup checklist<span className="visually-hidden"> for {name}</span></a>{' · '}<a className="module-link" href={`/settings?location=${location.locationId}`}>Open settings<span className="visually-hidden"> for {name}</span></a></td></tr>;
 }
 function zoneName(zone: string): string {
   try { return `${new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longGeneric' }).formatToParts(new Date()).find(part => part.type === 'timeZoneName')?.value ?? zone}`; } catch { return zone; }

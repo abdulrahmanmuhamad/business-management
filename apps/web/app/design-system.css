@@ -385,3 +385,9 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 .readiness-missing { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .9em; }
 /* OP-04: Report a problem sits with the account links. */
 .account-menu__link { display: flex; align-items: center; min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+/* FX-09: the setup journey. */
+.setup-steps { display: grid; gap: var(--space-3); list-style: none; padding: 0; margin: 0; }
+.setup-step { padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.setup-step h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-1); font-size: 1.05rem; }
+.setup-step__number { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--surface-muted, #f2f4f7); font-weight: 600; }
+.setup-step--done { border-color: var(--success, #067647); }

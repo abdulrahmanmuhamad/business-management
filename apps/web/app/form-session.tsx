@@ -115,7 +115,8 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
       notify();
     };
     // A successful save resets the form; a reset clears what was kept.
-    const cleared = () => { kept.delete(key); setState({ restored: false, dirty: false }); notify(); };
+    // A reset (successful save or Discard) also cancels a pending second restore write, so old values never come back.
+    const cleared = () => { window.clearTimeout(second); second = undefined; kept.delete(key); setState({ restored: false, dirty: false }); notify(); };
     element.addEventListener("input", capture);
     element.addEventListener("change", capture);
     element.addEventListener("reset", cleared);

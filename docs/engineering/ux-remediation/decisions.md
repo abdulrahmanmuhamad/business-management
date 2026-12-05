@@ -139,3 +139,12 @@ viewed, and the references of recent failed attempts on that page. The server fi
 the session. No payload or screenshot is sent. The operator looks attempts up by reference or by entry key, and the other attempts of
 the same command come with them, plus advice: "Check and finish" when accepted or unconfirmed, a fresh entry only after a definite
 refusal. Business-data inspection still needs the existing owner-approved support grant.
+
+## D-UX-19 (FX-09): The setup hub links to editors instead of copying them
+`/setup?location=…` lists five steps: identity and calendar, modules, PNC source (gas stations only), people and access, and shifts and
+pay. Each step's state comes from the FX-08 readiness checks read at that moment, so no wizard completion flag can go stale. "Modules"
+is marked optional and never blocks. Pay steps are owner-only; a manager sees "The owner sets this up" and no detail. Each step opens
+the existing editor (settings, administration, pay), so save logic, calendar-change restrictions and effective dates stay where they
+already are. The page cannot create locations, safes or grants, switch on integrations, or assign permissions. The review section shows
+worked examples of the business day and the half-open PNC window, which is described as separate from the business day. Entry points:
+the Locations list ("Setup checklist") and Operational setup. All locations goes through `ChooseLocation`.

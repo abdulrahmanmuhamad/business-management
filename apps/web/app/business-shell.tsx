@@ -24,10 +24,10 @@ import {
   type ShellRole
 } from "../lib/ui-shell";
 import { authorizedShellLocations } from "../lib/ui-shell-server";
-import { AccountMenu, LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
+import { AccountMenu, LocationSwitcher, MobileNavigation, WorkspaceSync } from "./app-shell-interactions";
 import { activeSupportExpiry } from '../lib/support-ui';
 import { authorizedNavigation } from '../lib/shell-capabilities';
-import { listAccessibleMemberships, readUnreadNotificationCount } from '@bm/database';
+import { readBusinessDirectory, readUnreadNotificationCount } from '@bm/database';
 import { Suspense } from 'react';
 import { PageReturn } from './page-return';
 import { employeeReportDuties } from '../lib/report-duties';
@@ -84,7 +84,9 @@ export async function BusinessShell({ active, searchParams, children }: Business
     role === 'employee' ? employeeReportDuties(current.session.session.id, selectedLocationIds) : Promise.resolve(undefined),
     supportActive ? Promise.resolve(undefined) : readUnreadNotificationCount(policyPool(), current.session.session.id)
       .then(page => page.unread_count > 0 ? `${page.unread_count}${page.unread_capped ? '+' : ''}` : undefined).catch(() => undefined),
-    supportActive ? Promise.resolve([]) : listAccessibleMemberships(policyPool(), current.session.user.id)
+    // FX-04: the person's own active businesses by name (bm.business_directory). A failed read shows no switcher
+    // rather than identifiers.
+    supportActive ? Promise.resolve([]) : readBusinessDirectory(policyPool(), current.session.session.id).catch(() => [])
   ]);
   const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds, duties);
   const owner = role === 'primary_owner' || role === 'partner';
@@ -154,7 +156,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           <ThemeToggle />
           {hasNotifications ? <NotificationBell {...(unread === undefined ? {} : { initial: unread })} /> : null}
           <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
-            businesses={businesses.map(business => ({ tenantId: business.tenantId, role: business.role }))}
+            businesses={businesses.map(business => ({ tenantId: business.tenant_id, name: business.name, role: roleLabel(business.role) }))}
             selectedTenant={current.policy.tenantId ?? ''} support={supportActive} />
         </>
       }
@@ -165,6 +167,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const shell = (
     <>
       <a className="skip-link" href="#main-content">Skip to main content</a>
+      {supportActive ? null : <WorkspaceSync tenantId={current.policy.tenantId ?? ''} />}
       <div className={role === 'employee' ? 'employee-shell' : undefined}><AppShell sidebar={sidebar} topBar={topBar}>
         {supportActive ? (
           <div className="support-banner" role="status">

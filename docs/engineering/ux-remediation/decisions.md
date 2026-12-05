@@ -70,3 +70,11 @@ The session cookie is shared by every tab, so after a switch the other tabs' req
 `WorkspaceSync` listens on a `bm.workspace` BroadcastChannel. When another tab switches, it makes itself inert and replaces itself with
 the new business's start page. No old screen, late reply or unsent old-business form stays usable. Drafts are never copied across
 businesses; FX-06 retains unsent values per business before the reload.
+
+## D-UX-12 (FX-05): Cash menu entries use the cash workflow's own rule
+`bm.navigation_capabilities(sid, location_ids)` (migration 236) answers, per selected location of the session's business, whether
+`bm.cash_level > 0`. That is the same function every cash read and command uses: owner/partner, or an active manager of that location
+whom the owner has not turned off. The transfers page is readable exactly when one such place exists, so Cash and Money transfers share the
+per-location answer. Generic Operations view no longer implies them. A missing or failed read leaves both links out and shows a short
+"could not be checked" note. Support sessions and employees never get them. Other menu items keep their existing grant-based rules.
+Transaction authorization is unchanged.

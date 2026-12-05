@@ -94,3 +94,23 @@ Drop and New Payout. Other inventory forms adopt the same hook (`traceability.md
 On PostgreSQL 16 every financial command fails at COMMIT with `permission denied for table operation_records`. That version runs deferred
 triggers as the session role (`bm_app`) instead of the role that queued them, which PostgreSQL 18 changed. The failure is identical on the
 unmodified baseline. Financial-write browser evidence for this program therefore comes from hosted CI on PostgreSQL 18.6.
+
+## D-UX-15 (FX-07): Recovery re-sends the original command; the server store holds it, the browser holds nothing
+Every financial writer here already stores its response under (tenant, actor, operation, idempotency key). The cash writers do the
+same through their body `request_id` receipts. Re-sending the **exact** original request with the same key therefore either performs it
+once or returns the stored receipt. The route and writer recheck current authority, closed periods and correction limits first, and a
+changed body refuses. FX-07 adds no second financial truth. `bm.submission_intents` (migration 237) keeps the original method, path,
+body, key and large-amount confirmation server-side, owner-only and behind current location authority. It is written **before** the
+command is sent; if it cannot be written, nothing is sent. The "Saves to check" panel lists the author's unresolved intents after any
+reload or return and re-sends them only when the person presses "Check and finish". It never replays automatically, never mints a new key
+and never edits the entry. A 409 means "still processing or needs a look" and is kept open for investigation, not overwritten. While an
+intent is open, a *different* new entry for the same form and location refuses (`INTENT_OUTSTANDING`), so a second effect cannot be
+created before the first is known. Once resolved, an identical intentional entry gets a new key and is a separate effect.
+Browser storage holds nothing: the server lists open intents by session.
+
+## D-UX-16 (FX-07): Online drafts
+`bm.form_drafts` holds the author's allowlisted typed values per form, location and business day for 24 hours. Saves use
+compare-and-set revisions, so a second tab or device gets a conflict notice instead of overwriting. "Draft saved" appears only after the
+server acknowledges the save. An acknowledged draft is not "unsaved", so links leave without asking. A confirmed save (form reset) or
+Discard deletes the draft. Discarding never cancels a posted transaction. Adopted on New Safe Drop and New Payout first, with the same
+allowlists as the in-memory sessions.

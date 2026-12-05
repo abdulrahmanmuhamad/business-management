@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("5f89c996b791a221c884eea5a24d317bcb95155053a06351f2279dac07568d39");
+      .toBe("133a7a7cb37933a880478b3fd413a20db301a4fb2a020632a0853401517f8ef4");
     // FX-04 (5 Dec 2026): the session switch also answers 503 when the database is unavailable.
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
     // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
@@ -159,7 +159,9 @@ describe("controlled enrollment OpenAPI contract", () => {
         if (operation['x-bm-contract-level']!=='code') continue;
         const before=parent.paths[path]?.[method];
         // Routes added after W12 are written from their code from the start (post-#240 audit CP25: the copy retry).
-        if (before===undefined && ['post /months/copy-retry'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
+        // FX-07 (5 Dec 2026): the author's online drafts and prepared submission intents.
+        if (before===undefined && ['post /months/copy-retry','get /me/form-drafts','put /me/form-drafts','delete /me/form-drafts','get /me/submission-intents',
+          'post /me/submission-intents','patch /me/submission-intents/{intentId}'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
         expect(before, `${method} ${path}`).toBeDefined();
         expect(before?.['x-bm-contract-level']==='inventory' || operation['x-bm-adopted-from-design']===true, `${method} ${path}`).toBe(true);
         expect(operation.operationId).toBe(before?.operationId);

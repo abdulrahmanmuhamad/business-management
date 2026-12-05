@@ -83,7 +83,19 @@ export function writeFields(form: HTMLFormElement, values: FieldValues): void {
   }
 }
 
-export type FormSessionState = { readonly restored: boolean; readonly dirty: boolean };
+/**
+ * FX-07: with `persist`, typing is also saved as an online draft (owner-only, 24 h) once the person pauses. "Draft saved"
+ * appears only after the server acknowledged it; a draft changed in another tab or device is never overwritten.
+ */
+export type DraftStatus = "none" | "saving" | "saved" | "conflict" | "error";
+export type FormSessionState = { readonly restored: boolean; readonly dirty: boolean; readonly draft?: DraftStatus; readonly savedAt?: string | undefined; readonly restoredFrom?: "memory" | "server" | undefined };
+
+const draftUrl = (kind: string, scope: { readonly locationId: string; readonly date?: string | undefined }) =>
+  `/api/v1/me/form-drafts?${new URLSearchParams({ location: scope.locationId, kind, scope: scope.date ?? "" }).toString()}`;
+async function draftRequest(method: "GET" | "PUT" | "DELETE", url: string, body?: unknown): Promise<{ status: number; payload: Record<string, unknown> }> {
+  const response = await fetch(url, { method, cache: "no-store", headers: { "content-type": "application/json; charset=utf-8", "x-bm-request-id": globalThis.crypto.randomUUID() }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: response.status, payload: await response.json().catch(() => ({})) as Record<string, unknown> };
+}
 
 /**
  * Register a form. `kind` names the form ("operations.safe-drop"); `scope` is the exact location (and day) it belongs
@@ -91,46 +103,105 @@ export type FormSessionState = { readonly restored: boolean; readonly dirty: boo
  */
 export function useFormSession(form: RefObject<HTMLFormElement | null>, options: {
   readonly kind: string; readonly scope: { readonly locationId: string; readonly date?: string | undefined }; readonly fields: readonly string[]; readonly label: string;
+  readonly persist?: boolean;
 }): FormSessionState & { readonly discard: () => void } {
   const key = formScopeKey(options.kind, options.scope);
   const [state, setState] = useState<FormSessionState>({ restored: false, dirty: false });
   const fields = useRef(options.fields), label = useRef(options.label);
+  const persist = options.persist === true && options.scope.locationId !== "";
+  const url = draftUrl(options.kind, options.scope);
+  const revision = useRef(0), timer = useRef<number | undefined>(undefined), restoring = useRef(false), stopped = useRef(false);
   useEffect(() => { fields.current = options.fields; label.current = options.label; });
   useEffect(() => {
     const element = form.current;
     if (element === null) return;
+    let live = true;
+    revision.current = 0; stopped.current = false;
     const previous = kept.get(key);
-    let second: number | undefined;
+    let second: number | undefined, touched = false;
     if (previous !== undefined) previous.mounted = true;
     if (previous !== undefined && previous.dirty) {
       writeFields(element, previous.values);
       // A restored choice can reveal more fields (a payout's purpose shows vendor or payroll fields): fill those too.
       second = window.setTimeout(() => { writeFields(element, previous.values); }, 60);
-      queueMicrotask(() => setState({ restored: true, dirty: true }));
+      queueMicrotask(() => setState({ restored: true, dirty: true, restoredFrom: "memory" }));
     }
+    const save = async () => {
+      if (!persist || stopped.current || !live) return;
+      const entry = kept.get(key);
+      if (entry === undefined || !entry.dirty) return;
+      setState(current => ({ ...current, draft: "saving" }));
+      try {
+        const result = await draftRequest("PUT", "/api/v1/me/form-drafts", { location_id: options.scope.locationId, kind: options.kind, scope: options.scope.date ?? "", data: entry.values, expected_revision: revision.current });
+        if (!live) return;
+        if (result.status === 200) {
+          revision.current = Number(result.payload.revision);
+          const latest = kept.get(key);
+          // Acknowledged only if nothing was typed meanwhile; otherwise the next pause saves again.
+          if (latest !== undefined && latest.values === entry.values) latest.persisted = true;
+          setState(current => ({ ...current, draft: "saved", savedAt: String(result.payload.saved_at) }));
+          notify();
+        } else if (result.status === 409) {
+          stopped.current = true;
+          setState(current => ({ ...current, draft: "conflict" }));
+        } else setState(current => ({ ...current, draft: "error" }));
+      } catch { if (live) setState(current => ({ ...current, draft: "error" })); }
+    };
     const capture = () => {
+      if (restoring.current) return;
+      touched = true;
       const values = readFields(element, fields.current);
       kept.set(key, { values, dirty: true, updatedAt: Date.now(), persisted: false, label: label.current, mounted: true });
       setState(current => current.dirty ? current : { ...current, dirty: true });
       notify();
+      if (persist && !stopped.current) { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { void save(); }, 1200); }
     };
-    // A successful save resets the form; a reset clears what was kept.
+    // Nothing in memory: bring back the online draft, if any (it rechecks the person's current authority).
+    if (persist && (previous === undefined || !previous.dirty)) {
+      void draftRequest("GET", url).then((result) => {
+        if (!live || result.status !== 200) return;
+        const draft = (result.payload.draft ?? null) as { revision?: number; data?: FieldValues; saved_at?: string } | null;
+        // Typing or a reset since the page opened wins over an older draft that arrives late.
+        if (draft === null || draft.data === undefined || touched || kept.get(key)?.dirty === true) return;
+        revision.current = Number(draft.revision ?? 0);
+        restoring.current = true;
+        writeFields(element, draft.data);
+        second = window.setTimeout(() => { second = undefined; writeFields(element, draft.data ?? {}); restoring.current = false; }, 60);
+        kept.set(key, { values: draft.data, dirty: true, updatedAt: Date.now(), persisted: true, label: label.current, mounted: true });
+        setState({ restored: true, dirty: true, draft: "saved", savedAt: draft.saved_at, restoredFrom: "server" });
+        notify();
+      }, () => undefined);
+    }
+    // A successful save resets the form; a reset clears what was kept, here and online.
     // A reset (successful save or Discard) also cancels a pending second restore write, so old values never come back.
-    const cleared = () => { window.clearTimeout(second); second = undefined; kept.delete(key); setState({ restored: false, dirty: false }); notify(); };
+    const cleared = () => {
+      touched = true; window.clearTimeout(second); second = undefined; restoring.current = false;
+      kept.delete(key); window.clearTimeout(timer.current);
+      if (persist && revision.current > 0) void draftRequest("DELETE", url).catch(() => undefined);
+      revision.current = 0;
+      setState({ restored: false, dirty: false }); notify();
+    };
     element.addEventListener("input", capture);
     element.addEventListener("change", capture);
     element.addEventListener("reset", cleared);
-    return () => { const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("reset", cleared); };
-  }, [form, key]);
-  const discard = () => { kept.delete(key); form.current?.reset(); setState({ restored: false, dirty: false }); notify(); };
+    return () => { live = false; window.clearTimeout(timer.current); const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("reset", cleared); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the scope is in `key`; options are read through refs
+  }, [form, key, persist, url]);
+  // Discarding removes only unsent typing; it never cancels anything already saved.
+  const discard = () => { form.current?.reset(); kept.delete(key); setState({ restored: false, dirty: false }); notify(); };
   return { ...state, discard };
 }
 
 /** "Your unsent entry is back" note for a restored form, with Discard. */
 export function KeptNotice({ session }: { readonly session: FormSessionState & { readonly discard: () => void } }) {
+  const time = session.savedAt === undefined ? "" : new Date(session.savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const discard = <button type="button" className="text-link" onClick={session.discard}>Discard it</button>;
+  if (session.draft === "conflict") return <p className="kept-notice" role="alert">This draft was changed in another tab or on another device, so it is no longer saved from here. Reload to see the latest draft.</p>;
+  if (session.restoredFrom === "server") return <p className="kept-notice" role="status">Your draft from {time} is back. It is not posted until you save it. {discard}</p>;
+  if (session.draft === "saved" && session.dirty) return <p className="kept-notice kept-notice--quiet" role="status">Draft saved {time} (not posted). {discard}</p>;
+  if (session.draft === "error") return <p className="kept-notice" role="status">The draft could not be saved online; it is kept in this app session only. {discard}</p>;
   if (!session.restored) return null;
-  return <p className="kept-notice" role="status">Your unsent entry was kept while you were away (in this app session only; it is not saved).
-    {" "}<button type="button" className="text-link" onClick={session.discard}>Discard it</button></p>;
+  return <p className="kept-notice" role="status">Your unsent entry was kept while you were away (in this app session only; it is not saved). {discard}</p>;
 }
 
 // ----- Leaving with unsaved typing -----

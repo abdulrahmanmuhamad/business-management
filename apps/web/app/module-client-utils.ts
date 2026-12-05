@@ -235,7 +235,36 @@ export async function loadLargeLimit(locationId: string): Promise<bigint> {
   } catch { return LARGE_AMOUNT_MINOR_UNITS; }
 }
 
-export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string): Promise<T> {
+/**
+ * FX-07: a financial save that must be recoverable after a lost response or a reload. Before the command is sent, its
+ * exact method, path, body and key are recorded server-side as a prepared intent (a preparation, not a commit). If that
+ * record cannot be made, nothing is sent. Afterwards the intent is marked confirmed or refused; an unknown outcome stays
+ * open, and the recovery panel re-sends the SAME command with the SAME key.
+ */
+export interface SendOptions { readonly intent?: { readonly kind: string; readonly locationId: string } }
+
+async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method: string, path: string, body: unknown, key: string, confirmLarge: boolean): Promise<string> {
+  const requestId = attemptId();
+  let response: Response;
+  try {
+    response = await fetch("/api/v1/me/submission-intents", { method: "POST", headers: { "content-type": "application/json; charset=utf-8", "x-bm-request-id": requestId },
+      body: JSON.stringify({ location_id: intent.locationId, kind: intent.kind, method, path, body, idempotency_key: key, confirm_large: confirmLarge }) });
+  } catch {
+    throw new ApiRequestError("Not sent: the app could not reach the server, so nothing was saved. Check your connection and try again.", 0, { requestId, method: "GET", serverMessage: "Not sent." });
+  }
+  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) throw replyError(response, { ...payload, message: `Not sent: ${typeof payload.message === "string" ? payload.message : "the save could not be prepared."}` }, "GET", requestId);
+  return String(payload.id);
+}
+
+/** Record the original command's answer on its intent. Best effort: an intent left open is checked again from the recovery panel. */
+export function resolveIntent(id: string, outcome: "confirmed" | "refused" | "dismissed", status: number | null): Promise<void> {
+  return fetch(`/api/v1/me/submission-intents/${id}`, { method: "PATCH", headers: { "content-type": "application/json; charset=utf-8", "x-bm-request-id": attemptId() },
+    body: JSON.stringify({ outcome, status }) }).then(() => undefined, () => undefined);
+}
+export const intentOpenedEvent = "bm:intent-open";
+
+export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string, options?: SendOptions): Promise<T> {
   authority?.assertActive();
   const serialized = JSON.stringify(body);
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${method}\0${path}\0${serialized}${notificationContext?`\0${notificationContext}`:''}`));
@@ -247,6 +276,8 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   let response: Response;
   const sendLargeConfirmation = largeAmountConfirmationPending;
   largeAmountConfirmationPending = false;
+  // FX-07: the original command is recorded before it is sent (never under a support session).
+  const intentId = options?.intent !== undefined && authority === undefined ? await prepareIntent(options.intent, method, path, body, retryKey, sendLargeConfirmation) : null;
   // FX-02: each attempt has its own reference; the idempotency key stays the same for the same submission.
   const requestId = attemptId();
   try {
@@ -258,6 +289,7 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
     });
   } catch (error) {
     // No answer: the outcome is unknown. The key stays reserved for this exact submission (never a new one).
+    if (intentId !== null && typeof window !== "undefined") window.dispatchEvent(new Event(intentOpenedEvent));
     throw transportError(error, method, requestId, retryKey);
   }
   authority?.response(path, response.status);
@@ -265,9 +297,17 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   authority?.assertActive();
   if (!response.ok) {
     if (response.status < 500) commands.delete(command);
+    if (intentId !== null) {
+      // Recorded in the background: the form's own error handling must not wait for it.
+      if (response.status < 500) void resolveIntent(intentId, "refused", response.status);
+      else if (typeof window !== "undefined") window.dispatchEvent(new Event(intentOpenedEvent));
+    }
     throw replyError(response, payload as Record<string, unknown>, method, requestId, retryKey);
   }
   commands.delete(command);
+  // Recorded in the background: the form resets for the next entry at once (hosted run 47501263719 showed a late reset
+  // wiping the next entry's choice while this waited).
+  if (intentId !== null) void resolveIntent(intentId, "confirmed", response.status);
   // Setup boxes show who changed them last (owner, 18 Nov 2026); they reload after any saved change.
   if (typeof window !== "undefined") window.dispatchEvent(new Event(savedChangeEvent));
   // Audit UXN-03: every live view on this page and in other tabs checks again after a committed save.

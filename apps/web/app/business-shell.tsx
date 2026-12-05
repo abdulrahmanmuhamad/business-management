@@ -25,6 +25,7 @@ import {
 } from "../lib/ui-shell";
 import { authorizedShellLocations } from "../lib/ui-shell-server";
 import { AccountMenu, LocationSwitcher, MobileNavigation, WorkspaceSync } from "./app-shell-interactions";
+import { OutstandingSaves } from "./outstanding-saves";
 import { activeSupportExpiry } from '../lib/support-ui';
 import { authorizedNavigation } from '../lib/shell-capabilities';
 import { readBusinessDirectory, readNavigationCapabilities, readUnreadNotificationCount } from '@bm/database';
@@ -188,6 +189,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           </div>
         ) : null}
         {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
+        {supportActive ? null : <OutstandingSaves />}
         <Suspense fallback={null}><PageReturn role={role} homeHref={locationHref(selection.value)} scope={`${current.session.user.id}:${current.policy.tenantId ?? ''}:${role}`} /></Suspense>
         {role === 'employee' ? <div className="employee-surface">{content}</div> : role === 'manager' ? <div className="manager-surface">
           {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team workspace">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}

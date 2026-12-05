@@ -118,7 +118,7 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     let live = true;
     revision.current = 0; stopped.current = false;
     const previous = kept.get(key);
-    let second: number | undefined;
+    let second: number | undefined, touched = false;
     if (previous !== undefined) previous.mounted = true;
     if (previous !== undefined && previous.dirty) {
       writeFields(element, previous.values);
@@ -149,6 +149,7 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     };
     const capture = () => {
       if (restoring.current) return;
+      touched = true;
       const values = readFields(element, fields.current);
       kept.set(key, { values, dirty: true, updatedAt: Date.now(), persisted: false, label: label.current, mounted: true });
       setState(current => current.dirty ? current : { ...current, dirty: true });
@@ -160,18 +161,21 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
       void draftRequest("GET", url).then((result) => {
         if (!live || result.status !== 200) return;
         const draft = (result.payload.draft ?? null) as { revision?: number; data?: FieldValues; saved_at?: string } | null;
-        if (draft === null || draft.data === undefined || kept.get(key)?.dirty === true) return;
+        // Typing or a reset since the page opened wins over an older draft that arrives late.
+        if (draft === null || draft.data === undefined || touched || kept.get(key)?.dirty === true) return;
         revision.current = Number(draft.revision ?? 0);
         restoring.current = true;
         writeFields(element, draft.data);
-        window.setTimeout(() => { writeFields(element, draft.data ?? {}); restoring.current = false; }, 60);
+        second = window.setTimeout(() => { second = undefined; writeFields(element, draft.data ?? {}); restoring.current = false; }, 60);
         kept.set(key, { values: draft.data, dirty: true, updatedAt: Date.now(), persisted: true, label: label.current, mounted: true });
         setState({ restored: true, dirty: true, draft: "saved", savedAt: draft.saved_at, restoredFrom: "server" });
         notify();
       }, () => undefined);
     }
     // A successful save resets the form; a reset clears what was kept, here and online.
+    // A reset (successful save or Discard) also cancels a pending second restore write, so old values never come back.
     const cleared = () => {
+      touched = true; window.clearTimeout(second); second = undefined; restoring.current = false;
       kept.delete(key); window.clearTimeout(timer.current);
       if (persist && revision.current > 0) void draftRequest("DELETE", url).catch(() => undefined);
       revision.current = 0;

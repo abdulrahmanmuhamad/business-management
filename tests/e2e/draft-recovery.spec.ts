@@ -35,6 +35,37 @@ test('an online draft is saved, survives a reload and is cleared by discard', as
   } finally { await pool.end(); }
 });
 
+test('a reset right after an online draft comes back stays cleared, here and after a reload', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Draft reset race');
+  const [a = ''] = target.locations;
+  try {
+    const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+    const url = `/operations?location=${a}&date=2026-12-03&module=cash`;
+    await page.goto(url);
+    await safeDrop(page).getByLabel('Amount', { exact: true }).fill('654.32');
+    await expect(safeDrop(page).getByRole('status').filter({ hasText: 'Draft saved' })).toBeVisible({ timeout: 10_000 });
+    await page.reload();
+    // Reset (what Discard and a successful save do) in the same task that first sees the restored draft: always inside
+    // the 60 ms window before the second restore write.
+    const seen = await page.evaluate(() => new Promise<string>((resolve) => {
+      const tick = () => {
+        const form = document.querySelector<HTMLFormElement>('form#cash-entry');
+        const input = form?.querySelector<HTMLInputElement>('input[name="amount"]');
+        if (form && input?.value === '654.32') { form.reset(); setTimeout(() => resolve(input.value), 300); } else setTimeout(tick, 0);
+      };
+      tick();
+    }));
+    expect(seen).toBe('');
+    await expect(safeDrop(page).getByLabel('Amount', { exact: true })).toHaveValue('');
+    await page.waitForTimeout(500);
+    await page.reload();
+    await expect(safeDrop(page).locator('.kept-notice')).toHaveCount(0);
+    await expect(safeDrop(page).getByLabel('Amount', { exact: true })).toHaveValue('');
+    await context.close();
+  } finally { await pool.end(); }
+});
+
 test('a committed save whose answer was lost is finished once with its original command after a reload', async ({ browser }) => {
   test.setTimeout(120_000);
   const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, 'Lost answer');

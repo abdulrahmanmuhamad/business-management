@@ -86,11 +86,13 @@ test('Pay redesign: set the usual schedule and a rate, pay part with a photo, th
     // A failed check keeps the last figures but labels them as possibly out of date, with Retry.
     await page.route('**/api/v1/me/pay-periods', (route) => route.abort());
     await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
-    await expect(page.getByRole('alert')).toContainText('may be out of date');
+    const notice = page.locator('.my-pay__notice');
+    await expect(notice).toHaveAttribute('role', 'alert');
+    await expect(notice).toContainText('may be out of date');
     await expect(hero).toContainText('$70.00');
     await page.unroute('**/api/v1/me/pay-periods');
     await page.getByRole('button', { name: 'Retry' }).click();
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(notice).toHaveCount(0);
     await expect(hero).toContainText('$70.00');
     // An older answer that arrives after a newer one cannot replace it: the first check is held, a second (Retry-style)
     // check answers first, then the held older answer arrives and is ignored.
@@ -114,7 +116,7 @@ test('Pay redesign: set the usual schedule and a rate, pay part with a photo, th
     // A confirmed loss of access clears the private figures instead of leaving them on screen.
     await page.route('**/api/v1/me/pay-periods', (route) => route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: 'Forbidden' }) }));
     await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
-    await expect(page.getByRole('alert')).toContainText('can no longer be shown');
+    await expect(page.locator('.my-pay__notice')).toContainText('can no longer be shown');
     await expect(page.getByRole('region', { name: /Pay at/u })).toHaveCount(0);
     await page.unroute('**/api/v1/me/pay-periods');
     await owner.setViewportSize({ width: 390, height: 844 });

@@ -57,3 +57,16 @@ Legal entities, Support) keep working on All locations. Their remaining location
 location picker for browsing; uploads go to the visibly selected place. The server already scopes every location-specific write by
 the explicit location ID in its path or body, so the explicit-target rule remains even if the picker presentation is reverted.
 Cash ignores a reply for a location the person has switched away from (the save itself went to the location captured at submit).
+
+## D-UX-10 (FX-04): Business names without broadening a read policy
+`bm.business_directory(sid)` visits only the session user's own active memberships. For each one it sets the tenant context and reads that
+single business's name under the unchanged `tenant_isolation` policy. `bm_queue_executor` gets column SELECT on `bm.tenants(id, name)`,
+and RLS still applies to it. No policy was broadened. Selection moved into `bm.session_select_business`, which locks the membership
+`FOR SHARE` while it updates the session, so a removal that commits first wins and a racing one cannot leave a stale selection. The
+legacy `/api/v1/me/tenants` reply is unchanged.
+
+## D-UX-11 (FX-04): Other tabs leave on a business switch
+The session cookie is shared by every tab, so after a switch the other tabs' requests already run under the new business. Each tab's
+`WorkspaceSync` listens on a `bm.workspace` BroadcastChannel. When another tab switches, it makes itself inert and replaces itself with
+the new business's start page. No old screen, late reply or unsent old-business form stays usable. Drafts are never copied across
+businesses; FX-06 retains unsent values per business before the reload.

@@ -371,3 +371,5 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 .my-pay__notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 /* FX-03: choose an exact location before a location-specific editor opens. */
 .choose-location-list { display: flex; flex-wrap: wrap; gap: var(--space-2); list-style: none; padding: 0; margin: var(--space-3) 0 0; }
+/* FX-04: shown once after another tab switched business. */
+.workspace-changed { margin: 0; padding: .6rem 1rem; background: var(--surface-muted, #f2f4f7); border-bottom: 1px solid var(--border, #d0d5dd); }

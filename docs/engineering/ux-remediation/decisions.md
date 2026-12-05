@@ -114,3 +114,15 @@ compare-and-set revisions, so a second tab or device gets a conflict notice inst
 server acknowledges the save. An acknowledged draft is not "unsaved", so links leave without asking. A confirmed save (form reset) or
 Discard deletes the draft. Discarding never cancels a posted transaction. Adopted on New Safe Drop and New Payout first, with the same
 allowlists as the in-memory sessions.
+
+## D-UX-17 (FX-08): Readiness checks and their scope
+Readiness version 1 (migration 238) checks only what the current rules require:
+- legal entity; valid time zone and business-day cutoff;
+- for gas stations only: exactly one active PNC safe (D-41) and its printed Site Name mapping (D-43);
+- at least one active assignment;
+- once people are assigned, a location pay schedule and a rate for every active assignment.
+Optional modules (EBT, Lottery, fuel tanks) never block, and restaurants get no gas-only checks. POS source mapping is not a required
+check because POS capture works without it. Status is Draft (nothing set up), Setup needed, or Ready, computed on every read, with nothing
+stored or backfilled. Managers get the pay checks as `redacted`, with no counts. One bounded batch read
+(`GET /api/v1/setup-readiness?location=…`, ≤50) replaces seven per-location reads. The plan's per-location path was not added, to avoid
+fan-out on a seven-location list. A failed read shows Unavailable, never Ready.

@@ -56,6 +56,7 @@ export function GuestsPage({ locations, initialLocation }: Props) {
   const [data, setData] = useState<List | null>(null), [problem, setProblem] = useState<string | null>(null);
   const [view, setView] = useState<'list' | 'add' | string>('list'), [tab, setTab] = useState<'open' | 'ended'>('open');
   const load = useCallback(async () => {
+    if (location === '') return; // FX-03: nothing is loaded or changed until a location is chosen
     try { setData(await apiGet<List>(`/api/v1/locations/${location}/guests`)); setProblem(null); }
     catch (error) { setProblem(message(error)); }
   }, [location]);
@@ -72,14 +73,15 @@ export function GuestsPage({ locations, initialLocation }: Props) {
   return <div className="ld gs">
     <div className="ld-head"><p className="ld-eyebrow">{locationName}</p><h1>Guests</h1>
       <p className="gs-lead">People who work here for a short time. Their access closes by itself at the end.</p></div>
-    {locations.length > 1 && <div className="ld-pickers"><label>Location<select aria-label="Location" value={location} onChange={(event) => { setLocation(event.target.value); setView('list'); }}>
-      {locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>}
+    {locations.length > 1 && <div className="ld-pickers"><label>Location<select aria-label="Location" value={location} onChange={(event) => { setLocation(event.target.value); setView('list'); setData(null); }}>
+      {location === '' && <option value="">Choose a location</option>}{locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>}
     <div className="ld-seg" role="group" aria-label="Show">
       <button type="button" aria-pressed={tab === 'open'} onClick={() => setTab('open')}>Now and coming ({open.length})</button>
       <button type="button" aria-pressed={tab === 'ended'} onClick={() => setTab('ended')}>Ended ({ended.length})</button>
     </div>
     <section className="ld-card" aria-label="Guest list">
-      {problem !== null ? <p role="alert" className="gs-bad">{problem}</p>
+      {location === '' ? <p role="status" className="ld-note">Choose the location whose guests you want to see. Nothing changes until you choose one.</p>
+        : problem !== null ? <p role="alert" className="gs-bad">{problem}</p>
         : data === null ? <p role="status" className="ld-note">Loading guests…</p>
         : shown.length === 0 ? <p className="ld-empty">{tab === 'open' ? 'No guests right now.' : 'No guest ended in the last 60 days.'}</p>
         : <ul className="gs-list">{shown.map((guest) => <li key={guest.id}>

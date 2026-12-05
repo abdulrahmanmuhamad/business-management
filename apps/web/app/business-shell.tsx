@@ -194,6 +194,25 @@ export async function BusinessShell({ active, searchParams, children }: Business
     : shell;
 }
 
+/**
+ * FX-03 / UX-04: on All locations, a location-specific editor never picks a location by itself. The person chooses one of
+ * the locations the server already authorized for them, and lands back on the editor they asked for.
+ */
+export function ChooseLocation({ title, purpose, locations, hrefFor }: {
+  readonly title: string; readonly purpose: string; readonly locations: readonly ShellLocation[]; readonly hrefFor: (locationId: string) => string;
+}) {
+  return (
+    <section className="module-hero module-hero--warning" aria-labelledby="choose-location-heading">
+      <p className="module-eyebrow">Choose a location</p>
+      <h1 id="choose-location-heading">{title}</h1>
+      <p>{purpose} These settings belong to one location at a time, so nothing changes until you choose one.</p>
+      <ul className="choose-location-list" aria-label="Locations you can open">
+        {locations.map((location) => <li key={location.locationId}><a className="module-button module-button--secondary" href={hrefFor(location.locationId)}>{location.name}</a></li>)}
+      </ul>
+    </section>
+  );
+}
+
 export function RequireLocation({ selection }: { readonly selection: LocationSelection }) {
   if (selection.kind === "location") return null;
   return (

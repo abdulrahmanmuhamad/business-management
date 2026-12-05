@@ -47,3 +47,13 @@ field errors, method and idempotency key. The message shown by existing forms re
 next step is added only for families the server cannot word (connection, server failure, sign-in, rate limit, closed period, pending
 evidence), and a short reference is added where support may need it. Field, conflict and permission messages are unchanged.
 A 401 anywhere raises one "Your sign-in ended · Sign in" banner; protected reads already clear on 401.
+
+## D-UX-09 (FX-03): Which pages need an exact location
+Location-specific editors (Operational setup, location-scoped legacy administration, Cash, Guests) never pick the first location on
+All locations. They show the authorized locations (`ChooseLocation`) or an in-page "Choose a location" placeholder, and load or change
+nothing until one is chosen. With exactly one authorized location there is nothing to choose. Business-wide pages (People, Locations,
+Legal entities, Support) keep working on All locations. Their remaining location defaults are visible, editable choices (People's
+"Selected location" select); the Support invitation no longer pre-checks a location on All locations. Documents keeps its visible in-page
+location picker for browsing; uploads go to the visibly selected place. The server already scopes every location-specific write by
+the explicit location ID in its path or body, so the explicit-target rule remains even if the picker presentation is reverted.
+Cash ignores a reply for a location the person has switched away from (the save itself went to the location captured at submit).

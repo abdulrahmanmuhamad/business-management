@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDatabasePool, createProblemReport, lookupRequestTraces, recentProblemReports, recordRequestTrace } from "@bm/database";
+import { createDatabasePool, createProblemReport, lookupRequestTraces, readPlatformHealth, recentProblemReports, recordRequestTrace } from "@bm/database";
 import { createPosMigrationTenant } from "../support/pos-migration-fixture.js";
 
 // FX-02 / OP-04 (migration 234): attempt traces resolve by reference or by command key; only a platform operator can
@@ -68,5 +68,16 @@ describe("problem reports", () => {
       .rejects.toMatchObject({ code: "BM401" });
     await expect(createProblemReport(pool, { sessionId: tenantB.owner.sessionId, locationId: null, requestIds: [], idempotencyKeySha256: null, route: null, observedStatus: null, appVersion: null, description: "x" }))
       .rejects.toThrow();
+  });
+});
+
+// OP-04 (migration 239): job and delivery state for the platform operator only; technical counts and ages.
+describe("platform health", () => {
+  it("answers the operator with counts and ages only, and refuses a business owner", async () => {
+    const health = await readPlatformHealth(pool, operatorSession);
+    expect(Object.keys(health).sort()).toEqual(["database", "evaluated_at", "jobs", "outbox"]);
+    expect(Object.keys(health.jobs).sort()).toEqual(["oldest_waiting_seconds", "running", "stale_leases", "unresolved", "waiting"]);
+    expect(typeof health.jobs.unresolved).toBe("object");
+    await expect(readPlatformHealth(pool, tenantA.owner.sessionId)).rejects.toMatchObject({ code: "BM404" });
   });
 });

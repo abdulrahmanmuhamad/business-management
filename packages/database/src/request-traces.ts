@@ -64,3 +64,18 @@ export async function recentProblemReports(pool: DatabasePool, input: { readonly
     return result.rows[0]?.result ?? { items: [] };
   });
 }
+
+/** OP-04 (migration 239): technical job/outbox state for the platform operator. */
+export interface PlatformHealth {
+  readonly database: "available"; readonly evaluated_at: string;
+  readonly jobs: { readonly unresolved: Readonly<Record<string, number>>; readonly waiting: number; readonly oldest_waiting_seconds: number; readonly running: number; readonly stale_leases: number };
+  readonly outbox: { readonly waiting: number; readonly oldest_waiting_seconds: number };
+}
+export async function readPlatformHealth(pool: DatabasePool, sessionId: string): Promise<PlatformHealth> {
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: PlatformHealth }>("SELECT bm.platform_health($1) AS result", [sessionId]);
+    const value = result.rows[0]?.result;
+    if (value === undefined) throw new Error("Platform health unavailable.");
+    return value;
+  });
+}

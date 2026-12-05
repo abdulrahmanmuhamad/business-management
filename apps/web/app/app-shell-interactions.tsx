@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { usePathname, useRouter } from "next/navigation";
 import { navigationGroups, type ShellNavigationItem } from "../lib/ui-shell";
 import { confirmLeave, discardAllUnsaved } from "./form-session";
+import { ReportProblem } from "./report-problem";
 
 export interface LocationOption {
   readonly value: string;
@@ -241,7 +242,7 @@ export function AccountMenu({ userName, initials, role, businesses, selectedTena
     <div className="account-menu__panel">
       <strong>{userName}</strong><p>{role}</p>{activeName === undefined ? null : <p>Business: <strong>{activeName}</strong></p>}
       <a href="/account/security"><OutlineIcon name="account" />Account security</a>
-      {support ? <a href="/platform">Technical dashboard</a> : null}
+      {support ? <a href="/platform">Technical dashboard</a> : <ReportProblem />}
       {!support && businesses.length > 1 ? <form className="module-form" onSubmit={event => void switchBusiness(event)}>
         <label className="form-field" htmlFor="shell-business">Business</label>
         <Select id="shell-business" value={tenantId} onChange={event => setTenantId(event.target.value)} disabled={busy}>

@@ -68,6 +68,13 @@ function fieldErrorsOf(payload: unknown): Readonly<Record<string, string>> | und
   return entries.length === 0 ? undefined : Object.fromEntries(entries.slice(0, 50));
 }
 
+/** FX-02 / OP-04: the last few failed attempts on this page, so "Report a problem" can attach their references. */
+export const recentProblems: { reference: string; status: number; idempotencyKey?: string | undefined }[] = [];
+function rememberProblem(reference: string, status: number, idempotencyKey?: string) {
+  recentProblems.unshift({ reference, status, idempotencyKey });
+  recentProblems.splice(5);
+}
+
 function replyError(response: Response, payload: Record<string, unknown>, method: string, requestId: string, idempotencyKey?: string): ApiRequestError {
   const serverMessage = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
   const code = typeof payload.code === "string" ? payload.code : undefined;
@@ -76,6 +83,7 @@ function replyError(response: Response, payload: Record<string, unknown>, method
   const retryAfter = retryAfterSeconds(response.headers.get("retry-after"));
   const facts = { status: response.status, code, retryAfterSeconds: retryAfter, method };
   if (response.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("bm:signed-out"));
+  if (response.status >= 409 || response.status === 0) rememberProblem(reference, response.status, idempotencyKey);
   return new ApiRequestError(composeMessage(serverMessage, facts, reference), response.status,
     { code, requestId: reference, retryAfterSeconds: retryAfter, fieldErrors: fieldErrorsOf(payload), method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
 }
@@ -86,6 +94,7 @@ function transportError(error: unknown, method: string, requestId: string, idemp
   if (!(error instanceof TypeError)) return error;
   const facts = { status: 0, method };
   // The browser's own wording ("Failed to fetch", "Load failed") stays first, as before; the next step follows it.
+  rememberProblem(requestId, 0, idempotencyKey);
   const original = error.message.trim();
   const serverMessage = original === "" ? (saveOutcome(facts) === "unknown" ? "No answer from the server." : "Could not reach the server.") : /[.!?]$/u.test(original) ? original : `${original}.`;
   return new ApiTransportError(composeMessage(serverMessage, facts, requestId), { requestId, method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });

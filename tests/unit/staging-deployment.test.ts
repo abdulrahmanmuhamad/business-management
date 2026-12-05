@@ -246,7 +246,7 @@ describe("V1 staging deployment package", () => {
   });
 
   it("keeps current build and migration verification strict while preflight binds checkout and images", () => {
-    const head = "233_sales_history_first_date.sql";
+    const head = "234_request_traces_and_problem_reports.sql";
     expect(read("infra/staging/bin/build.sh")).toContain(`test "$migration_head" = "${head}"`);
     expect(read("infra/staging/ops/verify-migrations.mjs")).toContain(`process.env.BM_MIGRATION_HEAD ?? "${head}"`);
     expect(read("infra/staging/ops/backup.sh")).toContain(`${head}) ;;`);
@@ -289,7 +289,7 @@ describe("V1 staging deployment package", () => {
       expect(run("057_v1_operations_admin_ux_qa_remediation.sql").status).not.toBe(0);
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: "093_pos_void_lock_compatibility.sql" }));
       expect(run("093_pos_void_lock_compatibility.sql").status).toBe(0);
-      const currentHead = "233_sales_history_first_date.sql";
+      const currentHead = "234_request_traces_and_problem_reports.sql";
       writeFileSync(path, JSON.stringify({ ...manifest, migration_head: currentHead }));
       expect(run(currentHead).status).toBe(0);
       const wrongHead = run("052_v1_controlled_user_enrollment.sql");

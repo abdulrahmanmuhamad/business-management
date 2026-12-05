@@ -78,3 +78,19 @@ whom the owner has not turned off. The transfers page is readable exactly when o
 per-location answer. Generic Operations view no longer implies them. A missing or failed read leaves both links out and shows a short
 "could not be checked" note. Support sessions and employees never get them. Other menu items keep their existing grant-based rules.
 Transaction authorization is unchanged.
+
+## D-UX-13 (FX-06): Form sessions in memory first; a leave decision only promises what is true
+`useFormSession` keeps allowlisted typed values per (form kind, location, business day) in the tab's memory. Restoring sets values through
+the native setter and dispatches input/change, so it works for both uncontrolled and React-controlled fields. Files, passwords, hidden
+values and blob previews are never kept. A successful save already resets these forms, and the reset clears what was kept. Nothing goes to
+browser storage. Module/day tabs and Back (in-page history) keep values with no prompt. The shell's location Apply keeps them per location
+and asks only about forms on screen. Menu links are full page loads, which cannot keep memory, so they offer only Stay or Discard. The
+business switch discards (typing is never carried to another business). `beforeunload` is registered only while something is unsaved,
+as a secondary warning. Leave decisions are serialized: repeated clicks join the open question. No history or router API is patched;
+link clicks are intercepted in the capture phase, and modified/new-tab clicks are untouched. Adopted first on Daily Operations' New Safe
+Drop and New Payout. Other inventory forms adopt the same hook (`traceability.md` lists coverage).
+
+## D-UX-14: PostgreSQL 16 cannot exercise financial writes locally
+On PostgreSQL 16 every financial command fails at COMMIT with `permission denied for table operation_records`. That version runs deferred
+triggers as the session role (`bm_app`) instead of the role that queued them, which PostgreSQL 18 changed. The failure is identical on the
+unmodified baseline. Financial-write browser evidence for this program therefore comes from hosted CI on PostgreSQL 18.6.

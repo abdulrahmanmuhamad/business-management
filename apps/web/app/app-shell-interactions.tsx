@@ -4,6 +4,7 @@ import { Button, NavigationItem, OutlineIcon, RoleBadge, Select } from "@bm/ui";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { navigationGroups, type ShellNavigationItem } from "../lib/ui-shell";
+import { confirmLeave, discardAllUnsaved } from "./form-session";
 
 export interface LocationOption {
   readonly value: string;
@@ -21,9 +22,13 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
   const [value, setValue] = useState(selectedValue);
   const [isNavigating, setIsNavigating] = useState(false);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!options.some((option) => option.value === value)) return;
+    // FX-06: switching location keeps unsent typing in this app session (each location has its own); ask first.
+    const choice = await confirmLeave(`${pathname}?location=${value}`, { canKeep: true });
+    if (choice === 'stay') return;
+    if (choice === 'discard') discardAllUnsaved({ onScreenOnly: true });
     setIsNavigating(true);
     const query = new URLSearchParams({ location: value });
     if (pathname === "/operations") {
@@ -44,7 +49,7 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
   }
 
   return (
-    <form className="location-switcher" aria-label="Location selection" onSubmit={submit}>
+    <form className="location-switcher" aria-label="Location selection" onSubmit={event => { void submit(event); }}>
       <label className="location-switcher__label" htmlFor="shell-location"><OutlineIcon name="pin" />Location</label>
       <div className="location-switcher__control">
         <Select
@@ -209,6 +214,10 @@ export function AccountMenu({ userName, initials, role, businesses, selectedTena
   async function switchBusiness(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!businesses.some(business => business.tenantId === tenantId) || tenantId === selectedTenant) return;
+    // FX-06: unsent typing belongs to this business and is never carried into another one.
+    const choice = await confirmLeave('/', { canKeep: false });
+    if (choice === 'stay') return;
+    discardAllUnsaved();
     setBusy(true); setError('');
     try {
       const response = await fetch('/api/v1/session/tenant', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId }) });

@@ -4,6 +4,9 @@ import { Button, NavigationItem, OutlineIcon, RoleBadge, Select } from "@bm/ui";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { navigationGroups, type ShellNavigationItem } from "../lib/ui-shell";
+import { locationSwitchQuery } from "../lib/route-context";
+import { confirmLeave, discardAllUnsaved } from "./form-session";
+import { ReportProblem } from "./report-problem";
 
 export interface LocationOption {
   readonly value: string;
@@ -21,16 +24,17 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
   const [value, setValue] = useState(selectedValue);
   const [isNavigating, setIsNavigating] = useState(false);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!options.some((option) => option.value === value)) return;
+    // FX-06: switching location keeps unsent typing in this app session (each location has its own); ask first.
+    const choice = await confirmLeave(`${pathname}?location=${value}`, { canKeep: true });
+    if (choice === 'stay') return;
+    if (choice === 'discard') discardAllUnsaved({ onScreenOnly: true });
     setIsNavigating(true);
-    const query = new URLSearchParams({ location: value });
-    if (pathname === "/operations") {
-      const current = new URLSearchParams(window.location.search);
-      for (const field of ["date", "module"]) { const retained = current.get(field); if (retained) query.set(field, retained); }
-    }
-    if (pathname === '/administration') { const view = new URLSearchParams(window.location.search).get('view'); if (view) query.set('view', view); }
+    // FX-10: keep only this route's safe view fields (date, module, view…); record IDs, cursors and searches belong to
+    // the old location and are dropped.
+    const query = locationSwitchQuery(pathname, new URLSearchParams(window.location.search), value);
     router.push(`${pathname}?${query.toString()}`);
   }
 
@@ -44,7 +48,7 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
   }
 
   return (
-    <form className="location-switcher" aria-label="Location selection" onSubmit={submit}>
+    <form className="location-switcher" aria-label="Location selection" onSubmit={event => { void submit(event); }}>
       <label className="location-switcher__label" htmlFor="shell-location"><OutlineIcon name="pin" />Location</label>
       <div className="location-switcher__control">
         <Select
@@ -188,13 +192,14 @@ export function MobileNavigation({ items, activeId, userName, role, employeeTabs
   );
 }
 
-interface BusinessOption { readonly tenantId: string; readonly role: string }
+interface BusinessOption { readonly tenantId: string; readonly name: string; readonly role: string }
 
 export function AccountMenu({ userName, initials, role, businesses, selectedTenant, support }: {
   readonly userName: string; readonly initials: string; readonly role: string;
   readonly businesses: readonly BusinessOption[]; readonly selectedTenant: string; readonly support: boolean;
 }) {
   const menuRef = useRef<HTMLDetailsElement>(null);
+  const activeName = businesses.find(business => business.tenantId === selectedTenant)?.name;
   const [tenantId, setTenantId] = useState(selectedTenant);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -208,10 +213,17 @@ export function AccountMenu({ userName, initials, role, businesses, selectedTena
   async function switchBusiness(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!businesses.some(business => business.tenantId === tenantId) || tenantId === selectedTenant) return;
+    // FX-06: unsent typing belongs to this business and is never carried into another one.
+    const choice = await confirmLeave('/', { canKeep: false });
+    if (choice === 'stay') return;
+    discardAllUnsaved();
     setBusy(true); setError('');
     try {
       const response = await fetch('/api/v1/session/tenant', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tenantId }) });
-      if (!response.ok) throw new Error('Business could not be changed. Your current workspace is still open.');
+      if (!response.ok) throw new Error(response.status === 404 ? 'That business is no longer available to you. Your current workspace is still open.' : 'Business could not be changed. Your current workspace is still open.');
+      // FX-04: every other open tab of this browser drops its protected screens before it can show or send anything
+      // for the old business under the new one.
+      announceWorkspace(tenantId);
       // A business-context change needs a fresh document to discard protected client state.
       window.location.assign(new URL('/', window.location.href).href);
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Business could not be changed.'); setBusy(false); }
@@ -223,21 +235,56 @@ export function AccountMenu({ userName, initials, role, businesses, selectedTena
   }}>
     <summary className="top-bar-profile" role="button" aria-label={`Account menu for ${userName}`}>
       <span className="top-bar-profile__avatar" aria-hidden="true">{initials}</span>
-      <span className="top-bar-profile__copy"><strong>{userName}</strong><span>{role}</span></span>
+      <span className="top-bar-profile__copy"><strong>{userName}</strong><span>{activeName === undefined ? role : `${role} · ${activeName}`}</span></span>
     </summary>
     <div className="account-menu__panel">
-      <strong>{userName}</strong><p>{role}</p>
+      <strong>{userName}</strong><p>{role}</p>{activeName === undefined ? null : <p>Business: <strong>{activeName}</strong></p>}
       <a href="/account/security"><OutlineIcon name="account" />Account security</a>
-      {support ? <a href="/platform">Technical dashboard</a> : null}
+      {support ? <a href="/platform">Technical dashboard</a> : <ReportProblem />}
       {!support && businesses.length > 1 ? <form className="module-form" onSubmit={event => void switchBusiness(event)}>
         <label className="form-field" htmlFor="shell-business">Business</label>
         <Select id="shell-business" value={tenantId} onChange={event => setTenantId(event.target.value)} disabled={busy}>
-          {businesses.map(business => <option key={business.tenantId} value={business.tenantId}>{business.tenantId} · {business.role}</option>)}
+          {businesses.map(business => <option key={business.tenantId} value={business.tenantId}>{business.name} · {business.role}{business.tenantId === selectedTenant ? ' (open now)' : ''}</option>)}
         </Select>
         <Button variant="secondary" type="submit" disabled={busy || tenantId === selectedTenant}>{busy ? 'Opening…' : 'Switch business'}</Button>
-        <p className="field-note">Business identifiers are supplied by your authorized memberships.</p>
+        <p className="field-note">Only businesses you belong to are listed. Switching closes this business&apos;s screens in your other tabs too.</p>
         {error ? <p role="alert">{error}</p> : null}
       </form> : null}
     </div>
   </details>;
+}
+
+const workspaceChannel = 'bm.workspace';
+
+/** Tell this browser's other tabs that the session now belongs to another business (FX-04). */
+export function announceWorkspace(tenantId: string) {
+  try { const channel = new BroadcastChannel(workspaceChannel); channel.postMessage({ kind: 'business', tenantId }); channel.close(); } catch { /* other tabs recheck on their next request */ }
+}
+
+/**
+ * FX-04: when another tab switches business (the session cookie is shared), this tab stops showing and sending anything
+ * for its old business: it leaves its current screen for the new business's start page, so no protected projection or
+ * unsent form of the old business stays usable under the new one. Drafts are never copied across businesses.
+ */
+export function WorkspaceSync({ tenantId }: { readonly tenantId: string }) {
+  const [changed, setChanged] = useState(false);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('workspace') !== 'changed') return;
+    url.searchParams.delete('workspace');
+    window.history.replaceState(window.history.state, '', url);
+    queueMicrotask(() => setChanged(true));
+  }, []);
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    try { channel = new BroadcastChannel(workspaceChannel); } catch { return; }
+    channel.onmessage = (event: MessageEvent<unknown>) => {
+      const data = event.data as { kind?: unknown; tenantId?: unknown } | null;
+      if (data?.kind !== 'business' || typeof data.tenantId !== 'string' || data.tenantId === tenantId) return;
+      document.body.setAttribute('inert', '');
+      window.location.replace(new URL('/?workspace=changed', window.location.href).href);
+    };
+    return () => { channel?.close(); };
+  }, [tenantId]);
+  return changed ? <p className="workspace-changed" role="status">The business was switched in another tab, so this tab now shows the business that is open.</p> : null;
 }

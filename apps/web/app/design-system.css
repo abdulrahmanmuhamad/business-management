@@ -366,3 +366,32 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 .entry-photo__input { position: absolute; inset-inline-start: 0; inset-block-start: 0; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
 .entry-photo__pick:has(+ .entry-photo__input:focus-visible) { outline: 2px solid var(--focus-ring, currentColor); outline-offset: 2px; }
 .entry-photo__file { overflow-wrap: anywhere; }
+/* FX-02: shown once when a request finds the sign-in has ended. */
+.signed-out-notice { position: sticky; top: 0; z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: .75rem 1rem; background: var(--surface, #fff); border-bottom: 2px solid var(--danger, #b42318); }
+.my-pay__notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* FX-03: choose an exact location before a location-specific editor opens. */
+.choose-location-list { display: flex; flex-wrap: wrap; gap: var(--space-2); list-style: none; padding: 0; margin: var(--space-3) 0 0; }
+/* FX-04: shown once after another tab switched business. */
+.workspace-changed { margin: 0; padding: .6rem 1rem; background: var(--surface-muted, #f2f4f7); border-bottom: 1px solid var(--border, #d0d5dd); }
+/* FX-06: an unsent entry kept while the person was away. */
+.kept-notice { margin: 0 0 var(--space-2); padding: .5rem .75rem; border-left: 3px solid var(--accent); background: var(--surface-muted, #f2f4f7); }
+/* FX-07: saves whose answer never arrived, resolved with their original command. */
+.outstanding-saves { display: grid; gap: var(--space-2); margin-bottom: var(--space-3); }
+.outstanding-saves__item { padding: .75rem 1rem; border: 1px solid var(--warning, #b54708); border-radius: var(--radius, 8px); background: var(--surface, #fff); }
+.outstanding-saves__note { margin: .25rem 0; }
+.outstanding-saves__note--ok { color: var(--success, #067647); }
+.outstanding-saves__note--bad { color: var(--danger, #b42318); }
+/* FX-08: what a location still needs before it is Ready. */
+.readiness-missing { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .9em; }
+/* OP-04: Report a problem sits with the account links. */
+.account-menu__link { display: flex; align-items: center; min-height: 2.75rem; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+/* FX-09: the setup journey. */
+.setup-steps { display: grid; gap: var(--space-3); list-style: none; padding: 0; margin: 0; }
+.setup-step { padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.setup-step h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-1); font-size: 1.05rem; }
+.setup-step__number { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--surface-muted, #f2f4f7); font-weight: 600; }
+.setup-step--done { border-color: var(--success, #067647); }
+/* FX-12: install help. */
+.install-help__steps { display: grid; gap: var(--space-2); margin: var(--space-2) 0; }
+.install-help__steps dt { font-weight: 600; }
+.install-help__steps dd { margin: 0; }

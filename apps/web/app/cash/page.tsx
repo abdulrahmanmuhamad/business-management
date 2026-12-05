@@ -7,7 +7,8 @@ export default async function Cash({ searchParams }: { readonly searchParams: Pr
     const locations = state.locations.filter((location) => location.role !== 'employee').map((location) => ({ id: location.locationId, name: location.name }));
     if (locations.length === 0) return <section className="module-hero"><h1>Cash reconciliation</h1><p>No locations are available to you here.</p></section>;
     const chosen = state.selection.kind === 'location' ? state.selection.location.locationId : '';
-    const initial = locations.some((location) => location.id === chosen) ? chosen : locations[0]?.id ?? '';
+    // FX-03 / UX-04: with several locations and none chosen, the person picks one; with only one there is nothing to choose.
+    const initial = locations.some((location) => location.id === chosen) ? chosen : locations.length === 1 ? locations[0]?.id ?? '' : '';
     return <CashPage locations={locations} initialLocation={initial} />;
   }}</BusinessShell>;
 }

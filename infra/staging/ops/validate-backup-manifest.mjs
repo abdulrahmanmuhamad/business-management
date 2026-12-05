@@ -161,7 +161,13 @@ const supportedBackupHeads = new Set([
   "230_pnc_notice_freshness_and_period_label.sql",
   "231_advance_decision_receipt.sql",
   "232_derived_copy_source_provenance.sql",
-  "233_sales_history_first_date.sql"
+  "233_sales_history_first_date.sql",
+  "234_request_traces_and_problem_reports.sql",
+  "235_business_directory_and_selection.sql",
+  "236_navigation_capabilities.sql",
+  "237_form_drafts_and_submission_intents.sql",
+  "238_location_setup_readiness.sql",
+  "239_platform_health.sql"
 ]);
 if (!/^[0-9a-f]{40}$/u.test(manifest.release_sha) || !supportedBackupHeads.has(manifest.migration_head)) throw new Error("Backup release identity is invalid.");
 if (!exactKeys(manifest.boundary, ["started_at", "completed_at", "writers_quiesced"]) || manifest.boundary.writers_quiesced !== true || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u.test(manifest.boundary.started_at) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/u.test(manifest.boundary.completed_at) || manifest.boundary.completed_at < manifest.boundary.started_at) throw new Error("Coordinated backup boundary is invalid.");

@@ -12,7 +12,7 @@ export interface ShellNavigationItem {
   readonly href?: string;
   readonly supportingText?: string;
   /** Sidebar group heading for owners and managers (Phase 4 navigation). */
-  readonly group?: "Today" | "Team" | "Business" | "Setup" | "Me" | "Reports";
+  readonly group?: "Today" | "Team" | "Money" | "Reports" | "Settings" | "Me";
 }
 
 export type LocationSelection =
@@ -130,18 +130,21 @@ export function shellNavigation(role: ShellRole, selection = ""): readonly Shell
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
     // Owner, 18 Nov 2026: managers reach People (roles, Manage access, Invitations) from the menu.
     grouped('Team', { id: 'people', label: 'People & invites', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
-    grouped('Business', reports), grouped('Business', cash), grouped('Business', transfers), grouped('Business', vendors), grouped('Business', documents),
-    grouped('Setup', settings), grouped('Setup', administration),
+    // FX-10: Today, Team, Money, Reports, Settings (owner/manager); every old address still works.
+    grouped('Money', cash), grouped('Money', transfers), grouped('Money', vendors),
+    grouped('Reports', reports), grouped('Reports', documents),
+    grouped('Settings', settings), grouped('Settings', administration),
     grouped('Me', workspace),
     notifications
   ];
   return [
     grouped('Today', home), grouped('Today', operations), grouped('Today', pos), grouped('Today', pnc),
     grouped('Team', schedule), grouped('Team', hours), grouped('Team', pay), grouped('Team', guests),
-    grouped('Business', reports), grouped('Business', cash), grouped('Business', transfers), grouped('Business', vendors), grouped('Business', documents),
-    grouped('Business', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` }),
-    grouped('Business', { id: 'people', label: 'People & access', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
-    grouped('Setup', settings), grouped('Setup', administration),
+    grouped('Team', { id: 'people', label: 'People & access', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=people` }),
+    grouped('Money', cash), grouped('Money', transfers), grouped('Money', vendors),
+    grouped('Reports', reports), grouped('Reports', documents),
+    grouped('Settings', { id: 'locations', label: 'Locations', href: `${moduleHref('/administration', selection)}${selection ? '&' : '?'}view=locations` }),
+    grouped('Settings', settings), grouped('Settings', administration),
     grouped('Me', workspace),
     notifications
   ];

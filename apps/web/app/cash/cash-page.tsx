@@ -52,9 +52,15 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
   const [denied, setDenied] = useState(false), [sheet, setSheet] = useState<Sheet>(null), [allDrops, setAllDrops] = useState(false), [busy, setBusy] = useState(false);
 
   useEffect(() => { const saved = readTab(); queueMicrotask(() => { if (saved) setTab(saved); }); }, []);
+  // FX-03: the location a request was sent for. A reply for a location the person has since switched away from is not
+  // shown under the new one (the save itself already went to the location captured when it was submitted).
+  const shownLocation = useRef(location);
+  useEffect(() => { shownLocation.current = location; }, [location]);
   const load = useCallback(async () => {
+    if (location === '') return;
     try {
       const next = await apiGet<Data>(`/api/v1/cash?location=${location}`);
+      if (shownLocation.current !== location) return;
       setData(next); setDenied(false); setProblem(null);
     } catch (error) {
       if (error instanceof ApiRequestError && error.status === 404) { setData(null); setDenied(true); return; }
@@ -64,8 +70,14 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
   useEffect(() => { const timer = setTimeout(() => void load(), 0); return () => clearTimeout(timer); }, [load]);
 
   const act = async (work: () => Promise<unknown>, done: string) => {
+    const target = location;
     setBusy(true); setProblem(null); setNotice(null);
-    try { const result = await work(); if (result && typeof result === 'object' && 'location_id' in result) setData(result as Data); else await load(); setSheet(null); setNotice(done); }
+    try {
+      const result = await work();
+      if (shownLocation.current !== target) return;
+      if (result && typeof result === 'object' && 'location_id' in result && (result as { location_id?: unknown }).location_id === target) setData(result as Data); else await load();
+      setSheet(null); setNotice(done);
+    }
     catch (error) { setProblem(message(error)); }
     finally { setBusy(false); }
   };
@@ -86,13 +98,15 @@ export function CashPage({ locations, initialLocation }: { readonly locations: r
   return <div className="ld dc cr">
     <div><p className="ld-eyebrow">Business{data ? ` · ${data.location}` : ''}</p><h1>Cash reconciliation</h1></div>
     {locations.length > 1 && <label className="cr-field">Location
-      <select className="dc-input" value={location} onChange={(event) => { setLocation(event.target.value); setData(null); setNotice(null); }}>
+      <select className="dc-input" value={location} onChange={(event) => { setLocation(event.target.value); setData(null); setNotice(null); setProblem(null); setDenied(false); setSheet(null); }}>
+        {location === '' && <option value="">Choose a location</option>}
         {locations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>}
+    {location === '' && <p className="dc-sub" role="status">Choose the location whose cash you want to count. Nothing is shown or changed until you choose one.</p>}
     {problem && <p className="dc-error" role="alert">{problem}</p>}
     {notice && <p className="dc-ok" role="status">{notice}</p>}
     {denied && <section className="dc-card"><p>You don&apos;t have access to cash reconciliation at this location. Ask the owner to turn it on for you.</p></section>}
-    {data === null && !denied && !problem && <p className="dc-sub" role="status">Loading…</p>}
+    {location !== '' && data === null && !denied && !problem && <p className="dc-sub" role="status">Loading…</p>}
     {data !== null && data.setup === null && <StartCard data={data} busy={busy} onSave={(body) => act(() => apiSend<Data>('/api/v1/cash/start', 'POST', body, idempotencyKey('cash-start')), 'Tracking started.')} />}
     {data !== null && data.setup !== null && book !== null && <>
       <div className="dc-seg" role="group" aria-label="Kind of cash">

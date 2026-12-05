@@ -108,9 +108,9 @@ function statusBadge(day: Day, cutoff: string) {
 }
 const statusWord: Record<Status, string> = { open: "Open", matched: "Matched", difference: "Needs a reason", explained: "Explained", no_receipt: "No receipt" };
 
-function csv(data: PncMonthData): string {
+export function pncMonthCsv(data: PncMonthData): string {
   const dollars = (cents: number | null | undefined) => cents === null || cents === undefined ? "" : (cents / 100).toFixed(2);
-  const lines = [["Day", "Report", "Receipt", "PNC Safe drops", "Difference (drops - receipt)", "Status", "Reason"].join(",")];
+  const lines = [["Day", "Report", "Receipt", "PNC Safe drops", "Difference (receipt − drops)", "Status", "Reason"].join(",")];
   for (const day of [...data.days].reverse()) {
     lines.push([csvPlain(day.date), csvText(day.receipt?.report_number ?? ""), csvPlain(dollars(day.receipt?.total_cents)), csvPlain(dollars(day.drops_cents)),
       csvPlain(dollars(day.difference_cents)), csvText(statusWord[day.status]), csvText(day.reason?.text ?? "")].join(","));
@@ -155,12 +155,12 @@ export function PncDays({ locationId, timezone }: { readonly locationId: string;
   if (data === null) return <p className="field-note">Loading PNC…</p>;
   const totals = pncMonthTotals(data.days);
   const download = () => {
-    const url = URL.createObjectURL(new Blob([csv(data)], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([pncMonthCsv(data)], { type: "text/csv" }));
     const link = document.createElement("a"); link.href = url; link.download = `pnc-${data.month}.csv`; link.click(); URL.revokeObjectURL(url);
   };
   return <section className="pnc-days module-stack" aria-label="PNC">
     <div className="pnc-days__head">
-      <div><h2>PNC</h2><p className="field-note">Each PNC day runs from {clock(data.cutoff)} the night before to {clock(data.cutoff)}. Only PNC Safe drops count.</p></div>
+      <div><h2>PNC</h2><p className="field-note">Each PNC day runs from {clock(data.cutoff)} the night before to {clock(data.cutoff)} ({timezone} time; the starting {clock(data.cutoff)} is included, the ending one starts the next PNC day). Only PNC Safe drops count. Difference = receipt total − PNC Safe drops. A PNC day is not a business day.</p></div>
       {data.can_upload && !uploading && <button type="button" className="module-button pnc-days__add" onClick={() => { setUploading(true); setMessage(null); }}>Add receipt photo</button>}
     </div>
     {!data.setup && <p className="module-message" role="status">The PNC safe isn&apos;t set up yet. {data.owner

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { composeMessage, errorFamily, guidanceFor, retryAfterSeconds, saveOutcome, shortReference } from "../../apps/web/app/api-errors";
-import { ApiRequestError } from "../../apps/web/app/module-client-utils";
+import { ApiRequestError, ApiTransportError } from "../../apps/web/app/module-client-utils";
 
 const reference = "5f0c2a9e-1b2c-4d3e-8f40-1234567890ab";
 
@@ -56,6 +56,12 @@ describe("ApiRequestError stays compatible", () => {
     expect(error).toBeInstanceOf(Error);
     expect([error.message, error.status, error.code, error.requestId]).toEqual(["Nope", 409, undefined, undefined]);
     expect(error.family).toBe("conflict");
+  });
+  it("keeps a lost answer a TypeError, so callers that treat ApiRequestError status < 500 as a refusal still see it as uncertain", () => {
+    const lost = new ApiTransportError("Failed to fetch. No answer.", { requestId: reference, method: "PATCH", idempotencyKey: "k-1" });
+    expect(lost).toBeInstanceOf(TypeError);
+    expect(lost).not.toBeInstanceOf(ApiRequestError);
+    expect([lost.status, lost.outcome, lost.family, lost.requestId, lost.details.idempotencyKey]).toEqual([0, "unknown", "transport", reference, "k-1"]);
   });
   it("carries the attempt reference, code and save outcome when given", () => {
     const error = new ApiRequestError("No answer from the server.", 0, { requestId: reference, method: "POST", idempotencyKey: "cash-1" });

@@ -27,7 +27,7 @@ import { authorizedShellLocations } from "../lib/ui-shell-server";
 import { AccountMenu, LocationSwitcher, MobileNavigation, WorkspaceSync } from "./app-shell-interactions";
 import { activeSupportExpiry } from '../lib/support-ui';
 import { authorizedNavigation } from '../lib/shell-capabilities';
-import { readBusinessDirectory, readUnreadNotificationCount } from '@bm/database';
+import { readBusinessDirectory, readNavigationCapabilities, readUnreadNotificationCount } from '@bm/database';
 import { Suspense } from 'react';
 import { PageReturn } from './page-return';
 import { employeeReportDuties } from '../lib/report-duties';
@@ -80,15 +80,22 @@ export async function BusinessShell({ active, searchParams, children }: Business
     : selection.kind === "location" ? selection.location.name : "No active location";
   const selectedLocationIds = locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId);
   // These reads don't depend on each other: run them together (PR 5). The bell needs only its count.
-  const [duties, unread, businesses] = await Promise.all([
+  const [duties, unread, businesses, capabilities] = await Promise.all([
     role === 'employee' ? employeeReportDuties(current.session.session.id, selectedLocationIds) : Promise.resolve(undefined),
     supportActive ? Promise.resolve(undefined) : readUnreadNotificationCount(policyPool(), current.session.session.id)
       .then(page => page.unread_count > 0 ? `${page.unread_count}${page.unread_capped ? '+' : ''}` : undefined).catch(() => undefined),
     // FX-04: the person's own active businesses by name (bm.business_directory). A failed read shows no switcher
     // rather than identifiers.
-    supportActive ? Promise.resolve([]) : readBusinessDirectory(policyPool(), current.session.session.id).catch(() => [])
+    supportActive ? Promise.resolve([]) : readBusinessDirectory(policyPool(), current.session.session.id).catch(() => []),
+    // FX-05: Cash and Money transfers follow the cash workflows' own rule. A failed read leaves those links out
+    // (never allowed by default) and says so below.
+    supportActive || role === 'employee' || selectedLocationIds.length === 0 ? Promise.resolve(null)
+      : readNavigationCapabilities(policyPool(), current.session.session.id, selectedLocationIds.slice(0, 50))
+        .then(value => ({ ok: true as const, cash: new Set(value.items.filter(item => item.cash).map(item => item.location_id)) }))
+        .catch(() => ({ ok: false as const, cash: null }))
   ]);
-  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds, duties);
+  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds, duties, capabilities?.cash ?? null);
+  const capabilitiesUnavailable = capabilities !== null && !capabilities.ok;
   const owner = role === 'primary_owner' || role === 'partner';
   // Owners and managers: every destination in the sidebar, grouped; notifications live in the top bar.
   const primaryNavigation = navigation.filter(item => item.id !== 'notifications');
@@ -116,6 +123,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
       </>
     }>
       <nav className="primary-navigation" aria-label="Primary navigation">
+        {capabilitiesUnavailable ? <p className="field-note" role="status">Some menu items could not be checked, so Cash and Money transfers are hidden for now. Reload to try again.</p> : null}
         {navigationGroups(primaryNavigation).map(([group, items]) => <div className="navigation-group" key={group || 'workspace'}>
           <p className="navigation-label">{group || 'Workspace'}</p>
           {items.map((item) => (

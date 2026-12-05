@@ -14,3 +14,15 @@ export async function readBusinessDirectory(pool: DatabasePool, sessionId: strin
 export async function selectSessionBusiness(pool: DatabasePool, sessionId: string, tenantId: string): Promise<void> {
   await withApplicationTransaction(pool, (client) => client.query("SELECT bm.session_select_business($1,$2)", [sessionId, tenantId]));
 }
+
+/** FX-05 (migration 236): per-location menu capabilities from the canonical workflow rules. Presentation only. */
+export interface NavigationCapabilities { readonly cash_session: boolean; readonly items: readonly { readonly location_id: string; readonly cash: boolean }[] }
+
+export async function readNavigationCapabilities(pool: DatabasePool, sessionId: string, locationIds: readonly string[]): Promise<NavigationCapabilities> {
+  return withApplicationTransaction(pool, async (client) => {
+    const result = await client.query<{ result: NavigationCapabilities }>("SELECT bm.navigation_capabilities($1,$2::uuid[]) AS result", [sessionId, [...locationIds]]);
+    const value = result.rows[0]?.result;
+    if (value === undefined) throw new Error("Navigation capabilities unavailable.");
+    return value;
+  });
+}

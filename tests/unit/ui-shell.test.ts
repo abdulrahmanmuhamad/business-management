@@ -73,7 +73,7 @@ describe("BM-023 shell location selection", () => {
 
 describe("BM-023 role labels and navigation", () => {
   it('groups the sidebar for owners and managers in order', () => {
-    expect(navigationGroups(shellNavigation('manager', 'location-a').filter(item => item.id !== 'notifications')).map(([group]) => group)).toEqual(['Today', 'Team', 'Business', 'Setup', 'Me']);
+    expect(navigationGroups(shellNavigation('manager', 'location-a').filter(item => item.id !== 'notifications')).map(([group]) => group)).toEqual(['Today', 'Team', 'Money', 'Reports', 'Settings', 'Me']);
     expect(navigationGroups(shellNavigation('employee')).map(([group]) => group)).toEqual(['Today', 'Me', 'Reports', '']);
   });
   it('keeps owner destinations unique and personal workspace after administration', () => {
@@ -81,7 +81,9 @@ describe("BM-023 role labels and navigation", () => {
     expect(new Set(navigation.map(item => item.id)).size).toBe(navigation.length);
     expect(navigation.filter(item => item.id !== 'notifications').map(item => `${item.group}: ${item.label}`)).toEqual([
       'Today: Overview', 'Today: Operations', 'Today: POS reports', 'Today: PNC reports', 'Team: Schedule', 'Team: Hours', 'Team: Pay', 'Team: Guests',
-      'Business: Reports', 'Business: Cash reconciliation', 'Business: Money transfers', 'Business: Vendors', 'Business: Documents', 'Business: Locations', 'Business: People & access', 'Setup: Location settings', 'Setup: Operational setup', 'Me: My workspace']);
+      // FX-10 (5 Dec 2026): Today, Team, Money, Reports, Settings; People joins Team and Locations joins Settings.
+      'Team: People & access', 'Money: Cash reconciliation', 'Money: Money transfers', 'Money: Vendors', 'Reports: Reports', 'Reports: Documents',
+      'Settings: Locations', 'Settings: Location settings', 'Settings: Operational setup', 'Me: My workspace']);
     // Documents (owner, 16 Nov 2026).
     expect(navigation.find(item => item.id === 'documents')?.href).toBe('/documents?location=all');
   });

@@ -148,3 +148,12 @@ the existing editor (settings, administration, pay), so save logic, calendar-cha
 already are. The page cannot create locations, safes or grants, switch on integrations, or assign permissions. The review section shows
 worked examples of the business day and the half-open PNC window, which is described as separate from the business day. Entry points:
 the Locations list ("Setup checklist") and Operational setup. All locations goes through `ChooseLocation`.
+
+## D-UX-20 (FX-10): Menu groups and the route-context registry
+Owner and manager menus use the plan's groups: Today, Team (People moves here), Money (cash, transfers, vendors), Reports (reports,
+documents) and Settings (locations, location settings, operational setup), with Me kept for the personal workspace. Labels, IDs and
+addresses are unchanged, so every deep link still opens under current authority. Employee, accountant and support shells are untouched.
+`lib/route-context.ts` is the one place that decides what survives a location switch. Per route, it keeps an allowlist of validated
+fields (a real calendar date, a known module, tab or view) and drops record or document IDs, cursors, searches and anything unknown.
+No route keeps a PNC window field, so a reporting window is never turned into a business date. The bottom phone bar stays employee-only;
+owners and managers keep the existing menu sheet rather than a bottom bar with the whole owner sidebar.

@@ -46,6 +46,17 @@ test('Pay redesign: set the usual schedule and a rate, pay part with a photo, th
     await expect(row).toContainText('Not paid');
     await owner.screenshot({ path: info.outputPath('team-pay.png'), fullPage: true });
 
+    // UX-01 / FX-01: the employee already has My pay open before anything is paid. The heading names the payday and the
+    // paid figure says nothing has been paid yet (never "Paid $0.00" under a heading that claims payment).
+    const employeeContext = await actorContext(browser, worker, 'UTC'), page = await employeeContext.newPage();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/pay?location=${location}`);
+    const hero = page.getByRole('region', { name: /Pay at/u }).first();
+    await expect(hero).toContainText('$120.00');
+    await expect(hero.getByRole('heading', { level: 2 })).toContainText('Payday');
+    await expect(hero.getByRole('heading', { level: 2 })).not.toContainText('· paid');
+    await expect(hero).toContainText('Nothing yet');
+
     await row.getByRole('button', { name: 'Pay Pay employee', exact: true }).click();
     const pay = owner.getByRole('dialog');
     await pay.getByLabel('Amount to pay now').fill('50.00');
@@ -67,15 +78,45 @@ test('Pay redesign: set the usual schedule and a rate, pay part with a photo, th
     await expect(row).toContainText('Part paid');
     await expect(row).toContainText('$70.00');
 
-    const employeeContext = await actorContext(browser, worker, 'UTC'), page = await employeeContext.newPage();
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`/pay?location=${location}`);
-    const hero = page.getByRole('region', { name: /Pay at/u }).first();
-    await expect(hero).toContainText('$120.00');
+    // The payment was recorded in another session. Coming back to the already-open screen shows it without a reload.
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
     await expect(hero).toContainText('$70.00');
+    await expect(hero).toContainText('$50.00');
+    await expect(page.getByText(/Payment recorded .* cash|Payment recorded/u).first()).toBeVisible();
+    // A failed check keeps the last figures but labels them as possibly out of date, with Retry.
+    await page.route('**/api/v1/me/pay-periods', (route) => route.abort());
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    await expect(page.getByRole('alert')).toContainText('may be out of date');
+    await expect(hero).toContainText('$70.00');
+    await page.unroute('**/api/v1/me/pay-periods');
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(hero).toContainText('$70.00');
+    // An older answer that arrives after a newer one cannot replace it: the first check is held, a second (Retry-style)
+    // check answers first, then the held older answer arrives and is ignored.
+    let held = true;
+    await page.route('**/api/v1/me/pay-periods', async (route) => {
+      if (!held) { await route.continue(); return; }
+      held = false;
+      await new Promise((resolve) => { setTimeout(resolve, 2_500); });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }) });
+    });
+    const first = page.waitForRequest('**/api/v1/me/pay-periods');
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    await first;
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await page.waitForTimeout(3_000);
+    await expect(hero).toContainText('$70.00');
+    await page.unroute('**/api/v1/me/pay-periods');
     await expect(page.getByText('Your rate: $15.00 an hour', { exact: false })).toBeVisible();
     await page.screenshot({ path: info.outputPath('my-pay.png'), fullPage: true });
     expect(await noSideScroll(page)).toBe(true);
+    // A confirmed loss of access clears the private figures instead of leaving them on screen.
+    await page.route('**/api/v1/me/pay-periods', (route) => route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'FORBIDDEN', message: 'Forbidden' }) }));
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    await expect(page.getByRole('alert')).toContainText('can no longer be shown');
+    await expect(page.getByRole('region', { name: /Pay at/u })).toHaveCount(0);
+    await page.unroute('**/api/v1/me/pay-periods');
     await owner.setViewportSize({ width: 390, height: 844 });
     expect(await noSideScroll(owner)).toBe(true);
     await Promise.all([ownerContext.close(), employeeContext.close()]);

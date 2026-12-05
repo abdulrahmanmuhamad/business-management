@@ -36,8 +36,8 @@ export const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
 export function scheduleText(schedule: { readonly frequency: string; readonly pay_weekday: number | null } | null): string {
   if (schedule === null) return "No pay schedule";
   const day = schedule.pay_weekday ? weekdays[schedule.pay_weekday - 1] : "";
-  if (schedule.frequency === "weekly") return `Weekly, paid ${day}`;
-  if (schedule.frequency === "biweekly") return `Every 2 weeks, paid ${day}`;
+  if (schedule.frequency === "weekly") return `Weekly, payday ${day}`;
+  if (schedule.frequency === "biweekly") return `Every 2 weeks, payday ${day}`;
   if (schedule.frequency === "semimonthly") return "Twice a month, the 15th and the last day";
   return "Monthly, the last day";
 }

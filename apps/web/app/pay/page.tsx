@@ -24,7 +24,7 @@ export default async function PayPage({ searchParams }: PayPageProps) {
       ) : role === "employee" || (selection.kind === "none" && role !== "support") ? (
         <div className="module-stack">
           <header className="employee-page-heading"><p className="kicker">Your pay</p><h1>My pay</h1><p>Your pay period, how it adds up, and your advances.</p></header>
-          <MyPay />
+          <MyPay key={`${current.session.user.id}:${current.policy.tenantId}:my-pay`} />
           <PayClient key={`${current.session.user.id}:${current.policy.tenantId}:${current.session.session.id}:personal`} locationId={selection.kind === "location" ? selection.location.locationId : ""}
             locationName={selection.kind === "location" ? selection.location.name : "Personal pay"} role={role} personalOnly embedded />
         </div>

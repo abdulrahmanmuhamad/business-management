@@ -4,6 +4,7 @@ import { Button, NavigationItem, OutlineIcon, RoleBadge, Select } from "@bm/ui";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { navigationGroups, type ShellNavigationItem } from "../lib/ui-shell";
+import { locationSwitchQuery } from "../lib/route-context";
 import { confirmLeave, discardAllUnsaved } from "./form-session";
 import { ReportProblem } from "./report-problem";
 
@@ -31,12 +32,9 @@ export function LocationSwitcher({ options, selectedValue }: LocationSwitcherPro
     if (choice === 'stay') return;
     if (choice === 'discard') discardAllUnsaved({ onScreenOnly: true });
     setIsNavigating(true);
-    const query = new URLSearchParams({ location: value });
-    if (pathname === "/operations") {
-      const current = new URLSearchParams(window.location.search);
-      for (const field of ["date", "module"]) { const retained = current.get(field); if (retained) query.set(field, retained); }
-    }
-    if (pathname === '/administration') { const view = new URLSearchParams(window.location.search).get('view'); if (view) query.set('view', view); }
+    // FX-10: keep only this route's safe view fields (date, module, view…); record IDs, cursors and searches belong to
+    // the old location and are dropped.
+    const query = locationSwitchQuery(pathname, new URLSearchParams(window.location.search), value);
     router.push(`${pathname}?${query.toString()}`);
   }
 

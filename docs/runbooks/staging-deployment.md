@@ -236,6 +236,14 @@ navigation, operations, POS/evidence upload/download, schedules, workforce, pay,
 administration and sign-out. Verify worker settlement of a synthetic evidence job.
 No schedule or application state may be described as physical attendance.
 
+## Disk cleanup (prune)
+
+`bash infra/staging/bin/prune.sh` (helper and workflow step `prune`) runs automatically before every `build`. It keeps
+the images of the release being built and of the current, previous and pending releases (so rollback still works)
+and of every existing container, then removes other `laila26-web`/`-worker`/`-ops` images, dangling layers and build
+cache older than 72 hours (all build cache if free space is still under 40 GiB). It never touches the database,
+evidence files, backups or release records. It prints free space before and after. Preflight still requires 20 GiB.
+
 ## Backup, retention and off-host recovery
 
 `bash infra/staging/bin/backup.sh` records the running writer set and stops web,

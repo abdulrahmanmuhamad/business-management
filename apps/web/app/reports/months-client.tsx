@@ -143,7 +143,7 @@ export function MonthsClient() {
         : cell.closed ? <Chip tone="closed">Closed{wide ? ` · ${at(cell.closes_at, tz)}` : ""}</Chip>
         : <Chip tone="open">Open · closes {at(cell.closes_at, tz)}</Chip>}
       {cell.closed && cell.provisional === true ? <button type="button" className="months-link" title="It closed with missing inputs. See what was missing."
-        onClick={() => void showChanges(cell.location_id, month)}>Provisional</button> : null}
+        onClick={() => void showChanges(cell.location_id, month)}>Closed with missing inputs</button> : null}
       {cell.copy_stuck === true ? <button type="button" className="months-link" disabled={busy} title="The closed copy of this month could not be saved, so it cannot be reopened yet."
         onClick={() => void retryCopy(cell.location_id, month)}>Try saving the copy again</button> : null}
       {cell.changes_after_close > 0 && !wide ? <button type="button" className="months-link" onClick={() => void showChanges(cell.location_id, month)}>{cell.changes_after_close} {cell.changes_after_close === 1 ? "change" : "changes"}</button> : null}
@@ -188,7 +188,7 @@ export function MonthsClient() {
             <ol className="months-versions" aria-label="Versions of this month">{changes.versions.map((v) => <li key={v.version}>
               <strong>Version {v.version}</strong> · {v.version === 1 ? `as it closed ${stampOf(v.closed_at)}` : `${v.open ? "open now" : `closed again ${stampOf(v.closed_at)}`} · reopened by ${v.opened_by ?? "the owner"}${v.reason ? ` · "${v.reason}"` : ""} · ${v.changes} ${v.changes === 1 ? "change" : "changes"}`}
               {v.copy ? <>
-                {v.copy.provisional ? <span className="months-fields"><span>Provisional · missing: {missingText(v.copy.missing)}</span></span> : null}
+                {v.copy.provisional ? <span className="months-fields"><span>Closed with missing inputs · missing: {missingText(v.copy.missing)}</span></span> : null}
                 {" "}<a className="months-link" href={`/api/v1/months/copy?location=${encodeURIComponent(changes.key.split(":")[0] ?? "")}&month=${encodeURIComponent(changes.key.split(":")[1] ?? "")}&version=${v.version}`}
                   download>{v.copy.provenance === "captured_later" ? `Download (captured ${stampOf(v.copy.frozen_at)}, after it closed)` : "Download as closed"}</a></> : !v.open && v.closed_at !== null ? <span className="muted"> · no copy kept</span> : null}</li>)}</ol>
             <button type="button" className="months-link" onClick={() => {

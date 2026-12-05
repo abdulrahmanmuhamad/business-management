@@ -54,9 +54,11 @@ case "$cmd" in
     sha="${1:-}"; sha_ok "$sha"; set_name="${2:-}"
     [[ "$set_name" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid backup set name"
     in_release "$sha" bash -c 'bash infra/staging/bin/backup-verify.sh "$1" && bash infra/staging/bin/restore-verify.sh "$1"' _ "$set_name" ;;
-  build)        sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/build.sh ;;
+  # Old images and build cache are cleared before every build, so the disk does not fill up (prune.sh keeps rollback).
+  build)        sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash -c 'bash infra/staging/bin/prune.sh && bash infra/staging/bin/build.sh' ;;
+  prune)        sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/prune.sh ;;
   preflight)    sha="${1:-}"; sha_ok "$sha"; in_release "$sha" env BM_STAGING_SECRETS_FILE="$SECRETS" bash infra/staging/bin/preflight.sh ;;
   deploy)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/deploy.sh ;;
   health)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash -c 'bash infra/staging/bin/health-check.sh && bash infra/staging/bin/smoke-test.sh && bash infra/staging/bin/status.sh' ;;
-  *) die "usage: laila26-release {receive|status|backup|verify-backup|build|preflight|deploy|health} <sha> [backup-set]" ;;
+  *) die "usage: laila26-release {receive|status|backup|verify-backup|prune|build|preflight|deploy|health} <sha> [backup-set]" ;;
 esac

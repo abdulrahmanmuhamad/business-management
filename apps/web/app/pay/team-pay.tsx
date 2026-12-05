@@ -225,7 +225,7 @@ function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locat
             {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}</select></label>}
           {frequency === "biweekly" && <label className="form-field"><span>One pay day (date)</span><input name="anchor" type="date" required defaultValue={settings.default_anchor ?? ""} /></label>}
         </div>
-        <p className="field-note">A pay period ends on its pay day: weekly paid Thursday is Friday to Thursday.</p>
+        <p className="field-note">A pay period ends on its pay day: weekly with a Thursday payday runs Friday to Thursday.</p>
       </fieldset>
       {people.length > 0 && place?.can_rate && <fieldset className="vendors-locations"><legend>Use the usual schedule for</legend>
         <label className="vendors-locations__row"><input type="checkbox" checked={chosen.size === people.length} onChange={(event) => setChosen(new Set(event.target.checked ? people.map((row) => row.employee_location_id) : []))} /> <strong>Everyone at {place.name}</strong></label>
@@ -391,7 +391,7 @@ export function TeamPay({ initialLocationId }: { readonly initialLocationId: str
             <th scope="row"><button type="button" className="pnc-row__open" onClick={() => setOpen(row)} aria-label={`${labels.get(row.person_id) ?? row.name} at ${row.location_name}: pay`}>{labels.get(row.person_id) ?? row.name}</button>
               <small className="hours-row__phone">{row.is_period ? `${periodText(row.period_start, row.period_end)} · ` : ""}{hoursText(row.paid_seconds)} · earned {dollars(row.earned_minor)}</small></th>
             <td data-label="Location">{row.location_name}</td>
-            <td data-label="Pay period">{row.is_period ? <>{periodText(row.period_start, row.period_end)}<small className="field-note"> · paid {shortDate(row.period_end, true)}</small></> : scheduleText(row.schedule)}</td>
+            <td data-label="Pay period">{row.is_period ? <>{periodText(row.period_start, row.period_end)}<small className="field-note"> · payday {shortDate(row.period_end, true)}</small></> : scheduleText(row.schedule)}</td>
             <td data-label="Rate" className="pnc-num">{row.rate ? rateText(row.rate) : row.has_rate ? "Set by owner" : "—"}</td>
             <td data-label="Hours" className="pnc-num">{hoursText(row.paid_seconds)}</td>
             <td data-label="Earned" className="pnc-num">{dollars(row.earned_minor)}</td>

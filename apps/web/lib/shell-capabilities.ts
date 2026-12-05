@@ -5,7 +5,13 @@ import type { ShellNavigationItem, ShellRole } from "./ui-shell";
 export function authorizedNavigation(items: readonly ShellNavigationItem[], role: ShellRole,
   subject: AuthorizationSubject, locationIds: readonly string[],
   /** Employees only: the report duties their published shifts carry. Reports without a duty leave the menu. */
-  duties?: { readonly pos: boolean; readonly pnc: boolean }): readonly ShellNavigationItem[] {
+  duties?: { readonly pos: boolean; readonly pnc: boolean },
+  /**
+   * FX-05 / UX-08: the locations where Cash reconciliation and Money transfers are actually usable, from the canonical
+   * cash rule (bm.navigation_capabilities: bm.cash_level and the owner's manager-off switch). Missing or unavailable
+   * (null/undefined) never means allowed: those links are left out.
+   */
+  cashLocations?: ReadonlySet<string> | null): readonly ShellNavigationItem[] {
   const allowed = (id: string, feature: PermissionFeature, action: PermissionAction, fields: readonly string[] = []) =>
     authorize(subject, { locationId: id, feature, action, fields }).allowed;
   return items.filter(item => {
@@ -20,8 +26,9 @@ export function authorizedNavigation(items: readonly ShellNavigationItem[], role
         case "people": return allowed(id, "memberships", "manage_assignments") || allowed(id, "location_assignments", "manage_assignments");
         // Guests: whoever may give someone a place at the location (owner, partner, its managers).
         case "guests": return role !== "employee" && (allowed(id, "memberships", "manage_assignments") || allowed(id, "location_assignments", "manage_assignments"));
-        // The page itself says when the owner turned a manager off.
-        case "cash": case "transfers": return role !== "employee" && allowed(id, "operations", "view", ["operations.*"]);
+        // FX-05: the same rule as the cash workflows, never generic Operations view; a manager the owner turned off gets
+        // no dead-end link, and grants at one location never open another.
+        case "cash": case "transfers": return role !== "employee" && role !== "support" && cashLocations?.has(id) === true;
         case "operations": return allowed(id, "operations", "view", ["operations.*"]);
         case "pos": return allowed(id, "operations", "view", ["operations.*"]) ||
           (role !== "employee" && allowed(id, "evidence", "create", ["evidence"]));

@@ -78,3 +78,26 @@ describe('FE-01 R1 role-specific Administration capability', () => {
     expect(authorizedNavigation(shellNavigation('support'), 'support', { grants: [assignment] }, ['a']).map(item => item.id)).not.toContain('administration');
   });
 });
+
+describe('FX-05 cash menu follows the cash workflow rule', () => {
+  const operations = (locationId: string): EffectiveGrant => ({ locationId, feature: 'operations', actions: ['view'], fields: ['operations.*'], canDelegate: false });
+  const cashIds = (role: 'manager' | 'partner' | 'employee' | 'support', locations: readonly string[], cash: ReadonlySet<string> | null | undefined) =>
+    authorizedNavigation(shellNavigation(role), role, { grants: [operations('a'), operations('b')] }, locations, undefined, cash).map(item => item.id).filter(id => id === 'cash' || id === 'transfers');
+  it('gives a manager the owner turned off no cash or transfer link, even with Operations view', () => {
+    expect(cashIds('manager', ['a'], new Set())).toEqual([]);
+  });
+  it('keeps the links for a permitted manager', () => {
+    expect(cashIds('manager', ['a'], new Set(['a']))).toEqual(['cash', 'transfers']);
+  });
+  it("does not let A's cash access open B", () => {
+    expect(cashIds('manager', ['b'], new Set(['a']))).toEqual([]);
+  });
+  it('never defaults to allowed when the capability read is missing or failed', () => {
+    expect(cashIds('partner', ['a'], null)).toEqual([]);
+    expect(cashIds('partner', ['a'], undefined)).toEqual([]);
+  });
+  it('never shows cash to employees or support', () => {
+    expect(cashIds('employee', ['a'], new Set(['a']))).toEqual([]);
+    expect(cashIds('support', ['a'], new Set(['a']))).toEqual([]);
+  });
+});

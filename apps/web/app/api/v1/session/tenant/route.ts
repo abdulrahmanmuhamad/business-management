@@ -1,7 +1,12 @@
-import { listAccessibleMemberships } from "@bm/database";
+import { databaseErrorCode, selectSessionBusiness } from "@bm/database";
 import { authenticatedContext, policyPool } from "../../../../../lib/server-context";
 import { requireSameOrigin, strictObjectBody, uuidString } from "../../../../../lib/api-security";
 
+/**
+ * Select the business for this session. FX-04: the membership is rechecked and locked in the same database statement
+ * that updates the session (bm.session_select_business), so a membership removed before or during the switch cannot
+ * be activated.
+ */
 export async function POST(request: Request) {
   if (!requireSameOrigin(request)) return Response.json({ error: "forbidden" }, { status: 403 });
   const current = await authenticatedContext();
@@ -9,13 +14,13 @@ export async function POST(request: Request) {
   const body = strictObjectBody(await request.json().catch(() => null), ["tenantId"]);
   const tenantId = uuidString(body?.tenantId) ?? undefined;
   if (tenantId === undefined) return Response.json({ error: "invalid_request" }, { status: 400 });
-  const memberships = await listAccessibleMemberships(policyPool(), current.session.user.id);
-  if (!memberships.some((membership) => membership.tenantId === tenantId)) {
-    return Response.json({ error: "not_found" }, { status: 404 });
+  try {
+    await selectSessionBusiness(policyPool(), current.session.session.id, tenantId);
+  } catch (error) {
+    const code = databaseErrorCode(error);
+    if (code === "BM404") return Response.json({ error: "not_found" }, { status: 404 });
+    if (code === "BM401") return Response.json({ error: "unauthenticated" }, { status: 401 });
+    return Response.json({ error: "unavailable" }, { status: 503 });
   }
-  await policyPool().query(
-    "UPDATE bm_auth.sessions SET selected_tenant_id = $1, selected_support_grant_id = NULL, updated_at = transaction_timestamp() WHERE id = $2 AND user_id = $3",
-    [tenantId, current.session.session.id, current.session.user.id]
-  );
   return Response.json({ selected: true });
 }

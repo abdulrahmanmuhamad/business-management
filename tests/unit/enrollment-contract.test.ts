@@ -143,7 +143,8 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("2d8091f205b0af40e9e962d4de16523afe0f55de709858caff438a299b59f33e");
+      .toBe("38b2b2481e968d97b58a1b7428d8e2055f26b9eb4b9547d96a42646603e40349");
+    // FX-04 (5 Dec 2026): the session switch also answers 503 when the database is unavailable.
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
     // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
     // traffic showed out of date are adopted the same way (x-bm-adopted-from-design). Nothing else changes.
@@ -158,7 +159,13 @@ describe("controlled enrollment OpenAPI contract", () => {
         if (operation['x-bm-contract-level']!=='code') continue;
         const before=parent.paths[path]?.[method];
         // Routes added after W12 are written from their code from the start (post-#240 audit CP25: the copy retry).
-        if (before===undefined && ['post /months/copy-retry'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
+        // FX-07 (5 Dec 2026): the author's online drafts and prepared submission intents.
+        if (before===undefined && ['post /months/copy-retry','get /me/form-drafts','put /me/form-drafts','delete /me/form-drafts','get /me/submission-intents',
+          'post /me/submission-intents','patch /me/submission-intents/{intentId}',
+          // FX-08: setup readiness for a bounded list of locations.
+          'get /setup-readiness',
+          // OP-04: technical service state, attempt lookup and problem reports.
+          'get /platform/status','get /platform/request-traces','get /platform/problem-reports','post /me/problem-reports'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
         expect(before, `${method} ${path}`).toBeDefined();
         expect(before?.['x-bm-contract-level']==='inventory' || operation['x-bm-adopted-from-design']===true, `${method} ${path}`).toBe(true);
         expect(operation.operationId).toBe(before?.operationId);

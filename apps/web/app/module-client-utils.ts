@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { SupportAuthority } from './support-authority';
 import { announceChange } from './refresh-signal';
+import { composeMessage, errorFamily, retryAfterSeconds, saveOutcome, type ErrorFamily, type SaveOutcome } from './api-errors';
 
 export type ApiState = { readonly tone: "idle" | "success" | "error"; readonly message: string };
 export type ApiRecord = Record<string, unknown>;
@@ -14,8 +15,89 @@ export type PageResult<T extends ApiRecord = ApiRecord> = {
 export const idleState: ApiState = { tone: "idle", message: "" };
 const uncertainCommands = new Map<string, string>();
 
+export interface ApiErrorDetails {
+  /** Server error code (INVALID_FIELDS, STATE_CONFLICT, MONTH_CLOSED, …) when the reply had one. */
+  readonly code?: string | undefined;
+  /** The attempt reference (x-bm-request-id) for this network attempt. Not the financial command key. */
+  readonly requestId?: string | undefined;
+  readonly retryAfterSeconds?: number | undefined;
+  /** Per-field messages when the server returned them (`fields: { name: message }`). */
+  readonly fieldErrors?: Readonly<Record<string, string>> | undefined;
+  readonly method?: string | undefined;
+  /** For a save: the idempotency key that a retry must reuse. */
+  readonly idempotencyKey?: string | undefined;
+  /** The server's own message, before the next step and reference were added. */
+  readonly serverMessage?: string | undefined;
+}
+
+/**
+ * FX-02: additive. `new ApiRequestError(message, status)` and `.message` / `.status` behave as before; the details are
+ * optional. status 0 means no answer arrived (transport failure).
+ */
 export class ApiRequestError extends Error {
-  constructor(message: string, readonly status: number) { super(message); this.name = "ApiRequestError"; }
+  readonly details: ApiErrorDetails;
+  constructor(message: string, readonly status: number, details: ApiErrorDetails = {}) { super(message); this.name = "ApiRequestError"; this.details = details; }
+  get code(): string | undefined { return this.details.code; }
+  get requestId(): string | undefined { return this.details.requestId; }
+  get family(): ErrorFamily { return errorFamily({ status: this.status, code: this.details.code }); }
+  /** A save that may have been committed ("unknown") versus one the server definitely refused. */
+  get outcome(): SaveOutcome { return saveOutcome({ status: this.status, method: this.details.method }); }
+}
+
+/**
+ * FX-02: no answer arrived (connection dropped, server unreachable). It stays a TypeError, exactly like the browser's
+ * own fetch failure, so every existing caller keeps classifying it as an uncertain outcome (never as a refusal); it
+ * additionally carries the attempt reference, the method and the idempotency key that a retry must reuse.
+ */
+export class ApiTransportError extends TypeError {
+  readonly details: ApiErrorDetails;
+  readonly status = 0;
+  constructor(message: string, details: ApiErrorDetails) { super(message); this.name = "ApiTransportError"; this.details = details; }
+  get requestId(): string | undefined { return this.details.requestId; }
+  get family(): ErrorFamily { return "transport"; }
+  get outcome(): SaveOutcome { return saveOutcome({ status: 0, method: this.details.method }); }
+}
+
+/** A new attempt reference for one network attempt (sent as x-bm-request-id; echoed by the server). */
+export function attemptId(): string { return globalThis.crypto.randomUUID(); }
+
+function fieldErrorsOf(payload: unknown): Readonly<Record<string, string>> | undefined {
+  const fields = (payload as { fields?: unknown } | null)?.fields;
+  if (fields === null || typeof fields !== "object" || Array.isArray(fields)) return undefined;
+  const entries = Object.entries(fields as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string" && /^[A-Za-z0-9_.]{1,64}$/u.test(entry[0]));
+  return entries.length === 0 ? undefined : Object.fromEntries(entries.slice(0, 50));
+}
+
+/** FX-02 / OP-04: the last few failed attempts on this page, so "Report a problem" can attach their references. */
+export const recentProblems: { reference: string; status: number; idempotencyKey?: string | undefined }[] = [];
+function rememberProblem(reference: string, status: number, idempotencyKey?: string) {
+  recentProblems.unshift({ reference, status, idempotencyKey });
+  recentProblems.splice(5);
+}
+
+function replyError(response: Response, payload: Record<string, unknown>, method: string, requestId: string, idempotencyKey?: string): ApiRequestError {
+  const serverMessage = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
+  const code = typeof payload.code === "string" ? payload.code : undefined;
+  const echoed = response.headers.get("x-bm-request-id");
+  const reference = echoed !== null && /^[0-9a-f-]{36}$/u.test(echoed) ? echoed : requestId;
+  const retryAfter = retryAfterSeconds(response.headers.get("retry-after"));
+  const facts = { status: response.status, code, retryAfterSeconds: retryAfter, method };
+  if (response.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("bm:signed-out"));
+  if (response.status >= 409 || response.status === 0) rememberProblem(reference, response.status, idempotencyKey);
+  return new ApiRequestError(composeMessage(serverMessage, facts, reference), response.status,
+    { code, requestId: reference, retryAfterSeconds: retryAfter, fieldErrors: fieldErrorsOf(payload), method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
+}
+
+function transportError(error: unknown, method: string, requestId: string, idempotencyKey?: string): unknown {
+  // An abort (support access ended, page left) is not a transport failure; keep it as it was.
+  if (error instanceof DOMException && error.name === "AbortError") return error;
+  if (!(error instanceof TypeError)) return error;
+  const facts = { status: 0, method };
+  // The browser's own wording ("Failed to fetch", "Load failed") stays first, as before; the next step follows it.
+  rememberProblem(requestId, 0, idempotencyKey);
+  const original = error.message.trim();
+  const serverMessage = original === "" ? (saveOutcome(facts) === "unknown" ? "No answer from the server." : "Could not reach the server.") : /[.!?]$/u.test(original) ? original : `${original}.`;
+  return new ApiTransportError(composeMessage(serverMessage, facts, requestId), { requestId, method, serverMessage, ...(idempotencyKey === undefined ? {} : { idempotencyKey }) });
 }
 
 export function idempotencyKey(prefix: string): string {
@@ -124,14 +206,15 @@ export function valueOf(record: ApiRecord, key: string): string {
 
 export async function apiGet<T = unknown>(path: string, authority?: SupportAuthority,notificationContext?:string): Promise<T> {
   authority?.assertActive();
-  const response = await fetch(path, { cache: "no-store", ...(notificationContext?{headers:{'x-bm-notification-context':notificationContext}}:{}), ...(authority ? { signal: authority.signal } : {}) });
+  const requestId = attemptId();
+  let response: Response;
+  try {
+    response = await fetch(path, { cache: "no-store", headers: { "x-bm-request-id": requestId, ...(notificationContext?{'x-bm-notification-context':notificationContext}:{}) }, ...(authority ? { signal: authority.signal } : {}) });
+  } catch (error) { throw transportError(error, "GET", requestId); }
   authority?.response(path, response.status);
   const payload = await response.json().catch(() => ({}));
   authority?.assertActive();
-  if (!response.ok) {
-    const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
-    throw new ApiRequestError(message, response.status);
-  }
+  if (!response.ok) throw replyError(response, payload as Record<string, unknown>, "GET", requestId);
   return payload as T;
 }
 
@@ -161,7 +244,36 @@ export async function loadLargeLimit(locationId: string): Promise<bigint> {
   } catch { return LARGE_AMOUNT_MINOR_UNITS; }
 }
 
-export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string): Promise<T> {
+/**
+ * FX-07: a financial save that must be recoverable after a lost response or a reload. Before the command is sent, its
+ * exact method, path, body and key are recorded server-side as a prepared intent (a preparation, not a commit). If that
+ * record cannot be made, nothing is sent. Afterwards the intent is marked confirmed or refused; an unknown outcome stays
+ * open, and the recovery panel re-sends the SAME command with the SAME key.
+ */
+export interface SendOptions { readonly intent?: { readonly kind: string; readonly locationId: string } }
+
+async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method: string, path: string, body: unknown, key: string, confirmLarge: boolean): Promise<string> {
+  const requestId = attemptId();
+  let response: Response;
+  try {
+    response = await fetch("/api/v1/me/submission-intents", { method: "POST", headers: { "content-type": "application/json; charset=utf-8", "x-bm-request-id": requestId },
+      body: JSON.stringify({ location_id: intent.locationId, kind: intent.kind, method, path, body, idempotency_key: key, confirm_large: confirmLarge }) });
+  } catch {
+    throw new ApiRequestError("Not sent: the app could not reach the server, so nothing was saved. Check your connection and try again.", 0, { requestId, method: "GET", serverMessage: "Not sent." });
+  }
+  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) throw replyError(response, { ...payload, message: `Not sent: ${typeof payload.message === "string" ? payload.message : "the save could not be prepared."}` }, "GET", requestId);
+  return String(payload.id);
+}
+
+/** Record the original command's answer on its intent. Best effort: an intent left open is checked again from the recovery panel. */
+export function resolveIntent(id: string, outcome: "confirmed" | "refused" | "dismissed", status: number | null): Promise<void> {
+  return fetch(`/api/v1/me/submission-intents/${id}`, { method: "PATCH", headers: { "content-type": "application/json; charset=utf-8", "x-bm-request-id": attemptId() },
+    body: JSON.stringify({ outcome, status }) }).then(() => undefined, () => undefined);
+}
+export const intentOpenedEvent = "bm:intent-open";
+
+export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body: unknown, key: string, authority?: SupportAuthority,notificationContext?:string, options?: SendOptions): Promise<T> {
   authority?.assertActive();
   const serialized = JSON.stringify(body);
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${method}\0${path}\0${serialized}${notificationContext?`\0${notificationContext}`:''}`));
@@ -173,25 +285,38 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   let response: Response;
   const sendLargeConfirmation = largeAmountConfirmationPending;
   largeAmountConfirmationPending = false;
+  // FX-07: the original command is recorded before it is sent (never under a support session).
+  const intentId = options?.intent !== undefined && authority === undefined ? await prepareIntent(options.intent, method, path, body, retryKey, sendLargeConfirmation) : null;
+  // FX-02: each attempt has its own reference; the idempotency key stays the same for the same submission.
+  const requestId = attemptId();
   try {
     response = await fetch(path, {
       method,
-      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}), ...(sendLargeConfirmation?{'x-bm-confirm-large-amount':'yes'}:{}) },
+      headers: { "content-type": "application/json; charset=utf-8", "idempotency-key": retryKey, "x-bm-request-id": requestId,...(notificationContext?{'x-bm-notification-context':notificationContext}:{}), ...(sendLargeConfirmation?{'x-bm-confirm-large-amount':'yes'}:{}) },
       body: serialized,
       ...(authority ? { signal: authority.signal } : {})
     });
   } catch (error) {
-    throw error;
+    // No answer: the outcome is unknown. The key stays reserved for this exact submission (never a new one).
+    if (intentId !== null && typeof window !== "undefined") window.dispatchEvent(new Event(intentOpenedEvent));
+    throw transportError(error, method, requestId, retryKey);
   }
   authority?.response(path, response.status);
   const payload = await response.json().catch(() => ({}));
   authority?.assertActive();
   if (!response.ok) {
     if (response.status < 500) commands.delete(command);
-    const message = typeof payload.message === "string" ? payload.message : `Request failed with ${response.status}.`;
-    throw new ApiRequestError(message, response.status);
+    if (intentId !== null) {
+      // Recorded in the background: the form's own error handling must not wait for it.
+      if (response.status < 500) void resolveIntent(intentId, "refused", response.status);
+      else if (typeof window !== "undefined") window.dispatchEvent(new Event(intentOpenedEvent));
+    }
+    throw replyError(response, payload as Record<string, unknown>, method, requestId, retryKey);
   }
   commands.delete(command);
+  // Recorded in the background: the form resets for the next entry at once (hosted run 47501263719 showed a late reset
+  // wiping the next entry's choice while this waited).
+  if (intentId !== null) void resolveIntent(intentId, "confirmed", response.status);
   // Setup boxes show who changed them last (owner, 18 Nov 2026); they reload after any saved change.
   if (typeof window !== "undefined") window.dispatchEvent(new Event(savedChangeEvent));
   // Audit UXN-03: every live view on this page and in other tabs checks again after a committed save.
@@ -205,7 +330,8 @@ export async function uploadEvidenceContent(path: string, file: File, key: strin
     method: "PUT",
     headers: {
       "content-type": "application/octet-stream",
-      "idempotency-key": key
+      "idempotency-key": key,
+      "x-bm-request-id": attemptId()
     },
     body: file
   });

@@ -24,10 +24,11 @@ import {
   type ShellRole
 } from "../lib/ui-shell";
 import { authorizedShellLocations } from "../lib/ui-shell-server";
-import { AccountMenu, LocationSwitcher, MobileNavigation } from "./app-shell-interactions";
+import { AccountMenu, LocationSwitcher, MobileNavigation, WorkspaceSync } from "./app-shell-interactions";
+import { OutstandingSaves } from "./outstanding-saves";
 import { activeSupportExpiry } from '../lib/support-ui';
 import { authorizedNavigation } from '../lib/shell-capabilities';
-import { listAccessibleMemberships, readUnreadNotificationCount } from '@bm/database';
+import { readBusinessDirectory, readNavigationCapabilities, readUnreadNotificationCount } from '@bm/database';
 import { Suspense } from 'react';
 import { PageReturn } from './page-return';
 import { employeeReportDuties } from '../lib/report-duties';
@@ -80,13 +81,22 @@ export async function BusinessShell({ active, searchParams, children }: Business
     : selection.kind === "location" ? selection.location.name : "No active location";
   const selectedLocationIds = locations.filter(location => selection.kind !== 'location' || selection.location.locationId === location.locationId).map(location => location.locationId);
   // These reads don't depend on each other: run them together (PR 5). The bell needs only its count.
-  const [duties, unread, businesses] = await Promise.all([
+  const [duties, unread, businesses, capabilities] = await Promise.all([
     role === 'employee' ? employeeReportDuties(current.session.session.id, selectedLocationIds) : Promise.resolve(undefined),
     supportActive ? Promise.resolve(undefined) : readUnreadNotificationCount(policyPool(), current.session.session.id)
       .then(page => page.unread_count > 0 ? `${page.unread_count}${page.unread_capped ? '+' : ''}` : undefined).catch(() => undefined),
-    supportActive ? Promise.resolve([]) : listAccessibleMemberships(policyPool(), current.session.user.id)
+    // FX-04: the person's own active businesses by name (bm.business_directory). A failed read shows no switcher
+    // rather than identifiers.
+    supportActive ? Promise.resolve([]) : readBusinessDirectory(policyPool(), current.session.session.id).catch(() => []),
+    // FX-05: Cash and Money transfers follow the cash workflows' own rule. A failed read leaves those links out
+    // (never allowed by default) and says so below.
+    supportActive || role === 'employee' || selectedLocationIds.length === 0 ? Promise.resolve(null)
+      : readNavigationCapabilities(policyPool(), current.session.session.id, selectedLocationIds.slice(0, 50))
+        .then(value => ({ ok: true as const, cash: new Set(value.items.filter(item => item.cash).map(item => item.location_id)) }))
+        .catch(() => ({ ok: false as const, cash: null }))
   ]);
-  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds, duties);
+  const navigation = authorizedNavigation(shellNavigation(role, selection.value), role, current.policy, selectedLocationIds, duties, capabilities?.cash ?? null);
+  const capabilitiesUnavailable = capabilities !== null && !capabilities.ok;
   const owner = role === 'primary_owner' || role === 'partner';
   // Owners and managers: every destination in the sidebar, grouped; notifications live in the top bar.
   const primaryNavigation = navigation.filter(item => item.id !== 'notifications');
@@ -114,6 +124,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
       </>
     }>
       <nav className="primary-navigation" aria-label="Primary navigation">
+        {capabilitiesUnavailable ? <p className="field-note" role="status">Some menu items could not be checked, so Cash and Money transfers are hidden for now. Reload to try again.</p> : null}
         {navigationGroups(primaryNavigation).map(([group, items]) => <div className="navigation-group" key={group || 'workspace'}>
           <p className="navigation-label">{group || 'Workspace'}</p>
           {items.map((item) => (
@@ -154,7 +165,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           <ThemeToggle />
           {hasNotifications ? <NotificationBell {...(unread === undefined ? {} : { initial: unread })} /> : null}
           <AccountMenu userName={userName} initials={initials(userName)} role={humanRole}
-            businesses={businesses.map(business => ({ tenantId: business.tenantId, role: business.role }))}
+            businesses={businesses.map(business => ({ tenantId: business.tenant_id, name: business.name, role: roleLabel(business.role) }))}
             selectedTenant={current.policy.tenantId ?? ''} support={supportActive} />
         </>
       }
@@ -165,6 +176,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
   const shell = (
     <>
       <a className="skip-link" href="#main-content">Skip to main content</a>
+      {supportActive ? null : <WorkspaceSync tenantId={current.policy.tenantId ?? ''} />}
       <div className={role === 'employee' ? 'employee-shell' : undefined}><AppShell sidebar={sidebar} topBar={topBar}>
         {supportActive ? (
           <div className="support-banner" role="status">
@@ -177,6 +189,7 @@ export async function BusinessShell({ active, searchParams, children }: Business
           </div>
         ) : null}
         {supportActive && supportExpiry ? <SupportDetails mode={current.policy.support?.mode ?? 'READ_ONLY'} expiresAt={supportExpiry} names={locations.map(location => location.name)} /> : null}
+        {supportActive ? null : <OutstandingSaves />}
         <Suspense fallback={null}><PageReturn role={role} homeHref={locationHref(selection.value)} scope={`${current.session.user.id}:${current.policy.tenantId ?? ''}:${role}`} /></Suspense>
         {role === 'employee' ? <div className="employee-surface">{content}</div> : role === 'manager' ? <div className="manager-surface">
           {['schedule', 'workforce', 'pay'].includes(active) && <nav className="daily-navigation" aria-label="Team workspace">{navigation.filter(item => ['schedule', 'workforce', 'pay'].includes(item.id)).map(item => <a key={item.id} href={item.href} className="module-button module-button--secondary" aria-current={item.id === active ? 'page' : undefined}>{item.id === 'schedule' ? 'Team schedule' : item.label}</a>)}</nav>}
@@ -192,6 +205,25 @@ export async function BusinessShell({ active, searchParams, children }: Business
   return supportActive && supportExpiry
     ? <SupportBoundary key={`${current.session.user.id}:${current.policy.supportGrantId}`} contextKey={`${active}:${selection.value}`} evaluatedAt={new Date().toISOString()} expiresAt={supportExpiry}>{shell}</SupportBoundary>
     : shell;
+}
+
+/**
+ * FX-03 / UX-04: on All locations, a location-specific editor never picks a location by itself. The person chooses one of
+ * the locations the server already authorized for them, and lands back on the editor they asked for.
+ */
+export function ChooseLocation({ title, purpose, locations, hrefFor }: {
+  readonly title: string; readonly purpose: string; readonly locations: readonly ShellLocation[]; readonly hrefFor: (locationId: string) => string;
+}) {
+  return (
+    <section className="module-hero module-hero--warning" aria-labelledby="choose-location-heading">
+      <p className="module-eyebrow">Choose a location</p>
+      <h1 id="choose-location-heading">{title}</h1>
+      <p>{purpose} These settings belong to one location at a time, so nothing changes until you choose one.</p>
+      <ul className="choose-location-list" aria-label="Locations you can open">
+        {locations.map((location) => <li key={location.locationId}><a className="module-button module-button--secondary" href={hrefFor(location.locationId)}>{location.name}</a></li>)}
+      </ul>
+    </section>
+  );
 }
 
 export function RequireLocation({ selection }: { readonly selection: LocationSelection }) {

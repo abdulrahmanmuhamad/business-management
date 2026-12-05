@@ -68,7 +68,7 @@ export function DailyWorkspace({ operations, initialDate, initialModule, restaur
       </div>
       <p className="field-note">{businessDayNote(operations.businessDayCutoff)}</p>
     </div>
-    <nav className="daily-navigation" aria-label="Daily modules">{modules.map(item => <a key={item.id} className="module-button module-button--secondary"
+    <nav className="daily-navigation" aria-label="Daily modules" data-keeps-forms="">{modules.map(item => <a key={item.id} className="module-button module-button--secondary"
       aria-current={selected === item.id ? "page" : undefined} href={`?location=${operations.locationId}&date=${date}&module=${item.id}`}
       onClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) { event.preventDefault(); navigate(date, item.id); } }}>{item.label}</a>)}</nav>
     {!employee && !operations.ebtEnabled && ebtAvailable && <p className="field-note">EBT is disabled for this location.</p>}

@@ -34,7 +34,8 @@ export function ReportProblem() {
   }
   return <>
     <button type="button" className="account-menu__link" onClick={show}>Report a problem</button>
-    {open && <dialog ref={dialog} className="confirm-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }}>
+    {open && <dialog ref={dialog} className="confirm-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close(); }}
+      onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation(); /* Escape closes this dialog, not the account menu around it */ }}>
       <div className="confirm-dialog__body">
         <h2 id={titleId}>Report a problem</h2>
         {sent ? <><p role="status">Sent. Your report reference is <strong>{sent}</strong>.</p><div className="confirm-dialog__actions"><button type="button" className="module-button" onClick={close}>Close</button></div></> :

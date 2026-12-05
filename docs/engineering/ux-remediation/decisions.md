@@ -172,3 +172,15 @@ This item fixed three presentation defects:
    reopen rules, frozen copy and provenance are unchanged.
 Not done: a pre-close missing-input checklist for **open** months. It needs a new month projection of open-month inputs and remains
 listed in `traceability.md`.
+
+## D-UX-22 (FX-12): What automated checks can and cannot show
+Automated browser checks cover the screens this program added or changed, at 320, 390 and 768 px:
+- no page-level side scroll; wide tables scroll inside `.table-scroll`;
+- touch targets of at least about 44 px;
+- dialogs take focus, close with Escape and return focus to their opener (Escape inside Report a problem no longer also closes the
+  surrounding account menu).
+Install help for iPhone/iPad Safari and Android Chrome is on Account security, with the browser's own prompt when offered. The
+connectivity wording is accurate: saving needs a connection, a confirmed entry is saved, unsent typing can be lost, and a dropped save
+is checked and finished without double posting. These checks do **not** establish screen-reader quality, large-text/zoom behaviour on
+real devices, soft-keyboard overlap, or home-screen launch on a real iPhone or Android. Those acceptance criteria stay **Blocked on real
+devices and testers** (FX-12/FX-13). English is the only shipped language; no translation was added.

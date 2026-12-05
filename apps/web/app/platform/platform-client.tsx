@@ -20,8 +20,8 @@ export function PlatformClient() {
     <button className="module-button module-button--secondary" disabled={read.loading} onClick={() => { void read.refresh(); void status.refresh(); void reports.refresh(); }}>Retry technical health</button>
     {/* OP-04: measured service state. Not configured and unknown are never shown as healthy. */}
     {status.data && <section className="module-card" aria-labelledby="service-state-heading"><h2 id="service-state-heading">Service state: {stateText[status.data.overall]}</h2>
-      <table className="owner-table"><thead><tr><th scope="col">Part</th><th scope="col">State</th><th scope="col">Detail</th></tr></thead>
-        <tbody>{status.data.lines.map(line => <tr key={line.id}><th scope="row">{line.label}</th><td><span className={`status-pill ${stateTone[line.state]}`}>{stateText[line.state]}</span></td><td>{line.detail}</td></tr>)}</tbody></table>
+      <div className="table-scroll"><table className="owner-table"><thead><tr><th scope="col">Part</th><th scope="col">State</th><th scope="col">Detail</th></tr></thead>
+        <tbody>{status.data.lines.map(line => <tr key={line.id}><th scope="row">{line.label}</th><td><span className={`status-pill ${stateTone[line.state]}`}>{stateText[line.state]}</span></td><td>{line.detail}</td></tr>)}</tbody></table></div>
       <p className="field-note">Checked {new Date(status.data.evaluated_at).toLocaleString()}.</p></section>}
     {status.error && !read.error && <p role="alert">Service state is unavailable: {status.error}</p>}
     {read.data && <TraceLookup />}
@@ -48,8 +48,8 @@ function TraceLookup() {
       <input name="reference" required autoComplete="off" /></label><button className="module-button">Find</button></form>
     {problem && <p role="alert">{problem}</p>}
     {result && <><p><strong>Suggested next step:</strong> {result.advice}</p>
-      {result.items.length > 0 && <table className="owner-table"><thead><tr><th scope="col">When</th><th scope="col">Attempt</th><th scope="col">Request</th><th scope="col">Answer</th></tr></thead>
+      {result.items.length > 0 && <div className="table-scroll"><table className="owner-table"><thead><tr><th scope="col">When</th><th scope="col">Attempt</th><th scope="col">Request</th><th scope="col">Answer</th></tr></thead>
         <tbody>{result.items.map(item => <tr key={`${item.request_id}:${item.recorded_at}`}><td>{new Date(item.recorded_at).toLocaleString()}</td><td>{item.request_id.slice(0, 8).toUpperCase()}</td>
-          <td>{item.method} {item.route}</td><td>{item.outcome === 'aborted' ? 'No answer sent (connection closed)' : `${item.status} in ${item.duration_ms} ms`}</td></tr>)}</tbody></table>}</>}
+          <td>{item.method} {item.route}</td><td>{item.outcome === 'aborted' ? 'No answer sent (connection closed)' : `${item.status} in ${item.duration_ms} ms`}</td></tr>)}</tbody></table></div>}</>}
   </section>;
 }

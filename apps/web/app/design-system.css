@@ -391,3 +391,7 @@ a.navigation-item:hover { color: var(--accent); background: var(--accent-soft); 
 .setup-step h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-1); font-size: 1.05rem; }
 .setup-step__number { display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 50%; background: var(--surface-muted, #f2f4f7); font-weight: 600; }
 .setup-step--done { border-color: var(--success, #067647); }
+/* FX-12: install help. */
+.install-help__steps { display: grid; gap: var(--space-2); margin: var(--space-2) 0; }
+.install-help__steps dt { font-weight: 600; }
+.install-help__steps dd { margin: 0; }

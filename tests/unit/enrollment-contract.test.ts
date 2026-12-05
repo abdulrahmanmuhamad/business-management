@@ -143,7 +143,8 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("2d8091f205b0af40e9e962d4de16523afe0f55de709858caff438a299b59f33e");
+      .toBe("5f89c996b791a221c884eea5a24d317bcb95155053a06351f2279dac07568d39");
+    // FX-04 (5 Dec 2026): the session switch also answers 503 when the database is unavailable.
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
     // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
     // traffic showed out of date are adopted the same way (x-bm-adopted-from-design). Nothing else changes.

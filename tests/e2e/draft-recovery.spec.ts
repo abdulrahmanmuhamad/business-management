@@ -63,6 +63,9 @@ test('a committed save whose answer was lost is finished once with its original 
     await expect(page.getByText(/earlier save of this entry has not been confirmed/u).first()).toBeVisible();
     await page.reload();
     const panel = page.getByRole('region', { name: 'Saves to check' });
+    // After a reload the open save is listed once it is no longer a save in flight (15 s).
+    await page.waitForTimeout(16_000);
+    await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
     await expect(panel).toContainText('Safe Drop at');
     await panel.getByRole('button', { name: 'Check and finish' }).click();
     await expect(page.getByText('Confirmed: this Safe Drop is saved, once.')).toBeVisible();
@@ -72,7 +75,8 @@ test('a committed save whose answer was lost is finished once with its original 
     const rows = await inspect.query<{ n: number }>(`SELECT count(DISTINCT r.operation_record_id)::int AS n FROM bm.safe_drop_revisions r
       WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.amount_minor_units=7731`, [target.tenantId, a]);
     expect(rows.rows[0]?.n).toBe(1);
-    await expect(panel).toHaveCount(0);
+    // Nothing is left to check; the confirmation stays readable.
+    await expect(panel.getByRole('button', { name: 'Check and finish' })).toHaveCount(0);
     await context.close();
   } finally { await Promise.all([pool.end(), inspect.end()]); }
 });

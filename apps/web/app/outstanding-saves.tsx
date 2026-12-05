@@ -22,17 +22,19 @@ export function OutstandingSaves() {
   const [outcomes, setOutcomes] = useState<Readonly<Record<string, Outcome>>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const signal = useRefreshSignal();
-  const load = useCallback(async () => {
+  // An intent a few seconds old is usually a save still on its way (its outcome is recorded just after its answer).
+  // It is listed at once only when this tab saw that save's answer lost; otherwise from 15 s on.
+  const load = useCallback(async (includeRecent = false) => {
     try {
       const response = await fetch("/api/v1/me/submission-intents", { cache: "no-store", headers: { "x-bm-request-id": attemptId() } });
       if (response.status === 401 || response.status === 403 || response.status === 404) { setItems([]); return; }
       if (!response.ok) return;
       const payload = await response.json() as { items?: OpenIntent[] };
-      setItems(payload.items ?? []);
+      setItems((payload.items ?? []).filter(item => includeRecent || Date.now() - Date.parse(item.created_at) > 15_000));
     } catch { /* checked again on the next return or save */ }
   }, []);
   useEffect(() => { const timer = window.setTimeout(() => { void load(); }, 0); return () => window.clearTimeout(timer); }, [load, signal.tick]);
-  useEffect(() => { const again = () => { void load(); }; window.addEventListener(intentOpenedEvent, again); return () => window.removeEventListener(intentOpenedEvent, again); }, [load]);
+  useEffect(() => { const again = () => { void load(true); }; window.addEventListener(intentOpenedEvent, again); return () => window.removeEventListener(intentOpenedEvent, again); }, [load]);
 
   async function check(item: OpenIntent) {
     setBusy(item.id);

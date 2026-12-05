@@ -298,13 +298,16 @@ export async function apiSend<T = unknown>(path: string, method: "POST" | "PATCH
   if (!response.ok) {
     if (response.status < 500) commands.delete(command);
     if (intentId !== null) {
-      if (response.status < 500) await resolveIntent(intentId, "refused", response.status);
+      // Recorded in the background: the form's own error handling must not wait for it.
+      if (response.status < 500) void resolveIntent(intentId, "refused", response.status);
       else if (typeof window !== "undefined") window.dispatchEvent(new Event(intentOpenedEvent));
     }
     throw replyError(response, payload as Record<string, unknown>, method, requestId, retryKey);
   }
   commands.delete(command);
-  if (intentId !== null) await resolveIntent(intentId, "confirmed", response.status);
+  // Recorded in the background: the form resets for the next entry at once (hosted run 47501263719 showed a late reset
+  // wiping the next entry's choice while this waited).
+  if (intentId !== null) void resolveIntent(intentId, "confirmed", response.status);
   // Setup boxes show who changed them last (owner, 18 Nov 2026); they reload after any saved change.
   if (typeof window !== "undefined") window.dispatchEvent(new Event(savedChangeEvent));
   // Audit UXN-03: every live view on this page and in other tabs checks again after a committed save.

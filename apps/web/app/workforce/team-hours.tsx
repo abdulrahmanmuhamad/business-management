@@ -244,7 +244,7 @@ function ForceClockOut({ person, onClose, onDone }: { readonly person: HoursPers
     if (instant === null || end <= min || end > max) { setProblem("Pick a time after the clock-in and no later than the end of the shift."); return; }
     setBusy(true); setProblem(null);
     try {
-      await apiSend(`/api/v1/locations/${person.location_id}/clocked-in/${clockId}/force`, "POST", { end_at: instant, reason: reason.trim() || null }, idempotencyKey("clock-force"));
+      await apiSend(`/api/v1/locations/${person.location_id}/clocked-in/${clockId}/force`, "POST", { end_at: instant, reason: reason.trim() || null }, idempotencyKey("clock-force"), undefined, undefined, intentAt('hours.clock-out', person.location_id));
       toast.success(`${person.name} was clocked out.`); onDone();
     } catch (error) { setProblem(error instanceof Error ? error.message : "The clock could not be closed."); }
     finally { setBusy(false); }

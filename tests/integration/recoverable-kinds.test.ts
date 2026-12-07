@@ -18,7 +18,8 @@ beforeAll(async () => {
     VALUES ($1,$2,$3,statement_timestamp()+interval '4 hours','passkey',statement_timestamp(),$4)`, [sid, t.owner.userId, randomUUID().replaceAll("-", ""), t.tenantId]);
 });
 const kinds = ["operations.correction", "operations.cancellation", "cash.pickup", "cash.conversion", "cash.start", "cash.undo", "cash.transfer", "lottery.day",
-  "fuel.ledger", "ebt.entry", "pnc.receipt", "pos.report", "pay.record", "pay.advance", "pay.advance-decision", "hours.unscheduled"];
+  "fuel.ledger", "ebt.entry", "pnc.receipt", "pos.report", "pay.record", "pay.advance", "pay.advance-decision", "hours.unscheduled", "hours.time-log",
+  "hours.clock-out"];
 
 describe("recoverable form kinds (241)", () => {
   it.each(kinds)("%s records its original command, body request_id included, and lists it back unchanged", async (kind) => {

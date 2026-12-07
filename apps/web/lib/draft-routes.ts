@@ -13,7 +13,7 @@ const refuse = (code: string, status: number, message: string) => reply({ code, 
 // Kept in step with bm.form_draft_fields (migrations 237, 241); the database is the authority, this refuses early.
 const kinds = new Set(["operations.safe-drop", "operations.payout", "operations.correction", "operations.cancellation", "cash.pickup", "cash.conversion",
   "cash.start", "cash.undo", "cash.transfer", "lottery.day", "fuel.ledger", "ebt.entry", "pnc.receipt", "pos.report", "pay.record", "pay.advance",
-  "pay.advance-decision", "hours.unscheduled"]);
+  "pay.advance-decision", "hours.unscheduled", "hours.time-log", "hours.clock-out"]);
 const scopeText = (value: unknown) => typeof value === "string" && /^[0-9A-Za-z:_-]{0,40}$/u.test(value) ? value : null;
 
 function failure(error: unknown) {

@@ -20,6 +20,10 @@ export function submittingForm(): HTMLFormElement | null {
 }
 
 function controlOf(form: HTMLFormElement, name: string): Control | null {
+  // An input whose own name differs from its request field (for example `amount` sent as `cents`) says so with
+  // data-request-field.
+  const declared = form.querySelector(`[data-request-field="${CSS.escape(name)}"]`);
+  if (declared instanceof HTMLInputElement || declared instanceof HTMLSelectElement || declared instanceof HTMLTextAreaElement) return declared;
   const item = form.elements.namedItem(name);
   const first = typeof RadioNodeList !== "undefined" && item instanceof RadioNodeList ? item[0] : item;
   return first instanceof HTMLInputElement || first instanceof HTMLSelectElement || first instanceof HTMLTextAreaElement ? first : null;

@@ -1,6 +1,6 @@
 # Form protection by inventory row (FX-06 / FX-07)
 
-Updated 2026-12-06. Rows follow `inventory.md`. Protections:
+Updated 2026-12-07 (remaining-fixes PR). Rows follow `inventory.md`. Protections:
 
 - **Guard:** leaving asks first (Stay / Keep it and leave / Discard) for typing that is not saved.
 - **Kept:** typing is kept in this app session across module, day, location and Back moves.
@@ -17,15 +17,15 @@ Updated 2026-12-06. Rows follow `inventory.md`. Protections:
 |---|---|---|---|---|---|
 | Safe drops | Done | Done | Done | Done | FX-06/07 (#270, #271); `form-sessions`, `draft-recovery` e2e |
 | Payouts (vendor, owner expense, **payroll path** `pay-employee`) | Done | Done | Done | Done (both endpoints, kind `operations.payout`) | Payroll fields are drafted only for the author; the recovery list is author-only |
-| Corrections / cancellations (Operations dialog, My Entries) | Open | Open | Open | Done (`operations.correction`, `operations.cancellation`) | Dialog typing is short (reason, changed fields); guard/draft follow-up |
-| Lottery day (day totals, scratch table, packs/cells, contributions) | Open | Open | N/A (no draftable text: number grids tied to the day's version) | Done (`lottery.day`) | `lottery-redesign` e2e passes with intents |
-| Fuel ledger (start, day, deliveries, table, explanation, invoice cost) | Open | Open | N/A (grid values tied to versions) | Done (`fuel.ledger`) | Photo attach/remove calls are idempotent references (N/A); `fuel-ledger` e2e passes |
-| EBT shift amounts | Open | Open | N/A (one amount per shift) | Done (`ebt.entry`) | `ebt-shifts` e2e passes |
+| Corrections / cancellations (Operations dialog, My Entries) | Done | Done (per record) | N/A (kept in app session; online drafts stay limited to new entries) | Done (`operations.correction`, `operations.cancellation`) | Cancellation is a one-line reason (N/A) |
+| Lottery day (day totals, scratch table, packs/cells, contributions) | Done (day totals) | Done (day totals, per day) | N/A (number grids tied to the day's version) | Done (`lottery.day`) | Scratch table closings save per row as typed (N/A) |
+| Fuel ledger (start, day, deliveries, table, explanation, invoice cost) | Done (day, delivery dialog) | Done (per day; delivery Cancel discards) | N/A (grid values tied to versions) | Done (`fuel.ledger`) | Start, table and explanation are short one-off forms (Open, low risk); photo attach/remove are references (N/A) |
+| EBT shift amounts | Done | Done (per shift and entry; Cancel discards) | N/A (one amount per shift) | Done (`ebt.entry`) | Server names the amount field on refusal (FX-02) |
 | POS report capture / review / fix | Open | Open | N/A (files cannot be restored; the document id is the reference) | Done (`pos.report`) | Capture already keeps its key in a ref (`key.current`); `pos-reports` e2e passes |
-| PNC receipt capture (receipt, typed total, send, reason) | Open | Open | N/A (photo is the source; evidence intake is a separate upload) | Done (`pnc.receipt`) | Evidence intake (`/evidence`) is an upload reference (N/A) |
-| Hours: unscheduled work, decisions, cancel | Open | Open | Open | Done (`hours.unscheduled`) | Time logs (`/time-logs`) and force clock-out are not yet covered (Open) |
+| PNC receipt capture (receipt, typed total, send, reason) | Done (typed total dialog) | Done (per receipt; Cancel discards) | N/A (photo is the source; evidence intake is a separate upload) | Done (`pnc.receipt`) | |
+| Hours: unscheduled work, decisions, cancel, time logs, force clock-out | Done (force clock-out) | Done (force clock-out, per clock) | N/A | Done (`hours.unscheduled`, `hours.time-log`, `hours.clock-out`; migration 244) | Clock in/out are versioned and the clock-out time log is keyed by the clock id: retries already converge (N/A) |
 | Personal pay (read) | N/A | N/A | N/A | N/A | Read only (FX-01) |
-| Team pay: record payment, advances decide / paid back | Open | Open | N/A (private payroll values are not drafted) | Done (`pay.record`, `pay.advance-decision`, `pay.advance`) | Rate and schedule changes are settings (see Settings row) |
+| Team pay: record payment, advances decide / paid back | Done (pay dialog) | Done (per person and period, in this app session only; closing discards) | N/A (private payroll values are not drafted) | Done (`pay.record`, `pay.advance-decision`, `pay.advance`) | |
 | Own advances (request, cancel, repayments, allocations) | Open | Open | N/A (private) | Done (`pay.advance`, `pay.record`) | |
 | Cash movements: pickups | Done | Done | Done (`amount`, `at`, `note`, `full`) | Done (`cash.pickup`, body `request_id` kept) | `cash-recovery` e2e: lost answer finished once with the same key and `request_id`; a different second pickup waits; kept on close and reload, forgotten after a confirmed save |
 | Cash: conversion to PNC | N/A (one confirm button, no typing) | N/A | N/A | Done (`cash.conversion`) | |
@@ -33,10 +33,10 @@ Updated 2026-12-06. Rows follow `inventory.md`. Protections:
 | Cash: undo a movement | Open | Open | N/A | Done (`cash.undo`) | |
 | Cash: weekend settings, manager access | N/A (immediate toggles with expected version; no typing) | N/A | N/A | N/A (setting state, not a money movement) | |
 | Transfers between places | Done | Done | Done (`amount`, `date`, `note`; from/to choices fall back to defaults) | Done (`cash.transfer`, body `request_id` kept; scope = the place money leaves, or reaches when from the owner) | |
-| Location setup / access / PNC / cash settings / shift pattern / entry rules | Open | Open | N/A | N/A (configuration with expected versions; conflicts refresh) | Consequential setup forms: guard follow-up |
+| Location setup / access / PNC / cash settings / shift pattern / entry rules | Done (cash settings, entry rules, legal entity, location, categories, memberships, delegation, support invite) | Done (`KeptForm`; forgotten after a confirmed save) | N/A | N/A (configuration with expected versions; conflicts refresh) | Lookup-only forms (find account, presets) need no protection |
 | Operational settings, fuel setup, bank accounts | Open | Open | N/A | N/A (configuration) | |
-| People (invite, membership, guests) | Open | Open | N/A | N/A (invitations are idempotent by key; no money) | |
-| Schedules | Open | Open | N/A | N/A (versioned publish with expected version) | Builder state is large; guard follow-up |
+| People (invite, membership, guests) | Done (manager and enrollment invitations, memberships) | Done (`KeptForm`) | N/A | N/A (invitations are idempotent by key; no money) | |
+| Schedules | Done (shift template, shift removal reason) | Done (`KeptForm`) | N/A | N/A (versioned publish with expected version) | The calendar builder saves drafts on the server as you place shifts (already kept) |
 | Report filters / month close / reopen | N/A (filters live in the URL) | N/A | N/A | N/A (close/reopen are confirm actions) | |
 | Business switch | Done (asks first; clears kept typing) | — | — | — | FX-04/06 |
 | Location Apply (shell) | Done (asks first) | — | — | — | FX-06 |
@@ -55,4 +55,4 @@ Updated 2026-12-06. Rows follow `inventory.md`. Protections:
 write's own rule, for example an own-entry correction after leaving a location), the write is sent exactly as before and is simply
 not listed for recovery (D-UX-29).
 
-**What is still open:** guard / kept / draft on the dialog-heavy daily modules (corrections, lottery, fuel, EBT, POS/PNC, hours, team pay) and on consequential setup and schedule forms. Their original commands are protected (Recovery: Done), but unsent typing in those forms can still be lost when leaving.
+**What is still open:** short, low-risk one-off forms with no money typed: fuel start date, fuel table, month explanations, lottery settings, hours settings. Every money writer has recovery, and every money form protects unsent typing.

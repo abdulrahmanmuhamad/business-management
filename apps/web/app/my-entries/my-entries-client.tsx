@@ -1,4 +1,5 @@
 "use client";
+import { KeptNotice, useKeptForm } from '../form-session';
 import { preparePhotoForUpload } from "../photo-upload";
 import { EntryPhotoGallery } from "../operations/entry-photo-field";
 import { editedWorkInstant, workInstantInput } from "../../lib/work-record-edit";
@@ -45,6 +46,10 @@ export function MyEntriesClient() {
   const [items, setItems] = useState<readonly ApiRecord[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<ApiRecord | null>(null);
+  // FX-06: a correction's unsent typing is kept per entry in this app session; a confirmed save forgets it.
+  const correctionRef = useRef<HTMLFormElement>(null);
+  const selectedLocation = selected === null ? "" : text((selected.location as ApiRecord | undefined)?.id);
+  const correctionKept = useKeptForm(correctionRef, { kind: "operations.correction", path: `/api/v1/locations/${selectedLocation}`, record: selected === null ? "none" : text(selected.id), label: "Correction" });
   const [revisions, setRevisions] = useState<readonly ApiRecord[]>([]);
   const [revisionCursor, setRevisionCursor] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("all");
@@ -152,6 +157,7 @@ export function MyEntriesClient() {
     setBusy(true);
     try {
       const result = await apiSend<{ entry: ApiRecord }>(`/api/v1/me/entries/${text(selected.id)}/corrections`, "POST", body, idempotencyKey("own-entry-correct"), undefined, undefined, intentAt('operations.correction', (selected.location as ApiRecord | undefined)?.id));
+      correctionKept.saved();
       if (g !== detailEpoch.current) return;
       setSelected(result.entry); setPendingEvidence(null); setReadyEvidenceIds([]);
       setItems(previous => previous.map(item => item.id === result.entry.id ? result.entry : item));
@@ -271,7 +277,8 @@ export function MyEntriesClient() {
         {pendingEvidence === null ? null : <div><p className="field-note">Pending attachment {text(pendingEvidence.id).slice(0, 8)} · {text(pendingEvidence.status ?? pendingEvidence.state)}</p><button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => void checkEvidence()}>Check attachment status</button></div>}
       </section>
       <div className="module-grid module-grid--two detail-actions">
-        {capability(selected, "can_correct") ? <form className="module-form" onSubmit={(event) => void correct(event)}>
+        {capability(selected, "can_correct") ? <form ref={correctionRef} key={text(selected.id)} className="module-form" onSubmit={(event) => void correct(event)}>
+          <KeptNotice session={correctionKept.session} />
           <h3>Correct entry</h3><p className="field-note">Occurrence time uses your browser timezone. Unchanged values preserve the original instant; changed ambiguous or nonexistent times must be replaced.</p><Field label="Occurred at"><input name="occurred_at" type="datetime-local" step="any" defaultValue={localInput(current.occurred_at)} required /></Field><Field label="Amount"><input name="amount" inputMode="decimal" defaultValue={money(selected).split(" ")[1]} required /></Field><Field label="Notes"><textarea name="notes" rows={3} defaultValue={text(current.notes)} /></Field><p className="field-note">Existing evidence links are always retained. Only clean uploads bound to this record can be added.</p><button className="module-button" disabled={busy}>Save correction</button>
         </form> : <div />}
         {capability(selected, "can_cancel") ? <form className="module-form consequential-action" onSubmit={(event) => void cancel(event)}><h3>Cancel entry</h3><Field label="Reason"><textarea name="reason" rows={3} required /></Field><button className="module-button module-button--danger" disabled={busy}>Cancel entry</button></form> : null}

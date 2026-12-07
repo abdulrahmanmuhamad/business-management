@@ -1,5 +1,6 @@
 "use client";
 
+import { KeptNotice, useKeptForm } from "../form-session";
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { preparePhotoForUpload } from "../photo-upload";
 import { SmallPhoto } from "../small-photo";
@@ -322,6 +323,9 @@ function PncTypeDialog({ base, receipt, today, timezone, onClose, onSaved }: {
   // A receipt whose period wasn't read starts from the day the uploader picked; the manager checks it on the photo.
   const [date, setDate] = useState(receipt.receipt_date ?? receipt.chosen_date ?? yesterday), [total, setTotal] = useState(receipt.total_cents === null ? "" : (receipt.total_cents / 100).toFixed(2));
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
+  // FX-06: a typed total is kept when leaving with the dialog open; Cancel discards it; a confirmed save forgets it.
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "pnc.receipt", path: base, record: receipt.id, label: "PNC receipt total" });
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cents = parsePncCents(total);
@@ -331,19 +335,21 @@ function PncTypeDialog({ base, receipt, today, timezone, onClose, onSaved }: {
     try {
       const current = await apiGet<Receipt>(`${base}/pnc-receipts/${receipt.id}`);
       await apiSend(`${base}/pnc-receipts/${receipt.id}/total`, "POST", { expected_version: current.version, receipt_date: date, total_cents: cents }, idempotencyKey("pnc-type"), undefined, undefined, intentFor("pnc.receipt", base));
+      kept.saved();
       await onSaved(`Receipt saved for ${dayName(date)}.`);
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
-  return <Dialog title="Type the receipt total" sub={receipt.state === "sent" ? `Sent by ${receipt.submitted_by} after photos that couldn't be read` : stateText(receipt)} onClose={onClose}>
-    <form className="module-stack" onSubmit={(event) => void save(event)}>
+  return <Dialog title="Type the receipt total" sub={receipt.state === "sent" ? `Sent by ${receipt.submitted_by} after photos that couldn't be read` : stateText(receipt)} onClose={() => { kept.cancel(); onClose(); }}>
+    <form ref={formRef} className="module-stack" onSubmit={(event) => void save(event)}>
+      <KeptNotice session={kept.session} discardable={false} />
       <ReceiptPhoto receipt={receipt} timezone={timezone} />
-      <label className="form-field"><span>Day (the date printed as Period Ended)</span><input type="date" max={yesterday} value={date} required onChange={(event) => setDate(event.target.value)} /></label>
+      <label className="form-field"><span>Day (the date printed as Period Ended)</span><input name="receipt_date" type="date" max={yesterday} value={date} required onChange={(event) => setDate(event.target.value)} /></label>
       <label className="form-field ebt-dialog__amount"><span>Day Totals total</span>
-        <input inputMode="decimal" autoComplete="off" placeholder="0.00" required value={total} onChange={(event) => setTotal(event.target.value)} /></label>
+        <input name="total" inputMode="decimal" autoComplete="off" placeholder="0.00" required value={total} onChange={(event) => setTotal(event.target.value)} /></label>
       <p className="field-note">This saves the receipt for that day. A receipt already saved for that day is replaced.</p>
       <div className="fuel-ledger__actions">
-        <button type="button" className="module-button module-button--secondary" onClick={onClose}>Cancel</button>
+        <button type="button" className="module-button module-button--secondary" onClick={() => { kept.cancel(); onClose(); }}>Cancel</button>
         <button type="submit" className="module-button" disabled={busy}>Save total</button>
       </div>
       {message && <p className="module-message module-message--error" role="alert">{message}</p>}

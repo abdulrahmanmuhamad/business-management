@@ -1,5 +1,6 @@
 "use client";
 
+import { KeptForm } from "../form-session";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, apiGet, apiSend, idempotencyKey, type ApiRecord } from "../module-client-utils";
 import { authorityLost } from '../use-authorized-read';
@@ -64,7 +65,7 @@ export function EnrollmentInvitationsClient() {
     <p className="module-eyebrow">Controlled enrollment</p><h2 id="user-enrollment-heading">Invite user</h2>
     <p>Invite an exact recipient. Membership activates only after that recipient verifies the email and redeems this link.</p>
     {message ? <p className={`module-message module-message--${tone}`} role="status">{message}</p> : null}
-    <form className="module-form" onSubmit={(event) => void create(event)}>
+    <KeptForm kind="setup.invitation" locationId={""} label="Invitation" className="module-form" onSubmit={(event) => void create(event)}>
       <p>Step {step} of 3 · {step === 1 ? 'Email and role' : step === 2 ? 'Location & access' : 'Review and submit'}</p>
       <div hidden={step !== 1 && step !== 3}><label className="form-field"><span>Exact recipient email</span><input name="email" type="email" required maxLength={254} autoComplete="off" readOnly={step === 3} /></label>
       <label className="form-field"><span>Intended tenant role</span><select name="role" aria-readonly={step === 3}><option value="employee">Employee</option><option value="manager">Manager</option><option value="partner">Partner</option></select></label>
@@ -72,7 +73,7 @@ export function EnrollmentInvitationsClient() {
       {step === 2 && <section><h3>Location & access</h3><p>The invitation backend creates enrollment only. After the recipient verifies their email and redeems the invitation, open Manage access to assign locations and choose exact permissions.</p><p>No location assignment or permission is submitted with this invitation.</p></section>}
       {step === 3 && <p>Review the recipient, business role and expiry above. Location access will be configured separately after redemption. This creates a private enrollment link using existing delivery behavior.</p>}
       <div className="button-cluster">{step > 1 && <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setStep(step - 1)}>Back</button>}<button className="module-button" disabled={busy}>{step < 3 ? 'Continue' : 'Create Invitation'}</button></div>
-    </form>
+    </KeptForm>
     {link ? <div className="module-form module-form--inline"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}
     <h3>Invitation history</h3><label className="form-field">Invitation status<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{['pending', 'redeemed', 'expired', 'revoked', 'invalid'].map(state => <option key={state}>{state}</option>)}</select></label><button className="module-button module-button--secondary" disabled={busy} onClick={() => void load()}>Refresh invitations</button>
     {items.length === 50 && <p>Only the latest 50 invitations are supplied. A complete pending count and older-history pagination are unavailable.</p>}

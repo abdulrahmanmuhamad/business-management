@@ -1,4 +1,5 @@
 'use client';
+import { KeptForm } from "../form-session";
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LastChanged } from './last-changed';
 import { apiGet, apiSend, idempotencyKey, moneyMinorUnits } from '../module-client-utils';
@@ -69,7 +70,7 @@ export function EntryRulesCard({ locationId, locationName }: { readonly location
   }
   if (rules === null || (rules.access === null && rules.limit === null && rules.photo === null)) return null;
   const version = `${rules.access?.version ?? 'x'}-${rules.limit?.version ?? 'x'}-${rules.photo?.version ?? 'x'}`;
-  return <form className="module-card module-form setup-card" onSubmit={event => void save(event)} aria-label={`Entry rules · ${locationName}`} key={version}>
+  return <KeptForm kind="setup.entry-rules" locationId={locationId} label="Entry rules" className="module-card module-form setup-card" onSubmit={event => void save(event)} aria-label={`Entry rules · ${locationName}`} key={version}>
     <h2>Entry rules</h2>
     {rules.access && <>
       <div className="setup-row"><div><strong>Shift-only entry</strong><small>Off-shift employees cannot add Safe Drops, Payouts or Lottery when enabled. Hours, pay and correcting their own entries within 36 hours stay open; managers and owners are never locked.</small></div>
@@ -82,5 +83,5 @@ export function EntryRulesCard({ locationId, locationName }: { readonly location
     <div className="setup-actions"><button className="module-button" disabled={busy}>Save entry rules</button></div>
     {message !== '' && <p role="status">{message}</p>}
     <LastChanged locationId={locationId} box="entry_rules" />
-  </form>;
+  </KeptForm>;
 }

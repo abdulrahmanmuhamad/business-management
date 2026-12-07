@@ -233,7 +233,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
     };
     setBusy(true);
     try {
-      await apiSend(scope === "own" ? "/api/v1/me/time-logs" : endpoints.timeLogs, "POST", body, idempotencyKey(`${scope}-time-log`));
+      await apiSend(scope === "own" ? "/api/v1/me/time-logs" : endpoints.timeLogs, "POST", body, idempotencyKey(`${scope}-time-log`), undefined, undefined, intentAt('hours.time-log', locationId));
       formElement.reset();
       await load();
       setStatus({ tone: "success", message: scope === "own" ? "Own time log submitted." : "Selected-employee time log submitted." });
@@ -310,7 +310,7 @@ export function WorkforceClient({ locationId, locationName, timezone, capabiliti
   async function correctSelected(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (selected === null) return; const exception = selected.kind.includes("exception");
     const path = selected.kind === "own-log" ? `/api/v1/me/time-logs/${String(selected.record.id)}/corrections` : selected.kind === "manager-log" ? `${endpoints.timeLogs}/${String(selected.record.id)}/corrections` : selected.kind === "own-exception" ? `/api/v1/me/unscheduled-work/${String(selected.record.id)}/corrections` : `/api/v1/unscheduled-work/${String(selected.record.id)}/corrections`;
-    setBusy(true); try { await apiSend(path, "POST", correctedBody(new FormData(event.currentTarget), selected.record, exception), idempotencyKey("workforce-correction")); await load(); setStatus({ tone: "success", message: "Correction saved with the original record retained." }); } catch (error) { submitRefused(error, selected.kind === "own-log" || selected.kind === "own-exception"); setStatus({ tone: "error", message: refusedText(error, "Correction was not saved. Refresh if the record version changed.") }); } finally { setBusy(false); }
+    setBusy(true); try { await apiSend(path, "POST", correctedBody(new FormData(event.currentTarget), selected.record, exception), idempotencyKey("workforce-correction"), undefined, undefined, intentAt('hours.time-log', locationId)); await load(); setStatus({ tone: "success", message: "Correction saved with the original record retained." }); } catch (error) { submitRefused(error, selected.kind === "own-log" || selected.kind === "own-exception"); setStatus({ tone: "error", message: refusedText(error, "Correction was not saved. Refresh if the record version changed.") }); } finally { setBusy(false); }
   }
 
   async function decideSelected(event: FormEvent<HTMLFormElement>) {

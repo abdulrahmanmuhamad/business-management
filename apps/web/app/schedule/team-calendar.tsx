@@ -1,4 +1,5 @@
 'use client';
+import { KeptForm } from "../form-session";
 import { useState, type FormEvent } from 'react';
 import { apiSend, idempotencyKey, type ApiRecord } from '../module-client-utils';
 import { calendarLabel, localDate, monday, moveDate } from '../../lib/employee-presentation';
@@ -21,12 +22,12 @@ function RemoveShift({ locationId, shift, onRemoved }: { readonly locationId: st
     finally { setBusy(false); }
   }
   if (!open) return <button type="button" className="module-button module-button--secondary team-calendar-remove" onClick={() => { setOpen(true); setMessage(''); }}>Remove from this shift</button>;
-  return <form className="team-calendar-remove-form" onSubmit={event => void submit(event)} aria-label="Remove from this shift">
+  return <KeptForm kind="schedule.shift-removal" locationId={locationId} label="Shift removal" record={String(shift.id)} className="team-calendar-remove-form" onSubmit={event => void submit(event)} aria-label="Remove from this shift">
     <label className="form-field"><span>Reason</span><input name="reason" maxLength={500} required placeholder="Added twice by mistake" /></label>
     <p className="field-note">Only possible while nothing is recorded on the shift. The shift stays in the history.</p>
     {message !== '' && <p className="module-message module-message--error" role="alert">{message}</p>}
     <div className="button-cluster"><button type="submit" className="module-button" disabled={busy}>Remove</button><button type="button" className="module-button module-button--secondary" disabled={busy} onClick={() => setOpen(false)}>Cancel</button></div>
-  </form>;
+  </KeptForm>;
 }
 
 export function TeamCalendar({ assignments, employees, timezone, locationName, initialDate = "", locationId = "", canRemove = false, onRemoved }: { readonly assignments: readonly ApiRecord[]; readonly employees: readonly ApiRecord[]; readonly timezone: string; readonly locationName: string; readonly initialDate?: string; readonly locationId?: string; readonly canRemove?: boolean; readonly onRemoved?: () => void | Promise<void> }) {

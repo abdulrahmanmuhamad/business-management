@@ -1,5 +1,6 @@
 "use client";
 
+import { KeptNotice, useKeptForm } from "../form-session";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError, apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-utils";
 import { useToast } from "../toast";
@@ -265,6 +266,9 @@ function Tanks({ data, date }: { readonly data: LedgerData; readonly date: strin
 function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: string; readonly locationId: string; readonly data: LedgerData; readonly date: string; readonly onSaved: () => Promise<void> }) {
   const toast = useToast();
   const locked = !data.can_enter || date > data.today || (!data.can_manage && date < addDays(data.today, -6));
+  // FX-06: typed gallons are kept in this app session when leaving the day; a confirmed save forgets them.
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "fuel.day", path: root, date, label: "Fuel sales and closing" });
   const row = (product: FuelProduct) => data.days.find((day) => day.business_date === date && day.product === product);
   const [initial] = useState(() => Object.fromEntries([
     ...data.sold_products.map((product) => [`sold:${product}`, row(product)?.sold == null ? "" : gallons(row(product)?.sold)]),
@@ -310,7 +314,7 @@ function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: st
     if (entries.some((entry) => entry.value === undefined)) { setMessage("Use whole gallons, for example 2,650."); return; }
     if (entries.length === 0) { setMessage("Nothing changed."); return; }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/day`, "POST", { business_date: date, entries }, idempotencyKey("fuel-day"), undefined, undefined, intentFor("fuel.ledger", root)); await onSaved(); toast.success("Saved. The table is updated."); }
+    try { await apiSend(`${root}/day`, "POST", { business_date: date, entries }, idempotencyKey("fuel-day"), undefined, undefined, intentFor("fuel.ledger", root)); kept.saved(); await onSaved(); toast.success("Saved. The table is updated."); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -338,13 +342,14 @@ function DayEntry({ root, locationId, data, date, onSaved }: { readonly root: st
   const field = (key: string, label: string, placeholder?: string) => <div key={key} className="fuel-ledger__field-box">{locked
     ? <p className="fuel-ledger__field"><span>{label}</span><strong className="fuel-ledger__value">{values[key] || "—"}</strong></p>
     : <label className="fuel-ledger__field">{label}
-      <span className={`fuel-ledger__input${differs(key, label) === null ? "" : " fuel-ledger__input--differs"}`}><input inputMode="numeric" autoComplete="off" value={values[key] ?? ""} placeholder={placeholder}
+      <span className={`fuel-ledger__input${differs(key, label) === null ? "" : " fuel-ledger__input--differs"}`}><input name={key} inputMode="numeric" autoComplete="off" value={values[key] ?? ""} placeholder={placeholder}
         onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} /></span></label>}{differs(key, label)}{fromReport(key)}</div>;
   return <section className="module-card" aria-labelledby="fuel-day-h">
     <div className="fuel-ledger__section-head"><h2 id="fuel-day-h">{isToday ? "Today's sales and closing" : "Sales and closing"} · {shortDate(date)}</h2>
       <span className="field-note">{last ? `Last saved ${new Date(last.updated_at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })} by ${last.updated_by} · ` : ""}editable — later days update automatically</span></div>
     {locked && data.can_enter && <p className="module-message" role="status">{date > data.today ? "This day has not started yet." : "Only the last 7 days can be changed. Ask a manager to fix older days."}</p>}
-    <form onSubmit={(event) => void save(event)} className="module-stack">
+    <form ref={formRef} onSubmit={(event) => void save(event)} className="module-stack">
+      <KeptNotice session={kept.session} discardable={false} />
       <div className="fuel-ledger__entry">
         <fieldset className="fuel-ledger__group"><legend>Gallons sold</legend>
           {filled.length > 0 && <p className="fuel-ledger__filled" role="status">Gallons sold were filled in from {isToday ? "today’s" : "this day’s"} day report. Check them, add the closing tank readings, and save.</p>}
@@ -372,6 +377,9 @@ function DeliveryDialog({ root, locationId, data, date, onClose, onSaved }: {
   const invoice = useInvoicePhotos(locationId);
   const [day, setDay] = useState(date > data.today ? data.today : date);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
+  // FX-06: unsent gallons are kept when leaving with the dialog open; Cancel discards them; a confirmed save forgets them.
+  const deliveryForm = useRef<HTMLFormElement>(null);
+  const delivery = useKeptForm(deliveryForm, { kind: "fuel.delivery", path: root, label: "Fuel delivery" });
   useEffect(() => { dialog.current?.showModal(); }, []);
   const tanks = data.tank_products.filter((product) => data.starts.some((start) => start.product === product));
   const recorded = data.deliveries.filter((item) => item.business_date === day);
@@ -394,7 +402,7 @@ function DeliveryDialog({ root, locationId, data, date, onClose, onSaved }: {
     if (invoice.busy) { setMessage("Wait until the photos finish uploading."); return; }
     if (invoice.evidenceIds.length === 0) { setMessage("Attach a photo of the delivery invoice."); return; }
     setBusy(true); setMessage(null);
-    try { await apiSend(`${root}/deliveries`, "POST", { business_date: day, items, photos: invoice.evidenceIds }, idempotencyKey("fuel-delivery"), undefined, undefined, intentFor("fuel.ledger", root)); invoice.clear(); await onSaved(); onClose(); }
+    try { await apiSend(`${root}/deliveries`, "POST", { business_date: day, items, photos: invoice.evidenceIds }, idempotencyKey("fuel-delivery"), undefined, undefined, intentFor("fuel.ledger", root)); delivery.saved(); invoice.clear(); await onSaved(); onClose(); }
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
@@ -404,17 +412,18 @@ function DeliveryDialog({ root, locationId, data, date, onClose, onSaved }: {
     catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   }
-  return <dialog ref={dialog} className="fuel-ledger__dialog" aria-labelledby="fuel-delivery-h" onCancel={(event) => { event.preventDefault(); onClose(); }}>
+  return <dialog ref={dialog} className="fuel-ledger__dialog" aria-labelledby="fuel-delivery-h" onCancel={(event) => { event.preventDefault(); delivery.cancel(); onClose(); }}>
     <div className="fuel-ledger__dialog-head">
       <div><h2 id="fuel-delivery-h">Record delivery</h2><p className="field-note">{data.facility}</p></div>
-      <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={onClose}>
+      <button type="button" className="module-button module-button--secondary fuel-ledger__close" aria-label="Close" onClick={() => { delivery.cancel(); onClose(); }}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
       </button>
     </div>
-    <form onSubmit={(event) => void submit(event)} className="module-stack">
+    <form ref={deliveryForm} onSubmit={(event) => void submit(event)} className="module-stack">
+      <KeptNotice session={delivery.session} discardable={false} />
       <div className="fuel-ledger__datepick">
         <label className="form-field"><span>Delivery date</span>
-          <input type="date" value={day} min={min} max={data.today} required onChange={(event) => setDay(event.target.value)} /></label>
+          <input name="business_date" type="date" value={day} min={min} max={data.today} required onChange={(event) => setDay(event.target.value)} /></label>
         <p className="field-note">Missed one? Pick the day it arrived. It goes into that day&apos;s column B and the days after update. {data.can_manage ? "Any past day." : "Employees can pick the last 7 days."} No future days.</p>
       </div>
       <p className="field-note">Enter the gallons from the delivery ticket, then attach photos of the invoice. Leave a fuel type empty if it was not delivered.</p>
@@ -436,7 +445,7 @@ function DeliveryDialog({ root, locationId, data, date, onClose, onSaved }: {
               <button type="button" className="text-button" disabled={busy} onClick={() => void remove(item.id, item.version)}>Remove</button></li>)}</ul>}
       </div>
       <div className="fuel-ledger__actions">
-        <button type="button" className="module-button module-button--secondary" onClick={onClose}>Cancel</button>
+        <button type="button" className="module-button module-button--secondary" onClick={() => { delivery.cancel(); onClose(); }}>Cancel</button>
         <button type="submit" className="module-button" disabled={busy || invoice.busy || invoice.evidenceIds.length === 0}>Submit delivery</button>
       </div>
     </form>

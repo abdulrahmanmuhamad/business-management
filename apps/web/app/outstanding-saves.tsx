@@ -18,7 +18,7 @@ const kindLabel: Record<string, string> = {
   "operations.safe-drop": "Safe Drop", "operations.payout": "Payout", "operations.correction": "correction", "operations.cancellation": "cancellation",
   "cash.pickup": "cash pickup", "cash.conversion": "conversion to PNC", "cash.start": "starting cash balance", "cash.undo": "cash cancellation",
   "cash.transfer": "transfer", "lottery.day": "lottery entry", "fuel.ledger": "fuel entry", "ebt.entry": "EBT entry", "pnc.receipt": "PNC receipt",
-  "pos.report": "POS report", "pay.record": "pay record", "pay.advance": "advance", "pay.advance-decision": "advance decision", "hours.unscheduled": "hours entry"
+  "pos.report": "POS report", "pay.record": "pay record", "pay.advance": "advance", "pay.advance-decision": "advance decision", "hours.unscheduled": "hours entry", "hours.time-log": "time log", "hours.clock-out": "clock-out"
 };
 const headline = (label: string | undefined) => label === undefined ? undefined : `${label.charAt(0).toUpperCase()}${label.slice(1)}`;
 type Outcome = { readonly tone: "ok" | "wait" | "bad"; readonly text: string };

@@ -1,5 +1,6 @@
 "use client";
 
+import { KeptNotice, useKeptForm } from "../form-session";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { EntryPhotoGallery } from "./entry-photo-field";
 import { InvoicePhotoPicker, useInvoicePhotos } from "./fuel-invoice-photos";
@@ -101,6 +102,9 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
   const [draft, setDraft] = useState({ lottoRegister: asText(lines.lotto.register), lottoActual: asText(lines.lotto.actual),
     scratchRegister: asText(lines.scratch.register), payoutRegister: asText(lines.payout.register), payoutActual: asText(lines.payout.actual) });
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // FX-06: typed lottery amounts are kept in this app session when leaving the day; a confirmed save forgets them.
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "lottery.day", path: root, date: data.business_date, label: "Lottery amounts" });
   // The report photos come with the numbers (owner, 15 Nov 2026).
   const machinePhotos = useInvoicePhotos(locationId), registerPhotos = useInvoicePhotos(locationId);
   const savedMachine = data.photos.some((item) => item.kind === "machine"), savedRegister = data.photos.some((item) => item.kind === "register");
@@ -127,13 +131,14 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
         lotto_register: values.lottoRegister, lotto_actual: values.lottoActual, scratch_register: values.scratchRegister,
         payout_register: values.payoutRegister, payout_actual: values.payoutActual,
         machine_photos: machinePhotos.evidenceIds, register_photos: registerPhotos.evidenceIds }, idempotencyKey("lottery-day"), undefined, undefined, intentFor("lottery.day", root));
-      machinePhotos.clear(); registerPhotos.clear();
+      kept.saved(); machinePhotos.clear(); registerPhotos.clear();
       await onSaved();
     } catch (error) { setMessage({ ok: false, text: errorText(error) }); }
     finally { setBusy(false); }
   }
   return <div className="module-stack">
-    <form className="module-card lottery-day" onSubmit={(event) => void save(event)} aria-label="Lottery and scratch-off">
+    <form ref={formRef} className="module-card lottery-day" onSubmit={(event) => void save(event)} aria-label="Lottery and scratch-off">
+      <KeptNotice session={kept.session} discardable={false} />
       <div className="section-heading-row"><h2>Lottery · {longDate(data.business_date)}</h2>
         {data.day && <span className="field-note">Saved by {data.day.created_by} · {time(data.day.created_at)}{data.day.version > 2 ? ` · changed by ${data.day.updated_by}` : ""}</span>}</div>
       <div className="lottery-day__grid" role="table" aria-label="Register, actual and over / short">
@@ -144,11 +149,11 @@ function DayTotals({ root, locationId, data, timezone, onSaved, onPhotos, onTabl
           const os = register === null || actual === null ? null : actual - register;
           return <div key={row.key} className="lottery-day__row" role="row">
             <strong role="rowheader">{row.label}</strong>
-            <span role="cell"><small className="lottery-day__cap" aria-hidden="true">Register</small><input aria-label={`${row.label} register`} inputMode="decimal" autoComplete="off" placeholder="Register" value={draft[row.register]}
+            <span role="cell"><small className="lottery-day__cap" aria-hidden="true">Register</small><input name={row.register} aria-label={`${row.label} register`} inputMode="decimal" autoComplete="off" placeholder="Register" value={draft[row.register]}
               disabled={locked(line.register)} onChange={(event) => setDraft((current) => ({ ...current, [row.register]: event.target.value }))} /></span>
             <span role="cell"><small className="lottery-day__cap" aria-hidden="true">Actual</small>{row.actual === null
               ? <button type="button" className="lottery-day__from-table" onClick={onTable} aria-label={`Scratch-off actual ${lotMoney(line.actual)}, open the scratch-off table`}>{lotMoney(line.actual)}</button>
-              : <input aria-label={`${row.label} actual`} inputMode="decimal" autoComplete="off" placeholder="Actual" value={draft[row.actual]}
+              : <input name={row.actual} aria-label={`${row.label} actual`} inputMode="decimal" autoComplete="off" placeholder="Actual" value={draft[row.actual]}
                   disabled={locked(line.actual)} onChange={(event) => { const key = row.actual as keyof typeof draft; setDraft((current) => ({ ...current, [key]: event.target.value })); }} />}</span>
             <span role="cell" className={`lottery-os ${toneOf(os)}`}>{os === null ? "—" : lotSigned(os)}</span>
             {row.key === "scratch" && <small className="lottery-day__note">Actual comes from the scratch-off table{lines.scratch.missing > 0 ? ` · ${lines.scratch.missing} closing${lines.scratch.missing === 1 ? "" : "s"} still to type` : ""}.</small>}

@@ -1,7 +1,8 @@
 "use client";
 
+import { KeptNotice, useKeptForm } from "../form-session";
 import type { PayAdvance, PayAdvances, PayFrequency, PayLocation, PayPerson, PayRow, PaySettings, PayTeam } from "@bm/database";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ModalDialog } from "../modal-dialog";
 import { apiGet, apiSend, intentAt, idempotencyKey } from "../module-client-utils";
 import { EntryPhotoField, EntryPhotoGallery, useEntryPhoto } from "../operations/entry-photo-field";
@@ -38,6 +39,9 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
   const [advances, setAdvances] = useState<readonly PayAdvance[]>([]);
   const [takeBack, setTakeBack] = useState<{ id: string; amount: string } | null>(null);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  // FX-06: unsent typing is kept in this app session only (private pay values are never drafted online). Closing discards.
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "pay.record", path: `/api/v1/locations/${row.location_id}`, date: row.period_end, record: row.employee_location_id, label: `Pay ${row.name}` });
   useEffect(() => {
     if (!owner || row.advance_left_minor === null || row.advance_left_minor === "0") return;
     let live = true;
@@ -61,16 +65,17 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
         amount_minor: cash, method: cash === "0" ? null : method, check_number: method === "Check" && cash !== "0" ? check.trim() : null,
         evidence_ids: cash !== "0" && photo.photo.evidenceId ? [photo.photo.evidenceId] : [], advance_id: takeBack && back !== "0" ? takeBack.id : null,
         advance_minor: takeBack && back !== "0" ? back : null }, idempotencyKey("pay-record"), undefined, undefined, intentAt('pay.record', row.location_id));
-      toast.success(`Paid ${dollars(cash)} to ${row.name}.`);
+      kept.saved(); toast.success(`Paid ${dollars(cash)} to ${row.name}.`);
       onDone();
     } catch (error) { setProblem(problemText(error, "The payment was not saved.")); }
     finally { setBusy(false); }
   };
-  return <ModalDialog title={`Pay ${row.name}`} sub={`${row.location_name} · ${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}`} onClose={onClose}>
-    <form className="module-stack" onSubmit={(event) => void send(event)}>
+  return <ModalDialog title={`Pay ${row.name}`} sub={`${row.location_name} · ${periodText(row.period_start, row.period_end)} · pay day ${shortDate(row.period_end, true)}`} onClose={() => { kept.cancel(); onClose(); }}>
+    <form ref={formRef} className="module-stack" onSubmit={(event) => void send(event)}>
+      <KeptNotice session={kept.session} discardable={false} />
       <div className="pay-sum"><span>{hoursText(row.paid_seconds)} × {rateText(row.rate)}{Number(row.overtime_seconds) > 0 ? ` + overtime` : ""}</span><span>{dollars(row.earned_minor)}</span>
         <span>Already paid</span><span>{dollars(row.paid_minor)}</span><strong>Still due</strong><strong>{dollars(row.due_minor)}</strong></div>
-      <label className="form-field"><span>Amount to pay now</span><input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
+      <label className="form-field"><span>Amount to pay now</span><input name="amount" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
       <div className="pay-chips"><button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(row.due_minor))}>All due · {dollars(row.due_minor)}</button>
         <button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(String(BigInt(row.due_minor) / 2n)))}>Half · {dollars(String(BigInt(row.due_minor) / 2n))}</button></div>
       {owner && advances.map((advance) => <label key={advance.id} className="pay-advance-take">
@@ -79,8 +84,8 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
       </label>)}
       {takeBack && <label className="form-field"><span>Take back for the advance</span><input inputMode="decimal" value={takeBack.amount} onChange={(event) => setTakeBack({ ...takeBack, amount: event.target.value })} /></label>}
       <div className="pay-two">
-        <label className="form-field"><span>Method</span><select value={method} onChange={(event) => setMethod(event.target.value as "Cash" | "Check")}><option>Cash</option><option>Check</option></select></label>
-        {method === "Check" && <label className="form-field"><span>Check number</span><input value={check} maxLength={40} onChange={(event) => setCheck(event.target.value)} /></label>}
+        <label className="form-field"><span>Method</span><select name="method" value={method} onChange={(event) => setMethod(event.target.value as "Cash" | "Check")}><option>Cash</option><option>Check</option></select></label>
+        {method === "Check" && <label className="form-field"><span>Check number</span><input name="check_number" value={check} maxLength={40} onChange={(event) => setCheck(event.target.value)} /></label>}
       </div>
       <EntryPhotoField label="Photo of the signed slip or check" required photo={photo.photo} onChoose={(file) => void photo.choose(file)} onClear={photo.clear} />
       {after !== null && !over && <p className="pay-after">After this: <strong>{dollars(after.toString())} paid of {dollars(row.earned_minor)}</strong>, {dollars((BigInt(row.earned_minor) - after).toString())} still due · <strong>{after >= BigInt(row.earned_minor) ? "Paid" : "Part paid"}</strong></p>}

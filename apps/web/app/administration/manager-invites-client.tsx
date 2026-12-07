@@ -1,4 +1,5 @@
 'use client';
+import { KeptForm } from "../form-session";
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 
@@ -56,7 +57,7 @@ export function ManagerInvitesClient() {
       : <>
         <p>Invite an exact recipient to a location you manage. When they verify the email and open the link, they join the business and start at that location with the normal employee or manager access. The owner sees them on the People list.</p>
         {message ? <p className={`module-message module-message--${tone}`} role="status">{message}</p> : null}
-        <form className="module-form" onSubmit={(event) => void create(event)}>
+        <KeptForm kind="setup.manager-invite" locationId={""} label="Manager invitation" className="module-form" onSubmit={(event) => void create(event)}>
           <p>Step {step} of 3 · {step === 1 ? 'Email and role' : step === 2 ? 'Location' : 'Review and submit'}</p>
           <div hidden={step === 2}>
             <label className="form-field"><span>Exact recipient email</span><input name="email" type="email" required maxLength={254} autoComplete="off" readOnly={step === 3} /></label>
@@ -69,7 +70,7 @@ export function ManagerInvitesClient() {
           </div>
           {step === 3 && <p>Review the recipient, role, location and expiry above. This creates a private enrollment link.</p>}
           <div className="button-cluster">{step > 1 && <button className="module-button module-button--secondary" type="button" disabled={busy} onClick={() => setStep(step - 1)}>Back</button>}<button className="module-button" disabled={busy}>{step < 3 ? 'Continue' : 'Create Invitation'}</button></div>
-        </form>
+        </KeptForm>
       </>}
     {link ? <div className="module-form module-form--inline"><label className="form-field"><span>Private invitation link — copy now</span><input value={link} readOnly /></label><button className="module-button module-button--secondary" type="button" onClick={() => void navigator.clipboard.writeText(link)}>Copy Link</button></div> : null}
     <h3>Invitation history</h3><label className="form-field">Invitation status<select value={filter} onChange={event => setFilter(event.target.value)}><option value="all">All statuses</option>{['pending', 'redeemed', 'expired', 'revoked', 'invalid'].map(state => <option key={state}>{state}</option>)}</select></label>

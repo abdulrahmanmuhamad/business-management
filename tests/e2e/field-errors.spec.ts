@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { actorContext, createHttpTenant, runtimePool } from './bm013-http-helpers';
+import { saveCashStart } from '../../packages/database/dist/index.js';
 
 // FX-02 / UX-07: a refused save names the person's own fields. The form marks them, moves focus to the first, keeps
 // every typed value, and lets the person fix it and send again.
@@ -59,6 +61,36 @@ test('a server mark never blocks trying again without editing', async ({ browser
     // Pressing Save again sends again (the server decides again); the browser does not swallow the attempt.
     await safeDrop(page).getByRole('button', { name: 'Save Safe Drop' }).click();
     await expect.poll(() => posts).toBe(2);
+    await context.close();
+  } finally { await pool.end(); }
+});
+
+test('a cash pickup refused because the money changed meanwhile marks the amount and keeps the typing', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const pool = runtimePool(), target = await createHttpTenant(pool, 'Field errors cash');
+  const [a = ''] = target.locations;
+  try {
+    await saveCashStart(pool, { sessionId: target.owner.sessionId, locationId: a, startDate: new Date().toISOString().slice(0, 10), ones: 25_000, weekend: 0,
+      expectedVersion: 0, reason: null });
+    const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+    await page.goto(`/cash?location=${a}`);
+    await page.getByRole('button', { name: "1's and 5's", exact: true }).click();
+    await page.getByRole('region', { name: "1's and 5's on hand" }).getByRole('button', { name: 'Record pickup' }).click();
+    const sheet = page.getByRole('dialog', { name: /Record pickup/u });
+    await sheet.getByText('Part of it', { exact: true }).click();
+    const amount = sheet.getByRole('textbox', { name: 'Amount', exact: true });
+    await amount.fill('200');
+    // Meanwhile someone else picks up $100 (only $150 is left on hand).
+    const headers = { 'content-type': 'application/json', origin: new URL(test.info().project.use.baseURL ?? 'http://localhost:3100').origin, 'idempotency-key': randomUUID() };
+    expect((await context.request.post('/api/v1/cash/pickups', { headers, data: { request_id: randomUUID(), location_id: a, kind: 'ones', cents: 10_000, full: false, note: null } })).ok()).toBe(true);
+    const reply = page.waitForResponse((response) => response.url().endsWith('/api/v1/cash/pickups') && response.request().method() === 'POST');
+    await sheet.getByRole('button', { name: 'Save pickup of $200.00' }).click();
+    const refused = await reply;
+    expect(refused.status()).toBe(422);
+    expect(await refused.json()).toMatchObject({ code: 'INVALID_FIELDS', fields: { cents: 'That is more than what is on hand.' } });
+    await expect(amount).toBeFocused();
+    await expect(amount).toHaveAttribute('aria-invalid', 'true');
+    await expect(amount).toHaveValue('200');
     await context.close();
   } finally { await pool.end(); }
 });

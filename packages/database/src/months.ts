@@ -65,6 +65,16 @@ async function call<T>(pool: DatabasePool, sql: string, values: readonly unknown
 export function readMonthsOverview(pool: DatabasePool, sessionId: string): Promise<MonthsOverview> {
   return call(pool, "SELECT bm.months_overview($1::uuid) AS value", [sessionId]);
 }
+/** FX-11: what is still missing in an open month, per location (the same rule the close applies). */
+export interface MonthChecklistLocation {
+  readonly location_id: string; readonly location_name: string; readonly closes_at: string; readonly reopened: boolean;
+  readonly pos: { readonly in_use: boolean | null; readonly not_sent: readonly string[]; readonly waiting: readonly string[]; readonly later: number };
+  readonly fuel: { readonly no_cost: readonly { readonly record_id: string; readonly business_date: string }[] };
+}
+export interface MonthChecklist { readonly month: string; readonly locations: readonly MonthChecklistLocation[] }
+export function readMonthChecklist(pool: DatabasePool, sessionId: string, month: string): Promise<MonthChecklist> {
+  return call(pool, "SELECT bm.month_preclose_checklist($1::uuid, $2::date) AS value", [sessionId, month]);
+}
 export function startMonthClosing(pool: DatabasePool, sessionId: string): Promise<{ readonly starts_with: string }> {
   return call(pool, "SELECT bm.month_close_start($1::uuid) AS value", [sessionId]);
 }

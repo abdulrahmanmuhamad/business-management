@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { authClient } from "../../lib/auth-client";
 import { apiGet, ApiRequestError, apiSend, idempotencyKey } from "../module-client-utils";
 import { useToast } from "../toast";
+import { MonthChecklist } from "./month-checklist";
 import { csvText } from "../../lib/csv-text";
 
 interface Cell {
@@ -160,6 +161,8 @@ export function MonthsClient() {
       <p>Months are not being closed for your business yet. Once you start, each month closes 36 hours after its last day, starting with {monthName(data.months[0]?.month ?? new Date().toISOString().slice(0, 7) + "-01")}.</p>
       <button type="button" className="months-button" disabled={busy} onClick={() => void start()}>Start closing months</button>
     </section> : null}
+    <MonthChecklist months={data.months.filter(month => month.cells.some(cell => !cell.closed || cell.reopening !== null)).map(month => month.month)}
+      monthName={month => monthName(month)} timezoneOf={id => data.locations.find(location => location.id === id)?.timezone ?? "America/New_York"} />
     <div className="months-layout">
       <div className="months-card months-table-card">
         <div className="months-scroll">

@@ -82381,6 +82381,181 @@
           }
         }
       }
+    },
+    "/months/checklist": {
+      "get": {
+        "description": "GET /months/checklist\n\nNeeds a signed-in session. The request must come from the app's own origin.\n\nServed by `apps/web/app/api/v1/months/checklist/route.ts`. Request and reply shapes are read from that code by scripts/api-contract-from-code.mjs.",
+        "x-bm-contract-level": "code",
+        "x-bm-source": "apps/web/app/api/v1/months/checklist/route.ts",
+        "x-bm-authority": [
+          "same-origin",
+          "session"
+        ],
+        "parameters": [
+          {
+            "name": "month",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeMonthChecklist"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "invalid",
+                        "invalid_request"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated/revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "unauthenticated"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Action denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "forbidden",
+                        "passkey"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or inaccessible object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "not_found"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict with the current version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "enum": [
+                        "copy_stuck",
+                        "not_closed"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "425": {
+            "description": "Not ready yet; try again shortly",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "const": "copy_pending"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -89311,6 +89486,109 @@
           "why"
         ],
         "x-bm-from-code": "packages/database/src/months.ts#MonthChange"
+      },
+      "CodeMonthChecklist": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string"
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodeMonthChecklistLocation"
+            }
+          }
+        },
+        "required": [
+          "month",
+          "locations"
+        ],
+        "x-bm-from-code": "packages/database/src/months.ts#MonthChecklist"
+      },
+      "CodeMonthChecklistLocation": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string"
+          },
+          "location_name": {
+            "type": "string"
+          },
+          "closes_at": {
+            "type": "string"
+          },
+          "reopened": {
+            "type": "boolean"
+          },
+          "pos": {
+            "type": "object",
+            "properties": {
+              "in_use": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "not_sent": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "waiting": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "later": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "in_use",
+              "not_sent",
+              "waiting",
+              "later"
+            ]
+          },
+          "fuel": {
+            "type": "object",
+            "properties": {
+              "no_cost": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "record_id": {
+                      "type": "string"
+                    },
+                    "business_date": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "record_id",
+                    "business_date"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "no_cost"
+            ]
+          }
+        },
+        "required": [
+          "location_id",
+          "location_name",
+          "closes_at",
+          "reopened",
+          "pos",
+          "fuel"
+        ],
+        "x-bm-from-code": "packages/database/src/months.ts#MonthChecklistLocation"
       },
       "CodeMonthCopyBrief": {
         "type": "object",

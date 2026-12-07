@@ -143,7 +143,8 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("2ba7a59732846697d9b9b49476ee22cd5b79c296bf1f87d23733a3f843f89934");
+      .toBe("50f746570a84dc4e6cec32a50429ad883e408ffece665ae0e20ee509e0926e74");
+    // Owner, 6 Dec 2026: live register connection (Settings → Register connection, POS → Live sales, /connector/*).
     // FX-04 (5 Dec 2026): the session switch also answers 503 when the database is unavailable.
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
     // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
@@ -165,7 +166,12 @@ describe("controlled enrollment OpenAPI contract", () => {
           // FX-08: setup readiness for a bounded list of locations.
           'get /setup-readiness',
           // OP-04: technical service state, attempt lookup and problem reports.
-          'get /platform/status','get /platform/request-traces','get /platform/problem-reports','post /me/problem-reports'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
+          'get /platform/status','get /platform/request-traces','get /platform/problem-reports','post /me/problem-reports',
+          // Owner, 6 Dec 2026: live register connection.
+          'get /locations/{locationId}/register-connections','post /locations/{locationId}/register-connections',
+          'put /locations/{locationId}/register-connections/{connectionId}','post /locations/{locationId}/register-connections/{connectionId}/pairing-code',
+          'post /locations/{locationId}/register-connections/{connectionId}/devices/{deviceId}/remove','get /locations/{locationId}/register-sales',
+          'post /connector/pair','get /connector/config','post /connector/heartbeat','post /connector/documents'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
         expect(before, `${method} ${path}`).toBeDefined();
         expect(before?.['x-bm-contract-level']==='inventory' || operation['x-bm-adopted-from-design']===true, `${method} ${path}`).toBe(true);
         expect(operation.operationId).toBe(before?.operationId);

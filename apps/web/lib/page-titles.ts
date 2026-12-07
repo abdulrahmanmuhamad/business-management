@@ -27,6 +27,7 @@ export function pageTitle(pathname: string, search: string, role: ShellRole): st
   if (pathname === "/administration") return query.get("screen") === "pattern" ? "Shift pattern" : administrationViews[query.get("view") ?? ""] ?? "Administration";
   if (pathname === "/operations/invoice") return "Delivery invoice";
   if (pathname === "/pos") return "POS reports";
+  if (pathname === "/pos/live") return "Live sales";
   if (pathname === "/my-entries") return "My entries";
   if (pathname === "/schedule") return employee ? "My schedule" : "Schedule";
   if (pathname === "/workforce") return employee ? "My hours" : "Hours";
@@ -34,6 +35,7 @@ export function pageTitle(pathname: string, search: string, role: ShellRole): st
   if (pathname === "/reports") return "Reports";
   if (pathname === "/settings") return "Location settings";
   if (pathname === "/settings/fuel") return "Fuel earnings";
+  if (pathname === "/settings/register") return "Register connection";
   if (pathname === "/workspace") return "My workspace";
   if (pathname === "/notifications") return "Notifications";
   if (pathname === "/account/security") return employee ? "My account" : "Account security";

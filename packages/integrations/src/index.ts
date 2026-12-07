@@ -23,3 +23,4 @@ export * from "./notifications.js";
 export * from "./quickbooks-journal.js";
 export * from "./quickbooks-client.js";
 export * from "./quickbooks-send.js";
+export * from "./register/index.js";

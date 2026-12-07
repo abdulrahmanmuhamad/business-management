@@ -92,6 +92,8 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
     ...(gas ? [['Fuel setup', 'Fuel types and tank capacities', '#fuel-setup'] as const] : []),
     // Owner, 19 Nov 2026: buy and sell, or a commission per gallon (Settings → Fuel).
     ...(gas ? [['How we earn from gas', 'Buy and sell, or commission per gallon', `/settings/fuel?location=${locationId}`] as const] : []),
+    // Owner, 6 Dec 2026: the store's register sends its sales live (Settings → Register connection).
+    ['Register connection', 'Live sales from the register through a store computer', `/settings/register?location=${locationId}`],
     // Owner, 21 Nov 2026: the Intuit app keys for the accountant's QuickBooks Online companies.
     ['QuickBooks', 'Your accountant sends closed months to QuickBooks', '/settings/quickbooks']
   ];

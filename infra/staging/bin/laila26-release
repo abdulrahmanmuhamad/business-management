@@ -49,6 +49,8 @@ case "$cmd" in
     echo "migration head: $(ls "$(src_dir "$sha")/packages/database/migrations" | grep -E '^[0-9]{3}_' | sort | tail -1)"
     ;;
   status)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/status.sh ;;
+  # OP-01: read-only recovery position (timers, newest sets and their markers, free space). Changes nothing.
+  recovery-status) sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/recovery-status.sh ;;
   backup)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/backup.sh; ls -1t /opt/laila26/backups | head -3 ;;
   verify-backup)
     sha="${1:-}"; sha_ok "$sha"; set_name="${2:-}"
@@ -60,5 +62,5 @@ case "$cmd" in
   preflight)    sha="${1:-}"; sha_ok "$sha"; in_release "$sha" env BM_STAGING_SECRETS_FILE="$SECRETS" bash infra/staging/bin/preflight.sh ;;
   deploy)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash infra/staging/bin/deploy.sh ;;
   health)       sha="${1:-}"; sha_ok "$sha"; in_release "$sha" bash -c 'bash infra/staging/bin/health-check.sh && bash infra/staging/bin/smoke-test.sh && bash infra/staging/bin/status.sh' ;;
-  *) die "usage: laila26-release {receive|status|backup|verify-backup|prune|build|preflight|deploy|health} <sha> [backup-set]" ;;
+  *) die "usage: laila26-release {receive|status|recovery-status|backup|verify-backup|prune|build|preflight|deploy|health} <sha> [backup-set]" ;;
 esac

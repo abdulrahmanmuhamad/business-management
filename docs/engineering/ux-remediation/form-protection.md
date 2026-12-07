@@ -51,4 +51,8 @@ Updated 2026-12-06. Rows follow `inventory.md`. Protections:
 - At most one unresolved save per author + location + form (migration 240).
 - A next save in the same scope waits for the previous outcome to be recorded, for at most 5 s.
 
+**When no recovery record can be kept:** if intent preparation answers 404, 422 or 400 (the author's scope is narrower than the
+write's own rule, for example an own-entry correction after leaving a location), the write is sent exactly as before and is simply
+not listed for recovery (D-UX-29).
+
 **What is still open:** guard / kept / draft on the dialog-heavy daily modules (corrections, lottery, fuel, EBT, POS/PNC, hours, team pay) and on consequential setup and schedule forms. Their original commands are protected (Recovery: Done), but unsent typing in those forms can still be lost when leaving.

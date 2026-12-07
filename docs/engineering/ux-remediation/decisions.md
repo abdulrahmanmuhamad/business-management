@@ -184,3 +184,50 @@ connectivity wording is accurate: saving needs a connection, a confirmed entry i
 is checked and finished without double posting. These checks do **not** establish screen-reader quality, large-text/zoom behaviour on
 real devices, soft-keyboard overlap, or home-screen launch on a real iPhone or Android. Those acceptance criteria stay **Blocked on real
 devices and testers** (FX-12/FX-13). English is the only shipped language; no translation was added.
+
+## D-UX-23 (follow-up program, 6 Dec 2026): PRs target main; stacked by content, not by base
+The first program stacked PR bases (`ux/fx-00` ← `ux/fx-01` ← …), and the PRs were merged into each other's branches, not main.
+That needed two extra PRs (#281, #282) to land on main. The follow-up PRs all target `main`. Where one needs another's migration
+number, it contains the earlier branch and says so. Merge order: #283 (R1, 240) → #284 (FX-02) → #285 (FX-06/07, 241) → #286
+(FX-11, 242) → the record PR. Each later diff then shrinks to its own change. The user's deploy instruction of 6 Dec covered
+staging for #264–#282. These PRs are drafts awaiting review.
+
+## D-UX-24 (R1): One unresolved save per author + location + form is a database rule
+The reported race was reproduced: two tabs with different keys could both pass a check-then-insert. A partial unique index on
+prepared intents makes the database the authority. The function turns the index violation into the same 409 the check gives, or
+converges for the same key. Pre-existing duplicates are not deleted or resolved: the earliest stays in the index and later ones are
+marked `scope_legacy`, still listed for checking. No money is touched. Separate entries with the same amount stay possible after
+resolution: this is not amount-based deduplication.
+
+## D-UX-25 (FX-02): Field problems are explained after the parser refuses, never instead of it
+Acceptance stays with the strict domain parsers. `*FieldProblems` functions run only on a refused body and name the person's own
+fields. Codes and statuses are unchanged; `fields` is additive in the contract. On the client, a server mark uses the browser's own
+validity message (announced, focusable) and is cleared on edit and before any new submit attempt, so it can never block a retry.
+Validation refusals show no support reference on screen (the person can fix them); the attempt is still traced.
+
+## D-UX-26 (FX-06/07): Recovery first for every money writer; typing protection where the form allows it
+Every inventory money writer now records its original command (method, path, body including cash/transfer `request_id`, key).
+That is the exactly-once guarantee and matters most. Guard/kept/draft typing protection was added where forms are named-field or
+sheet forms (Safe Drop, Payout, cash pickup, transfer, starting balance). The dialog-heavy daily modules keep recovery only for now,
+and `form-protection.md` lists each row. A next save in the same scope waits up to 5 s for the previous outcome to be recorded, so
+the one-unresolved rule never treats a finished save as uncertain. A record without a valid location id gets no intent rather than
+a failing preparation.
+
+## D-UX-27 (FX-11): The pre-close checklist uses the close rule's own projections
+The checklist reads `bm.acct_days` and `bm.acct_deliveries`, the same projections `bm.month_copy_missing` uses at close. What it
+lists is therefore exactly what would be flagged. A location that has never sent a POS day report is "not in use", not "missing";
+the close rule agrees. Visibility is the Months page's (`bm.month_owner_context`). PNC windows are not involved.
+
+## D-UX-28 (OP-01): Backups run with the running release's SHA; a read-only recovery-status step needs one helper reinstall
+Observed on staging: a backup run with a not-yet-deployed candidate SHA fails harmlessly, and the running SHA succeeds. The deploy
+user cannot read `/opt/laila26` beyond the release helper, so the read-only `recovery-status.sh` is offered as a helper step.
+Installing the helper is a root action on the host and stays with the owner.
+
+## D-UX-29 (FX-06/07 fixes from hosted CI): typing is never lost to the session hook; a missing recovery record never blocks a write
+- The form-session listener sits below React's root. Its first dirty-state update now runs after the event has finished dispatching,
+  so a controlled field keeps the value React is about to read. Before this, the first keystroke in a controlled form was lost
+  (hosted run 47735104346, starting balance saved $0; caught before merge).
+- The draft/intent scope (active assignment today) is narrower than some writers' own rules, for example own-entry corrections
+  within 36 h after leaving a location. When preparation answers 404, 422, or route 400, the write is sent exactly as before
+  and its own route decides; only the recovery list does not show it. A transport failure, 401, `intent_outstanding` and
+  `intent_changed` still stop the send.

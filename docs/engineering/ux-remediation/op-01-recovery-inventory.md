@@ -37,3 +37,40 @@ full-service RTO ≤ 4 h**.
 - Inspected: `infra/staging/**`, `docs/runbooks/staging-deployment.md`, `docs/runbooks/online-backup-engineering.md`.
 - Downloaded logs of GitHub Actions runs 47276876447 (backup) and 47277201285 (status) with read-only API access.
 - Did not run: any staging workflow (each needs the owner's environment approval), any host command, any provider call.
+
+## Observed 2026-12-06/07 (staging host, through the approved workflow; times UTC)
+
+Release running: `c78842d4a850a6fad3a80f9a93ae2964c0be1273` (migration head 239), deployed 2026-12-06 05:20–05:23 (runs 47612627313 deploy, 47612792037 health).
+
+| Item | Observed | Evidence (GitHub Actions run) |
+|---|---|---|
+| Services | caddy, postgres 18.6 (up 2 months), web, worker, all healthy; read-only migration head verified | 47735129625 `probe`, 47735163311 `status` (2026-12-07 ~02:20) |
+| Pre-upgrade set | `20261206T051929Z-3f8047655398` and deploy's own `20261206T052116Z-3f8047655398`, both authenticated with the offline identity | 47612493211, 47612627313 |
+| **Post-upgrade set** | `20261207T022316Z-c78842d4a850` (release c78842d4, head 239): writers stopped, captured, authenticated, **receipt recorded**. Backup step 02:23:09–02:24:33 (84 s, including quiescing the writers) | 47735231737 |
+| Same-host restore verification of that set | Disposable database restored and **authoritative evidence reconciliation passed**; plaintext and database removed afterwards. 1 restored file not referenced by the database (left by an earlier failed upload; reported, not deleted). Step 02:24:54–02:26:08 (74 s) | 47735427713 |
+| Running the backup step | Must use the SHA of the release that is **running** (a candidate's backup image checks for a migration head the database has not reached yet). Confirmed: the candidate-SHA attempt on 6 Dec failed without changing anything; the running-SHA attempts succeeded. | 47612318952 (fail), 47612493211, 47735231737 |
+| Host access from automation | The deploy user has **no passwordless sudo** except the release helper; timers, receipts directory, approvals and free space under `/opt/laila26` are not readable through `probe`. | 47735129625 |
+
+**Still unknown, needing root on the host:**
+- whether the daily backup and alert timers are installed and enabled, and when they last ran;
+- the full list and age of sets;
+- whether an off-host or owner-approved marker exists for any set;
+- free space;
+- custody of the offline identity.
+
+This PR adds a read-only `recovery-status` step to `laila26-release` and the staging workflow. It runs `infra/staging/bin/recovery-status.sh` as root and changes nothing.
+
+**Owner action, once:**
+1. run the `stage-helper` step;
+2. on the host, `sudo install -m 0755 ~/laila26-release.new /usr/local/sbin/laila26-release` after checking the printed sha256;
+3. run `recovery-status` with the running SHA.
+
+**Not evidence of:**
+- an off-host copy (none exists);
+- a separate-host recovery (none performed).
+
+The same-host restore above shows that the set is complete and readable. It does not show recovery after loss of the host.
+
+**Against targets:**
+- RPO: still not met. Manual or daily sets; the newest is from 2026-12-07 02:23, on the same host.
+- RTO: separate-host recovery is still unmeasured. On the same host, verification takes about 74 s for database plus files.

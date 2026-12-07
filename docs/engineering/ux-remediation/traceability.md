@@ -76,9 +76,9 @@ Not changed and not caused by this program; each passed on re-run or on the bran
 |---|---|---|---|---|---|
 | **FX-07 / R1** different-key race | Yes: migration 240, PR #283 | Reproduced before the fix (second prepare succeeded); 7 integration tests after; CI 47729843064 **success** | No | n/a | Merge, then deploy (lead/owner) |
 | FX-02 field errors | Yes for Safe Drop and Payout routes; shared client marking for any form; PR #284 | unit 23, e2e 2, contract recorder; CI 47735102068 **success** | No | n/a | Other money routes to send `fields` (engineering) |
-| FX-06 unfinished forms | Partly: Safe Drop, Payout, cash pickup, transfer, starting balance; PR #285 | e2e cash-recovery, form-sessions; CI (see final report) | No | n/a | Guard/kept typing on dialog modules, setup and schedule forms (engineering) |
-| FX-07 drafts and recovery | Yes for every inventory money writer (recovery); drafts where forms allow; PR #285 | integration recoverable-kinds 18; e2e lost cash pickup finished once with same key and `request_id` | No | n/a | Time logs, force clock-out (engineering) |
-| FX-11 pre-close checklist | Yes: migration 242, PR #286 | integration 5, e2e 1 | No | n/a | Merge/deploy (lead/owner) |
+| FX-06 unfinished forms | Partly: Safe Drop, Payout, cash pickup, transfer, starting balance; PR #285 | e2e cash-recovery, form-sessions; CI 47743922371 **success** | No | n/a | Guard/kept typing on dialog modules, setup and schedule forms (engineering) |
+| FX-07 drafts and recovery | Yes for every inventory money writer (recovery); drafts where forms allow; PR #285 | integration recoverable-kinds 18; e2e lost cash pickup finished once with same key and `request_id`; CI 47743922371 **success** | No | n/a | Time logs, force clock-out (engineering) |
+| FX-11 pre-close checklist | Yes: migration 242, PR #286 | integration 5, e2e 1; CI 47743989910 **success** | No | n/a | Merge/deploy (lead/owner) |
 | FX-12 phone and accessibility | Automated checks (5 Dec) and new panels at 390 px | e2e | Yes (5 Dec work in c78842d4) | **Blocked** | Real iPhone and Android, screen reader, large text, installed launch (owner: devices and testers) |
 | FX-13 first-use study | Kit ready | n/a | n/a | **Blocked** | 5–8 unfamiliar participants (owner) |
 | FX-14 integration and rollout | Staging deploy of c78842d4 (head 239) | Deploy/health green 6 Dec | Staging only | **Not started** | Merge #283→#287, CI on merged main, staging deploy (240–242), rollout to 7 locations, 2 close cycles and 1 payroll review (owner) |
@@ -94,3 +94,5 @@ Not changed and not caused by this program; each passed on re-run or on the bran
 - the first keystroke was lost in controlled forms using the session hook;
 - intent scope narrower than the own-entry correction rule;
 - the shared error-envelope check needed the new `fields`.
+
+Hosted CI on the final heads: #283 47729843064, #284 47735102068, #285 47743922371, #286 47743989910, #287 47743996900, all **success**.

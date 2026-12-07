@@ -241,3 +241,8 @@ Installing the helper is a root action on the host and stays with the owner.
   location where the author has worked, and the author still sees them in "Saves to check". Every other form keeps the
   current-authority rule, so nothing is listed once access ends.
 - The write's own route still decides on every send; the record only holds the author's own command.
+
+## D-UX-31 (7 Dec 2026): a support session keeps no typing
+- Forms kept in this app session (`KeptForm`, `useKeptForm`) keep nothing under a support session. A support administrator acts
+  for the business only on the screen in front of them, and a location switch discards what was typed. This is the existing R1
+  rule (`bm025b-support-expiry`), now held for every kept form, including the setup cards that were already kept.

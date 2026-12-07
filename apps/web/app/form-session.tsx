@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useSupportAuthority } from "./support-context";
 
 /**
  * FX-06 / UX-02: unfinished forms survive navigation inside the app.
@@ -115,7 +116,10 @@ async function draftRequest(method: "GET" | "PUT" | "DELETE", url: string, body?
 export function useFormSession(form: RefObject<HTMLFormElement | null>, options: {
   readonly kind: string; readonly scope: { readonly locationId: string; readonly date?: string | undefined }; readonly fields: readonly string[] | "named"; readonly label: string;
   readonly persist?: boolean;
+  /** Keep nothing (a support session: typing never outlives its screen, D-UX-31). */
+  readonly off?: boolean;
 }): FormSessionState & { readonly discard: () => void } {
+  const off = options.off === true;
   const key = formScopeKey(options.kind, options.scope);
   const [state, setState] = useState<FormSessionState>({ restored: false, dirty: false });
   const fields = useRef(options.fields), label = useRef(options.label);
@@ -126,7 +130,7 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
   useEffect(() => { fields.current = options.fields; label.current = options.label; });
   useEffect(() => {
     const element = form.current;
-    if (element === null) return;
+    if (element === null || off) return;
     let live = true;
     revision.current = 0; stopped.current = false;
     const previous = kept.get(key);
@@ -200,7 +204,7 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
     element.addEventListener("reset", cleared);
     return () => { live = false; window.clearTimeout(timer.current); const entry = kept.get(key); if (entry !== undefined) entry.mounted = false; window.clearTimeout(second); element.removeEventListener("input", capture); element.removeEventListener("change", capture); element.removeEventListener("reset", cleared); };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the scope is in `key`; options are read through refs
-  }, [form, key, persist, url]);
+  }, [form, key, persist, url, off]);
   // Discarding removes only unsent typing; it never cancels anything already saved.
   const discard = () => { form.current?.reset(); kept.delete(key); setState({ restored: false, dirty: false }); notify(); };
   return { ...state, discard };
@@ -317,7 +321,9 @@ export function LeaveGuardProvider({ children }: { readonly children: ReactNode 
 export function useKeptForm(form: RefObject<HTMLFormElement | null>, options: { readonly kind: string; readonly path: string; readonly date?: string | undefined; readonly record?: string | undefined; readonly label: string }) {
   const locationId = /\/api\/v1\/locations\/([0-9a-f-]{36})(?:\/|$)/iu.exec(options.path)?.[1] ?? "";
   const kind = `${options.kind}:${options.record ?? "new"}`, scope = { locationId, date: options.date };
-  const session = useFormSession(form, { kind, scope, fields: "named", label: options.label });
+  // A support session keeps nothing: the person acts for the business only on this screen.
+  const support = useSupportAuthority() !== undefined;
+  const session = useFormSession(form, { kind, scope, fields: "named", label: options.label, off: support });
   return { session, cancel: () => forgetKept(kind, scope, false), saved: () => forgetKept(kind, scope, false) };
 }
 

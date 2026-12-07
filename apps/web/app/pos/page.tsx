@@ -33,7 +33,7 @@ async function PosForLocation({ current, locationId, locationName, query }: {
   const date = query.date !== undefined && DATE.test(query.date) && query.date <= today ? query.date : today;
   const tab = query.tab === "day" || query.tab === "tills" ? query.tab : undefined;
   return <div className="module-stack">
-    <section className="module-hero"><p className="module-eyebrow">POS</p><h1>POS reports</h1><p>{locationName}</p></section>
+    <section className="module-hero"><p className="module-eyebrow">POS</p><h1>POS reports</h1><p>{locationName} · <a className="text-link" href={`/pos/live?location=${locationId}`}>Live sales from the register</a></p></section>
     <PosReports key={`${locationId}:${date}`} locationId={locationId} locationName={locationName} date={date} standalone
       {...(tab === undefined ? {} : { initialTab: tab })} {...(query.doc !== undefined && UUID.test(query.doc) ? { focusDoc: query.doc } : {})} />
   </div>;

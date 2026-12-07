@@ -1,0 +1,48 @@
+/* Settings → Register connection and POS → Live sales (owner, 6 Dec 2026). */
+.register-steps ol, .register-checklist ol { margin: 0.5rem 0 0.75rem 1.25rem; display: grid; gap: 0.4rem; }
+.register-systems { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.75rem; margin: 0.75rem 0 1rem; }
+.register-system { display: grid; gap: 0.3rem; text-align: start; padding: 0.9rem 1rem; border: 1px solid var(--border, #d0d5dd); border-radius: 0.75rem; background: var(--surface, #fff); color: inherit; cursor: pointer; }
+.register-system small { color: var(--muted, #667085); }
+.register-system.is-selected { border-color: var(--accent, #2563eb); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #2563eb) 25%, transparent); }
+.register-collectors { border: 0; padding: 0; margin: 0 0 1rem; display: grid; gap: 0.5rem; }
+.register-collector { display: flex; gap: 0.6rem; align-items: flex-start; }
+.register-collector span { display: grid; gap: 0.15rem; }
+.register-collector small { color: var(--muted, #667085); }
+.register-checklist { background: var(--surface-muted, #f8fafc); border-radius: 0.75rem; padding: 0.75rem 1rem; margin-bottom: 1rem; }
+.register-checklist h3 { margin: 0; font-size: 1rem; }
+.register-connection__head { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
+.register-connection__head h2, .register-connection__head p { margin: 0; }
+.register-pill { display: inline-block; padding: 0.2rem 0.65rem; border-radius: 999px; font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.register-pill--ok { background: #dcfce7; color: #166534; }
+.register-pill--warn { background: #fef3c7; color: #92400e; }
+.register-pill--bad { background: #fee2e2; color: #991b1b; }
+.register-pill--idle { background: #e5e7eb; color: #374151; }
+.register-progress { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; margin: 0.75rem 0; }
+.register-progress li { padding: 0.25rem 0.6rem; border-radius: 0.5rem; background: var(--surface-muted, #f1f5f9); color: var(--muted, #667085); font-size: 0.9rem; }
+.register-progress li.is-done { color: #166534; background: #dcfce7; }
+.register-facts { margin: 0.25rem 0 0.75rem; }
+.register-block { border-top: 1px solid var(--border, #e4e7ec); padding-top: 0.75rem; margin-top: 0.75rem; }
+.register-block h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+.register-devices { list-style: none; padding: 0; margin: 0 0 0.75rem; display: grid; gap: 0.5rem; }
+.register-devices li { display: flex; gap: 0.6rem; align-items: center; }
+.register-devices li > span:nth-child(2) { display: grid; flex: 1; }
+.register-devices small { color: var(--muted, #667085); }
+.register-dot { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: #9ca3af; flex: none; }
+.register-dot.is-on { background: #16a34a; }
+.register-pairing { border: 1px dashed var(--border, #d0d5dd); border-radius: 0.75rem; padding: 0.9rem 1rem; display: grid; gap: 0.4rem; }
+.register-pairing h3 { margin: 0.5rem 0 0; font-size: 1rem; }
+.register-code { font: 700 2rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.15em; margin: 0; }
+.register-command { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.register-command code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 0.5rem 0.6rem; border-radius: 0.5rem; background: #0f172a; color: #e2e8f0; font-size: 0.85rem; }
+.register-activity { list-style: none; padding: 0; display: grid; gap: 0.3rem; font-size: 0.9rem; }
+.register-activity time { color: var(--muted, #667085); margin-inline-end: 0.4rem; }
+.field-error { color: #b42318; }
+.register-live__totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem; }
+.register-live__totals div { padding: 0.75rem 0.9rem; border-radius: 0.75rem; background: var(--surface-muted, #f8fafc); }
+.register-live__totals strong { display: block; font-size: 1.35rem; }
+.register-live__totals small { color: var(--muted, #667085); }
+.register-live__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
+.register-live table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.register-live th, .register-live td { text-align: start; padding: 0.35rem 0.4rem; border-bottom: 1px solid var(--border, #eef0f3); }
+.register-live td.num, .register-live th.num { text-align: end; font-variant-numeric: tabular-nums; }
+.register-live__bar { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }

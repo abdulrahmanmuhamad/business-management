@@ -282,7 +282,7 @@ export function intentFor(kind: string, path: string): SendOptions | undefined {
 const resolving = new Map<string, Promise<void>>();
 const scopeOf = (intent: NonNullable<SendOptions["intent"]>) => `${intent.locationId}\0${intent.kind}`;
 
-async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method: string, path: string, body: unknown, key: string, confirmLarge: boolean): Promise<string> {
+async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method: string, path: string, body: unknown, key: string, confirmLarge: boolean): Promise<string | null> {
   const earlier = resolving.get(scopeOf(intent));
   if (earlier !== undefined) await Promise.race([earlier, new Promise((resolve) => setTimeout(resolve, 5000))]);
   const requestId = attemptId();
@@ -294,6 +294,11 @@ async function prepareIntent(intent: NonNullable<SendOptions["intent"]>, method:
     throw new ApiRequestError("Not sent: the app could not reach the server, so nothing was saved. Check your connection and try again.", 0, { requestId, method: "GET", serverMessage: "Not sent." });
   }
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+  // No recovery record can be kept for this write here (the author's draft/intent scope is narrower than the write's own
+  // rule: an own-entry correction after leaving a location, a form kind an older server does not list yet). The write
+  // is sent exactly as before and its own route decides; only the after-the-fact recovery list does not show it.
+  // Every other refusal (signed out, an earlier save still unresolved, a changed command under the same key) stops it.
+  if (response.status === 404 || response.status === 422 || (response.status === 400 && payload.code === "INVALID_REQUEST")) return null;
   if (!response.ok) throw replyError(response, { ...payload, message: `Not sent: ${typeof payload.message === "string" ? payload.message : "the save could not be prepared."}` }, "GET", requestId);
   return String(payload.id);
 }

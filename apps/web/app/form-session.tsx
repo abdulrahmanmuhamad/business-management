@@ -162,7 +162,9 @@ export function useFormSession(form: RefObject<HTMLFormElement | null>, options:
       touched = true;
       const values = readFields(element, fields.current);
       kept.set(key, { values, dirty: true, updatedAt: Date.now(), persisted: false, label: label.current, mounted: true });
-      setState(current => current.dirty ? current : { ...current, dirty: true });
+      // After the event has finished dispatching: this listener sits below React's root, so a re-render here would reset a
+      // controlled input to its old state before React's own onChange reads the new value (the first keystroke was lost).
+      window.setTimeout(() => { if (live) setState(current => current.dirty ? current : { ...current, dirty: true }); }, 0);
       notify();
       if (persist && !stopped.current) { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { void save(); }, 1200); }
     };

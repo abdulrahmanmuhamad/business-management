@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { RegisterConnection, RegisterPage } from '@bm/database';
 import { apiGet, apiSend, idempotencyKey } from '../../module-client-utils';
 import { useConfirm } from '../../confirm-dialog';
+import { KeptForm } from '../../form-session';
 import { useToast } from '../../toast';
 import { checkSettings, collectorOf, defaultValues, systemById, type CollectorDef, type SystemDef } from '../../../lib/register-catalog';
 
@@ -137,7 +138,7 @@ function NewConnection({ url, catalog, onDone, onCancel }: {
       <button type="button" role="radio" aria-checked={systemId === s.id} key={s.id} className={`register-system${systemId === s.id ? ' is-selected' : ''}`} onClick={() => pickSystem(s)}>
         <strong>{s.name}</strong><small>{s.summary}</small>{s.status === 'planned' && <span className="register-pill register-pill--idle">Coming soon</span>}
       </button>)}</div>
-    {system && collector && <form className="module-form settings-form" onSubmit={(e) => void save(e)} noValidate>
+    {system && collector && <KeptForm kind="setup.register" locationId={/locations\/([0-9a-f-]{36})/u.exec(url)?.[1] ?? ''} record={`new-${system.id}`} label="Register connection" className="module-form settings-form" onSubmit={(e) => void save(e)} noValidate>
       <RegisterSteps system={system} />
       {system.collectors.length > 1 && <fieldset className="register-collectors"><legend>How the store computer reaches the files</legend>
         {system.collectors.map((c) => <label key={c.id} className="register-collector"><input type="radio" name="collector" checked={collectorId === c.id} onChange={() => pickCollector(c.id)} />
@@ -151,7 +152,7 @@ function NewConnection({ url, catalog, onDone, onCancel }: {
         <button className="module-button" disabled={busy}>{busy ? 'Saving…' : 'Save and continue'}</button>
         {onCancel && <button type="button" className="module-button module-button--secondary" onClick={onCancel} disabled={busy}>Cancel</button>}
       </div>
-    </form>}
+    </KeptForm>}
   </section>;
 }
 
@@ -251,7 +252,7 @@ function EditConnection({ url, connection: c, system, onDone, onCancel }: {
       setMessage(e instanceof Error ? e.message : 'Could not save.');
     } finally { setBusy(false); }
   }
-  return <form className="module-form settings-form" onSubmit={(e) => void save(e)} noValidate>
+  return <KeptForm kind="setup.register" locationId={/locations\/([0-9a-f-]{36})/u.exec(url)?.[1] ?? ''} record={c.id} label="Register connection" className="module-form settings-form" onSubmit={(e) => void save(e)} noValidate>
     {system.collectors.length > 1 && <fieldset className="register-collectors"><legend>How the store computer reaches the files</legend>
       {system.collectors.map((x) => <label key={x.id} className="register-collector"><input type="radio" name={`collector-${c.id}`} checked={collectorId === x.id}
         onChange={() => { setCollectorId(x.id); setValues(x.id === c.collector ? valuesOf(c) : defaultValues(x)); setBad([]); }} />
@@ -264,7 +265,7 @@ function EditConnection({ url, connection: c, system, onDone, onCancel }: {
       <button className="module-button" disabled={busy}>{busy ? 'Saving…' : 'Save details'}</button>
       <button type="button" className="module-button module-button--secondary" onClick={onCancel} disabled={busy}>Cancel</button>
     </div>
-  </form>;
+  </KeptForm>;
 }
 
 function Copy({ text }: { readonly text: string }) {

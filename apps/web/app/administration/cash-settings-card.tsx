@@ -49,11 +49,11 @@ export function CashSettingsCard({ locationId, locationName }: { readonly locati
     <h2 id={`cash-settings-${locationId}`}>Cash alerts and names · {locationName}</h2>
     <p className="field-note">Owners and managers are told when someone else records a Safe Drop or Payout above this amount. The notice never shows the amount.</p>
     <label className="toggle-field"><input type="checkbox" name="alert_enabled" defaultChecked={settings.alert_enabled === true} /> Tell me about large Safe Drops and Payouts</label>
-    <label className="form-field">Alert when above (USD)<input name="alert_over" inputMode="decimal" defaultValue={dollars(settings.alert_over_minor_units)} /></label>
+    <label className="form-field">Alert when above (USD)<input name="alert_over" data-request-field="alert_over_minor_units" inputMode="decimal" defaultValue={dollars(settings.alert_over_minor_units)} /></label>
     <p className="field-note">Category names show on the Operations page, the employee home and reports. Leave a name empty to use the standard one.</p>
-    <label className="form-field">Name for PNC Safe<input name="pnc_safe" maxLength={40} placeholder={defaultCashLabels.pnc_safe} defaultValue={named(settings.labels.pnc_safe, defaultCashLabels.pnc_safe)} /></label>
-    <label className="form-field">Name for the second safe category<input name="reg_safe" maxLength={40} placeholder={defaultCashLabels.reg_safe} defaultValue={named(settings.labels.reg_safe, defaultCashLabels.reg_safe)} /></label>
-    <label className="form-field">Name for cash kept outside the safes<input name="liquid_cash" maxLength={40} placeholder={defaultCashLabels.liquid_cash} defaultValue={named(settings.labels.liquid_cash, defaultCashLabels.liquid_cash)} /></label>
+    <label className="form-field">Name for PNC Safe<input name="pnc_safe" data-request-field="pnc_safe_label" maxLength={40} placeholder={defaultCashLabels.pnc_safe} defaultValue={named(settings.labels.pnc_safe, defaultCashLabels.pnc_safe)} /></label>
+    <label className="form-field">Name for the second safe category<input name="reg_safe" data-request-field="reg_safe_label" maxLength={40} placeholder={defaultCashLabels.reg_safe} defaultValue={named(settings.labels.reg_safe, defaultCashLabels.reg_safe)} /></label>
+    <label className="form-field">Name for cash kept outside the safes<input name="liquid_cash" data-request-field="liquid_cash_label" maxLength={40} placeholder={defaultCashLabels.liquid_cash} defaultValue={named(settings.labels.liquid_cash, defaultCashLabels.liquid_cash)} /></label>
     <button className="module-button" disabled={busy}>Save</button>
     {message !== '' && <p role="status">{message}</p>}
     <LastChanged locationId={locationId} box="cash_settings" />

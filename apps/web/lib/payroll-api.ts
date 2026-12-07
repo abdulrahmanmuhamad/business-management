@@ -105,6 +105,23 @@ export function parseRepaymentReversal(value: unknown) {
   return body !== null && reason(body.reason) ? { reason: (body.reason as string).trim() } : null;
 }
 
+/**
+ * FX-02: which of the sender's own fields make a payroll body unreadable, with a message for each. Only fields a person
+ * types or chooses are named; a malformed body (wrong keys, ids, versions) stays a plain refusal.
+ */
+const MONEY_PROBLEM = "Enter an amount above $0.00.", NOTE_PROBLEM = "Use 4,000 characters or fewer.";
+export function payrollFieldProblems(parser: (value: unknown) => unknown, value: unknown): Record<string, string> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return {};
+  const body = value as Record<string, unknown>, problems: Record<string, string> = {};
+  const amount = (name: string) => { if (money(body[name]) === null || (money(body[name])?.minorUnits ?? "0") === "0") problems[name] = MONEY_PROBLEM; };
+  if (parser === parseAdvanceCreate) { amount("requested_amount"); if (!date(body.requested_date)) problems.requested_date = "Enter a valid date."; }
+  if (parser === parseManagerAdvanceCreate || parser === parsePayAllocation || parser === parseRepaymentCreate) amount("amount");
+  if (parser === parseRepaymentCreate && !instant(body.actual_repayment_at)) problems.actual_repayment_at = "Enter a valid date and time.";
+  if ([parseAdvanceCreate, parseManagerAdvanceCreate, parseAdvanceDecision, parseAdvanceCancellation].includes(parser as never) && !note(body.notes)) problems.notes = NOTE_PROBLEM;
+  if (parser === parseRepaymentReversal && !reason(body.reason)) problems.reason = "Give a reason (up to 4,000 characters).";
+  return problems;
+}
+
 export const payrollJsonRequest = isScheduleJsonRequest;
 export const readPayrollJson = readScheduleJson;
 export const payrollIdempotencyKey = scheduleIdempotencyKey;
@@ -129,8 +146,9 @@ export function uuidString(value: string): string | null { return UUID.test(valu
 export function payrollError(code: "INVALID_REQUEST" | "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" |
   "IDEMPOTENCY_CONFLICT" | "STATE_CONFLICT" | "INVALID_FIELDS" | "RATE_LIMITED" | "UNAVAILABLE",
   status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 503, message: string,
-  headers: Readonly<Record<string, string>> = {}) {
-  return Response.json({ code, request_id: randomUUID(), message }, { status, headers: { ...PRIVATE_HEADERS, ...headers } });
+  headers: Readonly<Record<string, string>> = {}, fields?: Readonly<Record<string, string>>) {
+  return Response.json({ code, request_id: randomUUID(), message, ...(fields !== undefined && Object.keys(fields).length > 0 ? { fields } : {}) },
+    { status, headers: { ...PRIVATE_HEADERS, ...headers } });
 }
 export function payrollSuccess(value: unknown, status = 200) {
   return Response.json(value, { status, headers: { ...PRIVATE_HEADERS, "x-request-id": randomUUID() } });

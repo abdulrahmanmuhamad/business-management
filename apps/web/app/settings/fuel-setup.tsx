@@ -1,4 +1,5 @@
 'use client';
+import { KeptForm } from '../form-session';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 import { useToast } from '../toast';
@@ -49,14 +50,14 @@ function FuelSetupForm({ root, data, onSaved }: { readonly root: string; readonl
     } catch (error) { setMessage(error instanceof Error ? error.message : 'The fuel setup could not be saved.'); }
     finally { setBusy(false); }
   }
-  const size = (product: FuelProduct, disabled = false) => <input aria-label={`${PRODUCT_LABEL[product]} tank size`} inputMode="numeric" autoComplete="off"
+  const size = (product: FuelProduct, disabled = false) => <input aria-label={`${PRODUCT_LABEL[product]} tank size`} name={`size_${product}`} inputMode="numeric" autoComplete="off"
     className="fuel-setup__size" value={sizes[product]} disabled={disabled} onChange={(event) => setSizes((current) => ({ ...current, [product]: event.target.value }))} />;
   const started = (['regular', 'premium', 'diesel', 'mid'] as const).flatMap((product) => {
     const start = data.starts.find((item) => item.product === product);
     return start ? [`${PRODUCT_LABEL[product]} ${gallons(start.opening)} gal`] : [];
   });
   const firstStart = [...data.starts].sort((a, b) => a.start_date.localeCompare(b.start_date))[0];
-  return <form id="fuel-setup" className="fuel-setup module-stack" onSubmit={(event) => void save(event)}>
+  return <KeptForm kind="setup.fuel" locationId={/locations\/([0-9a-f-]{36})/u.exec(root)?.[1] ?? ''} label="Fuel setup" id="fuel-setup" className="fuel-setup module-stack" onSubmit={(event) => void save(event)}>
     <div className="fuel-setup__head"><h2>Fuel setup</h2><span className="field-note">Owner and managers only</span></div>
     <section className="module-card" aria-labelledby="fuel-setup-tanks">
       <h3 id="fuel-setup-tanks">Fuel types and tanks</h3>
@@ -65,7 +66,7 @@ function FuelSetupForm({ root, data, onSaved }: { readonly root: string; readonl
         <span className="fuel-setup__col">Fuel type</span><span className="fuel-setup__col">Tank size (gallons)</span><span />
         <span className="fuel-setup__type"><input type="checkbox" checked disabled aria-label="Regular (always on)" /> Regular</span>{size('regular')}<span className="field-note">Always on</span>
         <span className="fuel-setup__type"><input type="checkbox" checked disabled aria-label="Premium (always on)" /> Premium</span>{size('premium')}<span className="field-note">Always on</span>
-        <label className="fuel-setup__type"><input type="checkbox" checked={diesel} onChange={(event) => setDiesel(event.target.checked)} /> Diesel</label>
+        <label className="fuel-setup__type"><input type="checkbox" name="diesel" checked={diesel} onChange={(event) => setDiesel(event.target.checked)} /> Diesel</label>
         {size('diesel', !diesel)}<span className="field-note">Unticking hides Diesel from now on; its saved history stays.</span>
       </div>
     </section>
@@ -91,5 +92,5 @@ function FuelSetupForm({ root, data, onSaved }: { readonly root: string; readonl
       <button type="submit" className="module-button" disabled={busy}>Save fuel setup</button>
     </div>
     {message && <p className="module-message module-message--error" role="alert">{message}</p>}
-  </form>;
+  </KeptForm>;
 }

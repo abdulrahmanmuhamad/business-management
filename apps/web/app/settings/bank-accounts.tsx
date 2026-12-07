@@ -1,4 +1,5 @@
 'use client';
+import { KeptForm } from '../form-session';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ApiRequestError, apiGet, apiSend, idempotencyKey } from '../module-client-utils';
 import { useToast } from '../toast';
@@ -49,10 +50,10 @@ export function BankAccounts({ locationId }: { readonly locationId: string }) {
       <button type="button" className="text-link" disabled={busy} onClick={() => void write({ account_id: item.id, bank_name: item.bank_name, account_type: item.account_type, account_number: item.number ?? '', active: !item.active },
         item.active ? 'Bank account archived.' : 'Bank account restored.')}>{item.active ? 'Archive' : 'Restore'}</button>
     </li>)}</ul>}
-    <form className="module-form" onSubmit={submit}>
+    <KeptForm kind="setup.bank-account" locationId={locationId} label="New bank account" className="module-form" onSubmit={submit}>
       <h3>{editing ? 'Change bank account' : 'Add a bank account'}</h3>
-      <label className="form-field">Bank name<input required maxLength={80} value={name} placeholder="e.g. Bank of America" onChange={(event) => setName(event.target.value)} /></label>
-      <label className="form-field">Account type<select value={type} onChange={(event) => setType(event.target.value as Account['account_type'])}>
+      <label className="form-field">Bank name<input required name="bank_name" maxLength={80} value={name} placeholder="e.g. Bank of America" onChange={(event) => setName(event.target.value)} /></label>
+      <label className="form-field">Account type<select name="account_type" value={type} onChange={(event) => setType(event.target.value as Account['account_type'])}>
         {TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
       <label className="form-field">Account number<input required inputMode="numeric" autoComplete="off" value={number} placeholder="Digits only" onChange={(event) => setNumber(event.target.value)} /></label>
       <p className="field-note">Only the owner sees the full number. Every list shows the last 4 digits. An account can be archived but never deleted, so old transfers stay readable.</p>
@@ -61,6 +62,6 @@ export function BankAccounts({ locationId }: { readonly locationId: string }) {
         {editing && <button type="button" className="module-button module-button--secondary" disabled={busy} onClick={reset}>Cancel</button>}
       </div>
       {message && <p className="module-message module-message--error" role="alert">{message}</p>}
-    </form>
+    </KeptForm>
   </section>;
 }

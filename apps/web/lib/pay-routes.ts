@@ -8,18 +8,28 @@ import { idempotencyKey, requireSameOrigin, requireSameOriginRead, uuidString } 
 import { consumeBusinessMutationRateLimit, consumeBusinessReadRateLimit } from "./business-rate-limit";
 import { posJsonRequest, readPosJson } from "./pos-api";
 import { authenticatedContext, policyPool } from "./server-context";
+import { fieldMessage, fieldProblems, type FieldRule } from "./field-checks";
 
 /** Pay redesign (owner, 14 Nov 2026), migration 142. Routes under /api/v1/pay and /api/v1/locations/:id/pay-settings. */
 const headers = { "cache-control": "no-store, private", pragma: "no-cache" };
 const success = (value: unknown, status = 200) => Response.json(value, { status, headers });
-const error = (code: string, status: number, message = "Pay is unavailable right now.") => success({ code, request_id: randomUUID(), message }, status);
+const error = (code: string, status: number, message = "Pay is unavailable right now.", fields?: Readonly<Record<string, string>>) =>
+  success({ code, request_id: randomUUID(), message, ...(fields !== undefined && Object.keys(fields).length > 0 ? { fields } : {}) }, status);
 const invalid = () => error("INVALID_REQUEST", 400, "Check the values and try again.");
+/** FX-02: a refusal that names the fields; 400 with the problems, so the form marks them. */
+const invalidFields = (problems: Readonly<Record<string, string>>) => Object.keys(problems).length === 0 ? null : error("INVALID_REQUEST", 400, fieldMessage(problems), problems);
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const isDate = (value: unknown): value is string => typeof value === "string" && DATE.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
   new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 const isId = (value: unknown): value is string => typeof value === "string" && uuidString(value) !== null;
 const minor = (value: unknown): value is string => typeof value === "string" && /^\d{1,13}$/u.test(value);
 const frequencies: readonly PayFrequency[] = ["weekly", "biweekly", "semimonthly", "monthly"];
+const MONEY: FieldRule = [minor, "Enter an amount in dollars and cents."];
+const PAY_DATE: FieldRule = [isDate, "Enter a valid date."];
+const CHECK_NUMBER: FieldRule = [(v) => v === null || (typeof v === "string" && v.length <= 40), "Use 40 characters or fewer."];
+const EVIDENCE: FieldRule = [(v) => Array.isArray(v) && v.length <= 5 && v.every(isId), "Attach at most 5 photos."];
+const WEEKDAY: FieldRule = [(v) => v === null || (Number.isSafeInteger(v) && Number(v) >= 1 && Number(v) <= 7), "Choose a day of the week."];
+const FREQUENCY: FieldRule = [(v) => v === null || frequencies.includes(v as PayFrequency), "Choose how often this person is paid."];
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value: object, expected: string, optional = "") => {
   const allowed = new Set(optional.split(",").filter(Boolean));
@@ -29,12 +39,12 @@ const keys = (value: object, expected: string, optional = "") => {
 function refused(value: unknown): Response {
   const code = databaseErrorCode(value), constraint = databaseErrorConstraint(value);
   const detail = typeof (value as { detail?: unknown } | null)?.detail === "string" ? (value as { detail: string }).detail : undefined;
-  if (constraint === "pay_more_than_due") return error("STATE_CONFLICT", 409, "That is more than is still due for this pay period. Reload and check the amount.");
-  if (constraint === "pay_advance_overage") return error("STATE_CONFLICT", 409, "That is more than is left on the advance.");
+  if (constraint === "pay_more_than_due") return error("STATE_CONFLICT", 409, "That is more than is still due for this pay period. Reload and check the amount.", { amount_minor: "More than is still due for this pay period." });
+  if (constraint === "pay_advance_overage") return error("STATE_CONFLICT", 409, "That is more than is left on the advance.", { advance_minor: "More than is left on the advance.", amount_minor: "More than is left on the advance." });
   if (constraint === "pay_advance_not_open") return error("STATE_CONFLICT", 409, "This advance is not open any more. Reload.");
-  if (constraint === "pay_rate_closed_month") return error("STATE_CONFLICT", 409, `This rate would change ${detail ?? "a closed month"}. The owner reopens it first (Reports, Months).`);
+  if (constraint === "pay_rate_closed_month") return error("STATE_CONFLICT", 409, `This rate would change ${detail ?? "a closed month"}. The owner reopens it first (Reports, Months).`, { effective_from: "This date falls in a closed month." });
   if (constraint === "pay_closed_month_effect") return error("STATE_CONFLICT", 409, payClosedMonthMessage(detail ?? "a closed month"));
-  if (constraint === "pay_not_a_period") return error("INVALID_FIELDS", 422, "That is not one of this person's pay periods. Reload and pick the period again.");
+  if (constraint === "pay_not_a_period") return error("INVALID_FIELDS", 422, "That is not one of this person's pay periods. Reload and pick the period again.", { from: "Not one of this person's pay periods.", period_date: "Not one of this person's pay periods." });
   if (constraint === "pay_period_overlaps_paid") return error("STATE_CONFLICT", 409, "Part of this period was already paid under the old pay schedule. Ask the owner.");
   if (constraint === "pay_needs_schedule") return error("STATE_CONFLICT", 409, "This person has no pay schedule yet. Ask the owner to set one in Team Pay.");
   if (constraint === "pay_settings_version_conflict") return error("STATE_CONFLICT", 409, "Someone else changed these settings. Reload and try again.");
@@ -90,14 +100,14 @@ export async function payRecordPOST(request: Request) {
   const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
   const key = idempotencyKey(request), input = await body(request);
   if (key === null || input === null || !keys(input, "advance_id,advance_minor,amount_minor,check_number,employee_location_id,evidence_ids,from,method,through") ||
-      !isId(input.employee_location_id) || !isDate(input.from) || !isDate(input.through) || !minor(input.amount_minor) ||
-      !(input.method === null || input.method === "Cash" || input.method === "Check") ||
-      !(input.check_number === null || (typeof input.check_number === "string" && input.check_number.length <= 40)) ||
-      !Array.isArray(input.evidence_ids) || input.evidence_ids.length > 5 || !input.evidence_ids.every(isId) ||
-      !(input.advance_id === null || isId(input.advance_id)) || !(input.advance_minor === null || minor(input.advance_minor))) return invalid();
+      !isId(input.employee_location_id) || !(input.advance_id === null || isId(input.advance_id))) return invalid();
+  const problems = invalidFields(fieldProblems(input, { from: PAY_DATE, through: PAY_DATE, amount_minor: MONEY, check_number: CHECK_NUMBER, evidence_ids: EVIDENCE,
+    method: [(v) => v === null || v === "Cash" || v === "Check", "Choose Cash or Check."],
+    advance_minor: [(v) => v === null || minor(v), "Enter the advance amount in dollars and cents."] }));
+  if (problems !== null) return problems;
   try {
-    return success(await recordPay(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: input.employee_location_id, from: input.from, through: input.through,
-      amountMinor: input.amount_minor, method: input.method as "Cash" | "Check" | null, checkNumber: input.check_number as string | null,
+    return success(await recordPay(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: input.employee_location_id as string, from: input.from as string, through: input.through as string,
+      amountMinor: input.amount_minor as string, method: input.method as "Cash" | "Check" | null, checkNumber: input.check_number as string | null,
       evidenceIds: input.evidence_ids as string[], advanceId: input.advance_id as string | null, advanceMinor: input.advance_minor as string | null, key }), 201);
   } catch (e) { return refused(e); }
 }
@@ -106,9 +116,11 @@ export async function payRecordPOST(request: Request) {
 export async function payRatePOST(request: Request) {
   const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
   const input = await body(request);
-  if (input === null || !keys(input, "effective_from,employee_location_id,hourly_rate") || !isId(input.employee_location_id) ||
-      typeof input.hourly_rate !== "string" || !/^\d{1,5}(\.\d{1,4})?$/u.test(input.hourly_rate) || !isDate(input.effective_from)) return invalid();
-  try { return success(await setPayRate(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: input.employee_location_id, hourlyRate: input.hourly_rate, effectiveFrom: input.effective_from })); }
+  if (input === null || !keys(input, "effective_from,employee_location_id,hourly_rate") || !isId(input.employee_location_id)) return invalid();
+  const problems = invalidFields(fieldProblems(input, { effective_from: PAY_DATE,
+    hourly_rate: [(v) => typeof v === "string" && /^\d{1,5}(\.\d{1,4})?$/u.test(v), "Enter an hourly rate such as 15.50."] }));
+  if (problems !== null) return problems;
+  try { return success(await setPayRate(policyPool(), { sessionId: ctx.sessionId, employeeLocationId: input.employee_location_id as string, hourlyRate: input.hourly_rate as string, effectiveFrom: input.effective_from as string })); }
   catch (e) { return refused(e); }
 }
 
@@ -117,10 +129,11 @@ export async function paySchedulePOST(request: Request) {
   const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
   const input = await body(request);
   if (input === null || !keys(input, "anchor,employee_location_ids,frequency,pay_weekday") || !Array.isArray(input.employee_location_ids) ||
-      input.employee_location_ids.length === 0 || input.employee_location_ids.length > 500 || !input.employee_location_ids.every(isId) ||
-      !(input.frequency === null || frequencies.includes(input.frequency as PayFrequency)) ||
-      !(input.pay_weekday === null || (Number.isSafeInteger(input.pay_weekday) && Number(input.pay_weekday) >= 1 && Number(input.pay_weekday) <= 7)) ||
-      !(input.anchor === null || isDate(input.anchor))) return invalid();
+      input.employee_location_ids.length > 500 || !input.employee_location_ids.every(isId)) return invalid();
+  const problems = invalidFields(fieldProblems(input, { frequency: FREQUENCY, pay_weekday: WEEKDAY,
+    employee_location_ids: [(v) => Array.isArray(v) && v.length > 0, "Choose at least one person."],
+    anchor: [(v) => v === null || isDate(v), "Enter a valid first pay date."] }));
+  if (problems !== null) return problems;
   try {
     return success(await setPaySchedule(policyPool(), { sessionId: ctx.sessionId, employeeLocationIds: input.employee_location_ids as string[],
       frequency: input.frequency as PayFrequency | null, payWeekday: input.pay_weekday as number | null, anchor: input.anchor as string | null }));
@@ -138,16 +151,17 @@ export async function paySettingsRoute(request: Request, route: { params: Promis
   }
   const input = await body(request);
   if (input === null || !keys(input, "default_anchor,default_frequency,default_pay_weekday,expected_version,overtime_after_hours,overtime_enabled,overtime_multiplier,rate_managers") ||
-      typeof input.overtime_enabled !== "boolean" || typeof input.overtime_after_hours !== "string" || !/^\d{1,3}(\.\d{1,2})?$/u.test(input.overtime_after_hours) ||
-      typeof input.overtime_multiplier !== "string" || !/^\d(\.\d{1,2})?$/u.test(input.overtime_multiplier) ||
-      !(input.default_frequency === null || frequencies.includes(input.default_frequency as PayFrequency)) ||
-      !(input.default_pay_weekday === null || (Number.isSafeInteger(input.default_pay_weekday) && Number(input.default_pay_weekday) >= 1 && Number(input.default_pay_weekday) <= 7)) ||
-      !(input.default_anchor === null || isDate(input.default_anchor)) ||
+      typeof input.overtime_enabled !== "boolean" ||
       !(input.rate_managers === null || (Array.isArray(input.rate_managers) && input.rate_managers.length <= 200 && input.rate_managers.every(isId))) ||
       !Number.isSafeInteger(input.expected_version) || Number(input.expected_version) < 0) return invalid();
+  const problems = invalidFields(fieldProblems(input, { default_frequency: FREQUENCY, default_pay_weekday: WEEKDAY,
+    overtime_after_hours: [(v) => typeof v === "string" && /^\d{1,3}(\.\d{1,2})?$/u.test(v), "Enter the weekly hours, such as 40."],
+    overtime_multiplier: [(v) => typeof v === "string" && /^\d(\.\d{1,2})?$/u.test(v), "Enter a multiplier such as 1.5."],
+    default_anchor: [(v) => v === null || isDate(v), "Enter a valid first pay date."] }));
+  if (problems !== null) return problems;
   try {
     return success(await savePaySettings(policyPool(), { sessionId: ctx.sessionId, locationId, overtimeEnabled: input.overtime_enabled,
-      overtimeAfterHours: input.overtime_after_hours, overtimeMultiplier: input.overtime_multiplier, defaultFrequency: input.default_frequency as PayFrequency | null,
+      overtimeAfterHours: input.overtime_after_hours as string, overtimeMultiplier: input.overtime_multiplier as string, defaultFrequency: input.default_frequency as PayFrequency | null,
       defaultPayWeekday: input.default_pay_weekday as number | null, defaultAnchor: input.default_anchor as string | null,
       rateManagers: input.rate_managers as string[] | null, expectedVersion: Number(input.expected_version) }));
   } catch (e) { return refused(e); }
@@ -175,11 +189,14 @@ export async function payAdvanceDecidePOST(request: Request) {
 export async function payAdvancePaidBackPOST(request: Request) {
   const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
   const key = idempotencyKey(request), input = await body(request);
-  if (key === null || input === null || !keys(input, "advance_id,amount_minor,how,note,paid_on") || !isId(input.advance_id) || !minor(input.amount_minor) ||
-      !isDate(input.paid_on) || (input.how !== "cash" && input.how !== "pay") || !(input.note === null || (typeof input.note === "string" && input.note.length <= 400))) return invalid();
+  if (key === null || input === null || !keys(input, "advance_id,amount_minor,how,note,paid_on") || !isId(input.advance_id)) return invalid();
+  const problems = invalidFields(fieldProblems(input, { amount_minor: MONEY, paid_on: PAY_DATE,
+    how: [(v) => v === "cash" || v === "pay", "Choose how it was paid back."],
+    note: [(v) => v === null || (typeof v === "string" && v.length <= 400), "Use 400 characters or fewer."] }));
+  if (problems !== null) return problems;
   try {
-    return success(await recordAdvancePaidBack(policyPool(), { sessionId: ctx.sessionId, advanceId: input.advance_id, amountMinor: input.amount_minor,
-      paidOn: input.paid_on, how: input.how, note: input.note as string | null, key }), 201);
+    return success(await recordAdvancePaidBack(policyPool(), { sessionId: ctx.sessionId, advanceId: input.advance_id, amountMinor: input.amount_minor as string,
+      paidOn: input.paid_on as string, how: input.how as "cash" | "pay", note: input.note as string | null, key }), 201);
   } catch (e) { return refused(e); }
 }
 
@@ -207,16 +224,17 @@ export async function payEmployeePOST(request: Request, locationId: string) {
   const ctx = await context(request, true); if (ctx instanceof Response) return ctx;
   const key = idempotencyKey(request), input = await body(request);
   if (key === null || input === null || !isId(locationId) ||
-      !keys(input, "amount_minor,check_number,employee_location_id,evidence_ids,method,notes,occurred_at,period_date") ||
-      !isId(input.employee_location_id) || !isDate(input.period_date) || !minor(input.amount_minor) || input.amount_minor === "0" ||
-      !(input.method === "Cash" || input.method === "Check") ||
-      !(input.check_number === null || (typeof input.check_number === "string" && input.check_number.length <= 40)) ||
-      !Array.isArray(input.evidence_ids) || input.evidence_ids.length > 5 || !input.evidence_ids.every(isId) ||
-      typeof input.occurred_at !== "string" || Number.isNaN(Date.parse(input.occurred_at)) ||
-      !(input.notes === null || (typeof input.notes === "string" && input.notes.length <= 2000))) return invalid();
+      !keys(input, "amount_minor,check_number,employee_location_id,evidence_ids,method,notes,occurred_at,period_date")) return invalid();
+  const problems = invalidFields(fieldProblems(input, { period_date: PAY_DATE, check_number: CHECK_NUMBER, evidence_ids: EVIDENCE,
+    employee_location_id: [isId, "Choose the person being paid."],
+    amount_minor: [(v) => minor(v) && v !== "0", "Enter an amount above $0.00."],
+    method: [(v) => v === "Cash" || v === "Check", "Choose Cash or Check."],
+    occurred_at: [(v) => typeof v === "string" && !Number.isNaN(Date.parse(v)), "Enter a valid time."],
+    notes: [(v) => v === null || (typeof v === "string" && v.length <= 2000), "Use 2,000 characters or fewer."] }));
+  if (problems !== null) return problems;
   try {
-    return success(await recordPayFromOperations(policyPool(), { sessionId: ctx.sessionId, locationId, employeeLocationId: input.employee_location_id,
-      periodDate: input.period_date, amountMinor: input.amount_minor, method: input.method, checkNumber: input.check_number as string | null,
-      evidenceIds: input.evidence_ids as string[], occurredAt: input.occurred_at, notes: input.notes as string | null, key }), 201);
+    return success(await recordPayFromOperations(policyPool(), { sessionId: ctx.sessionId, locationId, employeeLocationId: input.employee_location_id as string,
+      periodDate: input.period_date as string, amountMinor: input.amount_minor as string, method: input.method as "Cash" | "Check", checkNumber: input.check_number as string | null,
+      evidenceIds: input.evidence_ids as string[], occurredAt: input.occurred_at as string, notes: input.notes as string | null, key }), 201);
   } catch (e) { return refused(e); }
 }

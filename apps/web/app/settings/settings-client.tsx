@@ -1,4 +1,5 @@
 'use client';
+import { KeptForm } from '../form-session';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { LocationSettings } from '@bm/database';
 import { apiSend, ApiRequestError, idempotencyKey } from '../module-client-utils';
@@ -101,13 +102,13 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
     {read.loading && <p role="status">Loading current settings…</p>}{read.error && <p role="alert">{read.error}</p>}{message && <p role="status">{message}</p>}
     {visible && draft && <div className="settings-layout"><section className="module-card" aria-labelledby="settings-about-heading"><h2 id="settings-about-heading">About {visible.name}</h2>
       {!canManage && <p role="status">You can view these settings. Editing is not permitted.</p>}
-      <form className="module-form settings-form" onSubmit={event => void save(event)}>
+      <KeptForm kind="setup.location" locationId={locationId} label="Location settings" className="module-form settings-form" onSubmit={event => void save(event)}>
         <div className="settings-form__grid">
-          <label className="form-field">Location name<input required maxLength={200} value={draft.name} readOnly={!canManage || busy || uncertain} onChange={e => edit('name', e.target.value)} /></label>
+          <label className="form-field">Location name<input required name="name" maxLength={200} value={draft.name} readOnly={!canManage || busy || uncertain} onChange={e => edit('name', e.target.value)} /></label>
           <label className="form-field">Business type<input value={visible.type === 'restaurant' ? 'Restaurant' : 'Gas station'} readOnly /></label>
-          <div className="form-field"><label htmlFor="settings-timezone">Time zone</label><select id="settings-timezone" required value={draft.timezone} disabled={!canManage || restricted('timezone') || busy || uncertain} onChange={e => edit('timezone', e.target.value)}>{zoneOptions(draft.timezone).map(zone => <option key={zone} value={zone}>{zoneLabel(zone)}</option>)}</select></div>
-          <label className="form-field">Business day cutoff<input required type="time" value={draft.business_day_cutoff} readOnly={!canManage || restricted('business_day_cutoff') || busy || uncertain} onChange={e => edit('business_day_cutoff', e.target.value)} /></label>
-          {gas && <label className="form-field">PNC window cutoff<input required type="time" value={draft.pnc_cutoff} readOnly={!canManage || restricted('pnc_cutoff') || busy || uncertain} onChange={e => edit('pnc_cutoff', e.target.value)} /></label>}
+          <div className="form-field"><label htmlFor="settings-timezone">Time zone</label><select id="settings-timezone" name="timezone" required value={draft.timezone} disabled={!canManage || restricted('timezone') || busy || uncertain} onChange={e => edit('timezone', e.target.value)}>{zoneOptions(draft.timezone).map(zone => <option key={zone} value={zone}>{zoneLabel(zone)}</option>)}</select></div>
+          <label className="form-field">Business day cutoff<input required name="business_day_cutoff" type="time" value={draft.business_day_cutoff} readOnly={!canManage || restricted('business_day_cutoff') || busy || uncertain} onChange={e => edit('business_day_cutoff', e.target.value)} /></label>
+          {gas && <label className="form-field">PNC window cutoff<input required name="pnc_cutoff" type="time" value={draft.pnc_cutoff} readOnly={!canManage || restricted('pnc_cutoff') || busy || uncertain} onChange={e => edit('pnc_cutoff', e.target.value)} /></label>}
           <label className="form-field">Currency<input value="USD · 2 decimal places" readOnly /></label>
         </div>
         {restricted('timezone') && <p className="field-note">Time zone changes need review because dependent schedules, pay or PNC history exist.</p>}
@@ -118,7 +119,7 @@ export function SettingsClient({ locationId, canConfigureOperations }: { readonl
           <button type="button" className="module-button module-button--secondary" disabled={busy || read.loading || uncertain} onClick={() => void reload()}>Reload current settings</button>
         </div>
         <p className="field-note">Historical day and report snapshots retain their original calendar settings. Version conflicts require review. Changes apply to future work; conflicting calendar intervals cannot be overwritten.</p>
-      </form>
+      </KeptForm>
     </section><section className="module-card" aria-labelledby="settings-related-heading"><h2 id="settings-related-heading">Related configuration</h2>
       <ul className="related-config">{related.map(([title, note, href]) => <li key={title}><span className="related-config__icon" aria-hidden="true" /><span className="related-config__text"><strong>{title}</strong><small>{note}</small></span><a className="text-link" href={href} aria-label={`Open ${title}`}>Open</a></li>)}</ul>
       <p className="field-note">Each workflow checks its own location permissions. View access here does not authorize changes elsewhere.</p>

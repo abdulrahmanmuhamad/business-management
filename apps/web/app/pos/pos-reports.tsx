@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { apiGet, apiSend, intentFor, idempotencyKey } from "../module-client-utils";
+import { KeptNotice, useKeptForm } from "../form-session";
 import { useInvoicePhotos, type InvoicePhoto } from "../operations/fuel-invoice-photos";
 import { SmallPhoto } from "../small-photo";
 import { clockLabel, dayCheck, posDateLabel, shortOverLabel, tillCheck, typedCents, type PosDayNumbers, type PosTillNumbers } from "../../lib/pos-checks";
@@ -573,6 +574,9 @@ function FixForm({ doc, base, opsPaymentOut, onDone }: { readonly doc: Doc; read
     ({ name: line.name, grade: line.grade as Grade, gallons: line.gallons ?? "", cents: dollars(line.cents) })));
   const [fixNote, setFixNote] = useState("");
   const [busy, setBusy] = useState(false), [message, setMessage] = useState<string | null>(null);
+  // FX-06: unsent fixes are kept in this app session and the leave guard asks first.
+  const formRef = useRef<HTMLFormElement>(null);
+  const kept = useKeptForm(formRef, { kind: "pos.fix", path: base, record: doc.id, label: "POS report fix" });
   function build(): Values | string {
     const out: Record<string, number | null> = { discounts: null };
     for (const [key, label] of fieldList) {
@@ -606,12 +610,14 @@ function FixForm({ doc, base, opsPaymentOut, onDone }: { readonly doc: Doc; read
       // A fuel name linked to the wrong grade is remembered for this store (used for every report read after this).
       const regraded = grades.filter((line, index) => readGrades[index] !== undefined && readGrades[index]?.grade !== line.grade);
       if (regraded.length > 0) await apiSend(`${base}/setup/fuel-names`, "PUT", { names: regraded.map((line) => ({ printed: line.name, grade: line.grade })) }, idempotencyKey("pos-names"));
+      kept.saved();
       await onDone(true);
     }
     catch (error) { setMessage(errorText(error)); setBusy(false); }
   }
   const changedClass = (now: string, was: number | null) => typedCents(now) !== undefined && typedCents(now) !== was ? " pos-fix__row--changed" : "";
-  return <form className="pos-fix module-form" onSubmit={(event) => void save(event)} aria-label="Fix the numbers">
+  return <form ref={formRef} className="pos-fix module-form" onSubmit={(event) => void save(event)} aria-label="Fix the numbers">
+    <KeptNotice session={kept.session} />
     <h4>Fix the numbers</h4>
     <div className="pos-fix__table" role="group" aria-label="Numbers read and correct values">
       <div className="pos-fix__row pos-fix__row--head"><span>Number</span><span>Read</span><span>Correct value</span></div>
@@ -620,30 +626,30 @@ function FixForm({ doc, base, opsPaymentOut, onDone }: { readonly doc: Doc; read
         const changed = changedClass(fields[key] ?? "", was);
         return <div key={key} className={`pos-fix__row${changed}`}>
           <span>{label}</span><span className="pos-fix__read">{key === "payment_out" && was === null ? `${money(opsPaymentOut)} (ops)` : money(was)}</span>
-          <input aria-label={label} inputMode="decimal" value={fields[key] ?? ""} placeholder={key === "payment_out" && opsPaymentOut !== null ? dollars(opsPaymentOut) : ""}
+          <input aria-label={label} name={key} inputMode="decimal" value={fields[key] ?? ""} placeholder={key === "payment_out" && opsPaymentOut !== null ? dollars(opsPaymentOut) : ""}
             onChange={(event) => setFields((current) => ({ ...current, [key]: event.target.value }))} />
         </div>;
       })}
       {doc.kind === "till" && <div className="pos-fix__row">
         <span>Short / over</span><span className="pos-fix__read">{shortOverLabel(cents(read, "short_over"))}</span>
         <span className="pos-fix__so">
-          <select aria-label="Short or over" value={soKind} onChange={(event) => setSoKind(event.target.value as "short" | "over")}><option value="short">Short</option><option value="over">Over</option></select>
-          <input aria-label="Amount" inputMode="decimal" value={soAmount} onChange={(event) => setSoAmount(event.target.value)} />
+          <select aria-label="Short or over" name="so_kind" value={soKind} onChange={(event) => setSoKind(event.target.value as "short" | "over")}><option value="short">Short</option><option value="over">Over</option></select>
+          <input aria-label="Amount" name="so_amount" inputMode="decimal" value={soAmount} onChange={(event) => setSoAmount(event.target.value)} />
         </span>
       </div>}
       {doc.kind === "day" && grades.map((line, index) => <div key={`${line.name}-${index}`} className={`pos-fix__row pos-fix__row--grade${changedClass(line.cents, readGrades[index]?.cents ?? null)}`}>
         <span>{line.name} →{" "}
-          <select aria-label={`${line.name} fuel`} value={line.grade} onChange={(event) => setGrades((current) => current.map((item, i) => i === index ? { ...item, grade: event.target.value as Grade } : item))}>
+          <select aria-label={`${line.name} fuel`} name={`grade_${index}`} value={line.grade} onChange={(event) => setGrades((current) => current.map((item, i) => i === index ? { ...item, grade: event.target.value as Grade } : item))}>
             {(Object.keys(GRADE_LABEL) as Grade[]).map((grade) => <option key={grade} value={grade}>{grade === "not_fuel" ? "Not fuel (ignore this line)" : GRADE_LABEL[grade]}</option>)}</select></span>
         <span className="pos-fix__read">{gallonsText(line.gallons === "" ? null : line.gallons)}</span>
-        <input aria-label={`${line.name} dollars`} inputMode="decimal" value={line.cents} onChange={(event) => setGrades((current) => current.map((item, i) => i === index ? { ...item, cents: event.target.value } : item))} />
+        <input aria-label={`${line.name} dollars`} name={`grade_cents_${index}`} inputMode="decimal" value={line.cents} onChange={(event) => setGrades((current) => current.map((item, i) => i === index ? { ...item, cents: event.target.value } : item))} />
       </div>)}
     </div>
     {check === "adds_up" && <p className="pos-ok">{doc.kind === "day" ? "With the fix it adds up: fuel + merch + taxes = total sales." : "With the fix it adds up: sales + tax = total sales, and fuel + merchandise = total sales."}</p>}
     {check === "does_not_add_up" && <p className="pos-warn">These numbers don’t add up yet.</p>}
-    <label className="form-field">Note (optional)<input value={fixNote} maxLength={500} onChange={(event) => setFixNote(event.target.value)} /></label>
+    <label className="form-field">Note (optional)<input name="note" value={fixNote} maxLength={500} onChange={(event) => setFixNote(event.target.value)} /></label>
     <button className="module-button pos-wide" disabled={busy}>{busy ? "Saving…" : "Save the fix"}</button>
-    <button type="button" className="module-button module-button--secondary pos-wide" onClick={() => void onDone(false)}>Cancel</button>
+    <button type="button" className="module-button module-button--secondary pos-wide" onClick={() => { kept.cancel(); void onDone(false); }}>Cancel</button>
     <p className="field-note">Both values are kept: the number read and your fix, with your name and the time.{doc.kind === "day" ? " A wrong grade fixed here is remembered for this station." : ""}</p>
     {message !== null && <p className="module-message module-message--error" role="alert">{message}</p>}
   </form>;

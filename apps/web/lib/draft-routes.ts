@@ -81,10 +81,9 @@ export async function prepareIntent(request: Request) {
       || key.length < 1 || key.length > 200 || body?.body === undefined || (body.confirm_large !== undefined && typeof body.confirm_large !== "boolean")) return refuse("INVALID_REQUEST", 400, "Check the request.");
   try { return reply(await prepareSubmissionIntent(policyPool(), { sessionId: sid, locationId, kind, method, path, body: body.body, idempotencyKey: key, confirmLarge: body.confirm_large === true }), 201); }
   catch (error) {
-    // D-UX-29: no recovery record can be kept for this author here (their draft/intent scope is narrower than some writers'
-    // own rules, e.g. an own-entry correction after leaving a location). Nothing is recorded; the client sends the write as
-    // before and its own route decides. The same answer for every location the author cannot use, so it discloses nothing.
-    if (databaseErrorCode(error) === "BM404") return reply({ id: null, recorded: false }, 200);
+    // FX-07 (7 Dec 2026, replaces D-UX-29's "recorded: false"): no record, no send. The scope covers every location the
+    // author works or has worked at (migration 245); anywhere else answers 404, the same for every such location.
+    if (databaseErrorCode(error) === "BM404") return refuse("NOT_FOUND", 404, "This save cannot be protected here, so it was not sent.");
     return failure(error);
   }
 }

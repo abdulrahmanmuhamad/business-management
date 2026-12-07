@@ -75,7 +75,7 @@ function PayDialog({ row, owner, onClose, onDone }: { readonly row: PayRow; read
       <KeptNotice session={kept.session} discardable={false} />
       <div className="pay-sum"><span>{hoursText(row.paid_seconds)} × {rateText(row.rate)}{Number(row.overtime_seconds) > 0 ? ` + overtime` : ""}</span><span>{dollars(row.earned_minor)}</span>
         <span>Already paid</span><span>{dollars(row.paid_minor)}</span><strong>Still due</strong><strong>{dollars(row.due_minor)}</strong></div>
-      <label className="form-field"><span>Amount to pay now</span><input name="amount" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
+      <label className="form-field"><span>Amount to pay now</span><input name="amount" data-request-field="amount_minor" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} required /></label>
       <div className="pay-chips"><button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(row.due_minor))}>All due · {dollars(row.due_minor)}</button>
         <button type="button" className="pay-chip" onClick={() => setAmount(plainAmount(String(BigInt(row.due_minor) / 2n)))}>Half · {dollars(String(BigInt(row.due_minor) / 2n))}</button></div>
       {owner && advances.map((advance) => <label key={advance.id} className="pay-advance-take">
@@ -121,8 +121,8 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
   };
   return <form className="module-stack pay-setup" onSubmit={(event) => void save(event)} aria-label="Pay setup">
     <div className="pay-two">
-      <label className="form-field"><span>Hourly rate</span><input name="rate" inputMode="decimal" defaultValue={detail.rates?.[0]?.rate ? Number(detail.rates[0].rate).toString() : ""} placeholder="14.50" /></label>
-      <label className="form-field"><span>Starting</span><input name="from" type="date" required defaultValue={detail.rates?.[0]?.effective_from ?? row.period_start} /></label>
+      <label className="form-field"><span>Hourly rate</span><input name="rate" data-request-field="hourly_rate" inputMode="decimal" defaultValue={detail.rates?.[0]?.rate ? Number(detail.rates[0].rate).toString() : ""} placeholder="14.50" /></label>
+      <label className="form-field"><span>Starting</span><input name="from" data-request-field="effective_from" type="date" required defaultValue={detail.rates?.[0]?.effective_from ?? row.period_start} /></label>
     </div>
     <p className="field-note">A new rate starts on a date; earlier days keep the old rate. {row.name} sees their own rate on My pay.</p>
     <fieldset className="vendors-locations"><legend>Pay schedule</legend>
@@ -131,7 +131,7 @@ function SetupForm({ row, detail, onSaved }: { readonly row: PayRow; readonly de
       {own && <div className="pay-two">
         <label className="form-field"><span>How often</span><select value={frequency} onChange={(event) => setFrequency(event.target.value as PayFrequency)}>
           <option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="semimonthly">Twice a month</option><option value="monthly">Monthly</option></select></label>
-        {(frequency === "weekly" || frequency === "biweekly") && <label className="form-field"><span>Pay day</span><select name="weekday" defaultValue={detail.own_schedule?.pay_weekday ?? 4}>
+        {(frequency === "weekly" || frequency === "biweekly") && <label className="form-field"><span>Pay day</span><select name="weekday" data-request-field="pay_weekday" defaultValue={detail.own_schedule?.pay_weekday ?? 4}>
           {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}</select></label>}
         {frequency === "biweekly" && <label className="form-field"><span>One pay day (date)</span><input name="anchor" type="date" required defaultValue={detail.own_schedule?.anchor ?? ""} /></label>}
       </div>}
@@ -226,9 +226,9 @@ function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locat
         <div className="pay-two">
           <label className="form-field"><span>How often</span><select value={frequency} onChange={(event) => setFrequency(event.target.value as PayFrequency | "")}>
             <option value="">Not set</option><option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="semimonthly">Twice a month</option><option value="monthly">Monthly</option></select></label>
-          {(frequency === "weekly" || frequency === "biweekly") && <label className="form-field"><span>Pay day</span><select name="weekday" defaultValue={settings.default_pay_weekday ?? 4}>
+          {(frequency === "weekly" || frequency === "biweekly") && <label className="form-field"><span>Pay day</span><select name="weekday" data-request-field="default_pay_weekday" defaultValue={settings.default_pay_weekday ?? 4}>
             {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}</select></label>}
-          {frequency === "biweekly" && <label className="form-field"><span>One pay day (date)</span><input name="anchor" type="date" required defaultValue={settings.default_anchor ?? ""} /></label>}
+          {frequency === "biweekly" && <label className="form-field"><span>One pay day (date)</span><input name="anchor" data-request-field="default_anchor" type="date" required defaultValue={settings.default_anchor ?? ""} /></label>}
         </div>
         <p className="field-note">A pay period ends on its pay day: weekly with a Thursday payday runs Friday to Thursday.</p>
       </fieldset>
@@ -242,8 +242,8 @@ function SettingsPanel({ locations, rows, initial, onChanged }: { readonly locat
       <fieldset className="vendors-locations" disabled={!settings.can_change}><legend>Overtime</legend>
         <label className="vendors-locations__row"><input type="checkbox" name="overtime" defaultChecked={settings.overtime_enabled} /> Pay overtime at this location</label>
         <div className="pay-two">
-          <label className="form-field"><span>After (hours a week)</span><input name="after" inputMode="decimal" defaultValue={Number(settings.overtime_after_hours).toString()} /></label>
-          <label className="form-field"><span>Paid at (× the rate)</span><input name="multiplier" inputMode="decimal" defaultValue={Number(settings.overtime_multiplier).toString()} /></label>
+          <label className="form-field"><span>After (hours a week)</span><input name="after" data-request-field="overtime_after_hours" inputMode="decimal" defaultValue={Number(settings.overtime_after_hours).toString()} /></label>
+          <label className="form-field"><span>Paid at (× the rate)</span><input name="multiplier" data-request-field="overtime_multiplier" inputMode="decimal" defaultValue={Number(settings.overtime_multiplier).toString()} /></label>
         </div>
         <p className="field-note">Weeks run Monday to Sunday. A change counts from the next Monday; weeks already worked keep the overtime they had.</p>
       </fieldset>
@@ -308,7 +308,7 @@ function AdvancesPanel({ onChanged }: { readonly onChanged: () => void }) {
     </>}
     {back && <ModalDialog title={`Money paid back · ${back.name}`} sub={`Advance ${dollars(back.given_minor)} · ${dollars(back.left_minor)} left`} onClose={() => setBack(null)}>
       <form className="module-stack" onSubmit={(event) => void saveBack(event)}>
-        <div className="pay-two"><label className="form-field"><span>Amount</span><input name="amount" inputMode="decimal" defaultValue={plainAmount(back.left_minor)} required /></label>
+        <div className="pay-two"><label className="form-field"><span>Amount</span><input name="amount" data-request-field="amount_minor" inputMode="decimal" defaultValue={plainAmount(back.left_minor)} required /></label>
           <label className="form-field"><span>Paid back on</span><input name="paid_on" type="date" required max={localToday()} defaultValue={localToday()} /></label></div>
         <fieldset className="vendors-locations"><legend>How</legend>
           <label className="vendors-locations__row"><input type="radio" name="how" value="cash" defaultChecked /> Handed the money back</label>

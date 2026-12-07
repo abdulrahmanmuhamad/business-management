@@ -140,3 +140,26 @@ test('a controlled form with kept typing keeps the first value typed (starting b
     await context.close();
   } finally { await Promise.all([pool.end(), inspect.end()]); }
 });
+
+test('a recovery record that cannot be kept for this author answers recorded:false and records nothing', async ({ browser }) => {
+  test.setTimeout(60_000);
+  const pool = runtimePool(), inspect = inspectionPool();
+  const mine = await createHttpTenant(pool, `Intent scope ${randomUUID().slice(0, 4)}`), theirs = await createHttpTenant(pool, `Intent other ${randomUUID().slice(0, 4)}`);
+  try {
+    const context = await actorContext(browser, mine.owner, 'UTC');
+    const headers = { 'content-type': 'application/json', origin: new URL(test.info().project.use.baseURL ?? 'http://localhost:3100').origin };
+    const command = (location: string, kind = 'cash.pickup') => ({ location_id: location, kind, method: 'POST', path: '/api/v1/cash/pickups', body: { request_id: randomUUID() }, idempotency_key: randomUUID() });
+    // Another business's location: the same quiet answer as any location this author cannot use; nothing is stored.
+    const other = await context.request.post('/api/v1/me/submission-intents', { headers, data: command(theirs.locations[0] ?? '') });
+    expect(other.status()).toBe(200);
+    expect(await other.json()).toEqual({ id: null, recorded: false });
+    const stored = await inspect.query<{ n: number }>('SELECT count(*)::int AS n FROM bm.submission_intents WHERE tenant_id = ANY($1::uuid[])', [[mine.tenantId, theirs.tenantId]]);
+    expect(stored.rows[0]?.n).toBe(0);
+    // An unknown form is still refused as a bad request.
+    expect((await context.request.post('/api/v1/me/submission-intents', { headers, data: command(mine.locations[0] ?? '', 'cash.unknown') })).status()).toBe(400);
+    // Its own location: recorded as before.
+    const own = await context.request.post('/api/v1/me/submission-intents', { headers, data: command(mine.locations[0] ?? '') });
+    expect(own.status()).toBe(201);
+    await context.close();
+  } finally { await Promise.all([pool.end(), inspect.end()]); }
+});

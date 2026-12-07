@@ -116,3 +116,27 @@ test('an unsent pickup is kept when the sheet closes and after a reload, and for
     await context.close();
   } finally { await pool.end(); }
 });
+
+test('a controlled form with kept typing keeps the first value typed (starting balance saves what was typed)', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const pool = runtimePool(), inspect = inspectionPool(), target = await createHttpTenant(pool, `Cash first ${randomUUID().slice(0, 4)}`);
+  const [a = ''] = target.locations;
+  try {
+    const context = await actorContext(browser, target.owner, 'UTC'), page = await context.newPage();
+    const sent: string[] = [];
+    page.on('request', (request) => { if (request.url().endsWith('/api/v1/cash/start') && request.method() === 'POST') sent.push(request.postData() ?? ''); });
+    await page.goto(`/cash?location=${a}`);
+    const start = page.getByRole('region', { name: 'Set the starting balance' });
+    // Regression (hosted run 47735104346): the first input event re-rendered the controlled field before React read it.
+    await start.getByLabel("1's and 5's on hand").fill('250');
+    await expect(start.getByLabel("1's and 5's on hand")).toHaveValue('250');
+    await start.getByLabel('Weekend Safe Drop on hand').fill('0');
+    await expect(start.getByLabel("1's and 5's on hand")).toHaveValue('250');
+    await start.getByRole('button', { name: 'Start tracking' }).click();
+    await expect(page.getByText('Tracking started.')).toBeVisible();
+    expect(JSON.parse(sent[0] ?? '{}')).toMatchObject({ ones: 25_000, weekend: 0 });
+    await page.getByRole('button', { name: "1's and 5's", exact: true }).click();
+    await expect(page.getByRole('region', { name: "1's and 5's on hand" })).toContainText('$250.00');
+    await context.close();
+  } finally { await Promise.all([pool.end(), inspect.end()]); }
+});

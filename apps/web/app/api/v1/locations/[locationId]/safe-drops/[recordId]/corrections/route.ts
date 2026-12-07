@@ -1,9 +1,9 @@
-import { parseSafeDropCorrection } from "@bm/domain";
+import { parseSafeDropCorrection, safeDropFieldProblems } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../../../lib/business-rate-limit";
 import { correctSafeDropApplication, operationsSession } from "../../../../../../../../lib/operations";
 import { isOperationsJsonRequest, operationsDatabaseError, largeAmountConfirmed,
-  operationsError,
+  operationsError, operationsFieldsError,
   operationsIdempotencyKey, operationsRateLimitError,
   readOperationsJson } from "../../../../../../../../lib/operations-api";
 import { authenticatedContext, policyPool } from "../../../../../../../../lib/server-context";
@@ -30,7 +30,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   try { json = await readOperationsJson(request); }
   catch { return operationsError("INVALID_REQUEST", 400, "Safe Drop JSON is malformed or too large."); }
   const body = parseSafeDropCorrection(json);
-  if (body === null) return operationsError("INVALID_FIELDS", 422, "Safe Drop fields are not valid.");
+  if (body === null) return operationsFieldsError("INVALID_FIELDS", 422, "Safe Drop fields are not valid.", safeDropFieldProblems(json));
   try {
     const result = await correctSafeDropApplication(policyPool(), {
       ...operationsSession(current), locationId, recordId, body, idempotencyKey: key, ...largeAmountFlag(request, current)

@@ -2059,6 +2059,19 @@
         "message": {
           "type": "string",
           "maxLength": 200
+        },
+        "fields": {
+          "type": "object",
+          "description": "FX-02: the request fields that need attention, keyed by the request field name, each with a short message that is safe to show the person who sent the request.",
+          "maxProperties": 50,
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9_.]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
         }
       },
       "required": [

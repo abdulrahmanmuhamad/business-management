@@ -43,9 +43,17 @@ export function operationsError(
     "IDEMPOTENCY_CONFLICT" | "STATE_CONFLICT" | "INVALID_FIELDS" | "RATE_LIMITED" | "UNAVAILABLE",
   status: 400 | 401 | 403 | 404 | 409 | 422 | 429 | 503,
   message: string,
-  headers: Readonly<Record<string, string>> = {}
+  headers: Readonly<Record<string, string>> = {},
+  fields?: Readonly<Record<string, string>>
 ): Response {
-  return scheduleError(code, status, message, headers);
+  return scheduleError(code, status, message, headers, fields);
+}
+
+/** FX-02: a refused body's own fields, so the form can mark them and move focus to the first. Same code and status. */
+export function operationsFieldsError(code: "INVALID_REQUEST" | "INVALID_FIELDS", status: 400 | 422, fallback: string, fields: Readonly<Record<string, string>>): Response {
+  const names = Object.keys(fields);
+  const message = names.length === 0 ? fallback : names.length === 1 ? (fields[names[0] ?? ""] ?? fallback) : "Check the highlighted fields.";
+  return operationsError(code, status, message, {}, fields);
 }
 
 export function operationsRateLimitError(retryAfterSeconds: number): Response {
@@ -78,7 +86,8 @@ export function operationsDatabaseError(
   if (error !== null && typeof error === "object" && "constraint" in error &&
       (error as { constraint?: unknown }).constraint === "large_amount_confirmation_required") {
     return operationsError("INVALID_FIELDS", 422,
-      "This amount is above the location limit. A manager or owner must confirm it.");
+      "This amount is above the location limit. A manager or owner must confirm it.", {},
+      { amount: "Above the location limit. A manager or owner must confirm it." });
   }
   switch (databaseErrorCode(error)) {
     case "42501":

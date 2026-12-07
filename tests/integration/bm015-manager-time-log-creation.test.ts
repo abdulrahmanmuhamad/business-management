@@ -661,14 +661,18 @@ describe("BM-015 selected employee creation",()=>{
 
   it("preserves exact fractional-second earnings operands for the selected employee",async()=>{
     const {target,subject,actor}=await covered("temporary");
-    const times=(await migration().query<{starts:string;ends:string;rate_start:string}>(`SELECT
+    // The pay week is the LOCATION's local week (a UTC week put the hour in the previous local week between Monday 00:00
+    // and ~06:00 UTC: hosted run 47755407110). The hour must already be over or it earns nothing yet: 10:00 local on
+    // Monday of this week, or an hour that ended just now when the test runs earlier on Monday.
+    const times=(await migration().query<{starts:string;ends:string;rate_start:string;into_week:string}>(`SELECT
       bm.operations_utc_text(w.start) AS starts,
       bm.operations_utc_text(w.start+interval '1 hour 1.125 seconds') AS ends,
-      bm.operations_utc_text(date_trunc('week',statement_timestamp())) AS rate_start
-      -- The hour must already be over or it earns nothing yet: 10:00 UTC on Monday of this week, or an hour
-      -- that ended just now when the test runs before 11:00 UTC on Monday.
-      FROM (SELECT date_trunc('week',statement_timestamp())+LEAST(interval '10 hours',
-        statement_timestamp()-date_trunc('week',statement_timestamp())-interval '1 hour 2 seconds') AS start) w`)).rows[0];
+      bm.operations_utc_text(w.week_start) AS rate_start,
+      extract(epoch FROM statement_timestamp()-w.week_start)::text AS into_week
+      FROM (SELECT k.week_start, k.week_start+LEAST(interval '10 hours',statement_timestamp()-k.week_start-interval '1 hour 2 seconds') AS start
+              FROM (SELECT (date_trunc('week',statement_timestamp() AT TIME ZONE l.timezone) AT TIME ZONE l.timezone) AS week_start
+                      FROM bm.locations l WHERE l.tenant_id=$1 AND l.id=$2) k) w`,[target.tenantId,target.locationId])).rows[0];
+    if (times && Number(times.into_week) < 3_700) return; // The first hour of the local week: no completed hour exists in it yet.
     if (!times) throw new Error("Current pay week missing.");
     const grant=await temporary(target,subject,times.starts,times.ends);
     await setEffectiveRate(runtime(),{sessionId:target.owner.sessionId,locationId:target.locationId,

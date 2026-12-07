@@ -79,7 +79,14 @@ export async function prepareIntent(request: Request) {
   const method = typeof body?.method === "string" ? body.method : "", path = typeof body?.path === "string" ? body.path : "", key = typeof body?.idempotency_key === "string" ? body.idempotency_key : "";
   if (locationId === null || !kinds.has(kind) || !["POST", "PUT", "PATCH", "DELETE"].includes(method) || !/^\/api\/v1\/[A-Za-z0-9/_.-]{1,290}$/u.test(path)
       || key.length < 1 || key.length > 200 || body?.body === undefined || (body.confirm_large !== undefined && typeof body.confirm_large !== "boolean")) return refuse("INVALID_REQUEST", 400, "Check the request.");
-  try { return reply(await prepareSubmissionIntent(policyPool(), { sessionId: sid, locationId, kind, method, path, body: body.body, idempotencyKey: key, confirmLarge: body.confirm_large === true }), 201); } catch (error) { return failure(error); }
+  try { return reply(await prepareSubmissionIntent(policyPool(), { sessionId: sid, locationId, kind, method, path, body: body.body, idempotencyKey: key, confirmLarge: body.confirm_large === true }), 201); }
+  catch (error) {
+    // D-UX-29: no recovery record can be kept for this author here (their draft/intent scope is narrower than some writers'
+    // own rules, e.g. an own-entry correction after leaving a location). Nothing is recorded; the client sends the write as
+    // before and its own route decides. The same answer for every location the author cannot use, so it discloses nothing.
+    if (databaseErrorCode(error) === "BM404") return reply({ id: null, recorded: false }, 200);
+    return failure(error);
+  }
 }
 
 /** PATCH /api/v1/me/submission-intents/:id {outcome, status}: record the original command's answer. */

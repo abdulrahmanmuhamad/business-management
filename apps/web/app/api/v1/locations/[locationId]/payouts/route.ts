@@ -1,9 +1,9 @@
-import { isSafeDropBusinessDate, parsePayoutCreate } from "@bm/domain";
+import { isSafeDropBusinessDate, parsePayoutCreate, payoutFieldProblems } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../lib/business-rate-limit";
 import { createPayoutApplication, listPayoutsApplication, operationsSession } from "../../../../../../lib/operations";
 import { isOperationsJsonRequest, operationsAuthorityVersion, largeAmountConfirmed,
-  operationsError, operationsIdempotencyKey,
+  operationsError, operationsFieldsError, operationsIdempotencyKey,
   operationsRateLimitError, parseOperationStatus, parseOperationsLimit, payoutDatabaseError,
   readOperationsJson } from "../../../../../../lib/operations-api";
 import { encodePayoutCursor, parsePayoutCursor, payoutCursorSecret, type PayoutCursorScope } from "../../../../../../lib/payout-cursor";
@@ -29,7 +29,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   try { json = await readOperationsJson(request); }
   catch { return operationsError("INVALID_REQUEST", 400, "Payout JSON is malformed or too large."); }
   const body = parsePayoutCreate(json);
-  if (body === null) return operationsError("INVALID_FIELDS", 422, "Payout fields are not valid.");
+  if (body === null) return operationsFieldsError("INVALID_FIELDS", 422, "Payout fields are not valid.", payoutFieldProblems(json));
   // Audit FIN-A (migration 195): an employee payment is recorded once, for a pay period, by the pay command
   // (POST /api/v1/locations/:id/pay-employee here, or Team Pay), never as a bare payout.
   if (body.purpose === "Payroll") {

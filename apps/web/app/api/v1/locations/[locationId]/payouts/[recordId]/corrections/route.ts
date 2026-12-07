@@ -1,11 +1,11 @@
-import { parsePayoutCorrection } from "@bm/domain";
+import { parsePayoutCorrection, payoutFieldProblems } from "@bm/domain";
 import { requireSameOrigin, uuidString } from "../../../../../../../../lib/api-security";
 import { consumeBusinessMutationRateLimit } from "../../../../../../../../lib/business-rate-limit";
 import { correctPayoutApplication, operationsSession } from "../../../../../../../../lib/operations";
 import {
   isOperationsJsonRequest,
   largeAmountConfirmed,
-  operationsError,
+  operationsError, operationsFieldsError,
   operationsIdempotencyKey,
   operationsRateLimitError,
   payoutDatabaseError,
@@ -38,7 +38,7 @@ export async function POST(request: Request, context: { params: Promise<{ locati
   try { json = await readOperationsJson(request); }
   catch { return operationsError("INVALID_REQUEST", 400, "Payout JSON is malformed or too large."); }
   const body = parsePayoutCorrection(json);
-  if (body === null) return operationsError("INVALID_FIELDS", 422, "Payout fields are not valid.");
+  if (body === null) return operationsFieldsError("INVALID_FIELDS", 422, "Payout fields are not valid.", payoutFieldProblems(json));
   try {
     const result = await correctPayoutApplication(policyPool(), {
       ...operationsSession(current),

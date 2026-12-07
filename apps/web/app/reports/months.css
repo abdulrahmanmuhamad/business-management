@@ -50,3 +50,14 @@
 .months-table th, .months-table thead th { font-size: 14px; color: #10243a; font-weight: 700; text-transform: none; letter-spacing: normal; background: transparent; }
 .months-table thead tr th { background: #f1f4f6; }
 .months-table tbody th { white-space: nowrap; }
+
+/* FX-11: open-month pre-close checklist */
+.months-chip--warn { background: #fff1e6; color: #7a3300; border-color: #e7b48b; }
+.months-checklist { margin-bottom: 16px; }
+.months-checklist__head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+.months-checklist__pick { display: inline-flex; gap: 8px; align-items: center; }
+.months-checklist__pick select { min-height: 44px; }
+.months-checklist__list, .months-checklist__items { list-style: none; margin: 0; padding: 0; }
+.months-checklist__place { padding: 12px 0; border-top: 1px solid var(--border, #d8dee4); }
+.months-checklist__items li { margin: 6px 0; overflow-wrap: anywhere; }
+.months-checklist__status { display: inline-block; min-width: 72px; font-weight: 600; }

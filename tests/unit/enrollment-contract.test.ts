@@ -143,7 +143,7 @@ describe("controlled enrollment OpenAPI contract", () => {
     expect(generated.equals(canonical)).toBe(true);
     expect(canonical.includes(Buffer.from("\r\n"))).toBe(false);
     expect(createHash("sha256").update(canonical).digest("hex"))
-      .toBe("ba12c236323bb21310d746cbd1f660a63156945d1a6e75a7bc64cbae061cd2a2");
+      .toBe("bfa473e282bf849c6f5bdce920e4b7fccb176ae4fecbd4f9990f1f1a08756ff8");
     // FX-04 (5 Dec 2026): the session switch also answers 503 when the database is unavailable.
     // Plan W12 (29 Nov 2026) is the only change since 950c85f: the 207 inventory-level entries are written from the route
     // code (x-bm-contract-level: code) with their Code* schemas, and the design entries that the recorded browser
@@ -165,7 +165,9 @@ describe("controlled enrollment OpenAPI contract", () => {
           // FX-08: setup readiness for a bounded list of locations.
           'get /setup-readiness',
           // OP-04: technical service state, attempt lookup and problem reports.
-          'get /platform/status','get /platform/request-traces','get /platform/problem-reports','post /me/problem-reports'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
+          'get /platform/status','get /platform/request-traces','get /platform/problem-reports','post /me/problem-reports',
+          // FX-11: the open-month pre-close checklist.
+          'get /months/checklist'].includes(`${method} ${path}`)) { changed.add(`${method} ${path}`); continue; }
         expect(before, `${method} ${path}`).toBeDefined();
         expect(before?.['x-bm-contract-level']==='inventory' || operation['x-bm-adopted-from-design']===true, `${method} ${path}`).toBe(true);
         expect(operation.operationId).toBe(before?.operationId);
